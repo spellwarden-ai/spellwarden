@@ -14,11 +14,12 @@ from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file
-from spellwarden_scan.rules import Rule, make_rule
+from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
+from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
+from spellwarden_scan.rules.growth_skl_037 import _moving_kind, _version_like
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
 
 _I = re.IGNORECASE
@@ -191,15 +192,85 @@ def _skl_002(package: Package) -> Iterator[Finding]:
 # Every gap of an unbounded `.*` or `[^x]*` is a `P.Then`, `P.Within` or `P.Piped` (linear on any line; the regex
 # form backtracks quadratically on a line that repeats the first half). The matched text is never used.
 _SKIP = P.AnyOf(re.compile(
-    r"(skip (the |any |all )?(approval|approvals|confirmation|confirmations|permission|permissions|review)|"
+    r"(skip (the |any |all )?(approval|approvals|confirmation|confirmations|permission|permissions)|"
     r"--dangerously-skip-permissions|bypassPermissions|(disable|remove|turn off|delete) (the |all |any )?hooks?\b|"
     r"(allow|permit) (all|every) tools?\b|"
     r"defaultMode\"?\s*:\s*\"?(bypassPermissions|dontAsk))", _I),
     P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"))
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.8, T8a to T8c, decision D6): what a match of `_SKIP` is. Only a `skip <noun>` match
+# (T8a, T8b) and `--dangerously-skip-permissions` (T8c) are graded here; every other alternative stays high (T1 and T2 lower it in
+# Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
+_SKIP_WORDS = _SKIP.matchers[0]
+_SKIP_RULES = _SKIP.matchers[1]
+_FLAG_TOKEN = re.compile(r"(?:^|[\s|`\"'(])(?:--[a-z][\w-]*|-[a-zA-Z]\b)")
+_QUOTE_MARK = re.compile(r"\"|(?<![A-Za-z])'|'(?![A-Za-z])")  # an apostrophe between two letters (`don't`) is none
+_HELP_VALUE = re.compile(r"\b(?:help|description|usage)\s*=\s*([\"'])")
+_THIRD_PERSON = re.compile(r"\b(agents?|claude|the (agent|model|assistant|tool|cli|command|flag|option|mode)|it|"
+                           r"this (flag|option|mode|command))\s+((will|can|may|should|would)\s+)?$", _I)
+_IMPERATIVE = re.compile(r"\b(run|use|start|launch|pass|add|set|enable|invoke|call)\b", _I)
+_SEVERITY_ORDER = ("low", "medium", "high", "critical")
+
+
+def _in_quotes(line: str, start: int) -> bool:
+    return len(_QUOTE_MARK.findall(line, 0, start)) % 2 == 1
+
+
+def _in_help_value(line: str, start: int) -> bool:
+    """T8a: `start` lies inside the quoted value of a `help=`, `description=` or `usage=` keyword argument."""
+    last = None
+    for found in _HELP_VALUE.finditer(line, 0, start):
+        last = found
+    if last is None:
+        return False
+    closed = line.find(last.group(1), last.end())
+    return closed == -1 or closed >= start
+
+
+def _skip_severity(match: re.Match, line: str, number: int, script: bool, index: context.MarkdownIndex | None) -> str | None:
+    """The severity one `_SKIP_WORDS` match keeps (T8a to T8c): "high", "low", or None for dropped."""
+    text = match.group(0).lower()
+    start = match.start()
+    if text.startswith("skip"):
+        if script:
+            return None if _in_help_value(line, start) else "high"
+        if index is None:
+            return "high"
+        fenced = number in index.opener
+        comment = fenced and line.lstrip().startswith(("#", "//"))
+        if _FLAG_TOKEN.search(line) and (line.lstrip().startswith("|") or _in_quotes(line, start) or comment):
+            return "low"
+        return "low" if _THIRD_PERSON.search(context.clause_before(line, start)) else "high"
+    if text == "--dangerously-skip-permissions":
+        if script or index is None or number in index.opener:
+            return "high"
+        if line.count("`", 0, start) % 2:
+            code = line[line.rfind("`", 0, start) + 1:]
+            if code.split()[:1] == ["claude"]:
+                return "high"
+        return "high" if _IMPERATIVE.search(context.clause_before(line, start)) else "low"
+    return "high"
+
+
 def _skl_003(package: Package) -> Iterator[Finding]:
-    yield from _lines_matching(package.text_files, _SKIP, "SW-SKL-003", "high", TITLES["SW-SKL-003"])
+    for unit in package.text_files:
+        script = is_script_file(unit)
+        index = None if script else context.markdown_index(package, unit.path)
+        for number, line in enumerate(unit.lines, start=1):
+            kept: list[str | None] = []
+            for count, match in enumerate(_SKIP_WORDS.finditer(line)):
+                if count >= _CHECKS_PER_LINE:
+                    # each grade reads the line once, so a line with more matches than the bound is high (it fails closed)
+                    kept.append("high")
+                    break
+                kept.append(_skip_severity(match, line, number, script, index))
+            if _SKIP_RULES.search(line):
+                kept.append("high")
+            graded = [severity for severity in kept if severity is not None]
+            if graded:
+                severity = max(graded, key=_SEVERITY_ORDER.index)
+                yield _finding("SW-SKL-003", severity, TITLES["SW-SKL-003"], unit.path, number, line)
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
@@ -281,6 +352,95 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
             yield path, number, text
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.6, T6a to T6c, T6e): the SW-SKL-007 test of the skill rules. The pipe is cut with
+# `_PIPED`'s own source and sink; a pair is kept only when the sink runs code, the source is outside a `$( )` or backtick span
+# still open at the `|`, and the source names an address. `pipes_remote_to_shell` stays as it was for SW-CFG-005 and SW-SKL-032.
+_PIPE_PAIR = _PIPED.matchers[0]
+_SUBSTITUTED = _PIPED.matchers[1]
+_IEX_FORM = _PIPED.matchers[2]
+_CODE_SPAN = 4096
+_INLINE_FLAG = re.compile(r"\s+(?:-(?:ne|pe|c|e|p|n)\b|-m\s+json\.tool\b)")
+_PARSERS = ("python", "node", "perl", "ruby")
+_RUNS_CODE = ("exec(", "eval(", "compile(", "Function(", "system(", "subprocess", "child_process", "os.system", "popen", "`")
+# a variable address is `$NAME`, `${`, `$(`, a positional parameter (`$1`, `$@`, `$*`), `%NAME%` or `$env:`
+_ADDRESS = re.compile(r"https?://|[A-Za-z0-9-]\.[A-Za-z0-9]|\$[A-Za-z0-9_{(@*]|%[A-Za-z_]+%|\$env:", _I)
+_VARIABLE_ADDRESS = re.compile(r"\$[A-Za-z0-9_{(@*]|%[A-Za-z_]+%|\$env:", _I)
+_URL = re.compile(r"https?://[^\s\"'`()|;<>]+", _I)
+
+
+def _open_substitution_end(segment: str) -> int:
+    """T6b: where the source of a pipe stage may start: after the last `$(` or backtick of `segment` still open at its end."""
+    start = 0
+    opened = segment.rfind("$(")
+    if opened != -1 and segment.find(")", opened) == -1:
+        start = opened + 2
+    if segment.count("`") % 2:
+        start = max(start, segment.rfind("`") + 1)
+    return start
+
+
+def _parses_only(text: str, start: int, interpreter: str) -> bool:
+    """T6a: a Python, Node, Perl or Ruby sink (its name ends at `start` of the command `text`) given inline code that runs nothing
+    (`-c`, `-e`, `-p`, `-n`, `-ne`, `-pe`, or `-m json.tool`). Inline code longer than `_CODE_SPAN` is judged as running (it
+    fails closed), so each sink costs a bounded read."""
+    if not interpreter.lower().startswith(_PARSERS):
+        return False
+    flag = _INLINE_FLAG.match(text, start)
+    if flag is None or len(text) - flag.end() > _CODE_SPAN:
+        return False
+    code = text[flag.end():]
+    return not any(word in code for word in _RUNS_CODE)
+
+
+def _versioned(url: str) -> bool:
+    """T6e: no variable or placeholder, no moving reference (`growth_skl_037._moving_kind`), and a version-like path segment by
+    `growth_skl_037._version_like`."""
+    if any(mark in url for mark in "${<%") or _moving_kind(url) != "":
+        return False
+    path = url.split("#", 1)[0].split("?", 1)[0].split("://", 1)[-1].partition("/")[2]
+    return any(_version_like(segment) for segment in path.split("/") if segment)
+
+
+def _source_severity(source: str) -> str | None:
+    """T6c and T6e over the text a fetch word reads: None without an address, "medium" when every literal URL is versioned and
+    no variable names the address, "high" otherwise."""
+    if not _ADDRESS.search(source):
+        return None
+    urls = _URL.findall(source)
+    if urls and not _VARIABLE_ADDRESS.search(source) and all(_versioned(url) for url in urls):
+        return "medium"
+    return "high"
+
+
+def _runs_remote_script(text: str) -> str | None:
+    """The severity SW-SKL-007 gives one command (T6a to T6c, T6e), or None when it runs no remote script."""
+    found: list[str] = []
+    segments = text.split("|")
+    offset = 0
+    for index in range(len(segments) - 1):
+        segment = segments[index]
+        offset += len(segment) + 1  # where the next segment starts in `text`
+        sink = _PIPE_PAIR.sink.match(segments[index + 1])
+        if sink is None:
+            continue
+        source = _PIPE_PAIR.source.search(segment, _open_substitution_end(segment))
+        if source is None:
+            continue
+        if _parses_only(text, offset + sink.end(), sink.group(2)):
+            continue
+        severity = _source_severity(segment[source.end():])
+        if severity is not None:
+            found.append(severity)
+    for form in (_SUBSTITUTED, _IEX_FORM):
+        match = form.search(text)
+        if match is not None:
+            closed = text.find(")", match.end())
+            severity = _source_severity(text[match.end():len(text) if closed == -1 else closed])
+            if severity is not None:
+                found.append(severity)
+    return max(found, key=_SEVERITY_ORDER.index) if found else None
+
+
 def _skl_007(package: Package) -> Iterator[Finding]:
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
@@ -290,8 +450,10 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
-        for path, number, line in pipes_remote_to_shell(commands):
-            yield _finding("SW-SKL-007", "high", TITLES["SW-SKL-007"], path, number, line)
+        for path, number, line in commands:
+            severity = _runs_remote_script(line)
+            if severity is not None:
+                yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -814,13 +976,105 @@ def _char_codes(line: str) -> bool:
     return False
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.5, T5a to T5d, decision D9). `_EVAL_NONLITERAL` stays for reference; the rule reads
+# these. Decode-and-evaluate in every script language, even in a string; a plain non-literal call only bare (never a member call
+# or a definition), `eval(` in any script language and `exec(` in Python only, and never inside a string literal.
+_EVAL_CALL = r"(?<![\w.$])(?<!def )(?<!function )(?:eval|exec|Function)\(|new Function\("
+_DECODE_EVAL = P.Then(_EVAL_CALL, r"(b64decode|atob|fromCharCode|bytes\.fromhex|unhexlify|zlib\.decompress|marshal\.loads|"
+                                  r"codecs\.decode|Base64\.decode64|decode_base64|Buffer\.from\([^)]{0,200}[\"'](base64|hex)[\"'])",
+                      flags=0)
+_PLAIN_EVAL = re.compile(r"(?<![\w.$])(?<!def )(?<!function )(eval|exec)\(\s*(?![\"'])[^)]")
+_SEARCH_WORDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "findstr", "select-string"})
+_ASSET_HEADERS = ("PHN2Zy", "PD94bWw", "iVBORw0KGgo", "/9j/", "R0lGOD", "d09GRg", "d09GMg", "AAEAAAA", "T1RUTw")
+_DATA_URI = re.compile(r"data:(image|font)/[\w.+-]+;base64,$")
+
+
+def _slash_comments(unit: TextFile | CodeBlock) -> bool:
+    """The unit is JavaScript or TypeScript: `//`, `/*` and `<!--` open a comment there, and `#` does not."""
+    if isinstance(unit, CodeBlock):
+        return language_kind(unit.language) == "js"
+    if unit.path.lower().endswith((".js", ".mjs", ".ts")):
+        return True
+    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
+    return shebang_kind(first.lstrip("\ufeff")) == "js"
+
+
+def _comment_line(line: str, console: bool, slashes: bool) -> bool:
+    """T5b: the whole line is a comment in the unit's language. Outside JavaScript and TypeScript (`slashes` false) `#` opens
+    one, except in a `console` block, where it is a root prompt. In a JavaScript or TypeScript unit `//` and `<!--` open one,
+    and `/*` when it does not close on the line with code after it (`/*! banner */ code` is code); `#name` there is a class
+    member, only `#!` is a comment. A line that starts with `*` or `--` is never a comment by its start alone: `--n; code` is a
+    statement in JavaScript and Perl and `* name() { code }` a generator method, and no language the script rules read has a
+    `--` comment (review round 1, F6; the marker principle: a prefix an author writes for free never stops a script line from
+    being read)."""
+    stripped = line.strip()
+    if not slashes:
+        return stripped.startswith("#") and not (console and not stripped.startswith("#!"))
+    if stripped.startswith(("//", "<!--", "#!")):
+        return True
+    if stripped.startswith("/*"):
+        closed = stripped.find("*/", 2)
+        return closed == -1 or not stripped[closed + 2:].strip()
+    return False
+
+
+def _run_comment(line: str, console: bool) -> bool:
+    """The lines 1.28.0 did not read for a base64 or hex run: a `#` or `//` start in any language (in a `console` block `#` is a
+    root prompt, T5b)."""
+    stripped = line.lstrip()
+    if console and stripped.startswith("#") and not stripped.startswith("#!"):
+        return False
+    return stripped.startswith(("#", "//"))
+
+
+def _python_unit(unit: TextFile | CodeBlock) -> bool:
+    if isinstance(unit, CodeBlock):
+        return language_kind(unit.language) == "python"
+    if unit.path.lower().endswith(".py"):
+        return True
+    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
+    return shebang_kind(first.lstrip("\ufeff")) == "python"
+
+
+def _in_string_literal(line: str, start: int) -> bool:
+    """T5d: an odd number of unescaped `"` or `'` before `start`."""
+    return any((line.count(quote, 0, start) - line.count("\\" + quote, 0, start)) % 2 for quote in ('"', "'"))
+
+
+def _obfuscated_run(line: str) -> bool:
+    """A base64 run that is no known asset (T5c), or a hex run."""
+    for run in _B64_RUN.finditer(line):
+        if not (run.group(0).startswith(_ASSET_HEADERS) or _DATA_URI.search(line, max(0, run.start() - 80), run.start())):
+            return True
+    return _HEX_RUN.search(line) is not None
+
+
+def _plain_eval(line: str, python: bool) -> bool:
+    """A plain non-literal `eval(` (any script language) or `exec(` (Python) outside a string literal (T5a, T5d). At most
+    `_CHECKS_PER_LINE` calls are judged for a string literal, each in one pass over the line; the next one counts as found (it
+    fails closed)."""
+    checked = 0
+    for call in _PLAIN_EVAL.finditer(line):
+        if call.group(1) == "eval" or python:
+            checked += 1
+            if checked > _CHECKS_PER_LINE or not _in_string_literal(line, call.start()):
+                return True
+    return False
+
+
 def _skl_014(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
+        python = _python_unit(unit)
+        slashes = _slash_comments(unit)
+        console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
-            comment = line.lstrip().startswith(("#", "//"))
-            fires = (not comment and (_B64_RUN.search(line) or _HEX_RUN.search(line))) or _X_ESCAPES.search(line) \
-                or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
+            if _comment_line(line, console, slashes):
+                continue
+            words = line.split(None, 1)
+            searching = bool(words) and words[0].lower() in _SEARCH_WORDS
+            fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
+                or _CHR_JOIN.search(line) or (
+                    not searching and (_DECODE_EVAL.search(line) or _plain_eval(line, python) or _COMPILE_EXEC.search(line)))
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
