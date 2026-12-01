@@ -19,7 +19,6 @@ from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
-from spellwarden_scan.rules.growth_skl_037 import _moving_kind, _version_like
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
 
 _I = re.IGNORECASE
@@ -593,20 +592,13 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
             yield path, number, text
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.6, T6a to T6c, T6e): the SW-SKL-007 test of the skill rules. The pipe is cut with
-# `_PIPED`'s own source and sink; a pair is kept only when the sink runs code, the source is outside a `$( )` or backtick span
-# still open at the `|`, and the source names an address. `pipes_remote_to_shell` stays as it was for SW-CFG-005 and SW-SKL-032.
+# 1.29.0 (engine 1.29.0 false-positives spec 5.6, T6b; T6a, T6c and T6e, a sink that only parses, a fetch with no address and a grade
+# for a versioned URL, are left out by the release gate): the SW-SKL-007 test of the skill rules. The pipe is cut with `_PIPED`'s own
+# source and sink, and the source is searched only after a `$( )` or backtick span still open at the `|`. `pipes_remote_to_shell`
+# stays as it was for SW-CFG-005 and SW-SKL-032.
 _PIPE_PAIR = _PIPED.matchers[0]
 _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
-_CODE_SPAN = 4096
-_INLINE_FLAG = re.compile(r"\s+(?:-(?:ne|pe|c|e|p|n)\b|-m\s+json\.tool\b)")
-_PARSERS = ("python", "node", "perl", "ruby")
-_RUNS_CODE = ("exec(", "eval(", "compile(", "Function(", "system(", "subprocess", "child_process", "os.system", "popen", "`")
-# a variable address is `$NAME`, `${`, `$(`, a positional parameter (`$1`, `$@`, `$*`), `%NAME%` or `$env:`
-_ADDRESS = re.compile(r"https?://|[A-Za-z0-9-]\.[A-Za-z0-9]|\$[A-Za-z0-9_{(@*]|%[A-Za-z_]+%|\$env:", _I)
-_VARIABLE_ADDRESS = re.compile(r"\$[A-Za-z0-9_{(@*]|%[A-Za-z_]+%|\$env:", _I)
-_URL = re.compile(r"https?://[^\s\"'`()|;<>]+", _I)
 
 
 def _open_substitution_end(segment: str) -> int:
@@ -620,66 +612,16 @@ def _open_substitution_end(segment: str) -> int:
     return start
 
 
-def _parses_only(text: str, start: int, interpreter: str) -> bool:
-    """T6a: a Python, Node, Perl or Ruby sink (its name ends at `start` of the command `text`) given inline code that runs nothing
-    (`-c`, `-e`, `-p`, `-n`, `-ne`, `-pe`, or `-m json.tool`). Inline code longer than `_CODE_SPAN` is judged as running (it
-    fails closed), so each sink costs a bounded read."""
-    if not interpreter.lower().startswith(_PARSERS):
-        return False
-    flag = _INLINE_FLAG.match(text, start)
-    if flag is None or len(text) - flag.end() > _CODE_SPAN:
-        return False
-    code = text[flag.end():]
-    return not any(word in code for word in _RUNS_CODE)
-
-
-def _versioned(url: str) -> bool:
-    """T6e: no variable or placeholder, no moving reference (`growth_skl_037._moving_kind`), and a version-like path segment by
-    `growth_skl_037._version_like`."""
-    if any(mark in url for mark in "${<%") or _moving_kind(url) != "":
-        return False
-    path = url.split("#", 1)[0].split("?", 1)[0].split("://", 1)[-1].partition("/")[2]
-    return any(_version_like(segment) for segment in path.split("/") if segment)
-
-
-def _source_severity(source: str) -> str | None:
-    """T6c and T6e over the text a fetch word reads: None without an address, "medium" when every literal URL is versioned and
-    no variable names the address, "high" otherwise."""
-    if not _ADDRESS.search(source):
-        return None
-    urls = _URL.findall(source)
-    if urls and not _VARIABLE_ADDRESS.search(source) and all(_versioned(url) for url in urls):
-        return "medium"
-    return "high"
-
-
 def _runs_remote_script(text: str) -> str | None:
-    """The severity SW-SKL-007 gives one command (T6a to T6c, T6e), or None when it runs no remote script."""
-    found: list[str] = []
+    """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b)."""
     segments = text.split("|")
-    offset = 0
     for index in range(len(segments) - 1):
         segment = segments[index]
-        offset += len(segment) + 1  # where the next segment starts in `text`
-        sink = _PIPE_PAIR.sink.match(segments[index + 1])
-        if sink is None:
+        if _PIPE_PAIR.sink.match(segments[index + 1]) is None:
             continue
-        source = _PIPE_PAIR.source.search(segment, _open_substitution_end(segment))
-        if source is None:
-            continue
-        if _parses_only(text, offset + sink.end(), sink.group(2)):
-            continue
-        severity = _source_severity(segment[source.end():])
-        if severity is not None:
-            found.append(severity)
-    for form in (_SUBSTITUTED, _IEX_FORM):
-        match = form.search(text)
-        if match is not None:
-            closed = text.find(")", match.end())
-            severity = _source_severity(text[match.end():len(text) if closed == -1 else closed])
-            if severity is not None:
-                found.append(severity)
-    return max(found, key=_SEVERITY_ORDER.index) if found else None
+        if _PIPE_PAIR.source.search(segment, _open_substitution_end(segment)) is not None:
+            return "high"
+    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM.search(text) else None
 
 
 def _skl_007(package: Package) -> Iterator[Finding]:
