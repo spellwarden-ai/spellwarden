@@ -33,8 +33,8 @@ CASES += [(P.EXAMPLE_VALUE, "INSERT_"), (P.SECRET_PATH_SHAPES, ".ssh/a"), (skill
           (skill._SHELL_SEND, "curl "), (skill._NC_COMMAND, "| ")]
 CASES += [(skill._DECODE_EVAL, "eval("), (skill._PLAIN_EVAL, "eval("), (skill._ADDRESS, "%a"), (skill._SKIP_WORDS, "skip "),
           (skill._THIRD_PERSON, "agents ")]  # 1.29.0: the matchers of T5, T6 and T8
-CASES += [(skill._CALL_CONTEXT, "curlx "), (skill._FETCH_URL, "https://"),
-          (skill._SINGLE_LABEL, "a-")]  # 1.29.0: T7, T12
+CASES += [(skill._FETCH_URL, "https://"),
+          (skill._SINGLE_LABEL, "a-")]  # 1.29.0: T12
 
 
 def _line(token: str) -> str:

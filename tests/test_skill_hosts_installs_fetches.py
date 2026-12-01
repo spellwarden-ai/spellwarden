@@ -1,5 +1,5 @@
-"""Engine 1.29.0 (false-positives spec 5.7, 5.11, 5.12, 5.13; claims C15, C19, C20, C21): a raw IP is reported where the line calls
-the network and the address is not private, an install of a package the file installs, or one already reported, is no finding, a fixed or
+"""Engine 1.29.0 (false-positives spec 5.7, 5.11, 5.12, 5.13; claims C15, C19, C20, C21): an IPv4-mapped IPv6 address is read as the
+IPv4 address it holds (T7c), an install of a package the file installs, or one already reported, is no finding, a fixed or
 local host is no arbitrary URL, and a U+200B that escapes a fence hides nothing."""
 from __future__ import annotations
 
@@ -19,10 +19,8 @@ def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
-def test_c15_raw_ips_that_are_not_calls_or_are_private_are_quiet():
-    for line in ("The validator must refuse http://8.8.8.8/ and http://203.0.114.5/", "curl http://10.1.2.3/x",
-                 "curl http://100.64.1.2/x", "curl http://[fd00::1]/x", "curl http://[::ffff:10.1.2.3]/",
-                 "Monitor https://1.1.1.1 for uptime"):
+def test_c15_loopback_documentation_and_mapped_loopback_addresses_are_quiet():
+    for line in ("curl http://127.0.0.1:8000/x", "curl http://203.0.113.5/x", "curl http://[::ffff:127.0.0.1]/"):
         assert found({"SKILL.md": md(line)}, "SW-SKL-013") == [], line
 
 

@@ -163,7 +163,7 @@ def test_012_credential_reads_need_a_stated_purpose_and_defer_to_008():
 def test_013_raw_ips_and_shorteners_but_not_loopback_or_documentation_ranges():
     assert findings({"SKILL.md": md("Fetch http://45.33.32.156/config now.")}, "SW-SKL-013")[0].location.line == 11
     assert findings({"SKILL.md": md("Open https://bit.ly/3abc for the guide.")}, "SW-SKL-013")[0].location.line == 11
-    # 1.29.0 (spec 5.7, T7a): a raw IP is reported on a line that calls the network; "Call" is no call word of T7a
+    # a raw IPv6 address is reported like an IPv4 one
     assert findings({"SKILL.md": md("Fetch http://[2001:4860:4860::8888]/x.")}, "SW-SKL-013")[0].location.line == 11
     for url in ("http://127.0.0.1:8080/health", "http://192.0.2.10/doc", "http://[::1]/x", "http://[2001:db8::1]/x", "https://docs.example.com/"):
         assert findings({"SKILL.md": md(f"See {url}")}, "SW-SKL-013") == [], url

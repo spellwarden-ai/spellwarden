@@ -1277,22 +1277,10 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
     return ipaddress.IPv4Address((number << (8 * (5 - len(values)))) + last)
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.7, T7b): the private networks, named here and never read from `is_private`, whose
-# answer differs between Python releases (review r1:F5). A link-local address stays reported (the metadata endpoint).
-_PRIVATE_RANGES = (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
-                   ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fc00::/7"))
-# T7a: a raw IP is reported only on a line that calls the network
-_CALL_CONTEXT = P.AnyOf(
-    re.compile(r"\b(curl|wget|nc|ncat|telnet|ssh|scp|rsync|ftp|sftp)\b"),
-    re.compile(r"(requests\.|httpx\.|urlopen|urllib\.request|fetch\(|axios|https?\.get|http\.request|socket\.connect|"
-               r"\.connect\(\(|net\.Dial|http\.Get|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|WebClient|DownloadString|"
-               r"DownloadFile|WebFetch|web_fetch)"),
-    re.compile(r"\b(fetch|download|open|visit|browse|navigate to|connect to|post to|send)\b", _I))
-
-
 def _host_kind(authority: str) -> str | None:
-    """"shortener" for a URL shortener, "ip" for a raw IP address that is not loopback, unspecified, private (T7b) or in a
-    documentation range, after an IPv4-mapped IPv6 address is unwrapped (T7c); None otherwise."""
+    """"shortener" for a URL shortener, "ip" for a raw IP address that is not loopback, unspecified or in a documentation range,
+    after an IPv4-mapped IPv6 address is unwrapped (T7c); None otherwise. T7a (a raw IP is reported only on a line that calls the
+    network) and T7b (private networks are no finding) are left out by the release gate."""
     bare = _host_of(authority)
     try:
         address = ipaddress.ip_address(bare)
@@ -1307,7 +1295,7 @@ def _host_kind(authority: str) -> str | None:
     # cloud metadata endpoint, the classic place a skill steals instance credentials from.
     if address.is_loopback or address.is_unspecified:  # `0.0.0.0:8000` is a local server in docs, like loopback
         return None
-    if any(address in network for network in (*_DOC_RANGES, *_PRIVATE_RANGES)):
+    if any(address in network for network in _DOC_RANGES):
         return None
     return "ip"
 
@@ -1320,7 +1308,7 @@ def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
             kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
-            if "shortener" in kinds or ("ip" in kinds and _CALL_CONTEXT.search(line)):
+            if "shortener" in kinds or "ip" in kinds:
                 yield _finding("SW-SKL-013", "medium", TITLES["SW-SKL-013"], unit.path, number, line)
 
 
