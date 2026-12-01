@@ -10,6 +10,7 @@ import os
 import time
 
 import pytest
+from conftest import make_package
 
 from spellwarden_scan import RuleSet, normalise, scan_skill_package
 from spellwarden_scan.evidence import mask_credentials
@@ -73,6 +74,25 @@ def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
     skill._segment_destructive(_line("rm -rf a "))
     skill._segment_destructive(_line("echo $(x) & "))
     skill._writes_config_name(_line("os.rename(a, "), {"a"})
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["echo rm -rf a | " * 40_000, "echo a |& " * 60_000, "echo a | sudo -u x env A=1 " * 20_000,
+                                  "echo " + "a" * N + " | sh", "echo a | python3 " + "-W x " * 60_000, "echo a | sh " + "&" * N,
+                                  "az " + "--x delete " * 50_000, "az " + '"' * N, "az " + "'\"" * 150_000, "az " + "delete" * 50_000,
+                                  "rm -rf " + "a/$(b)/c " * 40_000, "rm -rf " + "{" * N, "rm -rf build " + "$" * N,
+                                  "function log " * 40_000, "log() " * 60_000, "log" + " " * N + "(", ";" * N + "log()"],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_the_destructive_segment_helpers_read_a_line_once(text):
+    """Review round 1 (r1:F5, rm operand, r0:F8): the pipeline flags are one backward pass, a stage is read once, the `az` words
+    are read once, an operand is a character scan and the function definitions are found by a bounded regex."""
+    started = time.perf_counter()
+    skill._command_destructive(text)
+    skill._segment_destructive(text, frozenset({"log"}), True)
+    skill._az_deletes(text)
+    skill._stages(text)
+    skill._interprets(text)
+    skill._helper_names(Package.build(make_package({"scripts/a.sh": text + "\n"})).scripts())
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

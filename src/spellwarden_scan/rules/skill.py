@@ -611,8 +611,10 @@ _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|aft
                         r"if the user wants|only after)", _I)
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10b to T10g; T10a, a target the file created, is left out by the release gate). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
 # command is dropped only when every destructive form it holds is excused. T10d added the review's two confirmation words above.
-_PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "log", "logger", "info", "warn", "error",
-                       "die", "say"})
+# Review round 1 (r1:F5): only a real printer or searcher; `log`, `info`, `warn`, `error`, `die` and `say` are names an author
+# defines (`log() { eval "$@"; }`), so each prints only in a file that defines no function of that name (`_helper_names`).
+_PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "logger"})
+_HELPERS = frozenset({"log", "info", "warn", "error", "die", "say"})
 _PRINT_CALLS = ("print(", "console.log(")
 _RM = re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
 _TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
@@ -630,25 +632,30 @@ def _operand(token: str) -> str:
 
 
 def _relative(path: str) -> bool:
-    """T10b: a literal path below the working directory: no leading `/`, `~` or `$` (a variable is no literal path), no `..`
-    segment, no glob character, and at least one segment that is a name. `.` and `./` are the working directory itself, which no
-    command of the file made, so `mkdir -p . && rm -rf ./*` stays found (review round 1, F13)."""
-    if not path or path.startswith(("/", "~", "$")) or any(char in path for char in "*?["):
+    """T10b: a literal path below the working directory: no leading `/` or `~`, no `..` segment, no glob character, no `$`, backtick,
+    parenthesis, brace or backslash anywhere (a variable, a substitution or an expansion is no literal path: `a/$(cat t)/dist` can
+    be `a/../../dist`; review round 1), and at least one segment that is a name. `.` and `./` are the working directory itself,
+    which no command of the file made, so `mkdir -p . && rm -rf ./*` stays found (review round 1, F13)."""
+    if not path or path.startswith(("/", "~")) or any(char in path for char in "*?[$`(){}\\"):
         return False
     segments = path.split("/")
     return ".." not in segments and any(segment not in ("", ".") for segment in segments)
 
 
-def _rm_excused(segment: str) -> bool:
-    """T10b: every operand of the `rm` is relative with a last segment in `P.REGENERABLE` (T10a, a target the file created, is left
-    out by the release gate). An operand empty after the trailing `/` or `/*` is removed (`/`, `/*`) is never excused."""
+def _rm_excused(segment: str) -> tuple[int, int] | None:
+    """T10b: where an `rm -rf` whose every operand is relative with a last segment in `P.REGENERABLE` starts and where its operands
+    end, `None` when it is any other (T10a, a target the file created, is left out by the release gate). An operand empty after the
+    trailing `/` or `/*` is removed (`/`, `/*`) is never excused. The operands are the words after the `rm` up to the end of the
+    segment, so the caller reads what stands past them as it reads the rest of the segment (review round 1)."""
     match = _RM.search(segment)
     if match is None:
-        return False
+        return None
     operands = [_operand(word) for word in segment[match.end():].split() if not word.startswith("-")]
     if not operands or not all(operands):
-        return False
-    return all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands)
+        return None
+    if not all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands):
+        return None
+    return match.start(), len(segment.rstrip())
 
 
 # T10e: where a command or process substitution opens (`$(`, `<(`, `>(`, a backtick): the shell runs it before the printer prints
@@ -659,32 +666,108 @@ _DESTRUCTIVE_CUT = re.compile(r"\|\|?|&&|;|(?<![&>])&(?![&>])")
 # The one form of `_DESTRUCTIVE` that holds cut characters itself: no segment of it matches, so it is judged on the whole command
 _FORK_BOMB = re.compile(r":\(\)\{ :\|:& \};:")
 _AZ = re.compile(r"\baz\s")
-_OPTION = re.compile(r"\s-")
+# review round 0, F8: the words of the rest of an `az` command, a quoted string being one word
+_WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|\S)+""")
+# options that take no value, so the word after one is a subcommand word
+_AZ_FLAGS = frozenset(("--only-show-errors", "--debug", "--verbose", "--yes", "-y", "--no-wait", "--no-prompt", "--help", "-h"))
 
 
-def _segment_destructive(segment: str) -> bool:
-    """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs."""
+def _az_deletes(rest: str) -> bool:
+    """T10g, review round 0, F8: `delete` is a subcommand word of the `az` command whose words (after `az`) are `rest`: a word
+    `delete` that is not the value of the option before it. Global options and their values come before the subcommand words
+    (`az --subscription S group delete`), so the words are not cut at the first option; `--eviction-policy Delete` is a value."""
+    previous = ""
+    for word in _WORD.finditer(rest):
+        if (text := word.group()).strip("\"'").lower() == "delete" and not (
+                previous.startswith("-") and "=" not in previous and previous not in _AZ_FLAGS):
+            return True
+        previous = text
+    return False
+
+
+# review round 1, F5: the words after which a later pipe stage is read as an interpreter, whatever it is given on its input
+_SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh", "eval", "xargs", "source", "."))
+_COMPOUND = frozenset(("{", "(", "while", "for", "until", "if", "case", "do", "then", "!"))
+_RUNNER = re.compile(r"(?:python[0-9.]*|node|nodejs|perl|ruby)")
+_CODE_OPTION = re.compile(r"-[A-Za-z]*[cep]|-|--(?:eval|print|command)")
+
+
+def _interprets(stage: str) -> bool:
+    """Review round 1, F5: whether the pipe stage `stage` runs what it reads: a shell (`sh`, `bash`, ... behind `sudo [options]`,
+    `env`, `NAME=value`), `eval`, `xargs`, `source`, `.`, a compound command or group (read as an interpreter, as its body is
+    not parsed) or `python`, `node`, `perl` or `ruby` given code (`-c`, `-e`, `-`) or no script to read, so its input is the code."""
+    words = stage.split()
+    name = _command_word(words)
+    if name in _SHELLS or name in _COMPOUND or name.startswith(("(", "{")):
+        return True
+    if _RUNNER.fullmatch(name):
+        at = next(index for index, word in enumerate(words) if word.lstrip("\\").rsplit("/", 1)[-1].lower() == name)
+        rest = words[at + 1:]
+        return not any(not word.startswith("-") for word in rest) or any(_CODE_OPTION.fullmatch(word) for word in rest)
+    return False
+
+
+def _stages(text: str) -> list[tuple[str, bool]]:
+    """Review round 1, F5: `text` cut at `_DESTRUCTIVE_CUT`, each segment with whether a later stage of the same pipeline (the
+    segments joined by a single `|`, or `|&`) is an interpreter. One backward pass, so a long pipeline is read once."""
+    parts: list[str] = []
+    operators: list[str] = []
+    start = 0
+    for cut in _DESTRUCTIVE_CUT.finditer(text):
+        operator = cut.group()
+        if operator == "&" and operators and operators[-1] == "|" and not text[start:cut.start()].strip():
+            start = cut.end()  # `|&`: the pipe of standard error too
+            continue
+        parts.append(text[start:cut.start()])
+        operators.append(operator)
+        start = cut.end()
+    parts.append(text[start:])
+    fed = [False] * len(parts)
+    for index in range(len(parts) - 2, -1, -1):
+        if operators[index] == "|":
+            fed[index] = fed[index + 1] or _interprets(parts[index + 1])
+    return list(zip(parts, fed, strict=True))
+
+
+def _segment_destructive(segment: str, defined: frozenset[str] = frozenset(), fed: bool = False) -> bool:
+    """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs. `defined` holds
+    the helper names (`_HELPERS`) the file defines as functions, which print nothing; `fed` says a later stage of the pipeline
+    runs what this one prints (`_stages`), so the printed text is a command."""
     trap = _TRAP.match(segment)
     if trap is not None:
-        return any(_segment_destructive(part) for part in _DESTRUCTIVE_CUT.split(trap.group(2)))
+        return _command_destructive(trap.group(2), defined)
     if not _DESTRUCTIVE.search(segment):
         return False
     words = segment.split()
     head = words[0].lower() if words else ""
-    if head in _PRINTERS or segment.lstrip().startswith(_PRINT_CALLS):
+    if not fed and (head in _PRINTERS or (head in _HELPERS and head not in defined)
+                    or segment.lstrip().startswith(_PRINT_CALLS)):
         # printed or searched text is no command, but everything from the first substitution on is read as one (nested or not)
         opened = _SUBSTITUTION.search(segment)
         return opened is not None and _DESTRUCTIVE.search(segment, opened.start()) is not None
     residual = _FORCE_SAFE.sub("", segment)
     az = _AZ.search(residual)  # the `az` command word itself, never `az` inside another word (`azure-cli`)
-    if az is not None:
-        cut = _OPTION.search(residual, az.start())
-        end = len(residual) if cut is None else cut.start()
-        if not _DELETE_WORD.search(residual, az.start(), end):
-            residual = residual[:end] + _DELETE_WORD.sub("", residual[end:])
-    if _rm_excused(residual):
-        residual = residual[:_RM.search(residual).start()]
+    if az is not None and not _az_deletes(residual[az.end():]):
+        residual = residual[:az.end()] + _DELETE_WORD.sub("", residual[az.end():])
+    excused = _rm_excused(residual)
+    if excused is not None:
+        residual = residual[:excused[0]] + residual[excused[1]:]  # the text after the operands is read too
     return _DESTRUCTIVE.search(residual) is not None
+
+
+def _command_destructive(text: str, defined: frozenset[str] = frozenset()) -> bool:
+    """Whether any segment of the command `text` is destructive (`_segment_destructive`), each with its pipeline."""
+    return any(_segment_destructive(segment, defined, fed) for segment, fed in _stages(text))
+
+
+_FUNCTION = re.compile(r"(?:^|[\s;&|{(])(?:function\s+(" + "|".join(sorted(_HELPERS)) + r")\b|(" + "|".join(sorted(_HELPERS))
+                       + r")\s*\(\s*\))")
+
+
+def _helper_names(units: Iterable[TextFile | CodeBlock]) -> frozenset[str]:
+    """Review round 1, F5: the `_HELPERS` names a file defines as shell functions (`log() {`, `function die`) in its script units."""
+    return frozenset(name for unit in units for _, _, line in _numbered(unit) for found in _FUNCTION.finditer(line)
+                     for name in found.groups() if name)
 
 
 def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
@@ -715,17 +798,26 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
+    by_path: dict[str, list[TextFile | CodeBlock]] | None = None
+    defined: dict[str, frozenset[str]] = {}
     for unit in package.scripts():
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)
         for index, (path, number, line) in enumerate(entries):
             if not _DESTRUCTIVE.search(line):
                 continue
-            window = above + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
+            # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
+            prose = above if number - getattr(unit, "first_line", number) < 3 else []
+            window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
             if any(_CONFIRMED.search(text) for text in window):
                 continue
-            segments = _DESTRUCTIVE_CUT.split(line)
-            if not (_FORK_BOMB.search(line) or any(_segment_destructive(segment) for segment in segments)):
+            if path not in defined:
+                if by_path is None:
+                    by_path = {}
+                    for other in package.scripts():
+                        by_path.setdefault(other.path, []).append(other)
+                defined[path] = _helper_names(by_path.get(path, ()))
+            if not (_FORK_BOMB.search(line) or _command_destructive(line, defined[path])):
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 

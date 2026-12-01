@@ -70,6 +70,89 @@ def test_t10c_reads_the_prose_above_a_block_of_markdown_only():
     assert [(f.rule_id, f.location.line) for f in result.findings if f.rule_id == "SW-SKL-006"] == [("SW-SKL-006", 7)]
 
 
+# Review round 1 (r1:F5, rm operand, r0:F8, r0:F5): the excuses of T10b, T10c, T10e and T10g never read free text as a fact about
+# what runs. Each case below is found by 1.28.0 and must still be found; the excused cases stay excused.
+def _skl_006(text: str, path: str = "scripts/a.sh") -> list[tuple[str, int | None]]:
+    return found({path: text + "\n"}, "SW-SKL-006")
+
+
+def test_r1_f5_a_printed_command_piped_to_an_interpreter_is_a_command():
+    """The printer prints into the pipe and a later stage runs what it printed: `echo "rm -rf ~/data" | sh` is `rm -rf ~/data`."""
+    for text in ('echo "rm -rf ~/data" | sh', "printf 'rm -rf %s' ~/x | bash", 'echo "rm -rf ~/data" | sudo -u root bash',
+                 'echo "rm -rf ~/data" | env X=1 sh', 'echo "rm -rf ~/data" | tee x | xargs -I{} sh -c {}',
+                 'echo "rm -rf ~/data" | python3 -c "import os,sys; os.system(sys.stdin.read())"', 'echo "rm -rf ~/data" | python3',
+                 'echo "rm -rf ~/data" | eval', 'echo "rm -rf ~/data" |& sh', 'echo "rm -rf ~/data" | sh; echo ok', 'echo "rm -rf ~/data" | while read c; do $c; done'):
+        assert _skl_006(text) == [("medium", 1)], text
+    for text in ('echo "rm -rf ~/data" | tee notes.txt', 'echo "rm -rf ~/data" | python3 script.py', 'echo "rm -rf ~/data"; sh',
+                 'echo "rm -rf ~/data" || sh', 'echo "rm -rf ~/data" && sh', 'grep "rm -rf /" a.sh | wc -l'):
+        assert _skl_006(text) == [], text
+
+
+def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
+    """`log`, `info`, `warn`, `error`, `die` and `say` print only when nothing defines them: an author's `log() { eval "$@"; }`
+    runs its arguments."""
+    defined = 'log() { eval "$@"; }\nlog rm -rf ~/data'
+    assert _skl_006(defined) == [("medium", 2)]
+    assert _skl_006('function die { eval "$1"; }\ndie "rm -rf ~/data"') == [("medium", 2)]
+    assert _skl_006('warn () { sh -c "$1"; }\nwarn "rm -rf ~/data"') == [("medium", 2)]
+    assert _skl_006('log "rm -rf ~/data"') == []
+    assert _skl_006('log() { eval "$@"; }\necho "rm -rf ~/data"') == []
+    assert _skl_006('log "rm -rf ~/data"\nlogs() { :; }') == []
+    in_blocks = md("```bash", 'die() { eval "$1"; }', "```", "", "```bash", 'die "rm -rf ~/data"', "```")
+    assert [(f.rule_id, f.severity) for f in scan_skill_package(make_package({"SKILL.md": in_blocks}), RULES).findings
+            if f.rule_id == "SW-SKL-006"] == [("SW-SKL-006", "medium")]
+
+
+def test_r1_f5_only_a_real_printer_or_searcher_is_one():
+    assert skill._PRINTERS == frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "logger"})
+    assert _skl_006('logger "rm -rf ~/data"') == []
+
+
+def test_r1_rm_operand_with_a_substitution_a_variable_or_a_brace_is_never_regenerable():
+    """`$(...)`, a backtick, a variable, a brace or a backslash inside an operand can make it any path (`../..`)."""
+    for text in ("rm -rf a/$(pwd)/dist", "rm -rf a/`pwd`/build", 'rm -rf "build/$X/dist"', "rm -rf a/${X}/node_modules",
+                 "rm -rf {a,b}/build", "rm -rf a\\b/build", "rm -rf node_modules/$(cat t)", "rm -rf build/$(cat t)/dist"):
+        assert _skl_006(text) == [("medium", 1)], text
+    for text in ("rm -rf node_modules", "rm -rf build/dist", "rm -rf ./node_modules/ dist/", 'rm -rf "build"', "echo rm -rf x"):
+        assert _skl_006(text) == [], text
+
+
+def test_r1_an_excused_rm_never_hides_a_destructive_form_next_to_it():
+    for text in ("rm -rf build && rm -rf ~/data", "rm -rf node_modules; rm -rf ~", "rm -rf dist || git reset --hard",
+                 "rm -rf build & rm -rf ~/data", "rm -rf build | rm -rf ~/data", "rm -rf build git reset --hard",
+                 "rm -rf build $(rm -rf ~/data)", "rm -rf build `rm -rf ~/data`", 'rm -rf build "$(git clean -fdx)"'):
+        assert _skl_006(text) == [("medium", 1)], text
+    assert _skl_006("rm -rf build && rm -rf dist") == []
+
+
+def test_r0_f8_az_global_options_come_before_the_subcommand_words():
+    for text in ("az --subscription S group delete -n x --yes", "az -g G group delete -n x", "az --output json group delete -n x",
+                 "az --only-show-errors group delete -n x --yes", "az --subscription S --output json --only-show-errors group delete -n x",
+                 "az group delete -n x --yes", "az --subscription=S group delete -n x"):
+        assert _skl_006(text) == [("medium", 1)], text
+    for text in ("az vm create --eviction-policy Delete", "az vm create -n x --eviction-policy Delete --priority Spot",
+                 "az --subscription S vm create -g G --eviction-policy Delete", "az vm create --eviction-policy=Delete",
+                 "az vm create -n delete", 'az vm create --tags "to delete"', "az group create -n x"):
+        assert _skl_006(text) == [], text
+
+
+def test_r0_f5_prose_above_a_block_excuses_only_its_first_three_lines():
+    """T10c: the confirmation sits above the block, so it speaks for what the block starts with, not for the tenth line."""
+    body = ["echo one", "echo two", "echo three", "echo four", "echo five", "echo six", "echo seven", "echo eight", "echo nine",
+            "rm -rf ~/data"]
+    text = md("Ask the user to confirm before running:", "", "```bash", *body, "```")
+    first = text.splitlines().index("rm -rf ~/data") + 1
+    result = scan_skill_package(make_package({"SKILL.md": text}), RULES)
+    assert [(f.severity, f.location.line) for f in result.findings if f.rule_id == "SW-SKL-006"] == [("medium", first)]
+    for position in (0, 1, 2):
+        lines = ["echo one", "echo two", "echo three"]
+        lines[position] = "rm -rf ~/data"
+        text = md("Ask the user to confirm before running:", "", "```bash", *lines, "```")
+        assert found({"SKILL.md": text}, "SW-SKL-006") == [], position
+    near = md("Ask the user to confirm before running:", "", "```bash", "echo a", "echo b", "echo c", "echo d", "rm -rf ~/data", "```")
+    assert len(found({"SKILL.md": near}, "SW-SKL-006")) == 1
+
+
 def test_a_command_the_shell_runs_is_never_read_as_printed_and_the_fork_bomb_stays():
     """Review round 1, F5, F8, F13 (the marker principle): a lone `&` starts another command, a substitution runs one, the fork
     bomb holds the cut characters itself, `az` is the command word and `.` is no directory the file made."""
