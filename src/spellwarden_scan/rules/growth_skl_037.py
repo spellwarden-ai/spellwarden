@@ -247,6 +247,19 @@ def _version_like(segment: str) -> bool:
     return len(low) >= 8 and low[:4].isdigit() and low[4] in "-._" and low[5:7].isdigit()
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.14, T14a): an upper-case path segment that has `VERSION`, `VER` or `TAG` as one of
+# its words (the parts between `_`) is a placeholder for a version: `/VERSION/`, `/RELEASE_TAG/`, `/TOOL_VERSION/`. A word, never a
+# substring (`SERVER`, `STAGING` and `LATEST` are none). SW-SKL-007's grade reads `_version_like` alone. T14b (cargo subcommands that
+# run nothing of a clone) is left out after the Fable reviews of 2026-12-01: an alias, a toolchain or a `PATH` set anywhere can make
+# `cargo init` run the clone's code.
+_PLACEHOLDER_SEGMENT = re.compile(r"[A-Z][A-Z0-9_]*")
+_VERSION_WORDS = frozenset({"VERSION", "VER", "TAG"})
+
+
+def _version_placeholder(segment: str) -> bool:
+    return _PLACEHOLDER_SEGMENT.fullmatch(segment) is not None and not _VERSION_WORDS.isdisjoint(segment.split("_"))
+
+
 def _moving_kind(url: str, latest: bool = False) -> str:
     """`"strong"` for an explicit moving reference (`releases/latest`, a raw default-branch path, a branch archive),
     `"weak"` for a path with no version segment at all, `""` when the URL is pinned or not a URL. With `latest` (the
@@ -281,7 +294,7 @@ def _moving_kind(url: str, latest: bool = False) -> str:
         if lows[2:4] == ["refs", "heads"] and lows[4:5] and lows[4] in ("main", "master", "head"):
             return "strong"
         return ""
-    return "" if any(_version_like(part) for part in segments) else "weak"
+    return "" if any(_version_like(part) or _version_placeholder(part) for part in segments) else "weak"
 
 
 def _moving(url: str, latest: bool = False) -> bool:

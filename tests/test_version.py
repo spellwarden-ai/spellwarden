@@ -1,5 +1,6 @@
-"""The current release is 1.28.0, in which an executable file read as Markdown whose first line starts with `#!` is read as a script
-and the command's reports group the findings in tests and fixtures (rules version 2026.11.12, 68 rules); 1.27.0 made SW-SKL-010 report
+"""The current release is 1.29.0, in which the skill rules drop or lower the false findings they gave vendor skill repositories
+(rules version 2026.12.1, 68 rules); 1.28.0 read an executable file whose first line starts with `#!` as a script even as Markdown
+and the command's reports group the findings in tests and fixtures (rules version 2026.11.12); 1.27.0 made SW-SKL-010 report
 binary content only, read a readable text file listed as executable as a script and added `in_tests_or_fixtures` (rules version
 2026.11.11); 1.26.0 links the Markdown report back to
 the rule pages and the dashboard without changing a rule
@@ -36,9 +37,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.28.0"
+    assert __version__ == "1.29.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.11.12"
+    assert RULES_VERSION == "2026.12.1"
     assert len(RuleSet.baseline()) == 68
 
 
@@ -49,7 +50,9 @@ def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_num
 
     parts = tuple(int(part) for part in RULES_VERSION.split("."))
     assert len(parts) == 3 and parts > (2026, 11, 9)
-    assert _version(RULES_VERSION) > _version("2026.11.9") and RULES_VERSION < "2026.11.9"
+    assert _version(RULES_VERSION) > _version("2026.11.9")
+    # the pitfall itself, on the two literals (as text 2026.12.1 sorts after 2026.11.9 already, so the current value cannot show it)
+    assert "2026.11.10" < "2026.11.9" and _version("2026.11.10") > _version("2026.11.9")
 
 
 def test_the_changelog_has_the_1_16_0_entry_above_1_15_0():

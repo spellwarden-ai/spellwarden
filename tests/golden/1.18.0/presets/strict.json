@@ -75,8 +75,8 @@
     },
     {
       "baseline": null,
-      "evidence": "rm -rf build/",
-      "fingerprint": "ad67ea2349e3df643d3a5dac6b79a8aa011cfed4c9e126f16c8d0470e749c43a",
+      "evidence": "rm -rf ~/build/",
+      "fingerprint": "f42a54de36d0ecc2f999b0bcca40ef930576418b6e9553a0d5d18eb43ddc8c70",
       "fix": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
       "item": "skills/demo",
       "location": {

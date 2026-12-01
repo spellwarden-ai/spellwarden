@@ -23,7 +23,7 @@ from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
 from spellwarden_scan.package import Package, View
-from spellwarden_scan.rules import Rule, RuleSet
+from spellwarden_scan.rules import Rule, RuleSet, context
 from spellwarden_scan.rules.config import AgentConfig
 from spellwarden_scan.version import RULES_VERSION, __version__
 
@@ -112,6 +112,43 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     return dataclasses.replace(rule, detect=detect)
 
 
+def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
+    """1.29.0 (engine 1.29.0 false-positives spec 4.2): `rule` with a detector that passes each finding through
+    `context.grade`, which lowers it to low, keeping the rule's `malicious_indicator`, at a teaching or negated location of a
+    Markdown file of `package` and leaves every other finding as it is. `scan_skill_package` applies it after `read_through`, to
+    the rules of `context.TEACHING_RULES` and `context.ANCHORS` only, never to an organisation rule; the caps of `run_rules` see
+    the lowered severity. A finding that was not lowered is yielded as it comes; the lowered ones come after the rule's stream
+    ends, so a flood of lowered findings never fills the per-rule cap before a finding that stayed high. At most `max_per_rule`
+    lowered findings are held (the most `run_rules` can keep for the rule); when the stream holds more, the rest are yielded by
+    a second pass of the same detector that skips the first `max_per_rule` lowered findings, so the order `run_rules` sees, its
+    repeat check and its count of what it leaves out are those of an unbounded hold, and the held memory stays bounded."""
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        held: list[Finding] = []
+        more = False
+        for finding in rule.detect(subject):
+            result = context.grade(rule.id, package, finding)
+            if result is finding:
+                yield result
+            elif len(held) < max_per_rule:
+                held.append(result)
+            else:
+                more = True
+        yield from held
+        if more:
+            skipped = 0
+            for finding in rule.detect(subject):
+                result = context.grade(rule.id, package, finding)
+                if result is finding:
+                    continue
+                if skipped < max_per_rule:
+                    skipped += 1
+                    continue
+                yield result
+
+    return dataclasses.replace(rule, detect=detect)
+
+
 SCAN_KINDS = ("skill", "instructions")
 # The two rules about the SKILL.md frontmatter: an instruction file (AGENTS.md, CLAUDE.md) has none to judge.
 INSTRUCTION_SKIPPED_RULES = frozenset({"SW-SKL-015", "SW-SKL-031"})
@@ -154,6 +191,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     if views:
         ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
                         for rule in ordered)
+    graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
+    ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
+                    for rule in ordered)
     if time_meter is not None:
         time_meter.stage = "judging"
     retained, truncated = run_rules(ordered, package, max_findings=max_findings,

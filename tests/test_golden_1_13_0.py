@@ -42,6 +42,8 @@ def test_each_report_is_the_1_13_0_report_byte_for_byte(fresh, fmt, name):
     # 1.17.0: the description lint is the one addition (Phase 4 batch B spec 11.4); taken out, every byte is 1.13.0's
     # 1.21.0: so is the fix guidance, with the rule links set back as 1.20.0 wrote them (golden_fix.py, E-7)
     produced = without_lint(name, without_fix_guidance(name, (out / name).read_bytes().decode("utf-8")))
+    # 1.29.0 (engine 1.29.0 false-positives spec 5.15, T15b): SW-CFG-009's evidence names the ref, `ref=(none)` here; 1.13.0 wrote none
+    produced = produced.replace(" ref=(none) (no declared commit pin)", " (no declared commit pin)")
     recorded = (GOLDEN / "out" / name).read_bytes().decode("utf-8")
     if name == "report.sarif":
         produced = record.sarif_as_recorded(produced)

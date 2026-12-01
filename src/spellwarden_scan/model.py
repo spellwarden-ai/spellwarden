@@ -362,8 +362,9 @@ class SettingFlag(_Model):
 
 @dataclass(frozen=True, slots=True)
 class PluginSource(_Model):
-    """A marketplace plugin's source (spec 5.6). `kind` is `local`, `github`, `url` or `other`; `canonical` is its
-    one deterministic string; `error` is `unsafe_path` for a local source that leaves the marketplace root."""
+    """A marketplace plugin's source (spec 5.6). `kind` is `local`, `github`, `url`, `git-subdir` (1.29.0: `url`, `ref` and `sha`
+    read, `canonical` the `other:` string of 1.28.0) or `other`; `canonical` is its one deterministic string; `error` is
+    `unsafe_path` for a local source that leaves the marketplace root."""
     kind: str
     local_path: str | None
     repo: str | None

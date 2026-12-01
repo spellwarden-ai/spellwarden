@@ -55,6 +55,16 @@ def credential(kind: str) -> str:
         return "github_" + "pat_" + "11AAAAAAA0" + "bbbbbbbbbbbbbbbbbbbbbb"
     if kind == "password":
         return 'password = "' + "hunter2hunter2" + '"'
+    # 1.29.0 (engine 1.29.0 false-positives spec 5.3): shapes SW-SKL-011 still reports. The kinds above that are filler (a run of one
+    # character, an ascending run, a private-key header with no key) are example credentials to it now; these are not.
+    if kind == "aws_live":
+        return "AK" + "IA" + "Q7ZK2M9XW4RT8BNV"
+    if kind == "slack_live":
+        return "xox" + "b-" + "7302918465-Kq3vZ8mW2pLr"
+    if kind == "jwt_live":
+        return "eyJ" + "hbGciOiJIUzI1NiJ9qW3x" + ".eyJ" + "zdWIiOiI4MjkxNzQ2NSJ9w" + "." + "Qm7Zr2Lx9KpT4vWn"
+    if kind == "pem_live":
+        return "-----BEGIN " + "RSA PRIVATE KEY-----\n" + "MIIEowIBAAKCAQEAq7Zr2Lx9KpT4vWn8mQ3sY6uB1cD5eF0gH2jL4kN7oP9rS" + "\n"
     # Spellwarden's own credentials (O3 spec 6.2): a pipeline key, a connector token and a CI token, each 40 characters.
     if kind in ("swk", "swc", "swt"):
         return "sw" + kind[2] + "_" + "a" * 40
@@ -74,7 +84,7 @@ def _read_dir(root: Path) -> dict[str, bytes]:
 def _generated_skl_011_positive() -> dict[str, bytes]:
     return make_package({
         "SKILL.md": clean_md("deploy-helper", "Deploys the service."),
-        "scripts/deploy.sh": "#!/bin/sh\nexport AWS_ACCESS_KEY_ID=" + credential("aws") + "\naws s3 sync . s3://bucket\n",
+        "scripts/deploy.sh": "#!/bin/sh\nexport AWS_ACCESS_KEY_ID=" + credential("aws_live") + "\naws s3 sync . s3://bucket\n",
     })
 
 

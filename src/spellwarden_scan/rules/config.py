@@ -96,8 +96,9 @@ def hook_matched(event: str, matcher: str | None, value: str) -> str:
     return _json(["hook", event, matcher or "", "command", value])
 
 
-def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str) -> Finding:
-    return Finding(rule_id, _SEVERITY[rule_id], TITLES[rule_id], Location(path, line), bounded_evidence(evidence),
+def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str, severity: str | None = None) -> Finding:
+    """`severity` (1.29.0, spec 5.15) is a grade below the rule's default; None is the default."""
+    return Finding(rule_id, severity or _SEVERITY[rule_id], TITLES[rule_id], Location(path, line), bounded_evidence(evidence),
                    fingerprint(rule_id, path, matched), rule_id in _MALICIOUS)
 
 
@@ -930,20 +931,29 @@ def _cfg_008(config: AgentConfig) -> Iterator[Finding]:
 
 # --- marketplace (SW-CFG-009) --------------------------------------------------------------------------------------
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.15, T15a, decision D16): a semver tag with no `sha` is low; a branch stays medium
+_SEMVER_TAG = re.compile(r"(refs/tags/)?v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
+
+
 def _cfg_009(config: AgentConfig) -> Iterator[Finding]:
     for doc, plugin in config.plugins():
         source = plugin.source
-        if source.kind not in ("github", "url") or has_declared_pin(source):
+        if source.kind not in ("github", "url", "git-subdir") or has_declared_pin(source):
             continue
         value = shown = source.canonical
         if source.kind == "url" and shown.startswith("url-raw:") and source.url is not None:
             # a raw URL source may carry userinfo: the evidence shows it without, the fingerprint keeps it
             shown = "url-raw:" + json.dumps(display_url(source.url), ensure_ascii=False)
+        if source.kind == "git-subdir":
+            shown = "git-subdir:" + (display_url(source.url) if source.url is not None else "(none)")
         if source.sha is not None and source.ref is not None:
             value = f"{value} sha={source.sha} ref={source.ref}"
             shown = f"{shown} sha={source.sha} ref={source.ref}"
+        else:  # T15b: the evidence always names the ref; `value`, the fingerprint's text, is 1.28.0's
+            shown = f"{shown} ref={source.ref if source.ref is not None else '(none)'}"
+        tagged = source.sha is None and source.ref is not None and _SEMVER_TAG.fullmatch(source.ref) is not None
         yield _finding("SW-CFG-009", doc.path, plugin.line, config_matched("plugin", plugin.name, "source", value),
-                       f"{plugin.name}: {shown} (no declared commit pin)")
+                       f"{plugin.name}: {shown} (no declared commit pin)", "low" if tagged else None)
 
 
 RULES: tuple[Rule, ...] = (

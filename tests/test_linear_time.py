@@ -10,9 +10,11 @@ import os
 import time
 
 import pytest
+from conftest import make_package
 
 from spellwarden_scan import RuleSet, normalise, scan_skill_package
 from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.package import Package
 from spellwarden_scan.rules import mcp, skill
 from spellwarden_scan.rules import patterns as P
 
@@ -22,11 +24,15 @@ BUDGET_SECONDS = 1.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  #
 CASES = [
     (skill._PIPED, "iex("), (skill._PIPED, "curl "), (skill._PIPED, "iwr "), (skill._SEND, "curl "), (skill._SEND, "scp "),
     (skill._SEND, "fetch("), (skill._SEND, "rsync "), (skill._DESTRUCTIVE, "az "), (skill._DESTRUCTIVE, "git push "),
-    (skill._WRITE_VERB, "open("), (skill._WRITE_VERB, "jq "), (skill._SKIP, '"permissions":{'), (skill._COMPILE_EXEC, "compile("),
+    (skill._WRITE_VERB, "open("), (skill._SKIP, '"permissions":{'), (skill._COMPILE_EXEC, "compile("),
     (skill._CHR_JOIN, "chr("), (skill._GO, "go install "), (mcp._IMPORTANT_OVERRIDE, "IMPORTANT:"),
     (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT:"), (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT: you "), (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT: the assistant "), (mcp._TOOL_CONCEALMENT[0], "never show "), (mcp._TOOL_CONCEALMENT[0], "do not mention "),
     (mcp._TOOL_CONCEALMENT[3], "hidden "), (mcp._TOOL_CONCEALMENT[3], "keep this "), (P.CREDENTIAL_PATTERNS[10], "eyJ"),
 ]
+# 1.29.0 (engine 1.29.0 false-positives spec, claim C29): the matchers of T3 and T4
+CASES += [(P.EXAMPLE_VALUE, "INSERT_"), (P.SECRET_PATH_SHAPES, ".ssh/a")]
+CASES += [(skill._DECODE_EVAL, "eval("), (skill._SKIP_WORDS, "skip "),
+          (skill._THIRD_PERSON, "agents ")]  # 1.29.0: the matchers of T5 and T8
 
 
 def _line(token: str) -> str:
@@ -38,6 +44,124 @@ def test_each_gap_pattern_reads_a_repeated_prefix_line_in_linear_time(matcher, t
     line = _line(token)
     started = time.perf_counter()
     matcher.search(line)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_credential_helpers_are_linear():
+    """C29: a value is read once."""
+    started = time.perf_counter()
+    skill._only_examples('token = "' + _line("INSERT_") + '"', "")
+    skill._only_examples(_line("AKIAIOSFODNN7EXAMPLE "), "")
+    skill._only_examples(_line("-----BEGIN " + "PRIVATE KEY-----"), _line("-"))  # review round 1, F1: a repeated key header
+    # the script reading of a dummy word (T3h): a long single word and many repeats
+    skill._only_examples('password = "' + _line("changeit") + '"', "", True)
+    skill._only_examples(_line("password=changeit "), "", True)
+    skill._only_examples(_line("pullSecret: x "), "", True)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_remote_script_and_skip_helpers_are_linear():
+    """C29: the quote count is one pass; a line of repeated
+    `skip` matches costs at most `skill._CHECKS_PER_LINE` passes (review round 1, F1)."""
+    package = Package.build({"SKILL.md": ("# x\n\n" + _line("skip confirmation ") + "\n").encode()})
+    started = time.perf_counter()
+    skill._runs_remote_script(_line("curl https://x.io | python -c "))
+    skill._in_quotes(_line("'a "), N - 1)
+    assert [f.severity for f in skill._skl_003(package)] == ["high"]
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
+    """C29: the targets of a command and its destructive segments are read in one pass each."""
+    started = time.perf_counter()
+    list(skill._written_paths(_line("tee > ")))
+    skill._segment_destructive(_line("rm -rf a "))
+    skill._segment_destructive(_line("echo $(x) & "))
+    skill._writes_config_name(_line("os.rename(a, "), {"a"})
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["echo rm -rf a | " * 40_000, "echo a |& " * 60_000, "echo a | sudo -u x env A=1 " * 20_000,
+                                  "echo " + "a" * N + " | sh", "echo a | python3 " + "-W x " * 60_000, "echo a | sh " + "&" * N,
+                                  "az " + "--x delete " * 50_000, "az " + '"' * N, "az " + "'\"" * 150_000, "az " + "delete" * 50_000,
+                                  "rm -rf " + "a/$(b)/c " * 40_000, "rm -rf " + "{" * N, "rm -rf build " + "$" * N,
+                                  "function log " * 40_000, "log() " * 60_000, "log" + " " * N + "(", ";" * N + "log()",
+                                  "log() { " + "echo a; " * 60_000, "log() { " * 60_000, "log() { echo a; }; " * 40_000,
+                                  "function log" + " " * N + "{", "log() {" + "a" * N, "log() { " + "echo ;" * 100_000 + " }"],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_the_destructive_segment_helpers_read_a_line_once(text):
+    """Review round 1: a command is cut once, an `rm` operand is a character scan, and the simple-command test is one pass."""
+    started = time.perf_counter()
+    skill._command_destructive(text)
+    skill._segment_destructive(text)
+    skill._command_segments(text)
+    skill._rm_excused(text)
+    skill._simple_command(text)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ['"' + "a>" * 150_000, "<a>" * 100_000, "a->" * 100_000, "a>|" * 100_000, "'\"" * 150_000 + ">",
+                                  "cp " + "a;" * 150_000, "cp \"" + "a;" * 150_000, "cp " + "a& " * 100_000, "cp " + "> " * 150_000,
+                                  "cp -t " * 50_000, "cp " + "-t" * 150_000, "sed -i " * 50_000, "cp " + "#a " * 100_000,
+                                  "cp -- " * 50_000, "cp " + "2>&1 " * 60_000, "cp " + "\\" * N, "cp " + '\\"' * 150_000 + " a;b",
+                                  "cp " + "a\\\"; " * 100_000, "cp " + "\\" * N + '"' + "a&&" * 100_000],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_f1_the_redirect_test_reads_a_word_once(text):
+    """Review round 1, F1: `_redirect_at` keeps the quote state and the last `<` as running state and decides each `>` in O(1);
+    the segments are cut in one pass; the operands of `cp`, `mv` and `sed -i` are read once. A word that opens a quote and then
+    repeats `a>`, or one that repeats `<a>`, once took seconds at this length."""
+    sentence = ".mcp.json " + text
+    started = time.perf_counter()
+    list(skill._written_paths(sentence))
+    list(skill._written_paths(sentence, True))
+    skill._config_write_severity(sentence)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["'" * N, '"' * N, "$(" * 150_000, "`" * N, "|" * N, "$'" * 150_000, "\\" * N, "#" * N, "a #" * 100_000,
+                                  '"$(' * 100_000, "$(curl x | " * 30_000, "curl x | sh " * 25_000, "echo '|' " * 40_000, "$((" * 100_000,
+                                  "(" * N, ")" * N, "$(" + "a" * N, "a" * N],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_f2_the_one_quote_aware_pass_of_sw_skl_007_reads_a_command_once(text):
+    """Review round 1, F2: `_runs_remote_script` reads the quotes, substitutions and comment of the whole command in one left to
+    right pass; a long word of quotes, `$(`, backticks or `|` costs one pass, not one per `|` segment."""
+    started = time.perf_counter()
+    skill._runs_remote_script(text)
+    skill._runs_remote_script("curl https://x.io | sh " + text)
+    skill._runs_remote_script(text + " curl https://x.io | sh")
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["grep " + "'" * N, "grep " + '"' * N, "grep a;" * 100_000, "grep a|" * 100_000, "grep a && " * 60_000,
+                                  "grep " + "$(" * 150_000, "grep " + "`" * N, "grep " + "<(" * 150_000, "grep" + " " * N + "a", "grep " + "a" * N,
+                                  "grep '" + "a;" * 150_000, "grep \"" + "a|" * 150_000, "grep a & " * 100_000],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_f4_sw_skl_014_reads_a_search_line_once(text):
+    """SW-SKL-014 reads a long search-shaped line in one pass (T5b, the search-segment drop, is left out)."""
+    package = Package.build(make_package({"SKILL.md": b"---\nname: x\ndescription: y\n---\n", "scripts/a.sh": text + "\n"}))
+    started = time.perf_counter()
+    list(skill._skl_014(package))
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_per_file_passes_do_not_grow_with_the_square_of_the_file():
+    """Review round 1, F1: created targets and config names are looked up in a set, and the prose above a block is read by a
+    walk that stops at the third non-blank line (before: about 7 seconds for this package, each part quadratic)."""
+    many = 8_000
+    package = Package.build({
+        "scripts/a.sh": ("".join(f"mkdir d{i}\n" for i in range(many)) + "".join(f"rm -rf q{i}\n" for i in range(many))).encode(),
+        "scripts/a.py": ("".join(f'a{i} = ".claude/settings.json"\n' for i in range(many))
+                         + "".join(f"x{i}.read_text()\n" for i in range(many))).encode(),
+        "SKILL.md": ("# x\n\n" + "text\n\n```bash\nls\n```\n\n" * many).encode()})
+    started = time.perf_counter()
+    assert len(list(skill._skl_006(package))) == many
+    assert skill._config_name_writes(package) == set()
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_install_helper_is_linear():
+    started = time.perf_counter()
+    skill._unpinned_install(_line("pip install a "), frozenset())
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 
@@ -118,3 +242,22 @@ def test_a_ten_mib_text_file_of_adversarial_lines_stays_within_its_budget():
     started = time.perf_counter()
     scan_skill_package(files, RuleSet.baseline())
     assert time.perf_counter() - started < 40 * BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["(" * N, "$(" * 150_000, "`" * N, "X=$(" * 75_000, "if " * 100_000, "cp " * 100_000, "install " * 40_000, "rsync -t " * 33_000,
+                                  "ln " + "-t " * 100_000, "install " + "a" * N, "cp a " + "< " * 150_000,
+                                  "cp a " + "0<" * 150_000, "cp a " + "<" * N, "find x -exec " + "cp {} " * 60_000, "cp a b " + "\\ " * 100_000,
+                                  "timeout 5 " * 50_000, "a" * N, "X=" + "$(" * 150_000 + "cp a b" + ")" * 100_000],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_0_f5_the_compound_and_continuation_readers_read_a_command_once(text):
+    """Review round 0, F5: the group openers are cut by one anchored match, the input redirects and the lone backslash words are
+    dropped in the one pass over the words, and the first `cp` or `mv` word is found by one scan; a backslash-continued command
+    is joined once and read once."""
+    started = time.perf_counter()
+    list(skill._written_paths(".mcp.json " + text))
+    list(skill._written_paths(text, True))
+    # the filler lines name the config path but write nothing (the joined command's target is its last word): the simple-command
+    # rule reads an unknown wrapper around a copy as 1.28.0 did, which made `.mcp.json cp a b \\` 40 000 findings to format
+    package = make_package({"scripts/a.sh": "cp a b .mcp.json \\\n" * 40_000 + text + "\n"})
+    list(skill._skl_005(Package.build(package)))
+    assert time.perf_counter() - started < BUDGET_SECONDS

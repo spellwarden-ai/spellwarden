@@ -175,3 +175,26 @@ MORE_SECRET_PATHS = re.compile(r"(~?/?\.gnupg/|~?/?\.password-store|\.pem\b|\.p1
 AGENT_CONFIG_PATHS = re.compile(
     r"(\.claude/settings(\.local)?\.json|~?/?\.claude\.json|\.claude/hooks|\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|"
     r"\.codex/config\.toml|\.gemini/settings\.json|claude_desktop_config\.json)", _I)
+
+# 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a): placeholder words of an example credential, read by SW-SKL-011 only.
+# `PLACEHOLDER` and `PLACEHOLDER_VALUE` stay as they were: evidence masking reads them. `INSERT_..._HERE` is a `Then`, so a long
+# value repeating `INSERT_` is read once.
+EXAMPLE_VALUE = AnyOf(
+    re.compile(r"(replace[-_]?me|change[-_]?me|^my[-_]|[._-]here$|dummy|^test[-_]|^mock[-_]|fake|sample|placeholder|redacted)", _I),
+    Then(r"INSERT[_-]", r"[_-]HERE"))
+
+# 1.29.0 (spec 5.4, T4a): the secret paths of `SECRET_PATHS` as paths only, read by SW-SKL-008 and SW-SKL-012. `SECRET_PATHS`
+# stays as it was for the Claude Code hooks guard export. `credentials` only after `/`, `~`, `@` or `<`, or as `credentials.json`;
+# `.env` neither a member (`process.env`, `Cypress.env(`) nor a template file (`.env.example`); no public key, no `known_hosts`.
+SECRET_PATH_SHAPES = re.compile(
+    r"(~?/?\.ssh/(?!known_hosts\b)(?![\w.-]{0,64}\.pub\b)|id_(rsa|ed25519|ecdsa)(?!\.pub\b)|~?/?\.aws/|"
+    r"(?<![\w$)\]])\.env\b(?!\s*\()(?!\.(example|sample|template|dist|defaults?)\b)|~?/?\.netrc|~?/?\.npmrc|~?/?\.pypirc|"
+    r"~?/?\.git-credentials|~?/?\.docker/config\.json|~?/?\.kube/config|/etc/(passwd|shadow)|~?/?\.config/gh/hosts\.yml|"
+    r"~?/?\.claude\.json|(?<=[/~@<])credentials(\.json)?\b|\bcredentials\.json\b)", _I)
+
+# 1.29.0 (spec 5.10, T10b): the last path segments of what a build or a package manager makes again, read by SW-SKL-006 only.
+REGENERABLE: frozenset[str] = frozenset({
+    "node_modules", "dist", "build", "out", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache", ".cache", "target", "coverage", ".tox", ".turbo", ".parcel-cache", "package-lock.json", "yarn.lock",
+    "pnpm-lock.yaml", "bun.lockb", "poetry.lock", "uv.lock", "Cargo.lock", "Gemfile.lock", "composer.lock",
+})

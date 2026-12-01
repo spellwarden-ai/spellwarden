@@ -30,7 +30,7 @@ def _roots() -> list[str]:
         return ["(not recorded)"]
     # 1.22.0 (P6-4 spec 6.9): and the fixture whose reports normalisation changes
     return sorted(set(_recorded()["roots"]) - set(record.reports.FIXTURES_CHANGED_IN_1_20_0)
-                  - set(record.reports.FIXTURES_CHANGED_IN_1_22_0))
+                  - set(record.reports.FIXTURES_CHANGED_IN_1_22_0) - set(record.reports.FIXTURES_CHANGED_IN_1_29_0))
 
 
 def test_the_record_is_the_release_and_covers_every_fixture_root():

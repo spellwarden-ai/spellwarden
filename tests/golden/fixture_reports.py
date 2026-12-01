@@ -44,6 +44,11 @@ FIXTURES_CHANGED_IN_1_20_0 = ("tests/fixtures/homes/common", "tests/fixtures/hom
 # positive fixture of SW-SKL-032, whose line 26 decodes a download piped to a shell. The records of 1.17.0 to 1.20.0 keep the root;
 # their tests skip it, and tests/golden/1.22.0 records its reports.
 FIXTURES_CHANGED_IN_1_22_0 = ("fixtures/skills/SW-SKL-032/positive",)
+# The fixture roots whose reports 1.29.0 changes (engine 1.29.0 false-positives spec 8): the SW-SKL-006 fixture and the preset fixture
+# remove `~/build/` since `build/` is regenerable (T10b), and SW-CFG-009's evidence names the ref (T15b). The records of 1.17.0 to
+# 1.20.0 keep the roots; their tests skip them.
+FIXTURES_CHANGED_IN_1_29_0 = ("fixtures/config/SW-CFG-009/positive", "fixtures/presets", "fixtures/skills/SW-SKL-006/positive",
+                              "tests/golden/1.13.0/repo")
 
 
 def clean_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:

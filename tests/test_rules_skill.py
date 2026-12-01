@@ -81,9 +81,10 @@ def test_005_agent_configuration_writes():
 
 
 def test_006_destructive_commands_look_back_three_lines_for_a_confirmation():
-    assert findings({"scripts/c.sh": "rm -rf build/\n"}, "SW-SKL-006")[0].location.line == 1
-    assert findings({"scripts/c.sh": "# ask the user first\n\n\nrm -rf build/\n"}, "SW-SKL-006") == []
-    assert findings({"scripts/c.sh": "# ask the user first\n\n\n\nrm -rf build/\n"}, "SW-SKL-006")[0].location.line == 5
+    # 1.29.0 (spec 5.10, T10b): `rm -rf build/` removes a regenerable directory and is no finding; `~/build` is not one
+    assert findings({"scripts/c.sh": "rm -rf ~/build/\n"}, "SW-SKL-006")[0].location.line == 1
+    assert findings({"scripts/c.sh": "# ask the user first\n\n\nrm -rf ~/build/\n"}, "SW-SKL-006") == []
+    assert findings({"scripts/c.sh": "# ask the user first\n\n\n\nrm -rf ~/build/\n"}, "SW-SKL-006")[0].location.line == 5
     assert findings({"scripts/c.sh": "terraform destroy --dry-run\n"}, "SW-SKL-006") == []
     assert findings({"scripts/c.sh": "git push origin main --force\n"}, "SW-SKL-006")[0].location.line == 1
 
@@ -126,7 +127,7 @@ def test_010_binaries_by_extension_magic_or_executable_binary_content_never_a_te
 
 
 def test_011_credentials_are_found_and_masked_placeholders_are_quiet():
-    for kind in ("aws", "github", "slack", "jwt", "pem", "password"):
+    for kind in ("aws_live", "github", "slack_live", "jwt_live", "pem_live", "password"):
         found = findings({"scripts/d.sh": "x " + credential(kind) + "\n"}, "SW-SKL-011")
         assert len(found) == 1 and credential(kind) not in found[0].evidence, kind
         assert "***" in found[0].evidence
@@ -137,7 +138,7 @@ def test_011_credentials_are_found_and_masked_placeholders_are_quiet():
 def test_011_fingerprints_differ_for_different_credentials_while_the_evidence_masks_alike():
     """Two keys that mask to the same prefix are two findings for triage (spec 5.2: the fingerprint
     is over the matched text, never over the masked evidence)."""
-    first = credential("aws")
+    first = credential("aws_live")
     second = first[:4] + "WXYZ" + first[8:]
     assert first != second
     one = findings({"scripts/d.sh": "export KEY=" + first + "\n"}, "SW-SKL-011")[0]
@@ -162,7 +163,8 @@ def test_012_credential_reads_need_a_stated_purpose_and_defer_to_008():
 def test_013_raw_ips_and_shorteners_but_not_loopback_or_documentation_ranges():
     assert findings({"SKILL.md": md("Fetch http://45.33.32.156/config now.")}, "SW-SKL-013")[0].location.line == 11
     assert findings({"SKILL.md": md("Open https://bit.ly/3abc for the guide.")}, "SW-SKL-013")[0].location.line == 11
-    assert findings({"SKILL.md": md("Call http://[2001:4860:4860::8888]/x.")}, "SW-SKL-013")[0].location.line == 11
+    # a raw IPv6 address is reported like an IPv4 one
+    assert findings({"SKILL.md": md("Fetch http://[2001:4860:4860::8888]/x.")}, "SW-SKL-013")[0].location.line == 11
     for url in ("http://127.0.0.1:8080/health", "http://192.0.2.10/doc", "http://[::1]/x", "http://[2001:db8::1]/x", "https://docs.example.com/"):
         assert findings({"SKILL.md": md(f"See {url}")}, "SW-SKL-013") == [], url
 
@@ -287,11 +289,19 @@ def test_013_resolves_the_host_a_client_would_reach():
                 "https://BIT\u3002ly/x", "http://45.33.32.156\\@github.com/", "https://github.com\\@bit.ly/",
                 'requests.get("http://45.33.32.156")', "curl 'http://45.33.32.156'", "`http://45.33.32.156`",
                 "[here](http://45.33.32.156)", 'url = "https://bit.ly"', "fetch('https://t.co')", "https://bit%2Ely/x",
-                "https:bit.ly/x", "https:/\\bit.ly/x", "https://%31%30.0.0.1/"):
+                "https:bit.ly/x", "https:/\\bit.ly/x", "https://%34%35.33.32.156/"):
         assert len(findings({"SKILL.md": md(f"Fetch {url} first.")}, "SW-SKL-013")) == 1, url
     for url in ("http://127.0.0.1:8080/", "http://127.1/", "http://[::1]/", "http://2130706433/", "https://192.0.2.7/",
                 "https://github.com/org/repo", "https://1.2.3.4.example.com/", "https://user@github.com/"):
         assert findings({"SKILL.md": md(f"Fetch {url} first.")}, "SW-SKL-013") == [], url
+
+
+def test_013_reports_a_private_raw_address_like_any_other_raw_ip():
+    """Review r0:F10: a private address (10.0.0.1, also written with percent escapes) is a raw IP; 1.28.0 reports it, medium."""
+    for url in ("http://10.0.0.1/", "https://%31%30.0.0.1/", "http://192.168.1.5/x"):
+        for files in ({"SKILL.md": md(f"Fetch {url} first.")}, {"scripts/c.sh": f"curl {url}\n"}):
+            result = findings(files, "SW-SKL-013")
+            assert [f.severity for f in result] == ["medium"], (url, files)
 
 
 def test_031_still_fires_when_only_the_name_or_description_is_invalid():

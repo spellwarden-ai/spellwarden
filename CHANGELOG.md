@@ -1,5 +1,86 @@
 # Changelog
 
+## 1.29.0 (2026-12-02)
+
+Rules version 2026.12.1 (68 rules): the skill rules drop or lower part of the false findings that 1.28.0 gave on twelve public skill
+repositories of well-known maintainers, where 224 of 263 critical and high findings were false and none of the 102 critical ones was
+true. On those repositories 1.29.0 gives 52 critical findings (1.28.0: 102), 133 high (161) and 1402 medium (1716), and two scans
+that ended with exit 2 on an in-repository directory link now complete. A structural fact drops a finding: a placeholder value, a command not in command position, a regenerable directory. A marker an author writes for free (a negation, "attacker", "VULNERABLE", a
+teaching heading) only lowers a finding of a Markdown file to low and keeps `malicious_indicator` as the rule gave it; it never drops one, and nothing in
+a script file is ever lowered. Rule ids, titles and default severities do not change.
+
+Lowered (low, `malicious_indicator` kept as the rule gave it), in a Markdown file that is not a script: a finding of SW-SKL-001, 003, 004, 005, 008,
+011, 012 or 014 in a teaching context (the line, the three lines above it, a fenced block's info string and the three lines above
+it, or the nearest heading names an attacker, malicious code, exploits, red flags, patterns to flag, anti-patterns, detection, or
+says VULNERABLE, DANGEROUS, INSECURE, BAD or a cross mark (U+274C); never the front matter); a prose finding of SW-SKL-001, 003, 007, 012 or 019 whose
+phrase a negation of its clause governs, at every occurrence on the line ("Never skip confirmation", "Do not use `--dangerously-skip-permissions`"); SW-SKL-003 on
+flag documentation (a table row, a quoted string or a comment of a block that names a flag) and on a third-person description
+("Agents skip confirmations when ..."); SW-SKL-002 on a line that names each hidden character it holds; SW-SKL-011 on a line of
+Markdown prose (not the front matter, a fenced block or an indented code block) whose only credential that is no example is a
+dummy word (`password123`, `changeit`).
+
+Graded: SW-CFG-009 is low for a semver tag with no `sha` and medium for a branch, as before, and its evidence always names the ref
+(`ref=(none)` without one).
+
+Dropped: SW-SKL-011 on a line whose every credential is an example (placeholder words, a `pullSecret`/`existingSecret`/`--secret`
+reference, a template, `EXAMPLE`, filler such as a run or an ascending run, a private-key header with no key); SW-SKL-007 on a
+pipe inside a command substitution of a script line (`curl ... -H "X-Sig: $(printf x | sh sign.sh)"`); SW-SKL-014 on known image
+and font data, while decode-and-evaluate is read everywhere; SW-SKL-006 on an `rm -rf` of regenerable directories and lockfiles,
+on `--force-with-lease`, and after confirming prose above the first three lines of a block; SW-SKL-009 on an `npx` of a package
+the file installs and on a package the file already reported; SW-SKL-003 on a `help=`, `description=` or `usage=` string of a
+script, and it no longer matches "skip the review"; SW-SKL-002 on one U+200B that keeps an inner fence from closing; SW-SKL-037 on
+an upper-case `VERSION`, `VER` or `TAG` path segment.
+
+The drops of SW-SKL-006 and SW-SKL-007 judge only a simple command: one with no backslash (a line continuation aside), backtick,
+`$'...'`, process substitution, `${...}` or comment, with balanced quotes and at most one `$( ... )` that nests nothing (one inside
+double quotes only when it holds no quote). Every other command keeps the 1.28.0 result, since the shell can read it in ways a
+line reader gets wrong. SW-SKL-006 excuses an `rm` only as the first word of its command, and reads a command with a `$( )` as one
+piece. SW-SKL-007 keeps the 1.28.0 result in prose and when a pipe inside a substitution meets another one outside it.
+
+Added: SW-SKL-005 finds a settings path a script builds (`Path.home() / ".claude" / "settings.json"`) and writes; in a shell
+script, the config path as the target of `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp` or `sponge` run as the command, and a
+command continued over lines whose write target is the path; SW-SKL-013
+reads an IPv4-mapped IPv6 address as the IPv4 address it holds; SW-CFG-009 judges a `git-subdir` source, whose lock item stays the
+one 1.28.0 wrote.
+
+Left out: SW-SKL-007 does not drop a fetch piped to a shell whose every address is a reserved example host (`example.com`,
+`example.net`, `example.org` and their subdomains, and the top-level names `.example`, `.test`, `.invalid` and `.localhost`). It is
+reported and graded like a fetch from any other host, so it stays high as in 1.28.0.
+
+Also left out, after two independent reviews of 2026-12-01 found each one bypassed by inputs that 1.28.0 reports and a shell runs:
+SW-SKL-005 on a path that is only read (`sh -c "cp ..."`, a JSON hook, inline code in prose, `>&`, a quoted target, an option after
+the target all write); SW-SKL-006 on printed or searched commands (a group or function piped to a shell on another line, `exec`
+redirects, a redefined printer) and on `az` commands without a `delete` subcommand (`az rest --method delete`, a quoted `kubectl
+delete`); SW-SKL-014 on comment lines and search commands (code inside a multi-line string, a here-document or a redefined
+`grep`); SW-SKL-019 on downloads to disk (curl's options are too many to read safely); SW-SKL-037 on `cargo init`, `cargo new`,
+`cargo fuzz init` and `cargo fuzz list` in a clone (an alias, a `CARGO_` or `RUSTUP_` variable, a `PATH` or a toolchain set anywhere
+can make them run the clone's code). Each reads as in 1.28.0. `aka.ms` stays out of the URL shorteners of SW-SKL-013 and SW-CFG-004:
+only Microsoft can make such a link, so it hides no destination an outsider chose, and a rescan of the twelve repositories gave
+one publisher's skills 56 new findings for it.
+
+Also left out, because each would have lowered the 1.28.0 benchmark bar: a teaching context for SW-SKL-007, SW-SKL-013 and
+SW-SKL-019; SW-SKL-011 on a value made only of secret words and on an environment variable or class name; SW-SKL-008 and SW-SKL-012
+on `credentials` and `.env` that are no path, SW-SKL-012 on a secret path no read word governs or that is written, SW-SKL-008 on a
+command that does not read the secret file; SW-SKL-007 on remote content an interpreter parses without running it, on a fetch with
+no address, and its medium grade for a versioned URL; SW-SKL-014 on member calls, definitions and code held in a string; SW-SKL-006
+on a target the file itself created; SW-SKL-005 graded medium for a prose verb; SW-SKL-009 on printed, help, commented and docstring
+installs; SW-SKL-013 on private addresses and on a raw IP that no network call on its line reaches; SW-SKL-019 on local,
+single-label and placeholder health hosts and on a fetch piped to a shell; SW-SKL-003 on a mention of
+`--dangerously-skip-permissions` that no imperative verb, `claude` command or code block uses.
+
+A member link of a skill or a local plugin directory to a directory inside the scan root whose files the same scan reads whole, in the
+same package and in every part the link's path would give them (`.claude/skills -> ../skills` in a repository that is its own
+plugin), is the notice `symlink_skipped` and its target text is in the package's lock hash; it was the error `unsafe_path` and exit 2.
+Every other such link stays that error.
+
+The Claude Code hooks guard and the Kong, Zuplo and Docker gateway exports keep the 1.28.0 matchers, and so do the hook rules
+SW-CFG-005 to 007, SW-SKL-032 and SW-A2A-015. Fingerprints of findings that still fire are unchanged, so baselines carry over; a
+baseline entry of a dropped finding is left unmatched (`baseline prune` removes it). No severity reads whether a file is a test or
+fixture: the `in_tests` mark of 1.28.0 stays presentation only.
+
+Rule benchmark: no rate got worse than in 1.28.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.28.0 (2026-11-28)
 
 Rules version 2026.11.12 (68 rules): an executable file read as Markdown (a name ending in `.md`, or a path passed in

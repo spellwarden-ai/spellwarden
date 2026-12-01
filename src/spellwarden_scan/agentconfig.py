@@ -502,6 +502,14 @@ def plugin_source(value: object, *, marketplace_root: str) -> PluginSource:
         url = value.get("url")
         canonical = _canonical_url(url) or "url-raw:" + _raw_json(url)
         return PluginSource("url", None, None, url if isinstance(url, str) else None, ref, sha, canonical)
+    if isinstance(value, dict) and value.get("source") == "git-subdir":
+        # 1.29.0 (engine 1.29.0 false-positives spec 5.15, T15c, decision D15): `url`, `ref` and `sha` read as for a `url` source;
+        # the canonical string stays the `other:` string 1.28.0 wrote, so every lock holding one keeps its item
+        ref = value.get("ref") if isinstance(value.get("ref"), str) else None
+        sha = value.get("sha") if isinstance(value.get("sha"), str) else None
+        url = value.get("url")
+        return PluginSource("git-subdir", None, None, url if isinstance(url, str) else None, ref, sha,
+                            "other:" + _raw_json(value))
     return PluginSource("other", None, None, None, None, None, "other:" + _raw_json(value))
 
 

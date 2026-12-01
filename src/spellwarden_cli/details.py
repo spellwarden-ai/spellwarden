@@ -50,7 +50,7 @@ def source_facts(source: PluginSource) -> dict:
         facts["source"] = repository
     elif source.kind == "local" and source.local_path is not None:
         facts["source"] = source.local_path
-    if has_declared_pin(source):
+    if source.kind != "git-subdir" and has_declared_pin(source):  # 1.29.0 (spec 5.15): no `commit` without a `source` beside it
         facts["commit"] = (source.sha if source.sha is not None else source.ref).lower()  # type: ignore[union-attr]
     return facts
 

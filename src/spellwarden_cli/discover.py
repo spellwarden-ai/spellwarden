@@ -29,7 +29,7 @@ from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_va
 from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import instruction_files, paths, userdocs
-from spellwarden_cli.files import FILE_MAX, FileEntry, FileSet
+from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet
 from spellwarden_cli.report import Notice
 
 SKILL_FILE = "SKILL.md"
@@ -337,6 +337,9 @@ class _Resolution(NamedTuple):
     text: bytes | None  # the target text, None when it could not be read
     refusal: Notice | None  # why the link is not followed
     outside: bool  # a relative target that resolves, lexically, outside the scan root (`_Builder._link_target`)
+    # 1.29.0 (engine 1.29.0 false-positives spec 5.16): the directory of the file set inside the scan root that a refused link
+    # names, for a package member that `_Builder.member` may accept as the notice `symlink_skipped`; None for every other refusal
+    directory: str | None = None
 
 
 class _Builder:
@@ -377,6 +380,13 @@ class _Builder:
         self.card_failures: dict[str, tuple[str, str]] = {}  # card links that could not be followed or read -> (code, message)
         self.too_large = frozenset(fileset.too_large)  # files over `FILE_MAX`: not read, never entries (1.16.1)
         self.too_large_links: set[str] = set()  # links refused because their target is one of them
+        # 1.29.0 (spec 5.16): package member links to a directory whose files the scan reads at their own paths -> their
+        # resolution; the notice `symlink_skipped`, their target text in the package's `links`
+        self.directory_links: dict[str, _Resolution] = {}
+        self.plugin_directories: frozenset[str] = frozenset()  # set by `discover` once the local plugin directories are known
+        self.listed_cards: frozenset[str] = frozenset()  # the paths of `a2a.cards`, set by `discover`
+        self.listed_folded: frozenset[str] = frozenset()  # the same paths, folded (1.29.0 condition 5)
+        self.conventional_folded: dict[str, str] = {}  # folded path -> `_CONVENTIONAL` name, for every local plugin directory
         # Engine 1.20.0 (scan selection, 7.2.1, 7.8): the `.codex/config.toml` paths read by the TOML reader, whether it read them
         # or refused them (no JSON role is parsed over one), and the `[plugins]` and `[marketplaces]` entries of each it read
         self.toml: set[str] = set()
@@ -448,7 +458,7 @@ class _Builder:
             del self.errors[mark:]
         return followed
 
-    def member(self, path: str) -> _Resolution | None:
+    def member(self, path: str, inside: Callable[[str], bool] | None = None) -> _Resolution | None:
         """The resolution of a link inside a skill package or local plugin directory, by the rules of `follow`
         (r2:F6); None for a link already followed or already an error. A member link is followed or is an error: a
         chain, a path through a directory link, a link to a directory, a missing or excluded target inside the scan
@@ -456,7 +466,9 @@ class _Builder:
         behind it. Since 1.23.0 (P6-10 spec 7.7, owner spec:Q1) a target outside the scan root is the error
         `unsafe_path` too, with the way out (`_MEMBER_OUTSIDE`): it was a notice with its target text in the
         package's lock hash. Only the target text is read here; resolving marks nothing followed (a package over the
-        limits leaves its links to the next package), `adopt` does."""
+        limits leaves its links to the next package), `adopt` does. 1.29.0 (spec 5.16): a link to a directory inside the scan root
+        whose files this scan reads at their own paths as members of the package `inside` names (`directory_link_read`) is kept in
+        `directory_links` and gives None; judged again for every package that holds it, the first refusal is the error, once."""
         if path not in self.links or path in self.followed:
             return None
         if path not in self.resolved:
@@ -465,12 +477,51 @@ class _Builder:
                 self.lock_links.add(path)
                 self.followed.add(path)
                 return None
-            if resolution.refusal is not None:
+            if resolution.refusal is not None and resolution.directory is None:
                 self.errors.append(Notice("unsafe_path", path, _MEMBER_OUTSIDE) if resolution.outside else resolution.refusal)
                 self.followed.add(path)
                 return None
             self.resolved[path] = resolution
-        return self.resolved[path]
+        resolution = self.resolved[path]
+        if resolution.directory is not None:
+            if inside is not None and self.directory_link_read(path, resolution.directory, inside):
+                self.directory_links[path] = resolution
+                return None
+            self.directory_links.pop(path, None)
+            self.errors.append(resolution.refusal)  # type: ignore[arg-type]
+            self.followed.add(path)
+            return None
+        return resolution
+
+    def directory_link_read(self, link: str, directory: str, inside: Callable[[str], bool]) -> bool:
+        """1.29.0 (spec 5.16, conditions 1 to 5): the member link `link` names `directory`, a directory of the file set that the
+        same scan walks and reads whole as members of the package `inside` names, at paths that give each file every part the
+        link's path would. Not the scan root and no directory holding the link (1); reached through real directories, itself no
+        link (2); no `SKIP_DIRS` segment, not at or under a skipped directory, and no skipped directory, deselected path or file
+        over the size limit under it (3); every path under it in the package (4); and no file under it that the path through the
+        link would make a configuration document, a plugin's conventional document, an instruction file or an agent card it is
+        not at its own path (5). The limits rule: content left unread never looks like a pass."""
+        if directory == "" or link.startswith(directory + "/") or directory in self.links:
+            return False
+        prefix = directory + "/"
+        if any(part in SKIP_DIRS for part in directory.split("/")):
+            return False
+        skipped = self.fileset.skipped_dirs
+        if any(directory == path or directory.startswith(path + "/") for path in skipped):
+            return False
+        if any(path == directory or path.startswith(prefix) for path in (*skipped, *self.fileset.deselected, *self.too_large)):
+            return False
+        members = _under_range(self, directory)
+        if not members or not all(inside(path) for path in members):
+            return False
+        for path in members:
+            if path in self.links:  # content reached through a chain of links is never accepted (a link inside the target)
+                return False
+            if any(part in SKIP_DIRS for part in path[len(prefix):].split("/")):
+                return False
+            if path in self.entries and not _same_reading(self, link + path[len(directory):], path):
+                return False
+        return True
 
     def _resolve(self, path: str) -> _Resolution:
         """The file of the set the listed link `path` names, or the `unsafe_path` or `unreadable` notice saying why
@@ -502,7 +553,7 @@ class _Builder:
         if target not in self.entries and (target in self.directories or target == ""):
             return _Resolution(None, raw, Notice("unsafe_path", path, f"symbolic link to {target!r}, a directory inside "
                                                  "the scan root; a link to a directory is not followed: replace it with "
-                                                 "the files it should hold"), False)
+                                                 "the files it should hold"), False, target or None)
         if target not in self.entries and (twin := self.twin(target)) is not None:
             return _Resolution(None, raw, Notice("unsafe_path", path, f"symbolic link to {target!r}, which names "
                                                  f"{twin!r} only in another case or Unicode form; use the exact name"),
@@ -834,6 +885,25 @@ _MEMBER_OUTSIDE = ("symbolic link to a place outside the scan root; not followed
                    "with the file it names, or leave it out with `exclude` in .spellwarden/config.yml")
 
 
+# a local plugin directory's documents read by their path (the layouts `discover` reads; `.mcp.json` is also read at any depth)
+_CONVENTIONAL = ("hooks/hooks.json", ".claude-plugin/plugin.json", ".mcp.json")
+
+
+def _reading(builder: _Builder, path: str) -> tuple[object, ...]:
+    """What discovery reads a file at `path` as by its path alone (spec 5.16, condition 5): its row of `_READERS`, a local plugin
+    directory's conventional document, its instruction-file format and its agent-card form (or a path of `a2a.cards`)."""
+    folded = _fold(path)  # both sides folded: a case variant of a document name is that document (NFC, then case folding)
+    conventional = builder.conventional_folded.get(folded)
+    card = "listed" if folded in builder.listed_folded else _card_form(path)
+    return _reader(path), conventional, instruction_files.format_of(path), card
+
+
+def _same_reading(builder: _Builder, through: str, own: str) -> bool:
+    """Condition 5: every part `through` (the path through the link) gives a file, its own path `own` gives it too."""
+    pairs = zip(_reading(builder, through), _reading(builder, own), strict=True)
+    return all(linked is None or linked == mine for linked, mine in pairs)
+
+
 def _link_refused(path: str, why: str) -> Notice:
     return Notice("unsafe_path", path, f"{why}; {_LINK_WAY_OUT}")
 
@@ -907,6 +977,10 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                 continue  # remote plugins are inventory only: listed, locked, judged by SW-CFG-009, never fetched
             directory = source.local_path
             plugin_dirs.setdefault(directory, plugin.name)
+    builder.plugin_directories = frozenset(plugin_dirs)  # 1.29.0 (spec 5.16, condition 5)
+    builder.listed_cards = frozenset(listed_cards)
+    builder.conventional_folded = {_fold(_join(d, n)): n for d in plugin_dirs for n in reversed(_CONVENTIONAL)}
+    builder.listed_folded = frozenset(_fold(card) for card in listed_cards)
     # A file's kind is the first role that reaches it: its global name, then a plugin's conventional path, then a
     # manifest reference; every later role adds what it finds to that one document (r1:F1). Since 1.20.0 the global name's row
     # of `_READERS` picks the reader (Engine 1.20.0: scan selection, 7.2.1).
@@ -927,9 +1001,11 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     # package limits is an item error and is not read whole, like a skill (r0:F8).
     dirs: list[PluginDir] = []
     for directory in sorted(plugin_dirs):
-        members = _package(builder, directory, _inside(directory, []), "plugin directory")
+        inside = _inside(directory, [])
+        members = _package(builder, directory, inside, "plugin directory")
         if members:
-            dirs.append(PluginDir(directory, _read_all(builder, members), own=frozenset(p for p in members if p in builder.own)))
+            dirs.append(PluginDir(directory, _read_all(builder, members), links=_directory_links(builder, directory, inside),
+                                  own=frozenset(p for p in members if p in builder.own)))
     cards = _agent_cards(builder, listed_cards)
     # Before the loop below: a link followed here is no `symlink_skipped`.
     skill_directories = frozenset(skill.path for skill in skills)
@@ -950,6 +1026,11 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
             builder.notices.append(Notice("symlink_skipped", path, f"symbolic link to the scanner's own file "
                                                                    f"{builder.own[path]!r}: scanned, but left out of the "
                                                                    "package's lock hash like that file"))
+        elif path in builder.directory_links:  # 1.29.0 (spec 5.16)
+            target = builder.directory_links[path].directory
+            builder.notices.append(Notice("symlink_skipped", path, f"symbolic link to {target!r}, a directory inside the scan "
+                                          "root whose files this scan reads at their own paths as members of the same package; "
+                                          "not followed again"))
         elif path not in builder.followed:
             builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions)
@@ -1249,7 +1330,7 @@ def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], w
     size = sum(builder.entries[p].size for p in regular)
     if _too_large(builder, directory, count, size, what):
         return None
-    resolved = {link: resolution for link in pending if (resolution := builder.member(link)) is not None}
+    resolved = {link: resolution for link in pending if (resolution := builder.member(link, inside)) is not None}
     targets = {link: r.target for link, r in resolved.items() if r.target is not None}
     if _too_large(builder, directory, count, size + sum(builder.entries[t].size for t in targets.values()), what):
         return None
@@ -1261,6 +1342,14 @@ def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], w
         if builder.adopt(link, target) and target == LOCK_PATH:
             builder.own[link] = target
     return [p for p in candidates if p in builder.paths and inside(p)]
+
+
+def _directory_links(builder: _Builder, directory: str, inside: Callable[[str], bool]) -> dict[str, bytes]:
+    """1.29.0 (spec 5.16, D18): the member links of the package at `directory` that `_Builder.member` kept as links to a directory
+    the scan reads, link path -> target text: the package's `links`, hashed into its lock item, so re-pointing one makes the lock
+    stale."""
+    return {path: builder.directory_links[path].text or b"" for path in _under_range(builder, directory)
+            if path in builder.directory_links and inside(path)}
 
 
 def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str) -> bool:
@@ -1290,7 +1379,8 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPacka
     for directory in directories:
         nested = _nested_roots(builder, directory)
         before = len(builder.errors)
-        members = _package(builder, directory, _inside(directory, list(nested)), "skill package")
+        inside = _inside(directory, list(nested))
+        members = _package(builder, directory, inside, "skill package")
         if members is None:
             continue
         files = _read_all(builder, members)
@@ -1304,6 +1394,7 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPacka
         # one skill file per directory: two names that fold alike are a `case_collision` and left out of the set
         variant = next((p for p in members if posixpath.dirname(p) == directory and _is_loaded_variant(p)), None)
         packages.append(SkillPackage(directory, name, files, frozenset(p for p in members if entries[p].executable), plugin,
+                                     links=_directory_links(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
                                      targets=frozenset(builder.targets[p] for p in members if p in builder.targets)))
     return packages

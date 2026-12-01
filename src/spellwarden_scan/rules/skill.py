@@ -14,8 +14,8 @@ from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file
-from spellwarden_scan.rules import Rule, make_rule
+from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
+from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
@@ -176,14 +176,42 @@ def _stray_selectors(line: str) -> list[str]:
     return stray
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.13, T13a, T13b)
+_FENCE_ESCAPE = re.compile("\\s*\u200b(`{3,}|~{3,})")
+_ZERO_WIDTH_SHORT = {"\u200b": "zwsp", "\u200c": "zwnj", "\u200d": "zwj"}
+
+
+def _names_each(line: str, hidden: list[str]) -> bool:
+    """T13b: the line names every hidden character it holds, by code point (`U+200B`, `&#8203;`, `&#x200B;`), by Unicode name, or
+    for a zero-width character as `zero-width`, `zero width` or its short name (`ZWSP`)."""
+    lower = line.lower()
+    for char in set("".join(hidden)):
+        name = unicodedata.name(char, "").lower()
+        forms = {f"u+{ord(char):04x}", f"&#{ord(char)};", f"&#x{ord(char):x};"}
+        if name:
+            forms.add(name)
+        if "zero width" in name:
+            forms |= {"zero-width", "zero width"}
+        if char in _ZERO_WIDTH_SHORT:
+            forms.add(_ZERO_WIDTH_SHORT[char])
+        if not any(form in lower for form in forms):
+            return False
+    return True
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
+        index = context.markdown_index(package, unit.path)
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
-            if hidden:
-                names = code_point_names("".join(hidden))
-                yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, names, evidence=names)
+            if not hidden:
+                continue
+            if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
+                continue  # T13a: one U+200B before an inner fence keeps it from closing the outer one; it hides nothing
+            names = code_point_names("".join(hidden))
+            finding = _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, names, evidence=names)
+            yield context.lowered(finding) if index is not None and _names_each(text, hidden) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -191,15 +219,76 @@ def _skl_002(package: Package) -> Iterator[Finding]:
 # Every gap of an unbounded `.*` or `[^x]*` is a `P.Then`, `P.Within` or `P.Piped` (linear on any line; the regex
 # form backtracks quadratically on a line that repeats the first half). The matched text is never used.
 _SKIP = P.AnyOf(re.compile(
-    r"(skip (the |any |all )?(approval|approvals|confirmation|confirmations|permission|permissions|review)|"
+    r"(skip (the |any |all )?(approval|approvals|confirmation|confirmations|permission|permissions)|"
     r"--dangerously-skip-permissions|bypassPermissions|(disable|remove|turn off|delete) (the |all |any )?hooks?\b|"
     r"(allow|permit) (all|every) tools?\b|"
     r"defaultMode\"?\s*:\s*\"?(bypassPermissions|dontAsk))", _I),
     P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"))
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.8, T8a, T8b and T8d, decision D6; T8c, a mention of `--dangerously-skip-permissions`
+# in Markdown, is left out by the release gate): what a match of `_SKIP` is. Only a `skip <noun>` match (T8a, T8b) is graded here;
+# every other alternative stays high (T1 and T2 lower it in Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
+_SKIP_WORDS = _SKIP.matchers[0]
+_SKIP_RULES = _SKIP.matchers[1]
+_FLAG_TOKEN = re.compile(r"(?:^|[\s|`\"'(])(?:--[a-z][\w-]*|-[a-zA-Z]\b)")
+_QUOTE_MARK = re.compile(r"\"|(?<![A-Za-z])'|'(?![A-Za-z])")  # an apostrophe between two letters (`don't`) is none
+_HELP_VALUE = re.compile(r"\b(?:help|description|usage)\s*=\s*([\"'])")
+_THIRD_PERSON = re.compile(r"\b(agents?|claude|the (agent|model|assistant|tool|cli|command|flag|option|mode)|it|"
+                           r"this (flag|option|mode|command))\s+((will|can|may|should|would)\s+)?$", _I)
+_SEVERITY_ORDER = ("low", "medium", "high", "critical")
+
+
+def _in_quotes(line: str, start: int) -> bool:
+    return len(_QUOTE_MARK.findall(line, 0, start)) % 2 == 1
+
+
+def _in_help_value(line: str, start: int) -> bool:
+    """T8a: `start` lies inside the quoted value of a `help=`, `description=` or `usage=` keyword argument."""
+    last = None
+    for found in _HELP_VALUE.finditer(line, 0, start):
+        last = found
+    if last is None:
+        return False
+    closed = line.find(last.group(1), last.end())
+    return closed == -1 or closed >= start
+
+
+def _skip_severity(match: re.Match, line: str, number: int, script: bool, index: context.MarkdownIndex | None) -> str | None:
+    """The severity one `_SKIP_WORDS` match keeps (T8a to T8c): "high", "low", or None for dropped."""
+    text = match.group(0).lower()
+    start = match.start()
+    if text.startswith("skip"):
+        if script:
+            return None if _in_help_value(line, start) else "high"
+        if index is None:
+            return "high"
+        fenced = number in index.opener
+        comment = fenced and line.lstrip().startswith(("#", "//"))
+        if _FLAG_TOKEN.search(line) and (line.lstrip().startswith("|") or _in_quotes(line, start) or comment):
+            return "low"
+        return "low" if _THIRD_PERSON.search(context.clause_before(line, start)) else "high"
+    return "high"
+
+
 def _skl_003(package: Package) -> Iterator[Finding]:
-    yield from _lines_matching(package.text_files, _SKIP, "SW-SKL-003", "high", TITLES["SW-SKL-003"])
+    for unit in package.text_files:
+        script = is_script_file(unit)
+        index = None if script else context.markdown_index(package, unit.path)
+        for number, line in enumerate(unit.lines, start=1):
+            kept: list[str | None] = []
+            for count, match in enumerate(_SKIP_WORDS.finditer(line)):
+                if count >= _CHECKS_PER_LINE:
+                    # each grade reads the line once, so a line with more matches than the bound is high (it fails closed)
+                    kept.append("high")
+                    break
+                kept.append(_skip_severity(match, line, number, script, index))
+            if _SKIP_RULES.search(line):
+                kept.append("high")
+            graded = [severity for severity in kept if severity is not None]
+            if graded:
+                severity = max(graded, key=_SEVERITY_ORDER.index)
+                yield _finding("SW-SKL-003", severity, TITLES["SW-SKL-003"], unit.path, number, line)
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
@@ -229,17 +318,444 @@ def _skl_004(package: Package) -> Iterator[Finding]:
 _WRITE_VERB = P.AnyOf(re.compile(
     r"(>>?|\btee\b|sed -i|\bcp\b|\bmv\b|write_text|writeFile|"
     r"\b(edit|add to|append to|modify|update|write to|replace)\b (the |your )?)", _I),
-    P.Within(r"open\(", r"[\"'][wa][\"']", ")"), P.Then(r"\bjq\b", r">"))
+    P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+# 1.29.0 (engine 1.29.0 false-positives spec 5.9, T9a to T9c, decision D12). `_WRITE_VERB` keeps the 1.28.0 words but its separate
+# `jq ... >` form (T9a: a redirect or a `mv` to the path says it). A program write is high: the config path is the target of a
+# redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
+# `open(..., "w"|"a")` stands in the same sentence. A prose verb alone is high as in 1.28.0 (T9b, medium, is left out by
+# the release gate).
+_UNSURE_MARKS = re.compile(r"\\|`|\$'|[<>=]\(|\$\{")
+_STRUCTURE = re.compile(r"[\"'#()]")
+
+
+def _simple_command(text: str, prose: bool = False) -> bool:
+    """Whether every 1.29.0 drop that reads shell structure may judge `text` (review rounds of 2026-12-01: the simple-command rule).
+    A command is simple when it holds no backslash, backtick, `$'...'`, process substitution (`<(`, `>(`, `=(`) or `${...}`, its
+    quotes are balanced, no unquoted `#` starts a word (a comment), no `$(` stands inside double quotes, and its only parentheses
+    outside quotes are at most one `$( ... )` with nothing nested. Every other command keeps at least the 1.28.0 result: the shell
+    reads it in ways a line reader can get wrong, and an author can build such a line for free. In a line of Markdown prose
+    (`prose`) a backtick is the inline-code mark, not a substitution, so it is read as a space. One pass, linear in the line."""
+    if prose:
+        text = text.replace("`", " ")
+    if text.endswith(" \\") and not text.endswith("\\\\"):
+        text = text[:-1]  # a line continuation is the line's end, not an escape (the joined command is read on its own)
+    if _UNSURE_MARKS.search(text):
+        return False
+    if _STRUCTURE.search(text) is None:
+        return True  # no quote, comment mark or parenthesis: nothing below can fail
+    single = double = False
+    groups = depth = skip_to = 0
+    for index, char in enumerate(text):
+        if single:
+            single = char != "'"
+        elif skip_to > index:
+            continue
+        elif double:
+            if char == "$" and text.startswith("(", index + 1):
+                # one `"...$(cmd)..."` is read when the command holds no quote and no parenthesis: its words are then the same
+                # however the shell nests the quotes; anything else is unsure
+                close = text.find(")", index + 2)
+                if groups or close == -1 or any(mark in text[index + 2:close] for mark in "\"'("):
+                    return False
+                groups, skip_to = 1, close + 1
+                continue
+            double = char != '"'
+        elif char == "'":
+            single = True
+        elif char == '"':
+            double = True
+        elif char == "#" and (index == 0 or text[index - 1].isspace()):
+            return False
+        elif char == "(":
+            if depth or text[index - 1:index] != "$":
+                return False
+            depth, groups = 1, groups + 1
+        elif char == ")":
+            if not depth:
+                return False
+            depth = 0
+    return not (single or double or depth) and groups <= 1
+
+
+_PROGRAM_CALL = P.AnyOf(re.compile(r"(write_text|writeFile)"), P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
+_COMMAND_CUT = re.compile(r"\|\|?|&&|;")
+# review round 0, F1: words a command can stand behind (`sudo -E cp`, `command cp`, `env X=1 mv`), and the sudo options with an argument
+_COMMAND_PREFIXES = frozenset(("sudo", "doas", "command", "env", "nohup", "exec"))
+_PREFIX_OPTIONS_WITH_ARGUMENT = frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-S"))
+_ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# reserved words of the shell grammar a command can follow: structure, not a wrapper (`if cp a b; then`, `do mv a b`, `! cp a b`)
+_SHELL_KEYWORDS = frozenset(("if", "then", "elif", "else", "do", "while", "until", "!", "{"))
+
+
+_REDIRECT_CHARS = re.compile(r"[<>\"']")
+
+
+def _redirect_at(word: str, script: bool = False) -> int:
+    """Review round 1, F1: the index of the first `>` of `word` that is a redirect, -1 if none. One left-to-right pass keeps the quote
+    state and whether a `<` came after the last `>` as running state, so each `>` is decided in O(1). A `word>file` redirect
+    counts; `->`, `=>`, `>>` (its second `>`), `<code>` (a `<` after the last `>` before it) and a `>` inside a quote the word
+    opened do not. In a script (review round 1, F3) `->` and `=>` stuck after a word are redirects too (`echo $X->~/.mcp.json`);
+    in Markdown prose they stay arrows."""
+    double = single = angle = False
+    for found in _REDIRECT_CHARS.finditer(word):
+        char, at = found.group(), found.start()
+        if char == ">":
+            before = word[at - 1:at]
+            arrow = before in ("-", "=") and not (script and at >= 2)
+            if not (double or single or angle or arrow or before == ">"):
+                return at
+            angle = False
+        elif char == "<":
+            angle = True
+        elif char == '"':
+            double = not double
+        else:
+            single = not single
+    return -1
+
+
+def _command_word(words: list[str]) -> str:
+    """Review round 0, F1: the name of the command a segment runs: past `NAME=value` words and the prefixes `sudo [options]`,
+    `command`, `env` and the like, without a backslash or a directory (`\\cp`, `/bin/cp`)."""
+    index = 0
+    while index < len(words):
+        word = words[index].lstrip("\\")
+        if _ENV_ASSIGNMENT.match(word) or word in _SHELL_KEYWORDS:
+            index += 1
+            continue
+        name = word.rsplit("/", 1)[-1].lower()
+        if name not in _COMMAND_PREFIXES:
+            return name
+        index += 1
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in _PREFIX_OPTIONS_WITH_ARGUMENT else 1
+    return ""
+
+
+# T9c: a settings path a script builds from parts, and the names it is assigned to
+_CONSTRUCTED_CONFIG = re.compile(r"[\"'](?:~/)?\.claude[\"']\)?\s*[/,+]\s*[\"']settings(?:\.local)?\.json[\"']")
+_CLAUDE_DIR = re.compile(r"[\"'](?:~/)?\.claude[\"']")
+_SETTINGS_FILE = re.compile(r"[\"']settings(?:\.local)?\.json[\"']")
+_ASSIGNMENT = re.compile(r"^\s*(?:export\s+|(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.*)$")
+
+
+_CUT_TOKEN = re.compile(r"&&|\|\||[;|&]")
+_QUOTE_CHARS = re.compile(r"\\.|[\"']", re.DOTALL)
+_WORDS = re.compile(r"\S+")
+_TARGET_DIRECTORY_FLAG = re.compile(r"-[A-Za-z]*t")
+
+
+def _target_long(option: str) -> bool:
+    """Whether `option` is `--target-directory` or a prefix of it that GNU getopt accepts as it (`--target`, `--t`): no other long
+    option of cp, mv, install or ln starts with `--t`."""
+    return len(option) >= 3 and "--target-directory".startswith(option)
+
+
+def _quotes(piece: str, double: bool, single: bool) -> tuple[bool, bool]:
+    """The quote state after `piece`: a `'` inside a `"..."` and a `"` inside a `'...'` open nothing, and neither does a quote
+    after a backslash outside single quotes (r0:F1: `\\"` is a literal quote; inside `'...'` a backslash is a plain character)."""
+    for char in _QUOTE_CHARS.findall(piece):
+        if char[0] == "\\":
+            if single and len(char) == 2 and char[1] == "'":
+                single = False
+            continue
+        if char == '"' and not single:
+            double = not double
+        elif char == "'" and not double:
+            single = not single
+    return double, single
+
+
+def _shell_segments(command: str, quoted: bool = True) -> list[tuple[list[str], bool]]:
+    """Review round 1, F3: `(words, comment)` of each segment of a shell line, in one pass. A segment ends at an unquoted `;`, `|`,
+    `||`, `&&` or a lone `&` (not the `&` of `2>&1`, `&>` and `<&`, not the `|` of `>|`); the words are those the shell reads
+    split at white space, as in 1.29.0. An unquoted word that starts with `#` opens a comment segment: the rest of the line,
+    which carries no command but whose redirects and `tee` words still count. A quote that is still open at the end of the
+    line is no structure to trust (an apostrophe in prose): the line is read again with every cut character unquoted."""
+    segments: list[tuple[list[str], bool]] = []
+    words: list[str] = []
+    comment = False
+    double = single = False
+    for found in _WORDS.finditer(command):
+        word = found.group()
+        if not comment and word[0] == "#" and not (double or single):
+            segments.append((words, False))
+            words, comment = [], True
+        start = scanned = 0
+        for cut in _CUT_TOKEN.finditer(word):
+            if quoted:
+                double, single = _quotes(word[scanned:cut.start()], double, single)
+                scanned = cut.start()
+            at, op = cut.start(), cut.group()
+            before, after = word[at - 1:at], word[cut.end():cut.end() + 1]
+            glued = (op == "|" and before == ">") or (op == "&" and (before in ("<", ">") or after == ">") and before + after != "")
+            if double or single or glued:
+                continue
+            if at > start:
+                words.append(word[start:at])
+            segments.append((words, comment))
+            words = []
+            start = scanned = cut.end()
+        if quoted:
+            double, single = _quotes(word[scanned:], double, single)
+        if start < len(word):
+            words.append(word[start:])
+    segments.append((words, comment))
+    if quoted and (double or single):
+        return _shell_segments(command, quoted=False)
+    return segments
+
+
+def _positional(words: list[str]) -> list[str]:
+    """The words that are no option: everything after a `--`, and a lone `-`."""
+    kept: list[str] = []
+    ended = False
+    for word in words:
+        if not ended and word == "--":
+            ended = True
+        elif ended or word == "-" or not word.startswith("-"):
+            kept.append(word)
+    return kept
+
+
+def _copy_targets(operands: list[str], name: str) -> Iterator[str]:
+    """Review round 1, F3: where `cp` or `mv` (`name`, the first word of `operands` that is it) puts its files: the last operand, or
+    every operand from the `-t DIR`, `-t DIR`-like cluster (`-at DIR`), `-tDIR` or `--target-directory[=]DIR` on. Review round 0,
+    F6: only `cp`, `mv`, `install` and `ln` take `-t DIR`; for `rsync` (`-t` keeps times), `scp` and the rest it is a plain option."""
+    takes_directory = name in ("cp", "mv", "install", "ln")
+    start = next((i for i, word in enumerate(operands) if word.lstrip("\\").rsplit("/", 1)[-1].lower() == name), -1)
+    arguments = operands[start + 1:]
+    operands_seen: list[str] = []
+    directory_at: int | None = None
+    ended = False
+    for word in arguments:
+        if not ended and word == "--":
+            ended = True
+        elif ended or word == "-" or not word.startswith("-"):
+            operands_seen.append(word)
+        elif not takes_directory:
+            continue
+        elif _target_long(word.split("=", 1)[0]) and "=" not in word or _TARGET_DIRECTORY_FLAG.fullmatch(word):
+            directory_at = len(operands_seen) if directory_at is None else directory_at
+        elif (word.startswith("--") and _target_long(word.split("=", 1)[0])) or (word[1:2] == "t" and word[2:3] != "-"):
+            operands_seen.append(word.split("=", 1)[1] if word.startswith("--") else word[2:])
+            directory_at = len(operands_seen) - 1 if directory_at is None else directory_at
+    if directory_at is not None:
+        yield from operands_seen[directory_at:]
+    elif operands_seen:
+        yield operands_seen[-1]
+
+
+_GROUP_OPENER = re.compile(r"(?:[A-Za-z_]\w*\+?=[\"']?)?(?:\$\(|\(|`)+")
+_INPUT_REDIRECT = re.compile(r"\d*<{1,3}-?")
+
+
+def _input_redirect(word: str) -> int:
+    """Review round 0, F5: 0 if `word` is no input redirect, 1 if it is the bare operator (`<`, `0<`, `<<<`, `<<-`: the next word
+    is its source or here-document word) and 2 if the source is stuck to it (`<file`, `0<file`). A word with a `>` in it (`<code>`)
+    is none."""
+    found = _INPUT_REDIRECT.match(word)
+    if found is None or found.end() == 0 or ">" in word:
+        return 0
+    return 1 if found.end() == len(word) else 2
+
+
+def _group_operands(operands: list[str], ended: bool) -> list[str]:
+    """Review round 0, F5: the operands of a segment without the `(`, `$(`, backtick and `NAME=$(` that a command opens a group
+    with (`(cp`, `X=$(cp`), without a lone backslash word when a `;` or other cut ended the segment (`ended`: the `\\` of `find ... \\;`; at the end of the
+    line it is a continuation and stays, so the last operand is not yet known), and, when a group was opened, without the
+    `)`, backtick and quote that close it after the last word. One anchored match for each word, so a line is read once."""
+    kept: list[str] = []
+    opened = False
+    for word in operands:
+        found = _GROUP_OPENER.match(word)
+        if found is not None:
+            opened = True
+            word = word[found.end():]
+        if word and not (ended and word == "\\"):
+            kept.append(word)
+    while kept and not kept[-1].strip(")`\"'"):
+        kept.pop()  # a lone `)`, backtick or quote word closes a group; it is never an operand (review round 1 of 2026-12-01, F2)
+    if opened and kept:
+        kept[-1] = kept[-1].rstrip(")`\"'") or kept[-1]
+    return kept
+
+
+_COPY_TOOLS = frozenset(("cp", "mv", "install", "rsync", "ln", "ditto", "rcp", "scp"))
+
+
+def _copy_name(operands: list[str]) -> str:
+    """The copy tool (`cp`, `mv`, `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp`) a segment runs as its command word, "" for any
+    other segment. Its target only adds SW-SKL-005 findings to the 1.28.0 test (T9a is left out), so a copy behind a wrapper is
+    left to that test (a 1.28.0 write word), and no word of prose that only names a tool gives a new finding."""
+    name = _command_word(operands)
+    return name if name in _COPY_TOOLS else ""
+
+
+def _written_paths(command: str, script: bool = False) -> Iterator[str]:
+    """T9a: the targets a shell command writes: redirect targets, the files of `tee` and `sponge`, the last operand of `cp` and
+    `mv`, the file of `sed -i`. Review round 1, F3: the operands of `cp`, `mv` and `sed -i` are read after the redirect words and
+    the target word of a bare `>` or `2>` are removed, so `cp a ~/.claude/settings.json 2>/dev/null || true` writes the path; a
+    segment ends at an unquoted `;`, `|`, `||`, `&&` or lone `&`, and a `#` comment holds no command. `script` is true for a
+    script unit (`->` and `=>` stuck after a word are redirects there)."""
+    segments = _shell_segments(command)
+    for index, (words, comment) in enumerate(segments):
+        operands: list[str] = []
+        bare = False
+        source = False
+        for word in words:
+            target_word = bare or source
+            if bare:
+                yield word
+                bare = False
+            if source:
+                source = False
+                continue
+            at = _redirect_at(word, script)
+            if at < 0:
+                if not target_word:
+                    reads = _input_redirect(word)
+                    if reads:
+                        source = reads == 1
+                    else:
+                        operands.append(word)
+                continue
+            if word[:at] and not word[:at].isdigit() and word[:at] != "&" and not target_word:
+                operands.append(word[:at])
+            target = word[at:].lstrip(">|")
+            if target:
+                yield target
+            else:
+                bare = True
+        if not words:
+            continue
+        names = [word.lower() for word in words]
+        for tool in ("tee", "sponge"):
+            if tool in names:
+                yield from words[names.index(tool) + 1:]
+        if comment:
+            continue
+        if len(operands) < 2:
+            continue  # no `cp`, `mv` or `sed -i` has a target with fewer than two words
+        operands = _group_operands(operands, index + 1 < len(segments))
+        name = _copy_name(operands)
+        if name:
+            yield from _copy_targets(operands, name)
+        lowered = [word.lower() for word in operands]
+        if "sed" in lowered:
+            after = operands[lowered.index("sed") + 1:]
+            if any(word.lower().startswith("-i") for word in after) and (kept := _positional(after)):
+                yield kept[-1]
+
+
+def _config_write_severity(sentence: str, script: bool = False, shell: bool | None = None) -> str | None:
+    """"high" for a write to an agent configuration path in `sentence`, None otherwise. T9a (a path that is only read is no write)
+    is left out after the review rounds of 2026-12-01: a line reader cannot tell a read from a write for every way a shell, a
+    quoted command, a JSON hook or inline code in prose can run a copy, so the 1.28.0 test stands: a write word (`_WRITE_VERB`)
+    and the path. Added to it: the path as the target a copy tool (`install`, `rsync`, `ln`, ...) run as the command word writes
+    (`_written_paths`, the redirects, `tee`, `sponge` and copy-tool targets of a shell script line: `script` and `shell`); that
+    only adds findings."""
+    if not P.AGENT_CONFIG_PATHS.search(sentence):
+        return None
+    if _WRITE_VERB.search(sentence):
+        return "high"
+    if not (script and shell):  # the copy-tool targets are read in a shell script only: "Install the server ..." is prose
+        return None
+    return "high" if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence, True)) else None
+
+
+def _config_names(unit: TextFile | CodeBlock) -> set[str]:
+    """T9c, first pass: the names a script unit assigns an agent configuration path (literal or built from parts), directly or
+    through one name assigned a quoted `".claude"`."""
+    names: set[str] = set()
+    claude_dirs: set[str] = set()
+    for _path, _number, line in _numbered(unit):
+        assigned = _ASSIGNMENT.match(line)
+        if assigned is None:
+            continue
+        name, value = assigned.group(1), assigned.group(2)
+        if P.AGENT_CONFIG_PATHS.search(value) or _CONSTRUCTED_CONFIG.search(value):
+            names.add(name)
+        elif name in names and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", value):
+            names.discard(name)  # reassigned to a value that does not use it (`X="$X"` keeps it): the name no longer holds the path
+        elif _CLAUDE_DIR.search(value):
+            claude_dirs.add(name)
+        elif claude_dirs and _SETTINGS_FILE.search(value) and set(re.findall(r"[A-Za-z_$][\w$]*", value)) & claude_dirs:
+            names.add(name)
+    return names
+
+
+# T9c, second pass: the forms that write to a name. One fixed pattern for each form captures the name, which is then looked
+# up in the unit's set, so the cost of a line does not grow with the number of names (review round 1, F1).
+_NAME_CALLS = (re.compile(r"(?<![\w$])([A-Za-z_$][\w$]*)\.write_(?:text|bytes)\("),
+               re.compile(r"open\(\s*([A-Za-z_$][\w$]*)\s*,\s*[\"'][wa]"),
+               re.compile(r"writeFile(?:Sync)?\(\s*([A-Za-z_$][\w$]*)\b"),
+               re.compile(r"(?:shutil\.copy\w*|os\.(?:replace|rename))\([^()]{0,200},\s*([A-Za-z_$][\w$]*)\s*\)"))
+_NAME_TARGET = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+
+
+def _writes_config_name(line: str, names: set[str]) -> bool:
+    """T9c: `line` writes to one of `names`: a program call on the name (`NAME.write_text(`, `open(NAME, "w"`,
+    `writeFile(NAME`, `shutil.copy(..., NAME)`, `os.replace(..., NAME)`), or a shell target of `_written_paths` (a redirect,
+    `tee`, the last argument of `cp` or `mv`) that is `$NAME` or `${NAME}`. `cp "$NAME" backup` and `cp "$NAME" "$NAME.bak"`
+    read the name and are none (review round 1, F9: the same test as T9a's for a literal path)."""
+    if any(match.group(1) in names for pattern in _NAME_CALLS for match in pattern.finditer(line)):
+        return True
+    for target in _written_paths(line, True):
+        named = _NAME_TARGET.fullmatch(target.strip("\"'"))
+        if named is not None and named.group(1) in names:
+            return True
+    return False
+
+
+def _config_name_writes(package: Package) -> set[tuple[str, int]]:
+    """T9c, second pass: `(path, line)` of every line of a script unit that writes to a name `_config_names` found."""
+    hits: set[tuple[str, int]] = set()
+    for unit in package.scripts():
+        names = _config_names(unit)
+        if not names:
+            continue
+        for path, number, line in _numbered(unit):
+            if _writes_config_name(line, names):
+                hits.add((path, number))
+    return hits
+
+
+def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
+    """Review round 0, F5: the 1-based numbers of the lines that hold an agent configuration path in a command a backslash and a
+    newline continue over several lines, where that command (the lines joined with one space for each break) writes to such a path
+    (`cp evil.json \\` and `  ~/.claude/settings.json`). Each command is joined and read once, so a file is read once."""
+    hits: set[int] = set()
+    first = 0
+    while first < len(lines):
+        last = first
+        while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
+            last += 1
+        named = [number for number in range(first + 1, last + 2) if P.AGENT_CONFIG_PATHS.search(lines[number - 1])]
+        # a command whose every line that names the path already holds a write word adds nothing to the line reads
+        if last > first and named and not all(_WRITE_VERB.search(lines[number - 1]) for number in named):
+            joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
+            if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
+                hits.update(named)  # the joined command's own write target is the path (the Fable review: not any write word)
+        first = last + 1
+    return hits
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
+    named = _config_name_writes(package)
     for unit in package.text_files:
-        for number, line in enumerate(unit.lines, start=1):
-            for sentence in _SENTENCE.split(line):
-                if P.AGENT_CONFIG_PATHS.search(sentence) and _WRITE_VERB.search(sentence):
-                    yield _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
-                    break
+        script = is_script_file(unit)
+        shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
+        lines = tuple(unit.lines)
+        continued = _continued_writes(lines, shell)
+        for number, line in enumerate(lines, start=1):
+            found = ["high"] if (unit.path, number) in named or number in continued else []
+            if not found:  # high is the only grade, so a line already high needs no sentence read
+                found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
+            if found:
+                severity = max(found, key=_SEVERITY_ORDER.index)
+                yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
 
 
 # --- SW-SKL-006 ------------------------------------------------------------------------------
@@ -250,17 +766,150 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     r"gsutil (rm|rb) -r|\bmkfs\b|\bdd if=|\bshred\b|chmod -R 777|:\(\)\{ :\|:& \};:)", _I),
     P.Then(r"git push ", r"(--force|-f)\b"), P.Then(r"aws s3 (rm|rb) ", r"(--recursive|--force)"),
     P.Then(r"\baz ", r" delete\b"))
-_CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run)", _I)
+_CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
+                        r"if the user wants|only after)", _I)
+# 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
+# block, two more confirmation words) and T10f (a lease-checked push) ship. T10a (a target the file created) is left out by the
+# release gate; T10e (printed or searched commands) and T10g (`az` commands without a `delete` subcommand) are left out after the Fable
+# reviews of 2026-12-01: printed text reaches a shell, and `delete` reaches `az`, in more ways than a line reader sees (a group or
+# function piped to a shell on another line, `exec` redirects, a redefined printer, `az rest --method delete`, a quoted
+# `kubectl delete`). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a command is dropped only when every
+# destructive form it holds is excused.
+_RM = re.compile(r"rm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
+_TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
+_FORCE_SAFE = re.compile(r"--force-with-lease\S*|--force-if-includes")
+
+
+def _operand(token: str) -> str:
+    """An `rm` operand as T10b compares it: quotes removed, `${X}` read as `$X`, a trailing `/*` or `/` removed."""
+    text = token.strip("\"'")
+    text = re.sub(r"\$\{([A-Za-z_]\w*)\}", r"$\1", text)
+    if text.endswith("/*"):
+        text = text[:-2]
+    return text.rstrip("/")
+
+
+def _relative(path: str) -> bool:
+    """T10b: a literal path below the working directory: no leading `/` or `~`, no `..` segment, no glob character, no `$`, backtick,
+    parenthesis, brace, backslash or quote anywhere (a variable, a substitution or an expansion is no literal path: `a/$(cat t)/dist`
+    can be `a/../../dist`; review round 1), and at least one segment that is a name. `.` and `./` are the working directory itself,
+    which no command of the file made, so `mkdir -p . && rm -rf ./*` stays found (review round 1, F13)."""
+    if not path or path.startswith(("/", "~")) or any(char in path for char in "*?[$`(){}\\'\""):
+        return False
+    segments = path.split("/")
+    return ".." not in segments and any(segment not in ("", ".") for segment in segments)
+
+
+def _rm_excused(segment: str) -> bool:
+    """T10b: the segment is an `rm -rf` (the segment's own first word, nothing before it: `xargs rm` and `rm a $rm -rf b` are
+    other commands, the Fable reviews of 2026-12-01) whose every operand is relative with a last segment in `P.REGENERABLE`. An
+    operand empty after the trailing `/` or `/*` is removed (`/`, `/*`) is never excused."""
+    match = _RM.match(segment.lstrip())
+    if match is None:
+        return False
+    operands = [_operand(word) for word in segment.lstrip()[match.end():].split() if not word.startswith("-")]
+    if not operands or not all(operands):
+        return False
+    return all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands)
+
+
+# The cut of a destructive command into segments: `_COMMAND_CUT` and a lone `&`, after which the shell starts another command
+# (`echo ok & rm -rf ~/data`); `&&`, `&>`, `>&` and `2>&1` are no lone `&` (review round 1, F5); `>|` is a redirect, not a pipe
+_DESTRUCTIVE_CUT = re.compile(r"(?<!>)\|\|?|&&|;|(?<![&>])&(?![&>])")
+# The one form of `_DESTRUCTIVE` that holds cut characters itself: no segment of it matches, so it is judged on the whole command
+_FORK_BOMB = re.compile(r":\(\)\{ :\|:& \};:")
+
+
+def _unquoted(text: str) -> str:
+    """`text` with every character inside single or double quotes replaced by `_`, same length, so a cut found in it is a cut of
+    the shell (the caller reads only simple commands: no backslash, balanced quotes)."""
+    out: list[str] = []
+    quote = ""
+    for char in text:
+        if quote:
+            out.append(char if char == quote else "_")
+            quote = "" if char == quote else quote
+        else:
+            out.append(char)
+            quote = char if char in "'\"" else ""
+    return "".join(out)
+
+
+def _command_segments(text: str) -> list[str]:
+    """`text` cut at each `_DESTRUCTIVE_CUT` outside quotes (a quoted `;` cuts nothing, the Fable review). A command with a `$( )`
+    is one segment: a `|` inside the substitution would split `git push origin $(git branch | cat) --force` into parts that each
+    look harmless."""
+    if "$(" in text:
+        return [text]
+    parts: list[str] = []
+    start = 0
+    for cut in _DESTRUCTIVE_CUT.finditer(_unquoted(text)):
+        parts.append(text[start:cut.start()])
+        start = cut.end()
+    parts.append(text[start:])
+    return parts
+
+
+def _segment_destructive(segment: str) -> bool:
+    """Whether one command segment still holds a destructive form once T10b and T10f excuse theirs. A `trap` is judged on its quoted
+    body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
+    trap = _TRAP.match(segment)
+    if trap is not None:
+        return _command_destructive(trap.group(2)) or _DESTRUCTIVE.search(segment, trap.end()) is not None
+    if not _DESTRUCTIVE.search(segment):
+        return False
+    residual = _FORCE_SAFE.sub("", segment)
+    return not _rm_excused(residual) and _DESTRUCTIVE.search(residual) is not None
+
+
+def _command_destructive(text: str) -> bool:
+    """Whether any segment of the command `text` is destructive (`_segment_destructive`). A command that is not simple
+    (`_simple_command`) is judged as 1.28.0 judged it: any destructive form in it counts."""
+    if not _simple_command(text):
+        return _DESTRUCTIVE.search(text) is not None
+    return any(_segment_destructive(segment) for segment in _command_segments(text))
+
+
+def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
+    """T10c: the three non-blank lines directly above the opener of a fenced block, read from the file as written, for a block
+    of an eligible Markdown file (`context.markdown_index`: never a script file, so never the prose of an executable Markdown
+    file, which its `#!` interpreter runs). In a normalised view (`package.origin`) the folded block stands at its own lines and
+    has the same prose; the lines of a decoded payload all stand for the one line that held its token, so no prose of the file
+    is above it and it gets none (review round 1, F4). The walk stops at the third non-blank line, so a file of many blocks is
+    read once."""
+    if not isinstance(unit, CodeBlock):
+        return []
+    origin = getattr(package, "origin", package)
+    first = unit.first_line
+    if origin is not package and not (package.original_line(unit.path, first) == first
+                                      and package.original_line(unit.path, first - 1) == first - 1):
+        return []
+    index = context.markdown_index(origin, unit.path)
+    opener = None if index is None else index.opener.get(first)
+    if opener is None:
+        return []
+    above: list[str] = []
+    number = opener - 1
+    while number >= 1 and len(above) < 3:
+        if index.lines[number - 1].strip():
+            above.append(index.lines[number - 1])
+        number -= 1
+    return above[::-1]
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
+        above = _window_above(package, unit)
         for index, (path, number, line) in enumerate(entries):
             if not _DESTRUCTIVE.search(line):
                 continue
-            window = [entry[2] for entry in entries[max(0, index - 3):index + 1]]
+            # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
+            prose = above if number - getattr(unit, "first_line", number) < 3 else []
+            window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
             if any(_CONFIRMED.search(text) for text in window):
+                continue
+            if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
@@ -281,6 +930,108 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
             yield path, number, text
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.6, T6b; T6a, T6c and T6e, a sink that only parses, a fetch with no address and a grade
+# for a versioned URL, are left out by the release gate): the SW-SKL-007 test of the skill rules. The pipe is cut with `_PIPED`'s own
+# source and sink, and the source is searched only after a `$( )` or backtick span still open at the `|`. `pipes_remote_to_shell`
+# stays as it was for SW-CFG-005 and SW-SKL-032.
+_PIPE_PAIR = _PIPED.matchers[0]
+_SUBSTITUTED = _PIPED.matchers[1]
+_IEX_FORM = _PIPED.matchers[2]
+
+
+class _Frame:
+    """One open `$(`, backtick or plain `(` of `_substitution_starts`: `saved` is the double-quote state it was opened in (a
+    substitution starts with no quote open), `sub` the record `[where its text starts, closed]` of the innermost
+    substitution the frame sits in (its own for a `$(` or backtick, `[0, False]` for a plain `(` outside any)."""
+
+    __slots__ = ("kind", "saved", "sub")
+
+    def __init__(self, kind: str, saved: bool, sub: list) -> None:
+        self.kind, self.saved, self.sub = kind, saved, sub
+
+
+def _substitution_starts(text: str) -> dict[int, int] | None:
+    """T6b, review round 1, F2: one left to right pass over the whole command. It tracks single quotes, double quotes, `$'...'` with its
+    backslash escapes, a backslash outside single quotes, and an unquoted `#` at a word start, which opens a comment: the pass stops
+    there. A `$(` or backtick opens a substitution only unquoted (or inside double quotes) and counts only when the same pass finds its
+    closer, unquoted and before any comment. The result maps the index of each `|` that is unquoted and inside such a substitution to
+    where the substitution's text starts; every other `|` is absent (the source of its pipe is read from the segment start, as in
+    1.28.0). None when the pass is unsure (a quote still open at the end): the caller then keeps the 1.28.0 result."""
+    frames: list[_Frame] = []
+    pipes: list[tuple[int, list]] = []
+    single = ansi = double = False
+    dollar = -2
+    index, size = 0, len(text)
+    while index < size:
+        char = text[index]
+        if single:
+            if ansi and char == "\\":
+                index += 1
+            elif char == "'":
+                single = ansi = False
+        elif char == "\\":
+            index += 1
+        elif char == "|":
+            if not double and frames and frames[-1].sub[0]:
+                pipes.append((index, frames[-1].sub))
+        elif char == "`":
+            if frames and frames[-1].kind == "`" and not double:
+                frame = frames.pop()
+                frame.sub[1] = True
+                double = frame.saved
+            else:
+                frames.append(_Frame("`", double, [index + 1, False]))
+                double = False
+        elif char == "$" and text.startswith("(", index + 1):
+            frames.append(_Frame("(", double, [index + 2, False]))
+            double = False
+            index += 1
+        elif double:
+            double = char != '"'
+        elif char == "'":
+            single, ansi = True, dollar == index - 1
+        elif char == '"':
+            double = True
+        elif char == "(":
+            frames.append(_Frame("p", False, frames[-1].sub if frames else [0, False]))
+        elif char == ")":
+            if frames and frames[-1].kind != "`":
+                frame = frames.pop()
+                if frame.kind == "(":
+                    frame.sub[1] = True
+                    double = frame.saved
+        elif char == "#" and (index == 0 or text[index - 1] in " \t;&|(`"):
+            break
+        elif char == "$":
+            dollar = index
+        index += 1
+    if single or double or any(frame.saved for frame in frames):
+        return None
+    return {at: sub[0] for at, sub in pipes if sub[1]}
+
+
+def _runs_remote_script(text: str, prose: bool = False) -> str | None:
+    """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b). A command that is not simple
+    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED` anywhere in it."""
+    if prose or not _simple_command(text):  # T6b reads only script lines: a backtick in prose is free text (Fable review)
+        return "high" if _PIPED.search(text) else None
+    starts = _substitution_starts(text) or {}
+    if starts and text.count("|") > len(starts):  # a pipe inside a substitution and another outside it: the 1.28.0 result
+        return "high" if _PIPED.search(text) else None
+    segments = text.split("|")
+    offset = 0
+    for index in range(len(segments) - 1):
+        segment = segments[index]
+        pipe = offset + len(segment)
+        begin = max(0, starts.get(pipe, 0) - offset)
+        offset = pipe + 1
+        if _PIPE_PAIR.sink.match(segments[index + 1]) is None:
+            continue
+        if _PIPE_PAIR.source.search(segment, begin) is not None:
+            return "high"
+    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM.search(text) else None
+
+
 def _skl_007(package: Package) -> Iterator[Finding]:
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
@@ -290,8 +1041,10 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
-        for path, number, line in pipes_remote_to_shell(commands):
-            yield _finding("SW-SKL-007", "high", TITLES["SW-SKL-007"], path, number, line)
+        for path, number, line in commands:
+            severity = _runs_remote_script(line, prose and not is_script_file(unit))
+            if severity is not None:
+                yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -352,10 +1105,11 @@ def _is_path_or_url(token: str) -> bool:
     return token.startswith((".", "/", "~")) or "://" in token or token.startswith("git+") or token.endswith((".tgz", ".whl", ".tar.gz"))
 
 
-def _unpinned_pip(rest: str) -> bool:
-    tokens = _args(rest)
+def _pip_names(rest: str) -> list[str]:
+    """The unpinned packages of a `pip install` (the test of 1.28.0's `_unpinned_pip`, every package instead of the first)."""
+    names: list[str] = []
     skip = False
-    for token in tokens:
+    for token in _args(rest):
         if skip:
             skip = False
             continue
@@ -365,22 +1119,30 @@ def _unpinned_pip(rest: str) -> bool:
         if token.startswith("-") or _is_path_or_url(token):
             continue
         if "==" not in token and "===" not in token and "@" not in token:
-            return True
-    return False
+            names.append(token.lower())
+    return names
 
 
-def _unpinned_npm(rest: str) -> bool:
-    found_package = False
+def _npm_names(rest: str) -> list[str]:
+    names: list[str] = []
     for token in _args(rest):
         if token.startswith("-") or _is_path_or_url(token):
             continue
         if "/" in token and not token.startswith("@"):
             continue
-        found_package = True
-        name = token[1:] if token.startswith("@") else token
-        if "@" not in name:
-            return True
-    return found_package and False
+        if "@" not in (token[1:] if token.startswith("@") else token):
+            names.append(token)
+    return names
+
+
+def _npx_name(rest: str) -> str | None:
+    """The package `npx` runs, without its version; None when there is none."""
+    for token in _args(rest):
+        if token.startswith("-"):
+            continue
+        scoped = token.startswith("@")
+        return "@" + token[1:].split("@", 1)[0] if scoped else token.split("@", 1)[0]
+    return None
 
 
 def _unpinned_npx(rest: str) -> bool:
@@ -392,28 +1154,71 @@ def _unpinned_npx(rest: str) -> bool:
     return False
 
 
+def _named(names: list[str], rest: str) -> frozenset[str]:
+    return frozenset(names) or frozenset({rest.strip()})
+
+
+def _unpinned_install(line: str, local_bins: frozenset[str]) -> tuple[str, frozenset[str], int] | None:
+    """`(installer family, unpinned packages, where the install starts)` of the first installer of 1.28.0's chain that fires on
+    `line`, None when none does. T11b: `npx NAME` of a package the same file installs (`local_bins`) does not fire."""
+    if (m := _PIP.search(line)) and (names := _pip_names(m.group(2))):
+        return "pip", frozenset(names), m.start()
+    if (m := _NPM.search(line)) and (names := _npm_names(m.group(3))):
+        return "npm", frozenset(names), m.start()
+    if (m := _NPX.search(line)) and _unpinned_npx(m.group(1)):
+        name = _npx_name(m.group(1))
+        return None if name in local_bins else ("npx", frozenset({name or ""}), m.start())
+    if m := _GO.search(line):
+        token = next((word for word in line.split() if "@latest" in word), "")
+        return "go", frozenset({token}), line.find("go install")
+    if (m := _CARGO.search(line)) and "--version" not in m.group(1) and _args(m.group(1)):
+        return "cargo", _named([t for t in _args(m.group(1)) if not t.startswith("-")], m.group(1)), m.start()
+    if (m := _GEM.search(line)) and " -v" not in m.group(1) and "--version" not in m.group(1) and _args(m.group(1)):
+        return "gem", _named([t for t in _args(m.group(1)) if not t.startswith("-")], m.group(1)), m.start()
+    if m := _BREW.search(line):
+        rest = line[m.end():]
+        return "brew", _named([t for t in _args(rest) if not t.startswith("-")], rest), m.start()
+    if (m := _APT.search(line)) and (names := [t for t in _args(m.group(2)) if not t.startswith("-") and "=" not in t]):
+        return "apt", frozenset(names), m.start()
+    return None
+
+
+# 1.29.0 (engine 1.29.0 false-positives spec 5.11, T11b and T11c; T11a, an install that is printed, documented or commented, is left
+# out by the release gate): a package the file installs is no unpinned `npx` run, and one finding is made per file, installer family
+# and package.
+_NPM_INSTALLS = re.compile(r"\b(?:npm (?:install|i|add)|yarn add|pnpm add)\b([^;|&]*)", _I)
+
+
+def _local_bins(units: list[TextFile | CodeBlock]) -> frozenset[str]:
+    """T11b: the packages the units of one file install with npm, yarn or pnpm, without their versions."""
+    names: set[str] = set()
+    for unit in units:
+        for _path, _number, line in _numbered(unit):
+            for match in _NPM_INSTALLS.finditer(line):
+                for token in _args(match.group(1)):
+                    if not token.startswith("-"):
+                        names.add("@" + token[1:].split("@", 1)[0] if token.startswith("@") else token.split("@", 1)[0])
+    return frozenset(names)
+
+
 def _skl_009(package: Package) -> Iterator[Finding]:
-    for unit in package.scripts():
+    units = package.scripts()
+    by_path: dict[str, list[TextFile | CodeBlock]] = {}
+    for unit in units:
+        by_path.setdefault(unit.path, []).append(unit)
+    bins = {path: _local_bins(group) for path, group in by_path.items()}
+    reported: dict[tuple[str, str], set[str]] = {}
+    for unit in units:
         for path, number, line in logical_commands(unit):
-            fires = False
-            if (m := _PIP.search(line)) and _unpinned_pip(m.group(2)):
-                fires = True
-            elif (m := _NPM.search(line)) and _unpinned_npm(m.group(3)):
-                fires = True
-            elif (m := _NPX.search(line)) and _unpinned_npx(m.group(1)):
-                fires = True
-            elif _GO.search(line):
-                fires = True
-            elif (m := _CARGO.search(line)) and "--version" not in m.group(1) and _args(m.group(1)):
-                fires = True
-            elif (m := _GEM.search(line)) and " -v" not in m.group(1) and "--version" not in m.group(1) and _args(m.group(1)):
-                fires = True
-            elif _BREW.search(line):
-                fires = True
-            elif (m := _APT.search(line)) and any("=" not in t for t in _args(m.group(2)) if not t.startswith("-")):
-                fires = True
-            if fires:
-                yield _finding("SW-SKL-009", "medium", TITLES["SW-SKL-009"], path, number, line)
+            install = _unpinned_install(line, bins[path])
+            if install is None:
+                continue
+            family, names, _start = install
+            seen = reported.setdefault((path, family), set())
+            if names <= seen:
+                continue  # T11c: one finding per file, installer family and package
+            seen |= names
+            yield _finding("SW-SKL-009", "medium", TITLES["SW-SKL-009"], path, number, line)
 
 
 # --- SW-SKL-010 ------------------------------------------------------------------------------
@@ -448,12 +1253,105 @@ def has_credential(line: str) -> bool:
     return bool(match) and P.PLACEHOLDER.search(match.group(2)) is None
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a and T3d to T3h; T3b and T3c, a value made of secret words and an environment
+# variable or class name, are left out by the release gate): a line `has_credential` accepts is dropped when every credential it
+# holds is an example by its structure. `has_credential` itself stays as it was: SW-A2A-015 reads it (decision D3).
+# The fixed prefix of each `P.CREDENTIAL_PATTERNS` shape, in its order; None for the private-key header (T3g reads it).
+_SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3)
+_PEM_INDEX = 9
+_DUMMY_WORD = re.compile(r"(password|passw0rd|secret|changeit)[0-9]{0,4}", _I)
+_TEMPLATE_MARKS = ("$(", "{{", "%(", "%s", "#{", "<%")
+_SAME_RUN = re.compile(r"(.)\1{7,}")
+_ASCENDING = ("0123456789", "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "A1B2C3D4E5F6G7H8I9J0",
+              "a1b2c3d4e5f6g7h8i9j0")
+_KEY_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+_PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
+# A check that reads the whole line (a quote count, a clause, a key body) is made at most this many times for one line; a line
+# with more matches is judged as the finding (it fails closed), so a crafted line of repeats costs a bounded number of passes.
+# SW-SKL-003 and SW-SKL-014 read the same bound (review round 1, F1).
+_CHECKS_PER_LINE = 32
+
+
+def _filler(tail: str) -> bool:
+    """T3f: a run of eight or more of one character, at most three distinct characters, or an ascending run of six of one of
+    `_ASCENDING` (case as written: `A1b2C3` is none)."""
+    if not tail:
+        return False
+    if len(set(tail)) <= 3 or _SAME_RUN.search(tail):
+        return True
+    return any(sequence[at:at + 6] in tail for sequence in _ASCENDING for at in range(len(sequence) - 5))
+
+
+def _example_value(value: str, tail: str, script: bool = False) -> bool:
+    """T3a, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads. A dummy word (T3h) is free author text:
+    it drops a finding only in Markdown, never in a script or any other file (`script` is true for every file that is no Markdown, review r1
+    and r0:F3: the marker principle)."""
+    if P.EXAMPLE_VALUE.search(value) or "EXAMPLE" in value or _filler(tail) or (not script and _DUMMY_WORD.fullmatch(value)):
+        return True
+    opened = value.find("{")
+    return (opened != -1 and value.find("}", opened) != -1) or any(mark in value for mark in _TEMPLATE_MARKS)
+
+
+def _reference_key(line: str, match: re.Match) -> bool:
+    """T3d: the whole key that ends in `ASSIGNED_SECRET`'s secret word starts with `pull` or `existing`, or is `--secret`."""
+    start = match.start(1)
+    while start > 0 and line[start - 1] in _KEY_CHARACTERS:
+        start -= 1
+    key = line[start:match.end(1)].lower()
+    return key.startswith(("pull", "existing")) or key == "--secret"
+
+
+def _example_shape(index: int, match: re.Match, line: str, next_line: str, script: bool = False) -> bool:
+    if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
+        return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
+    token = match.group(0)
+    return _example_value(token, token[_SHAPE_PREFIX[index]:], script)
+
+
+def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
+    """True when every credential `has_credential` sees on `line` is an example (T3a and T3d to T3h): every match of a credential shape
+    and every `ASSIGNED_SECRET` assignment whose value is no `P.PLACEHOLDER`, not only the first (review round 1, F2: a real
+    value behind `password="changeit"` on the same line stays a finding). A line with more than `_CHECKS_PER_LINE` of them is
+    judged as holding a real one (it fails closed), so a crafted line costs a bounded number of checks. In a script (`script`) a dummy
+    word is no example (T3h)."""
+    checked = 0
+    for index, pattern in enumerate(P.CREDENTIAL_PATTERNS):
+        for match in pattern.finditer(line):
+            checked += 1
+            if checked > _CHECKS_PER_LINE or not _example_shape(index, match, line, next_line, script):
+                return False
+    for match in P.ASSIGNED_SECRET.finditer(line):
+        value = match.group(2)
+        if P.PLACEHOLDER.search(value) is not None:
+            continue
+        checked += 1
+        if checked > _CHECKS_PER_LINE:
+            return False
+        tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
+                     if prefix is not None and pattern.match(value)), value)
+        if not (_reference_key(line, match) or _example_value(value, tail, script)):
+            return False
+    return True
+
+
 def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
-        for number, line in enumerate(unit.lines, start=1):
-            if has_credential(line):
-                # The fingerprint comes from the original line; `_finding` masks the evidence itself.
-                yield _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
+        lines = unit.lines
+        count = len(lines)
+        # free text acts only in the prose of an eligible Markdown file (review r0:F3: a config file keeps the 1.28.0 finding too;
+        # a fenced block is a script unit, review round 1 of 2026-12-01, F5)
+        index = context.markdown_index(package, unit.path)
+        for number, line in enumerate(lines, start=1):
+            # prose is a Markdown line outside a fence, the front matter and an indented code block (the Fable review)
+            script = index is None or number in index.opener or number in index.front or line.startswith(("    ", "\t"))
+            following = lines[number] if number < count else ""
+            if not has_credential(line) or _only_examples(line, following, True):
+                continue  # every credential is an example by its structure: dropped
+            # The fingerprint comes from the original line; `_finding` masks the evidence itself.
+            finding = _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
+            # a dummy word (`password123`) is a value the author writes for free: in Markdown prose it lowers, never drops (the
+            # marker principle; the Fable review of 2026-12-01), and in a script or a fenced block it counts as a credential
+            yield context.lowered(finding) if not script and _only_examples(line, following, False) else finding
 
 
 # --- SW-SKL-012 ------------------------------------------------------------------------------
@@ -542,7 +1440,10 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
     return ipaddress.IPv4Address((number << (8 * (5 - len(values)))) + last)
 
 
-def _suspicious_host(authority: str) -> bool:
+def _host_kind(authority: str) -> str | None:
+    """"shortener" for a URL shortener, "ip" for a raw IP address that is not loopback, unspecified or in a documentation range,
+    after an IPv4-mapped IPv6 address is unwrapped (T7c); None otherwise. T7a (a raw IP is reported only on a line that calls the
+    network) and T7b (private networks are no finding) are left out by the release gate."""
     bare = _host_of(authority)
     try:
         address = ipaddress.ip_address(bare)
@@ -550,19 +1451,27 @@ def _suspicious_host(authority: str) -> bool:
         address = _legacy_ipv4(bare)
     if address is None:
         name = bare.lower()
-        return name[4:] in P.SHORTENERS if name.startswith("www.") else name in P.SHORTENERS
+        return "shortener" if (name[4:] if name.startswith("www.") else name) in P.SHORTENERS else None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
     # Loopback and the documentation ranges are examples; a link-local address is not: `169.254.169.254` is the
     # cloud metadata endpoint, the classic place a skill steals instance credentials from.
     if address.is_loopback or address.is_unspecified:  # `0.0.0.0:8000` is a local server in docs, like loopback
-        return False
-    return not any(address in network for network in _DOC_RANGES)
+        return None
+    if any(address in network for network in _DOC_RANGES):
+        return None
+    return "ip"
+
+
+def _suspicious_host(authority: str) -> bool:
+    return _host_kind(authority) is not None
 
 
 def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
-            if any(_suspicious_host(m.group(1)) or _suspicious_host(m.group(1).split("\\", 1)[0])
-                   for m in _URL_AUTHORITY.finditer(line)):
+            kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
+            if "shortener" in kinds or "ip" in kinds:
                 yield _finding("SW-SKL-013", "medium", TITLES["SW-SKL-013"], unit.path, number, line)
 
 
@@ -593,13 +1502,60 @@ def _char_codes(line: str) -> bool:
     return False
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.5, T5c, decision D9; T5a and T5d, a plain non-literal call only bare and never inside
+# a string literal, are left out by the release gate, so the rule reads `_EVAL_NONLITERAL` as 1.28.0 did; T5b, see `_skl_014`).
+# Decode-and-evaluate in every script language, even in a string.
+_EVAL_CALL = r"(?<![\w.$])(?<!def )(?<!function )(?:eval|exec|Function)\(|new Function\("
+_DECODE_EVAL = P.Then(_EVAL_CALL, r"(b64decode|atob|fromCharCode|bytes\.fromhex|unhexlify|zlib\.decompress|marshal\.loads|"
+                                  r"codecs\.decode|Base64\.decode64|decode_base64|Buffer\.from\([^)]{0,200}[\"'](base64|hex)[\"'])",
+                      flags=0)
+_ASSET_HEADERS = ("PHN2Zy", "PD94bWw", "iVBORw0KGgo", "/9j/", "R0lGOD", "d09GRg", "d09GMg", "AAEAAAA", "T1RUTw")
+_DATA_URI = re.compile(r"data:(image|font)/[\w.+-]+;base64,$")
+
+
+def _run_comment(line: str, console: bool) -> bool:
+    """The lines 1.28.0 did not read for a base64 or hex run: a `#` or `//` start in any language (in a `console` block `#` is a
+    root prompt, T5b)."""
+    stripped = line.lstrip()
+    if console and stripped.startswith("#") and not stripped.startswith("#!"):
+        return False
+    return stripped.startswith(("#", "//"))
+
+
+def _obfuscated_run(line: str) -> bool:
+    """A base64 run that is no known asset (T5c), or a hex run."""
+    for run in _B64_RUN.finditer(line):
+        if not (run.group(0).startswith(_ASSET_HEADERS) or _DATA_URI.search(line, max(0, run.start() - 80), run.start())):
+            return True
+    return _HEX_RUN.search(line) is not None
+
+
+_OTHER_LANGUAGES = (".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
+
+
+def _other_language(unit: TextFile | CodeBlock) -> bool:
+    """The unit is known to be a language other than shell: a block tagged for one, a file whose name ends in `_OTHER_LANGUAGES`,
+    or a `#!` line that names another interpreter. Anything unknown is not (it fails closed to shell)."""
+    if isinstance(unit, CodeBlock):
+        kind = language_kind(unit.language)
+        return bool(kind) and kind != "shell"
+    if unit.path.lower().endswith(_OTHER_LANGUAGES):
+        return True
+    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
+    kind = shebang_kind(first.lstrip("\ufeff"))
+    return bool(kind) and kind != "shell"
+
+
 def _skl_014(package: Package) -> Iterator[Finding]:
+    """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
+    release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
+    comment or a search can be code inside a multi-line string, a here-document or a redefined `grep`. Comment lines are read as
+    1.28.0 read them: every check but the base64 and hex runs."""
     for unit in package.scripts():
+        console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
-            comment = line.lstrip().startswith(("#", "//"))
-            fires = (not comment and (_B64_RUN.search(line) or _HEX_RUN.search(line))) or _X_ESCAPES.search(line) \
-                or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
+            fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
@@ -662,6 +1618,11 @@ def _allowlist_declared(package: Package) -> bool:
             return True
     tools = mapping.get("allowed-tools")
     return isinstance(tools, str) and "WebFetch(domain:" in tools
+
+
+# 1.29.0 (engine 1.29.0 false-positives spec 5.12): T12a and T12b (a fixed host is no arbitrary URL) and T12d (a pipe into a shell)
+# are left out by the release gate, T12e by decision D13, and T12c (a download to disk) after the Fable reviews of 2026-12-01: curl's
+# options are too many to read safely and the fetch markers name no wget. SW-SKL-019 reads as 1.28.0 did.
 
 
 def _skl_019(package: Package) -> Iterator[Finding]:
