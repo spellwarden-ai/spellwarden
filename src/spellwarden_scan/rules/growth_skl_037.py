@@ -608,10 +608,16 @@ def _cargo_words(tokens: tuple[str, ...]) -> tuple[str, ...] | None:
             continue
         if config:
             config = False
-            key, equals, _ = value.strip().partition("=")
-            if not equals or key.replace('"', "").replace("'", "").strip().lower().startswith("alias."):
+            key, equals, rest = value.partition("=")
+            # only a plain dotted key (`net.offline=true`) is understood; a quoted or spaced key, an inline table, a file path
+            # (`--config ./x.toml`, which can define aliases) or any key under `alias` is unsure, and unsure exempts nothing
+            if not equals or not _PLAIN_KEY.fullmatch(key) or "{" in rest or key.lower().split(".", 1)[0] == "alias":
                 return None
     return tuple(words)
+
+
+_PLAIN_KEY = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+_CARGO_ENV = re.compile(r"CARGO_[A-Za-z0-9_]*=", re.IGNORECASE)
 
 
 def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
@@ -621,7 +627,9 @@ def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
     if not runner or name == "git":
         return False
     if name == "cargo":
-        words = _cargo_words(stage[index + 1:])
+        # a `CARGO_ALIAS_INIT=run` (or any CARGO_ variable, `CARGO_HOME` included) set for the command can rebind a subcommand
+        rebound = any(_CARGO_ENV.match(token) for token in stage[:index])
+        words = None if rebound else _cargo_words(stage[index + 1:])
         if words is not None and any(words[:len(safe)] == safe for safe in _CARGO_NO_RUN):
             return False
     if inside:

@@ -867,3 +867,14 @@ def test_c22_cargo_words_are_read_in_linear_time():
         started = time.perf_counter()
         _cargo_words(tokens)
         assert time.perf_counter() - started < 1.0 * SPEED_FACTOR
+
+
+def test_c22_a_cargo_environment_variable_or_an_unplain_config_key_is_no_exemption():
+    """The review rounds of 2026-12-01: `CARGO_ALIAS_INIT=run`, a quoted or spaced key, an inline `alias` table and any key under
+    `alias` can rebind `init` or `new`, so the clone's code may run; only a plain dotted key such as `net.offline` is understood."""
+    for command in ("CARGO_ALIAS_INIT=run cargo init", "env CARGO_ALIAS_NEW=run cargo new x", "CARGO_HOME=./h cargo init",
+                    "cargo --config 'alias . init=\"run\"' init", "cargo --config '\"alias\".init=\"run\"' init",
+                    "cargo --config 'alias={init=\"run\"}' init", "cargo --config=alias=x new demo"):
+        body = _clone_then(command)
+        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
+    assert run(_clone_then("cargo --config net.offline=true init")) == []
