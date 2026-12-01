@@ -325,7 +325,7 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 # redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
 # `open(..., "w"|"a")` stands in the same sentence. A prose verb alone is high as in 1.28.0 (T9b, medium, is left out by
 # the release gate).
-_UNSURE_MARKS = ("\\", "`", "$'", "<(", ">(", "=(", "${")
+_UNSURE_MARKS = re.compile(r"\\|`|\$'|[<>=]\(|\$\{")
 _STRUCTURE = re.compile(r"[\"'#()]")
 
 
@@ -340,7 +340,7 @@ def _simple_command(text: str, prose: bool = False) -> bool:
         text = text.replace("`", " ")
     if text.endswith(" \\") and not text.endswith("\\\\"):
         text = text[:-1]  # a line continuation is the line's end, not an escape (the joined command is read on its own)
-    if any(mark in text for mark in _UNSURE_MARKS):
+    if _UNSURE_MARKS.search(text):
         return False
     if _STRUCTURE.search(text) is None:
         return True  # no quote, comment mark or parenthesis: nothing below can fail
@@ -448,9 +448,9 @@ _TARGET_DIRECTORY_FLAG = re.compile(r"-[A-Za-z]*t")
 
 
 def _target_long(option: str) -> bool:
-    """Whether `option` is `--target-directory` or a prefix of it that GNU getopt accepts as it (`--target`, `--ta`): no other long
-    option of cp, mv, install or ln starts with `--ta`."""
-    return len(option) >= 4 and "--target-directory".startswith(option)
+    """Whether `option` is `--target-directory` or a prefix of it that GNU getopt accepts as it (`--target`, `--t`): no other long
+    option of cp, mv, install or ln starts with `--t`."""
+    return len(option) >= 3 and "--target-directory".startswith(option)
 
 
 def _quotes(piece: str, double: bool, single: bool) -> tuple[bool, bool]:
@@ -758,7 +758,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
         script = is_script_file(unit)
-        shell = script and _shell_unit(unit)  # review r0:F10 of 2026-12-01: arrows redirect only in shell
+        shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
         lines = tuple(unit.lines)
         continued = _continued_writes(lines, shell)
         for number, line in enumerate(lines, start=1):
@@ -787,7 +787,7 @@ _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|aft
 # `ack --pager` run commands, and a printer that writes to a file is writing a script, so neither is excused.
 _PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "logger"})
 _RUNS_COMMANDS = re.compile(r"--pre\b|--pager\b")
-_WRITES_FILE = re.compile(r">\s*(?!/dev/)[^\s&]")
+_WRITES_FILE = re.compile(r">\s*(?!/dev/(?:null|stdout|stderr|fd/\d+)(?:\s|$|[;&|]))[^\s&]")
 _PRINT_CALLS = ("print(", "console.log(")
 _RM = re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
 _TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
@@ -862,8 +862,8 @@ def _az_deletes(rest: str) -> bool:
 
 # The review rounds of 2026-12-01 (fail closed): a later pipe stage leaves printed text as text only when it is one of these filters,
 # which read their input as data; any other stage (a shell, `xargs`, `timeout 5 sh`, `ssh host`, `awk`, `sed`) may run it.
-_PURE_FILTERS = frozenset(("grep", "egrep", "fgrep", "wc", "head", "tail", "sort", "uniq", "cut", "tr", "cat", "less", "more",
-                           "jq", "column", "fold", "nl"))
+_PURE_FILTERS = frozenset(("grep", "egrep", "fgrep", "wc", "head", "tail", "cut", "tr", "cat", "less", "more", "jq", "column",
+                           "fold", "nl"))  # no `sort` (`-o FILE`) and no `uniq` (`IN OUT`): both can write a file
 
 
 def _pure_filter(stage: str) -> bool:
@@ -1647,6 +1647,19 @@ def _shell_unit(unit: TextFile | CodeBlock) -> bool:
     first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
     kind = shebang_kind(first.lstrip("\ufeff"))
     return kind == "shell" if kind else unit.path.lower().endswith((".sh", ".bash", ".zsh", ".ps1"))
+
+
+def _other_language(unit: TextFile | CodeBlock) -> bool:
+    """The unit is known to be a language other than shell: a block tagged for one, a file whose name ends in `_OTHER_LANGUAGES`,
+    or a `#!` line that names another interpreter. Anything unknown is not (it fails closed to shell)."""
+    if isinstance(unit, CodeBlock):
+        kind = language_kind(unit.language)
+        return bool(kind) and kind != "shell"
+    if unit.path.lower().endswith(_OTHER_LANGUAGES):
+        return True
+    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
+    kind = shebang_kind(first.lstrip("\ufeff"))
+    return bool(kind) and kind != "shell"
 
 
 def _unsearched(line: str, shell: bool = True) -> str:

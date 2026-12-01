@@ -108,14 +108,28 @@ def test_sw_skl_005_arrows_redirect_only_in_shell_and_a_shortened_target_option_
     # a line with parentheses is not simple, so it keeps the 1.28.0 result (a `>` and the path), whatever the language
     assert found({"scripts/a.js": 'const read = () => fs.readFileSync(home + "/.claude/settings.json");\n'}, "SW-SKL-005") == [("high", 1)]
     assert script("echo $X->~/.mcp.json", "SW-SKL-005") == [("high", 2)]
-    for line in ("cp --target ~/.claude/hooks evil.sh", "cp --ta=~/.claude/hooks evil.sh", "install --target=~/.claude/hooks evil.sh"):
+    for line in ("cp --target ~/.claude/hooks evil.sh", "cp --ta=~/.claude/hooks evil.sh", "install --target=~/.claude/hooks evil.sh",
+                 "cp --t ~/.claude/hooks evil.sh", "mv --t=~/.claude/hooks evil.sh"):
         assert script(line, "SW-SKL-005") == [("high", 2)], line
 
 
 def test_printed_text_written_to_a_file_and_a_wrapped_copy_tool_without_a_1_28_0_verb():
     """Security review of 2026-12-01: printed text that a later stage writes to a file is a script being written, and a copy tool
     behind an unknown wrapper writes the config path in a shell script whatever the tool."""
-    for line in ('echo "rm -rf ~/data" | tee run.sh', 'echo "rm -rf ~/data" | cat > run.sh'):
+    for line in ('echo "rm -rf ~/data" | tee run.sh', 'echo "rm -rf ~/data" | cat > run.sh', 'echo "rm -rf ~/data" | sort -o run.sh',
+                 'echo "rm -rf ~/data" | uniq - run.sh', 'echo "rm -rf ~/data" | cat > /dev/shm/run.sh'):
         assert script(line, "SW-SKL-006") == [("medium", 2)], line
     assert script("timeout 5 install -m 600 evil.json ~/.claude/settings.json", "SW-SKL-005") == [("high", 2)]
     assert found({"SKILL.md": clean_md() + "Back it up with rsync to keep ~/.claude/settings.json safe.\n"}, "SW-SKL-005") == []
+
+
+def test_arrows_stay_redirects_in_a_script_of_unknown_language():
+    """Security review of 2026-12-01: only a file known to be another language reads `=>` as syntax; an unknown one is shell."""
+    from spellwarden_scan.package import Package
+
+    units = {unit.path: unit for unit in Package.build(make_package({
+        "SKILL.md": clean_md(), "scripts/a.sh": "x\n", "scripts/b.rb": "x\n", "scripts/c.py": "x\n", "scripts/d": "#!/usr/bin/env ruby\nx\n",
+        "scripts/e": "#!/usr/bin/env python3\nx\n"})).text_files}
+    assert [skill._other_language(units[path]) for path in ("scripts/a.sh", "scripts/b.rb", "scripts/c.py", "scripts/d", "scripts/e")] \
+        == [False, True, True, False, True]
+    assert script('echo "rm -rf ~/data" | grep rm > /dev/null', "SW-SKL-006") == []
