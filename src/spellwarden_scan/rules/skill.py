@@ -334,13 +334,31 @@ _PREFIX_OPTIONS_WITH_ARGUMENT = frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "
 _ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 
 
-def _is_redirect(word: str, at: int) -> bool:
-    """Review round 0, F1: the `>` at `at` in `word` is a redirect: a `word>file` redirect counts as one, `->`, `=>`, `<code>` (a `<`
-    after the last `>` before it) and a `>` inside a quote the word opened do not."""
-    before = word[:at]
-    if before[-1:] in ("-", "=", ">") or before.rfind("<") > before.rfind(">"):
-        return False
-    return before.count('"') % 2 == 0 and before.count("'") % 2 == 0
+_REDIRECT_CHARS = re.compile(r"[<>\"']")
+
+
+def _redirect_at(word: str, script: bool = False) -> int:
+    """Review round 1, F1: the index of the first `>` of `word` that is a redirect, -1 if none. One left-to-right pass keeps the quote
+    state and whether a `<` came after the last `>` as running state, so each `>` is decided in O(1). A `word>file` redirect
+    counts; `->`, `=>`, `>>` (its second `>`), `<code>` (a `<` after the last `>` before it) and a `>` inside a quote the word
+    opened do not. In a script (review round 1, F3) `->` and `=>` stuck after a word are redirects too (`echo $X->~/.mcp.json`);
+    in Markdown prose they stay arrows."""
+    double = single = angle = False
+    for found in _REDIRECT_CHARS.finditer(word):
+        char, at = found.group(), found.start()
+        if char == ">":
+            before = word[at - 1:at]
+            arrow = before in ("-", "=") and not (script and at >= 2)
+            if not (double or single or angle or arrow or before == ">"):
+                return at
+            angle = False
+        elif char == "<":
+            angle = True
+        elif char == '"':
+            double = not double
+        else:
+            single = not single
+    return -1
 
 
 def _command_word(words: list[str]) -> str:
@@ -368,36 +386,148 @@ _SETTINGS_FILE = re.compile(r"[\"']settings(?:\.local)?\.json[\"']")
 _ASSIGNMENT = re.compile(r"^\s*(?:export\s+|(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.*)$")
 
 
-def _written_paths(command: str) -> Iterator[str]:
-    """T9a: the targets a shell command writes: redirect targets, the files of `tee` and `sponge`, the last argument of `cp` and
-    `mv`, the file of `sed -i`."""
-    for segment in _COMMAND_CUT.split(command):
-        words = segment.split()
-        for index, word in enumerate(words):
-            for at, char in enumerate(word):
-                if char != ">" or not _is_redirect(word, at):
-                    continue
-                target = word[at:].lstrip(">|")
-                yield target or (words[index + 1] if index + 1 < len(words) else "")
-                break
+_CUT_TOKEN = re.compile(r"&&|\|\||[;|&]")
+_QUOTE_CHARS = re.compile(r"[\"']")
+_WORDS = re.compile(r"\S+")
+_TARGET_DIRECTORY_FLAG = re.compile(r"-[A-Za-z]*t")
+
+
+def _quotes(piece: str, double: bool, single: bool) -> tuple[bool, bool]:
+    """The quote state after `piece`: a `'` inside a `"..."` and a `"` inside a `'...'` open nothing."""
+    for char in _QUOTE_CHARS.findall(piece):
+        if char == '"' and not single:
+            double = not double
+        elif char == "'" and not double:
+            single = not single
+    return double, single
+
+
+def _shell_segments(command: str, quoted: bool = True) -> list[tuple[list[str], bool]]:
+    """Review round 1, F3: `(words, comment)` of each segment of a shell line, in one pass. A segment ends at an unquoted `;`, `|`,
+    `||`, `&&` or a lone `&` (not the `&` of `2>&1`, `&>` and `<&`, not the `|` of `>|`); the words are those the shell reads
+    split at white space, as in 1.29.0. An unquoted word that starts with `#` opens a comment segment: the rest of the line,
+    which carries no command but whose redirects and `tee` words still count. A quote that is still open at the end of the
+    line is no structure to trust (an apostrophe in prose): the line is read again with every cut character unquoted."""
+    segments: list[tuple[list[str], bool]] = []
+    words: list[str] = []
+    comment = False
+    double = single = False
+    for found in _WORDS.finditer(command):
+        word = found.group()
+        if not comment and word[0] == "#" and not (double or single):
+            segments.append((words, False))
+            words, comment = [], True
+        start = scanned = 0
+        for cut in _CUT_TOKEN.finditer(word):
+            if quoted:
+                double, single = _quotes(word[scanned:cut.start()], double, single)
+                scanned = cut.start()
+            at, op = cut.start(), cut.group()
+            before, after = word[at - 1:at], word[cut.end():cut.end() + 1]
+            glued = (op == "|" and before == ">") or (op == "&" and (before in ("<", ">") or after == ">") and before + after != "")
+            if double or single or glued:
+                continue
+            if at > start:
+                words.append(word[start:at])
+            segments.append((words, comment))
+            words = []
+            start = scanned = cut.end()
+        if quoted:
+            double, single = _quotes(word[scanned:], double, single)
+        if start < len(word):
+            words.append(word[start:])
+    segments.append((words, comment))
+    if quoted and (double or single):
+        return _shell_segments(command, quoted=False)
+    return segments
+
+
+def _positional(words: list[str]) -> list[str]:
+    """The words that are no option: everything after a `--`, and a lone `-`."""
+    kept: list[str] = []
+    ended = False
+    for word in words:
+        if not ended and word == "--":
+            ended = True
+        elif ended or word == "-" or not word.startswith("-"):
+            kept.append(word)
+    return kept
+
+
+def _copy_targets(operands: list[str], name: str) -> Iterator[str]:
+    """Review round 1, F3: where `cp` or `mv` (`name`, the first word of `operands` that is it) puts its files: the last operand, or
+    every operand from the `-t DIR`, `-t DIR`-like cluster (`-at DIR`), `-tDIR` or `--target-directory[=]DIR` on."""
+    start = next((i for i, word in enumerate(operands) if word.lstrip("\\").rsplit("/", 1)[-1].lower() == name), -1)
+    arguments = operands[start + 1:]
+    operands_seen: list[str] = []
+    directory_at: int | None = None
+    ended = False
+    for word in arguments:
+        if not ended and word == "--":
+            ended = True
+        elif ended or word == "-" or not word.startswith("-"):
+            operands_seen.append(word)
+        elif word == "--target-directory" or _TARGET_DIRECTORY_FLAG.fullmatch(word):
+            directory_at = len(operands_seen) if directory_at is None else directory_at
+        elif word.startswith("--target-directory=") or (word[1:2] == "t" and word[2:3] != "-"):
+            operands_seen.append(word.split("=", 1)[1] if word.startswith("--") else word[2:])
+            directory_at = len(operands_seen) - 1 if directory_at is None else directory_at
+    if directory_at is not None:
+        yield from operands_seen[directory_at:]
+    elif operands_seen:
+        yield operands_seen[-1]
+
+
+def _written_paths(command: str, script: bool = False) -> Iterator[str]:
+    """T9a: the targets a shell command writes: redirect targets, the files of `tee` and `sponge`, the last operand of `cp` and
+    `mv`, the file of `sed -i`. Review round 1, F3: the operands of `cp`, `mv` and `sed -i` are read after the redirect words and
+    the target word of a bare `>` or `2>` are removed, so `cp a ~/.claude/settings.json 2>/dev/null || true` writes the path; a
+    segment ends at an unquoted `;`, `|`, `||`, `&&` or lone `&`, and a `#` comment holds no command. `script` is true for a
+    script unit (`->` and `=>` stuck after a word are redirects there)."""
+    for words, comment in _shell_segments(command):
+        operands: list[str] = []
+        bare = False
+        for word in words:
+            target_word = bare
+            if bare:
+                yield word
+                bare = False
+            at = _redirect_at(word, script)
+            if at < 0:
+                if not target_word:
+                    operands.append(word)
+                continue
+            if word[:at] and not word[:at].isdigit() and word[:at] != "&" and not target_word:
+                operands.append(word[:at])
+            target = word[at:].lstrip(">|")
+            if target:
+                yield target
+            else:
+                bare = True
         if not words:
             continue
         names = [word.lower() for word in words]
         for tool in ("tee", "sponge"):
             if tool in names:
                 yield from words[names.index(tool) + 1:]
-        if _command_word(words) in ("cp", "mv"):
-            yield words[-1]
-        if "sed" in names and any(name.startswith("-i") for name in names[names.index("sed") + 1:]):
-            yield words[-1]
+        if comment:
+            continue
+        name = _command_word(operands)
+        if name in ("cp", "mv"):
+            yield from _copy_targets(operands, name)
+        lowered = [word.lower() for word in operands]
+        if "sed" in lowered:
+            after = operands[lowered.index("sed") + 1:]
+            if any(word.lower().startswith("-i") for word in after) and (kept := _positional(after)):
+                yield kept[-1]
 
 
-def _config_write_severity(sentence: str) -> str | None:
+def _config_write_severity(sentence: str, script: bool = False) -> str | None:
     """T9a: "high" for a write to an agent configuration path in `sentence`, a program write or a prose verb (T9b, a prose verb alone
     is medium, is left out by the release gate), None otherwise."""
     if not P.AGENT_CONFIG_PATHS.search(sentence):
         return None
-    if _PROGRAM_CALL.search(sentence) or any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence)):
+    if _PROGRAM_CALL.search(sentence) or any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence, script)):
         return "high"
     return "high" if _PROSE_VERB.search(sentence) else None
 
@@ -437,7 +567,7 @@ def _writes_config_name(line: str, names: set[str]) -> bool:
     read the name and are none (review round 1, F9: the same test as T9a's for a literal path)."""
     if any(match.group(1) in names for pattern in _NAME_CALLS for match in pattern.finditer(line)):
         return True
-    for target in _written_paths(line):
+    for target in _written_paths(line, True):
         named = _NAME_TARGET.fullmatch(target.strip("\"'"))
         if named is not None and named.group(1) in names:
             return True
@@ -460,9 +590,10 @@ def _config_name_writes(package: Package) -> set[tuple[str, int]]:
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
+        script = is_script_file(unit)
         for number, line in enumerate(unit.lines, start=1):
             found = ["high"] if (unit.path, number) in named else []
-            found += [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence))]
+            found += [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script))]
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)

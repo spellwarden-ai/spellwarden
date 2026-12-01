@@ -76,6 +76,23 @@ def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 
+@pytest.mark.parametrize("text", ['"' + "a>" * 150_000, "<a>" * 100_000, "a->" * 100_000, "a>|" * 100_000, "'\"" * 150_000 + ">",
+                                  "cp " + "a;" * 150_000, "cp \"" + "a;" * 150_000, "cp " + "a& " * 100_000, "cp " + "> " * 150_000,
+                                  "cp -t " * 50_000, "cp " + "-t" * 150_000, "sed -i " * 50_000, "cp " + "#a " * 100_000,
+                                  "cp -- " * 50_000, "cp " + "2>&1 " * 60_000],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_f1_the_redirect_test_reads_a_word_once(text):
+    """Review round 1, F1: `_redirect_at` keeps the quote state and the last `<` as running state and decides each `>` in O(1);
+    the segments are cut in one pass; the operands of `cp`, `mv` and `sed -i` are read once. A word that opens a quote and then
+    repeats `a>`, or one that repeats `<a>`, once took seconds at this length."""
+    sentence = ".mcp.json " + text
+    started = time.perf_counter()
+    list(skill._written_paths(sentence))
+    list(skill._written_paths(sentence, True))
+    skill._config_write_severity(sentence)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
 def test_the_1_29_0_per_file_passes_do_not_grow_with_the_square_of_the_file():
     """Review round 1, F1: created targets and config names are looked up in a set, and the prose above a block is read by a
     walk that stops at the third non-blank line (before: about 7 seconds for this package, each part quadratic)."""
