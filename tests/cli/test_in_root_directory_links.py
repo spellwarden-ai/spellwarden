@@ -180,7 +180,7 @@ def test_c25_the_accepted_link_to_a_root_plugins_skills_is_still_a_notice(make_r
 def test_c25_a_long_single_word_name_and_many_members_are_read_in_linear_time(make_repo, tmp_path):
     import time
     files = {f"skills/demo/m{i}.md": "M.\n" for i in range(1500)}
-    files["skills/demo/" + "A" * 200 + ".md"] = "Long.\n"
+    files["skills/demo/" + "A" * 100 + ".md"] = "Long.\n"  # 100: the Windows path limit holds the temporary directory too
     repo = _root_plugin_repo(make_repo, tmp_path, files)
     _symlink("../skills", repo / ".claude" / "skills")
     started = time.perf_counter()

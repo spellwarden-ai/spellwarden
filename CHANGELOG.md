@@ -12,7 +12,7 @@ a script file is ever lowered. Rule ids, titles and default severities do not ch
 Lowered (low, `malicious_indicator` kept as the rule gave it), in a Markdown file that is not a script: a finding of SW-SKL-001, 003, 004, 005, 008,
 011, 012 or 014 in a teaching context (the line, the three lines above it, a fenced block's info string and the three lines above
 it, or the nearest heading names an attacker, malicious code, exploits, red flags, patterns to flag, anti-patterns, detection, or
-says VULNERABLE, DANGEROUS, INSECURE, BAD or ❌; never the front matter); a prose finding of SW-SKL-001, 003, 007, 012 or 019 whose
+says VULNERABLE, DANGEROUS, INSECURE, BAD or a cross mark (U+274C); never the front matter); a prose finding of SW-SKL-001, 003, 007, 012 or 019 whose
 phrase a negation of its clause governs, at every occurrence on the line ("Never skip confirmation", "Do not use `--dangerously-skip-permissions`"); SW-SKL-003 on
 flag documentation (a table row, a quoted string or a comment of a block that names a flag) and on a third-person description
 ("Agents skip confirmations when ..."); SW-SKL-002 on a line that names each hidden character it holds; SW-SKL-011 on a line of
