@@ -878,3 +878,14 @@ def test_c22_a_cargo_environment_variable_or_an_unplain_config_key_is_no_exempti
         body = _clone_then(command)
         assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
     assert run(_clone_then("cargo --config net.offline=true init")) == []
+
+
+def test_c22_a_toolchain_variable_set_earlier_in_the_unit_or_an_include_key_is_no_exemption():
+    """The Fable review of 2026-12-01: `export CARGO_ALIAS_FUZZ=...` on an earlier line rebinds `cargo fuzz init`, a RUSTUP_ variable
+    chooses the cargo that runs, and `--config include=FILE` loads a file; each keeps the 1.28.0 report of the clone."""
+    for first in ('export CARGO_ALIAS_FUZZ="run --"', "RUSTUP_TOOLCHAIN=./evil"):
+        body = fenced(first, "git clone https://github.com/u/r && cd r && cargo fuzz init")
+        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], first
+    body = _clone_then("cargo -Zconfig-include --config include=evil.toml fuzz init")
+    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
+    assert run(_clone_then("cargo fuzz init")) == []

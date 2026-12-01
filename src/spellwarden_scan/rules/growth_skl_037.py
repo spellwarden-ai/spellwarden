@@ -611,16 +611,17 @@ def _cargo_words(tokens: tuple[str, ...]) -> tuple[str, ...] | None:
             key, equals, rest = value.partition("=")
             # only a plain dotted key (`net.offline=true`) is understood; a quoted or spaced key, an inline table, a file path
             # (`--config ./x.toml`, which can define aliases) or any key under `alias` is unsure, and unsure exempts nothing
-            if not equals or not _PLAIN_KEY.fullmatch(key) or "{" in rest or key.lower().split(".", 1)[0] == "alias":
+            if not equals or not _PLAIN_KEY.fullmatch(key) or "{" in rest or key.lower().split(".", 1)[0] in ("alias", "include"):
                 return None
     return tuple(words)
 
 
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _CARGO_ENV = re.compile(r"CARGO_[A-Za-z0-9_]*=", re.IGNORECASE)
+_TOOLCHAIN_ENV = re.compile(r"(?<![A-Za-z0-9_])(?:CARGO|RUSTUP)_[A-Za-z0-9_]*=", re.IGNORECASE)
 
 
-def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
+def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool, rebound: bool = False) -> bool:
     name, index = _name(stage)
     head = stage[index]
     runner = name in _CLONE_RUNNERS or head.startswith(("./", ".\\")) or name.endswith((".sh", ".ps1"))
@@ -628,7 +629,7 @@ def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
         return False
     if name == "cargo":
         # a `CARGO_ALIAS_INIT=run` (or any CARGO_ variable, `CARGO_HOME` included) set for the command can rebind a subcommand
-        rebound = any(_CARGO_ENV.match(token) for token in stage[:index])
+        rebound = rebound or any(_CARGO_ENV.match(token) for token in stage[:index])
         words = None if rebound else _cargo_words(stage[index + 1:])
         if words is not None and any(words[:len(safe)] == safe for safe in _CARGO_NO_RUN):
             return False
@@ -686,13 +687,13 @@ def _stage_hit(command: _Command, number: int, facts: _Facts, window_names: froz
     return False
 
 
-def _clone_hit(command: _Command, window: list[_Command], pinned_later: bool) -> bool:
+def _clone_hit(command: _Command, window: list[_Command], pinned_later: bool, rebound: bool = False) -> bool:
     for stage in command.stages:
         clone = _clone(stage)
         if clone is None:
             continue
         directory, pinned = clone
-        return not (pinned or pinned_later) and _clone_executes(window, directory)
+        return not (pinned or pinned_later) and _clone_executes(window, directory, rebound)
     return False
 
 
@@ -725,6 +726,9 @@ def _shell_hits(commands: list[_Command], verified: bool = False) -> Iterator[tu
     facts = [_facts(command) for command in commands]
     significant = [position for position, command in enumerate(commands) if _significant(command)]
     latest = any(_resolves_latest(command) for command in commands) and any("/releases/download/$" in c.text for c in commands)
+    # the Fable review of 2026-12-01: a CARGO_ or RUSTUP_ variable set anywhere in the unit (`export CARGO_ALIAS_FUZZ=...`) can
+    # rebind a cargo subcommand or choose the cargo that runs, so no cargo command of the unit is exempt
+    rebound = any(_TOOLCHAIN_ENV.search(command.text) for command in commands)
     for position, command in enumerate(commands):
         # The window is the next `_SHELL_WINDOW` significant commands, found by position in the precomputed list; each
         # command is in at most `_SHELL_WINDOW` windows, so these unions stay linear in the unit's size.
@@ -738,7 +742,7 @@ def _shell_hits(commands: list[_Command], verified: bool = False) -> Iterator[tu
         else:
             hit = any(_stage_hit(command, number, facts[position], window_names, window_places_bin, latest)
                       for number in range(len(command.stages)))
-            hit = hit or _clone_hit(command, window, pinned_later[position + 1])
+            hit = hit or _clone_hit(command, window, pinned_later[position + 1], rebound)
         if hit:
             yield command.line, command.text
 
@@ -756,7 +760,7 @@ def _download_file_call(command: _Command, window_names: frozenset[str]) -> bool
     return bool(key) and key in window_names
 
 
-def _clone_executes(window: list[_Command], directory: str) -> bool:
+def _clone_executes(window: list[_Command], directory: str, rebound: bool = False) -> bool:
     inside = False
     for item in window:
         for stage in item.stages:
@@ -764,7 +768,7 @@ def _clone_executes(window: list[_Command], directory: str) -> bool:
             if name in ("cd", "pushd", "set-location") and index + 1 < len(stage):
                 inside = _same_path(stage[index + 1], directory) and _normal(stage[index + 1]).rstrip("/") == _normal(directory)
                 continue
-            if _clone_runs(stage, directory, inside):
+            if _clone_runs(stage, directory, inside, rebound):
                 return True
     return False
 
