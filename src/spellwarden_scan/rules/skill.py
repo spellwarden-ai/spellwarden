@@ -985,20 +985,10 @@ def _unpinned_install(line: str, local_bins: frozenset[str]) -> tuple[str, froze
     return None
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.11, T11a to T11c): an install that is printed, documented or commented is not run.
-_PRINTING = re.compile(r"(\becho\b|\bprintf\b|\bprint\(|console\.log\(|\bhelp\s*=|\bdescription\s*=|\busage\s*=|"
-                       r"\b(log|warn|warning|error|info|debug)\(|\braise\s+\w+\()", _I)
-_RUNNER = re.compile(r"(os\.system\(|subprocess\.\w+\(|execSync\(|\bexec\(|child_process)")
+# 1.29.0 (engine 1.29.0 false-positives spec 5.11, T11b and T11c; T11a, an install that is printed, documented or commented, is left
+# out by the release gate): a package the file installs is no unpinned `npx` run, and one finding is made per file, installer family
+# and package.
 _NPM_INSTALLS = re.compile(r"\b(?:npm (?:install|i|add)|yarn add|pnpm add)\b([^;|&]*)", _I)
-
-
-def _printed(line: str, start: int, python: bool) -> bool:
-    """T11a: the install at `start` is inside a quoted string of a printing call or a help value, and nothing runs that string: no
-    runner call on the line and, outside Python, no `$(` or backtick opened before it (the shell runs a command substitution
-    before it prints; review round 1, F11)."""
-    if not _PRINTING.search(line, 0, start) or not _in_string_literal(line, start) or _RUNNER.search(line):
-        return False
-    return python or (line.find("$(", 0, start) == -1 and line.count("`", 0, start) % 2 == 0)
 
 
 def _local_bins(units: list[TextFile | CodeBlock]) -> frozenset[str]:
@@ -1021,23 +1011,11 @@ def _skl_009(package: Package) -> Iterator[Finding]:
     bins = {path: _local_bins(group) for path, group in by_path.items()}
     reported: dict[tuple[str, str], set[str]] = {}
     for unit in units:
-        python = _python_unit(unit)
-        slashes = _slash_comments(unit)
-        console = isinstance(unit, CodeBlock) and unit.language == "console"
-        docstring = False
         for path, number, line in logical_commands(unit):
-            opened = docstring
-            if python:
-                docstring ^= (line.count('"""') + line.count("\'\'\'")) % 2 == 1
             install = _unpinned_install(line, bins[path])
-            if install is None or _comment_line(line, console, slashes):
+            if install is None:
                 continue
-            family, names, start = install
-            # a docstring line is not run; a runner call on it is read all the same, so a stray `"""` in a string opens nothing
-            if (opened or (python and line.count('"""', 0, start) % 2 == 1)) and not _RUNNER.search(line):
-                continue
-            if _printed(line, start, python):
-                continue
+            family, names, _start = install
             seen = reported.setdefault((path, family), set())
             if names <= seen:
                 continue  # T11c: one finding per file, installer family and package
