@@ -1162,6 +1162,39 @@ def _obfuscated_run(line: str) -> bool:
     return _HEX_RUN.search(line) is not None
 
 
+def _segments(line: str, quoted: bool) -> list[str]:
+    """The line cut at each `_DESTRUCTIVE_CUT` match that is not inside a quote (`quoted`), or at every one (not `quoted`)."""
+    parts: list[str] = []
+    quote = ""
+    start = index = 0
+    while index < len(line):
+        char = line[index]
+        cut = None if quote else _DESTRUCTIVE_CUT.match(line, index)
+        if quote:
+            quote = "" if char == quote else quote
+        elif quoted and char in "\"'":
+            quote = char
+        elif cut is not None:
+            parts.append(line[start:index])
+            index = start = cut.end()
+            continue
+        index += 1
+    parts.append(line[start:])
+    return parts if not quote else _segments(line, False)
+
+
+def _unsearched(line: str) -> str:
+    """The line without its search segments (T5b, review round 1, F2): cut at each `;`, `|`, `||`, `&&` and lone `&` outside a
+    quote, and drop a segment whose command word is a search command (`grep -E "exec(b64decode(" file` holds text, no call). A
+    free `grep ... &&` prefix never hides the command that comes after it. A quote left open to the end of the line is no quote."""
+    kept = []
+    for part in _segments(line, True):
+        words = part.split(None, 1)
+        if not (words and words[0].lower() in _SEARCH_WORDS):
+            kept.append(part)
+    return " ".join(kept)
+
+
 def _skl_014(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         slashes = _slash_comments(unit)
@@ -1169,11 +1202,10 @@ def _skl_014(package: Package) -> Iterator[Finding]:
         for path, number, line in _numbered(unit):
             if _comment_line(line, console, slashes):
                 continue
-            words = line.split(None, 1)
-            searching = bool(words) and words[0].lower() in _SEARCH_WORDS
+            code = _unsearched(line)
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or (
-                    not searching and (_DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)))
+                    _DECODE_EVAL.search(code) or _EVAL_NONLITERAL.search(code) or _COMPILE_EXEC.search(code))
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
