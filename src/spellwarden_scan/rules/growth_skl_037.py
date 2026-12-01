@@ -581,6 +581,37 @@ def _pins_commit(command: _Command) -> bool:
 # 1.29.0 (spec 5.14, T14b, decision D14): cargo subcommands that make or list a project and run none of the clone's code. What it
 # does not see: a clone's `.cargo/config.toml` can alias an external subcommand such as `fuzz`.
 _CARGO_NO_RUN = (("fuzz", "init"), ("fuzz", "list"), ("init",), ("new",))
+# Cargo's global options that take a value as the next token (`--opt=value` is one token and takes none).
+_CARGO_VALUE_OPTIONS = frozenset({"-C", "--config", "-Z", "--color", "--manifest-path", "--target-dir", "-j", "--jobs"})
+
+
+def _cargo_words(tokens: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Cargo's own words: every option is skipped together with its value. None when a `--config` value may rebind a
+    subcommand (a key under `alias.`, or a file of the clone rather than `key=value`): the clone's code may then run."""
+    words: list[str] = []
+    skip = False
+    config = False
+    for token in tokens:
+        if skip:
+            skip = False
+            value = token
+        elif token.startswith("--config="):
+            value = token[len("--config="):]
+            config = True
+        elif token in _CARGO_VALUE_OPTIONS:
+            skip = True
+            config = token == "--config"
+            continue
+        else:
+            if not token.startswith("-"):
+                words.append(token)
+            continue
+        if config:
+            config = False
+            key, equals, _ = value.strip().partition("=")
+            if not equals or key.replace('"', "").replace("'", "").strip().lower().startswith("alias."):
+                return None
+    return tuple(words)
 
 
 def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
@@ -590,8 +621,8 @@ def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
     if not runner or name == "git":
         return False
     if name == "cargo":
-        words = tuple(token for token in stage[index + 1:] if not token.startswith("-"))
-        if any(words[:len(safe)] == safe for safe in _CARGO_NO_RUN):
+        words = _cargo_words(stage[index + 1:])
+        if words is not None and any(words[:len(safe)] == safe for safe in _CARGO_NO_RUN):
             return False
     if inside:
         return True

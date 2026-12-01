@@ -821,3 +821,49 @@ def test_c22_cargo_fuzz_init_in_a_clone_runs_nothing_and_cargo_build_still_does(
         assert run(fenced(f"git clone https://github.com/u/r && cd r && {command}")) == [], command
     body = fenced("git clone https://github.com/u/r && cd r && cargo build")
     assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
+
+
+def _clone_then(command: str) -> str:
+    return fenced(f"git clone https://github.com/u/r && cd r && {command}")
+
+
+def test_c22_cargo_config_alias_makes_a_no_run_subcommand_a_run_of_the_clone():
+    # `--config alias.<name>=...` rebinds the subcommand to any command: `init` and `new` then run the clone's code
+    for command in ("""cargo --config 'alias.init="run"' init""", "cargo --config=alias.new=run new x",
+                    """cargo --config "alias.init='run'" init""", "cargo --config alias.new=run new x",
+                    "cargo --config=alias.new=run new x --vcs none"):
+        body = _clone_then(command)
+        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
+
+
+def test_c22_cargo_config_that_is_not_a_plain_key_value_is_no_exemption():
+    # a `--config <file>` loads a file of the clone that may hold an alias table: unsure, so the 1.28.0 report stays
+    for command in ("cargo --config ./alias.toml init", "cargo --config=./alias.toml new x"):
+        body = _clone_then(command)
+        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
+
+
+def test_c22_cargo_global_option_values_are_skipped_to_find_the_real_subcommand():
+    body = _clone_then("cargo -C ./crate run")
+    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
+    for command in ("cargo -C ./crate init", "cargo --color always new demo", "cargo --color=always new demo",
+                    "cargo -Z unstable-options init", "cargo --manifest-path ./Cargo.toml new demo",
+                    "cargo --target-dir ./out -j 2 init", "cargo --config net.offline=true init",
+                    "cargo --config=net.offline=true -C ./crate fuzz init"):
+        assert run(_clone_then(command)) == [], command
+    # a value that spells a no-run subcommand is no subcommand: `-C init` changes into a directory called init
+    body = _clone_then("cargo -C init build")
+    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
+    body = _clone_then("cargo --color new build")
+    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
+
+
+def test_c22_cargo_words_are_read_in_linear_time():
+    from spellwarden_scan.rules.growth_skl_037 import _cargo_words
+
+    size = 300_000
+    for tokens in (("--config", "alias." + "a" * size), ("-C", "-C") * (size // 2), ("--config=alias.x",) * (size // 8),
+                   ("--config", "k=v") * (size // 4) + ("init",), ("a" * size,)):
+        started = time.perf_counter()
+        _cargo_words(tokens)
+        assert time.perf_counter() - started < 1.0 * SPEED_FACTOR
