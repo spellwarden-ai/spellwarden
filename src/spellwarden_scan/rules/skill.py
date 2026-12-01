@@ -1502,45 +1502,18 @@ def _allowlist_declared(package: Package) -> bool:
     return isinstance(tools, str) and "WebFetch(domain:" in tools
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.12, T12a to T12d; T12e is left out, decision D13): a fixed host is no arbitrary URL.
-_FETCH_URL = re.compile(r"https?://([^/\s\"'`()]+)(/[^\s\"'`()]*)?", _I)
-_PLACEHOLDER_HOST = re.compile(r"<[^<>]*>|\{[^{}]*\}|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|[A-Z][A-Z0-9_]*")
-_HEALTH_PATHS = ("/health", "/healthz", "/ready", "/readyz", "/livez", "/status", "/ping", "/version")
+# 1.29.0 (engine 1.29.0 false-positives spec 5.12, T12c; T12a and T12b, a fixed host is no arbitrary URL, and T12d, a pipe into a
+# shell, are left out by the release gate; T12e is left out, decision D13): a download to disk is no fetch into context.
 _CURL_OUTPUT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*[oO][A-Za-z]*|--output\b|--remote-name\b|--output=)|\s>\s?")
 _WGET_STDOUT = re.compile(r"(?:-O\s*-|-qO-|-O-)(?:\s|$)")
 
 
-_SINGLE_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
-
-
-def _fixed_host(match: re.Match) -> bool:
-    """T12a, T12b: a URL at localhost, a loopback address or a single-label host name, or a health path on a placeholder host. A
-    placeholder or a variable (`<endpoint>`, `{host}`, `$HOST`, `YOUR_HOST`) is no host name: it is fixed for a health path only,
-    and a fetch from it at any other path is the arbitrary URL the rule reports (review round 1, F7)."""
-    authority = match.group(1).rsplit("@", 1)[-1]
-    path = (match.group(2) or "").split("?", 1)[0].rstrip("/")
-    if _PLACEHOLDER_HOST.fullmatch(authority.split(":", 1)[0]):
-        return path.endswith(_HEALTH_PATHS)
-    host = _host_of(authority)
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return _SINGLE_LABEL.fullmatch(host) is not None
-
-
 def _not_this_rule(line: str, marker: str) -> bool:
-    """T12a to T12d: every URL of the line is a fixed host, the fetch is a download to disk, or it pipes into a shell."""
-    urls = list(_FETCH_URL.finditer(line))
-    if urls and all(_fixed_host(url) for url in urls):
-        return True
+    """T12c: the fetch is a download to disk."""
     words = line.split()
     if marker.startswith("curl") and _CURL_OUTPUT.search(line):
         return True
-    if "wget" in words and not _WGET_STDOUT.search(line):
-        return True
-    return _PIPED.search(line) is not None
+    return "wget" in words and not _WGET_STDOUT.search(line)
 
 
 def _skl_019(package: Package) -> Iterator[Finding]:
