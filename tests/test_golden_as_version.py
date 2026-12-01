@@ -86,8 +86,7 @@ def test_the_older_golden_tests_skip_the_fixture_whose_reports_1_22_0_changes():
 def test_the_older_golden_tests_skip_the_fixtures_whose_reports_1_29_0_changes():
     """Engine 1.29.0 (false-positives spec 8): the four release records keep these roots, their tests skip them."""
     assert reports.FIXTURES_CHANGED_IN_1_29_0 == ("fixtures/config/SW-CFG-009/positive", "fixtures/presets",
-                                                  "fixtures/skills/SW-SKL-005/positive", "fixtures/skills/SW-SKL-006/positive",
-                                                  "tests/golden/1.13.0/repo")
+                                                  "fixtures/skills/SW-SKL-006/positive", "tests/golden/1.13.0/repo")
     for name in ("test_golden_1_17_0", "test_golden_1_18_0", "test_golden_1_19_0", "test_golden_1_20_0"):
         module = _module(f"{name}_for_1_29_0_skip", ROOT / "tests" / f"{name}.py")
         assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_1_29_0), name

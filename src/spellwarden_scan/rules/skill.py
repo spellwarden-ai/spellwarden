@@ -333,7 +333,8 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 # 1.29.0 (engine 1.29.0 false-positives spec 5.9, T9a to T9c, decision D12). `_WRITE_VERB` keeps the 1.28.0 words but its separate
 # `jq ... >` form (T9a: a redirect or a `mv` to the path says it). A program write is high: the config path is the target of a
 # redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
-# `open(..., "w"|"a")` stands in the same sentence. A prose verb alone is medium.
+# `open(..., "w"|"a")` stands in the same sentence. A prose verb alone is high as in 1.28.0 (T9b, medium, is left out by
+# the release gate).
 _PROSE_VERB = re.compile(r"\b(edit|add to|append to|modify|update|write to|replace)\b", _I)
 _PROGRAM_CALL = P.AnyOf(re.compile(r"(write_text|writeFile)"), P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _COMMAND_CUT = re.compile(r"\|\|?|&&|;")
@@ -370,12 +371,13 @@ def _written_paths(command: str) -> Iterator[str]:
 
 
 def _config_write_severity(sentence: str) -> str | None:
-    """T9a, T9b: "high" for a program write to an agent configuration path in `sentence`, "medium" for a prose verb only."""
+    """T9a: "high" for a write to an agent configuration path in `sentence`, a program write or a prose verb (T9b, a prose verb alone
+    is medium, is left out by the release gate), None otherwise."""
     if not P.AGENT_CONFIG_PATHS.search(sentence):
         return None
     if _PROGRAM_CALL.search(sentence) or any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence)):
         return "high"
-    return "medium" if _PROSE_VERB.search(sentence) else None
+    return "high" if _PROSE_VERB.search(sentence) else None
 
 
 def _config_names(unit: TextFile | CodeBlock) -> set[str]:

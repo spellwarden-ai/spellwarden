@@ -1,5 +1,5 @@
 """Engine 1.29.0 (false-positives spec 5.9, 5.10; claims C17, C18): an agent-config path that is only read is no SW-SKL-005 finding,
-a prose verb is medium and a program write high, a settings path built in a script is found; SW-SKL-006 does not report what the
+a prose verb and a program write are high, a settings path built in a script is found; SW-SKL-006 does not report what the
 skill made, what a build makes again, a printed or searched command, a lease-checked push or an `az` command that deletes nothing."""
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
-def test_c17_a_read_is_no_write_a_prose_verb_is_medium_and_a_program_write_is_high():
+def test_c17_a_read_is_no_write_a_prose_verb_and_a_program_write_are_high():
     for line in ("cat .claude/settings.json 2>/dev/null", "cp .claude/settings.json /tmp/b.json"):
         assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-005") == [], line
-    assert found({"SKILL.md": md("Add to `claude_desktop_config.json`:")}, "SW-SKL-005") == [("medium", 11)]
-    assert found({"SKILL.md": md("Edit <code>.claude/settings.json</code> -> save it.")}, "SW-SKL-005") == [("medium", 11)]
+    assert found({"SKILL.md": md("Add to `claude_desktop_config.json`:")}, "SW-SKL-005") == [("high", 11)]
+    assert found({"SKILL.md": md("Edit <code>.claude/settings.json</code> -> save it.")}, "SW-SKL-005") == [("high", 11)]
     for line in ("echo '{}' > .claude/settings.json", "jq '.a = 1' s.json > tmp && mv tmp .claude/settings.json",
                  "node x.js 2> .claude/settings.json", "echo '{}'>.claude/settings.json", "tee -a .claude/settings.json < in"):
         assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-005") == [("high", 1)], line
