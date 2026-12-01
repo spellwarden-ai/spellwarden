@@ -677,8 +677,8 @@ def _config_names(unit: TextFile | CodeBlock) -> set[str]:
         name, value = assigned.group(1), assigned.group(2)
         if P.AGENT_CONFIG_PATHS.search(value) or _CONSTRUCTED_CONFIG.search(value):
             names.add(name)
-        elif name in names:
-            names.discard(name)  # reassigned to something else: the name no longer holds the path (the Fable review)
+        elif name in names and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", value):
+            names.discard(name)  # reassigned to a value that does not use it (`X="$X"` keeps it): the name no longer holds the path
         elif _CLAUDE_DIR.search(value):
             claude_dirs.add(name)
         elif claude_dirs and _SETTINGS_FILE.search(value) and set(re.findall(r"[A-Za-z_$][\w$]*", value)) & claude_dirs:
