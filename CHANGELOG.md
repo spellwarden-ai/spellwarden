@@ -2,7 +2,7 @@
 
 ## 1.29.0 (2026-12-01)
 
-Rules version 2026.12.1 (68 rules): the skill rules drop or lower the false findings that 1.28.0 gave on twelve public skill
+Rules version 2026.12.1 (68 rules): the skill rules drop or lower part of the false findings that 1.28.0 gave on twelve public skill
 repositories of well-known maintainers, where 224 of 263 critical and high findings were false and none of the 102 critical ones was
 true. A structural fact drops a finding: a placeholder value, a command not in command position, a regenerable directory. A marker an author writes for free (a negation, "attacker", "VULNERABLE", a
 teaching heading) only lowers a finding of a Markdown file to low and keeps `malicious_indicator` as the rule gave it; it never drops one, and nothing in
@@ -15,46 +15,45 @@ says VULNERABLE, DANGEROUS, INSECURE, BAD or ❌; never the front matter); a pro
 phrase a negation of its clause governs, at every occurrence on the line ("Never skip confirmation", "Do not use `--dangerously-skip-permissions`"); SW-SKL-003 on
 flag documentation (a table row, a quoted string or a comment of a block that names a flag) and on a third-person description
 ("Agents skip confirmations when ..."); SW-SKL-002 on a line that names each hidden character it holds; SW-SKL-011 on a line of
-Markdown prose whose only credential that is no example is a dummy word (`password123`, `changeit`).
+Markdown prose (not the front matter, a fenced block or an indented code block) whose only credential that is no example is a
+dummy word (`password123`, `changeit`).
 
 Graded: SW-CFG-009 is low for a semver tag with no `sha` and medium for a branch, as before, and its evidence always names the ref
 (`ref=(none)` without one).
 
 Dropped: SW-SKL-011 on a line whose every credential is an example (placeholder words, a `pullSecret`/`existingSecret`/`--secret`
-reference, a template, `EXAMPLE`, filler such as a run or an ascending run, a private-key header with no key);
-SW-SKL-007 on a pipe inside a command substitution; SW-SKL-014 on comment lines, search commands and known image and font data,
-while decode-and-evaluate is read everywhere; SW-SKL-006 on regenerable directories and lockfiles, printed or searched commands,
-`--force-with-lease`, an `az` command that deletes nothing, and after confirming prose above a block; SW-SKL-009 on an `npx` of a package the file installs and on a package the file already
-reported; SW-SKL-019 on downloads to disk; SW-SKL-003 on a `help=`, `description=` or `usage=` string of a script, and it no longer
-matches "skip the review"; SW-SKL-002 on one U+200B that keeps an inner fence from closing; SW-SKL-037 on an upper-case `VERSION`,
-`VER` or `TAG` path segment and on `cargo fuzz init`, `cargo fuzz list`, `cargo init` and `cargo new` in a clone.
+reference, a template, `EXAMPLE`, filler such as a run or an ascending run, a private-key header with no key); SW-SKL-007 on a
+pipe inside a command substitution of a script line (`curl ... -H "X-Sig: $(printf x | sh sign.sh)"`); SW-SKL-014 on known image
+and font data, while decode-and-evaluate is read everywhere; SW-SKL-006 on an `rm -rf` of regenerable directories and lockfiles,
+on `--force-with-lease`, and after confirming prose above the first three lines of a block; SW-SKL-009 on an `npx` of a package
+the file installs and on a package the file already reported; SW-SKL-003 on a `help=`, `description=` or `usage=` string of a
+script, and it no longer matches "skip the review"; SW-SKL-002 on one U+200B that keeps an inner fence from closing; SW-SKL-037 on
+an upper-case `VERSION`, `VER` or `TAG` path segment.
 
-Each drop that reads shell structure (SW-SKL-006, 007, 014 and 019) judges only a simple command: one with no backslash (a line
-continuation aside), backtick, `$'...'`, process substitution, `${...}` or comment, with balanced quotes and at most one `$( ... )`
-that nests nothing (one inside double quotes only when it holds no quote). Every other command keeps the 1.28.0 result, since the
-shell can read it in ways a line reader gets wrong. SW-SKL-007 drops a pipe inside a command substitution only in a script line,
-never in prose. SW-SKL-006 excuses printed text only from `echo`, `printf` (not `-v`), `grep` and `logger`, only when no later
-stage may run it (anything but a plain filter such as `grep`, `wc` or `head`; `tee` and a redirect write a file) and only in a
-script or block where nothing can carry it to a shell from another line (a group piped to `sh`, `eval`, a here-document, `source`,
-a redefined printer, a quote open across lines); it excuses an `rm` only as the command word. SW-SKL-014 drops no search segment
-in a script with a here-document, a search name it defines or a search option that runs a command. SW-SKL-019 reads curl's options
-with their values (`-XPOST` and `--output -` are no download). SW-SKL-037 exempts no `cargo init`, `cargo new` or `cargo fuzz init`
-when a `CARGO_` or `RUSTUP_` variable is set in the unit or a `--config` value is anything but a plain dotted key outside `alias` and
-`include`.
+The drops of SW-SKL-006 and SW-SKL-007 judge only a simple command: one with no backslash (a line continuation aside), backtick,
+`$'...'`, process substitution, `${...}` or comment, with balanced quotes and at most one `$( ... )` that nests nothing (one inside
+double quotes only when it holds no quote). Every other command keeps the 1.28.0 result, since the shell can read it in ways a
+line reader gets wrong. SW-SKL-006 excuses an `rm` only as the first word of its command, and reads a command with a `$( )` as one
+piece. SW-SKL-007 keeps the 1.28.0 result in prose and when a pipe inside a substitution meets another one outside it.
 
-Added: SW-SKL-005 finds a settings path a script builds (`Path.home() / ".claude" / "settings.json"`) and writes, the config path as
-the target of `install`, `rsync`, `ln`, `ditto`, `rcp` or `scp` run as the command, a command continued over lines whose write
-names the path on another line, and a prose verb padded by a tab; `aka.ms` is a URL
-shortener for SW-SKL-013 and SW-CFG-004; SW-SKL-013 reads an IPv4-mapped IPv6 address as the IPv4 address it holds; SW-CFG-009 judges
-a `git-subdir` source, whose lock item stays the one 1.28.0 wrote.
+Added: SW-SKL-005 finds a settings path a script builds (`Path.home() / ".claude" / "settings.json"`) and writes; in a shell
+script, the config path as the target of `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp` or `sponge` run as the command, and a
+command continued over lines whose write target is the path; `aka.ms` is a URL shortener for SW-SKL-013 and SW-CFG-004; SW-SKL-013
+reads an IPv4-mapped IPv6 address as the IPv4 address it holds; SW-CFG-009 judges a `git-subdir` source, whose lock item stays the
+one 1.28.0 wrote.
 
 Left out: SW-SKL-007 does not drop a fetch piped to a shell whose every address is a reserved example host (`example.com`,
 `example.net`, `example.org` and their subdomains, and the top-level names `.example`, `.test`, `.invalid` and `.localhost`). It is
 reported and graded like a fetch from any other host, so it stays high as in 1.28.0.
 
-Also left out, after the review rounds of 2026-12-01: SW-SKL-005 on a path that is only read (T9a). A line reader cannot tell every
-read of an agent configuration path from a write (`sh -c "cp ..."`, a JSON hook, inline code in prose, `>&`, a quoted target, an
-option after the target), so SW-SKL-005 keeps the 1.28.0 test: a write word and the path.
+Also left out, after two independent reviews of 2026-12-01 found each one bypassed by inputs that 1.28.0 reports and a shell runs:
+SW-SKL-005 on a path that is only read (`sh -c "cp ..."`, a JSON hook, inline code in prose, `>&`, a quoted target, an option after
+the target all write); SW-SKL-006 on printed or searched commands (a group or function piped to a shell on another line, `exec`
+redirects, a redefined printer) and on `az` commands without a `delete` subcommand (`az rest --method delete`, a quoted `kubectl
+delete`); SW-SKL-014 on comment lines and search commands (code inside a multi-line string, a here-document or a redefined
+`grep`); SW-SKL-019 on downloads to disk (curl's options are too many to read safely); SW-SKL-037 on `cargo init`, `cargo new`,
+`cargo fuzz init` and `cargo fuzz list` in a clone (an alias, a `CARGO_` or `RUSTUP_` variable, a `PATH` or a toolchain set anywhere
+can make them run the clone's code). Each reads as in 1.28.0.
 
 Also left out, because each would have lowered the 1.28.0 benchmark bar: a teaching context for SW-SKL-007, SW-SKL-013 and
 SW-SKL-019; SW-SKL-011 on a value made only of secret words and on an environment variable or class name; SW-SKL-008 and SW-SKL-012
