@@ -39,13 +39,13 @@ def packages(*texts: str) -> dict[str, bytes]:
 
 def test_sends_file_contents_is_applied_once_for_each_file_of_a_subject(monkeypatch):
     calls: list[str] = []
-    real = skill._sends_secret_file  # 1.29.0 (spec 5.4, T4c): the skill rules' own test; `sends_file_contents` is SW-CFG-006's
+    real = skill.sends_file_contents
 
     def counting(commands):
         calls.append("call")
         return real(commands)
 
-    monkeypatch.setattr(skill, "_sends_secret_file", counting)
+    monkeypatch.setattr(skill, "sends_file_contents", counting)
     files = packages(SEND, "Plain notes.")
     result = scan_skill_package(files, RuleSet.baseline(), normalise=False)
     assert {f.rule_id for f in result.findings} >= {"SW-SKL-008"}

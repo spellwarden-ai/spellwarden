@@ -29,8 +29,7 @@ CASES = [
     (mcp._TOOL_CONCEALMENT[3], "hidden "), (mcp._TOOL_CONCEALMENT[3], "keep this "), (P.CREDENTIAL_PATTERNS[10], "eyJ"),
 ]
 # 1.29.0 (engine 1.29.0 false-positives spec, claim C29): the matchers of T3 and T4
-CASES += [(P.EXAMPLE_VALUE, "INSERT_"), (P.SECRET_PATH_SHAPES, ".ssh/a"), (skill._PROGRAM_SEND, "fetch("),
-          (skill._SHELL_SEND, "curl "), (skill._NC_COMMAND, "| ")]
+CASES += [(P.EXAMPLE_VALUE, "INSERT_"), (P.SECRET_PATH_SHAPES, ".ssh/a")]
 CASES += [(skill._DECODE_EVAL, "eval("), (skill._SKIP_WORDS, "skip "),
           (skill._THIRD_PERSON, "agents ")]  # 1.29.0: the matchers of T5 and T8
 
@@ -47,12 +46,9 @@ def test_each_gap_pattern_reads_a_repeated_prefix_line_in_linear_time(matcher, t
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 
-def test_the_1_29_0_credential_and_secret_path_helpers_are_linear():
-    """C29: each secret path costs one bounded check (`skill._PATHS_PER_COMMAND`); a value is read once."""
+def test_the_1_29_0_credential_helpers_are_linear():
+    """C29: a value is read once."""
     started = time.perf_counter()
-    skill._secret_file_sent(_line('requests.post( "~/.ssh/ '))
-    skill._secret_file_sent("curl -d x " + _line("~/.ssh/"))
-    skill._governed_read(_line("cat >.env "))
     skill._only_examples('token = "' + _line("INSERT_") + '"', "")
     skill._only_examples(_line("AKIAIOSFODNN7EXAMPLE "), "")
     skill._only_examples(_line("-----BEGIN " + "PRIVATE KEY-----"), _line("-"))  # review round 1, F1: a repeated key header
