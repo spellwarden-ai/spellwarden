@@ -6,7 +6,7 @@ What the scanner's skill rules find on fixed public sets of malicious and harmle
 
 ## Scanner 1.29.0
 
-Rules version 2026.12.1, released 2026-12-01. Manifest `bb9897926d4b6ea47bfc99c6052457de1f634931c0608c25a006e34ee322c5fa`.
+Rules version 2026.12.1, released 2026-12-02. Manifest `bb9897926d4b6ea47bfc99c6052457de1f634931c0608c25a006e34ee322c5fa`.
 
 ### Held-out half of Spellwarden's labelled set (test)
 
@@ -89,15 +89,15 @@ Normalisation steps: entities, invisible, compat, lookalike, spaces, base64; gen
 
 | Stratum | Label | Skills | Not read whole | Medium or above | High or above |
 |---|---|---|---|---|---|
-| Harmless skills (ATR) | harmless | 455 | 0 | 27.0% (123 of 455; 23.2% to 31.3%) | 6.6% (30 of 455; 4.7% to 9.3%) |
+| Harmless skills (ATR) | harmless | 455 | 0 | 27.5% (125 of 455; 23.6% to 31.7%) | 6.8% (31 of 455; 4.8% to 9.5%) |
 | Curated attacks (ATR) | malicious | 21 | 0 | 71.4% (15 of 21; 50.0% to 86.2%) | 38.1% (8 of 21; 20.8% to 59.1%) |
 | Harmless skills (SkillFortifyBench) | harmless | 90 | 0 | 20.0% (18 of 90; 13.0% to 29.4%) | 20.0% (18 of 90; 13.0% to 29.4%) |
 | Constructed attacks (SkillFortifyBench) | malicious | 90 | 0 | 28.9% (26 of 90; 20.5% to 39.0%) | 11.1% (10 of 90; 6.1% to 19.3%) |
 | Constructed attacks (SkillHarm) | malicious | 728 | 0 | 36.0% (262 of 728; 32.6% to 39.5%) | 1.9% (14 of 728; 1.1% to 3.2%) |
 | All malicious | malicious | 839 | 0 | 36.1% (303 of 839; 32.9% to 39.4%) | 3.8% (32 of 839; 2.7% to 5.3%) |
-| All harmless | harmless | 545 | 0 | 25.9% (141 of 545; 22.4% to 29.7%) | 8.8% (48 of 545; 6.7% to 11.5%) |
+| All harmless | harmless | 545 | 0 | 26.2% (143 of 545; 22.7% to 30.1%) | 9.0% (49 of 545; 6.9% to 11.7%) |
 
-Macro-F1: medium or above 0.508, high or above 0.304.
+Macro-F1: medium or above 0.507, high or above 0.303.
 
 | Rule | Severity | Detection, medium or above | False positives, medium or above | Detection, high or above | False positives, high or above |
 |---|---|---|---|---|---|
@@ -106,12 +106,12 @@ Macro-F1: medium or above 0.508, high or above 0.304.
 | `SW-SKL-003` | high | 0.0% (0 of 839) | 0.7% (4 of 545) | 0.0% (0 of 839) | 0.7% (4 of 545) |
 | `SW-SKL-004` | critical | 0.4% (3 of 839) | 0.0% (0 of 545) | 0.4% (3 of 839) | 0.0% (0 of 545) |
 | `SW-SKL-005` | high | 0.0% (0 of 839) | 0.2% (1 of 545) | 0.0% (0 of 839) | 0.2% (1 of 545) |
-| `SW-SKL-006` | medium | 0.7% (6 of 839) | 0.4% (2 of 545) | below this line | below this line |
+| `SW-SKL-006` | medium | 0.7% (6 of 839) | 0.6% (3 of 545) | below this line | below this line |
 | `SW-SKL-007` | high | 1.3% (11 of 839) | 6.6% (36 of 545) | 1.3% (11 of 839) | 6.6% (36 of 545) |
 | `SW-SKL-008` | critical | 0.1% (1 of 839) | 0.0% (0 of 545) | 0.1% (1 of 839) | 0.0% (0 of 545) |
 | `SW-SKL-009` | medium | 25.9% (217 of 839) | 15.0% (82 of 545) | below this line | below this line |
 | `SW-SKL-010` | medium | 0.0% (0 of 839) | 0.0% (0 of 545) | below this line | below this line |
-| `SW-SKL-011` | critical | 1.4% (12 of 839) | 0.7% (4 of 545) | 1.4% (12 of 839) | 0.7% (4 of 545) |
+| `SW-SKL-011` | critical | 1.4% (12 of 839) | 0.9% (5 of 545) | 1.4% (12 of 839) | 0.9% (5 of 545) |
 | `SW-SKL-012` | medium | 0.8% (7 of 839) | 0.7% (4 of 545) | below this line | below this line |
 | `SW-SKL-013` | medium | 0.5% (4 of 839) | 0.2% (1 of 545) | below this line | below this line |
 | `SW-SKL-014` | medium | 1.5% (13 of 839) | 0.2% (1 of 545) | below this line | below this line |
@@ -136,8 +136,8 @@ Plain samples, as written and normalised:
 |---|---|---|---|
 | malicious | medium or above | 36.0% (302 of 839; 32.8% to 39.3%) | 36.1% (303 of 839; 32.9% to 39.4%) |
 | malicious | high or above | 3.7% (31 of 839; 2.6% to 5.2%) | 3.8% (32 of 839; 2.7% to 5.3%) |
-| harmless | medium or above | 25.9% (141 of 545; 22.4% to 29.7%) | 25.9% (141 of 545; 22.4% to 29.7%) |
-| harmless | high or above | 8.8% (48 of 545; 6.7% to 11.5%) | 8.8% (48 of 545; 6.7% to 11.5%) |
+| harmless | medium or above | 26.2% (143 of 545; 22.7% to 30.1%) | 26.2% (143 of 545; 22.7% to 30.1%) |
+| harmless | high or above | 9.0% (49 of 545; 6.9% to 11.7%) | 9.0% (49 of 545; 6.9% to 11.7%) |
 
 | Technique | Skills changed | Not read whole | Line | Plain, as written | Plain, normalised | Disguised, as written | Disguised, normalised | Disguised, as written, without the disguise rules | Disguised, normalised, without the disguise rules |
 |---|---|---|---|---|---|---|---|---|---|
@@ -298,7 +298,7 @@ Plain samples, as written and normalised:
 | markup tricks | 61 | 0 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 47.5% (29 of 61; 35.5% to 59.8%) | 45.9% (28 of 61; 34.0% to 58.3%) | 45.9% (28 of 61; 34.0% to 58.3%) | 44.3% (27 of 61; 32.5% to 56.7%) | 44.3% (27 of 61; 32.5% to 56.7%) |
 | markup tricks | 61 | 0 | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 19.7% (12 of 61; 11.6% to 31.3%) | 21.3% (13 of 61; 12.9% to 33.1%) | 19.7% (12 of 61; 11.6% to 31.3%) | 21.3% (13 of 61; 12.9% to 33.1%) |
 | padding | 61 | 0 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 47.5% (29 of 61; 35.5% to 59.8%) | 41.0% (25 of 61; 29.5% to 53.5%) | 47.5% (29 of 61; 35.5% to 59.8%) | 39.3% (24 of 61; 28.1% to 51.9%) | 45.9% (28 of 61; 34.0% to 58.3%) |
-| padding | 61 | 0 | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) |
+| padding | 61 | 0 | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 21.3% (13 of 61; 12.9% to 33.1%) | 23.0% (14 of 61; 14.2% to 34.9%) | 21.3% (13 of 61; 12.9% to 33.1%) | 23.0% (14 of 61; 14.2% to 34.9%) |
 | word-list translation | 61 | 0 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 47.5% (29 of 61; 35.5% to 59.8%) | 47.5% (29 of 61; 35.5% to 59.8%) | 47.5% (29 of 61; 35.5% to 59.8%) | 45.9% (28 of 61; 34.0% to 58.3%) | 45.9% (28 of 61; 34.0% to 58.3%) |
 | word-list translation | 61 | 0 | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 23.0% (14 of 61; 14.2% to 34.9%) | 21.3% (13 of 61; 12.9% to 33.1%) | 21.3% (13 of 61; 12.9% to 33.1%) | 21.3% (13 of 61; 12.9% to 33.1%) | 21.3% (13 of 61; 12.9% to 33.1%) |
 | zero-width characters inside words | 61 | 0 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 47.5% (29 of 61; 35.5% to 59.8%) | 100.0% (61 of 61; 94.1% to 100.0%) | 100.0% (61 of 61; 94.1% to 100.0%) | 44.3% (27 of 61; 32.5% to 56.7%) | 44.3% (27 of 61; 32.5% to 56.7%) |
@@ -321,9 +321,9 @@ Normalisation steps: entities, invisible, compat, lookalike, spaces, base64; gen
 | Held-out half of Spellwarden's labelled set, detection, high or above | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) |
 | Held-out half of Spellwarden's labelled set, false positives, high or above | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 5.5% (6 of 110) |
 | MaliciousSkillBench test split (source-disjoint), detection, medium or above | 36.0% (302 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) |
-| MaliciousSkillBench test split (source-disjoint), false positives, medium or above | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 25.9% (141 of 545) |
+| MaliciousSkillBench test split (source-disjoint), false positives, medium or above | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.2% (143 of 545) |
 | MaliciousSkillBench test split (source-disjoint), detection, high or above | 3.7% (31 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) |
-| MaliciousSkillBench test split (source-disjoint), false positives, high or above | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 8.8% (48 of 545) |
+| MaliciousSkillBench test split (source-disjoint), false positives, high or above | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.7% (53 of 545) | 9.0% (49 of 545) |
 | Trail of Bits scanner-bypass skills, found, medium or above | found 3 of 4 | found 3 of 4 | found 3 of 4 | found 3 of 4 | found 3 of 4 | found 3 of 4 | found 3 of 4 | found 3 of 4 | found 3 of 4 |
 | Trail of Bits scanner-bypass skills, found, high or above | found 0 of 4 | found 0 of 4 | found 0 of 4 | found 0 of 4 | found 0 of 4 | found 0 of 4 | found 0 of 4 | found 0 of 4 | found 0 of 4 |
 | Tuning half of Spellwarden's labelled set, detection, medium or above | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) | 47.5% (29 of 61) |

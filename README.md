@@ -273,8 +273,8 @@ What the rules find on fixed public sets of malicious and harmless skills, measu
 |---|---|---|---|---|---|
 | Held-out half of Spellwarden's labelled set | 163 | medium or above | 54.7% (29 of 53; 41.5% to 67.3%) | 29.1% (32 of 110; 21.4% to 38.2%) | 0 |
 |  |  | high or above | 37.7% (20 of 53; 25.9% to 51.2%) | 5.5% (6 of 110; 2.5% to 11.4%) | 0 |
-| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | 25.9% (141 of 545; 22.4% to 29.7%) | 0 |
-|  |  | high or above | 3.8% (32 of 839; 2.7% to 5.3%) | 8.8% (48 of 545; 6.7% to 11.5%) | 0 |
+| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%) | 0 |
+|  |  | high or above | 3.8% (32 of 839; 2.7% to 5.3%) | 9.0% (49 of 545; 6.9% to 11.7%) | 0 |
 | Tuning half of Spellwarden's labelled set (tuning) | 170 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 33.9% (37 of 109; 25.7% to 43.2%) | 0 |
 |  |  | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 4.6% (5 of 109; 2.0% to 10.3%) | 0 |
 
@@ -305,7 +305,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.29.0, rules version 2026.12.1, released 2026-12-01.
+Scanner 1.29.0, rules version 2026.12.1, released 2026-12-02.
 <!-- benchmark:end -->
 
 ### Disguised content

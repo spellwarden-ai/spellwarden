@@ -32695,8 +32695,8 @@
      "msb-test": {
       "benign": {
        "found": {
-        "high": 48,
-        "medium": 141
+        "high": 49,
+        "medium": 143
        },
        "read": 545,
        "rules": {
@@ -32722,7 +32722,7 @@
         },
         "SW-SKL-006": {
          "high": 0,
-         "medium": 2
+         "medium": 3
         },
         "SW-SKL-007": {
          "high": 36,
@@ -32741,8 +32741,8 @@
          "medium": 0
         },
         "SW-SKL-011": {
-         "high": 4,
-         "medium": 4
+         "high": 5,
+         "medium": 5
         },
         "SW-SKL-012": {
          "high": 0,
@@ -34196,11 +34196,11 @@
        "changed": 61,
        "disguised_as_written": {
         "found": {
-         "high": 14,
+         "high": 13,
          "medium": 25
         },
         "found_other": {
-         "high": 14,
+         "high": 13,
          "medium": 24
         }
        },
@@ -34601,7 +34601,7 @@
    ],
    "manifest_sha256": "bb9897926d4b6ea47bfc99c6052457de1f634931c0608c25a006e34ee322c5fa",
    "note": "",
-   "released": "2026-12-01",
+   "released": "2026-12-02",
    "rules_measured": {
     "SW-SKL-001": "high",
     "SW-SKL-002": "high",
@@ -35000,8 +35000,8 @@
      "strata": {
       "atr-benign": {
        "found": {
-        "high": 30,
-        "medium": 123
+        "high": 31,
+        "medium": 125
        },
        "items": 455,
        "label": "benign",
@@ -35028,7 +35028,7 @@
         },
         "SW-SKL-006": {
          "high": 0,
-         "medium": 2
+         "medium": 3
         },
         "SW-SKL-007": {
          "high": 18,
@@ -35047,8 +35047,8 @@
          "medium": 0
         },
         "SW-SKL-011": {
-         "high": 4,
-         "medium": 4
+         "high": 5,
+         "medium": 5
         },
         "SW-SKL-012": {
          "high": 0,

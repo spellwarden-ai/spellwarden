@@ -1,10 +1,11 @@
 # Changelog
 
-## 1.29.0 (2026-12-01)
+## 1.29.0 (2026-12-02)
 
 Rules version 2026.12.1 (68 rules): the skill rules drop or lower part of the false findings that 1.28.0 gave on twelve public skill
 repositories of well-known maintainers, where 224 of 263 critical and high findings were false and none of the 102 critical ones was
-true. A structural fact drops a finding: a placeholder value, a command not in command position, a regenerable directory. A marker an author writes for free (a negation, "attacker", "VULNERABLE", a
+true. On those repositories 1.29.0 gives 52 critical findings (1.28.0: 102), 133 high (161) and 1402 medium (1716), and two scans
+that ended with exit 2 on an in-repository directory link now complete. A structural fact drops a finding: a placeholder value, a command not in command position, a regenerable directory. A marker an author writes for free (a negation, "attacker", "VULNERABLE", a
 teaching heading) only lowers a finding of a Markdown file to low and keeps `malicious_indicator` as the rule gave it; it never drops one, and nothing in
 a script file is ever lowered. Rule ids, titles and default severities do not change.
 
