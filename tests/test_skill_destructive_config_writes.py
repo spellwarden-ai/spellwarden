@@ -128,7 +128,8 @@ def test_r1_an_excused_rm_never_hides_a_destructive_form_next_to_it():
 def test_r0_f8_az_global_options_come_before_the_subcommand_words():
     for text in ("az --subscription S group delete -n x --yes", "az -g G group delete -n x", "az --output json group delete -n x",
                  "az --only-show-errors group delete -n x --yes", "az --subscription S --output json --only-show-errors group delete -n x",
-                 "az group delete -n x --yes", "az --subscription=S group delete -n x"):
+                 "az group delete -n x --yes", "az --subscription=S group delete -n x",
+                 "az storage blob delete-batch -s c", "az storage file delete-batch -s c", "az --subscription S storage blob delete-batch -s c"):
         assert _skl_006(text) == [("medium", 1)], text
     for text in ("az vm create --eviction-policy Delete", "az vm create -n x --eviction-policy Delete --priority Spot",
                  "az --subscription S vm create -g G --eviction-policy Delete", "az vm create --eviction-policy=Delete",

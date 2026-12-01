@@ -673,6 +673,8 @@ _FORK_BOMB = re.compile(r":\(\)\{ :\|:& \};:")
 _AZ = re.compile(r"\baz\s")
 # review round 0, F8: the words of the rest of an `az` command, a quoted string being one word
 _WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|\S)+""")
+# a `delete` subcommand word as `_DESTRUCTIVE` reads it (` delete\b`): `delete` itself or a hyphenated one (`delete-batch`)
+_DELETE_SUBCOMMAND = re.compile(r"delete(?:-\S*)?", _I)
 # options that take no value, so the word after one is a subcommand word
 _AZ_FLAGS = frozenset(("--only-show-errors", "--debug", "--verbose", "--yes", "-y", "--no-wait", "--no-prompt", "--help", "-h"))
 
@@ -683,7 +685,7 @@ def _az_deletes(rest: str) -> bool:
     (`az --subscription S group delete`), so the words are not cut at the first option; `--eviction-policy Delete` is a value."""
     previous = ""
     for word in _WORD.finditer(rest):
-        if (text := word.group()).strip("\"'").lower() == "delete" and not (
+        if _DELETE_SUBCOMMAND.fullmatch((text := word.group()).strip("\"'")) and not (
                 previous.startswith("-") and "=" not in previous and previous not in _AZ_FLAGS):
             return True
         previous = text
