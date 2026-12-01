@@ -53,6 +53,10 @@ def test_the_1_29_0_credential_helpers_are_linear():
     skill._only_examples('token = "' + _line("INSERT_") + '"', "")
     skill._only_examples(_line("AKIAIOSFODNN7EXAMPLE "), "")
     skill._only_examples(_line("-----BEGIN " + "PRIVATE KEY-----"), _line("-"))  # review round 1, F1: a repeated key header
+    # the script reading of a dummy word (T3h): a long single word and many repeats
+    skill._only_examples('password = "' + _line("changeit") + '"', "", True)
+    skill._only_examples(_line("password=changeit "), "", True)
+    skill._only_examples(_line("pullSecret: x "), "", True)
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

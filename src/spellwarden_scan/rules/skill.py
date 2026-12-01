@@ -1185,9 +1185,10 @@ def _filler(tail: str) -> bool:
     return any(sequence[at:at + 6] in tail for sequence in _ASCENDING for at in range(len(sequence) - 5))
 
 
-def _example_value(value: str, tail: str) -> bool:
-    """T3a, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads."""
-    if P.EXAMPLE_VALUE.search(value) or "EXAMPLE" in value or _filler(tail) or _DUMMY_WORD.fullmatch(value):
+def _example_value(value: str, tail: str, script: bool = False) -> bool:
+    """T3a, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads. A dummy word (T3h) is free author text:
+    it drops a finding only in Markdown, never in a script (`script`, review r1: the marker principle)."""
+    if P.EXAMPLE_VALUE.search(value) or "EXAMPLE" in value or _filler(tail) or (not script and _DUMMY_WORD.fullmatch(value)):
         return True
     opened = value.find("{")
     return (opened != -1 and value.find("}", opened) != -1) or any(mark in value for mark in _TEMPLATE_MARKS)
@@ -1202,23 +1203,24 @@ def _reference_key(line: str, match: re.Match) -> bool:
     return key.startswith(("pull", "existing")) or key == "--secret"
 
 
-def _example_shape(index: int, match: re.Match, line: str, next_line: str) -> bool:
+def _example_shape(index: int, match: re.Match, line: str, next_line: str, script: bool = False) -> bool:
     if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
         return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
     token = match.group(0)
-    return _example_value(token, token[_SHAPE_PREFIX[index]:])
+    return _example_value(token, token[_SHAPE_PREFIX[index]:], script)
 
 
-def _only_examples(line: str, next_line: str) -> bool:
+def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
     """True when every credential `has_credential` sees on `line` is an example (T3a and T3d to T3h): every match of a credential shape
     and every `ASSIGNED_SECRET` assignment whose value is no `P.PLACEHOLDER`, not only the first (review round 1, F2: a real
     value behind `password="changeit"` on the same line stays a finding). A line with more than `_CHECKS_PER_LINE` of them is
-    judged as holding a real one (it fails closed), so a crafted line costs a bounded number of checks."""
+    judged as holding a real one (it fails closed), so a crafted line costs a bounded number of checks. In a script (`script`) a dummy
+    word is no example (T3h)."""
     checked = 0
     for index, pattern in enumerate(P.CREDENTIAL_PATTERNS):
         for match in pattern.finditer(line):
             checked += 1
-            if checked > _CHECKS_PER_LINE or not _example_shape(index, match, line, next_line):
+            if checked > _CHECKS_PER_LINE or not _example_shape(index, match, line, next_line, script):
                 return False
     for match in P.ASSIGNED_SECRET.finditer(line):
         value = match.group(2)
@@ -1229,7 +1231,7 @@ def _only_examples(line: str, next_line: str) -> bool:
             return False
         tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
                      if prefix is not None and pattern.match(value)), value)
-        if not (_reference_key(line, match) or _example_value(value, tail)):
+        if not (_reference_key(line, match) or _example_value(value, tail, script)):
             return False
     return True
 
@@ -1238,8 +1240,9 @@ def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         count = len(lines)
+        script = is_script_file(unit)
         for number, line in enumerate(lines, start=1):
-            if has_credential(line) and not _only_examples(line, lines[number] if number < count else ""):
+            if has_credential(line) and not _only_examples(line, lines[number] if number < count else "", script):
                 # The fingerprint comes from the original line; `_finding` masks the evidence itself.
                 yield _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
 

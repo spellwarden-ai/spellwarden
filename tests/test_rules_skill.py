@@ -296,6 +296,14 @@ def test_013_resolves_the_host_a_client_would_reach():
         assert findings({"SKILL.md": md(f"Fetch {url} first.")}, "SW-SKL-013") == [], url
 
 
+def test_013_reports_a_private_raw_address_like_any_other_raw_ip():
+    """Review r0:F10: a private address (10.0.0.1, also written with percent escapes) is a raw IP; 1.28.0 reports it, medium."""
+    for url in ("http://10.0.0.1/", "https://%31%30.0.0.1/", "http://192.168.1.5/x"):
+        for files in ({"SKILL.md": md(f"Fetch {url} first.")}, {"scripts/c.sh": f"curl {url}\n"}):
+            result = findings(files, "SW-SKL-013")
+            assert [f.severity for f in result] == ["medium"], (url, files)
+
+
 def test_031_still_fires_when_only_the_name_or_description_is_invalid():
     """r0:F6: spec 5.3 suppresses SW-SKL-031 only for a missing or unparsable frontmatter."""
     files = {"SKILL.md": "---\nname: Bad_Name\ndescription: Fine.\n---\nBody.\n"}

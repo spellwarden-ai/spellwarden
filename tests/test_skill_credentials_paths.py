@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 
-from conftest import clean_md, make_package
+from conftest import clean_md, credential, make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
@@ -40,7 +40,6 @@ EXAMPLES = (  # C7: each one is a critical SW-SKL-011 finding on 1.28.0
     'pullSecret: "registry-auth"', 'existingSecret: "db-creds-prod"', 'docker build --secret="registry-auth" .',
     'token = "{api_key}"', "export KEY=" + "AK" + "IA" + "IOSFODNN7EXAMPLE", "GH=" + "gh" + "p_" + "x" * 36,
     "KEY=" + "AI" + "za" + "SyABCDEFGHIJKLMNOPQRSTUVWXYZ012345678", "-----BEGIN " + "RSA PRIVATE KEY-----",
-    'password: "password123"',
 )
 
 
@@ -59,6 +58,32 @@ def test_c8_real_looking_credentials_stay_critical_in_scripts_and_in_test_files(
     for path in ("scripts/client.py", "tests/fixtures/client.py"):
         result = scan_skill_package(make_package({"SKILL.md": clean_md(), path: f'TOKEN = "{token}"\n'}), RULES)
         assert [(f.severity, f.malicious_indicator) for f in result.findings if f.rule_id == "SW-SKL-011"] == [("critical", False)]
+
+
+def test_a_reference_key_never_hides_a_provider_token_on_its_line():
+    """Review r0:F6: `pull*`, `existing*` and `--secret` name a reference, so `existingSecret: my-secret-name` is no finding; a
+    provider-shaped value that is no example keeps the critical finding whatever the key is called."""
+    for kind in ("github", "aws_live", "anthropic", "openai"):
+        token = credential(kind)
+        for line in (f'pullSecret: "{token}"', f"existingSecret: {token}", f"--secret={token}",
+                     f'pullSecret: "registry-auth" token="{token}"'):
+            assert script(line, "SW-SKL-011") == [("critical", 1)], line
+            assert [severity for severity, _ in prose(line, "SW-SKL-011")] == ["critical"], line
+    for line in ("existingSecret: my-secret-name", 'pullSecret: "registry-auth"'):
+        assert script(line, "SW-SKL-011") == [], line
+        assert prose(line, "SW-SKL-011") == [], line
+
+
+def test_a_dummy_word_drops_the_finding_in_markdown_and_never_in_a_script():
+    """Review T3h: a dummy word is free author text, so it only lowers a finding in Markdown; a script keeps the 1.28.0 finding."""
+    # `ASSIGNED_SECRET` reads a quoted value of eight characters or more, so an unquoted `PASSWORD=changeit` is no finding at all
+    for value in ("changeit", "password123", "passw0rd", "secret1234"):
+        for line in (f'PASSWORD="{value}"', f'password: "{value}"', f'connect(password="{value}")'):
+            assert prose(line, "SW-SKL-011") == [], line
+            for path in ("scripts/x.sh", "scripts/x.py", "scripts/x.js"):
+                assert found({"SKILL.md": clean_md(), path: line + "\n"}, "SW-SKL-011") == [("critical", 1)], (path, line)
+    # a `#!` file is a script too
+    assert found({"scripts/x.sh": "#!/bin/sh\nPASSWORD=\"changeit\"\n"}, "SW-SKL-011") == [("critical", 2)]
 
 
 def test_c11_a_command_that_reads_and_sends_the_secret_file_stays_critical():
