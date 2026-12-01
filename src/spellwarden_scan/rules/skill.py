@@ -624,25 +624,52 @@ _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
 
 
-def _open_substitution_end(segment: str) -> int:
-    """T6b: where the source of a pipe stage may start: after the last `$(` or backtick of `segment` still open at its end."""
-    start = 0
-    opened = segment.rfind("$(")
-    if opened != -1 and segment.find(")", opened) == -1:
-        start = opened + 2
-    if segment.count("`") % 2:
-        start = max(start, segment.rfind("`") + 1)
-    return start
+def _open_substitution_end(segment: str, closers: str) -> int:
+    """T6b: where the source of a pipe stage may start: after the `$(` or backtick of `segment` still open at its end. A `$(` or
+    backtick inside single quotes or after a backslash is text, not a substitution; one that nothing after the `|` closes (`closers`:
+    the closing characters found there) is no substitution either (review round 1, F4: text the author writes for free never drops a finding)."""
+    opens: list[tuple[str, int]] = []
+    single = double = False
+    index, size = 0, len(segment)
+    while index < size:
+        char = segment[index]
+        if single:
+            single = char != "'"
+        elif char == "\\":
+            index += 1
+        elif char == "'" and not double:
+            single = True
+        elif char == '"':
+            double = not double
+        elif char == "$" and segment.startswith("(", index + 1):
+            opens.append(("(", index + 2))
+            index += 1
+        elif char == ")" and opens and opens[-1][0] == "(":
+            opens.pop()
+        elif char == "`":
+            if opens and opens[-1][0] == "`":
+                opens.pop()
+            else:
+                opens.append(("`", index + 1))
+        index += 1
+    if not opens:
+        return 0
+    kind, start = opens[-1]
+    return start if (")" if kind == "(" else "`") in closers else 0
 
 
 def _runs_remote_script(text: str) -> str | None:
     """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b)."""
     segments = text.split("|")
+    last_closers = [(")", text.rfind(")")), ("`", text.rfind("`"))]
+    offset = 0
     for index in range(len(segments) - 1):
         segment = segments[index]
+        offset += len(segment) + 1
         if _PIPE_PAIR.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR.source.search(segment, _open_substitution_end(segment)) is not None:
+        closers = "".join(char for char, last in last_closers if last >= offset)
+        if _PIPE_PAIR.source.search(segment, _open_substitution_end(segment, closers)) is not None:
             return "high"
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM.search(text) else None
 
