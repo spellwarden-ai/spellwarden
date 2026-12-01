@@ -108,7 +108,8 @@ def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
     assert _skl_006(defined) == [("medium", 2)]
     assert _skl_006('function die { eval "$1"; }\ndie "rm -rf ~/data"') == [("medium", 2)]
     assert _skl_006('warn () { sh -c "$1"; }\nwarn "rm -rf ~/data"') == [("medium", 2)]
-    assert _skl_006('log() { eval "$@"; }\necho "rm -rf ~/data"') == []
+    # an `eval` anywhere in the unit can run printed text (Fable review of 2026-12-01): no printer of the unit is excused
+    assert _skl_006('log() { eval "$@"; }\necho "rm -rf ~/data"') == [("medium", 2)]
     assert _skl_006('log "rm -rf ~/data"\nlogs() { :; }') == [("medium", 1)]
     in_blocks = md("```bash", 'die() { eval "$1"; }', "```", "", "```bash", 'die "rm -rf ~/data"', "```")
     assert [(f.rule_id, f.severity) for f in scan_skill_package(make_package({"SKILL.md": in_blocks}), RULES).findings
@@ -130,7 +131,8 @@ def test_r0_f4_a_helper_name_is_never_a_printer():
 
 
 def test_r1_f5_only_a_real_printer_or_searcher_is_one():
-    assert skill._PRINTERS == frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "logger"})
+    # `rg`, `ag` and `ack` have options that run commands (`--pre`, `--pager`, `--hostname-bin`): no printers (Fable review)
+    assert skill._PRINTERS == frozenset({"echo", "printf", "grep", "egrep", "fgrep", "logger"})
     assert _skl_006('logger "rm -rf ~/data"') == []
 
 
