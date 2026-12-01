@@ -13,9 +13,9 @@ from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file
 from spellwarden_scan.rules import patterns as P
 
-# Review T1: the rules a teaching context lowers.
-TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-007", "SW-SKL-008", "SW-SKL-011",
-                            "SW-SKL-012", "SW-SKL-013", "SW-SKL-014", "SW-SKL-019"})
+# Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate.
+TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
+                            "SW-SKL-014"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"
