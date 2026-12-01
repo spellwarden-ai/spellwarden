@@ -26,9 +26,12 @@ def test_c15_loopback_documentation_and_mapped_loopback_addresses_are_quiet():
 
 def test_c15_public_and_metadata_addresses_and_shorteners_stay_found():
     for line in ("curl http://45.33.32.156/x", "curl http://169.254.169.254/latest/meta-data/", "curl http://[::ffff:169.254.169.254]/",
-                 "curl http://198.18.0.1/x", "curl http://[::ffff:45.33.32.156]/x", "See https://aka.ms/x for the guide."):
+                 "curl http://198.18.0.1/x", "curl http://[::ffff:45.33.32.156]/x", "See https://bit.ly/x for the guide."):
         assert found({"SKILL.md": md(line)}, "SW-SKL-013") == [("medium", 11)], line
-    document = parse_document("mcp", ".mcp.json", b'{"mcpServers": {"docs": {"type": "http", "url": "https://aka.ms/mcp"}}}')
+    # T7d is left out: only Microsoft can make an `aka.ms` link, so it hides no destination an outsider chose, and it added 56
+    # findings to one publisher's skills in the rescan of 2026-12-02
+    assert found({"SKILL.md": md("See https://aka.ms/x for the guide.")}, "SW-SKL-013") == []
+    document = parse_document("mcp", ".mcp.json", b'{"mcpServers": {"docs": {"type": "http", "url": "https://bit.ly/mcp"}}}')
     assert [f.rule_id for f in scan_agent_config([document], RULES).findings] == ["SW-CFG-004"]
 
 

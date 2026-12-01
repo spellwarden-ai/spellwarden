@@ -38,7 +38,7 @@ piece. SW-SKL-007 keeps the 1.28.0 result in prose and when a pipe inside a subs
 
 Added: SW-SKL-005 finds a settings path a script builds (`Path.home() / ".claude" / "settings.json"`) and writes; in a shell
 script, the config path as the target of `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp` or `sponge` run as the command, and a
-command continued over lines whose write target is the path; `aka.ms` is a URL shortener for SW-SKL-013 and SW-CFG-004; SW-SKL-013
+command continued over lines whose write target is the path; SW-SKL-013
 reads an IPv4-mapped IPv6 address as the IPv4 address it holds; SW-CFG-009 judges a `git-subdir` source, whose lock item stays the
 one 1.28.0 wrote.
 
@@ -53,7 +53,9 @@ redirects, a redefined printer) and on `az` commands without a `delete` subcomma
 delete`); SW-SKL-014 on comment lines and search commands (code inside a multi-line string, a here-document or a redefined
 `grep`); SW-SKL-019 on downloads to disk (curl's options are too many to read safely); SW-SKL-037 on `cargo init`, `cargo new`,
 `cargo fuzz init` and `cargo fuzz list` in a clone (an alias, a `CARGO_` or `RUSTUP_` variable, a `PATH` or a toolchain set anywhere
-can make them run the clone's code). Each reads as in 1.28.0.
+can make them run the clone's code). Each reads as in 1.28.0. `aka.ms` stays out of the URL shorteners of SW-SKL-013 and SW-CFG-004:
+only Microsoft can make such a link, so it hides no destination an outsider chose, and a rescan of the twelve repositories gave
+one publisher's skills 56 new findings for it.
 
 Also left out, because each would have lowered the 1.28.0 benchmark bar: a teaching context for SW-SKL-007, SW-SKL-013 and
 SW-SKL-019; SW-SKL-011 on a value made only of secret words and on an environment variable or class name; SW-SKL-008 and SW-SKL-012
