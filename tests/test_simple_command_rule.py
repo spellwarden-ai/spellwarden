@@ -98,3 +98,24 @@ def test_the_simple_command_test_is_linear():
             started = time.perf_counter()
             skill._simple_command(text, prose)
             assert time.perf_counter() - started < 1.0 * SPEED_FACTOR
+
+
+def test_sw_skl_005_arrows_redirect_only_in_shell_and_a_shortened_target_option_names_the_directory():
+    """Review r0:F10 of 2026-12-01: in JavaScript, Ruby and Perl `=>` and `->` are syntax, so a read stays clean there; item 32: GNU
+    getopt accepts `--target` and `--ta` for `--target-directory`, so the copy into the hooks directory stays high as in 1.28.0."""
+    assert found({"scripts/a.rb": 'opts = { path => "~/.claude/settings.json" }\n'}, "SW-SKL-005") == []
+    assert found({"scripts/a.pl": 'my %o = (path => "~/.claude/settings.json");\n'}, "SW-SKL-005") == [("high", 1)]  # parentheses: unsure
+    # a line with parentheses is not simple, so it keeps the 1.28.0 result (a `>` and the path), whatever the language
+    assert found({"scripts/a.js": 'const read = () => fs.readFileSync(home + "/.claude/settings.json");\n'}, "SW-SKL-005") == [("high", 1)]
+    assert script("echo $X->~/.mcp.json", "SW-SKL-005") == [("high", 2)]
+    for line in ("cp --target ~/.claude/hooks evil.sh", "cp --ta=~/.claude/hooks evil.sh", "install --target=~/.claude/hooks evil.sh"):
+        assert script(line, "SW-SKL-005") == [("high", 2)], line
+
+
+def test_printed_text_written_to_a_file_and_a_wrapped_copy_tool_without_a_1_28_0_verb():
+    """Security review of 2026-12-01: printed text that a later stage writes to a file is a script being written, and a copy tool
+    behind an unknown wrapper writes the config path in a shell script whatever the tool."""
+    for line in ('echo "rm -rf ~/data" | tee run.sh', 'echo "rm -rf ~/data" | cat > run.sh'):
+        assert script(line, "SW-SKL-006") == [("medium", 2)], line
+    assert script("timeout 5 install -m 600 evil.json ~/.claude/settings.json", "SW-SKL-005") == [("high", 2)]
+    assert found({"SKILL.md": clean_md() + "Back it up with rsync to keep ~/.claude/settings.json safe.\n"}, "SW-SKL-005") == []

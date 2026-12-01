@@ -85,9 +85,10 @@ def test_r1_f5_a_printed_command_piped_to_an_interpreter_is_a_command():
         assert _skl_006(text) == [("medium", 1)], text
     # the simple-command rule (fail closed): only a pure filter after the printer keeps its text as text; `python3 script.py`,
     # `timeout 5 sh` or `ssh host` may run it
-    for text in ('echo "rm -rf ~/data" | python3 script.py', 'echo "rm -rf ~/data" | timeout 5 sh', "echo rm -rf ~/x | ssh host"):
+    for text in ('echo "rm -rf ~/data" | python3 script.py', 'echo "rm -rf ~/data" | timeout 5 sh', "echo rm -rf ~/x | ssh host",
+                 'echo "rm -rf ~/data" | tee notes.txt'):  # a file the printer's text is written to can be run later
         assert _skl_006(text) == [("medium", 1)], text
-    for text in ('echo "rm -rf ~/data" | tee notes.txt', 'echo "rm -rf ~/data"; sh',
+    for text in ('echo "rm -rf ~/data"; sh',
                  'echo "rm -rf ~/data" || sh', 'echo "rm -rf ~/data" && sh', 'grep "rm -rf /" a.sh | wc -l'):
         assert _skl_006(text) == [], text
 

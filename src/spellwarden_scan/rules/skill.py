@@ -447,6 +447,12 @@ _WORDS = re.compile(r"\S+")
 _TARGET_DIRECTORY_FLAG = re.compile(r"-[A-Za-z]*t")
 
 
+def _target_long(option: str) -> bool:
+    """Whether `option` is `--target-directory` or a prefix of it that GNU getopt accepts as it (`--target`, `--ta`): no other long
+    option of cp, mv, install or ln starts with `--ta`."""
+    return len(option) >= 4 and "--target-directory".startswith(option)
+
+
 def _quotes(piece: str, double: bool, single: bool) -> tuple[bool, bool]:
     """The quote state after `piece`: a `'` inside a `"..."` and a `"` inside a `'...'` open nothing, and neither does a quote
     after a backslash outside single quotes (r0:F1: `\\"` is a literal quote; inside `'...'` a backslash is a plain character)."""
@@ -531,9 +537,9 @@ def _copy_targets(operands: list[str], name: str) -> Iterator[str]:
             operands_seen.append(word)
         elif not takes_directory:
             continue
-        elif word == "--target-directory" or _TARGET_DIRECTORY_FLAG.fullmatch(word):
+        elif _target_long(word.split("=", 1)[0]) and "=" not in word or _TARGET_DIRECTORY_FLAG.fullmatch(word):
             directory_at = len(operands_seen) if directory_at is None else directory_at
-        elif word.startswith("--target-directory=") or (word[1:2] == "t" and word[2:3] != "-"):
+        elif (word.startswith("--") and _target_long(word.split("=", 1)[0])) or (word[1:2] == "t" and word[2:3] != "-"):
             operands_seen.append(word.split("=", 1)[1] if word.startswith("--") else word[2:])
             directory_at = len(operands_seen) - 1 if directory_at is None else directory_at
     if directory_at is not None:
@@ -653,9 +659,11 @@ def _written_paths(command: str, script: bool = False) -> Iterator[str]:
                 yield kept[-1]
 
 
-def _config_write_severity(sentence: str, script: bool = False) -> str | None:
+def _config_write_severity(sentence: str, script: bool = False, shell: bool | None = None) -> str | None:
     """T9a: "high" for a write to an agent configuration path in `sentence`, a program write or a prose verb (T9b, a prose verb alone
-    is medium, is left out by the release gate), None otherwise."""
+    is medium, is left out by the release gate), None otherwise. `script` says the line is no Markdown prose; `shell` (default
+    `script`) that it is shell, where `->` and `=>` stuck after a word redirect (in JavaScript, Ruby or Perl they are syntax)."""
+    shell = script if shell is None else shell
     if not P.AGENT_CONFIG_PATHS.search(sentence):
         return None
     if _PROGRAM_CALL.search(sentence):
@@ -663,8 +671,9 @@ def _config_write_severity(sentence: str, script: bool = False) -> str | None:
     verb = _WRITE_VERB.search(sentence) is not None
     if verb and not _simple_command(sentence, prose=not script):
         return "high"  # the simple-command rule: a line the reader is unsure of keeps the 1.28.0 result
-    targets = list(_written_paths(sentence, script))
-    if (verb and _UNSURE_COPY in targets) or any(P.AGENT_CONFIG_PATHS.search(target) for target in targets):
+    targets = list(_written_paths(sentence, shell))
+    # a copy behind an unknown wrapper is unsure: high in shell whatever the tool, and in prose where 1.28.0 had a write word
+    if ((verb or shell) and _UNSURE_COPY in targets) or any(P.AGENT_CONFIG_PATHS.search(target) for target in targets):
         return "high"
     return "high" if _PROSE_VERB.search(sentence) else None
 
@@ -749,12 +758,13 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
         script = is_script_file(unit)
+        shell = script and _shell_unit(unit)  # review r0:F10 of 2026-12-01: arrows redirect only in shell
         lines = tuple(unit.lines)
-        continued = _continued_writes(lines, script)
+        continued = _continued_writes(lines, shell)
         for number, line in enumerate(lines, start=1):
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
-                found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script))]
+                found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
@@ -853,14 +863,14 @@ def _az_deletes(rest: str) -> bool:
 # The review rounds of 2026-12-01 (fail closed): a later pipe stage leaves printed text as text only when it is one of these filters,
 # which read their input as data; any other stage (a shell, `xargs`, `timeout 5 sh`, `ssh host`, `awk`, `sed`) may run it.
 _PURE_FILTERS = frozenset(("grep", "egrep", "fgrep", "wc", "head", "tail", "sort", "uniq", "cut", "tr", "cat", "less", "more",
-                           "jq", "column", "fold", "nl", "tee"))
+                           "jq", "column", "fold", "nl"))
 
 
 def _pure_filter(stage: str) -> bool:
     """Whether the pipe stage `stage` only reads its input as data: its first word is in `_PURE_FILTERS` (no prefix, wrapper or
-    assignment before it)."""
+    assignment before it) and it writes no file (`cat > run.sh` writes a script; `tee` is no filter for the same reason)."""
     words = stage.split()
-    return bool(words) and words[0].lower() in _PURE_FILTERS
+    return bool(words) and words[0].lower() in _PURE_FILTERS and not _WRITES_FILE.search(stage)
 
 
 def _stages(text: str) -> list[tuple[str, bool]]:
