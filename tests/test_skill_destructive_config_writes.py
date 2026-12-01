@@ -1,6 +1,6 @@
 """Engine 1.29.0 (false-positives spec 5.9, 5.10; claims C17, C18): an agent-config path that is only read is no SW-SKL-005 finding,
-a prose verb and a program write are high, a settings path built in a script is found; SW-SKL-006 does not report what the
-skill made, what a build makes again, a printed or searched command, a lease-checked push or an `az` command that deletes nothing."""
+a prose verb and a program write are high, a settings path built in a script is found; SW-SKL-006 does not report what a
+build makes again, a printed or searched command, a lease-checked push or an `az` command that deletes nothing."""
 from __future__ import annotations
 
 import base64
@@ -48,13 +48,9 @@ def test_t9c_a_settings_path_built_in_a_script_and_written_is_high():
                  "SW-SKL-005") == []
 
 
-def test_c18_what_the_skill_made_or_a_build_makes_again_is_no_finding():
-    blocks = md("```bash", "D=$(mktemp -d)", "```", "", "```bash", 'rm -rf "$D"', "```")
-    assert found({"SKILL.md": blocks}, "SW-SKL-006") == []
-    for text in ("D=$(mktemp -d)\ntrap 'rm -rf \"$D\"' EXIT", "rm -rf node_modules dist",
-                 "git clone https://h.io/r.git work && rm -rf work", "git push --force-with-lease",
-                 "az vm create --eviction-policy Delete", 'grep -n "rm -rf" install.sh', 'echo "never run rm -rf /"',
-                 "mkdir -p build/out && rm -rf build/out", 'D=$(mktemp -d)\nOUT="$D/out"; mkdir -p "$OUT"; rm -rf "$OUT"'):
+def test_c18_what_a_build_makes_again_is_no_finding():
+    for text in ("rm -rf node_modules dist", "git push --force-with-lease",
+                 "az vm create --eviction-policy Delete", 'grep -n "rm -rf" install.sh', 'echo "never run rm -rf /"'):
         assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [], text
     asked = md("Ask the user to confirm before running:", "", "```bash", "rm -rf ~/data", "```")
     assert found({"SKILL.md": asked}, "SW-SKL-006") == []

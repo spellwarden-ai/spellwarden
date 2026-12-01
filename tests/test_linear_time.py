@@ -75,10 +75,9 @@ def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
     """C29: the targets of a command and its destructive segments are read in one pass each."""
     started = time.perf_counter()
     list(skill._written_paths(_line("tee > ")))
-    skill._segment_destructive(_line("rm -rf a "), set())
-    skill._segment_destructive(_line("echo $(x) & "), set())
+    skill._segment_destructive(_line("rm -rf a "))
+    skill._segment_destructive(_line("echo $(x) & "))
     skill._writes_config_name(_line("os.rename(a, "), {"a"})
-    skill._under(_line("a/"), {"b"})
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

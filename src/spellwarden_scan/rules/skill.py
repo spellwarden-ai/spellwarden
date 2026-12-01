@@ -19,7 +19,7 @@ from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
-from spellwarden_scan.rules.growth_skl_037 import _clone, _moving_kind, _version_like
+from spellwarden_scan.rules.growth_skl_037 import _moving_kind, _version_like
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
 
 _I = re.IGNORECASE
@@ -456,22 +456,19 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     P.Then(r"\baz ", r" delete\b"))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
-# 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10a to T10g). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
+# 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10b to T10g; T10a, a target the file created, is left out by the release gate). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
 # command is dropped only when every destructive form it holds is excused. T10d added the review's two confirmation words above.
 _PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "log", "logger", "info", "warn", "error",
                        "die", "say"})
 _PRINT_CALLS = ("print(", "console.log(")
 _RM = re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
-_TEMP_ASSIGN = re.compile(r"^\s*(?:local\s+|export\s+|(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*[\"']?"
-                          r"(?:\$\(\s*mktemp\b|tempfile\.mkdtemp\(|fs\.mkdtempSync\()")
-_PLAIN_ASSIGN = re.compile(r"^\s*(?:local\s+|export\s+)?([A-Za-z_]\w*)=(\S+)")
 _TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
 _FORCE_SAFE = re.compile(r"--force-with-lease\S*|--force-if-includes")
 _DELETE_WORD = re.compile(r"\bdelete\b", _I)
 
 
 def _operand(token: str) -> str:
-    """An `rm` operand as T10a compares it: quotes removed, `${X}` read as `$X`, a trailing `/*` or `/` removed."""
+    """An `rm` operand as T10b compares it: quotes removed, `${X}` read as `$X`, a trailing `/*` or `/` removed."""
     text = token.strip("\"'")
     text = re.sub(r"\$\{([A-Za-z_]\w*)\}", r"$\1", text)
     if text.endswith("/*"):
@@ -489,68 +486,15 @@ def _relative(path: str) -> bool:
     return ".." not in segments and any(segment not in ("", ".") for segment in segments)
 
 
-_UNDER_DEPTH = 32
-
-
-def _under(path: str, created: set[str]) -> bool:
-    """`path` is one of `created` or lies under one. Each of its first `_UNDER_DEPTH` parent paths is looked up once, so the cost
-    does not grow with the number of created targets; a path nested deeper than that is under none (the finding stays)."""
-    if path in created:
-        return True
-    at = -1
-    for _ in range(_UNDER_DEPTH):
-        at = path.find("/", at + 1)
-        if at == -1:
-            return False
-        if path[:at] in created:
-            return True
-    return False
-
-
-def _created_targets(units: list[TextFile | CodeBlock]) -> set[str]:
-    """T10a: what the script units of one file create: `$NAME` of a `mktemp`, `tempfile.mkdtemp` or `fs.mkdtempSync` assignment,
-    a `git clone` directory and a `mkdir` path new by its shape (a relative literal, a path under a created temporary name, or
-    `$NAME` for a NAME assigned one of those)."""
-    temporary: set[str] = set()
-    assigned: dict[str, str] = {}
-    commands: list[str] = []
-    for unit in units:
-        for _path, _number, text in logical_commands(unit):
-            commands.append(text)
-            for segment in _COMMAND_CUT.split(text):
-                if (match := _TEMP_ASSIGN.match(segment)) is not None:
-                    temporary.add("$" + match.group(1))
-                elif (match := _PLAIN_ASSIGN.match(segment)) is not None:
-                    assigned[match.group(1)] = _operand(match.group(2))
-    created = set(temporary)
-    fresh = {f"${name}" for name, value in assigned.items() if _relative(value) or _under(value, temporary)}
-    for text in commands:
-        for segment in _COMMAND_CUT.split(text):
-            words = [word.strip("\"'`") for word in segment.split()]
-            if not words:
-                continue
-            clone = _clone(tuple(words)) if "clone" in words else None
-            if clone is not None and _relative(clone[0]):
-                created.add(clone[0])
-            if words[0] == "mkdir":
-                for word in words[1:]:
-                    path = _operand(word)
-                    if not word.startswith("-") and (_relative(path) or _under(path, temporary) or path in fresh):
-                        created.add(path)
-    return created
-
-
-def _rm_excused(segment: str, created: set[str]) -> bool:
-    """T10a, T10b: every operand of the `rm` is a created target (or under one), or every operand is relative with a last segment
-    in `P.REGENERABLE`. An operand empty after the trailing `/` or `/*` is removed (`/`, `/*`) is never excused."""
+def _rm_excused(segment: str) -> bool:
+    """T10b: every operand of the `rm` is relative with a last segment in `P.REGENERABLE` (T10a, a target the file created, is left
+    out by the release gate). An operand empty after the trailing `/` or `/*` is removed (`/`, `/*`) is never excused."""
     match = _RM.search(segment)
     if match is None:
         return False
     operands = [_operand(word) for word in segment[match.end():].split() if not word.startswith("-")]
     if not operands or not all(operands):
         return False
-    if all(_under(operand, created) for operand in operands):
-        return True
     return all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands)
 
 
@@ -565,11 +509,11 @@ _AZ = re.compile(r"\baz\s")
 _OPTION = re.compile(r"\s-")
 
 
-def _segment_destructive(segment: str, created: set[str]) -> bool:
-    """Whether one command segment still holds a destructive form once T10a, T10b, T10e, T10f and T10g excuse theirs."""
+def _segment_destructive(segment: str) -> bool:
+    """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs."""
     trap = _TRAP.match(segment)
     if trap is not None:
-        return any(_segment_destructive(part, created) for part in _DESTRUCTIVE_CUT.split(trap.group(2)))
+        return any(_segment_destructive(part) for part in _DESTRUCTIVE_CUT.split(trap.group(2)))
     if not _DESTRUCTIVE.search(segment):
         return False
     words = segment.split()
@@ -585,7 +529,7 @@ def _segment_destructive(segment: str, created: set[str]) -> bool:
         end = len(residual) if cut is None else cut.start()
         if not _DELETE_WORD.search(residual, az.start(), end):
             residual = residual[:end] + _DELETE_WORD.sub("", residual[end:])
-    if _rm_excused(residual, created):
+    if _rm_excused(residual):
         residual = residual[:_RM.search(residual).start()]
     return _DESTRUCTIVE.search(residual) is not None
 
@@ -618,12 +562,7 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
-    units = package.scripts()
-    by_path: dict[str, list[TextFile | CodeBlock]] = {}
-    for unit in units:
-        by_path.setdefault(unit.path, []).append(unit)
-    created = {path: _created_targets(group) for path, group in by_path.items()}
-    for unit in units:
+    for unit in package.scripts():
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)
         for index, (path, number, line) in enumerate(entries):
@@ -633,7 +572,7 @@ def _skl_006(package: Package) -> Iterator[Finding]:
             if any(_CONFIRMED.search(text) for text in window):
                 continue
             segments = _DESTRUCTIVE_CUT.split(line)
-            if not (_FORK_BOMB.search(line) or any(_segment_destructive(segment, created[path]) for segment in segments)):
+            if not (_FORK_BOMB.search(line) or any(_segment_destructive(segment) for segment in segments)):
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
