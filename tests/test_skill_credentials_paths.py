@@ -36,7 +36,7 @@ def random_text(seed: str, alphabet: str, size: int) -> str:
 ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 EXAMPLES = (  # C7: each one is a critical SW-SKL-011 finding on 1.28.0
     'api_key = "INSERT_KEY_HERE"', 'token: "replace-me-now"', 'api_key = "my-api-key"', 'token = "your.jwt.token.here"',
-    'secret = "mock-secret-1"', "password = 'meeting-password'", 'api_key: "PINECONE_API_KEY"', 'apiKey = "SendGridApiKey"',
+    'secret = "mock-secret-1"',
     'pullSecret: "registry-auth"', 'existingSecret: "db-creds-prod"', 'docker build --secret="registry-auth" .',
     'token = "{api_key}"', "export KEY=" + "AK" + "IA" + "IOSFODNN7EXAMPLE", "GH=" + "gh" + "p_" + "x" * 36,
     "KEY=" + "AI" + "za" + "SyABCDEFGHIJKLMNOPQRSTUVWXYZ012345678", "-----BEGIN " + "RSA PRIVATE KEY-----",

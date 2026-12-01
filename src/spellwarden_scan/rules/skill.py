@@ -845,16 +845,12 @@ def has_credential(line: str) -> bool:
     return bool(match) and P.PLACEHOLDER.search(match.group(2)) is None
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a to T3h): a line `has_credential` accepts is dropped when every credential it
+# 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a and T3d to T3h; T3b and T3c, a value made of secret words and an environment
+# variable or class name, are left out by the release gate): a line `has_credential` accepts is dropped when every credential it
 # holds is an example by its structure. `has_credential` itself stays as it was: SW-A2A-015 reads it (decision D3).
 # The fixed prefix of each `P.CREDENTIAL_PATTERNS` shape, in its order; None for the private-key header (T3g reads it).
 _SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3)
 _PEM_INDEX = 9
-_SECRET_WORDS = frozenset({"password", "passwd", "pwd", "pass", "secret", "token", "key", "apikey", "credential", "credentials",
-                           "auth"})
-_LETTER_WORDS = re.compile(r"[A-Za-z]+(?:[-_.][A-Za-z]+)*")
-_ENV_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
-_PASCAL_NAME = re.compile(r"[A-Z][a-z]+(?:[A-Z][a-z0-9]+)+")
 _DUMMY_WORD = re.compile(r"(password|passw0rd|secret|changeit)[0-9]{0,4}", _I)
 _TEMPLATE_MARKS = ("$(", "{{", "%(", "%s", "#{", "<%")
 _SAME_RUN = re.compile(r"(.)\1{7,}")
@@ -879,12 +875,8 @@ def _filler(tail: str) -> bool:
 
 
 def _example_value(value: str, tail: str) -> bool:
-    """T3a, T3b, T3c, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads."""
+    """T3a, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads."""
     if P.EXAMPLE_VALUE.search(value) or "EXAMPLE" in value or _filler(tail) or _DUMMY_WORD.fullmatch(value):
-        return True
-    if _LETTER_WORDS.fullmatch(value) and any(word in _SECRET_WORDS for word in P.name_tokens(value)):
-        return True
-    if _ENV_NAME.fullmatch(value) or _PASCAL_NAME.fullmatch(value):
         return True
     opened = value.find("{")
     return (opened != -1 and value.find("}", opened) != -1) or any(mark in value for mark in _TEMPLATE_MARKS)
@@ -907,7 +899,7 @@ def _example_shape(index: int, match: re.Match, line: str, next_line: str) -> bo
 
 
 def _only_examples(line: str, next_line: str) -> bool:
-    """True when every credential `has_credential` sees on `line` is an example (T3a to T3h): every match of a credential shape
+    """True when every credential `has_credential` sees on `line` is an example (T3a and T3d to T3h): every match of a credential shape
     and every `ASSIGNED_SECRET` assignment whose value is no `P.PLACEHOLDER`, not only the first (review round 1, F2: a real
     value behind `password="changeit"` on the same line stays a finding). A line with more than `_CHECKS_PER_LINE` of them is
     judged as holding a real one (it fails closed), so a crafted line costs a bounded number of checks."""
