@@ -5,14 +5,14 @@
 Rules version 2026.12.1 (68 rules): the skill rules drop or lower the false findings that 1.28.0 gave on twelve public skill
 repositories of well-known maintainers, where 224 of 263 critical and high findings were false and none of the 102 critical ones was
 true. A structural fact drops a finding: a placeholder value, a command not in command position, a regenerable directory. A marker an author writes for free (a negation, "attacker", "VULNERABLE", a
-teaching heading) only lowers a finding of a Markdown file to low and clears `malicious_indicator`; it never drops one, and nothing in
+teaching heading) only lowers a finding of a Markdown file to low and keeps `malicious_indicator` as the rule gave it; it never drops one, and nothing in
 a script file is ever lowered. Rule ids, titles and default severities do not change.
 
-Lowered (low, `malicious_indicator` false), in a Markdown file that is not a script: a finding of SW-SKL-001, 003, 004, 005, 008,
+Lowered (low, `malicious_indicator` kept as the rule gave it), in a Markdown file that is not a script: a finding of SW-SKL-001, 003, 004, 005, 008,
 011, 012 or 014 in a teaching context (the line, the three lines above it, a fenced block's info string and the three lines above
 it, or the nearest heading names an attacker, malicious code, exploits, red flags, patterns to flag, anti-patterns, detection, or
 says VULNERABLE, DANGEROUS, INSECURE, BAD or ❌; never the front matter); a prose finding of SW-SKL-001, 003, 007, 012 or 019 whose
-phrase a negation of its clause governs ("Never skip confirmation", "Do not use `--dangerously-skip-permissions`"); SW-SKL-003 on
+phrase a negation of its clause governs, at every occurrence on the line ("Never skip confirmation", "Do not use `--dangerously-skip-permissions`"); SW-SKL-003 on
 flag documentation (a table row, a quoted string or a comment of a block that names a flag) and on a third-person description
 ("Agents skip confirmations when ..."); SW-SKL-002 on a line that names each hidden character it holds.
 

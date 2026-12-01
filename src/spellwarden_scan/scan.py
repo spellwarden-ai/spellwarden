@@ -114,14 +114,22 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
 
 def graded(rule: Rule, package: Package) -> Rule:
     """1.29.0 (engine 1.29.0 false-positives spec 4.2): `rule` with a detector that passes each finding through
-    `context.grade`, which lowers it to low, without `malicious_indicator`, at a teaching or negated location of a Markdown file
-    of `package` and leaves every other finding as it is. `scan_skill_package` applies it after `read_through`, to the rules of
-    `context.TEACHING_RULES` and `context.ANCHORS` only, never to an organisation rule; the caps of `run_rules` see the lowered
-    severity."""
+    `context.grade`, which lowers it to low, keeping the rule's `malicious_indicator`, at a teaching or negated location of a
+    Markdown file of `package` and leaves every other finding as it is. `scan_skill_package` applies it after `read_through`, to
+    the rules of `context.TEACHING_RULES` and `context.ANCHORS` only, never to an organisation rule; the caps of `run_rules` see
+    the lowered severity. A finding that was not lowered is yielded as it comes; the lowered ones are held and yielded in order
+    after the rule's stream ends, so a flood of lowered findings never fills the per-rule cap before a finding that stayed high.
+    The held list is as long as the rule's own output, which `run_rules` bounds by counting, never by keeping."""
 
     def detect(subject: Package) -> Iterator[Finding]:
+        held: list[Finding] = []
         for finding in rule.detect(subject):
-            yield context.grade(rule.id, package, finding)
+            result = context.grade(rule.id, package, finding)
+            if result is finding:
+                yield result
+            else:
+                held.append(result)
+        yield from held
 
     return dataclasses.replace(rule, detect=detect)
 

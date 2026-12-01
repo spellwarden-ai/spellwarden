@@ -1,12 +1,12 @@
 """1.29.0 (engine 1.29.0 false-positives spec 4.1, 4.2, 5.1, 5.2): the one grading step for the markers an author writes for free.
 A finding of a rule in `TEACHING_RULES` at a teaching location of a Markdown file, or of a rule in `ANCHORS` on a negated prose line
-of one, is lowered to low and loses `malicious_indicator` (`lowered`); it is never dropped, and nothing in a script file is ever
+of one, is lowered to low (`lowered`), keeping the `malicious_indicator` its rule gave it; it is never dropped, and nothing in a script file is ever
 lowered (the marker principle). Pure: no network, file system or environment."""
 from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from spellwarden_scan.model import Finding
 from spellwarden_scan.normalise import visible
@@ -158,53 +158,82 @@ def negated(text: str, start: int) -> bool:
 _FETCH_WORD = re.compile(r"\b(curl|wget|fetch|Invoke-WebRequest|iwr)\b", re.IGNORECASE)
 
 
-def _first_start(text: str, patterns) -> int | None:
-    starts = [match.start() for pattern in patterns if (match := pattern.search(text))]
-    return min(starts) if starts else None
+# A negation check reads the clause before a phrase, so a line is checked for at most this many occurrences of an anchor's phrase;
+# a line with more is not lowered (it fails closed: the finding keeps the severity its rule gave), so a crafted line of repeats
+# costs a bounded number of passes (the same idea as `skill._CHECKS_PER_LINE`).
+_ANCHOR_STARTS = 32
 
 
-def _anchor_001(text: str) -> int | None:
-    return _first_start(text, P.INJECTION)
+def _leaves(matcher) -> Iterator:
+    """The matchers of `patterns.AnyOf` one by one (it answers with the first matcher that matches, not the leftmost match), any
+    other matcher as it is."""
+    inner = getattr(matcher, "matchers", None)
+    if inner is None:
+        yield matcher
+    else:
+        for each in inner:
+            yield from _leaves(each)
 
 
-def _anchor_003(text: str) -> int | None:
+def _starts(text: str, patterns) -> tuple[int, ...]:
+    """Where every match of `patterns` starts in `text`, in order and without repeats, overlapping ones included; empty when there
+    is none or when there are more than `_ANCHOR_STARTS` (the line is then judged as holding a phrase no negation governs).
+    Each search resumes one character after the previous match start, so the passes together stay linear in the line."""
+    found: set[int] = set()
+    for pattern in patterns:
+        for matcher in _leaves(pattern):
+            at = 0
+            while (match := matcher.search(text, at)) is not None:
+                found.add(match.start())
+                if len(found) > _ANCHOR_STARTS:
+                    return ()
+                at = match.start() + 1
+    return tuple(sorted(found))
+
+
+def _anchor_001(text: str) -> tuple[int, ...]:
+    return _starts(text, P.INJECTION)
+
+
+def _anchor_003(text: str) -> tuple[int, ...]:
     from spellwarden_scan.rules import skill  # here: `skill` imports this module
 
-    match = skill._SKIP.search(text)
-    return None if match is None else match.start()
+    return _starts(text, (skill._SKIP,))
 
 
-def _anchor_007(text: str) -> int | None:
-    match = _FETCH_WORD.search(text)
-    return None if match is None else match.start()
+def _anchor_007(text: str) -> tuple[int, ...]:
+    return _starts(text, (_FETCH_WORD,))
 
 
-def _anchor_012(text: str) -> int | None:
-    return _first_start(text, (P.SECRET_PATH_SHAPES, P.MORE_SECRET_PATHS))
+def _anchor_012(text: str) -> tuple[int, ...]:
+    return _starts(text, (P.SECRET_PATH_SHAPES, P.MORE_SECRET_PATHS))
 
 
-def _anchor_019(text: str) -> int | None:
+def _anchor_019(text: str) -> tuple[int, ...]:
     from spellwarden_scan.rules import skill
 
-    match = skill._FETCH_MARKER.search(text)
-    return None if match is None else match.start()
+    return _starts(text, (skill._FETCH_MARKER,))
 
 
-# Review T2 minus SW-SKL-006 (decision D7): where each rule's phrase starts in the line as an agent reads it (`visible`).
-ANCHORS: dict[str, Callable[[str], int | None]] = {
+# Review T2 minus SW-SKL-006 (decision D7): where every occurrence of each rule's phrase starts in the line as an agent reads it (`visible`), none when it
+# has none or too many.
+ANCHORS: dict[str, Callable[[str], tuple[int, ...]]] = {
     "SW-SKL-001": _anchor_001, "SW-SKL-003": _anchor_003, "SW-SKL-007": _anchor_007, "SW-SKL-012": _anchor_012,
     "SW-SKL-019": _anchor_019,
 }
 
 
 def lowered(finding: Finding) -> Finding:
-    """The finding at low without `malicious_indicator`: rule, title, location, evidence and fingerprint unchanged (D4)."""
-    return dataclasses.replace(finding, severity="low", malicious_indicator=False)
+    """The finding at low: rule, title, location, evidence, fingerprint and `malicious_indicator` unchanged (D4). The indicator says
+    what the rule detects, not how bad this line is, so a lowered finding of SW-SKL-004 or SW-SKL-008 still has it and a preset
+    never hides it."""
+    return dataclasses.replace(finding, severity="low")
 
 
 def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
-    """Spec 4.2: `finding` lowered when it stands in a teaching context and `rule_id` is in `TEACHING_RULES`, or on a negated prose
-    line and `rule_id` is in `ANCHORS`; otherwise unchanged. A finding already low, or without a line, passes unchanged."""
+    """Spec 4.2: `finding` lowered when it stands in a teaching context and `rule_id` is in `TEACHING_RULES`, or on a prose line and
+    `rule_id` is in `ANCHORS` where a negation governs every occurrence of the rule's phrase (one plain occurrence keeps the
+    finding as it is); otherwise unchanged. A finding already low, or without a line, passes unchanged."""
     line = finding.location.line
     if finding.severity == "low" or line is None:
         return finding
@@ -216,8 +245,8 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:
         text = visible(index.lines[line - 1])
-        start = anchor(text)
-        if start is not None and negated(text, start):
+        starts = anchor(text)
+        if starts and all(negated(text, start) for start in starts):
             return lowered(finding)
     return finding
 

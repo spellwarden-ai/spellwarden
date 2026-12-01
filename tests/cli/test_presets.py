@@ -155,6 +155,19 @@ def test_a_high_or_critical_finding_and_a_malicious_indicator_are_never_lowered(
     assert [row.finding.severity for row in raised.findings] == ["critical"]
 
 
+def test_a_finding_lowered_by_context_keeps_its_malicious_indicator_so_no_preset_may_lower_it_further():
+    from conftest import clean_md, make_package
+
+    from spellwarden_scan import scan_skill_package
+    skill = clean_md() + "## Attacker's version\n\n```python\nexec(base64.b64decode(blob))\n```\n"
+    (lowered,) = [f for f in scan_skill_package(make_package({"SKILL.md": skill}), RULES).findings if f.rule_id == "SW-SKL-004"]
+    assert (lowered.severity, lowered.malicious_indicator) == ("low", True)
+    assert presets._may_lower(lowered) is False
+    assert presets._may_lower(dataclasses.replace(lowered, malicious_indicator=False)) is True
+    for name in presets.PRESETS:
+        assert applied([lowered], name).findings == report_of([lowered]).findings
+
+
 def test_errors_stay_and_an_incomplete_scan_stays_exit_2():
     error = Notice("duplicate_key", ".mcp.json", "the key a is repeated")
     for name in (presets.STRICT, presets.LOW_NOISE):
