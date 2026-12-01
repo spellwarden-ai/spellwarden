@@ -616,8 +616,9 @@ _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|aft
                         r"if the user wants|only after)", _I)
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10b to T10g; T10a, a target the file created, is left out by the release gate). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
 # command is dropped only when every destructive form it holds is excused. T10d added the review's two confirmation words above.
-# Review round 1 (r1:F5): only a real printer or searcher; `log`, `info`, `warn`, `error`, `die` and `say` are names an author
-# defines (`log() { eval "$@"; }`), so each prints only in a file that defines no function of that name (`_helper_names`).
+# Review round 1 (r1:F5), round 0 (F4): only a real printer or searcher; `log`, `info`, `warn`, `error`, `die` and `say` are names
+# an author defines (`log() { eval "$@"; }`), so each prints only in a file that defines it as a one-line function whose body is
+# only a printer (`_helper_names`); with no definition in the file the name is unsure, and unsure keeps the finding.
 _PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "logger"})
 _HELPERS = frozenset({"log", "info", "warn", "error", "die", "say"})
 _PRINT_CALLS = ("print(", "console.log(")
@@ -738,7 +739,7 @@ def _stages(text: str) -> list[tuple[str, bool]]:
 
 def _segment_destructive(segment: str, defined: frozenset[str] = frozenset(), fed: bool = False) -> bool:
     """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs. `defined` holds
-    the helper names (`_HELPERS`) the file defines as functions, which print nothing; `fed` says a later stage of the pipeline
+    the helper names (`_HELPERS`) the file defines as printing functions only (`_helper_names`); `fed` says a later stage of the pipeline
     runs what this one prints (`_stages`), so the printed text is a command."""
     trap = _TRAP.match(segment)
     if trap is not None:
@@ -747,7 +748,7 @@ def _segment_destructive(segment: str, defined: frozenset[str] = frozenset(), fe
         return False
     words = segment.split()
     head = words[0].lower() if words else ""
-    if not fed and (head in _PRINTERS or (head in _HELPERS and head not in defined)
+    if not fed and (head in _PRINTERS or (words[0] if words else "") in defined
                     or segment.lstrip().startswith(_PRINT_CALLS)):
         # printed or searched text is no command, but everything from the first substitution on is read as one (nested or not)
         opened = _SUBSTITUTION.search(segment)
@@ -767,14 +768,40 @@ def _command_destructive(text: str, defined: frozenset[str] = frozenset()) -> bo
     return any(_segment_destructive(segment, defined, fed) for segment, fed in _stages(text))
 
 
-_FUNCTION = re.compile(r"(?:^|[\s;&|{(])(?:function\s+(" + "|".join(sorted(_HELPERS)) + r")\b|(" + "|".join(sorted(_HELPERS))
-                       + r")\s*\(\s*\))")
+_NAMES = "|".join(sorted(_HELPERS))
+_FUNCTION = re.compile(r"(?:^|[\s;&|{(])(?:function\s+(" + _NAMES + r")\b|(" + _NAMES + r")\s*\(\s*\))")
+# review round 0, F4: a definition with a one-line brace body (`log() { echo "$@"; }`, `function die { printf '%s\n' "$1"; }`)
+_FUNCTION_BODY = re.compile(r"(?:^|[\s;&|{(])(?:function\s+(" + _NAMES + r")\b\s*(?:\(\s*\)\s*)?|(" + _NAMES
+                            + r")\s*\(\s*\)\s*)\{([^{}]*)\}")
+_BODY_RUNS = re.compile(r"[$<>]\(|`|\||&")
+
+
+def _prints_only(body: str) -> bool:
+    """Review round 0, F4: whether a function body is only printers (`_PRINTERS`): no substitution, pipe or `&`, and every command
+    (cut at `;`) starts with a printer word. Anything else, a multi-line body included, is unsure and is no printer."""
+    if _BODY_RUNS.search(body):
+        return False
+    commands = [command.split() for command in body.split(";") if command.strip()]
+    return bool(commands) and all(words[0].lower() in _PRINTERS for words in commands)
 
 
 def _helper_names(units: Iterable[TextFile | CodeBlock]) -> frozenset[str]:
-    """Review round 1, F5: the `_HELPERS` names a file defines as shell functions (`log() {`, `function die`) in its script units."""
-    return frozenset(name for unit in units for _, _, line in _numbered(unit) for found in _FUNCTION.finditer(line)
-                     for name in found.groups() if name)
+    """Review round 0, F4 (round 1, F5): the `_HELPERS` names a file defines, in its script units, only as one-line functions that
+    print (`log() { echo "$@"; }`). A name nothing in the file defines, defined in a sourced file or elsewhere, or defined by any
+    body that is not only a printer (`log() { eval "$@"; }`, a multi-line body) is not here: not seeing a definition is no fact
+    that the name prints, so `log rm -rf ~/data` keeps the finding."""
+    defined: dict[str, int] = {}
+    printing: dict[str, int] = {}
+    for unit in units:
+        for _, _, line in _numbered(unit):
+            for found in _FUNCTION.finditer(line):
+                name = found.group(1) or found.group(2)
+                defined[name] = defined.get(name, 0) + 1
+            for found in _FUNCTION_BODY.finditer(line):
+                if _prints_only(found.group(3)):
+                    name = found.group(1) or found.group(2)
+                    printing[name] = printing.get(name, 0) + 1
+    return frozenset(name for name, count in printing.items() if defined.get(name) == count)
 
 
 def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:

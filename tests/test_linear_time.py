@@ -85,7 +85,9 @@ def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
                                   "echo " + "a" * N + " | sh", "echo a | python3 " + "-W x " * 60_000, "echo a | sh " + "&" * N,
                                   "az " + "--x delete " * 50_000, "az " + '"' * N, "az " + "'\"" * 150_000, "az " + "delete" * 50_000,
                                   "rm -rf " + "a/$(b)/c " * 40_000, "rm -rf " + "{" * N, "rm -rf build " + "$" * N,
-                                  "function log " * 40_000, "log() " * 60_000, "log" + " " * N + "(", ";" * N + "log()"],
+                                  "function log " * 40_000, "log() " * 60_000, "log" + " " * N + "(", ";" * N + "log()",
+                                  "log() { " + "echo a; " * 60_000, "log() { " * 60_000, "log() { echo a; }; " * 40_000,
+                                  "function log" + " " * N + "{", "log() {" + "a" * N, "log() { " + "echo ;" * 100_000 + " }"],
                          ids=lambda text: f"{text[:14]!r}x{len(text)}")
 def test_review_round_1_the_destructive_segment_helpers_read_a_line_once(text):
     """Review round 1 (r1:F5, rm operand, r0:F8): the pipeline flags are one backward pass, a stage is read once, the `az` words

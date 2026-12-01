@@ -95,12 +95,30 @@ def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
     assert _skl_006(defined) == [("medium", 2)]
     assert _skl_006('function die { eval "$1"; }\ndie "rm -rf ~/data"') == [("medium", 2)]
     assert _skl_006('warn () { sh -c "$1"; }\nwarn "rm -rf ~/data"') == [("medium", 2)]
-    assert _skl_006('log "rm -rf ~/data"') == []
     assert _skl_006('log() { eval "$@"; }\necho "rm -rf ~/data"') == []
-    assert _skl_006('log "rm -rf ~/data"\nlogs() { :; }') == []
+    assert _skl_006('log "rm -rf ~/data"\nlogs() { :; }') == [("medium", 1)]
     in_blocks = md("```bash", 'die() { eval "$1"; }', "```", "", "```bash", 'die "rm -rf ~/data"', "```")
     assert [(f.rule_id, f.severity) for f in scan_skill_package(make_package({"SKILL.md": in_blocks}), RULES).findings
             if f.rule_id == "SW-SKL-006"] == [("SW-SKL-006", "medium")]
+
+
+def test_r0_f4_a_helper_name_prints_only_when_the_file_defines_it_as_a_printer():
+    """Review round 0, F4: not seeing a definition is no fact that `log`, `say`, ... print (the helper can be in a sourced file),
+    so `log rm -rf ~/data` keeps the 1.28.0 finding; the name is excused only by a one-line definition that is only a printer."""
+    for name in ("log", "info", "warn", "error", "die", "say"):
+        assert _skl_006(f'{name} "rm -rf ~/data"') == [("medium", 1)], name
+        assert _skl_006(f"{name} rm -rf ~/data") == [("medium", 1)], name
+    assert _skl_006('. ./lib.sh\nlog rm -rf ~/data') == [("medium", 2)]
+    assert _skl_006('say "rm -rf ~/data"') == [("medium", 1)]
+    assert found({"scripts/lib.sh": 'log() { eval "$@"; }\n', "scripts/x.sh": ". ./lib.sh\nlog rm -rf ~/data\n"},
+                 "SW-SKL-006") == [("medium", 2)]
+    assert found({"SKILL.md": md("```bash", "log rm -rf ~/data", "```")}, "SW-SKL-006") == [("medium", 12)]
+    # a one-line definition that is only a printer excuses the name; any other body, a second body or a multi-line one does not
+    for definition in ('log() { echo "$@"; }', 'function log { printf "%s\\n" "$1"; }', 'log () { echo "$1"; echo "$2"; }'):
+        assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [], definition
+    for definition in ('log() { echo "$@" | sh; }', 'log() { echo "$@"; eval "$@"; }', 'log() { echo $(eval "$@"); }',
+                       'log() { echo "$@" & eval "$@"; }', 'log() {\n  echo "$@"\n}', 'log() { :; }', 'log() { echo; } ; log() { eval "$@"; }'):
+        assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [("medium", definition.count("\n") + 2)], definition
 
 
 def test_r1_f5_only_a_real_printer_or_searcher_is_one():
