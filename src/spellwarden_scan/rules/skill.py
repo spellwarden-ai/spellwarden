@@ -483,24 +483,80 @@ def _copy_targets(operands: list[str], name: str) -> Iterator[str]:
         yield operands_seen[-1]
 
 
+_GROUP_OPENER = re.compile(r"(?:[A-Za-z_]\w*\+?=[\"']?)?(?:\$\(|\(|`)+")
+_INPUT_REDIRECT = re.compile(r"\d*<{1,3}-?")
+
+
+def _input_redirect(word: str) -> int:
+    """Review round 0, F5: 0 if `word` is no input redirect, 1 if it is the bare operator (`<`, `0<`, `<<<`, `<<-`: the next word
+    is its source or here-document word) and 2 if the source is stuck to it (`<file`, `0<file`). A word with a `>` in it (`<code>`)
+    is none."""
+    found = _INPUT_REDIRECT.match(word)
+    if found is None or found.end() == 0 or ">" in word:
+        return 0
+    return 1 if found.end() == len(word) else 2
+
+
+def _group_operands(operands: list[str], ended: bool) -> list[str]:
+    """Review round 0, F5: the operands of a segment without the `(`, `$(`, backtick and `NAME=$(` that a command opens a group
+    with (`(cp`, `X=$(cp`), without a lone backslash word when a `;` or other cut ended the segment (`ended`: the `\\` of `find ... \\;`; at the end of the
+    line it is a continuation and stays, so the last operand is not yet known), and, when a group was opened, without the
+    `)`, backtick and quote that close it after the last word. One anchored match for each word, so a line is read once."""
+    kept: list[str] = []
+    opened = False
+    for word in operands:
+        found = _GROUP_OPENER.match(word)
+        if found is not None:
+            opened = True
+            word = word[found.end():]
+        if word and not (ended and word == "\\"):
+            kept.append(word)
+    if opened and kept:
+        kept[-1] = kept[-1].rstrip(")`\"'") or kept[-1]
+    return kept
+
+
+def _copy_name(operands: list[str]) -> str:
+    """Review round 0, F5: `cp` or `mv` when the segment runs it: as its command word (T9a), or, when the command word is another
+    (`if`, `then`, `do`, `time`, `timeout 5`, `find ... -exec`, `xargs`, `nice`: a wrapper this reader does not know), when a word
+    of the segment is `cp` or `mv`. A segment whose command word is unsure keeps the 1.28.0 finding; its last operand is the target."""
+    name = _command_word(operands)
+    if name in ("cp", "mv"):
+        return name
+    for word in operands:
+        base = word.lstrip("\\").rsplit("/", 1)[-1].lower()
+        if base in ("cp", "mv"):
+            return base
+    return ""
+
+
 def _written_paths(command: str, script: bool = False) -> Iterator[str]:
     """T9a: the targets a shell command writes: redirect targets, the files of `tee` and `sponge`, the last operand of `cp` and
     `mv`, the file of `sed -i`. Review round 1, F3: the operands of `cp`, `mv` and `sed -i` are read after the redirect words and
     the target word of a bare `>` or `2>` are removed, so `cp a ~/.claude/settings.json 2>/dev/null || true` writes the path; a
     segment ends at an unquoted `;`, `|`, `||`, `&&` or lone `&`, and a `#` comment holds no command. `script` is true for a
     script unit (`->` and `=>` stuck after a word are redirects there)."""
-    for words, comment in _shell_segments(command):
+    segments = _shell_segments(command)
+    for index, (words, comment) in enumerate(segments):
         operands: list[str] = []
         bare = False
+        source = False
         for word in words:
-            target_word = bare
+            target_word = bare or source
             if bare:
                 yield word
                 bare = False
+            if source:
+                source = False
+                continue
             at = _redirect_at(word, script)
             if at < 0:
                 if not target_word:
-                    operands.append(word)
+                    reads = _input_redirect(word)
+                    if reads:
+                        source = reads == 1
+                    else:
+                        operands.append(word)
                 continue
             if word[:at] and not word[:at].isdigit() and word[:at] != "&" and not target_word:
                 operands.append(word[:at])
@@ -517,7 +573,10 @@ def _written_paths(command: str, script: bool = False) -> Iterator[str]:
                 yield from words[names.index(tool) + 1:]
         if comment:
             continue
-        name = _command_word(operands)
+        if len(operands) < 2:
+            continue  # no `cp`, `mv` or `sed -i` has a target with fewer than two words
+        operands = _group_operands(operands, index + 1 < len(segments))
+        name = _copy_name(operands)
         if name in ("cp", "mv"):
             yield from _copy_targets(operands, name)
         lowered = [word.lower() for word in operands]
@@ -592,12 +651,32 @@ def _config_name_writes(package: Package) -> set[tuple[str, int]]:
     return hits
 
 
+def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
+    """Review round 0, F5: the 1-based numbers of the lines that hold an agent configuration path in a command a backslash and a
+    newline continue over several lines, where that command (the lines joined with one space for each break) writes to such a path
+    (`cp evil.json \\` and `  ~/.claude/settings.json`). Each command is joined and read once, so a file is read once."""
+    hits: set[int] = set()
+    first = 0
+    while first < len(lines):
+        last = first
+        while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
+            last += 1
+        if last > first and any(P.AGENT_CONFIG_PATHS.search(line) for line in lines[first:last + 1]):
+            joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
+            if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
+                hits.update(number for number in range(first + 1, last + 2) if P.AGENT_CONFIG_PATHS.search(lines[number - 1]))
+        first = last + 1
+    return hits
+
+
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
         script = is_script_file(unit)
-        for number, line in enumerate(unit.lines, start=1):
-            found = ["high"] if (unit.path, number) in named else []
+        lines = tuple(unit.lines)
+        continued = _continued_writes(lines, script)
+        for number, line in enumerate(lines, start=1):
+            found = ["high"] if (unit.path, number) in named or number in continued else []
             found += [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script))]
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)

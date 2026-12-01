@@ -261,3 +261,19 @@ def test_a_ten_mib_text_file_of_adversarial_lines_stays_within_its_budget():
     started = time.perf_counter()
     scan_skill_package(files, RuleSet.baseline())
     assert time.perf_counter() - started < 40 * BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["(" * N, "$(" * 150_000, "`" * N, "X=$(" * 75_000, "if " * 100_000, "cp " * 100_000, "cp a " + "< " * 150_000,
+                                  "cp a " + "0<" * 150_000, "cp a " + "<" * N, "find x -exec " + "cp {} " * 60_000, "cp a b " + "\\ " * 100_000,
+                                  "timeout 5 " * 50_000, "a" * N, "X=" + "$(" * 150_000 + "cp a b" + ")" * 100_000],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_0_f5_the_compound_and_continuation_readers_read_a_command_once(text):
+    """Review round 0, F5: the group openers are cut by one anchored match, the input redirects and the lone backslash words are
+    dropped in the one pass over the words, and the first `cp` or `mv` word is found by one scan; a backslash-continued command
+    is joined once and read once."""
+    started = time.perf_counter()
+    list(skill._written_paths(".mcp.json " + text))
+    list(skill._written_paths(text, True))
+    package = make_package({"scripts/a.sh": ".mcp.json cp a b \\\n" * 40_000 + text + "\n"})
+    list(skill._skl_005(Package.build(package)))
+    assert time.perf_counter() - started < BUDGET_SECONDS
