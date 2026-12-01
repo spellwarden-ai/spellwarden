@@ -103,7 +103,8 @@ def test_review_round_1_the_destructive_segment_helpers_read_a_line_once(text):
 @pytest.mark.parametrize("text", ['"' + "a>" * 150_000, "<a>" * 100_000, "a->" * 100_000, "a>|" * 100_000, "'\"" * 150_000 + ">",
                                   "cp " + "a;" * 150_000, "cp \"" + "a;" * 150_000, "cp " + "a& " * 100_000, "cp " + "> " * 150_000,
                                   "cp -t " * 50_000, "cp " + "-t" * 150_000, "sed -i " * 50_000, "cp " + "#a " * 100_000,
-                                  "cp -- " * 50_000, "cp " + "2>&1 " * 60_000],
+                                  "cp -- " * 50_000, "cp " + "2>&1 " * 60_000, "cp " + "\\" * N, "cp " + '\\"' * 150_000 + " a;b",
+                                  "cp " + "a\\\"; " * 100_000, "cp " + "\\" * N + '"' + "a&&" * 100_000],
                          ids=lambda text: f"{text[:14]!r}x{len(text)}")
 def test_review_round_1_f1_the_redirect_test_reads_a_word_once(text):
     """Review round 1, F1: `_redirect_at` keeps the quote state and the last `<` as running state and decides each `>` in O(1);

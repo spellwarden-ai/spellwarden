@@ -387,14 +387,19 @@ _ASSIGNMENT = re.compile(r"^\s*(?:export\s+|(?:const|let|var)\s+)?([A-Za-z_$][\w
 
 
 _CUT_TOKEN = re.compile(r"&&|\|\||[;|&]")
-_QUOTE_CHARS = re.compile(r"[\"']")
+_QUOTE_CHARS = re.compile(r"\\.|[\"']", re.DOTALL)
 _WORDS = re.compile(r"\S+")
 _TARGET_DIRECTORY_FLAG = re.compile(r"-[A-Za-z]*t")
 
 
 def _quotes(piece: str, double: bool, single: bool) -> tuple[bool, bool]:
-    """The quote state after `piece`: a `'` inside a `"..."` and a `"` inside a `'...'` open nothing."""
+    """The quote state after `piece`: a `'` inside a `"..."` and a `"` inside a `'...'` open nothing, and neither does a quote
+    after a backslash outside single quotes (r0:F1: `\\"` is a literal quote; inside `'...'` a backslash is a plain character)."""
     for char in _QUOTE_CHARS.findall(piece):
+        if char[0] == "\\":
+            if single and len(char) == 2 and char[1] == "'":
+                single = False
+            continue
         if char == '"' and not single:
             double = not double
         elif char == "'" and not double:
