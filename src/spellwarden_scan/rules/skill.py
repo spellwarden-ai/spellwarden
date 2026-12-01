@@ -1194,7 +1194,8 @@ def _filler(tail: str) -> bool:
 
 def _example_value(value: str, tail: str, script: bool = False) -> bool:
     """T3a, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads. A dummy word (T3h) is free author text:
-    it drops a finding only in Markdown, never in a script (`script`, review r1: the marker principle)."""
+    it drops a finding only in Markdown, never in a script or any other file (`script` is true for every file that is no Markdown, review r1
+    and r0:F3: the marker principle)."""
     if P.EXAMPLE_VALUE.search(value) or "EXAMPLE" in value or _filler(tail) or (not script and _DUMMY_WORD.fullmatch(value)):
         return True
     opened = value.find("{")
@@ -1247,7 +1248,8 @@ def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         count = len(lines)
-        script = is_script_file(unit)
+        # free text acts only in an eligible Markdown file (review r0:F3: a config file keeps the 1.28.0 finding too)
+        script = context.markdown_index(package, unit.path) is None
         for number, line in enumerate(lines, start=1):
             if has_credential(line) and not _only_examples(line, lines[number] if number < count else "", script):
                 # The fingerprint comes from the original line; `_finding` masks the evidence itself.
