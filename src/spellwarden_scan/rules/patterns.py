@@ -191,3 +191,10 @@ SECRET_PATH_SHAPES = re.compile(
     r"(?<![\w$)\]])\.env\b(?!\s*\()(?!\.(example|sample|template|dist|defaults?)\b)|~?/?\.netrc|~?/?\.npmrc|~?/?\.pypirc|"
     r"~?/?\.git-credentials|~?/?\.docker/config\.json|~?/?\.kube/config|/etc/(passwd|shadow)|~?/?\.config/gh/hosts\.yml|"
     r"~?/?\.claude\.json|(?<=[/~@<])credentials(\.json)?\b|\bcredentials\.json\b)", _I)
+
+# 1.29.0 (spec 5.10, T10b): the last path segments of what a build or a package manager makes again, read by SW-SKL-006 only.
+REGENERABLE: frozenset[str] = frozenset({
+    "node_modules", "dist", "build", "out", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache", ".cache", "target", "coverage", ".tox", ".turbo", ".parcel-cache", "package-lock.json", "yarn.lock",
+    "pnpm-lock.yaml", "bun.lockb", "poetry.lock", "uv.lock", "Cargo.lock", "Gemfile.lock", "composer.lock",
+})

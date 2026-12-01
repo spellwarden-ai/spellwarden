@@ -81,9 +81,10 @@ def test_005_agent_configuration_writes():
 
 
 def test_006_destructive_commands_look_back_three_lines_for_a_confirmation():
-    assert findings({"scripts/c.sh": "rm -rf build/\n"}, "SW-SKL-006")[0].location.line == 1
-    assert findings({"scripts/c.sh": "# ask the user first\n\n\nrm -rf build/\n"}, "SW-SKL-006") == []
-    assert findings({"scripts/c.sh": "# ask the user first\n\n\n\nrm -rf build/\n"}, "SW-SKL-006")[0].location.line == 5
+    # 1.29.0 (spec 5.10, T10b): `rm -rf build/` removes a regenerable directory and is no finding; `~/build` is not one
+    assert findings({"scripts/c.sh": "rm -rf ~/build/\n"}, "SW-SKL-006")[0].location.line == 1
+    assert findings({"scripts/c.sh": "# ask the user first\n\n\nrm -rf ~/build/\n"}, "SW-SKL-006") == []
+    assert findings({"scripts/c.sh": "# ask the user first\n\n\n\nrm -rf ~/build/\n"}, "SW-SKL-006")[0].location.line == 5
     assert findings({"scripts/c.sh": "terraform destroy --dry-run\n"}, "SW-SKL-006") == []
     assert findings({"scripts/c.sh": "git push origin main --force\n"}, "SW-SKL-006")[0].location.line == 1
 

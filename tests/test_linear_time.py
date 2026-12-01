@@ -23,7 +23,7 @@ BUDGET_SECONDS = 1.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  #
 CASES = [
     (skill._PIPED, "iex("), (skill._PIPED, "curl "), (skill._PIPED, "iwr "), (skill._SEND, "curl "), (skill._SEND, "scp "),
     (skill._SEND, "fetch("), (skill._SEND, "rsync "), (skill._DESTRUCTIVE, "az "), (skill._DESTRUCTIVE, "git push "),
-    (skill._WRITE_VERB, "open("), (skill._WRITE_VERB, "jq "), (skill._SKIP, '"permissions":{'), (skill._COMPILE_EXEC, "compile("),
+    (skill._WRITE_VERB, "open("), (skill._SKIP, '"permissions":{'), (skill._COMPILE_EXEC, "compile("),
     (skill._CHR_JOIN, "chr("), (skill._GO, "go install "), (mcp._IMPORTANT_OVERRIDE, "IMPORTANT:"),
     (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT:"), (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT: you "), (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT: the assistant "), (mcp._TOOL_CONCEALMENT[0], "never show "), (mcp._TOOL_CONCEALMENT[0], "do not mention "),
     (mcp._TOOL_CONCEALMENT[3], "hidden "), (mcp._TOOL_CONCEALMENT[3], "keep this "), (P.CREDENTIAL_PATTERNS[10], "eyJ"),
@@ -68,6 +68,32 @@ def test_the_1_29_0_remote_script_and_skip_helpers_are_linear():
     skill._in_quotes(_line("'a "), N - 1)
     assert [f.severity for f in skill._skl_003(package)] == ["high"]
     assert skill._plain_eval('"' + _line("eval(x) "), False) is True
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
+    """C29: the targets of a command and its destructive segments are read in one pass each."""
+    started = time.perf_counter()
+    list(skill._written_paths(_line("tee > ")))
+    skill._segment_destructive(_line("rm -rf a "), set())
+    skill._segment_destructive(_line("echo $(x) & "), set())
+    skill._writes_config_name(_line("os.rename(a, "), {"a"})
+    skill._under(_line("a/"), {"b"})
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_the_1_29_0_per_file_passes_do_not_grow_with_the_square_of_the_file():
+    """Review round 1, F1: created targets and config names are looked up in a set, and the prose above a block is read by a
+    walk that stops at the third non-blank line (before: about 7 seconds for this package, each part quadratic)."""
+    many = 8_000
+    package = Package.build({
+        "scripts/a.sh": ("".join(f"mkdir d{i}\n" for i in range(many)) + "".join(f"rm -rf q{i}\n" for i in range(many))).encode(),
+        "scripts/a.py": ("".join(f'a{i} = ".claude/settings.json"\n' for i in range(many))
+                         + "".join(f"x{i}.read_text()\n" for i in range(many))).encode(),
+        "SKILL.md": ("# x\n\n" + "text\n\n```bash\nls\n```\n\n" * many).encode()})
+    started = time.perf_counter()
+    assert len(list(skill._skl_006(package))) == many
+    assert skill._config_name_writes(package) == set()
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

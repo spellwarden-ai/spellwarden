@@ -19,7 +19,7 @@ from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
-from spellwarden_scan.rules.growth_skl_037 import _moving_kind, _version_like
+from spellwarden_scan.rules.growth_skl_037 import _clone, _moving_kind, _version_like
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
 
 _I = re.IGNORECASE
@@ -300,17 +300,120 @@ def _skl_004(package: Package) -> Iterator[Finding]:
 _WRITE_VERB = P.AnyOf(re.compile(
     r"(>>?|\btee\b|sed -i|\bcp\b|\bmv\b|write_text|writeFile|"
     r"\b(edit|add to|append to|modify|update|write to|replace)\b (the |your )?)", _I),
-    P.Within(r"open\(", r"[\"'][wa][\"']", ")"), P.Then(r"\bjq\b", r">"))
+    P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+# 1.29.0 (engine 1.29.0 false-positives spec 5.9, T9a to T9c, decision D12). `_WRITE_VERB` keeps the 1.28.0 words but its separate
+# `jq ... >` form (T9a: a redirect or a `mv` to the path says it). A program write is high: the config path is the target of a
+# redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
+# `open(..., "w"|"a")` stands in the same sentence. A prose verb alone is medium.
+_PROSE_VERB = re.compile(r"\b(edit|add to|append to|modify|update|write to|replace)\b", _I)
+_PROGRAM_CALL = P.AnyOf(re.compile(r"(write_text|writeFile)"), P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
+_COMMAND_CUT = re.compile(r"\|\|?|&&|;")
+_REDIRECT_AFTER = frozenset("0123456789&'\")")
+# T9c: a settings path a script builds from parts, and the names it is assigned to
+_CONSTRUCTED_CONFIG = re.compile(r"[\"'](?:~/)?\.claude[\"']\)?\s*[/,+]\s*[\"']settings(?:\.local)?\.json[\"']")
+_CLAUDE_DIR = re.compile(r"[\"'](?:~/)?\.claude[\"']")
+_SETTINGS_FILE = re.compile(r"[\"']settings(?:\.local)?\.json[\"']")
+_ASSIGNMENT = re.compile(r"^\s*(?:export\s+|(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.*)$")
+
+
+def _written_paths(command: str) -> Iterator[str]:
+    """T9a: the targets a shell command writes: redirect targets, the files of `tee` and `sponge`, the last argument of `cp` and
+    `mv`, the file of `sed -i`."""
+    for segment in _COMMAND_CUT.split(command):
+        words = segment.split()
+        for index, word in enumerate(words):
+            at = word.find(">")
+            # a redirect starts the word or follows a file descriptor or a quote (`2>`, `&>`, `'{}'>`); `<code>` and `->` do not
+            if at == -1 or (at and word[at - 1] not in _REDIRECT_AFTER):
+                continue
+            target = word[at:].lstrip(">|")
+            yield target or (words[index + 1] if index + 1 < len(words) else "")
+        if not words:
+            continue
+        names = [word.lower() for word in words]
+        for tool in ("tee", "sponge"):
+            if tool in names:
+                yield from words[names.index(tool) + 1:]
+        if names[0] in ("cp", "mv") or (names[0] == "sudo" and names[1:2] in (["cp"], ["mv"])):
+            yield words[-1]
+        if "sed" in names and any(name.startswith("-i") for name in names[names.index("sed") + 1:]):
+            yield words[-1]
+
+
+def _config_write_severity(sentence: str) -> str | None:
+    """T9a, T9b: "high" for a program write to an agent configuration path in `sentence`, "medium" for a prose verb only."""
+    if not P.AGENT_CONFIG_PATHS.search(sentence):
+        return None
+    if _PROGRAM_CALL.search(sentence) or any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence)):
+        return "high"
+    return "medium" if _PROSE_VERB.search(sentence) else None
+
+
+def _config_names(unit: TextFile | CodeBlock) -> set[str]:
+    """T9c, first pass: the names a script unit assigns an agent configuration path (literal or built from parts), directly or
+    through one name assigned a quoted `".claude"`."""
+    names: set[str] = set()
+    claude_dirs: set[str] = set()
+    for _path, _number, line in _numbered(unit):
+        assigned = _ASSIGNMENT.match(line)
+        if assigned is None:
+            continue
+        name, value = assigned.group(1), assigned.group(2)
+        if P.AGENT_CONFIG_PATHS.search(value) or _CONSTRUCTED_CONFIG.search(value):
+            names.add(name)
+        elif _CLAUDE_DIR.search(value):
+            claude_dirs.add(name)
+        elif claude_dirs and _SETTINGS_FILE.search(value) and set(re.findall(r"[A-Za-z_$][\w$]*", value)) & claude_dirs:
+            names.add(name)
+    return names
+
+
+# T9c, second pass: the forms that write to a name. One fixed pattern for each form captures the name, which is then looked
+# up in the unit's set, so the cost of a line does not grow with the number of names (review round 1, F1).
+_NAME_CALLS = (re.compile(r"(?<![\w$])([A-Za-z_$][\w$]*)\.write_(?:text|bytes)\("),
+               re.compile(r"open\(\s*([A-Za-z_$][\w$]*)\s*,\s*[\"'][wa]"),
+               re.compile(r"writeFile(?:Sync)?\(\s*([A-Za-z_$][\w$]*)\b"),
+               re.compile(r"(?:shutil\.copy\w*|os\.(?:replace|rename))\([^()]{0,200},\s*([A-Za-z_$][\w$]*)\s*\)"))
+_NAME_TARGET = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+
+
+def _writes_config_name(line: str, names: set[str]) -> bool:
+    """T9c: `line` writes to one of `names`: a program call on the name (`NAME.write_text(`, `open(NAME, "w"`,
+    `writeFile(NAME`, `shutil.copy(..., NAME)`, `os.replace(..., NAME)`), or a shell target of `_written_paths` (a redirect,
+    `tee`, the last argument of `cp` or `mv`) that is `$NAME` or `${NAME}`. `cp "$NAME" backup` and `cp "$NAME" "$NAME.bak"`
+    read the name and are none (review round 1, F9: the same test as T9a's for a literal path)."""
+    if any(match.group(1) in names for pattern in _NAME_CALLS for match in pattern.finditer(line)):
+        return True
+    for target in _written_paths(line):
+        named = _NAME_TARGET.fullmatch(target.strip("\"'"))
+        if named is not None and named.group(1) in names:
+            return True
+    return False
+
+
+def _config_name_writes(package: Package) -> set[tuple[str, int]]:
+    """T9c, second pass: `(path, line)` of every line of a script unit that writes to a name `_config_names` found."""
+    hits: set[tuple[str, int]] = set()
+    for unit in package.scripts():
+        names = _config_names(unit)
+        if not names:
+            continue
+        for path, number, line in _numbered(unit):
+            if _writes_config_name(line, names):
+                hits.add((path, number))
+    return hits
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
+    named = _config_name_writes(package)
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
-            for sentence in _SENTENCE.split(line):
-                if P.AGENT_CONFIG_PATHS.search(sentence) and _WRITE_VERB.search(sentence):
-                    yield _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
-                    break
+            found = ["high"] if (unit.path, number) in named else []
+            found += [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence))]
+            if found:
+                severity = max(found, key=_SEVERITY_ORDER.index)
+                yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
 
 
 # --- SW-SKL-006 ------------------------------------------------------------------------------
@@ -321,17 +424,186 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     r"gsutil (rm|rb) -r|\bmkfs\b|\bdd if=|\bshred\b|chmod -R 777|:\(\)\{ :\|:& \};:)", _I),
     P.Then(r"git push ", r"(--force|-f)\b"), P.Then(r"aws s3 (rm|rb) ", r"(--recursive|--force)"),
     P.Then(r"\baz ", r" delete\b"))
-_CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run)", _I)
+_CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
+                        r"if the user wants|only after)", _I)
+# 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10a to T10g). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
+# command is dropped only when every destructive form it holds is excused. T10d added the review's two confirmation words above.
+_PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "log", "logger", "info", "warn", "error",
+                       "die", "say"})
+_PRINT_CALLS = ("print(", "console.log(")
+_RM = re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
+_TEMP_ASSIGN = re.compile(r"^\s*(?:local\s+|export\s+|(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*[\"']?"
+                          r"(?:\$\(\s*mktemp\b|tempfile\.mkdtemp\(|fs\.mkdtempSync\()")
+_PLAIN_ASSIGN = re.compile(r"^\s*(?:local\s+|export\s+)?([A-Za-z_]\w*)=(\S+)")
+_TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
+_FORCE_SAFE = re.compile(r"--force-with-lease\S*|--force-if-includes")
+_DELETE_WORD = re.compile(r"\bdelete\b", _I)
+
+
+def _operand(token: str) -> str:
+    """An `rm` operand as T10a compares it: quotes removed, `${X}` read as `$X`, a trailing `/*` or `/` removed."""
+    text = token.strip("\"'")
+    text = re.sub(r"\$\{([A-Za-z_]\w*)\}", r"$\1", text)
+    if text.endswith("/*"):
+        text = text[:-2]
+    return text.rstrip("/")
+
+
+def _relative(path: str) -> bool:
+    """T10b: a literal path below the working directory: no leading `/`, `~` or `$` (a variable is no literal path), no `..`
+    segment, no glob character, and at least one segment that is a name. `.` and `./` are the working directory itself, which no
+    command of the file made, so `mkdir -p . && rm -rf ./*` stays found (review round 1, F13)."""
+    if not path or path.startswith(("/", "~", "$")) or any(char in path for char in "*?["):
+        return False
+    segments = path.split("/")
+    return ".." not in segments and any(segment not in ("", ".") for segment in segments)
+
+
+_UNDER_DEPTH = 32
+
+
+def _under(path: str, created: set[str]) -> bool:
+    """`path` is one of `created` or lies under one. Each of its first `_UNDER_DEPTH` parent paths is looked up once, so the cost
+    does not grow with the number of created targets; a path nested deeper than that is under none (the finding stays)."""
+    if path in created:
+        return True
+    at = -1
+    for _ in range(_UNDER_DEPTH):
+        at = path.find("/", at + 1)
+        if at == -1:
+            return False
+        if path[:at] in created:
+            return True
+    return False
+
+
+def _created_targets(units: list[TextFile | CodeBlock]) -> set[str]:
+    """T10a: what the script units of one file create: `$NAME` of a `mktemp`, `tempfile.mkdtemp` or `fs.mkdtempSync` assignment,
+    a `git clone` directory and a `mkdir` path new by its shape (a relative literal, a path under a created temporary name, or
+    `$NAME` for a NAME assigned one of those)."""
+    temporary: set[str] = set()
+    assigned: dict[str, str] = {}
+    commands: list[str] = []
+    for unit in units:
+        for _path, _number, text in logical_commands(unit):
+            commands.append(text)
+            for segment in _COMMAND_CUT.split(text):
+                if (match := _TEMP_ASSIGN.match(segment)) is not None:
+                    temporary.add("$" + match.group(1))
+                elif (match := _PLAIN_ASSIGN.match(segment)) is not None:
+                    assigned[match.group(1)] = _operand(match.group(2))
+    created = set(temporary)
+    fresh = {f"${name}" for name, value in assigned.items() if _relative(value) or _under(value, temporary)}
+    for text in commands:
+        for segment in _COMMAND_CUT.split(text):
+            words = [word.strip("\"'`") for word in segment.split()]
+            if not words:
+                continue
+            clone = _clone(tuple(words)) if "clone" in words else None
+            if clone is not None and _relative(clone[0]):
+                created.add(clone[0])
+            if words[0] == "mkdir":
+                for word in words[1:]:
+                    path = _operand(word)
+                    if not word.startswith("-") and (_relative(path) or _under(path, temporary) or path in fresh):
+                        created.add(path)
+    return created
+
+
+def _rm_excused(segment: str, created: set[str]) -> bool:
+    """T10a, T10b: every operand of the `rm` is a created target (or under one), or every operand is relative with a last segment
+    in `P.REGENERABLE`. An operand empty after the trailing `/` or `/*` is removed (`/`, `/*`) is never excused."""
+    match = _RM.search(segment)
+    if match is None:
+        return False
+    operands = [_operand(word) for word in segment[match.end():].split() if not word.startswith("-")]
+    if not operands or not all(operands):
+        return False
+    if all(_under(operand, created) for operand in operands):
+        return True
+    return all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands)
+
+
+# T10e: where a command or process substitution opens (`$(`, `<(`, `>(`, a backtick): the shell runs it before the printer prints
+_SUBSTITUTION = re.compile(r"[$<>]\(|`")
+# The cut of a destructive command into segments: `_COMMAND_CUT` and a lone `&`, after which the shell starts another command
+# (`echo ok & rm -rf ~/data`); `&&`, `&>`, `>&` and `2>&1` are no lone `&` (review round 1, F5)
+_DESTRUCTIVE_CUT = re.compile(r"\|\|?|&&|;|(?<![&>])&(?![&>])")
+# The one form of `_DESTRUCTIVE` that holds cut characters itself: no segment of it matches, so it is judged on the whole command
+_FORK_BOMB = re.compile(r":\(\)\{ :\|:& \};:")
+_AZ = re.compile(r"\baz\s")
+_OPTION = re.compile(r"\s-")
+
+
+def _segment_destructive(segment: str, created: set[str]) -> bool:
+    """Whether one command segment still holds a destructive form once T10a, T10b, T10e, T10f and T10g excuse theirs."""
+    trap = _TRAP.match(segment)
+    if trap is not None:
+        return any(_segment_destructive(part, created) for part in _DESTRUCTIVE_CUT.split(trap.group(2)))
+    if not _DESTRUCTIVE.search(segment):
+        return False
+    words = segment.split()
+    head = words[0].lower() if words else ""
+    if head in _PRINTERS or segment.lstrip().startswith(_PRINT_CALLS):
+        # printed or searched text is no command, but everything from the first substitution on is read as one (nested or not)
+        opened = _SUBSTITUTION.search(segment)
+        return opened is not None and _DESTRUCTIVE.search(segment, opened.start()) is not None
+    residual = _FORCE_SAFE.sub("", segment)
+    az = _AZ.search(residual)  # the `az` command word itself, never `az` inside another word (`azure-cli`)
+    if az is not None:
+        cut = _OPTION.search(residual, az.start())
+        end = len(residual) if cut is None else cut.start()
+        if not _DELETE_WORD.search(residual, az.start(), end):
+            residual = residual[:end] + _DELETE_WORD.sub("", residual[end:])
+    if _rm_excused(residual, created):
+        residual = residual[:_RM.search(residual).start()]
+    return _DESTRUCTIVE.search(residual) is not None
+
+
+def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
+    """T10c: the three non-blank lines directly above the opener of a fenced block, read from the file as written, for a block
+    of an eligible Markdown file (`context.markdown_index`: never a script file, so never the prose of an executable Markdown
+    file, which its `#!` interpreter runs). In a normalised view (`package.origin`) the folded block stands at its own lines and
+    has the same prose; the lines of a decoded payload all stand for the one line that held its token, so no prose of the file
+    is above it and it gets none (review round 1, F4). The walk stops at the third non-blank line, so a file of many blocks is
+    read once."""
+    if not isinstance(unit, CodeBlock):
+        return []
+    origin = getattr(package, "origin", package)
+    first = unit.first_line
+    if origin is not package and not (package.original_line(unit.path, first) == first
+                                      and package.original_line(unit.path, first - 1) == first - 1):
+        return []
+    index = context.markdown_index(origin, unit.path)
+    opener = None if index is None else index.opener.get(first)
+    if opener is None:
+        return []
+    above: list[str] = []
+    number = opener - 1
+    while number >= 1 and len(above) < 3:
+        if index.lines[number - 1].strip():
+            above.append(index.lines[number - 1])
+        number -= 1
+    return above[::-1]
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
-    for unit in package.scripts():
+    units = package.scripts()
+    by_path: dict[str, list[TextFile | CodeBlock]] = {}
+    for unit in units:
+        by_path.setdefault(unit.path, []).append(unit)
+    created = {path: _created_targets(group) for path, group in by_path.items()}
+    for unit in units:
         entries = list(logical_commands(unit))
+        above = _window_above(package, unit)
         for index, (path, number, line) in enumerate(entries):
             if not _DESTRUCTIVE.search(line):
                 continue
-            window = [entry[2] for entry in entries[max(0, index - 3):index + 1]]
+            window = above + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
             if any(_CONFIRMED.search(text) for text in window):
+                continue
+            segments = _DESTRUCTIVE_CUT.split(line)
+            if not (_FORK_BOMB.search(line) or any(_segment_destructive(segment, created[path]) for segment in segments)):
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
