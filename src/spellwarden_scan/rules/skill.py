@@ -1415,9 +1415,14 @@ def _skl_011(package: Package) -> Iterator[Finding]:
         index = context.markdown_index(package, unit.path)
         for number, line in enumerate(lines, start=1):
             script = index is None or number in index.opener
-            if has_credential(line) and not _only_examples(line, lines[number] if number < count else "", script):
-                # The fingerprint comes from the original line; `_finding` masks the evidence itself.
-                yield _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
+            following = lines[number] if number < count else ""
+            if not has_credential(line) or _only_examples(line, following, True):
+                continue  # every credential is an example by its structure: dropped
+            # The fingerprint comes from the original line; `_finding` masks the evidence itself.
+            finding = _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
+            # a dummy word (`password123`) is a value the author writes for free: in Markdown prose it lowers, never drops (the
+            # marker principle; the Fable review of 2026-12-01), and in a script or a fenced block it counts as a credential
+            yield context.lowered(finding) if not script and _only_examples(line, following, False) else finding
 
 
 # --- SW-SKL-012 ------------------------------------------------------------------------------

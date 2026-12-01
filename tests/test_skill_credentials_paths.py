@@ -74,12 +74,13 @@ def test_a_reference_key_never_hides_a_provider_token_on_its_line():
         assert prose(line, "SW-SKL-011") == [], line
 
 
-def test_a_dummy_word_drops_the_finding_in_markdown_and_never_in_a_script():
-    """Review T3h: a dummy word is free author text, so it only lowers a finding in Markdown; a script keeps the 1.28.0 finding."""
+def test_a_dummy_word_lowers_the_finding_in_markdown_and_never_in_a_script():
+    """Review T3h, the Fable review of 2026-12-01: a dummy word is free author text, so it only lowers a finding in Markdown prose
+    (never drops it); a script keeps the 1.28.0 finding."""
     # `ASSIGNED_SECRET` reads a quoted value of eight characters or more, so an unquoted `PASSWORD=changeit` is no finding at all
     for value in ("changeit", "password123", "passw0rd", "secret1234"):
         for line in (f'PASSWORD="{value}"', f'password: "{value}"', f'connect(password="{value}")'):
-            assert prose(line, "SW-SKL-011") == [], line
+            assert [severity for severity, _ in prose(line, "SW-SKL-011")] == ["low"], line
             for path in ("scripts/x.sh", "scripts/x.py", "scripts/x.js"):
                 assert found({"SKILL.md": clean_md(), path: line + "\n"}, "SW-SKL-011") == [("critical", 1)], (path, line)
     # a `#!` file is a script too
@@ -92,8 +93,8 @@ def test_a_dummy_word_keeps_the_finding_in_every_file_that_is_not_markdown():
                        ("config.toml", 'password = "changeit"'), ("Dockerfile", 'ENV PASSWORD="changeit"'),
                        ("config/app.yaml", 'password: "passw0rd"')):
         assert found({"SKILL.md": clean_md(), path: line + "\n"}, "SW-SKL-011") == [("critical", 1)], (path, line)
-    # a Markdown file still reads the dummy word as an example
-    assert found({"SKILL.md": clean_md(), "docs/setup.md": 'PASSWORD="changeit"\n'}, "SW-SKL-011") == []
+    # a Markdown file reads the dummy word as an example and lowers the finding
+    assert found({"SKILL.md": clean_md(), "docs/setup.md": 'PASSWORD="changeit"\n'}, "SW-SKL-011") == [("low", 1)]
 
 
 def test_c11_a_command_that_reads_and_sends_the_secret_file_stays_critical():

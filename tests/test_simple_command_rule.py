@@ -88,7 +88,7 @@ def test_sw_skl_014_an_output_substitution_or_a_name_that_is_not_shell_drops_no_
 def test_sw_skl_011_a_dummy_word_in_a_fenced_block_of_markdown_keeps_its_finding():
     block = clean_md() + '```sh\nPASSWORD="changeit"\n```\n'
     assert [severity for severity, _ in found({"SKILL.md": block}, "SW-SKL-011")] == ["critical"]
-    assert found({"SKILL.md": clean_md() + 'PASSWORD="changeit"\n'}, "SW-SKL-011") == []
+    assert [severity for severity, _ in found({"SKILL.md": clean_md() + 'PASSWORD="changeit"\n'}, "SW-SKL-011")] == ["low"]
 
 
 def test_the_simple_command_test_is_linear():
