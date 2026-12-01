@@ -461,7 +461,9 @@ def _positional(words: list[str]) -> list[str]:
 
 def _copy_targets(operands: list[str], name: str) -> Iterator[str]:
     """Review round 1, F3: where `cp` or `mv` (`name`, the first word of `operands` that is it) puts its files: the last operand, or
-    every operand from the `-t DIR`, `-t DIR`-like cluster (`-at DIR`), `-tDIR` or `--target-directory[=]DIR` on."""
+    every operand from the `-t DIR`, `-t DIR`-like cluster (`-at DIR`), `-tDIR` or `--target-directory[=]DIR` on. Review round 0,
+    F6: only `cp`, `mv`, `install` and `ln` take `-t DIR`; for `rsync` (`-t` keeps times), `scp` and the rest it is a plain option."""
+    takes_directory = name in ("cp", "mv", "install", "ln")
     start = next((i for i, word in enumerate(operands) if word.lstrip("\\").rsplit("/", 1)[-1].lower() == name), -1)
     arguments = operands[start + 1:]
     operands_seen: list[str] = []
@@ -472,6 +474,8 @@ def _copy_targets(operands: list[str], name: str) -> Iterator[str]:
             ended = True
         elif ended or word == "-" or not word.startswith("-"):
             operands_seen.append(word)
+        elif not takes_directory:
+            continue
         elif word == "--target-directory" or _TARGET_DIRECTORY_FLAG.fullmatch(word):
             directory_at = len(operands_seen) if directory_at is None else directory_at
         elif word.startswith("--target-directory=") or (word[1:2] == "t" and word[2:3] != "-"):
@@ -516,16 +520,21 @@ def _group_operands(operands: list[str], ended: bool) -> list[str]:
     return kept
 
 
-def _copy_name(operands: list[str]) -> str:
-    """Review round 0, F5: `cp` or `mv` when the segment runs it: as its command word (T9a), or, when the command word is another
-    (`if`, `then`, `do`, `time`, `timeout 5`, `find ... -exec`, `xargs`, `nice`: a wrapper this reader does not know), when a word
-    of the segment is `cp` or `mv`. A segment whose command word is unsure keeps the 1.28.0 finding; its last operand is the target."""
+_COPY_TOOLS = frozenset(("cp", "mv", "install", "rsync", "ln", "ditto", "rcp", "scp"))
+
+
+def _copy_name(operands: list[str], script: bool = False) -> str:
+    """Review round 0, F5: a copy tool (`cp`, `mv`, and from review round 0, F6 `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp`)
+    when the segment runs it: as its command word (T9a), or, when the command word is another (`if`, `then`, `do`, `time`,
+    `timeout 5`, `find ... -exec`, `xargs`, `nice`: a wrapper this reader does not know), when a word of the segment is the tool.
+    `install` is also an English verb: behind a wrapper it counts in a script, or when an option follows it, not in a line of
+    prose. A segment whose command word is unsure keeps the 1.28.0 finding; its last operand is the target."""
     name = _command_word(operands)
-    if name in ("cp", "mv"):
+    if name in _COPY_TOOLS:
         return name
-    for word in operands:
+    for index, word in enumerate(operands):
         base = word.lstrip("\\").rsplit("/", 1)[-1].lower()
-        if base in ("cp", "mv"):
+        if base in _COPY_TOOLS and (base != "install" or script or operands[index + 1:index + 2] and operands[index + 1][:1] == "-"):
             return base
     return ""
 
@@ -576,8 +585,8 @@ def _written_paths(command: str, script: bool = False) -> Iterator[str]:
         if len(operands) < 2:
             continue  # no `cp`, `mv` or `sed -i` has a target with fewer than two words
         operands = _group_operands(operands, index + 1 < len(segments))
-        name = _copy_name(operands)
-        if name in ("cp", "mv"):
+        name = _copy_name(operands, script)
+        if name:
             yield from _copy_targets(operands, name)
         lowered = [word.lower() for word in operands]
         if "sed" in lowered:
