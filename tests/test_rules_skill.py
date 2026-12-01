@@ -126,7 +126,7 @@ def test_010_binaries_by_extension_magic_or_executable_binary_content_never_a_te
 
 
 def test_011_credentials_are_found_and_masked_placeholders_are_quiet():
-    for kind in ("aws", "github", "slack", "jwt", "pem", "password"):
+    for kind in ("aws_live", "github", "slack_live", "jwt_live", "pem_live", "password"):
         found = findings({"scripts/d.sh": "x " + credential(kind) + "\n"}, "SW-SKL-011")
         assert len(found) == 1 and credential(kind) not in found[0].evidence, kind
         assert "***" in found[0].evidence
@@ -137,7 +137,7 @@ def test_011_credentials_are_found_and_masked_placeholders_are_quiet():
 def test_011_fingerprints_differ_for_different_credentials_while_the_evidence_masks_alike():
     """Two keys that mask to the same prefix are two findings for triage (spec 5.2: the fingerprint
     is over the matched text, never over the masked evidence)."""
-    first = credential("aws")
+    first = credential("aws_live")
     second = first[:4] + "WXYZ" + first[8:]
     assert first != second
     one = findings({"scripts/d.sh": "export KEY=" + first + "\n"}, "SW-SKL-011")[0]

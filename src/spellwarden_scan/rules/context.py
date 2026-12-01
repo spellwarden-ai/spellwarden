@@ -180,7 +180,7 @@ def _anchor_007(text: str) -> int | None:
 
 
 def _anchor_012(text: str) -> int | None:
-    return _first_start(text, (P.SECRET_PATHS, P.MORE_SECRET_PATHS))
+    return _first_start(text, (P.SECRET_PATH_SHAPES, P.MORE_SECRET_PATHS))
 
 
 def _anchor_019(text: str) -> int | None:

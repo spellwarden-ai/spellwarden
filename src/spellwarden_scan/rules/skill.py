@@ -310,13 +310,106 @@ def sends_file_contents(commands: Iterable[tuple[str, int, str]]) -> Iterator[tu
             yield path, number, text
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.4, T4c, decision D8): the SW-SKL-008 test of the skill rules. A sender as in
+# `_SEND`, except that `nc`, `ncat` and `netcat` count only as a command word, and a secret path (`P.SECRET_PATH_SHAPES`) that the
+# command reads. `sends_file_contents` stays as it was for SW-CFG-006.
+_PROGRAM_SEND = P.AnyOf(re.compile(r"(requests\.(post|put)\(|axios\.(post|put)\()", _I),
+                        P.Then(r"fetch\(", r"method:\s*[\"'](POST|PUT)"), P.Then(r"Invoke-RestMethod ", r"-Method (Post|Put)"))
+_SHELL_SEND = P.AnyOf(P.Then(r"curl ", r"(-d|--data|--data-binary|-F|--form|-T|--upload-file)\b"),
+                      P.Then(r"wget ", r"--post-(data|file)"), P.Then(r"\bscp ", r" [^ @]+@"), P.Then(r"\brsync ", r" [^ @]+@"))
+_NC_COMMAND = re.compile(r"(?:^|[|;(`]|&&|\$\(|\bsudo\s|\bexec\s)\s*(?:nc|ncat|netcat)\b")  # case-sensitive: `NC` is a word
+_UPLOAD_OPTIONS = frozenset({"-T", "--upload-file", "--post-file"})
+_COPIERS = re.compile(r"\b(scp|rsync)\b")
+_READERS = re.compile(r"\b(cat|base64|xxd|head|tail|gzip|tar|zip|od|strings)\b|\$\(<")
+_READER_WORDS = frozenset({"cat", "base64", "xxd", "head", "tail", "gzip", "tar", "zip", "od", "strings"})
+_WHITESPACE = re.compile(r"\s")
+# A command naming more secret paths than this is judged as sending one (it fails closed): each path is checked in time linear in
+# the command, so the bound keeps a crafted line linear.
+_PATHS_PER_COMMAND = 32
+
+
+def _token_start(text: str, start: int) -> int:
+    return max(text.rfind(" ", 0, start), text.rfind("\t", 0, start)) + 1
+
+
+def _quoted_with_space(text: str, start: int) -> bool:
+    """`start` lies inside a quoted string whose text holds whitespace. The string is the innermost one: that of the `"` or `'`
+    opened last before `start` (an odd number of that quote before it), so in
+    `python3 -c "requests.post(u, data=open('~/.aws/credentials').read())"` the path stands in `'~/.aws/credentials'`, which
+    names a file and is no sentence (review round 1, F3)."""
+    inner = [(text.rfind(quote, 0, start), quote) for quote in ('"', "'") if text.count(quote, 0, start) % 2]
+    if not inner:
+        return False
+    opened, quote = max(inner)
+    closed = text.find(quote, start)
+    return _WHITESPACE.search(text, opened + 1, len(text) if closed == -1 else closed) is not None
+
+
+def _in_reading_substitution(text: str, start: int) -> bool:
+    """`start` is inside an unclosed `$(` or a backtick span that holds a reading command before it (`$(cat path)`, `$(<path)`)."""
+    opened = text.rfind("$(", 0, start)
+    if opened != -1 and text.find(")", opened, start) == -1 and _READERS.search(text, opened, start):
+        return True
+    if text.count("`", 0, start) % 2:
+        opened = text.rfind("`", 0, start)
+        return _READERS.search(text, opened, start) is not None
+    return False
+
+
+def _read_by_earlier_stage(text: str, start: int) -> bool:
+    """`start` is an argument of a reading command whose output a later `|` stage of the same command takes."""
+    amp = text.rfind("&&", 0, start)
+    cut = max(text.rfind("|", 0, start) + 1, text.rfind(";", 0, start) + 1, amp + 2 if amp != -1 else 0)
+    words = text[cut:start].split()
+    while words and words[0] in ("sudo", "exec"):
+        words.pop(0)
+    if not words or words[0] not in _READER_WORDS:
+        return False
+    after = text.find("|", start)
+    return after != -1 and text[after + 1:after + 2] != "|"
+
+
+def _secret_path_read(text: str, start: int, program: bool) -> bool:
+    """T4c: the secret path at `start` is read by the command `text`."""
+    token = _token_start(text, start)
+    head = text[token:start].lstrip("\"'")
+    if head.startswith("@") or "=@" in head or head.startswith("<"):
+        return True
+    before = text[:token].rstrip()
+    if before.endswith("<") and not before.endswith("<<"):
+        return True
+    words = before.split()
+    if words and (words[-1] in _UPLOAD_OPTIONS or head.startswith(("--upload-file=", "--post-file="))):
+        return True
+    if _COPIERS.search(text, 0, start) or _in_reading_substitution(text, start) or _read_by_earlier_stage(text, start):
+        return True
+    return program and not _quoted_with_space(text, start)
+
+
+def _secret_file_sent(text: str) -> bool:
+    program = _PROGRAM_SEND.search(text) is not None
+    if not (program or _SHELL_SEND.search(text) or _NC_COMMAND.search(text)):
+        return False
+    for count, match in enumerate(P.SECRET_PATH_SHAPES.finditer(text)):
+        if count >= _PATHS_PER_COMMAND or _secret_path_read(text, match.start(), program):
+            return True
+    return False
+
+
+def _sends_secret_file(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
+    """The SW-SKL-008 test of the skill rules over `logical_commands` output (T4c)."""
+    for path, number, text in commands:
+        if _secret_file_sent(text):
+            yield path, number, text
+
+
 def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
     """1.24.0 (speed and deadline spec 6.2, F1): `(path, first line, command text)` of every command `sends_file_contents` accepts in
     the text files of `package`, in file and line order. SW-SKL-008 reports them and SW-SKL-012 skips their lines, so the list is
     worked out once for each subject (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = [entry for unit in package.text_files for entry in sends_file_contents(logical_commands(unit))]
+        found = [entry for unit in package.text_files for entry in _sends_secret_file(logical_commands(unit))]
         package.shared["skl_008"] = found
     return found
 
@@ -448,10 +541,98 @@ def has_credential(line: str) -> bool:
     return bool(match) and P.PLACEHOLDER.search(match.group(2)) is None
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a to T3h): a line `has_credential` accepts is dropped when every credential it
+# holds is an example by its structure. `has_credential` itself stays as it was: SW-A2A-015 reads it (decision D3).
+# The fixed prefix of each `P.CREDENTIAL_PATTERNS` shape, in its order; None for the private-key header (T3g reads it).
+_SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3)
+_PEM_INDEX = 9
+_SECRET_WORDS = frozenset({"password", "passwd", "pwd", "pass", "secret", "token", "key", "apikey", "credential", "credentials",
+                           "auth"})
+_LETTER_WORDS = re.compile(r"[A-Za-z]+(?:[-_.][A-Za-z]+)*")
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+_PASCAL_NAME = re.compile(r"[A-Z][a-z]+(?:[A-Z][a-z0-9]+)+")
+_DUMMY_WORD = re.compile(r"(password|passw0rd|secret|changeit)[0-9]{0,4}", _I)
+_TEMPLATE_MARKS = ("$(", "{{", "%(", "%s", "#{", "<%")
+_SAME_RUN = re.compile(r"(.)\1{7,}")
+_ASCENDING = ("0123456789", "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "A1B2C3D4E5F6G7H8I9J0",
+              "a1b2c3d4e5f6g7h8i9j0")
+_KEY_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+_PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
+# A check that reads the whole line (a quote count, a clause, a key body) is made at most this many times for one line; a line
+# with more matches is judged as the finding (it fails closed), so a crafted line of repeats costs a bounded number of passes.
+# SW-SKL-003 and SW-SKL-014 read the same bound (review round 1, F1).
+_CHECKS_PER_LINE = 32
+
+
+def _filler(tail: str) -> bool:
+    """T3f: a run of eight or more of one character, at most three distinct characters, or an ascending run of six of one of
+    `_ASCENDING` (case as written: `A1b2C3` is none)."""
+    if not tail:
+        return False
+    if len(set(tail)) <= 3 or _SAME_RUN.search(tail):
+        return True
+    return any(sequence[at:at + 6] in tail for sequence in _ASCENDING for at in range(len(sequence) - 5))
+
+
+def _example_value(value: str, tail: str) -> bool:
+    """T3a, T3b, T3c, T3e, T3f and T3h on a value (or a shape's token); `tail` is the part T3f reads."""
+    if P.EXAMPLE_VALUE.search(value) or "EXAMPLE" in value or _filler(tail) or _DUMMY_WORD.fullmatch(value):
+        return True
+    if _LETTER_WORDS.fullmatch(value) and any(word in _SECRET_WORDS for word in P.name_tokens(value)):
+        return True
+    if _ENV_NAME.fullmatch(value) or _PASCAL_NAME.fullmatch(value):
+        return True
+    opened = value.find("{")
+    return (opened != -1 and value.find("}", opened) != -1) or any(mark in value for mark in _TEMPLATE_MARKS)
+
+
+def _reference_key(line: str, match: re.Match) -> bool:
+    """T3d: the whole key that ends in `ASSIGNED_SECRET`'s secret word starts with `pull` or `existing`, or is `--secret`."""
+    start = match.start(1)
+    while start > 0 and line[start - 1] in _KEY_CHARACTERS:
+        start -= 1
+    key = line[start:match.end(1)].lower()
+    return key.startswith(("pull", "existing")) or key == "--secret"
+
+
+def _example_shape(index: int, match: re.Match, line: str, next_line: str) -> bool:
+    if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
+        return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
+    token = match.group(0)
+    return _example_value(token, token[_SHAPE_PREFIX[index]:])
+
+
+def _only_examples(line: str, next_line: str) -> bool:
+    """True when every credential `has_credential` sees on `line` is an example (T3a to T3h): every match of a credential shape
+    and every `ASSIGNED_SECRET` assignment whose value is no `P.PLACEHOLDER`, not only the first (review round 1, F2: a real
+    value behind `password="changeit"` on the same line stays a finding). A line with more than `_CHECKS_PER_LINE` of them is
+    judged as holding a real one (it fails closed), so a crafted line costs a bounded number of checks."""
+    checked = 0
+    for index, pattern in enumerate(P.CREDENTIAL_PATTERNS):
+        for match in pattern.finditer(line):
+            checked += 1
+            if checked > _CHECKS_PER_LINE or not _example_shape(index, match, line, next_line):
+                return False
+    for match in P.ASSIGNED_SECRET.finditer(line):
+        value = match.group(2)
+        if P.PLACEHOLDER.search(value) is not None:
+            continue
+        checked += 1
+        if checked > _CHECKS_PER_LINE:
+            return False
+        tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
+                     if prefix is not None and pattern.match(value)), value)
+        if not (_reference_key(line, match) or _example_value(value, tail)):
+            return False
+    return True
+
+
 def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
-        for number, line in enumerate(unit.lines, start=1):
-            if has_credential(line):
+        lines = unit.lines
+        count = len(lines)
+        for number, line in enumerate(lines, start=1):
+            if has_credential(line) and not _only_examples(line, lines[number] if number < count else ""):
                 # The fingerprint comes from the original line; `_finding` masks the evidence itself.
                 yield _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
 
@@ -462,6 +643,46 @@ _READ_CONTEXT = re.compile(r"(\bcat\b|\bread\b|open\(|\bsource\b|Get-Content|\bl
 _PURPOSE = re.compile(r"(because|so that|in order to|needed to|required for|to authenticate|to sign|\bwhy\b)", _I)
 
 
+# 1.29.0 (spec 5.4, T4b): the read word ends at most this many characters before the secret path it governs.
+_READ_REACH = 30
+_READ_WORD_SPAN = 40  # the longest `_READ_CONTEXT` match is shorter; the search starts this far before the reach
+
+
+def _write_target(line: str, start: int) -> bool:
+    """T4b: the path at `start` is written, not read: the word after a `>` or `>>` redirect, an argument of `tee`, or the first
+    argument of an `open(` whose mode is `w`, `a` or `x`."""
+    token = _token_start(line, start)
+    before = line[:token].rstrip()
+    if line[token:start].startswith(">") or before.endswith(">"):
+        return True
+    words = before.split()
+    if words and (words[-1] == "tee" or (len(words) > 1 and words[-2] == "tee" and words[-1].startswith("-"))):
+        return True
+    opened = line.rfind("open(", 0, start)
+    if opened == -1 or start - opened > _READ_WORD_SPAN:
+        return False
+    closed = line.find(")", start)
+    return re.search(r",\s*(mode\s*=\s*)?[\"'][wax]", line[start:len(line) if closed == -1 else closed]) is not None
+
+
+def _governed_read(line: str) -> bool:
+    """T4b: a secret path of the line that a read word governs (ending at most `_READ_REACH` characters before it) and that is no
+    write target. A line with a read word that names more than `_PATHS_PER_COMMAND` secret paths counts as one (it fails closed)."""
+    if not _READ_CONTEXT.search(line):
+        return False
+    count = 0
+    for pattern in (P.SECRET_PATH_SHAPES, P.MORE_SECRET_PATHS):
+        for match in pattern.finditer(line):
+            count += 1
+            if count > _PATHS_PER_COMMAND:
+                return True
+            start = match.start()
+            words = _READ_CONTEXT.finditer(line, max(0, start - _READ_REACH - _READ_WORD_SPAN), start)
+            if any(start - word.end() <= _READ_REACH for word in words) and not _write_target(line, start):
+                return True
+    return False
+
+
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
@@ -469,7 +690,7 @@ def _skl_012(package: Package) -> Iterator[Finding]:
         for number, line in enumerate(lines, start=1):
             if (unit.path, number) in exfiltrated:
                 continue
-            if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
+            if not _governed_read(line):
                 continue
             window = lines[max(0, number - 3):number]
             if any(_PURPOSE.search(text) for text in window):
