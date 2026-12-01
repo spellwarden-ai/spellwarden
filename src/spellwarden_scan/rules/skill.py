@@ -325,6 +325,59 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 # redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
 # `open(..., "w"|"a")` stands in the same sentence. A prose verb alone is high as in 1.28.0 (T9b, medium, is left out by
 # the release gate).
+_UNSURE_MARKS = ("\\", "`", "$'", "<(", ">(", "=(", "${")
+_STRUCTURE = re.compile(r"[\"'#()]")
+
+
+def _simple_command(text: str, prose: bool = False) -> bool:
+    """Whether every 1.29.0 drop that reads shell structure may judge `text` (review rounds of 2026-12-01: the simple-command rule).
+    A command is simple when it holds no backslash, backtick, `$'...'`, process substitution (`<(`, `>(`, `=(`) or `${...}`, its
+    quotes are balanced, no unquoted `#` starts a word (a comment), no `$(` stands inside double quotes, and its only parentheses
+    outside quotes are at most one `$( ... )` with nothing nested. Every other command keeps at least the 1.28.0 result: the shell
+    reads it in ways a line reader can get wrong, and an author can build such a line for free. In a line of Markdown prose
+    (`prose`) a backtick is the inline-code mark, not a substitution, so it is read as a space. One pass, linear in the line."""
+    if prose:
+        text = text.replace("`", " ")
+    if text.endswith(" \\") and not text.endswith("\\\\"):
+        text = text[:-1]  # a line continuation is the line's end, not an escape (the joined command is read on its own)
+    if any(mark in text for mark in _UNSURE_MARKS):
+        return False
+    if _STRUCTURE.search(text) is None:
+        return True  # no quote, comment mark or parenthesis: nothing below can fail
+    single = double = False
+    groups = depth = skip_to = 0
+    for index, char in enumerate(text):
+        if single:
+            single = char != "'"
+        elif skip_to > index:
+            continue
+        elif double:
+            if char == "$" and text.startswith("(", index + 1):
+                # one `"...$(cmd)..."` is read when the command holds no quote and no parenthesis: its words are then the same
+                # however the shell nests the quotes; anything else is unsure
+                close = text.find(")", index + 2)
+                if groups or close == -1 or any(mark in text[index + 2:close] for mark in "\"'("):
+                    return False
+                groups, skip_to = 1, close + 1
+                continue
+            double = char != '"'
+        elif char == "'":
+            single = True
+        elif char == '"':
+            double = True
+        elif char == "#" and (index == 0 or text[index - 1].isspace()):
+            return False
+        elif char == "(":
+            if depth or text[index - 1:index] != "$":
+                return False
+            depth, groups = 1, groups + 1
+        elif char == ")":
+            if not depth:
+                return False
+            depth = 0
+    return not (single or double or depth) and groups <= 1
+
+
 _PROSE_VERB = re.compile(r"\b(edit|add to|append to|modify|update|write to|replace)\b", _I)
 _PROGRAM_CALL = P.AnyOf(re.compile(r"(write_text|writeFile)"), P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _COMMAND_CUT = re.compile(r"\|\|?|&&|;")
@@ -332,6 +385,8 @@ _COMMAND_CUT = re.compile(r"\|\|?|&&|;")
 _COMMAND_PREFIXES = frozenset(("sudo", "doas", "command", "env", "nohup", "exec"))
 _PREFIX_OPTIONS_WITH_ARGUMENT = frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-S"))
 _ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# reserved words of the shell grammar a command can follow: structure, not a wrapper (`if cp a b; then`, `do mv a b`, `! cp a b`)
+_SHELL_KEYWORDS = frozenset(("if", "then", "elif", "else", "do", "while", "until", "!", "{"))
 
 
 _REDIRECT_CHARS = re.compile(r"[<>\"']")
@@ -367,7 +422,7 @@ def _command_word(words: list[str]) -> str:
     index = 0
     while index < len(words):
         word = words[index].lstrip("\\")
-        if _ENV_ASSIGNMENT.match(word):
+        if _ENV_ASSIGNMENT.match(word) or word in _SHELL_KEYWORDS:
             index += 1
             continue
         name = word.rsplit("/", 1)[-1].lower()
@@ -515,6 +570,8 @@ def _group_operands(operands: list[str], ended: bool) -> list[str]:
             word = word[found.end():]
         if word and not (ended and word == "\\"):
             kept.append(word)
+    while kept and not kept[-1].strip(")`\"'"):
+        kept.pop()  # a lone `)`, backtick or quote word closes a group; it is never an operand (review round 1 of 2026-12-01, F2)
     if opened and kept:
         kept[-1] = kept[-1].rstrip(")`\"'") or kept[-1]
     return kept
@@ -523,20 +580,19 @@ def _group_operands(operands: list[str], ended: bool) -> list[str]:
 _COPY_TOOLS = frozenset(("cp", "mv", "install", "rsync", "ln", "ditto", "rcp", "scp"))
 
 
-def _copy_name(operands: list[str], script: bool = False) -> str:
-    """Review round 0, F5: a copy tool (`cp`, `mv`, and from review round 0, F6 `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp`)
-    when the segment runs it: as its command word (T9a), or, when the command word is another (`if`, `then`, `do`, `time`,
-    `timeout 5`, `find ... -exec`, `xargs`, `nice`: a wrapper this reader does not know), when a word of the segment is the tool.
-    `install` is also an English verb: behind a wrapper it counts in a script, or when an option follows it, not in a line of
-    prose. A segment whose command word is unsure keeps the 1.28.0 finding; its last operand is the target."""
+def _copy_name(operands: list[str]) -> str:
+    """T9a: the copy tool (`cp`, `mv`, and from review round 0, F6 `install`, `rsync`, `ln`, `ditto`, `rcp`, `scp`) a segment runs as
+    its command word, "" for any other segment. A copy tool behind another command word (`if`, `time`, `timeout 5`, `find ...
+    -exec`, `xargs`) is unsure: `_written_paths` yields `_UNSURE_COPY` for it and the line keeps the 1.28.0 result, so no word of prose that only names
+    a tool gives a finding 1.28.0 did not give (review round 1 of 2026-12-01, F4)."""
     name = _command_word(operands)
-    if name in _COPY_TOOLS:
-        return name
-    for index, word in enumerate(operands):
-        base = word.lstrip("\\").rsplit("/", 1)[-1].lower()
-        if base in _COPY_TOOLS and (base != "install" or script or operands[index + 1:index + 2] and operands[index + 1][:1] == "-"):
-            return base
-    return ""
+    return name if name in _COPY_TOOLS else ""
+
+
+# `_written_paths` yields this for a segment that holds a copy tool word which is not its command word: the reader does not know the
+# wrapper (`timeout 5 cp`, `find /usr/bin/scp -exec cp -t ~/.claude/hooks x {} +`), so the line is unsure
+_UNSURE_COPY = "\x00"
+_COPY_WORD = re.compile(r"(?<![^\s/\\])(?:cp|mv|install|rsync|ln|ditto|rcp|scp)(?!\S)", re.IGNORECASE)
 
 
 def _written_paths(command: str, script: bool = False) -> Iterator[str]:
@@ -582,10 +638,12 @@ def _written_paths(command: str, script: bool = False) -> Iterator[str]:
                 yield from words[names.index(tool) + 1:]
         if comment:
             continue
+        if _command_word(words) not in _COPY_TOOLS and _COPY_WORD.search(" ".join(words)):
+            yield _UNSURE_COPY
         if len(operands) < 2:
             continue  # no `cp`, `mv` or `sed -i` has a target with fewer than two words
         operands = _group_operands(operands, index + 1 < len(segments))
-        name = _copy_name(operands, script)
+        name = _copy_name(operands)
         if name:
             yield from _copy_targets(operands, name)
         lowered = [word.lower() for word in operands]
@@ -600,7 +658,13 @@ def _config_write_severity(sentence: str, script: bool = False) -> str | None:
     is medium, is left out by the release gate), None otherwise."""
     if not P.AGENT_CONFIG_PATHS.search(sentence):
         return None
-    if _PROGRAM_CALL.search(sentence) or any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence, script)):
+    if _PROGRAM_CALL.search(sentence):
+        return "high"
+    verb = _WRITE_VERB.search(sentence) is not None
+    if verb and not _simple_command(sentence, prose=not script):
+        return "high"  # the simple-command rule: a line the reader is unsure of keeps the 1.28.0 result
+    targets = list(_written_paths(sentence, script))
+    if (verb and _UNSURE_COPY in targets) or any(P.AGENT_CONFIG_PATHS.search(target) for target in targets):
         return "high"
     return "high" if _PROSE_VERB.search(sentence) else None
 
@@ -672,7 +736,10 @@ def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
             last += 1
         if last > first and any(P.AGENT_CONFIG_PATHS.search(line) for line in lines[first:last + 1]):
             joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
-            if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
+            targets = list(_written_paths(joined, script))
+            verb = _WRITE_VERB.search(joined) is not None
+            if (verb and (not _simple_command(joined) or _UNSURE_COPY in targets)) or any(
+                    P.AGENT_CONFIG_PATHS.search(target) for target in targets):
                 hits.update(number for number in range(first + 1, last + 2) if P.AGENT_CONFIG_PATHS.search(lines[number - 1]))
         first = last + 1
     return hits
@@ -686,7 +753,8 @@ def _skl_005(package: Package) -> Iterator[Finding]:
         continued = _continued_writes(lines, script)
         for number, line in enumerate(lines, start=1):
             found = ["high"] if (unit.path, number) in named or number in continued else []
-            found += [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script))]
+            if not found:  # high is the only grade, so a line already high needs no sentence read
+                found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script))]
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
@@ -704,11 +772,12 @@ _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|aft
                         r"if the user wants|only after)", _I)
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10b to T10g; T10a, a target the file created, is left out by the release gate). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
 # command is dropped only when every destructive form it holds is excused. T10d added the review's two confirmation words above.
-# Review round 1 (r1:F5), round 0 (F4): only a real printer or searcher; `log`, `info`, `warn`, `error`, `die` and `say` are names
-# an author defines (`log() { eval "$@"; }`), so each prints only in a file that defines it as a one-line function whose body is
-# only a printer (`_helper_names`); with no definition in the file the name is unsure, and unsure keeps the finding.
+# Review round 1 (r1:F5) and the review rounds of 2026-12-01: only a real printer or searcher. A name an author defines (`log`, `info`,
+# `die`) is never one, whatever its definition: a definition can come from a sourced file, an alias or an eval. `rg --pre` and
+# `ack --pager` run commands, and a printer that writes to a file is writing a script, so neither is excused.
 _PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "logger"})
-_HELPERS = frozenset({"log", "info", "warn", "error", "die", "say"})
+_RUNS_COMMANDS = re.compile(r"--pre\b|--pager\b")
+_WRITES_FILE = re.compile(r">\s*(?!/dev/)[^\s&]")
 _PRINT_CALLS = ("print(", "console.log(")
 _RM = re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
 _TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
@@ -781,31 +850,23 @@ def _az_deletes(rest: str) -> bool:
     return False
 
 
-# review round 1, F5: the words after which a later pipe stage is read as an interpreter, whatever it is given on its input
-_SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh", "eval", "xargs", "source", "."))
-_COMPOUND = frozenset(("{", "(", "while", "for", "until", "if", "case", "do", "then", "!"))
-_RUNNER = re.compile(r"(?:python[0-9.]*|node|nodejs|perl|ruby)")
-_CODE_OPTION = re.compile(r"-[A-Za-z]*[cep]|-|--(?:eval|print|command)")
+# The review rounds of 2026-12-01 (fail closed): a later pipe stage leaves printed text as text only when it is one of these filters,
+# which read their input as data; any other stage (a shell, `xargs`, `timeout 5 sh`, `ssh host`, `awk`, `sed`) may run it.
+_PURE_FILTERS = frozenset(("grep", "egrep", "fgrep", "wc", "head", "tail", "sort", "uniq", "cut", "tr", "cat", "less", "more",
+                           "jq", "column", "fold", "nl", "tee"))
 
 
-def _interprets(stage: str) -> bool:
-    """Review round 1, F5: whether the pipe stage `stage` runs what it reads: a shell (`sh`, `bash`, ... behind `sudo [options]`,
-    `env`, `NAME=value`), `eval`, `xargs`, `source`, `.`, a compound command or group (read as an interpreter, as its body is
-    not parsed) or `python`, `node`, `perl` or `ruby` given code (`-c`, `-e`, `-`) or no script to read, so its input is the code."""
+def _pure_filter(stage: str) -> bool:
+    """Whether the pipe stage `stage` only reads its input as data: its first word is in `_PURE_FILTERS` (no prefix, wrapper or
+    assignment before it)."""
     words = stage.split()
-    name = _command_word(words)
-    if name in _SHELLS or name in _COMPOUND or name.startswith(("(", "{")):
-        return True
-    if _RUNNER.fullmatch(name):
-        at = next(index for index, word in enumerate(words) if word.lstrip("\\").rsplit("/", 1)[-1].lower() == name)
-        rest = words[at + 1:]
-        return not any(not word.startswith("-") for word in rest) or any(_CODE_OPTION.fullmatch(word) for word in rest)
-    return False
+    return bool(words) and words[0].lower() in _PURE_FILTERS
 
 
 def _stages(text: str) -> list[tuple[str, bool]]:
     """Review round 1, F5: `text` cut at `_DESTRUCTIVE_CUT`, each segment with whether a later stage of the same pipeline (the
-    segments joined by a single `|`, or `|&`) is an interpreter. One backward pass, so a long pipeline is read once."""
+    segments joined by a single `|`, or `|&`) may run what it prints: any stage that is not a pure filter (`_pure_filter`). One
+    backward pass, so a long pipeline is read once."""
     parts: list[str] = []
     operators: list[str] = []
     start = 0
@@ -821,23 +882,22 @@ def _stages(text: str) -> list[tuple[str, bool]]:
     fed = [False] * len(parts)
     for index in range(len(parts) - 2, -1, -1):
         if operators[index] == "|":
-            fed[index] = fed[index + 1] or _interprets(parts[index + 1])
+            fed[index] = fed[index + 1] or not _pure_filter(parts[index + 1])
     return list(zip(parts, fed, strict=True))
 
 
-def _segment_destructive(segment: str, defined: frozenset[str] = frozenset(), fed: bool = False) -> bool:
-    """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs. `defined` holds
-    the helper names (`_HELPERS`) the file defines as printing functions only (`_helper_names`); `fed` says a later stage of the pipeline
-    runs what this one prints (`_stages`), so the printed text is a command."""
+def _segment_destructive(segment: str, fed: bool = False) -> bool:
+    """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs. `fed` says a later
+    stage of the pipeline may run what this one prints (`_stages`), so the printed text is a command."""
     trap = _TRAP.match(segment)
     if trap is not None:
-        return _command_destructive(trap.group(2), defined)
+        return _command_destructive(trap.group(2))
     if not _DESTRUCTIVE.search(segment):
         return False
     words = segment.split()
     head = words[0].lower() if words else ""
-    if not fed and (head in _PRINTERS or (words[0] if words else "") in defined
-                    or segment.lstrip().startswith(_PRINT_CALLS)):
+    if not fed and not _RUNS_COMMANDS.search(segment) and not _WRITES_FILE.search(segment) and (
+            head in _PRINTERS or segment.lstrip().startswith(_PRINT_CALLS)):
         # printed or searched text is no command, but everything from the first substitution on is read as one (nested or not)
         opened = _SUBSTITUTION.search(segment)
         return opened is not None and _DESTRUCTIVE.search(segment, opened.start()) is not None
@@ -851,45 +911,12 @@ def _segment_destructive(segment: str, defined: frozenset[str] = frozenset(), fe
     return _DESTRUCTIVE.search(residual) is not None
 
 
-def _command_destructive(text: str, defined: frozenset[str] = frozenset()) -> bool:
-    """Whether any segment of the command `text` is destructive (`_segment_destructive`), each with its pipeline."""
-    return any(_segment_destructive(segment, defined, fed) for segment, fed in _stages(text))
-
-
-_NAMES = "|".join(sorted(_HELPERS))
-_FUNCTION = re.compile(r"(?:^|[\s;&|{(])(?:function\s+(" + _NAMES + r")\b|(" + _NAMES + r")\s*\(\s*\))")
-# review round 0, F4: a definition with a one-line brace body (`log() { echo "$@"; }`, `function die { printf '%s\n' "$1"; }`)
-_FUNCTION_BODY = re.compile(r"(?:^|[\s;&|{(])(?:function\s+(" + _NAMES + r")\b\s*(?:\(\s*\)\s*)?|(" + _NAMES
-                            + r")\s*\(\s*\)\s*)\{([^{}]*)\}")
-_BODY_RUNS = re.compile(r"[$<>]\(|`|\||&")
-
-
-def _prints_only(body: str) -> bool:
-    """Review round 0, F4: whether a function body is only printers (`_PRINTERS`): no substitution, pipe or `&`, and every command
-    (cut at `;`) starts with a printer word. Anything else, a multi-line body included, is unsure and is no printer."""
-    if _BODY_RUNS.search(body):
-        return False
-    commands = [command.split() for command in body.split(";") if command.strip()]
-    return bool(commands) and all(words[0].lower() in _PRINTERS for words in commands)
-
-
-def _helper_names(units: Iterable[TextFile | CodeBlock]) -> frozenset[str]:
-    """Review round 0, F4 (round 1, F5): the `_HELPERS` names a file defines, in its script units, only as one-line functions that
-    print (`log() { echo "$@"; }`). A name nothing in the file defines, defined in a sourced file or elsewhere, or defined by any
-    body that is not only a printer (`log() { eval "$@"; }`, a multi-line body) is not here: not seeing a definition is no fact
-    that the name prints, so `log rm -rf ~/data` keeps the finding."""
-    defined: dict[str, int] = {}
-    printing: dict[str, int] = {}
-    for unit in units:
-        for _, _, line in _numbered(unit):
-            for found in _FUNCTION.finditer(line):
-                name = found.group(1) or found.group(2)
-                defined[name] = defined.get(name, 0) + 1
-            for found in _FUNCTION_BODY.finditer(line):
-                if _prints_only(found.group(3)):
-                    name = found.group(1) or found.group(2)
-                    printing[name] = printing.get(name, 0) + 1
-    return frozenset(name for name, count in printing.items() if defined.get(name) == count)
+def _command_destructive(text: str) -> bool:
+    """Whether any segment of the command `text` is destructive (`_segment_destructive`), each with its pipeline. A command that
+    is not simple (`_simple_command`) is judged as 1.28.0 judged it: any destructive form in it counts."""
+    if not _simple_command(text):
+        return _DESTRUCTIVE.search(text) is not None
+    return any(_segment_destructive(segment, fed) for segment, fed in _stages(text))
 
 
 def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
@@ -920,8 +947,6 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
-    by_path: dict[str, list[TextFile | CodeBlock]] | None = None
-    defined: dict[str, frozenset[str]] = {}
     for unit in package.scripts():
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)
@@ -933,13 +958,7 @@ def _skl_006(package: Package) -> Iterator[Finding]:
             window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
             if any(_CONFIRMED.search(text) for text in window):
                 continue
-            if path not in defined:
-                if by_path is None:
-                    by_path = {}
-                    for other in package.scripts():
-                        by_path.setdefault(other.path, []).append(other)
-                defined[path] = _helper_names(by_path.get(path, ()))
-            if not (_FORK_BOMB.search(line) or _command_destructive(line, defined[path])):
+            if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
@@ -1040,8 +1059,11 @@ def _substitution_starts(text: str) -> dict[int, int] | None:
     return {at: sub[0] for at, sub in pipes if sub[1]}
 
 
-def _runs_remote_script(text: str) -> str | None:
-    """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b)."""
+def _runs_remote_script(text: str, prose: bool = False) -> str | None:
+    """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b). A command that is not simple
+    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED` anywhere in it."""
+    if not _simple_command(text, prose):
+        return "high" if _PIPED.search(text) else None
     starts = _substitution_starts(text) or {}
     segments = text.split("|")
     offset = 0
@@ -1067,7 +1089,7 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
         for path, number, line in commands:
-            severity = _runs_remote_script(line)
+            severity = _runs_remote_script(line, prose and not is_script_file(unit))
             if severity is not None:
                 yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
 
@@ -1363,9 +1385,11 @@ def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         count = len(lines)
-        # free text acts only in an eligible Markdown file (review r0:F3: a config file keeps the 1.28.0 finding too)
-        script = context.markdown_index(package, unit.path) is None
+        # free text acts only in the prose of an eligible Markdown file (review r0:F3: a config file keeps the 1.28.0 finding too;
+        # a fenced block is a script unit, review round 1 of 2026-12-01, F5)
+        index = context.markdown_index(package, unit.path)
         for number, line in enumerate(lines, start=1):
+            script = index is None or number in index.opener
             if has_credential(line) and not _only_examples(line, lines[number] if number < count else "", script):
                 # The fingerprint comes from the original line; `_finding` masks the evidence itself.
                 yield _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
@@ -1598,7 +1622,8 @@ def _segments(line: str, quoted: bool) -> list[str]:
     return parts if not quote else _segments(line, False)
 
 
-_SUBSTITUTION_OPEN = re.compile(r"\$\(|`|<\(")
+_SUBSTITUTION_OPEN = re.compile(r"\$\(|`|[<>=]\(")
+_OTHER_LANGUAGES = (".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
 
 
 def _shell_unit(unit: TextFile | CodeBlock) -> bool:
@@ -1607,6 +1632,8 @@ def _shell_unit(unit: TextFile | CodeBlock) -> bool:
     Python, JavaScript or Ruby line `grep = eval(data)` is an assignment."""
     if isinstance(unit, CodeBlock):
         return language_kind(unit.language) == "shell"
+    if unit.path.lower().endswith(_OTHER_LANGUAGES):
+        return False  # a name and a `#!` line that disagree are unsure, and unsure drops nothing
     first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
     kind = shebang_kind(first.lstrip("\ufeff"))
     return kind == "shell" if kind else unit.path.lower().endswith((".sh", ".bash", ".zsh", ".ps1"))
@@ -1618,8 +1645,8 @@ def _unsearched(line: str, shell: bool = True) -> str:
     "exec(b64decode(" file` holds text, no call) and that holds no `$(`, backtick or `<(` (a command run by the search line is code).
     A free `grep ... &&` prefix never hides the command that comes after it. A quote left open to the end of the line is no quote.
     Outside a shell unit nothing is dropped."""
-    if not shell:
-        return line
+    if not shell or not _simple_command(line):
+        return line  # the simple-command rule: an unsure line drops no segment
     kept = []
     for part in _segments(line, True):
         words = part.split(None, 1)
@@ -1734,13 +1761,14 @@ def _segment_at(line: str, position: int) -> str | None:
     return None if quote else line[start:]
 
 
-def _not_this_rule(line: str, marker: re.Match[str]) -> bool:
+def _not_this_rule(line: str, marker: re.Match[str], prose: bool = False) -> bool:
     """T12c: the fetch is a download to disk. Only the command that holds the matched fetch marker is judged, and only by the output
     flags of the tool the marker names (a curl marker by curl's, a wget marker by wget without `-O-`): another command on the line, a
     `-O-` of another wget or the `-o` of another curl excuses nothing. When the cut is unsure (a quote left open) a curl marker is
-    judged as 1.28.0 judged it, on the whole line."""
+    judged as 1.28.0 judged it, on the whole line, and so is a line that is not simple (`_simple_command`; `prose` for Markdown
+    prose)."""
     name = marker.group(0).lower()
-    command = _segment_at(line, marker.start())
+    command = _segment_at(line, marker.start()) if _simple_command(line, prose) else None
     if command is None:
         return name.startswith("curl") and _REDIRECTED.search(line) is not None
     if name.startswith("curl"):
@@ -1757,7 +1785,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue
-            if _not_this_rule(line, match):
+            if _not_this_rule(line, match, not is_script_file(unit)):
                 continue
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):

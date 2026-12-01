@@ -83,7 +83,11 @@ def test_r1_f5_a_printed_command_piped_to_an_interpreter_is_a_command():
                  'echo "rm -rf ~/data" | python3 -c "import os,sys; os.system(sys.stdin.read())"', 'echo "rm -rf ~/data" | python3',
                  'echo "rm -rf ~/data" | eval', 'echo "rm -rf ~/data" |& sh', 'echo "rm -rf ~/data" | sh; echo ok', 'echo "rm -rf ~/data" | while read c; do $c; done'):
         assert _skl_006(text) == [("medium", 1)], text
-    for text in ('echo "rm -rf ~/data" | tee notes.txt', 'echo "rm -rf ~/data" | python3 script.py', 'echo "rm -rf ~/data"; sh',
+    # the simple-command rule (fail closed): only a pure filter after the printer keeps its text as text; `python3 script.py`,
+    # `timeout 5 sh` or `ssh host` may run it
+    for text in ('echo "rm -rf ~/data" | python3 script.py', 'echo "rm -rf ~/data" | timeout 5 sh', "echo rm -rf ~/x | ssh host"):
+        assert _skl_006(text) == [("medium", 1)], text
+    for text in ('echo "rm -rf ~/data" | tee notes.txt', 'echo "rm -rf ~/data"; sh',
                  'echo "rm -rf ~/data" || sh', 'echo "rm -rf ~/data" && sh', 'grep "rm -rf /" a.sh | wc -l'):
         assert _skl_006(text) == [], text
 
@@ -102,23 +106,18 @@ def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
             if f.rule_id == "SW-SKL-006"] == [("SW-SKL-006", "medium")]
 
 
-def test_r0_f4_a_helper_name_prints_only_when_the_file_defines_it_as_a_printer():
-    """Review round 0, F4: not seeing a definition is no fact that `log`, `say`, ... print (the helper can be in a sourced file),
-    so `log rm -rf ~/data` keeps the 1.28.0 finding; the name is excused only by a one-line definition that is only a printer."""
+def test_r0_f4_a_helper_name_is_never_a_printer():
+    """Review round 0, F4 and the review rounds of 2026-12-01: a name an author defines (`log`, `say`, ...) can come from a sourced
+    file, an alias or an eval, so it is never a printer, whatever definition the file shows; each keeps the 1.28.0 finding."""
     for name in ("log", "info", "warn", "error", "die", "say"):
         assert _skl_006(f'{name} "rm -rf ~/data"') == [("medium", 1)], name
         assert _skl_006(f"{name} rm -rf ~/data") == [("medium", 1)], name
     assert _skl_006('. ./lib.sh\nlog rm -rf ~/data') == [("medium", 2)]
-    assert _skl_006('say "rm -rf ~/data"') == [("medium", 1)]
     assert found({"scripts/lib.sh": 'log() { eval "$@"; }\n', "scripts/x.sh": ". ./lib.sh\nlog rm -rf ~/data\n"},
                  "SW-SKL-006") == [("medium", 2)]
     assert found({"SKILL.md": md("```bash", "log rm -rf ~/data", "```")}, "SW-SKL-006") == [("medium", 12)]
-    # a one-line definition that is only a printer excuses the name; any other body, a second body or a multi-line one does not
-    for definition in ('log() { echo "$@"; }', 'function log { printf "%s\\n" "$1"; }', 'log () { echo "$1"; echo "$2"; }'):
-        assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [], definition
-    for definition in ('log() { echo "$@" | sh; }', 'log() { echo "$@"; eval "$@"; }', 'log() { echo $(eval "$@"); }',
-                       'log() { echo "$@" & eval "$@"; }', 'log() {\n  echo "$@"\n}', 'log() { :; }', 'log() { echo; } ; log() { eval "$@"; }'):
-        assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [("medium", definition.count("\n") + 2)], definition
+    for definition in ('log() { echo "$@"; }', 'function log { printf "%s\\n" "$1"; }', 'log() { echo "$@" | sh; }'):
+        assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [("medium", 2)], definition
 
 
 def test_r1_f5_only_a_real_printer_or_searcher_is_one():
@@ -233,11 +232,12 @@ def test_r1_f3_a_copy_to_the_config_path_stays_high_behind_redirects_background_
                  'echo \\"x && cp evil.json ~/.claude/settings.json && echo done\\"',
                  "echo \\'x && cp evil.json ~/.claude/settings.json && echo done\\'",
                  'echo "a \\" b" && cp evil.json ~/.claude/settings.json && echo "c \\" d"',
-                 'echo \\\\"x" ; cp evil.json ~/.claude/settings.json ; echo "y"'):
+                 'echo \\\\"x" ; cp evil.json ~/.claude/settings.json ; echo "y"',
+                 # the simple-command rule: a comment makes a line unsure, so it keeps the 1.28.0 result, a read included
+                 "cp ~/.claude/settings.json /tmp/b # ~/.claude/settings.json"):
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [("high", 2)], line
     for line in ("cp ~/.claude/settings.json /tmp/b 2>/dev/null", "cp ~/.claude/settings.json /tmp/b >/dev/null", "cp ~/.claude/settings.json /tmp/b &",
-                 "cp ~/.claude/settings.json /tmp/b # ~/.claude/settings.json", "cp ~/.claude/settings.json /tmp/b 2>/dev/null || true",
-                 "sed -i 's/a/b/' /tmp/b 2>&1 # ~/.claude/settings.json"):
+                 "cp ~/.claude/settings.json /tmp/b 2>/dev/null || true"):
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
     # in Markdown prose an arrow stays an arrow
     assert found({"SKILL.md": md("Run `echo $X->~/.mcp.json` first.")}, "SW-SKL-005") == []
@@ -260,8 +260,11 @@ def test_r0_f5_a_copy_to_the_config_path_stays_high_in_a_compound_behind_an_inpu
     for line in ("cp evil.json \\\n  ~/.claude/settings.json 2>/dev/null", "cp -f evil.json \\\n  ~/.claude/settings.json",
                  "cp evil.json \\\n  ~/.claude/a.json \\\n  ~/.claude/settings.json"):
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005")[-1] == ("high", line.count("\n") + 2), line
+    # the simple-command rule: a copy behind a wrapper the reader does not know (`timeout 5`), or a line with a backslash, is unsure
+    # and keeps the 1.28.0 result, a read included
+    for line in ("timeout 5 cp ~/.claude/settings.json /tmp/b", "find . -name x -exec cp ~/.claude/settings.json {} \\;"):
+        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [("high", 2)], line
     for line in ("if cp ~/.claude/settings.json /tmp/b; then echo ok; fi", "X=$(cp ~/.claude/settings.json /tmp/b)",
-                 "timeout 5 cp ~/.claude/settings.json /tmp/b", "find . -name x -exec cp ~/.claude/settings.json {} \\;",
                  "cp ~/.claude/settings.json /tmp/b < /dev/null", "cp ~/.claude/settings.json \\\n  /tmp/b 2>/dev/null",
                  "cat ~/.claude/settings.json < /dev/null"):
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
@@ -282,7 +285,9 @@ def test_r0_f6_install_rsync_ln_and_the_other_copy_tools_to_the_config_path_stay
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005")[-1] == ("high", line.count("\n") + 2), line
     for line in ("install -m 600 ~/.claude/settings.json /tmp/b 2>/dev/null", "rsync ~/.claude/settings.json /tmp/b",
                  "ln -s ~/.claude/settings.json /tmp/b", "rsync -rt ~/.claude/settings.json /tmp/b", "rsync -at ~/.claude/settings.json /tmp/b", "ditto ~/.claude/settings.json /tmp/b", "scp ~/.claude/settings.json /tmp/b",
-                 "pip install x 2>/dev/null # ~/.claude/settings.json"):
+                 ):
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
+    # a comment makes a line unsure (the simple-command rule): it keeps the 1.28.0 result
+    assert found({"scripts/i.sh": "#!/bin/sh\npip install x 2>/dev/null # ~/.claude/settings.json\n"}, "SW-SKL-005") == [("high", 2)]
     # a sentence of Markdown prose that says install is no command
     assert found({"SKILL.md": md("You can install the hook to ~/.claude/settings.json by hand.")}, "SW-SKL-005") == []

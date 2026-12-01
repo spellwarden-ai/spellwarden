@@ -91,14 +91,14 @@ def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
                          ids=lambda text: f"{text[:14]!r}x{len(text)}")
 def test_review_round_1_the_destructive_segment_helpers_read_a_line_once(text):
     """Review round 1 (r1:F5, rm operand, r0:F8): the pipeline flags are one backward pass, a stage is read once, the `az` words
-    are read once, an operand is a character scan and the function definitions are found by a bounded regex."""
+    are read once, an operand is a character scan, and the simple-command test is one pass."""
     started = time.perf_counter()
     skill._command_destructive(text)
-    skill._segment_destructive(text, frozenset({"log"}), True)
+    skill._segment_destructive(text, True)
     skill._az_deletes(text)
     skill._stages(text)
-    skill._interprets(text)
-    skill._helper_names(Package.build(make_package({"scripts/a.sh": text + "\n"})).scripts())
+    skill._pure_filter(text)
+    skill._simple_command(text)
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 
@@ -275,6 +275,8 @@ def test_review_round_0_f5_the_compound_and_continuation_readers_read_a_command_
     started = time.perf_counter()
     list(skill._written_paths(".mcp.json " + text))
     list(skill._written_paths(text, True))
-    package = make_package({"scripts/a.sh": ".mcp.json cp a b \\\n" * 40_000 + text + "\n"})
+    # the filler lines name the config path but write nothing (the joined command's target is its last word): the simple-command
+    # rule reads an unknown wrapper around a copy as 1.28.0 did, which made `.mcp.json cp a b \\` 40 000 findings to format
+    package = make_package({"scripts/a.sh": "cp a b .mcp.json \\\n" * 40_000 + text + "\n"})
     list(skill._skl_005(Package.build(package)))
     assert time.perf_counter() - started < BUDGET_SECONDS
