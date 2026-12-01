@@ -601,7 +601,7 @@ _UNSURE_COPY = "\x00"
 _COPY_WORD = re.compile(r"(?<![^\s/\\])(?:cp|mv|install|rsync|ln|ditto|rcp|scp)(?!\S)", re.IGNORECASE)
 
 
-def _written_paths(command: str, script: bool = False) -> Iterator[str]:
+def _written_paths(command: str, script: bool = False, unsure: bool = False) -> Iterator[str]:
     """T9a: the targets a shell command writes: redirect targets, the files of `tee` and `sponge`, the last operand of `cp` and
     `mv`, the file of `sed -i`. Review round 1, F3: the operands of `cp`, `mv` and `sed -i` are read after the redirect words and
     the target word of a bare `>` or `2>` are removed, so `cp a ~/.claude/settings.json 2>/dev/null || true` writes the path; a
@@ -644,8 +644,8 @@ def _written_paths(command: str, script: bool = False) -> Iterator[str]:
                 yield from words[names.index(tool) + 1:]
         if comment:
             continue
-        if _command_word(words) not in _COPY_TOOLS and _COPY_WORD.search(" ".join(words)):
-            yield _UNSURE_COPY
+        if unsure and _command_word(words) not in _COPY_TOOLS and _COPY_WORD.search(" ".join(words)):
+            yield _UNSURE_COPY  # only for the callers that read it (`unsure`)
         if len(operands) < 2:
             continue  # no `cp`, `mv` or `sed -i` has a target with fewer than two words
         operands = _group_operands(operands, index + 1 < len(segments))
@@ -668,12 +668,14 @@ def _config_write_severity(sentence: str, script: bool = False, shell: bool | No
         return None
     if _PROGRAM_CALL.search(sentence):
         return "high"
-    verb = _WRITE_VERB.search(sentence) is not None
-    if verb and not _simple_command(sentence, prose=not script):
-        return "high"  # the simple-command rule: a line the reader is unsure of keeps the 1.28.0 result
-    targets = list(_written_paths(sentence, shell))
-    # a copy behind an unknown wrapper is unsure: high in shell whatever the tool, and in prose where 1.28.0 had a write word
-    if ((verb or shell) and _UNSURE_COPY in targets) or any(P.AGENT_CONFIG_PATHS.search(target) for target in targets):
+    targets = list(_written_paths(sentence, shell, True))
+    if any(P.AGENT_CONFIG_PATHS.search(target) for target in targets):
+        return "high"
+    unsure = _UNSURE_COPY in targets  # a copy behind an unknown wrapper: high in shell whatever the tool
+    if unsure and shell:
+        return "high"
+    # the simple-command rule: a line the reader is unsure of keeps the 1.28.0 result (a write word and the path)
+    if (unsure or not _simple_command(sentence, prose=not script)) and _WRITE_VERB.search(sentence):
         return "high"
     return "high" if _PROSE_VERB.search(sentence) else None
 
@@ -745,8 +747,8 @@ def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
             last += 1
         if last > first and any(P.AGENT_CONFIG_PATHS.search(line) for line in lines[first:last + 1]):
             joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
-            targets = list(_written_paths(joined, script))
             verb = _WRITE_VERB.search(joined) is not None
+            targets = list(_written_paths(joined, script, verb))
             if (verb and (not _simple_command(joined) or _UNSURE_COPY in targets)) or any(
                     P.AGENT_CONFIG_PATHS.search(target) for target in targets):
                 hits.update(number for number in range(first + 1, last + 2) if P.AGENT_CONFIG_PATHS.search(lines[number - 1]))
