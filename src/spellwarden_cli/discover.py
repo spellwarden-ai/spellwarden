@@ -385,6 +385,8 @@ class _Builder:
         self.directory_links: dict[str, _Resolution] = {}
         self.plugin_directories: frozenset[str] = frozenset()  # set by `discover` once the local plugin directories are known
         self.listed_cards: frozenset[str] = frozenset()  # the paths of `a2a.cards`, set by `discover`
+        self.listed_folded: frozenset[str] = frozenset()  # the same paths, folded (1.29.0 condition 5)
+        self.conventional_folded: dict[str, str] = {}  # folded path -> `_CONVENTIONAL` name, for every local plugin directory
         # Engine 1.20.0 (scan selection, 7.2.1, 7.8): the `.codex/config.toml` paths read by the TOML reader, whether it read them
         # or refused them (no JSON role is parsed over one), and the `[plugins]` and `[marketplaces]` entries of each it read
         self.toml: set[str] = set()
@@ -513,6 +515,8 @@ class _Builder:
         if not members or not all(inside(path) for path in members):
             return False
         for path in members:
+            if path in self.links:  # content reached through a chain of links is never accepted (a link inside the target)
+                return False
             if any(part in SKIP_DIRS for part in path[len(prefix):].split("/")):
                 return False
             if path in self.entries and not _same_reading(self, link + path[len(directory):], path):
@@ -881,15 +885,16 @@ _MEMBER_OUTSIDE = ("symbolic link to a place outside the scan root; not followed
                    "with the file it names, or leave it out with `exclude` in .spellwarden/config.yml")
 
 
-_CONVENTIONAL = ("hooks/hooks.json", ".claude-plugin/plugin.json")  # a local plugin directory's documents read by their path
+# a local plugin directory's documents read by their path (the layouts `discover` reads; `.mcp.json` is also read at any depth)
+_CONVENTIONAL = ("hooks/hooks.json", ".claude-plugin/plugin.json", ".mcp.json")
 
 
 def _reading(builder: _Builder, path: str) -> tuple[object, ...]:
     """What discovery reads a file at `path` as by its path alone (spec 5.16, condition 5): its row of `_READERS`, a local plugin
     directory's conventional document, its instruction-file format and its agent-card form (or a path of `a2a.cards`)."""
-    conventional = next((name for directory in builder.plugin_directories for name in _CONVENTIONAL
-                         if path == _join(directory, name)), None)
-    card = "listed" if path in builder.listed_cards else _card_form(path)
+    folded = _fold(path)  # both sides folded: a case variant of a document name is that document (NFC, then case folding)
+    conventional = builder.conventional_folded.get(folded)
+    card = "listed" if folded in builder.listed_folded else _card_form(path)
     return _reader(path), conventional, instruction_files.format_of(path), card
 
 
@@ -974,6 +979,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
             plugin_dirs.setdefault(directory, plugin.name)
     builder.plugin_directories = frozenset(plugin_dirs)  # 1.29.0 (spec 5.16, condition 5)
     builder.listed_cards = frozenset(listed_cards)
+    builder.conventional_folded = {_fold(_join(d, n)): n for d in plugin_dirs for n in reversed(_CONVENTIONAL)}
+    builder.listed_folded = frozenset(_fold(card) for card in listed_cards)
     # A file's kind is the first role that reaches it: its global name, then a plugin's conventional path, then a
     # manifest reference; every later role adds what it finds to that one document (r1:F1). Since 1.20.0 the global name's row
     # of `_READERS` picks the reader (Engine 1.20.0: scan selection, 7.2.1).
