@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
+from golden_1_29_0 import CHANGED_1_23_0_CASES
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDER = ROOT / "tests" / "golden" / "record_1_23_0_findings.py"
@@ -47,8 +48,9 @@ def test_every_reduced_case_has_a_recorded_digest_and_the_full_cases_are_recorde
 
 @pytest.mark.parametrize("prefix", GROUPS)
 def test_the_findings_equal_those_of_1_23_0(prefix):
+    """1.29.0 (false-positives spec 8): but for `golden_1_29_0.CHANGED_1_23_0_CASES`, which differ, and no other case."""
     wrong = _differences(prefix)
-    assert not wrong, f"{len(wrong)} cases differ from 1.23.0, the first: {wrong[:5]}"
+    assert wrong == [case for case in CHANGED_1_23_0_CASES if case.startswith(prefix)], f"{len(wrong)} cases differ: {wrong[:5]}"
 
 
 def test_the_pin_is_not_trivial():

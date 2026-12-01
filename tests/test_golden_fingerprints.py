@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from golden_1_29_0 import CHANGED_FIXTURES
 from golden_record import GOLDEN, entries, render
 
 from spellwarden_scan.rules import RuleSet
@@ -28,10 +29,16 @@ def test_the_literal_list_holds_17_skill_and_11_mcp_rules():
 
 
 def test_every_existing_fixture_finding_is_byte_identical_to_the_0_2_0_record():
+    """1.29.0 (false-positives spec 8): but for the fixtures of `golden_1_29_0.CHANGED_FIXTURES`, which differ, each for the unit it
+    names, and whose findings tests/test_fixture_coverage.py holds."""
     recorded = json.loads(GOLDEN.read_text())
     live = entries(exclude_rules=EXCLUDED)
-    assert live == recorded
-    assert render(live) == GOLDEN.read_text()
+    changed = {f"skills/{key}" for key in CHANGED_FIXTURES}
+    assert [row for row in live if row["fixture"] not in changed] == [row for row in recorded if row["fixture"] not in changed]
+    differing = {fixture for fixture in changed
+                 if [row for row in live if row["fixture"] == fixture] != [row for row in recorded if row["fixture"] == fixture]}
+    assert differing == changed
+    assert render(recorded) == GOLDEN.read_text()
 
 
 def test_the_record_covers_every_skill_and_mcp_rule_of_0_2_0():

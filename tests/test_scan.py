@@ -124,8 +124,10 @@ def test_scan_results_differ_from_1_1_1_only_by_package_sha256_and_lint():
 
     from conftest import load_skill_fixture
 
+    from golden_1_29_0 import CHANGED_FIXTURES
+
     recorded = json.loads((Path(__file__).resolve().parent / "golden" / "scan-results-1.1.1.json").read_text())
-    assert len(recorded) >= 34
+    assert len(recorded) >= 34 and set(CHANGED_FIXTURES) <= set(recorded)
     for key, row in recorded.items():
         rule_id, side = key.split("/")
         files, expected = load_skill_fixture(rule_id, side)
@@ -134,4 +136,5 @@ def test_scan_results_differ_from_1_1_1_only_by_package_sha256_and_lint():
         assert isinstance(result.pop("lint"), list), key
         for stamp in ("package_sha256", "rules_version", "scanner_version"):
             result.pop(stamp), row["result"].pop(stamp, None)
-        assert result == row["result"], key
+        # 1.29.0 (false-positives spec 8): a fixture 1.29.0 changes differs, for the unit `golden_1_29_0` names
+        assert (result != row["result"]) if key in CHANGED_FIXTURES else (result == row["result"]), key

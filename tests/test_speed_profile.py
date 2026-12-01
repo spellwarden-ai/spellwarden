@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from golden_1_29_0 import CHANGED_1_23_0_CASES
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "benchmarks" / "speed_profile.py"
@@ -38,7 +39,9 @@ def test_run_gives_the_digests_the_pin_recorded_for_the_same_inputs(capsys):
     printed = json.loads(capsys.readouterr().out)
     assert list(printed["cases"]) == ["ordinary", "worst", "base64-line"]
     for name, found in printed["cases"].items():
-        assert found["digest"] == RECORDED[f"generated/{name}/true"], name
+        case = f"generated/{name}/true"
+        # 1.29.0 (false-positives spec 8): a case 1.29.0 changes differs from the pin, for the unit `golden_1_29_0` names
+        assert (found["digest"] != RECORDED[case]) if case in CHANGED_1_23_0_CASES else (found["digest"] == RECORDED[case]), name
         assert found["bytes"] == 31 + REDUCED and found["on"] >= 0 and found["off"] >= 0
     assert {"python", "system", "machine", "size", "repeat"} <= set(printed)
 
