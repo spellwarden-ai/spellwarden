@@ -115,8 +115,11 @@ def compute_lock(found: Discovery) -> dict:
         for server in document.servers:
             items.append({"kind": "mcp-server", "path": f"{document.path}#{server.name}", "sha256": server.raw_sha256})
         for plugin in document.plugins:
+            # 1.29.0 (spec 5.15, review r1:F4): a `git-subdir` source keeps the item 1.28.0 wrote, `pin` and `ref` null; its
+            # canonical string holds the whole source value, so a change to its `ref` or `sha` still changes the item
+            subdir = plugin.source.kind == "git-subdir"
             items.append({"kind": "plugin", "path": f"{document.path}#{plugin.name}", "source": plugin.source.canonical,
-                          "pin": declared_pin(plugin.source), "ref": plugin.source.ref})
+                          "pin": None if subdir else declared_pin(plugin.source), "ref": None if subdir else plugin.source.ref})
     for directory in found.plugin_dirs:
         items.append({"kind": "plugin-dir", "path": directory.path, "sha256": _package_hash(directory.path, directory.files,
                                                                                      directory.links, directory.own)})
