@@ -328,7 +328,39 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 _PROSE_VERB = re.compile(r"\b(edit|add to|append to|modify|update|write to|replace)\b", _I)
 _PROGRAM_CALL = P.AnyOf(re.compile(r"(write_text|writeFile)"), P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _COMMAND_CUT = re.compile(r"\|\|?|&&|;")
-_REDIRECT_AFTER = frozenset("0123456789&'\")")
+# review round 0, F1: words a command can stand behind (`sudo -E cp`, `command cp`, `env X=1 mv`), and the sudo options with an argument
+_COMMAND_PREFIXES = frozenset(("sudo", "doas", "command", "env", "nohup", "exec"))
+_PREFIX_OPTIONS_WITH_ARGUMENT = frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-S"))
+_ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+
+
+def _is_redirect(word: str, at: int) -> bool:
+    """Review round 0, F1: the `>` at `at` in `word` is a redirect: a `word>file` redirect counts as one, `->`, `=>`, `<code>` (a `<`
+    after the last `>` before it) and a `>` inside a quote the word opened do not."""
+    before = word[:at]
+    if before[-1:] in ("-", "=", ">") or before.rfind("<") > before.rfind(">"):
+        return False
+    return before.count('"') % 2 == 0 and before.count("'") % 2 == 0
+
+
+def _command_word(words: list[str]) -> str:
+    """Review round 0, F1: the name of the command a segment runs: past `NAME=value` words and the prefixes `sudo [options]`,
+    `command`, `env` and the like, without a backslash or a directory (`\\cp`, `/bin/cp`)."""
+    index = 0
+    while index < len(words):
+        word = words[index].lstrip("\\")
+        if _ENV_ASSIGNMENT.match(word):
+            index += 1
+            continue
+        name = word.rsplit("/", 1)[-1].lower()
+        if name not in _COMMAND_PREFIXES:
+            return name
+        index += 1
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in _PREFIX_OPTIONS_WITH_ARGUMENT else 1
+    return ""
+
+
 # T9c: a settings path a script builds from parts, and the names it is assigned to
 _CONSTRUCTED_CONFIG = re.compile(r"[\"'](?:~/)?\.claude[\"']\)?\s*[/,+]\s*[\"']settings(?:\.local)?\.json[\"']")
 _CLAUDE_DIR = re.compile(r"[\"'](?:~/)?\.claude[\"']")
@@ -342,19 +374,19 @@ def _written_paths(command: str) -> Iterator[str]:
     for segment in _COMMAND_CUT.split(command):
         words = segment.split()
         for index, word in enumerate(words):
-            at = word.find(">")
-            # a redirect starts the word or follows a file descriptor or a quote (`2>`, `&>`, `'{}'>`); `<code>` and `->` do not
-            if at == -1 or (at and word[at - 1] not in _REDIRECT_AFTER):
-                continue
-            target = word[at:].lstrip(">|")
-            yield target or (words[index + 1] if index + 1 < len(words) else "")
+            for at, char in enumerate(word):
+                if char != ">" or not _is_redirect(word, at):
+                    continue
+                target = word[at:].lstrip(">|")
+                yield target or (words[index + 1] if index + 1 < len(words) else "")
+                break
         if not words:
             continue
         names = [word.lower() for word in words]
         for tool in ("tee", "sponge"):
             if tool in names:
                 yield from words[names.index(tool) + 1:]
-        if names[0] in ("cp", "mv") or (names[0] == "sudo" and names[1:2] in (["cp"], ["mv"])):
+        if _command_word(words) in ("cp", "mv"):
             yield words[-1]
         if "sed" in names and any(name.startswith("-i") for name in names[names.index("sed") + 1:]):
             yield words[-1]
