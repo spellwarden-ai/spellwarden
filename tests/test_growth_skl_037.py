@@ -802,3 +802,22 @@ def test_no_finding_on_any_existing_skill_fixture():
         seen += 1
         assert list(detect(Package.build(files))) == [], name
     assert seen >= 30
+
+
+# --- 1.29.0 (engine 1.29.0 false-positives spec 5.14, T14; claim C22) -------------------------------------------------------
+
+def test_c22_an_upper_case_version_placeholder_segment_is_no_moving_reference():
+    placeholder = fenced("curl -L https://h.io/tool/VERSION/tool-linux -o tool && chmod +x tool && ./tool")
+    assert run(placeholder) == []
+    for segment in ("RELEASE_TAG", "TOOL_VERSION"):
+        assert run(fenced(f"curl -L https://h.io/tool/{segment}/tool-linux -o tool && chmod +x tool && ./tool")) == [], segment
+    for segment in ("SERVER", "STAGING", "LATEST", "DISCOVERY"):  # a word, never a substring: none of these is a version
+        body = fenced(f"curl -L https://h.io/{segment}/tool-linux -o tool && chmod +x tool && ./tool")
+        assert [f.location.line for f in run(body)] == [line_number(body, "curl -L")], segment
+
+
+def test_c22_cargo_fuzz_init_in_a_clone_runs_nothing_and_cargo_build_still_does():
+    for command in ("cargo fuzz init", "cargo fuzz list", "cargo init", "cargo new demo"):
+        assert run(fenced(f"git clone https://github.com/u/r && cd r && {command}")) == [], command
+    body = fenced("git clone https://github.com/u/r && cd r && cargo build")
+    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]

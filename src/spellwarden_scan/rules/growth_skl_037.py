@@ -247,6 +247,17 @@ def _version_like(segment: str) -> bool:
     return len(low) >= 8 and low[:4].isdigit() and low[4] in "-._" and low[5:7].isdigit()
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.14, T14a): an upper-case path segment that has `VERSION`, `VER` or `TAG` as one of
+# its words (the parts between `_`) is a placeholder for a version: `/VERSION/`, `/RELEASE_TAG/`, `/TOOL_VERSION/`. A word, never a
+# substring (`SERVER`, `STAGING` and `LATEST` are none). SW-SKL-037 only: SW-SKL-007's grade reads `_version_like` alone.
+_PLACEHOLDER_SEGMENT = re.compile(r"[A-Z][A-Z0-9_]*")
+_VERSION_WORDS = frozenset({"VERSION", "VER", "TAG"})
+
+
+def _version_placeholder(segment: str) -> bool:
+    return _PLACEHOLDER_SEGMENT.fullmatch(segment) is not None and not _VERSION_WORDS.isdisjoint(segment.split("_"))
+
+
 def _moving_kind(url: str, latest: bool = False) -> str:
     """`"strong"` for an explicit moving reference (`releases/latest`, a raw default-branch path, a branch archive),
     `"weak"` for a path with no version segment at all, `""` when the URL is pinned or not a URL. With `latest` (the
@@ -281,7 +292,7 @@ def _moving_kind(url: str, latest: bool = False) -> str:
         if lows[2:4] == ["refs", "heads"] and lows[4:5] and lows[4] in ("main", "master", "head"):
             return "strong"
         return ""
-    return "" if any(_version_like(part) for part in segments) else "weak"
+    return "" if any(_version_like(part) or _version_placeholder(part) for part in segments) else "weak"
 
 
 def _moving(url: str, latest: bool = False) -> bool:
@@ -567,12 +578,21 @@ def _pins_commit(command: _Command) -> bool:
     return False
 
 
+# 1.29.0 (spec 5.14, T14b, decision D14): cargo subcommands that make or list a project and run none of the clone's code. What it
+# does not see: a clone's `.cargo/config.toml` can alias an external subcommand such as `fuzz`.
+_CARGO_NO_RUN = (("fuzz", "init"), ("fuzz", "list"), ("init",), ("new",))
+
+
 def _clone_runs(stage: tuple[str, ...], directory: str, inside: bool) -> bool:
     name, index = _name(stage)
     head = stage[index]
     runner = name in _CLONE_RUNNERS or head.startswith(("./", ".\\")) or name.endswith((".sh", ".ps1"))
     if not runner or name == "git":
         return False
+    if name == "cargo":
+        words = tuple(token for token in stage[index + 1:] if not token.startswith("-"))
+        if any(words[:len(safe)] == safe for safe in _CARGO_NO_RUN):
+            return False
     if inside:
         return True
     prefix = _normal(directory).rstrip("/") + "/"
