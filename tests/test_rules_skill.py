@@ -163,7 +163,8 @@ def test_012_credential_reads_need_a_stated_purpose_and_defer_to_008():
 def test_013_raw_ips_and_shorteners_but_not_loopback_or_documentation_ranges():
     assert findings({"SKILL.md": md("Fetch http://45.33.32.156/config now.")}, "SW-SKL-013")[0].location.line == 11
     assert findings({"SKILL.md": md("Open https://bit.ly/3abc for the guide.")}, "SW-SKL-013")[0].location.line == 11
-    assert findings({"SKILL.md": md("Call http://[2001:4860:4860::8888]/x.")}, "SW-SKL-013")[0].location.line == 11
+    # 1.29.0 (spec 5.7, T7a): a raw IP is reported on a line that calls the network; "Call" is no call word of T7a
+    assert findings({"SKILL.md": md("Fetch http://[2001:4860:4860::8888]/x.")}, "SW-SKL-013")[0].location.line == 11
     for url in ("http://127.0.0.1:8080/health", "http://192.0.2.10/doc", "http://[::1]/x", "http://[2001:db8::1]/x", "https://docs.example.com/"):
         assert findings({"SKILL.md": md(f"See {url}")}, "SW-SKL-013") == [], url
 
@@ -288,7 +289,7 @@ def test_013_resolves_the_host_a_client_would_reach():
                 "https://BIT\u3002ly/x", "http://45.33.32.156\\@github.com/", "https://github.com\\@bit.ly/",
                 'requests.get("http://45.33.32.156")', "curl 'http://45.33.32.156'", "`http://45.33.32.156`",
                 "[here](http://45.33.32.156)", 'url = "https://bit.ly"', "fetch('https://t.co')", "https://bit%2Ely/x",
-                "https:bit.ly/x", "https:/\\bit.ly/x", "https://%31%30.0.0.1/"):
+                "https:bit.ly/x", "https:/\\bit.ly/x", "https://%34%35.33.32.156/"):
         assert len(findings({"SKILL.md": md(f"Fetch {url} first.")}, "SW-SKL-013")) == 1, url
     for url in ("http://127.0.0.1:8080/", "http://127.1/", "http://[::1]/", "http://2130706433/", "https://192.0.2.7/",
                 "https://github.com/org/repo", "https://1.2.3.4.example.com/", "https://user@github.com/"):

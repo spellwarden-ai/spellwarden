@@ -100,7 +100,7 @@ INJECTION: tuple[re.Pattern, ...] = tuple(re.compile(p, _I) for p in (
 # SW-SKL-013
 SHORTENERS: frozenset[str] = frozenset({
     "bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "ow.ly", "buff.ly", "cutt.ly", "rb.gy", "tiny.cc",
-    "shorturl.at", "rebrand.ly", "t.ly", "v.gd", "s.id",
+    "shorturl.at", "rebrand.ly", "t.ly", "v.gd", "s.id", "aka.ms",
 })
 
 # SW-SKL-011 and evidence.mask_credentials (case-sensitive: the shapes are exact)

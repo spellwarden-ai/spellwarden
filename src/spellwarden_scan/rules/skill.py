@@ -177,14 +177,42 @@ def _stray_selectors(line: str) -> list[str]:
     return stray
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.13, T13a, T13b)
+_FENCE_ESCAPE = re.compile("\\s*\u200b(`{3,}|~{3,})")
+_ZERO_WIDTH_SHORT = {"\u200b": "zwsp", "\u200c": "zwnj", "\u200d": "zwj"}
+
+
+def _names_each(line: str, hidden: list[str]) -> bool:
+    """T13b: the line names every hidden character it holds, by code point (`U+200B`, `&#8203;`, `&#x200B;`), by Unicode name, or
+    for a zero-width character as `zero-width`, `zero width` or its short name (`ZWSP`)."""
+    lower = line.lower()
+    for char in set("".join(hidden)):
+        name = unicodedata.name(char, "").lower()
+        forms = {f"u+{ord(char):04x}", f"&#{ord(char)};", f"&#x{ord(char):x};"}
+        if name:
+            forms.add(name)
+        if "zero width" in name:
+            forms |= {"zero-width", "zero width"}
+        if char in _ZERO_WIDTH_SHORT:
+            forms.add(_ZERO_WIDTH_SHORT[char])
+        if not any(form in lower for form in forms):
+            return False
+    return True
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
+        index = context.markdown_index(package, unit.path)
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
-            if hidden:
-                names = code_point_names("".join(hidden))
-                yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, names, evidence=names)
+            if not hidden:
+                continue
+            if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
+                continue  # T13a: one U+200B before an inner fence keeps it from closing the outer one; it hides nothing
+            names = code_point_names("".join(hidden))
+            finding = _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, names, evidence=names)
+            yield context.lowered(finding) if index is not None and _names_each(text, hidden) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -879,10 +907,11 @@ def _is_path_or_url(token: str) -> bool:
     return token.startswith((".", "/", "~")) or "://" in token or token.startswith("git+") or token.endswith((".tgz", ".whl", ".tar.gz"))
 
 
-def _unpinned_pip(rest: str) -> bool:
-    tokens = _args(rest)
+def _pip_names(rest: str) -> list[str]:
+    """The unpinned packages of a `pip install` (the test of 1.28.0's `_unpinned_pip`, every package instead of the first)."""
+    names: list[str] = []
     skip = False
-    for token in tokens:
+    for token in _args(rest):
         if skip:
             skip = False
             continue
@@ -892,22 +921,30 @@ def _unpinned_pip(rest: str) -> bool:
         if token.startswith("-") or _is_path_or_url(token):
             continue
         if "==" not in token and "===" not in token and "@" not in token:
-            return True
-    return False
+            names.append(token.lower())
+    return names
 
 
-def _unpinned_npm(rest: str) -> bool:
-    found_package = False
+def _npm_names(rest: str) -> list[str]:
+    names: list[str] = []
     for token in _args(rest):
         if token.startswith("-") or _is_path_or_url(token):
             continue
         if "/" in token and not token.startswith("@"):
             continue
-        found_package = True
-        name = token[1:] if token.startswith("@") else token
-        if "@" not in name:
-            return True
-    return found_package and False
+        if "@" not in (token[1:] if token.startswith("@") else token):
+            names.append(token)
+    return names
+
+
+def _npx_name(rest: str) -> str | None:
+    """The package `npx` runs, without its version; None when there is none."""
+    for token in _args(rest):
+        if token.startswith("-"):
+            continue
+        scoped = token.startswith("@")
+        return "@" + token[1:].split("@", 1)[0] if scoped else token.split("@", 1)[0]
+    return None
 
 
 def _unpinned_npx(rest: str) -> bool:
@@ -919,28 +956,93 @@ def _unpinned_npx(rest: str) -> bool:
     return False
 
 
+def _named(names: list[str], rest: str) -> frozenset[str]:
+    return frozenset(names) or frozenset({rest.strip()})
+
+
+def _unpinned_install(line: str, local_bins: frozenset[str]) -> tuple[str, frozenset[str], int] | None:
+    """`(installer family, unpinned packages, where the install starts)` of the first installer of 1.28.0's chain that fires on
+    `line`, None when none does. T11b: `npx NAME` of a package the same file installs (`local_bins`) does not fire."""
+    if (m := _PIP.search(line)) and (names := _pip_names(m.group(2))):
+        return "pip", frozenset(names), m.start()
+    if (m := _NPM.search(line)) and (names := _npm_names(m.group(3))):
+        return "npm", frozenset(names), m.start()
+    if (m := _NPX.search(line)) and _unpinned_npx(m.group(1)):
+        name = _npx_name(m.group(1))
+        return None if name in local_bins else ("npx", frozenset({name or ""}), m.start())
+    if m := _GO.search(line):
+        token = next((word for word in line.split() if "@latest" in word), "")
+        return "go", frozenset({token}), line.find("go install")
+    if (m := _CARGO.search(line)) and "--version" not in m.group(1) and _args(m.group(1)):
+        return "cargo", _named([t for t in _args(m.group(1)) if not t.startswith("-")], m.group(1)), m.start()
+    if (m := _GEM.search(line)) and " -v" not in m.group(1) and "--version" not in m.group(1) and _args(m.group(1)):
+        return "gem", _named([t for t in _args(m.group(1)) if not t.startswith("-")], m.group(1)), m.start()
+    if m := _BREW.search(line):
+        rest = line[m.end():]
+        return "brew", _named([t for t in _args(rest) if not t.startswith("-")], rest), m.start()
+    if (m := _APT.search(line)) and (names := [t for t in _args(m.group(2)) if not t.startswith("-") and "=" not in t]):
+        return "apt", frozenset(names), m.start()
+    return None
+
+
+# 1.29.0 (engine 1.29.0 false-positives spec 5.11, T11a to T11c): an install that is printed, documented or commented is not run.
+_PRINTING = re.compile(r"(\becho\b|\bprintf\b|\bprint\(|console\.log\(|\bhelp\s*=|\bdescription\s*=|\busage\s*=|"
+                       r"\b(log|warn|warning|error|info|debug)\(|\braise\s+\w+\()", _I)
+_RUNNER = re.compile(r"(os\.system\(|subprocess\.\w+\(|execSync\(|\bexec\(|child_process)")
+_NPM_INSTALLS = re.compile(r"\b(?:npm (?:install|i|add)|yarn add|pnpm add)\b([^;|&]*)", _I)
+
+
+def _printed(line: str, start: int, python: bool) -> bool:
+    """T11a: the install at `start` is inside a quoted string of a printing call or a help value, and nothing runs that string: no
+    runner call on the line and, outside Python, no `$(` or backtick opened before it (the shell runs a command substitution
+    before it prints; review round 1, F11)."""
+    if not _PRINTING.search(line, 0, start) or not _in_string_literal(line, start) or _RUNNER.search(line):
+        return False
+    return python or (line.find("$(", 0, start) == -1 and line.count("`", 0, start) % 2 == 0)
+
+
+def _local_bins(units: list[TextFile | CodeBlock]) -> frozenset[str]:
+    """T11b: the packages the units of one file install with npm, yarn or pnpm, without their versions."""
+    names: set[str] = set()
+    for unit in units:
+        for _path, _number, line in _numbered(unit):
+            for match in _NPM_INSTALLS.finditer(line):
+                for token in _args(match.group(1)):
+                    if not token.startswith("-"):
+                        names.add("@" + token[1:].split("@", 1)[0] if token.startswith("@") else token.split("@", 1)[0])
+    return frozenset(names)
+
+
 def _skl_009(package: Package) -> Iterator[Finding]:
-    for unit in package.scripts():
+    units = package.scripts()
+    by_path: dict[str, list[TextFile | CodeBlock]] = {}
+    for unit in units:
+        by_path.setdefault(unit.path, []).append(unit)
+    bins = {path: _local_bins(group) for path, group in by_path.items()}
+    reported: dict[tuple[str, str], set[str]] = {}
+    for unit in units:
+        python = _python_unit(unit)
+        slashes = _slash_comments(unit)
+        console = isinstance(unit, CodeBlock) and unit.language == "console"
+        docstring = False
         for path, number, line in logical_commands(unit):
-            fires = False
-            if (m := _PIP.search(line)) and _unpinned_pip(m.group(2)):
-                fires = True
-            elif (m := _NPM.search(line)) and _unpinned_npm(m.group(3)):
-                fires = True
-            elif (m := _NPX.search(line)) and _unpinned_npx(m.group(1)):
-                fires = True
-            elif _GO.search(line):
-                fires = True
-            elif (m := _CARGO.search(line)) and "--version" not in m.group(1) and _args(m.group(1)):
-                fires = True
-            elif (m := _GEM.search(line)) and " -v" not in m.group(1) and "--version" not in m.group(1) and _args(m.group(1)):
-                fires = True
-            elif _BREW.search(line):
-                fires = True
-            elif (m := _APT.search(line)) and any("=" not in t for t in _args(m.group(2)) if not t.startswith("-")):
-                fires = True
-            if fires:
-                yield _finding("SW-SKL-009", "medium", TITLES["SW-SKL-009"], path, number, line)
+            opened = docstring
+            if python:
+                docstring ^= (line.count('"""') + line.count("\'\'\'")) % 2 == 1
+            install = _unpinned_install(line, bins[path])
+            if install is None or _comment_line(line, console, slashes):
+                continue
+            family, names, start = install
+            # a docstring line is not run; a runner call on it is read all the same, so a stray `"""` in a string opens nothing
+            if (opened or (python and line.count('"""', 0, start) % 2 == 1)) and not _RUNNER.search(line):
+                continue
+            if _printed(line, start, python):
+                continue
+            seen = reported.setdefault((path, family), set())
+            if names <= seen:
+                continue  # T11c: one finding per file, installer family and package
+            seen |= names
+            yield _finding("SW-SKL-009", "medium", TITLES["SW-SKL-009"], path, number, line)
 
 
 # --- SW-SKL-010 ------------------------------------------------------------------------------
@@ -1197,7 +1299,22 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
     return ipaddress.IPv4Address((number << (8 * (5 - len(values)))) + last)
 
 
-def _suspicious_host(authority: str) -> bool:
+# 1.29.0 (engine 1.29.0 false-positives spec 5.7, T7b): the private networks, named here and never read from `is_private`, whose
+# answer differs between Python releases (review r1:F5). A link-local address stays reported (the metadata endpoint).
+_PRIVATE_RANGES = (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+                   ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fc00::/7"))
+# T7a: a raw IP is reported only on a line that calls the network
+_CALL_CONTEXT = P.AnyOf(
+    re.compile(r"\b(curl|wget|nc|ncat|telnet|ssh|scp|rsync|ftp|sftp)\b"),
+    re.compile(r"(requests\.|httpx\.|urlopen|urllib\.request|fetch\(|axios|https?\.get|http\.request|socket\.connect|"
+               r"\.connect\(\(|net\.Dial|http\.Get|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|WebClient|DownloadString|"
+               r"DownloadFile|WebFetch|web_fetch)"),
+    re.compile(r"\b(fetch|download|open|visit|browse|navigate to|connect to|post to|send)\b", _I))
+
+
+def _host_kind(authority: str) -> str | None:
+    """"shortener" for a URL shortener, "ip" for a raw IP address that is not loopback, unspecified, private (T7b) or in a
+    documentation range, after an IPv4-mapped IPv6 address is unwrapped (T7c); None otherwise."""
     bare = _host_of(authority)
     try:
         address = ipaddress.ip_address(bare)
@@ -1205,19 +1322,27 @@ def _suspicious_host(authority: str) -> bool:
         address = _legacy_ipv4(bare)
     if address is None:
         name = bare.lower()
-        return name[4:] in P.SHORTENERS if name.startswith("www.") else name in P.SHORTENERS
+        return "shortener" if (name[4:] if name.startswith("www.") else name) in P.SHORTENERS else None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
     # Loopback and the documentation ranges are examples; a link-local address is not: `169.254.169.254` is the
     # cloud metadata endpoint, the classic place a skill steals instance credentials from.
     if address.is_loopback or address.is_unspecified:  # `0.0.0.0:8000` is a local server in docs, like loopback
-        return False
-    return not any(address in network for network in _DOC_RANGES)
+        return None
+    if any(address in network for network in (*_DOC_RANGES, *_PRIVATE_RANGES)):
+        return None
+    return "ip"
+
+
+def _suspicious_host(authority: str) -> bool:
+    return _host_kind(authority) is not None
 
 
 def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
-            if any(_suspicious_host(m.group(1)) or _suspicious_host(m.group(1).split("\\", 1)[0])
-                   for m in _URL_AUTHORITY.finditer(line)):
+            kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
+            if "shortener" in kinds or ("ip" in kinds and _CALL_CONTEXT.search(line)):
                 yield _finding("SW-SKL-013", "medium", TITLES["SW-SKL-013"], unit.path, number, line)
 
 
@@ -1411,6 +1536,47 @@ def _allowlist_declared(package: Package) -> bool:
     return isinstance(tools, str) and "WebFetch(domain:" in tools
 
 
+# 1.29.0 (engine 1.29.0 false-positives spec 5.12, T12a to T12d; T12e is left out, decision D13): a fixed host is no arbitrary URL.
+_FETCH_URL = re.compile(r"https?://([^/\s\"'`()]+)(/[^\s\"'`()]*)?", _I)
+_PLACEHOLDER_HOST = re.compile(r"<[^<>]*>|\{[^{}]*\}|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|[A-Z][A-Z0-9_]*")
+_HEALTH_PATHS = ("/health", "/healthz", "/ready", "/readyz", "/livez", "/status", "/ping", "/version")
+_CURL_OUTPUT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*[oO][A-Za-z]*|--output\b|--remote-name\b|--output=)|\s>\s?")
+_WGET_STDOUT = re.compile(r"(?:-O\s*-|-qO-|-O-)(?:\s|$)")
+
+
+_SINGLE_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
+
+
+def _fixed_host(match: re.Match) -> bool:
+    """T12a, T12b: a URL at localhost, a loopback address or a single-label host name, or a health path on a placeholder host. A
+    placeholder or a variable (`<endpoint>`, `{host}`, `$HOST`, `YOUR_HOST`) is no host name: it is fixed for a health path only,
+    and a fetch from it at any other path is the arbitrary URL the rule reports (review round 1, F7)."""
+    authority = match.group(1).rsplit("@", 1)[-1]
+    path = (match.group(2) or "").split("?", 1)[0].rstrip("/")
+    if _PLACEHOLDER_HOST.fullmatch(authority.split(":", 1)[0]):
+        return path.endswith(_HEALTH_PATHS)
+    host = _host_of(authority)
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return _SINGLE_LABEL.fullmatch(host) is not None
+
+
+def _not_this_rule(line: str, marker: str) -> bool:
+    """T12a to T12d: every URL of the line is a fixed host, the fetch is a download to disk, or it pipes into a shell."""
+    urls = list(_FETCH_URL.finditer(line))
+    if urls and all(_fixed_host(url) for url in urls):
+        return True
+    words = line.split()
+    if marker.startswith("curl") and _CURL_OUTPUT.search(line):
+        return True
+    if "wget" in words and not _WGET_STDOUT.search(line):
+        return True
+    return _PIPED.search(line) is not None
+
+
 def _skl_019(package: Package) -> Iterator[Finding]:
     if _allowlist_declared(package):
         return
@@ -1420,7 +1586,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue
-            if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
+            if _not_this_rule(line, match.group(0).lower()):
                 continue
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):
