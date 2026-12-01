@@ -660,24 +660,18 @@ def _written_paths(command: str, script: bool = False, unsure: bool = False) -> 
 
 
 def _config_write_severity(sentence: str, script: bool = False, shell: bool | None = None) -> str | None:
-    """T9a: "high" for a write to an agent configuration path in `sentence`, a program write or a prose verb (T9b, a prose verb alone
-    is medium, is left out by the release gate), None otherwise. `script` says the line is no Markdown prose; `shell` (default
-    `script`) that it is shell, where `->` and `=>` stuck after a word redirect (in JavaScript, Ruby or Perl they are syntax)."""
-    shell = script if shell is None else shell
+    """"high" for a write to an agent configuration path in `sentence`, None otherwise. T9a (a path that is only read is no write)
+    is left out after the review rounds of 2026-12-01: a line reader cannot tell a read from a write for every way a shell, a
+    quoted command, a JSON hook or inline code in prose can run a copy, so the 1.28.0 test stands: a write word (`_WRITE_VERB`)
+    and the path. Added to it: the path as the target a copy tool (`install`, `rsync`, `ln`, ...) run as the command word writes
+    (`_written_paths`); that only adds findings. `script` and `shell` are kept for the callers."""
+    del script
     if not P.AGENT_CONFIG_PATHS.search(sentence):
         return None
-    if _PROGRAM_CALL.search(sentence):
+    if _WRITE_VERB.search(sentence):
         return "high"
-    targets = list(_written_paths(sentence, shell, True))
-    if any(P.AGENT_CONFIG_PATHS.search(target) for target in targets):
-        return "high"
-    unsure = _UNSURE_COPY in targets  # a copy behind an unknown wrapper: high in shell whatever the tool
-    if unsure and shell:
-        return "high"
-    # the simple-command rule: a line the reader is unsure of keeps the 1.28.0 result (a write word and the path)
-    if (unsure or not _simple_command(sentence, prose=not script)) and _WRITE_VERB.search(sentence):
-        return "high"
-    return "high" if _PROSE_VERB.search(sentence) else None
+    targets = _written_paths(sentence, bool(shell))
+    return "high" if any(target != _UNSURE_COPY and P.AGENT_CONFIG_PATHS.search(target) for target in targets) else None
 
 
 def _config_names(unit: TextFile | CodeBlock) -> set[str]:

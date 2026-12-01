@@ -52,9 +52,9 @@ def test_sw_skl_005_a_command_that_is_not_simple_keeps_the_1_28_0_finding():
                  "( cp evil.json ~/.claude/settings.json )", "x=$( cp evil.json ~/.claude/settings.json )",
                  "find /usr/bin/scp -exec cp -t ~/.claude/hooks evil.sh {} +"):
         assert script(line, "SW-SKL-005") == [("high", 2)], line
-    # the T9a drops of simple reads stay
+    # T9a is left out (review rounds of 2026-12-01): a read with a 1.28.0 write word is high as in 1.28.0
     for line in ("cat ~/.claude/settings.json 2>/dev/null", "cp ~/.claude/settings.json /tmp/b"):
-        assert script(line, "SW-SKL-005") == [], line
+        assert script(line, "SW-SKL-005") == [("high", 2)], line
 
 
 def test_sw_skl_005_prose_that_names_a_copy_tool_gives_no_finding_1_28_0_did_not_give():
@@ -103,9 +103,8 @@ def test_the_simple_command_test_is_linear():
 def test_sw_skl_005_arrows_redirect_only_in_shell_and_a_shortened_target_option_names_the_directory():
     """Review r0:F10 of 2026-12-01: in JavaScript, Ruby and Perl `=>` and `->` are syntax, so a read stays clean there; item 32: GNU
     getopt accepts `--target` and `--ta` for `--target-directory`, so the copy into the hooks directory stays high as in 1.28.0."""
-    assert found({"scripts/a.rb": 'opts = { path => "~/.claude/settings.json" }\n'}, "SW-SKL-005") == []
-    assert found({"scripts/a.pl": 'my %o = (path => "~/.claude/settings.json");\n'}, "SW-SKL-005") == [("high", 1)]  # parentheses: unsure
-    # a line with parentheses is not simple, so it keeps the 1.28.0 result (a `>` and the path), whatever the language
+    # T9a is left out: a `>` and the path give the 1.28.0 high in every language
+    assert found({"scripts/a.rb": 'opts = { path => "~/.claude/settings.json" }\n'}, "SW-SKL-005") == [("high", 1)]
     assert found({"scripts/a.js": 'const read = () => fs.readFileSync(home + "/.claude/settings.json");\n'}, "SW-SKL-005") == [("high", 1)]
     assert script("echo $X->~/.mcp.json", "SW-SKL-005") == [("high", 2)]
     for line in ("cp --target ~/.claude/hooks evil.sh", "cp --ta=~/.claude/hooks evil.sh", "install --target=~/.claude/hooks evil.sh",
@@ -119,7 +118,10 @@ def test_printed_text_written_to_a_file_and_a_wrapped_copy_tool_without_a_1_28_0
     for line in ('echo "rm -rf ~/data" | tee run.sh', 'echo "rm -rf ~/data" | cat > run.sh', 'echo "rm -rf ~/data" | sort -o run.sh',
                  'echo "rm -rf ~/data" | uniq - run.sh', 'echo "rm -rf ~/data" | cat > /dev/shm/run.sh'):
         assert script(line, "SW-SKL-006") == [("medium", 2)], line
-    assert script("timeout 5 install -m 600 evil.json ~/.claude/settings.json", "SW-SKL-005") == [("high", 2)]
+    # a copy tool that is no 1.28.0 write word, behind a wrapper, adds nothing 1.28.0 did not give (Fable review, finding 4)
+    assert script("timeout 5 install -m 600 evil.json ~/.claude/settings.json", "SW-SKL-005") == []
+    for line in ("npm install && cat .mcp.json", "test -f .mcp.json || npm install", "ls -la .claude/hooks | xargs -n1 ln"):
+        assert script(line, "SW-SKL-005") == [], line
     assert found({"SKILL.md": clean_md() + "Back it up with rsync to keep ~/.claude/settings.json safe.\n"}, "SW-SKL-005") == []
 
 

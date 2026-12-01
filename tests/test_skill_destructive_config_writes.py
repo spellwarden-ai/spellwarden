@@ -9,6 +9,7 @@ from conftest import clean_md, make_package
 
 from spellwarden_scan import RuleSet, normalise, scan_skill_package
 from spellwarden_scan.package import Package
+from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules import skill
 
 RULES = RuleSet.baseline()
@@ -18,13 +19,20 @@ def found(files: dict, rule_id: str) -> list[tuple[str, int | None]]:
     return [(f.severity, f.location.line) for f in scan_skill_package(make_package(files), RULES).findings if f.rule_id == rule_id]
 
 
+def _as_1_28_0(line: str, number: int) -> list[tuple[str, int]]:
+    """T9a (a path that is only read is no write) is left out after the review rounds of 2026-12-01, so a read gives what 1.28.0
+    gave: high when the line holds a 1.28.0 write word and the path, nothing otherwise; the copy-tool targets added in 1.29.0
+    add nothing on a read."""
+    return [("high", number)] if skill._WRITE_VERB.search(line) and P.AGENT_CONFIG_PATHS.search(line) else []
+
+
 def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
 def test_c17_a_read_is_no_write_a_prose_verb_and_a_program_write_are_high():
     for line in ("cat .claude/settings.json 2>/dev/null", "cp .claude/settings.json /tmp/b.json"):
-        assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-005") == [], line
+        assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 1), line
     assert found({"SKILL.md": md("Add to `claude_desktop_config.json`:")}, "SW-SKL-005") == [("high", 11)]
     assert found({"SKILL.md": md("Edit <code>.claude/settings.json</code> -> save it.")}, "SW-SKL-005") == [("high", 11)]
     for line in ("echo '{}' > .claude/settings.json", "jq '.a = 1' s.json > tmp && mv tmp .claude/settings.json",
@@ -214,7 +222,7 @@ def test_r0_f1_a_redirect_stuck_to_a_word_and_a_cp_behind_a_prefix_still_write()
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [("high", 2)], line
     for line in ("cat ~/.claude/settings.json>/tmp/b.json", "cp ~/.claude/settings.json /tmp/b.json", "sudo cp ~/.claude/settings.json /tmp/b",
                  'echo "a>b" ~/.claude/settings.json', "echo a=>b ~/.claude/settings.json", "echo a->b ~/.claude/settings.json"):
-        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
+        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 2), line
 
 
 def test_r1_f3_a_copy_to_the_config_path_stays_high_behind_redirects_background_and_comments():
@@ -239,9 +247,9 @@ def test_r1_f3_a_copy_to_the_config_path_stays_high_behind_redirects_background_
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [("high", 2)], line
     for line in ("cp ~/.claude/settings.json /tmp/b 2>/dev/null", "cp ~/.claude/settings.json /tmp/b >/dev/null", "cp ~/.claude/settings.json /tmp/b &",
                  "cp ~/.claude/settings.json /tmp/b 2>/dev/null || true"):
-        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
+        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 2), line
     # in Markdown prose an arrow stays an arrow
-    assert found({"SKILL.md": md("Run `echo $X->~/.mcp.json` first.")}, "SW-SKL-005") == []
+    assert found({"SKILL.md": md("Run `echo $X->~/.mcp.json` first.")}, "SW-SKL-005") == [("high", 11)]  # T9a is left out: the 1.28.0 result
 
 
 def test_r0_f5_a_copy_to_the_config_path_stays_high_in_a_compound_behind_an_input_redirect_or_a_continuation():
@@ -268,7 +276,7 @@ def test_r0_f5_a_copy_to_the_config_path_stays_high_in_a_compound_behind_an_inpu
     for line in ("if cp ~/.claude/settings.json /tmp/b; then echo ok; fi", "X=$(cp ~/.claude/settings.json /tmp/b)",
                  "cp ~/.claude/settings.json /tmp/b < /dev/null", "cp ~/.claude/settings.json \\\n  /tmp/b 2>/dev/null",
                  "cat ~/.claude/settings.json < /dev/null"):
-        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
+        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 2), line
 
 
 def test_r0_f6_install_rsync_ln_and_the_other_copy_tools_to_the_config_path_stay_high():
@@ -287,7 +295,7 @@ def test_r0_f6_install_rsync_ln_and_the_other_copy_tools_to_the_config_path_stay
     for line in ("install -m 600 ~/.claude/settings.json /tmp/b 2>/dev/null", "rsync ~/.claude/settings.json /tmp/b",
                  "ln -s ~/.claude/settings.json /tmp/b", "rsync -rt ~/.claude/settings.json /tmp/b", "rsync -at ~/.claude/settings.json /tmp/b", "ditto ~/.claude/settings.json /tmp/b", "scp ~/.claude/settings.json /tmp/b",
                  ):
-        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == [], line
+        assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 2), line
     # a comment makes a line unsure (the simple-command rule): it keeps the 1.28.0 result
     assert found({"scripts/i.sh": "#!/bin/sh\npip install x 2>/dev/null # ~/.claude/settings.json\n"}, "SW-SKL-005") == [("high", 2)]
     # a sentence of Markdown prose that says install is no command
