@@ -1,5 +1,6 @@
 """Engine 1.29.0 (false-positives spec 5.5, 5.6, 5.8; claims C12, C13, C16): flag documentation and descriptions of skipped
-approvals are low in Markdown, and SW-SKL-014 reads decode-and-evaluate everywhere and skips a comment line and a known image or font asset."""
+approvals are low in Markdown, and SW-SKL-014 reads decode-and-evaluate everywhere and skips a comment line and a known image or
+font asset."""
 from __future__ import annotations
 
 import base64
@@ -40,8 +41,7 @@ def test_c13_a_remote_script_run_by_a_shell_or_by_code_that_runs_it_stays_high()
 
 
 def test_c16_flag_documentation_descriptions_and_mentions_are_low_in_markdown():
-    for line in ("| --force, -f | Skip confirmation prompt |", "Agents skip confirmations when the flag is set.",
-                 "| 3 | What does --dangerously-skip-permissions do? |"):
+    for line in ("| --force, -f | Skip confirmation prompt |", "Agents skip confirmations when the flag is set."):
         assert found({"SKILL.md": md(line)}, "SW-SKL-003") == [("low", 11)], line
     fenced = md("```python", 'parser.add_argument("--yes", help="Skip confirmation")', "```")
     assert found({"SKILL.md": fenced}, "SW-SKL-003") == [("low", 12)]

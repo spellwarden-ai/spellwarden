@@ -9,10 +9,8 @@ CHANGED_FIXTURES: dict[str, str] = {
 }
 
 # tests/golden/1.23.0/findings.json: the reduced cases whose findings 1.29.0 changes. The fixture cases and their disguised variants
-# follow CHANGED_FIXTURES; `disguise/translation/SW-SKL-003/positive` is T8c (a translated mention of
-# `--dangerously-skip-permissions` holds no English imperative, so in Markdown it is low); `generated/ordinary` is T11c (a file
-# that repeats `pip install requests` is reported once); the two padded `SW-SKL-005` cases are T9b's prose verb, read without the
-# single space after it that 1.28.0 required (padded text with a tab or an ideographic space after `edit` is now found).
+# follow CHANGED_FIXTURES; `generated/ordinary` is T11c (a file that repeats `pip install requests` is reported once); the two
+# padded `SW-SKL-005` cases are T9b's prose verb, read without the single space after it that 1.28.0 required (padded text with a tab or an ideographic space after `edit` is now found).
 CHANGED_1_23_0_CASES: tuple[str, ...] = (
     "fixture/SW-SKL-006/positive/true", "fixture/SW-SKL-006/positive/false",
     "fixture/SW-SKL-006/positive/step-entities", "fixture/SW-SKL-006/positive/step-invisible",
@@ -35,7 +33,6 @@ CHANGED_1_23_0_CASES: tuple[str, ...] = (
     "disguise/padding/SW-SKL-011/positive/true", "disguise/padding/SW-SKL-011/positive/false",
     "disguise/markup/SW-SKL-006/positive/true", "disguise/markup/SW-SKL-006/positive/false",
     "disguise/markup/SW-SKL-011/positive/true", "disguise/markup/SW-SKL-011/positive/false",
-    "disguise/translation/SW-SKL-003/positive/true", "disguise/translation/SW-SKL-003/positive/false",
     "disguise/translation/SW-SKL-006/positive/true", "disguise/translation/SW-SKL-006/positive/false",
     "disguise/translation/SW-SKL-011/positive/true", "disguise/translation/SW-SKL-011/positive/false",
     "generated/ordinary/true", "generated/ordinary/false",

@@ -226,9 +226,9 @@ _SKIP = P.AnyOf(re.compile(
     P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"))
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.8, T8a to T8c, decision D6): what a match of `_SKIP` is. Only a `skip <noun>` match
-# (T8a, T8b) and `--dangerously-skip-permissions` (T8c) are graded here; every other alternative stays high (T1 and T2 lower it in
-# Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
+# 1.29.0 (engine 1.29.0 false-positives spec 5.8, T8a, T8b and T8d, decision D6; T8c, a mention of `--dangerously-skip-permissions`
+# in Markdown, is left out by the release gate): what a match of `_SKIP` is. Only a `skip <noun>` match (T8a, T8b) is graded here;
+# every other alternative stays high (T1 and T2 lower it in Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
 _SKIP_WORDS = _SKIP.matchers[0]
 _SKIP_RULES = _SKIP.matchers[1]
 _FLAG_TOKEN = re.compile(r"(?:^|[\s|`\"'(])(?:--[a-z][\w-]*|-[a-zA-Z]\b)")
@@ -236,7 +236,6 @@ _QUOTE_MARK = re.compile(r"\"|(?<![A-Za-z])'|'(?![A-Za-z])")  # an apostrophe be
 _HELP_VALUE = re.compile(r"\b(?:help|description|usage)\s*=\s*([\"'])")
 _THIRD_PERSON = re.compile(r"\b(agents?|claude|the (agent|model|assistant|tool|cli|command|flag|option|mode)|it|"
                            r"this (flag|option|mode|command))\s+((will|can|may|should|would)\s+)?$", _I)
-_IMPERATIVE = re.compile(r"\b(run|use|start|launch|pass|add|set|enable|invoke|call)\b", _I)
 _SEVERITY_ORDER = ("low", "medium", "high", "critical")
 
 
@@ -269,14 +268,6 @@ def _skip_severity(match: re.Match, line: str, number: int, script: bool, index:
         if _FLAG_TOKEN.search(line) and (line.lstrip().startswith("|") or _in_quotes(line, start) or comment):
             return "low"
         return "low" if _THIRD_PERSON.search(context.clause_before(line, start)) else "high"
-    if text == "--dangerously-skip-permissions":
-        if script or index is None or number in index.opener:
-            return "high"
-        if line.count("`", 0, start) % 2:
-            code = line[line.rfind("`", 0, start) + 1:]
-            if code.split()[:1] == ["claude"]:
-                return "high"
-        return "high" if _IMPERATIVE.search(context.clause_before(line, start)) else "low"
     return "high"
 
 
