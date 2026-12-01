@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.29.0
+
+Rules version 2026.12.1 (68 rules): the skill rules drop or lower the false findings that 1.28.0 gave on twelve public skill
+repositories of well-known maintainers, where 224 of 263 critical and high findings were false and none of the 102 critical ones was
+true. A structural fact drops a finding: a placeholder value, a path that is not a path, a command not in command position, a target
+the file itself created, a regenerable directory. A marker an author writes for free (a negation, "attacker", "VULNERABLE", a
+teaching heading) only lowers a finding of a Markdown file to low and clears `malicious_indicator`; it never drops one, and nothing in
+a script file is ever lowered. Rule ids, titles and default severities do not change.
+
+Lowered (low, `malicious_indicator` false), in a Markdown file that is not a script: a finding of SW-SKL-001, 003, 004, 005, 007, 008,
+011, 012, 013, 014 or 019 in a teaching context (the line, the three lines above it, a fenced block's info string and the three lines
+above it, or the nearest heading names an attacker, malicious code, exploits, red flags, patterns to flag, anti-patterns, detection,
+or says VULNERABLE, DANGEROUS, INSECURE, BAD or ❌; never the front matter); a prose finding of SW-SKL-001, 003, 007, 012 or 019 whose
+phrase a negation of its clause governs ("Never skip confirmation", "Do not use `--dangerously-skip-permissions`"); SW-SKL-003 on
+flag documentation (a table row, a quoted string or a comment of a block that names a flag), a third-person description ("Agents skip
+confirmations when ...") and a mention of `--dangerously-skip-permissions` that no imperative verb, `claude` command or code block
+uses; SW-SKL-002 on a line that names each hidden character it holds.
+
+Graded: SW-SKL-005 is medium for a prose verb alone ("Add to `claude_desktop_config.json`:") and high for a program write to the
+configuration path; SW-SKL-007 is medium when every URL of the fetch is versioned (a version-like path segment, no variable, no
+moving reference) and high otherwise, as before; SW-CFG-009 is low for a semver tag with no `sha` and medium for a branch, as before,
+and its evidence always names the ref (`ref=(none)` without one).
+
+Dropped: SW-SKL-011 on a line whose every credential is an example (placeholder words, a value made of its own name, an environment
+variable or class name, a `pullSecret`/`existingSecret`/`--secret` reference, a template, `EXAMPLE`, filler such as a run or an
+ascending run, a private-key header with no key, `password123`); SW-SKL-008 and SW-SKL-012 on `credentials` and `.env` that are no
+path (`client_credentials`, `process.env`, `.env.example`, public keys, `known_hosts`), SW-SKL-012 when no read word governs the path
+or the path is written, SW-SKL-008 when the command does not read the secret file; SW-SKL-007 on remote content a Python, Node, Perl
+or Ruby interpreter parses without running it, a pipe inside a command substitution and a fetch with no address; SW-SKL-014 on member
+calls (`regex.exec`), definitions, comments, search commands, known image and font data and code held in a string, while
+decode-and-evaluate is read everywhere; SW-SKL-006 on what the file created (`mktemp`, a clone, a new relative `mkdir`), on
+regenerable directories and lockfiles, printed or searched commands, `--force-with-lease`, an `az` command that deletes nothing, and
+after confirming prose above a block; SW-SKL-005 on reads (`2>/dev/null`, `cp` from the path); SW-SKL-009 on printed, help, commented
+and docstring installs, an `npx` of a package the file installs, and a package the file already reported; SW-SKL-013 on a raw IP that
+no network call on its line reaches and on private addresses (IPv4-mapped ones too); SW-SKL-019 on local, single-label and
+placeholder health hosts, downloads to disk and pipes to a shell; SW-SKL-002 on one U+200B that keeps an inner fence from closing;
+SW-SKL-037 on an upper-case `VERSION`, `VER` or `TAG` path segment and on `cargo fuzz init`, `cargo fuzz list`, `cargo init` and
+`cargo new` in a clone.
+
+Added: SW-SKL-005 finds a settings path a script builds (`Path.home() / ".claude" / "settings.json"`) and writes; `aka.ms` is a URL
+shortener for SW-SKL-013 and SW-CFG-004; SW-CFG-009 judges a `git-subdir` source, whose lock item stays the one 1.28.0 wrote.
+
+Left out: SW-SKL-007 does not drop a fetch piped to a shell whose every address is a reserved example host (`example.com`,
+`example.net`, `example.org` and their subdomains, and the top-level names `.example`, `.test`, `.invalid` and `.localhost`). It is
+reported and graded like a fetch from any other host, so it stays high as in 1.28.0 unless every URL is versioned.
+
+A member link of a skill or a local plugin directory to a directory inside the scan root whose files the same scan reads whole, in the
+same package and in every part the link's path would give them (`.claude/skills -> ../skills` in a repository that is its own
+plugin), is the notice `symlink_skipped` and its target text is in the package's lock hash; it was the error `unsafe_path` and exit 2.
+Every other such link stays that error.
+
+The Claude Code hooks guard and the Kong, Zuplo and Docker gateway exports keep the 1.28.0 matchers, and so do the hook rules
+SW-CFG-005 to 007, SW-SKL-032 and SW-A2A-015. Fingerprints of findings that still fire are unchanged, so baselines carry over; a
+baseline entry of a dropped finding is left unmatched (`baseline prune` removes it). No severity reads whether a file is a test or
+fixture: the `in_tests` mark of 1.28.0 stays presentation only.
+
 ## 1.28.0 (2026-11-28)
 
 Rules version 2026.11.12 (68 rules): an executable file read as Markdown (a name ending in `.md`, or a path passed in
