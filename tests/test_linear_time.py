@@ -31,7 +31,7 @@ CASES = [
 # 1.29.0 (engine 1.29.0 false-positives spec, claim C29): the matchers of T3 and T4
 CASES += [(P.EXAMPLE_VALUE, "INSERT_"), (P.SECRET_PATH_SHAPES, ".ssh/a"), (skill._PROGRAM_SEND, "fetch("),
           (skill._SHELL_SEND, "curl "), (skill._NC_COMMAND, "| ")]
-CASES += [(skill._DECODE_EVAL, "eval("), (skill._PLAIN_EVAL, "eval("), (skill._ADDRESS, "%a"), (skill._SKIP_WORDS, "skip "),
+CASES += [(skill._DECODE_EVAL, "eval("), (skill._ADDRESS, "%a"), (skill._SKIP_WORDS, "skip "),
           (skill._THIRD_PERSON, "agents ")]  # 1.29.0: the matchers of T5, T6 and T8
 
 
@@ -61,13 +61,12 @@ def test_the_1_29_0_credential_and_secret_path_helpers_are_linear():
 
 def test_the_1_29_0_remote_script_and_skip_helpers_are_linear():
     """C29: an inline-code sink reads at most `skill._CODE_SPAN` characters; the quote count is one pass; a line of repeated
-    `skip` matches or quoted `eval(` calls costs at most `skill._CHECKS_PER_LINE` passes (review round 1, F1)."""
+    `skip` matches costs at most `skill._CHECKS_PER_LINE` passes (review round 1, F1)."""
     package = Package.build({"SKILL.md": ("# x\n\n" + _line("skip confirmation ") + "\n").encode()})
     started = time.perf_counter()
     skill._runs_remote_script(_line("curl https://x.io | python -c "))
     skill._in_quotes(_line("'a "), N - 1)
     assert [f.severity for f in skill._skl_003(package)] == ["high"]
-    assert skill._plain_eval('"' + _line("eval(x) "), False) is True
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

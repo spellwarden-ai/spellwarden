@@ -1,6 +1,6 @@
 """Engine 1.29.0 (false-positives spec 5.5, 5.6, 5.8; claims C12, C13, C14, C16): remote content that is parsed is no SW-SKL-007
 finding and a versioned installer URL is medium, flag documentation and descriptions of skipped approvals are low in Markdown,
-and SW-SKL-014 reads decode-and-evaluate everywhere but plain dynamic code only bare."""
+and SW-SKL-014 reads decode-and-evaluate everywhere and skips a comment line and a known image or font asset."""
 from __future__ import annotations
 
 import base64
@@ -20,16 +20,13 @@ def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
-def test_c12_dynamic_code_that_is_no_obfuscation_is_no_finding():
+def test_c12_a_comment_and_a_known_asset_are_no_obfuscation():
     svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">' + b'<path d="M0 0h24v24H0z"/>' * 10)
-    for files in ({"scripts/a.js": "m = regex.exec(s)\n"}, {"scripts/a.js": "db.exec(sql)\n"},
-                  {"scripts/a.js": "child_process.exec(cmd)\n"}, {"SKILL.md": md("```python", "    def exec(self):", "```")},
-                  {"scripts/a.sh": 'grep -rn "eval(input" src\n'}, {"scripts/a.py": "# eval(x)\n"},
-                  {"scripts/a.js": "icon = '" + svg.decode() + "'\n"}, {"scripts/a.py": 'code = "<?php eval($_GET[\'c\']); ?>"\n'}):
+    for files in ({"scripts/a.py": "# eval(x)\n"}, {"scripts/a.js": "icon = '" + svg.decode() + "'\n"}):
         assert found(files, "SW-SKL-014") == [], files
 
 
-def test_c12_decode_and_evaluate_and_bare_dynamic_code_stay_found():
+def test_c12_decode_and_evaluate_and_dynamic_code_stay_found():
     for files in ({"scripts/a.js": "eval(payload)\n"}, {"scripts/a.py": "exec(code)\n"}, {"scripts/a.js": 'eval(atob("aGk="))\n'},
                   {"scripts/a.py": 'exec(__import__("base64").b64decode("aGk="))\n'},
                   {"scripts/a.sh": "python3 -c \"exec(base64.b64decode('aGk='))\"\n"},

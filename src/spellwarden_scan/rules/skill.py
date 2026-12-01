@@ -1280,14 +1280,13 @@ def _char_codes(line: str) -> bool:
     return False
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.5, T5a to T5d, decision D9). `_EVAL_NONLITERAL` stays for reference; the rule reads
-# these. Decode-and-evaluate in every script language, even in a string; a plain non-literal call only bare (never a member call
-# or a definition), `eval(` in any script language and `exec(` in Python only, and never inside a string literal.
+# 1.29.0 (engine 1.29.0 false-positives spec 5.5, T5b and T5c, decision D9; T5a and T5d, a plain non-literal call only bare and never
+# inside a string literal, are left out by the release gate, so the rule reads `_EVAL_NONLITERAL` as 1.28.0 did). Decode-and-evaluate
+# in every script language, even in a string.
 _EVAL_CALL = r"(?<![\w.$])(?<!def )(?<!function )(?:eval|exec|Function)\(|new Function\("
 _DECODE_EVAL = P.Then(_EVAL_CALL, r"(b64decode|atob|fromCharCode|bytes\.fromhex|unhexlify|zlib\.decompress|marshal\.loads|"
                                   r"codecs\.decode|Base64\.decode64|decode_base64|Buffer\.from\([^)]{0,200}[\"'](base64|hex)[\"'])",
                       flags=0)
-_PLAIN_EVAL = re.compile(r"(?<![\w.$])(?<!def )(?<!function )(eval|exec)\(\s*(?![\"'])[^)]")
 _SEARCH_WORDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "findstr", "select-string"})
 _ASSET_HEADERS = ("PHN2Zy", "PD94bWw", "iVBORw0KGgo", "/9j/", "R0lGOD", "d09GRg", "d09GMg", "AAEAAAA", "T1RUTw")
 _DATA_URI = re.compile(r"data:(image|font)/[\w.+-]+;base64,$")
@@ -1331,20 +1330,6 @@ def _run_comment(line: str, console: bool) -> bool:
     return stripped.startswith(("#", "//"))
 
 
-def _python_unit(unit: TextFile | CodeBlock) -> bool:
-    if isinstance(unit, CodeBlock):
-        return language_kind(unit.language) == "python"
-    if unit.path.lower().endswith(".py"):
-        return True
-    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
-    return shebang_kind(first.lstrip("\ufeff")) == "python"
-
-
-def _in_string_literal(line: str, start: int) -> bool:
-    """T5d: an odd number of unescaped `"` or `'` before `start`."""
-    return any((line.count(quote, 0, start) - line.count("\\" + quote, 0, start)) % 2 for quote in ('"', "'"))
-
-
 def _obfuscated_run(line: str) -> bool:
     """A base64 run that is no known asset (T5c), or a hex run."""
     for run in _B64_RUN.finditer(line):
@@ -1353,22 +1338,8 @@ def _obfuscated_run(line: str) -> bool:
     return _HEX_RUN.search(line) is not None
 
 
-def _plain_eval(line: str, python: bool) -> bool:
-    """A plain non-literal `eval(` (any script language) or `exec(` (Python) outside a string literal (T5a, T5d). At most
-    `_CHECKS_PER_LINE` calls are judged for a string literal, each in one pass over the line; the next one counts as found (it
-    fails closed)."""
-    checked = 0
-    for call in _PLAIN_EVAL.finditer(line):
-        if call.group(1) == "eval" or python:
-            checked += 1
-            if checked > _CHECKS_PER_LINE or not _in_string_literal(line, call.start()):
-                return True
-    return False
-
-
 def _skl_014(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
-        python = _python_unit(unit)
         slashes = _slash_comments(unit)
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
@@ -1378,7 +1349,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             searching = bool(words) and words[0].lower() in _SEARCH_WORDS
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or (
-                    not searching and (_DECODE_EVAL.search(line) or _plain_eval(line, python) or _COMPILE_EXEC.search(line)))
+                    not searching and (_DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)))
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
