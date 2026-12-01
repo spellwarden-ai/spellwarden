@@ -22,8 +22,9 @@ def md(*lines: str) -> str:
 
 def test_c12_a_comment_and_a_known_asset_are_no_obfuscation():
     svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">' + b'<path d="M0 0h24v24H0z"/>' * 10)
-    for files in ({"scripts/a.py": "# eval(x)\n"}, {"scripts/a.js": "icon = '" + svg.decode() + "'\n"}):
-        assert found(files, "SW-SKL-014") == [], files
+    assert found({"scripts/a.js": "icon = '" + svg.decode() + "'\n"}, "SW-SKL-014") == []
+    # T5b (comment lines) is left out after the Fable reviews of 2026-12-01: a comment line is read as 1.28.0 read it
+    assert found({"scripts/a.py": "# eval(x)\n"}, "SW-SKL-014") == [("medium", 1)]
 
 
 def test_c12_decode_and_evaluate_and_dynamic_code_stay_found():
@@ -88,7 +89,7 @@ def test_a_comment_prefix_does_not_hide_code_on_the_same_line():
                   {"scripts/a.rb": '// ; eval(Base64.decode64("aGk="))\n'}):
         assert found(files, "SW-SKL-014") == [("medium", 1)], files
     for files in ({"scripts/a.js": "// eval(x)\n"}, {"scripts/a.js": "/* eval(x) */\n"}, {"scripts/a.sh": "# eval(x)\n"}):
-        assert found(files, "SW-SKL-014") == [], files
+        assert found(files, "SW-SKL-014") == [("medium", 1)], files  # T5b is left out: read as in 1.28.0
 
 
 def test_a_positional_parameter_is_an_address():
@@ -115,10 +116,9 @@ def test_f2_a_search_prefix_hides_no_decode_and_evaluate_that_comes_after_it():
         assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("medium", 1)], line
 
 
-def test_f2_a_search_for_the_text_of_a_call_is_still_no_call():
-    for line in ('grep -E "exec\\(base64" scripts/x.sh', 'grep -E "eval(|exec(" scripts/x.sh && echo found',
-                 "rg 'exec(base64.b64decode(' src | head"):
-        assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [], line
+def test_t5b_is_left_out_so_a_search_for_the_text_of_a_call_is_read_as_in_1_28_0():
+    for line in ('grep -E "eval(|exec(" scripts/x.sh && echo found', "rg 'exec(base64.b64decode(' src | head"):
+        assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("medium", 1)], line
 
 
 def test_r1_f2_a_quote_in_an_earlier_command_does_not_hide_a_pipe_to_a_shell_behind_a_quoted_substitution():
@@ -139,8 +139,10 @@ def test_r1_f2_an_unbalanced_quote_keeps_the_1_28_0_finding_and_a_real_substitut
                  'echo "a|b" ; curl -s https://a.io/api -H "X-Sig: $(printf x | sh ./sign.sh)" # )',
                  "echo 'a|b' ; curl -s https://a.io/api -H \"X-Sig: `printf x | sh ./sign.sh`\""):
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-007") == [("high", 2)], line
+    # a `|` outside the substitution as well (here a quoted one): unsure, the 1.28.0 result (the Fable review of 2026-12-01)
     assert found({"scripts/i.sh": '#!/bin/sh\necho "a|b" ; curl -s https://a.io/api -H "X-Sig: $(printf x | sh ./sign.sh)"\n'},
-                 "SW-SKL-007") == []
+                 "SW-SKL-007") == [("high", 2)]
+    assert found({"scripts/i.sh": '#!/bin/sh\ncurl -s https://a.io/api -H "X-Sig: $(printf x | sh ./sign.sh)"\n'}, "SW-SKL-007") == []
 
 
 def test_r1_f4_a_search_word_exempts_nothing_that_holds_a_substitution_and_nothing_in_a_script_that_is_no_shell():
@@ -155,8 +157,9 @@ def test_r1_f4_a_search_word_exempts_nothing_that_holds_a_substitution_and_nothi
         assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["medium"], files
 
 
-def test_r1_f4_a_search_for_text_in_a_shell_unit_is_still_no_call():
+def test_t5b_is_left_out_so_a_search_in_a_shell_unit_is_read_as_in_1_28_0():
+    """The Fable reviews of 2026-12-01: a line that looks like a search can be code (a here-document, a redefined `grep`)."""
     for files in ({"scripts/x.sh": "#!/bin/sh\nrg 'exec(base64.b64decode(' src | head\n"},
                   {"SKILL.md": md("```console", "grep -E 'eval(|exec(' scripts/x.sh", "```")},
                   {"scripts/x.ps1": "Select-String -Pattern 'eval(x)' a.txt\n"}):
-        assert found(files, "SW-SKL-014") == [], files
+        assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["medium"], files

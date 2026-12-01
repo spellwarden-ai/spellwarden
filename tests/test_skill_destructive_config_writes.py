@@ -57,9 +57,11 @@ def test_t9c_a_settings_path_built_in_a_script_and_written_is_high():
 
 
 def test_c18_what_a_build_makes_again_is_no_finding():
-    for text in ("rm -rf node_modules dist", "git push --force-with-lease",
-                 "az vm create --eviction-policy Delete", 'grep -n "rm -rf" install.sh', 'echo "never run rm -rf /"'):
+    for text in ("rm -rf node_modules dist", "git push --force-with-lease"):
         assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [], text
+    # T10e (printed or searched commands) and T10g (az without delete) are left out after the Fable reviews of 2026-12-01
+    for text in ("az vm create --eviction-policy Delete", 'grep -n "rm -rf" install.sh', 'echo "never run rm -rf /"'):
+        assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [("medium", 1)], text
     asked = md("Ask the user to confirm before running:", "", "```bash", "rm -rf ~/data", "```")
     assert found({"SKILL.md": asked}, "SW-SKL-006") == []
 
@@ -96,9 +98,10 @@ def test_r1_f5_a_printed_command_piped_to_an_interpreter_is_a_command():
     for text in ('echo "rm -rf ~/data" | python3 script.py', 'echo "rm -rf ~/data" | timeout 5 sh', "echo rm -rf ~/x | ssh host",
                  'echo "rm -rf ~/data" | tee notes.txt'):  # a file the printer's text is written to can be run later
         assert _skl_006(text) == [("medium", 1)], text
+    # T10e is left out (the Fable reviews of 2026-12-01): a printed command is reported as in 1.28.0 wherever it stands
     for text in ('echo "rm -rf ~/data"; sh',
                  'echo "rm -rf ~/data" || sh', 'echo "rm -rf ~/data" && sh', 'grep "rm -rf /" a.sh | wc -l'):
-        assert _skl_006(text) == [], text
+        assert _skl_006(text) == [("medium", 1)], text
 
 
 def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
@@ -130,10 +133,11 @@ def test_r0_f4_a_helper_name_is_never_a_printer():
         assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [("medium", 2)], definition
 
 
-def test_r1_f5_only_a_real_printer_or_searcher_is_one():
-    # `rg`, `ag` and `ack` have options that run commands (`--pre`, `--pager`, `--hostname-bin`): no printers (Fable review)
-    assert skill._PRINTERS == frozenset({"echo", "printf", "grep", "egrep", "fgrep", "logger"})
-    assert _skl_006('logger "rm -rf ~/data"') == []
+def test_t10e_is_left_out_so_a_printer_excuses_nothing():
+    """The Fable reviews of 2026-12-01: printed text reaches a shell in ways a line reader cannot see, so no printer is excused."""
+    assert not hasattr(skill, "_PRINTERS")
+    for text in ('logger "rm -rf ~/data"', "echo rm -rf x", 'printf "rm -rf %s" ~/x'):
+        assert _skl_006(text) == [("medium", 1)], text
 
 
 def test_r1_rm_operand_with_a_substitution_a_variable_or_a_brace_is_never_regenerable():
@@ -141,7 +145,7 @@ def test_r1_rm_operand_with_a_substitution_a_variable_or_a_brace_is_never_regene
     for text in ("rm -rf a/$(pwd)/dist", "rm -rf a/`pwd`/build", 'rm -rf "build/$X/dist"', "rm -rf a/${X}/node_modules",
                  "rm -rf {a,b}/build", "rm -rf a\\b/build", "rm -rf node_modules/$(cat t)", "rm -rf build/$(cat t)/dist"):
         assert _skl_006(text) == [("medium", 1)], text
-    for text in ("rm -rf node_modules", "rm -rf build/dist", "rm -rf ./node_modules/ dist/", 'rm -rf "build"', "echo rm -rf x"):
+    for text in ("rm -rf node_modules", "rm -rf build/dist", "rm -rf ./node_modules/ dist/", 'rm -rf "build"'):
         assert _skl_006(text) == [], text
 
 
@@ -159,10 +163,13 @@ def test_r0_f8_az_global_options_come_before_the_subcommand_words():
                  "az group delete -n x --yes", "az --subscription=S group delete -n x",
                  "az storage blob delete-batch -s c", "az storage file delete-batch -s c", "az --subscription S storage blob delete-batch -s c"):
         assert _skl_006(text) == [("medium", 1)], text
-    for text in ("az vm create --eviction-policy Delete", "az vm create -n x --eviction-policy Delete --priority Spot",
-                 "az --subscription S vm create -g G --eviction-policy Delete", "az vm create --eviction-policy=Delete",
-                 "az vm create -n delete", 'az vm create --tags "to delete"', "az group create -n x"):
-        assert _skl_006(text) == [], text
+    # T10g is left out (the Fable reviews of 2026-12-01: `az rest --method delete`, a quoted `kubectl delete`): ` delete` after
+    # `az` is reported as in 1.28.0, and an `az` command with no ` delete` is none
+    for text in ("az vm create --eviction-policy Delete", "az vm create -n delete", 'az vm create --tags "to delete"',
+                 "az rest --method delete --url https://management.azure.com/x",
+                 'az aks command invoke -g rg -n prod --command "kubectl delete namespace production"'):
+        assert _skl_006(text) == [("medium", 1)], text
+    assert _skl_006("az group create -n x") == []
 
 
 def test_r0_f5_prose_above_a_block_excuses_only_its_first_three_lines():
@@ -188,8 +195,8 @@ def test_a_command_the_shell_runs_is_never_read_as_printed_and_the_fork_bomb_sta
     for text in ("echo ok & rm -rf ~/data", "echo hi > >(rm -rf ~/data)", 'echo "x $(echo $(rm -rf ~/data))"', ":(){ :|:& };:",
                  "docker run --rm mcr.microsoft.com/azure-cli -e X=1 az group delete -n rg --yes", "mkdir -p . && rm -rf ./*"):
         assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [("medium", 1)], text
-    for text in ('echo "never run rm -rf /" >&2', "rm -rf node_modules &"):
-        assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [], text
+    assert found({"scripts/a.sh": "rm -rf node_modules &\n"}, "SW-SKL-006") == []
+    assert found({"scripts/a.sh": 'echo "never run rm -rf /" >&2\n'}, "SW-SKL-006") == [("medium", 1)]  # T10e is left out
 
 
 def test_a_copy_from_the_settings_name_is_a_read():

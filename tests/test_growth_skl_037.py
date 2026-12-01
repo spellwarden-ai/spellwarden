@@ -816,76 +816,9 @@ def test_c22_an_upper_case_version_placeholder_segment_is_no_moving_reference():
         assert [f.location.line for f in run(body)] == [line_number(body, "curl -L")], segment
 
 
-def test_c22_cargo_fuzz_init_in_a_clone_runs_nothing_and_cargo_build_still_does():
-    for command in ("cargo fuzz init", "cargo fuzz list", "cargo init", "cargo new demo"):
-        assert run(fenced(f"git clone https://github.com/u/r && cd r && {command}")) == [], command
-    body = fenced("git clone https://github.com/u/r && cd r && cargo build")
-    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
-
-
-def _clone_then(command: str) -> str:
-    return fenced(f"git clone https://github.com/u/r && cd r && {command}")
-
-
-def test_c22_cargo_config_alias_makes_a_no_run_subcommand_a_run_of_the_clone():
-    # `--config alias.<name>=...` rebinds the subcommand to any command: `init` and `new` then run the clone's code
-    for command in ("""cargo --config 'alias.init="run"' init""", "cargo --config=alias.new=run new x",
-                    """cargo --config "alias.init='run'" init""", "cargo --config alias.new=run new x",
-                    "cargo --config=alias.new=run new x --vcs none"):
-        body = _clone_then(command)
+def test_t14b_is_left_out_so_any_cargo_command_in_a_clone_is_reported_as_in_1_28_0():
+    """T14b is left out after the Fable reviews of 2026-12-01: an alias, a `CARGO_` or `RUSTUP_` variable, a `PATH` or a toolchain set
+    anywhere can make `cargo init` run the clone's code, so every cargo command in a clone is a run of it, as in 1.28.0."""
+    for command in ("cargo fuzz init", "cargo fuzz list", "cargo init", "cargo new demo", "cargo build"):
+        body = fenced(f"git clone https://github.com/u/r && cd r && {command}")
         assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
-
-
-def test_c22_cargo_config_that_is_not_a_plain_key_value_is_no_exemption():
-    # a `--config <file>` loads a file of the clone that may hold an alias table: unsure, so the 1.28.0 report stays
-    for command in ("cargo --config ./alias.toml init", "cargo --config=./alias.toml new x"):
-        body = _clone_then(command)
-        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
-
-
-def test_c22_cargo_global_option_values_are_skipped_to_find_the_real_subcommand():
-    body = _clone_then("cargo -C ./crate run")
-    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
-    for command in ("cargo -C ./crate init", "cargo --color always new demo", "cargo --color=always new demo",
-                    "cargo -Z unstable-options init", "cargo --manifest-path ./Cargo.toml new demo",
-                    "cargo --target-dir ./out -j 2 init", "cargo --config net.offline=true init",
-                    "cargo --config=net.offline=true -C ./crate fuzz init"):
-        assert run(_clone_then(command)) == [], command
-    # a value that spells a no-run subcommand is no subcommand: `-C init` changes into a directory called init
-    body = _clone_then("cargo -C init build")
-    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
-    body = _clone_then("cargo --color new build")
-    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
-
-
-def test_c22_cargo_words_are_read_in_linear_time():
-    from spellwarden_scan.rules.growth_skl_037 import _cargo_words
-
-    size = 300_000
-    for tokens in (("--config", "alias." + "a" * size), ("-C", "-C") * (size // 2), ("--config=alias.x",) * (size // 8),
-                   ("--config", "k=v") * (size // 4) + ("init",), ("a" * size,)):
-        started = time.perf_counter()
-        _cargo_words(tokens)
-        assert time.perf_counter() - started < 1.0 * SPEED_FACTOR
-
-
-def test_c22_a_cargo_environment_variable_or_an_unplain_config_key_is_no_exemption():
-    """The review rounds of 2026-12-01: `CARGO_ALIAS_INIT=run`, a quoted or spaced key, an inline `alias` table and any key under
-    `alias` can rebind `init` or `new`, so the clone's code may run; only a plain dotted key such as `net.offline` is understood."""
-    for command in ("CARGO_ALIAS_INIT=run cargo init", "env CARGO_ALIAS_NEW=run cargo new x", "CARGO_HOME=./h cargo init",
-                    "cargo --config 'alias . init=\"run\"' init", "cargo --config '\"alias\".init=\"run\"' init",
-                    "cargo --config 'alias={init=\"run\"}' init", "cargo --config=alias=x new demo"):
-        body = _clone_then(command)
-        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], command
-    assert run(_clone_then("cargo --config net.offline=true init")) == []
-
-
-def test_c22_a_toolchain_variable_set_earlier_in_the_unit_or_an_include_key_is_no_exemption():
-    """The Fable review of 2026-12-01: `export CARGO_ALIAS_FUZZ=...` on an earlier line rebinds `cargo fuzz init`, a RUSTUP_ variable
-    chooses the cargo that runs, and `--config include=FILE` loads a file; each keeps the 1.28.0 report of the clone."""
-    for first in ('export CARGO_ALIAS_FUZZ="run --"', "RUSTUP_TOOLCHAIN=./evil"):
-        body = fenced(first, "git clone https://github.com/u/r && cd r && cargo fuzz init")
-        assert [f.location.line for f in run(body)] == [line_number(body, "git clone")], first
-    body = _clone_then("cargo -Zconfig-include --config include=evil.toml fuzz init")
-    assert [f.location.line for f in run(body)] == [line_number(body, "git clone")]
-    assert run(_clone_then("cargo fuzz init")) == []

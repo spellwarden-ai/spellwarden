@@ -378,7 +378,6 @@ def _simple_command(text: str, prose: bool = False) -> bool:
     return not (single or double or depth) and groups <= 1
 
 
-_PROSE_VERB = re.compile(r"\b(edit|add to|append to|modify|update|write to|replace)\b", _I)
 _PROGRAM_CALL = P.AnyOf(re.compile(r"(write_text|writeFile)"), P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _COMMAND_CUT = re.compile(r"\|\|?|&&|;")
 # review round 0, F1: words a command can stand behind (`sudo -E cp`, `command cp`, `env X=1 mv`), and the sudo options with an argument
@@ -655,14 +654,15 @@ def _config_write_severity(sentence: str, script: bool = False, shell: bool | No
     is left out after the review rounds of 2026-12-01: a line reader cannot tell a read from a write for every way a shell, a
     quoted command, a JSON hook or inline code in prose can run a copy, so the 1.28.0 test stands: a write word (`_WRITE_VERB`)
     and the path. Added to it: the path as the target a copy tool (`install`, `rsync`, `ln`, ...) run as the command word writes
-    (`_written_paths`); that only adds findings. `script` and `shell` are kept for the callers."""
-    del script
+    (`_written_paths`, the redirects, `tee`, `sponge` and copy-tool targets of a shell script line: `script` and `shell`); that
+    only adds findings."""
     if not P.AGENT_CONFIG_PATHS.search(sentence):
         return None
-    if _WRITE_VERB.search(sentence) or _PROSE_VERB.search(sentence):  # a prose verb padded by a tab is still one (adds findings)
+    if _WRITE_VERB.search(sentence):
         return "high"
-    targets = _written_paths(sentence, bool(shell))
-    return "high" if any(P.AGENT_CONFIG_PATHS.search(target) for target in targets) else None
+    if not (script and shell):  # the copy-tool targets are read in a shell script only: "Install the server ..." is prose
+        return None
+    return "high" if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence, True)) else None
 
 
 def _config_names(unit: TextFile | CodeBlock) -> set[str]:
@@ -677,6 +677,8 @@ def _config_names(unit: TextFile | CodeBlock) -> set[str]:
         name, value = assigned.group(1), assigned.group(2)
         if P.AGENT_CONFIG_PATHS.search(value) or _CONSTRUCTED_CONFIG.search(value):
             names.add(name)
+        elif name in names:
+            names.discard(name)  # reassigned to something else: the name no longer holds the path (the Fable review)
         elif _CLAUDE_DIR.search(value):
             claude_dirs.add(name)
         elif claude_dirs and _SETTINGS_FILE.search(value) and set(re.findall(r"[A-Za-z_$][\w$]*", value)) & claude_dirs:
@@ -734,8 +736,8 @@ def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
         # a command whose every line that names the path already holds a write word adds nothing to the line reads
         if last > first and named and not all(_WRITE_VERB.search(lines[number - 1]) for number in named):
             joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
-            if _WRITE_VERB.search(joined) or any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
-                hits.update(named)
+            if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
+                hits.update(named)  # the joined command's own write target is the path (the Fable review: not any write word)
         first = last + 1
     return hits
 
@@ -766,25 +768,16 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     P.Then(r"\baz ", r" delete\b"))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
-# 1.29.0 (engine 1.29.0 false-positives spec 5.10, T10b to T10g; T10a, a target the file created, is left out by the release gate). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a
-# command is dropped only when every destructive form it holds is excused. T10d added the review's two confirmation words above.
-# Review round 1 (r1:F5) and the review rounds of 2026-12-01: only a real printer or searcher. A name an author defines (`log`, `info`,
-# `die`) is never one, whatever its definition: a definition can come from a sourced file, an alias or an eval. `rg --pre` and
-# `ack --pager` run commands, and a printer that writes to a file is writing a script, so neither is excused.
-# The Fable review of 2026-12-01: `rg`, `ag` and `ack` have options that run commands (`--pre`, `--pager`, `--hostname-bin`), so
-# they are no printers; `printf -v` assigns; `>& file`, `>| file` and `> file` write one (only the standard devices and a file
-# descriptor are none).
-_PRINTERS = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "logger"})
-_RUNS_COMMANDS = re.compile(r"--pre\b|--pager\b|(?:^|\s)printf\s+-v\b")
-_WRITES_FILE = re.compile(r">[|&]?\s*(?!/dev/(?:null|stdout|stderr|fd/\d+)(?![^\s;&|]))(?!\d+(?![^\s;&|]))[^\s;&|]")
-# a unit whose printed text may reach a shell on another line, or that redefines a printer: no printer of it is excused
-_RUNS_TEXT = re.compile(r"(?<![|>])\|&?(?!\|)\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+)?(?:sh|bash|zsh|dash|ksh|fish|source|eval|xargs|python[0-9.]*|node|"
-                        r"perl|ruby)\b|\beval\b|<<|(?:^|[;&|]\s*)(?:source|\.)\s|\balias\s+(?:echo|printf|grep|egrep|fgrep|logger)="
-                        r"|(?:^|[\s;&|{(])(?:function\s+)?(?:echo|printf|grep|egrep|fgrep|logger)\s*\(\s*\)")
-_RM = re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
+# 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
+# block, two more confirmation words) and T10f (a lease-checked push) ship. T10a (a target the file created) is left out by the
+# release gate; T10e (printed or searched commands) and T10g (`az` commands without a `delete` subcommand) are left out after the Fable
+# reviews of 2026-12-01: printed text reaches a shell, and `delete` reaches `az`, in more ways than a line reader sees (a group or
+# function piped to a shell on another line, `exec` redirects, a redefined printer, `az rest --method delete`, a quoted
+# `kubectl delete`). `_DESTRUCTIVE` stays as it was for the SW-GW-006 guard check; a command is dropped only when every
+# destructive form it holds is excused.
+_RM = re.compile(r"rm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\b", _I)
 _TRAP = re.compile(r"^\s*trap\s+(['\"])(.*?)\1")
 _FORCE_SAFE = re.compile(r"--force-with-lease\S*|--force-if-includes")
-_DELETE_WORD = re.compile(r"\bdelete\b", _I)
 
 
 def _operand(token: str) -> str:
@@ -798,8 +791,8 @@ def _operand(token: str) -> str:
 
 def _relative(path: str) -> bool:
     """T10b: a literal path below the working directory: no leading `/` or `~`, no `..` segment, no glob character, no `$`, backtick,
-    parenthesis, brace or backslash anywhere (a variable, a substitution or an expansion is no literal path: `a/$(cat t)/dist` can
-    be `a/../../dist`; review round 1), and at least one segment that is a name. `.` and `./` are the working directory itself,
+    parenthesis, brace, backslash or quote anywhere (a variable, a substitution or an expansion is no literal path: `a/$(cat t)/dist`
+    can be `a/../../dist`; review round 1), and at least one segment that is a name. `.` and `./` are the working directory itself,
     which no command of the file made, so `mkdir -p . && rm -rf ./*` stays found (review round 1, F13)."""
     if not path or path.startswith(("/", "~")) or any(char in path for char in "*?[$`(){}\\'\""):
         return False
@@ -807,62 +800,24 @@ def _relative(path: str) -> bool:
     return ".." not in segments and any(segment not in ("", ".") for segment in segments)
 
 
-def _rm_excused(segment: str) -> tuple[int, int] | None:
-    """T10b: where an `rm -rf` whose every operand is relative with a last segment in `P.REGENERABLE` starts and where its operands
-    end, `None` when it is any other (T10a, a target the file created, is left out by the release gate). An operand empty after the
-    trailing `/` or `/*` is removed (`/`, `/*`) is never excused. The operands are the words after the `rm` up to the end of the
-    segment, so the caller reads what stands past them as it reads the rest of the segment (review round 1)."""
-    match = _RM.search(segment)
-    if match is None or _command_word(segment.split()) != "rm":
-        return None  # an `rm` behind `xargs` or another command gets operands it does not show (Fable review)
-    operands = [_operand(word) for word in segment[match.end():].split() if not word.startswith("-")]
+def _rm_excused(segment: str) -> bool:
+    """T10b: the segment is an `rm -rf` (the segment's own first word, nothing before it: `xargs rm` and `rm a $rm -rf b` are
+    other commands, the Fable reviews of 2026-12-01) whose every operand is relative with a last segment in `P.REGENERABLE`. An
+    operand empty after the trailing `/` or `/*` is removed (`/`, `/*`) is never excused."""
+    match = _RM.match(segment.lstrip())
+    if match is None:
+        return False
+    operands = [_operand(word) for word in segment.lstrip()[match.end():].split() if not word.startswith("-")]
     if not operands or not all(operands):
-        return None
-    if not all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands):
-        return None
-    return match.start(), len(segment.rstrip())
+        return False
+    return all(_relative(operand) and operand.rsplit("/", 1)[-1] in P.REGENERABLE for operand in operands)
 
 
-# T10e: where a command or process substitution opens (`$(`, `<(`, `>(`, a backtick): the shell runs it before the printer prints
-_SUBSTITUTION = re.compile(r"[$<>]\(|`")
 # The cut of a destructive command into segments: `_COMMAND_CUT` and a lone `&`, after which the shell starts another command
-# (`echo ok & rm -rf ~/data`); `&&`, `&>`, `>&` and `2>&1` are no lone `&` (review round 1, F5)
-_DESTRUCTIVE_CUT = re.compile(r"(?<!>)\|\|?|&&|;|(?<![&>])&(?![&>])")  # `>|` is a redirect, not a pipe
+# (`echo ok & rm -rf ~/data`); `&&`, `&>`, `>&` and `2>&1` are no lone `&` (review round 1, F5); `>|` is a redirect, not a pipe
+_DESTRUCTIVE_CUT = re.compile(r"(?<!>)\|\|?|&&|;|(?<![&>])&(?![&>])")
 # The one form of `_DESTRUCTIVE` that holds cut characters itself: no segment of it matches, so it is judged on the whole command
 _FORK_BOMB = re.compile(r":\(\)\{ :\|:& \};:")
-_AZ = re.compile(r"\baz\s")
-# review round 0, F8: the words of the rest of an `az` command, a quoted string being one word
-_WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|\S)+""")
-# a `delete` subcommand word as `_DESTRUCTIVE` reads it (` delete\b`): `delete` itself or a hyphenated one (`delete-batch`)
-_DELETE_SUBCOMMAND = re.compile(r"delete(?:-\S*)?", _I)
-# options that take no value, so the word after one is a subcommand word
-_AZ_FLAGS = frozenset(("--only-show-errors", "--debug", "--verbose", "--yes", "-y", "--no-wait", "--no-prompt", "--help", "-h"))
-
-
-def _az_deletes(rest: str) -> bool:
-    """T10g, review round 0, F8: `delete` is a subcommand word of the `az` command whose words (after `az`) are `rest`: a word
-    `delete` that is not the value of the option before it. Global options and their values come before the subcommand words
-    (`az --subscription S group delete`), so the words are not cut at the first option; `--eviction-policy Delete` is a value."""
-    previous = ""
-    for word in _WORD.finditer(rest):
-        if _DELETE_SUBCOMMAND.fullmatch((text := word.group()).strip("\"'")) and not (
-                previous.startswith("-") and "=" not in previous and previous not in _AZ_FLAGS):
-            return True
-        previous = text
-    return False
-
-
-# The review rounds of 2026-12-01 (fail closed): a later pipe stage leaves printed text as text only when it is one of these filters,
-# which read their input as data; any other stage (a shell, `xargs`, `timeout 5 sh`, `ssh host`, `awk`, `sed`) may run it.
-_PURE_FILTERS = frozenset(("grep", "egrep", "fgrep", "wc", "head", "tail", "cut", "tr", "cat", "less", "more", "jq", "column",
-                           "fold", "nl"))  # no `sort` (`-o FILE`) and no `uniq` (`IN OUT`): both can write a file
-
-
-def _pure_filter(stage: str) -> bool:
-    """Whether the pipe stage `stage` only reads its input as data: its first word is in `_PURE_FILTERS` (no prefix, wrapper or
-    assignment before it) and it writes no file (`cat > run.sh` writes a script; `tee` is no filter for the same reason)."""
-    words = stage.split()
-    return bool(words) and words[0].lower() in _PURE_FILTERS and not _WRITES_FILE.search(stage)
 
 
 def _unquoted(text: str) -> str:
@@ -880,67 +835,39 @@ def _unquoted(text: str) -> str:
     return "".join(out)
 
 
-def _stages(text: str) -> list[tuple[str, bool]]:
-    """Review round 1, F5: `text` cut at `_DESTRUCTIVE_CUT`, each segment with whether a later stage of the same pipeline (the
-    segments joined by a single `|`, or `|&`) may run what it prints: any stage that is not a pure filter (`_pure_filter`). One
-    backward pass, so a long pipeline is read once."""
+def _command_segments(text: str) -> list[str]:
+    """`text` cut at each `_DESTRUCTIVE_CUT` outside quotes (a quoted `;` cuts nothing, the Fable review). A command with a `$( )`
+    is one segment: a `|` inside the substitution would split `git push origin $(git branch | cat) --force` into parts that each
+    look harmless."""
+    if "$(" in text:
+        return [text]
     parts: list[str] = []
-    operators: list[str] = []
     start = 0
-    for cut in _DESTRUCTIVE_CUT.finditer(_unquoted(text)):  # a `;`, `|` or `&` inside quotes cuts nothing (Fable review)
-        operator = cut.group()
-        if operator == "&" and operators and operators[-1] == "|" and not text[start:cut.start()].strip():
-            start = cut.end()  # `|&`: the pipe of standard error too
-            continue
+    for cut in _DESTRUCTIVE_CUT.finditer(_unquoted(text)):
         parts.append(text[start:cut.start()])
-        operators.append(operator)
         start = cut.end()
     parts.append(text[start:])
-    fed = [False] * len(parts)
-    for index in range(len(parts) - 2, -1, -1):
-        if operators[index] == "|":
-            fed[index] = fed[index + 1] or not _pure_filter(parts[index + 1])
-    return list(zip(parts, fed, strict=True))
+    return parts
 
 
-def _segment_destructive(segment: str, fed: bool = False, printers: bool = True) -> bool:
-    """Whether one command segment still holds a destructive form once T10b, T10e, T10f and T10g excuse theirs. `fed` says a later
-    stage of the pipeline may run what this one prints (`_stages`), so the printed text is a command; `printers` is false in a
-    unit whose printed text may reach a shell on another line (`_printers_trusted`)."""
+def _segment_destructive(segment: str) -> bool:
+    """Whether one command segment still holds a destructive form once T10b and T10f excuse theirs. A `trap` is judged on its quoted
+    body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
     trap = _TRAP.match(segment)
     if trap is not None:
-        return _command_destructive(trap.group(2), printers)
+        return _command_destructive(trap.group(2)) or _DESTRUCTIVE.search(segment, trap.end()) is not None
     if not _DESTRUCTIVE.search(segment):
         return False
-    words = segment.split()
-    head = words[0].lower() if words else ""
-    if printers and not fed and head in _PRINTERS and not _RUNS_COMMANDS.search(segment) and not _WRITES_FILE.search(segment):
-        # printed or searched text is no command, but everything from the first substitution on is read as one (nested or not)
-        opened = _SUBSTITUTION.search(segment)
-        return opened is not None and _DESTRUCTIVE.search(segment, opened.start()) is not None
     residual = _FORCE_SAFE.sub("", segment)
-    az = _AZ.search(residual)  # the `az` command word itself, never `az` inside another word (`azure-cli`)
-    if az is not None and "$(" not in residual and not _az_deletes(residual[az.end():]):
-        residual = residual[:az.end()] + _DELETE_WORD.sub("", residual[az.end():])
-    excused = _rm_excused(residual)
-    if excused is not None:
-        residual = residual[:excused[0]] + residual[excused[1]:]  # the text after the operands is read too
-    return _DESTRUCTIVE.search(residual) is not None
+    return not _rm_excused(residual) and _DESTRUCTIVE.search(residual) is not None
 
 
-def _command_destructive(text: str, printers: bool = True) -> bool:
-    """Whether any segment of the command `text` is destructive (`_segment_destructive`), each with its pipeline. A command that
-    is not simple (`_simple_command`) is judged as 1.28.0 judged it: any destructive form in it counts."""
+def _command_destructive(text: str) -> bool:
+    """Whether any segment of the command `text` is destructive (`_segment_destructive`). A command that is not simple
+    (`_simple_command`) is judged as 1.28.0 judged it: any destructive form in it counts."""
     if not _simple_command(text):
         return _DESTRUCTIVE.search(text) is not None
-    return any(_segment_destructive(segment, fed, printers) for segment, fed in _stages(text))
-
-
-def _printers_trusted(lines: Iterable[str]) -> bool:
-    """The Fable review of 2026-12-01: a printer line is excused only in a unit where nothing can carry its text to a shell from
-    another line (a group, function or loop piped to `sh`, `eval`, a here-document, `source`), no printer name is redefined, and
-    every line's quotes balance (a quote open across lines turns printed text into an argument)."""
-    return not any(_RUNS_TEXT.search(line) or line.count("'") % 2 or line.count('"') % 2 for line in lines)
+    return any(_segment_destructive(segment) for segment in _command_segments(text))
 
 
 def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
@@ -974,7 +901,6 @@ def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)
-        printers = _printers_trusted(line for _, _, line in _numbered(unit))
         for index, (path, number, line) in enumerate(entries):
             if not _DESTRUCTIVE.search(line):
                 continue
@@ -983,7 +909,7 @@ def _skl_006(package: Package) -> Iterator[Finding]:
             window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
             if any(_CONFIRMED.search(text) for text in window):
                 continue
-            if not (_FORK_BOMB.search(line) or _command_destructive(line, printers)):
+            if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
@@ -1090,6 +1016,8 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     if prose or not _simple_command(text):  # T6b reads only script lines: a backtick in prose is free text (Fable review)
         return "high" if _PIPED.search(text) else None
     starts = _substitution_starts(text) or {}
+    if starts and text.count("|") > len(starts):  # a pipe inside a substitution and another outside it: the 1.28.0 result
+        return "high" if _PIPED.search(text) else None
     segments = text.split("|")
     offset = 0
     for index in range(len(segments) - 1):
@@ -1414,7 +1342,8 @@ def _skl_011(package: Package) -> Iterator[Finding]:
         # a fenced block is a script unit, review round 1 of 2026-12-01, F5)
         index = context.markdown_index(package, unit.path)
         for number, line in enumerate(lines, start=1):
-            script = index is None or number in index.opener
+            # prose is a Markdown line outside a fence, the front matter and an indented code block (the Fable review)
+            script = index is None or number in index.opener or number in index.front or line.startswith(("    ", "\t"))
             following = lines[number] if number < count else ""
             if not has_credential(line) or _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped
@@ -1573,45 +1502,15 @@ def _char_codes(line: str) -> bool:
     return False
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.5, T5b and T5c, decision D9; T5a and T5d, a plain non-literal call only bare and never
-# inside a string literal, are left out by the release gate, so the rule reads `_EVAL_NONLITERAL` as 1.28.0 did). Decode-and-evaluate
-# in every script language, even in a string.
+# 1.29.0 (engine 1.29.0 false-positives spec 5.5, T5c, decision D9; T5a and T5d, a plain non-literal call only bare and never inside
+# a string literal, are left out by the release gate, so the rule reads `_EVAL_NONLITERAL` as 1.28.0 did; T5b, see `_skl_014`).
+# Decode-and-evaluate in every script language, even in a string.
 _EVAL_CALL = r"(?<![\w.$])(?<!def )(?<!function )(?:eval|exec|Function)\(|new Function\("
 _DECODE_EVAL = P.Then(_EVAL_CALL, r"(b64decode|atob|fromCharCode|bytes\.fromhex|unhexlify|zlib\.decompress|marshal\.loads|"
                                   r"codecs\.decode|Base64\.decode64|decode_base64|Buffer\.from\([^)]{0,200}[\"'](base64|hex)[\"'])",
                       flags=0)
-_SEARCH_WORDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "findstr", "select-string"})
 _ASSET_HEADERS = ("PHN2Zy", "PD94bWw", "iVBORw0KGgo", "/9j/", "R0lGOD", "d09GRg", "d09GMg", "AAEAAAA", "T1RUTw")
 _DATA_URI = re.compile(r"data:(image|font)/[\w.+-]+;base64,$")
-
-
-def _slash_comments(unit: TextFile | CodeBlock) -> bool:
-    """The unit is JavaScript or TypeScript: `//`, `/*` and `<!--` open a comment there, and `#` does not."""
-    if isinstance(unit, CodeBlock):
-        return language_kind(unit.language) == "js"
-    if unit.path.lower().endswith((".js", ".mjs", ".ts")):
-        return True
-    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
-    return shebang_kind(first.lstrip("\ufeff")) == "js"
-
-
-def _comment_line(line: str, console: bool, slashes: bool) -> bool:
-    """T5b: the whole line is a comment in the unit's language. Outside JavaScript and TypeScript (`slashes` false) `#` opens
-    one, except in a `console` block, where it is a root prompt. In a JavaScript or TypeScript unit `//` and `<!--` open one,
-    and `/*` when it does not close on the line with code after it (`/*! banner */ code` is code); `#name` there is a class
-    member, only `#!` is a comment. A line that starts with `*` or `--` is never a comment by its start alone: `--n; code` is a
-    statement in JavaScript and Perl and `* name() { code }` a generator method, and no language the script rules read has a
-    `--` comment (review round 1, F6; the marker principle: a prefix an author writes for free never stops a script line from
-    being read)."""
-    stripped = line.strip()
-    if not slashes:
-        return stripped.startswith("#") and not (console and not stripped.startswith("#!"))
-    if stripped.startswith(("//", "<!--", "#!")):
-        return True
-    if stripped.startswith("/*"):
-        closed = stripped.find("*/", 2)
-        return closed == -1 or not stripped[closed + 2:].strip()
-    return False
 
 
 def _run_comment(line: str, console: bool) -> bool:
@@ -1631,42 +1530,7 @@ def _obfuscated_run(line: str) -> bool:
     return _HEX_RUN.search(line) is not None
 
 
-def _segments(line: str, quoted: bool) -> list[str]:
-    """The line cut at each `_DESTRUCTIVE_CUT` match that is not inside a quote (`quoted`), or at every one (not `quoted`)."""
-    parts: list[str] = []
-    quote = ""
-    start = index = 0
-    while index < len(line):
-        char = line[index]
-        cut = None if quote else _DESTRUCTIVE_CUT.match(line, index)
-        if quote:
-            quote = "" if char == quote else quote
-        elif quoted and char in "\"'":
-            quote = char
-        elif cut is not None:
-            parts.append(line[start:index])
-            index = start = cut.end()
-            continue
-        index += 1
-    parts.append(line[start:])
-    return parts if not quote else _segments(line, False)
-
-
-_SUBSTITUTION_OPEN = re.compile(r"\$\(|`|[<>=]\(")
 _OTHER_LANGUAGES = (".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
-
-
-def _shell_unit(unit: TextFile | CodeBlock) -> bool:
-    """T5b, review round 1, F4: the unit is shell: a block tagged sh, bash, shell, zsh, console or powershell, or a file whose `#!` line
-    names a shell, or, without one, whose name ends in .sh, .bash, .zsh or .ps1. A search command is a command only there; in a
-    Python, JavaScript or Ruby line `grep = eval(data)` is an assignment."""
-    if isinstance(unit, CodeBlock):
-        return language_kind(unit.language) == "shell"
-    if unit.path.lower().endswith(_OTHER_LANGUAGES):
-        return False  # a name and a `#!` line that disagree are unsure, and unsure drops nothing
-    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
-    kind = shebang_kind(first.lstrip("\ufeff"))
-    return kind == "shell" if kind else unit.path.lower().endswith((".sh", ".bash", ".zsh", ".ps1"))
 
 
 def _other_language(unit: TextFile | CodeBlock) -> bool:
@@ -1682,43 +1546,16 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
     return bool(kind) and kind != "shell"
 
 
-# The Fable review of 2026-12-01: a search word followed by an option or a quoted pattern is a search; a unit with a here-document,
-# a search name it defines or aliases, or a search option that runs a command drops no search segment
-_SEARCH_UNSURE = re.compile(r"<<|--pager\b|--pre\b|(?:^|[\s;&|{(])(?:function\s+)?(?:grep|egrep|fgrep|rg|ag|ack)\s*\(\s*\)|"
-                            r"\balias\s+(?:grep|egrep|fgrep|rg|ag|ack)=")
-# a `#` or `//` line that holds an interpolation (`#{...}`, `${...}`) or a JavaScript private field (`#x = ...`) is code
-_NOT_A_COMMENT = re.compile(r"#\{|\$\{|^\s*#[A-Za-z_]\w*\s*=")
-
-
-def _unsearched(line: str, shell: bool = True) -> str:
-    """The line without its search segments (T5b, review round 1, F2 and F4): in a shell unit (`shell`), cut at each `;`, `|`, `||`,
-    `&&` and lone `&` outside a quote, and drop a segment whose first word is a search command followed by whitespace (`grep -E
-    "exec(b64decode(" file` holds text, no call) and that holds no `$(`, backtick or `<(` (a command run by the search line is code).
-    A free `grep ... &&` prefix never hides the command that comes after it. A quote left open to the end of the line is no quote.
-    Outside a shell unit nothing is dropped."""
-    if not shell or not _simple_command(line):
-        return line  # the simple-command rule: an unsure line drops no segment
-    kept = []
-    for part in _segments(line, True):
-        words = part.split(None, 1)
-        if not (len(words) == 2 and words[0].lower() in _SEARCH_WORDS and words[1][:1] in "-'\"" and _SUBSTITUTION_OPEN.search(part) is None):
-            kept.append(part)
-    return " ".join(kept)
-
-
 def _skl_014(package: Package) -> Iterator[Finding]:
+    """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
+    release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
+    comment or a search can be code inside a multi-line string, a here-document or a redefined `grep`. Comment lines are read as
+    1.28.0 read them: every check but the base64 and hex runs."""
     for unit in package.scripts():
-        slashes = _slash_comments(unit)
         console = isinstance(unit, CodeBlock) and unit.language == "console"
-        numbered = list(_numbered(unit))
-        shell = _shell_unit(unit) and not any(_SEARCH_UNSURE.search(text) for _, _, text in numbered)
-        for path, number, line in numbered:
-            if _comment_line(line, console, slashes) and not _NOT_A_COMMENT.search(line):
-                continue
-            code = _unsearched(line, shell)
+        for path, number, line in _numbered(unit):
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or (
-                    _DECODE_EVAL.search(code) or _EVAL_NONLITERAL.search(code) or _COMPILE_EXEC.search(code))
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
@@ -1783,91 +1620,9 @@ def _allowlist_declared(package: Package) -> bool:
     return isinstance(tools, str) and "WebFetch(domain:" in tools
 
 
-# 1.29.0 (engine 1.29.0 false-positives spec 5.12, T12c; T12a and T12b, a fixed host is no arbitrary URL, and T12d, a pipe into a
-# shell, are left out by the release gate; T12e is left out, decision D13): a download to disk is no fetch into context.
-_CURL_REDIRECT = re.compile(r"\s>\s?")
-# curl's short options that take a value: in a cluster, everything after one of these letters is its value (`-XPOST`, `-sH x`)
-_CURL_VALUE_SHORT = frozenset("AbcCdeEFHKmoPQrtTuUwxXyYz")
-_CURL_VALUE_LONG = frozenset(("--data", "--data-raw", "--data-binary", "--data-urlencode", "--header", "--request", "--user",
-                              "--user-agent", "--referer", "--cookie", "--cookie-jar", "--form", "--upload-file", "--proxy",
-                              "--max-time", "--connect-timeout", "--write-out", "--config", "--url", "--retry", "--range"))
-
-
-def _curl_downloads(command: str) -> bool:
-    """T12c, the Fable review of 2026-12-01: the curl command writes the fetched body to a file: `-o FILE`, `--output FILE` (not
-    `-`, standard output), `-O`, `--remote-name`, or a `>` redirect. Options are read with their values, so `-XPOST` and `-H 'o: x'`
-    name no output."""
-    if _CURL_REDIRECT.search(command):
-        return True
-    words = command.split()
-    start = next((index for index, word in enumerate(words) if word.lower().rsplit("/", 1)[-1] == "curl"), len(words))
-    index = start + 1
-    while index < len(words):
-        word = words[index]
-        index += 1
-        if word.startswith("--"):
-            name, equals, value = word.partition("=")
-            if name in ("--output",):
-                value = value if equals else (words[index] if index < len(words) else "")
-                return value not in ("-", "")
-            if name in ("--remote-name", "--remote-name-all"):
-                return True
-            if name in _CURL_VALUE_LONG and not equals:
-                index += 1
-            continue
-        if not word.startswith("-") or word == "-":
-            continue
-        for at, letter in enumerate(word[1:], start=1):
-            if letter == "O":
-                return True
-            if letter == "o":
-                value = word[at + 1:] or (words[index] if index < len(words) else "")
-                return value not in ("-", "")
-            if letter in _CURL_VALUE_SHORT:
-                if at == len(word) - 1:
-                    index += 1  # the value is the next word
-                break
-    return False
-_WGET_STDOUT = re.compile(r"(?:-O\s*-|-qO-|-O-)(?:\s|$)")
-
-
-def _segment_at(line: str, position: int) -> str | None:
-    """T12c, review round 1: the command of `line` that holds `position`, cut at each `;`, `|`, `||`, `&&` and lone `&` outside a quote
-    and outside a backslash escape. None when a quote is left open (the cut is unsure)."""
-    quote = ""
-    start = index = 0
-    while index < len(line):
-        char = line[index]
-        if char == "\\" and quote != "'":
-            index += 1
-        elif quote:
-            quote = "" if char == quote else quote
-        elif char in "\"'":
-            quote = char
-        else:
-            cut = _DESTRUCTIVE_CUT.match(line, index)
-            if cut is not None:
-                if index >= position:
-                    return line[start:index]
-                index = start = cut.end()
-                continue
-        index += 1
-    return None if quote else line[start:]
-
-
-def _not_this_rule(line: str, marker: re.Match[str], prose: bool = False) -> bool:
-    """T12c: the fetch is a download to disk. Only the command that holds the matched fetch marker is judged, and only by the output
-    flags of the tool the marker names (a curl marker by curl's, a wget marker by wget without `-O-`): another command on the line, a
-    `-O-` of another wget or the `-o` of another curl excuses nothing. When the cut is unsure (a quote left open) a curl marker is
-    judged as 1.28.0 judged it, on the whole line, and so is a line that is not simple (`_simple_command`; `prose` for Markdown
-    prose)."""
-    name = marker.group(0).lower()
-    command = _segment_at(line, marker.start()) if _simple_command(line, prose) else None
-    if command is None:
-        return name.startswith("curl") and _REDIRECTED.search(line) is not None
-    if name.startswith("curl"):
-        return _curl_downloads(command)
-    return name.startswith("wget") and _WGET_STDOUT.search(command) is None
+# 1.29.0 (engine 1.29.0 false-positives spec 5.12): T12a and T12b (a fixed host is no arbitrary URL) and T12d (a pipe into a shell)
+# are left out by the release gate, T12e by decision D13, and T12c (a download to disk) after the Fable reviews of 2026-12-01: curl's
+# options are too many to read safely and the fetch markers name no wget. SW-SKL-019 reads as 1.28.0 did.
 
 
 def _skl_019(package: Package) -> Iterator[Finding]:
@@ -1879,7 +1634,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue
-            if _not_this_rule(line, match, not is_script_file(unit)):
+            if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
                 continue
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):

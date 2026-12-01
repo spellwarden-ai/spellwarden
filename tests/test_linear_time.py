@@ -90,14 +90,12 @@ def test_the_1_29_0_destructive_and_config_write_helpers_are_linear():
                                   "function log" + " " * N + "{", "log() {" + "a" * N, "log() { " + "echo ;" * 100_000 + " }"],
                          ids=lambda text: f"{text[:14]!r}x{len(text)}")
 def test_review_round_1_the_destructive_segment_helpers_read_a_line_once(text):
-    """Review round 1 (r1:F5, rm operand, r0:F8): the pipeline flags are one backward pass, a stage is read once, the `az` words
-    are read once, an operand is a character scan, and the simple-command test is one pass."""
+    """Review round 1: a command is cut once, an `rm` operand is a character scan, and the simple-command test is one pass."""
     started = time.perf_counter()
     skill._command_destructive(text)
-    skill._segment_destructive(text, True)
-    skill._az_deletes(text)
-    skill._stages(text)
-    skill._pure_filter(text)
+    skill._segment_destructive(text)
+    skill._command_segments(text)
+    skill._rm_excused(text)
     skill._simple_command(text)
     assert time.perf_counter() - started < BUDGET_SECONDS
 
@@ -138,28 +136,11 @@ def test_review_round_1_f2_the_one_quote_aware_pass_of_sw_skl_007_reads_a_comman
                                   "grep " + "$(" * 150_000, "grep " + "`" * N, "grep " + "<(" * 150_000, "grep" + " " * N + "a", "grep " + "a" * N,
                                   "grep '" + "a;" * 150_000, "grep \"" + "a|" * 150_000, "grep a & " * 100_000],
                          ids=lambda text: f"{text[:14]!r}x{len(text)}")
-def test_review_round_1_f4_the_search_segment_helper_reads_a_line_once(text):
-    """Review round 1, F4: `_unsearched` cuts the line in one pass and tests each segment's first word and its three substitution
-    openers by a bounded search."""
+def test_review_round_1_f4_sw_skl_014_reads_a_search_line_once(text):
+    """SW-SKL-014 reads a long search-shaped line in one pass (T5b, the search-segment drop, is left out)."""
+    package = Package.build(make_package({"SKILL.md": b"---\nname: x\ndescription: y\n---\n", "scripts/a.sh": text + "\n"}))
     started = time.perf_counter()
-    skill._unsearched(text, True)
-    skill._unsearched(text, False)
-    assert time.perf_counter() - started < BUDGET_SECONDS
-
-
-@pytest.mark.parametrize("text", ["curl -s https://x.io " + "'" * N, "curl -s https://x.io " + '"' * N, "curl -s https://x.io " + ";" * N,
-                                  "curl -s https://x.io " + "|" * N, "curl -s https://x.io " + "&&" * 150_000, "curl -s https://x.io " + "\\" * N,
-                                  "curl -s https://x.io " + "-o " * 100_000, "curl -s https://x.io " + "> " * 150_000, "curl -s https://x.io " * 15_000,
-                                  "curl -s https://x.io " + "a" * N, "wget " + "-O- " * 75_000 + "curl -s https://x.io"],
-                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
-def test_review_round_1_t12c_the_download_helper_reads_one_command_segment_once(text):
-    """Review round 1 (T12c): the command segment that holds the fetch marker is found in one pass and its output flags are one
-    bounded search each."""
-    started = time.perf_counter()
-    marker = skill._FETCH_MARKER.search(text)
-    assert marker is not None
-    skill._not_this_rule(text, marker)
-    skill._not_this_rule(text + " | curl -s https://y.io", marker)
+    list(skill._skl_014(package))
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

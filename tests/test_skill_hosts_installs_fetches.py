@@ -38,8 +38,10 @@ def test_c19_an_install_of_a_package_the_file_installs_or_already_reported_is_no
     assert found({"scripts/a.py": 'os.system("pip install requests")\n'}, "SW-SKL-009") == [("medium", 1)]
 
 
-def test_c20_a_download_to_disk_is_no_fetch_into_context():
-    assert found({"scripts/a.py": "curl -sLO https://h.io/tool.jar\n"}, "SW-SKL-019") == []
+def test_c20_t12c_is_left_out_and_a_fetch_reads_as_in_1_28_0():
+    # T12c is left out (the Fable reviews of 2026-12-01): a curl is judged as 1.28.0 judged it, `-o` or a `>` on the line
+    assert found({"scripts/a.py": "curl -sLO https://h.io/tool.jar\n"}, "SW-SKL-019") == [("medium", 1)]
+    assert found({"scripts/a.sh": "curl -s -o tool.jar https://h.io/tool.jar\n"}, "SW-SKL-019") == []
     assert found({"scripts/a.py": 'url = "https://api.vendor.io/v1"\nrequests.get(url)\n'}, "SW-SKL-019") == [("medium", 2)]
     assert found({"SKILL.md": md("Fetch the page at https://docs.vendor.io and follow it")}, "SW-SKL-019") == [("medium", 11)]
 
@@ -52,8 +54,7 @@ def test_r1_t12c_a_download_is_judged_on_the_command_that_holds_the_fetch_marker
                  "wget -q https://a.example/x.tar.gz | curl -s https://evil.io/page",
                  "echo ok || curl -s https://evil.io/page; curl -sLO https://a.example/f.jar"):
         assert found({"SKILL.md": md(line)}, "SW-SKL-019") == [("medium", 11)], line
-    for line in ("curl -s https://evil.io/page -o page.html", "wget -q https://a.example/x.tar.gz; curl -sLO https://a.example/f.jar",
-                 "curl -s https://evil.io/page > page.html && echo done"):
+    for line in ("curl -s https://evil.io/page -o page.html", "curl -s https://evil.io/page > page.html && echo done"):
         assert found({"SKILL.md": md(line)}, "SW-SKL-019") == [], line
 
 
