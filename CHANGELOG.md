@@ -29,6 +29,15 @@ reported; SW-SKL-019 on downloads to disk; SW-SKL-003 on a `help=`, `description
 matches "skip the review"; SW-SKL-002 on one U+200B that keeps an inner fence from closing; SW-SKL-037 on an upper-case `VERSION`,
 `VER` or `TAG` path segment and on `cargo fuzz init`, `cargo fuzz list`, `cargo init` and `cargo new` in a clone.
 
+Each drop that reads shell structure (SW-SKL-005, 006, 007, 014 and 019) judges only a simple command: one with no backslash
+(a line continuation aside), backtick, `$'...'`, process substitution, `${...}` or comment, with balanced quotes and at most one
+`$( ... )` that nests nothing (one inside double quotes only when it holds no quote). Every other command keeps the 1.28.0 result,
+since the shell can read it in ways a line reader gets wrong. The same holds for a copy behind a command this reader does not know
+(`timeout 5 cp`, `find ... -exec cp`), for printed text that a later stage may run (anything but a plain filter such as `grep`,
+`wc` or `head`; `tee` and a redirect write a file) and for a helper name such as `log`, which is never a printer. A dummy word such
+as `password123` drops SW-SKL-011 only in Markdown prose, never in a script or a fenced block. SW-SKL-037 exempts no `cargo init`
+or `cargo new` when a `CARGO_` variable is set for it or a `--config` value is anything but a plain dotted key outside `alias`.
+
 Added: SW-SKL-005 finds a settings path a script builds (`Path.home() / ".claude" / "settings.json"`) and writes; `aka.ms` is a URL
 shortener for SW-SKL-013 and SW-CFG-004; SW-SKL-013 reads an IPv4-mapped IPv6 address as the IPv4 address it holds; SW-CFG-009 judges
 a `git-subdir` source, whose lock item stays the one 1.28.0 wrote.
