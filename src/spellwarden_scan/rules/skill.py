@@ -847,52 +847,90 @@ _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
 
 
-def _open_substitution_end(segment: str, closers: str) -> int:
-    """T6b: where the source of a pipe stage may start: after the `$(` or backtick of `segment` still open at its end. A `$(` or
-    backtick inside single quotes or after a backslash is text, not a substitution; one that nothing after the `|` closes (`closers`:
-    the closing characters found there) is no substitution either (review round 1, F4: text the author writes for free never drops a finding)."""
-    opens: list[tuple[str, int]] = []
-    single = double = False
-    index, size = 0, len(segment)
+class _Frame:
+    """One open `$(`, backtick or plain `(` of `_substitution_starts`: `saved` is the double-quote state it was opened in (a
+    substitution starts with no quote open), `sub` the record `[where its text starts, closed]` of the innermost
+    substitution the frame sits in (its own for a `$(` or backtick, `[0, False]` for a plain `(` outside any)."""
+
+    __slots__ = ("kind", "saved", "sub")
+
+    def __init__(self, kind: str, saved: bool, sub: list) -> None:
+        self.kind, self.saved, self.sub = kind, saved, sub
+
+
+def _substitution_starts(text: str) -> dict[int, int] | None:
+    """T6b, review round 1, F2: one left to right pass over the whole command. It tracks single quotes, double quotes, `$'...'` with its
+    backslash escapes, a backslash outside single quotes, and an unquoted `#` at a word start, which opens a comment: the pass stops
+    there. A `$(` or backtick opens a substitution only unquoted (or inside double quotes) and counts only when the same pass finds its
+    closer, unquoted and before any comment. The result maps the index of each `|` that is unquoted and inside such a substitution to
+    where the substitution's text starts; every other `|` is absent (the source of its pipe is read from the segment start, as in
+    1.28.0). None when the pass is unsure (a quote still open at the end): the caller then keeps the 1.28.0 result."""
+    frames: list[_Frame] = []
+    pipes: list[tuple[int, list]] = []
+    single = ansi = double = False
+    dollar = -2
+    index, size = 0, len(text)
     while index < size:
-        char = segment[index]
+        char = text[index]
         if single:
-            single = char != "'"
+            if ansi and char == "\\":
+                index += 1
+            elif char == "'":
+                single = ansi = False
         elif char == "\\":
             index += 1
-        elif char == "'" and not double:
-            single = True
-        elif char == '"':
-            double = not double
-        elif char == "$" and segment.startswith("(", index + 1):
-            opens.append(("(", index + 2))
-            index += 1
-        elif char == ")" and opens and opens[-1][0] == "(":
-            opens.pop()
+        elif char == "|":
+            if not double and frames and frames[-1].sub[0]:
+                pipes.append((index, frames[-1].sub))
         elif char == "`":
-            if opens and opens[-1][0] == "`":
-                opens.pop()
+            if frames and frames[-1].kind == "`" and not double:
+                frame = frames.pop()
+                frame.sub[1] = True
+                double = frame.saved
             else:
-                opens.append(("`", index + 1))
+                frames.append(_Frame("`", double, [index + 1, False]))
+                double = False
+        elif char == "$" and text.startswith("(", index + 1):
+            frames.append(_Frame("(", double, [index + 2, False]))
+            double = False
+            index += 1
+        elif double:
+            double = char != '"'
+        elif char == "'":
+            single, ansi = True, dollar == index - 1
+        elif char == '"':
+            double = True
+        elif char == "(":
+            frames.append(_Frame("p", False, frames[-1].sub if frames else [0, False]))
+        elif char == ")":
+            if frames and frames[-1].kind != "`":
+                frame = frames.pop()
+                if frame.kind == "(":
+                    frame.sub[1] = True
+                    double = frame.saved
+        elif char == "#" and (index == 0 or text[index - 1] in " \t;&|(`"):
+            break
+        elif char == "$":
+            dollar = index
         index += 1
-    if not opens:
-        return 0
-    kind, start = opens[-1]
-    return start if (")" if kind == "(" else "`") in closers else 0
+    if single or double or any(frame.saved for frame in frames):
+        return None
+    return {at: sub[0] for at, sub in pipes if sub[1]}
 
 
 def _runs_remote_script(text: str) -> str | None:
     """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b)."""
+    starts = _substitution_starts(text) or {}
     segments = text.split("|")
-    last_closers = [(")", text.rfind(")")), ("`", text.rfind("`"))]
     offset = 0
     for index in range(len(segments) - 1):
         segment = segments[index]
-        offset += len(segment) + 1
+        pipe = offset + len(segment)
+        begin = max(0, starts.get(pipe, 0) - offset)
+        offset = pipe + 1
         if _PIPE_PAIR.sink.match(segments[index + 1]) is None:
             continue
-        closers = "".join(char for char, last in last_closers if last >= offset)
-        if _PIPE_PAIR.source.search(segment, _open_substitution_end(segment, closers)) is not None:
+        if _PIPE_PAIR.source.search(segment, begin) is not None:
             return "high"
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM.search(text) else None
 
@@ -1433,14 +1471,32 @@ def _segments(line: str, quoted: bool) -> list[str]:
     return parts if not quote else _segments(line, False)
 
 
-def _unsearched(line: str) -> str:
-    """The line without its search segments (T5b, review round 1, F2): cut at each `;`, `|`, `||`, `&&` and lone `&` outside a
-    quote, and drop a segment whose command word is a search command (`grep -E "exec(b64decode(" file` holds text, no call). A
-    free `grep ... &&` prefix never hides the command that comes after it. A quote left open to the end of the line is no quote."""
+_SUBSTITUTION_OPEN = re.compile(r"\$\(|`|<\(")
+
+
+def _shell_unit(unit: TextFile | CodeBlock) -> bool:
+    """T5b, review round 1, F4: the unit is shell: a block tagged sh, bash, shell, zsh, console or powershell, or a file whose `#!` line
+    names a shell, or, without one, whose name ends in .sh, .bash, .zsh or .ps1. A search command is a command only there; in a
+    Python, JavaScript or Ruby line `grep = eval(data)` is an assignment."""
+    if isinstance(unit, CodeBlock):
+        return language_kind(unit.language) == "shell"
+    first = unit.shebang or (unit.lines[0] if len(unit.lines) else "")
+    kind = shebang_kind(first.lstrip("\ufeff"))
+    return kind == "shell" if kind else unit.path.lower().endswith((".sh", ".bash", ".zsh", ".ps1"))
+
+
+def _unsearched(line: str, shell: bool = True) -> str:
+    """The line without its search segments (T5b, review round 1, F2 and F4): in a shell unit (`shell`), cut at each `;`, `|`, `||`,
+    `&&` and lone `&` outside a quote, and drop a segment whose first word is a search command followed by whitespace (`grep -E
+    "exec(b64decode(" file` holds text, no call) and that holds no `$(`, backtick or `<(` (a command run by the search line is code).
+    A free `grep ... &&` prefix never hides the command that comes after it. A quote left open to the end of the line is no quote.
+    Outside a shell unit nothing is dropped."""
+    if not shell:
+        return line
     kept = []
     for part in _segments(line, True):
         words = part.split(None, 1)
-        if not (words and words[0].lower() in _SEARCH_WORDS):
+        if not (len(words) == 2 and words[0].lower() in _SEARCH_WORDS and _SUBSTITUTION_OPEN.search(part) is None):
             kept.append(part)
     return " ".join(kept)
 
@@ -1449,10 +1505,11 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         slashes = _slash_comments(unit)
         console = isinstance(unit, CodeBlock) and unit.language == "console"
+        shell = _shell_unit(unit)
         for path, number, line in _numbered(unit):
             if _comment_line(line, console, slashes):
                 continue
-            code = _unsearched(line)
+            code = _unsearched(line, shell)
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or (
                     _DECODE_EVAL.search(code) or _EVAL_NONLITERAL.search(code) or _COMPILE_EXEC.search(code))
@@ -1526,12 +1583,42 @@ _CURL_OUTPUT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*[oO][A-Za-z]*|--output\b|--remo
 _WGET_STDOUT = re.compile(r"(?:-O\s*-|-qO-|-O-)(?:\s|$)")
 
 
-def _not_this_rule(line: str, marker: str) -> bool:
-    """T12c: the fetch is a download to disk."""
-    words = line.split()
-    if marker.startswith("curl") and _CURL_OUTPUT.search(line):
-        return True
-    return "wget" in words and not _WGET_STDOUT.search(line)
+def _segment_at(line: str, position: int) -> str | None:
+    """T12c, review round 1: the command of `line` that holds `position`, cut at each `;`, `|`, `||`, `&&` and lone `&` outside a quote
+    and outside a backslash escape. None when a quote is left open (the cut is unsure)."""
+    quote = ""
+    start = index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\" and quote != "'":
+            index += 1
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        else:
+            cut = _DESTRUCTIVE_CUT.match(line, index)
+            if cut is not None:
+                if index >= position:
+                    return line[start:index]
+                index = start = cut.end()
+                continue
+        index += 1
+    return None if quote else line[start:]
+
+
+def _not_this_rule(line: str, marker: re.Match[str]) -> bool:
+    """T12c: the fetch is a download to disk. Only the command that holds the matched fetch marker is judged, and only by the output
+    flags of the tool the marker names (a curl marker by curl's, a wget marker by wget without `-O-`): another command on the line, a
+    `-O-` of another wget or the `-o` of another curl excuses nothing. When the cut is unsure (a quote left open) a curl marker is
+    judged as 1.28.0 judged it, on the whole line."""
+    name = marker.group(0).lower()
+    command = _segment_at(line, marker.start())
+    if command is None:
+        return name.startswith("curl") and _REDIRECTED.search(line) is not None
+    if name.startswith("curl"):
+        return _CURL_OUTPUT.search(command) is not None
+    return name.startswith("wget") and _WGET_STDOUT.search(command) is None
 
 
 def _skl_019(package: Package) -> Iterator[Finding]:
@@ -1543,7 +1630,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue
-            if _not_this_rule(line, match.group(0).lower()):
+            if _not_this_rule(line, match):
                 continue
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):

