@@ -385,11 +385,10 @@ class _Builder:
         self.directory_links: dict[str, _Resolution] = {}
         self.plugin_directories: frozenset[str] = frozenset()  # set by `discover` once the local plugin directories are known
         # 1.29.1 (review N5): `_reading` caches a path's reading once the plugin directories are final, and the mapping it passes
-        # to `_plugin_instruction` is built once; `_hidden_through` counts the directories it judges
+        # to `_plugin_instruction` is built once
         self.plugin_directories_final = False
         self.plugin_names: dict[str, str] | None = None
         self.readings: dict[str, tuple[object, ...]] = {}
-        self.generic_links_judged = 0
         # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
         # `member` does not accept such a link, and the notices are dropped for the error it gives instead
         self.reference_links: dict[str, list[Notice]] = {}
@@ -944,9 +943,6 @@ def _same_reading(builder: _Builder, through: str, own: str) -> bool:
     return all(linked is None or linked == mine for linked, mine in pairs)
 
 
-# 1.29.1: the most links that no package holds whose target directory is read file by file (`_hidden_through`); each one past
-# it is the error `unsafe_path`, so a crafted repository of many links to one large directory stays linear (review N5)
-MAX_GENERIC_DIRECTORY_LINKS = 64
 _CHAIN_HOPS = 8
 
 
@@ -955,15 +951,17 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
     whatever it named, so `.claude -> agent-config` at the root of a repository with `agent-config/settings.json` scanned as
     holding no agent content while Claude Code loads the file as `.claude/settings.json`. The link's target is resolved from its
     text as discovery resolves every link (`_link_target`), through a chain of at most eight links. It stays the notice when the
-    target is outside the scan root, names nothing, or is a regular file (file links keep the rules of 1.19.0). It is the error
-    `unsafe_path` when the target cannot be resolved inside the root, is reached through a link or after more than eight links,
-    names a listed path only in another case or Unicode form, is or lies in a directory the walk skipped or `exclude` dropped, or
-    when it is a directory of the file set (the root included) with a link that is not a followed file link below it, a skipped
-    directory, an excluded path or a file over the size limit below it, or a file below it that gets, at the path through the
-    link, a reading this scan gives by path that its own path does not (a configuration document, a plugin's conventional
-    document, a skill file, an agent card). Instruction files are left out of that comparison on purpose: a linked instruction
-    folder is the notice of 1.19.0 unless `--follow-links` reads it (Engine 1.20.0: scan selection, D40, D41). Past
-    `MAX_GENERIC_DIRECTORY_LINKS` directories judged, the link is the error too."""
+    target is outside the scan root or absolute, names nothing, or is a regular file (file links keep the rules of 1.19.0). It
+    is the error `unsafe_path` when the target cannot be resolved inside the root, is reached through a link or after more than
+    eight links, names a listed path only in another case or Unicode form, is or lies in a skipped directory, a `SKIP_DIRS`
+    name or an `exclude` match; or when it is a directory of the file set (the root included) holding an `exclude` match or a
+    file over the size limit, an `a2a.cards` path runs through the link, a link to a directory lies at most two levels below
+    it, or a file (or followed file link) at most two levels below it gets, at the path through the link, a reading this scan
+    gives by path that its own path does not (a configuration document, a plugin's conventional document, a skill file, an
+    agent card). Deeper files need no check: every reading looks at the last three segments of a path at most. A skipped
+    directory below the target is skipped by name through the link as well. Instruction files are left out of the comparison
+    on purpose: a linked instruction folder is the notice of 1.19.0 unless `--follow-links` reads it (Engine 1.20.0: scan
+    selection, D40, D41)."""
     current = link
     for _hop in range(_CHAIN_HOPS + 1):
         try:
@@ -995,25 +993,30 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
             return _link_refused(link, f"symbolic link to {target!r}, which names a listed path only in another case or Unicode "
                                        "form")
         return None  # names nothing the file set holds: a dangling link, nothing for an agent to load
-    builder.generic_links_judged += 1
     shown = target or "(the scan root)"
-    if builder.generic_links_judged > MAX_GENERIC_DIRECTORY_LINKS:
-        return _link_refused(link, f"symbolic link to {shown!r}, past the {MAX_GENERIC_DIRECTORY_LINKS} links to directories "
-                                   "outside skills and plugins that one scan judges")
     prefix = target + "/" if target else ""
+    left_out = (*fileset.deselected, *builder.too_large)  # a skipped directory below is skipped by name through the link too
     if any(path == target or path.startswith(prefix) for path in left_out if path) if target else bool(left_out):
-        return _link_refused(link, f"symbolic link to {shown!r}, a directory holding content this scan leaves out")
+        return _link_refused(link, f"symbolic link to {shown!r}, a directory holding content this scan leaves out (an `exclude` "
+                                   "match or a file over the size limit)")
+    if any(card.startswith(link + "/") for card in builder.listed_cards):
+        return _link_refused(link, f"symbolic link to {shown!r}, holding a path of `a2a.cards`")
     hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
                                  "agent content this scan does not read there")
     for path in _under_range(builder, target or "."):
         if path == link or link.startswith(path + "/"):
             continue
+        rest = path[len(prefix):]
+        if rest.count("/") >= 2:
+            # every reading looks at the last three segments of a path at most, which are the same through the link (round-3
+            # review P2: no cap, and the check is linear in the files close to the target)
+            continue
         if path in builder.links and path not in builder.followed:
-            return hidden  # a file link discovery followed and read is judged like a file below (review N6)
-        if any(part in SKIP_DIRS for part in path[len(prefix):].split("/")[:-1]):
-            return hidden  # git lists it, but discovery reads nothing below a skipped directory name (T16 condition 3)
+            resolved = builder._resolve(path)
+            if resolved.target is None and resolved.directory is not None:
+                return hidden  # a link to a directory below: what lies below it is not judged here
         if ((path in builder.entries or path in builder.links)
-                and not _same_document_reading(builder, f"{link}/{path[len(prefix):]}", path)):
+                and not _same_document_reading(builder, f"{link}/{rest}", path)):
             return hidden
     return None
 

@@ -237,15 +237,33 @@ def test_a_followed_file_link_below_the_target_does_not_refuse_the_directory_lin
     assert code == 0 and report["errors"] == [], report["errors"]
 
 
-def test_many_links_to_one_directory_stay_fast_and_past_the_cap_are_refused(make_repo, tmp_path):
+def test_many_harmless_links_stay_fast_and_pass(make_repo, tmp_path):
+    # Round-3 review P2 and P4: no cap; only files at most two levels below a target are compared
     import time
 
-    from spellwarden_cli.discover import MAX_GENERIC_DIRECTORY_LINKS
-
-    repo = make_repo(tmp_path / "repo", {f"d/f{index:04d}.md": "x\n" for index in range(2000)})
-    for index in range(MAX_GENERIC_DIRECTORY_LINKS + 10):
+    files = {f"d/sub/deep/f{index:05d}.md": "x\n" for index in range(20000)}
+    files.update({f"skills/s{index:02d}/SKILL.md": SKILL for index in range(30)})
+    repo = make_repo(tmp_path / "repo", files)
+    for index in range(100):
         _symlink("d", repo / f"l{index:03d}")
+    for index in range(30):  # one link per skill into three agent folders: 90 more
+        for folder in (".claude/skills", ".agents/skills", ".cursor/skills"):
+            _symlink(f"../../skills/s{index:02d}", repo / folder / f"s{index:02d}")
     started = time.monotonic()
     found = discover(list_files(str(repo), Settings()))
-    assert time.monotonic() - started < 20
-    assert len([e for e in found.errors if e.code == "unsafe_path"]) == 10
+    assert time.monotonic() - started < 30
+    assert [e for e in found.errors if e.code == "unsafe_path"] == []
+
+
+@pytest.mark.parametrize(("files", "links"), [
+    ({"skills/s00/SKILL.md": SKILL, "skills/s00/scripts/__pycache__/x.pyc": "x"}, {".claude/skills": "../skills"}),  # P3 case 4
+    ({"skills/a/SKILL.md": SKILL, "docs/skills.md": "# Skills\n"}, {".agents/skills": "../skills"}),                   # P3 case 8
+])
+def test_left_out_directories_and_plain_file_links_below_a_target_do_not_refuse(make_repo, tmp_path, files, links):
+    repo = make_repo(tmp_path / "repo", files)
+    for link, target in links.items():
+        _symlink(target, repo / link)
+    if "docs/skills.md" in files:
+        _file_symlink("../docs/skills.md", repo / "skills" / "README.md")
+    found = discover(list_files(str(repo), Settings(), git=""))
+    assert [e for e in found.errors if e.code == "unsafe_path"] == [], found.errors
