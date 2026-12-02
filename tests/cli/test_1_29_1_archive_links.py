@@ -147,11 +147,14 @@ def test_a_refusal_carries_the_discovery_message_when_discovery_names_the_link()
     assert notices[0].message and notices[0].code == "unsafe_path" and notices[0].path == "skills/a/scripts"
 
 
-def test_one_accepted_and_one_refused_link_give_one_notice():
+def test_one_refused_link_refuses_every_link_of_the_archive():
+    # Round-2 review N1: an archive whose scan ends with any error accepts no link (the refused one keeps its own error)
     files = {".claude-plugin/marketplace.json": ROOT_PLUGIN, "skills/a/SKILL.md": SKILL, "agent-config/settings.json": HOOK}
     found, notices = _judged(files, {".agents/skills": "../skills", ".claude": "agent-config"})
     assert len(found) == 2
-    _only(notices, ".claude")
+    assert sorted(n.path for n in notices) == [".agents/skills", ".claude"]
+    message = next(n.message for n in notices if n.path == ".agents/skills")
+    assert "not judged: the repository scan of the archive ends with the error" in message
 
 
 def test_no_links_is_nothing_to_judge():
