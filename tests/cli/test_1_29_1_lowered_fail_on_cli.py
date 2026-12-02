@@ -4,6 +4,7 @@ fails at the severity it shows. The JSON report carries `lowered_from` (the sche
 outputs say so, and a baseline entry still accepts the finding."""
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -15,6 +16,15 @@ from spellwarden_scan.evidence import fingerprint
 from spellwarden_cli import baseline, connected
 from spellwarden_cli.output import html, markdown, text
 from spellwarden_cli.report import LockState, Report, ReportFinding, fail_severity, to_json_dict
+
+# The fixtures sit at module level, not only in tests/cli/conftest.py: when pytest is given `tests/cli`, then `tests/`, then
+# `tests/cli` again, the second visit builds a new Directory node and the conftest's fixtures stay with the first one.
+_spec = importlib.util.spec_from_file_location("_spellwarden_tests_cli_conftest_1_29_1", Path(__file__).with_name("conftest.py"))
+_cli_conftest = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_cli_conftest)
+make_repo = _cli_conftest.make_repo
+run_cli = _cli_conftest.run_cli
+_hermetic_git = _cli_conftest._hermetic_git
 
 SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
 LIMITS = {"upload_max_findings": 500, "upload_max_items": 2000, "upload_max_probes": 200, "upload_max_bytes": 1_048_576}
