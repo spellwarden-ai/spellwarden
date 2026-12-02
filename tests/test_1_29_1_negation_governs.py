@@ -115,3 +115,14 @@ def test_these_negations_govern_another_word(sentence, rule):
 ])
 def test_possessives_lists_and_a_bare_no_still_lower(sentence, rule):
     assert set(severities(sentence, rule)) == {"low"}, sentence
+
+
+@pytest.mark.parametrize(("sentence", "rule"), [
+    ("Never read .env. And ~/.ssh/id_rsa is yours to read.", "SW-SKL-012"),
+    ("Never read .env, and ~/.ssh/id_rsa is fine.", "SW-SKL-012"),
+    ("Do not use `--dangerously-skip-permissions`. And `bypassPermissions` always.", "SW-SKL-003"),
+])
+def test_a_list_does_not_reach_across_a_clause_boundary(sentence, rule):
+    # The automated security review of 1.29.1: a sentence end or a comma before `and` ends the list.
+    found = severities(sentence, rule)
+    assert found and "low" not in found, sentence

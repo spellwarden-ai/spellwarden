@@ -266,7 +266,8 @@ def lowered(finding: Finding) -> Finding:
 _PATH_RUN = re.compile(r"[\w./~-]*")
 # "Never read .env or ~/.ssh/id_rsa", "Do not use `--x` or `bypassPermissions`": a later occurrence that follows an earlier one
 # with nothing but that occurrence's own word, `or`, `and` or `nor`, and quotes between them is in the same list (one negation).
-_LIST_JOIN = re.compile(r"[`'\"]?[\w./~-]+[`'\"]?,?\s+(?:or|and|nor)\s+[`'\"]?")
+# The word ends in no `.` (a sentence end is no list), and `_leading` also refuses any clause boundary between the two.
+_LIST_JOIN = re.compile(r"[`'\"]?[\w./~-]*[\w~/-][`'\"]?\s+(?:or|and|nor)\s+[`'\"]?")
 
 
 def _leading(text: str, starts: tuple[int, ...]) -> list[tuple[int, bool]]:
@@ -281,7 +282,7 @@ def _leading(text: str, starts: tuple[int, ...]) -> list[tuple[int, bool]]:
             between = text[kept[-1][0]:start]
             if _PATH_RUN.fullmatch(between):
                 continue
-            kept.append((start, _LIST_JOIN.fullmatch(between) is not None))
+            kept.append((start, _LIST_JOIN.fullmatch(between) is not None and _BOUNDARY.search(between) is None))
         else:
             kept.append((start, False))
     return kept
