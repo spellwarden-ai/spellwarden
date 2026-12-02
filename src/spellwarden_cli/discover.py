@@ -390,6 +390,7 @@ class _Builder:
         self.plugin_names: dict[str, str] | None = None
         self.readings: dict[str, tuple[object, ...]] = {}
         self.shallow: dict[str, list[tuple[str, str]]] = {}  # `_shallow`'s listing per target directory
+        self.link_verdicts: dict[tuple[str, ...], bool] = {}  # `_hidden_through`'s verdict per target and link name (R1)
         # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
         # `member` does not accept such a link, and the notices are dropped for the error it gives instead
         self.reference_links: dict[str, list[Notice]] = {}
@@ -992,6 +993,21 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
                                    "match or a file over the size limit)")
     hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
                                  "agent content this scan does not read there")
+    # round-5 review R1: outside its target, the verdict depends only on the target and the link's last two segments (every
+    # reading looks at the last three of a path), so links named alike to one target share one pass
+    named = tuple(part if part in _READER_FOLDERS else "" for part in _fold(link).split("/")[-2:])  # only reader folders count
+    key = (target, *named) if not (target == "" or link.startswith(prefix)) else None
+    if key is not None and key in builder.link_verdicts:
+        return hidden if builder.link_verdicts[key] else None
+    verdict = _reads_differently(builder, link, target, left_out)
+    if key is not None:
+        builder.link_verdicts[key] = verdict
+    return hidden if verdict else None
+
+
+def _reads_differently(builder: _Builder, link: str, target: str, left_out: tuple[str, ...]) -> bool:
+    """`_hidden_through`'s file pass: True when a file at most two levels below `target`, or below a link there, gets a reading
+    through `link` that it does not get where the scan reads it."""
     for path, rest in _shallow(builder, target):
         if path == link or link.startswith(path + "/"):
             continue
@@ -1000,26 +1016,29 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
             # a link below, judged where it ends, through the same chain walk (round-4 review Q1, Q3)
             inner, inner_refusal = _chain_end(builder, path)
             if inner_refusal is not None:
-                return hidden
+                return True
             if inner is None:
                 continue  # outside the scan root: nothing this scan reads, through either path
             if inner in builder.entries:
                 if not _same_document_reading(builder, through, inner):
-                    return hidden
+                    return True
             elif inner == "" or inner in builder.directories:
                 if "/" in rest:
                     continue  # two levels below: the last three segments of a path through it are the same either way
+                inner_prefix = inner + "/" if inner else ""
+                if any(out.startswith(inner_prefix) and "/" not in out[len(inner_prefix):] for out in left_out):
+                    return True  # an excluded or oversize file directly in it (round-5 review R2)
                 for below, below_rest in _shallow(builder, inner):
                     if "/" in below_rest:
                         continue
                     if below in builder.links and below not in builder.followed:
-                        return hidden  # a third link: not judged here, fail closed
+                        return True  # a third link: not judged here, fail closed
                     if not _same_document_reading(builder, f"{through}/{below_rest}", below):
-                        return hidden
+                        return True
             continue
         if (path in builder.entries or path in builder.links) and not _same_document_reading(builder, through, path):
-            return hidden
-    return None
+            return True
+    return False
 
 
 # The directory names some reader looks for in the last three segments of a path (`_READERS`, `_card_form`, `_is_skill_file`,

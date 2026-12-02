@@ -328,3 +328,25 @@ def test_a_reading_needs_a_reader_folder_name_in_the_last_three_segments(name):
     readings = {module._reading(builder, f"{a}/{b}/{name}")[:2] + module._reading(builder, f"{a}/{b}/{name}")[3:]
                 for a in ("docs", "x", "vendor") for b in ("one", "linked", "configs")}
     assert len(readings) == 1, readings
+
+
+def test_many_links_named_like_a_reader_folder_share_one_pass(make_repo, tmp_path):
+    # Round-5 review R1: `links/lNNN/.claude -> ../../data`, the verdict is kept per target and link name
+    import time
+
+    repo = make_repo(tmp_path / "repo", {f"data/f{index:04d}.md": "x\n" for index in range(4000)})
+    for index in range(400):
+        _symlink("../../data", repo / "links" / f"l{index:03d}" / ".claude")
+    started = time.monotonic()
+    found = discover(list_files(str(repo), Settings(), git=""))
+    assert time.monotonic() - started < 20
+    assert [e for e in found.errors if e.code == "unsafe_path"] == []
+
+
+def test_an_excluded_file_behind_a_nested_link_refuses_the_outer_link(make_repo, tmp_path):
+    # Round-5 review R2 (with an `exclude` match standing in for a file over 10 MiB)
+    repo = make_repo(tmp_path / "repo", {"real/skill.md": SKILL, "real/notes.md": "n\n", "t/readme.md": "r\n"})
+    _symlink("../t", repo / ".claude" / "skills")
+    _symlink("../real", repo / "t" / "x")
+    found = discover(list_files(str(repo), Settings(exclude=("real/skill.md",)), git=""))
+    assert ".claude/skills" in [e.path for e in found.errors if e.code == "unsafe_path"], found.errors
