@@ -312,7 +312,9 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
         verbs = GOVERNED_VERBS.get(rule_id, frozenset())
         governed = False
         for start, listed in starts:
-            governed = governed if listed else negated(text, start, verbs)
+            # a list item inherits the negation only for a rule whose phrase is the object of a governed verb (review N2 of
+            # round 2): SW-SKL-001's phrases start with their own verb, so "and you are now ..." opens a new clause
+            governed = governed if listed and verbs else negated(text, start, verbs)
             if not governed:
                 return finding
         if starts:
