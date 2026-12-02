@@ -163,7 +163,7 @@ def test_the_context_tests_are_linear():
     line = _line("word ")[: 300_000 - len(tail)] + tail
     starts = context.ANCHORS["SW-SKL-001"](line)
     assert len(starts) == context._ANCHOR_STARTS
-    assert all(context.negated(line, at) for at in starts)
+    assert all(context.negated(line, start) for start, _end in starts)
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

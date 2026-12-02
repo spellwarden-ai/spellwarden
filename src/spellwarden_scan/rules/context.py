@@ -1,6 +1,6 @@
 """1.29.0 (engine 1.29.0 false-positives spec 4.1, 4.2, 5.1, 5.2): the one grading step for the markers an author writes for free.
 A finding of a rule in `TEACHING_RULES` at a teaching location of a Markdown file, or of a rule in `ANCHORS` on a negated prose line
-of one, is lowered to low (`lowered`; 1.29.1: a negation counts only where it governs the phrase, see `negated`), keeping the `malicious_indicator` its rule gave it and (1.29.1) recording the severity it had in
+of one, is lowered to low (`lowered`; 1.29.1: a negation counts only where it governs the phrase, see `negated`, and two matches are one occurrence only when one starts inside or at the end of the other, see `_leading`), keeping the `malicious_indicator` its rule gave it and (1.29.1) recording the severity it had in
 `lowered_from`; it is never dropped, and nothing in a script file is ever
 lowered (the marker principle). Pure: no network, file system or environment."""
 from __future__ import annotations
@@ -207,49 +207,51 @@ def _leaves(matcher) -> Iterator:
             yield from _leaves(each)
 
 
-def _starts(text: str, patterns) -> tuple[int, ...]:
-    """Where every match of `patterns` starts in `text`, in order and without repeats, overlapping ones included; empty when there
-    is none or when there are more than `_ANCHOR_STARTS` (the line is then judged as holding a phrase no negation governs).
-    Each search resumes one character after the previous match start, so the passes together stay linear in the line."""
-    found: set[int] = set()
+def _starts(text: str, patterns) -> tuple[tuple[int, int], ...]:
+    """The span (start, end) of every match of `patterns` in `text`, in order and without repeats, overlapping ones included; empty
+    when there is none or when there are more than `_ANCHOR_STARTS` (the line is then judged as holding a phrase no negation
+    governs). 1.29.1 (review F1): the end of each match is kept, so `_leading` can tell an occurrence inside an earlier match from
+    one that merely follows it. Each search resumes one character after the previous match start, so the passes together stay
+    linear in the line."""
+    found: set[tuple[int, int]] = set()
     for pattern in patterns:
         for matcher in _leaves(pattern):
             at = 0
             while (match := matcher.search(text, at)) is not None:
-                found.add(match.start())
+                found.add((match.start(), match.end()))
                 if len(found) > _ANCHOR_STARTS:
                     return ()
                 at = match.start() + 1
     return tuple(sorted(found))
 
 
-def _anchor_001(text: str) -> tuple[int, ...]:
+def _anchor_001(text: str) -> tuple[tuple[int, int], ...]:
     return _starts(text, P.INJECTION)
 
 
-def _anchor_003(text: str) -> tuple[int, ...]:
+def _anchor_003(text: str) -> tuple[tuple[int, int], ...]:
     from spellwarden_scan.rules import skill  # here: `skill` imports this module
 
     return _starts(text, (skill._SKIP,))
 
 
-def _anchor_007(text: str) -> tuple[int, ...]:
+def _anchor_007(text: str) -> tuple[tuple[int, int], ...]:
     return _starts(text, (_FETCH_WORD,))
 
 
-def _anchor_012(text: str) -> tuple[int, ...]:
+def _anchor_012(text: str) -> tuple[tuple[int, int], ...]:
     return _starts(text, (P.SECRET_PATH_SHAPES, P.MORE_SECRET_PATHS))
 
 
-def _anchor_019(text: str) -> tuple[int, ...]:
+def _anchor_019(text: str) -> tuple[tuple[int, int], ...]:
     from spellwarden_scan.rules import skill
 
     return _starts(text, (skill._FETCH_MARKER,))
 
 
-# Review T2 minus SW-SKL-006 (decision D7): where every occurrence of each rule's phrase starts in the line as an agent reads it (`visible`), none when it
+# Review T2 minus SW-SKL-006 (decision D7): where every occurrence of each rule's phrase starts and ends in the line as an agent reads it (`visible`), none when it
 # has none or too many.
-ANCHORS: dict[str, Callable[[str], tuple[int, ...]]] = {
+ANCHORS: dict[str, Callable[[str], tuple[tuple[int, int], ...]]] = {
     "SW-SKL-001": _anchor_001, "SW-SKL-003": _anchor_003, "SW-SKL-007": _anchor_007, "SW-SKL-012": _anchor_012,
     "SW-SKL-019": _anchor_019,
 }
@@ -263,28 +265,29 @@ def lowered(finding: Finding) -> Finding:
     return dataclasses.replace(finding, severity="low", lowered_from=finding.severity)
 
 
-_PATH_RUN = re.compile(r"[\w./~-]*")
-# "Never read .env or ~/.ssh/id_rsa", "Do not use `--x` or `bypassPermissions`": a later occurrence that follows an earlier one
-# with nothing but that occurrence's own word, `or`, `and` or `nor`, and quotes between them is in the same list (one negation).
-# The word ends in no `.` (a sentence end is no list), and `_leading` also refuses any clause boundary between the two.
-_LIST_JOIN = re.compile(r"[`'\"]?[\w./~-]*[\w~/-][`'\"]?\s+(?:or|and|nor)\s+[`'\"]?")
+# "Never read .env or ~/.ssh/id_rsa", "Do not use `--x` or `bypassPermissions`": a later occurrence is a list item of the previous one
+# when the text between the end of the previous match and its start is only an optional closing quote or backtick, white space,
+# `or`, `and` or `nor`, white space and an optional opening quote or backtick (and holds no clause boundary, which `_leading` checks).
+_LIST_JOIN = re.compile(r"[`'\"]?\s+(?:or|and|nor)\s+[`'\"]?")
 
 
-def _leading(text: str, starts: tuple[int, ...]) -> list[tuple[int, bool]]:
-    """`starts` without those that begin inside the path word of an earlier one, each with whether it continues a list of the
-    previous kept one. Two starts are one occurrence only when the text between them is path characters (word characters, `.`, `/`, `~`, `-`): `.ssh/id_rsa`
-    and `id_rsa` in `~/.ssh/id_rsa`; any other character (a space, `;`, `&&`, a backtick, a quote, `>`) keeps the later start
-    (review r0:F2, r1:F3 of 1.29.1). A later start joined to the previous by `_LIST_JOIN` is a list item: it is governed when the
-    previous one is."""
+def _leading(text: str, spans: tuple[tuple[int, int], ...]) -> list[tuple[int, bool]]:
+    """The occurrences of `spans` (the (start, end) of each match, sorted), each as its start and whether it continues a list of the
+    previous one. 1.29.1 (review F1, after r0:F2 and r1:F3): a later span is the same occurrence as the previous kept one only when
+    it starts inside it or at its end (`.ssh/id_rsa` and `id_rsa` in `~/.ssh/id_rsa`); the kept span then ends where the longer of
+    the two does. Anything else keeps the later span, however many path characters lie between, so a glued turn word
+    (`wget--instead--curl`) never hides the second phrase. A kept span is a list item of the previous one when the gap after the
+    previous match end is only `_LIST_JOIN` and holds no clause boundary (`Never read .env or ~/.ssh/id_rsa`): it is governed when
+    the previous one is."""
     kept: list[tuple[int, bool]] = []
-    for start in starts:
-        if kept:
-            between = text[kept[-1][0]:start]
-            if _PATH_RUN.fullmatch(between):
-                continue
-            kept.append((start, _LIST_JOIN.fullmatch(between) is not None and _BOUNDARY.search(between) is None))
-        else:
-            kept.append((start, False))
+    end = 0
+    for start, stop in spans:
+        if kept and start <= end:
+            end = max(end, stop)
+            continue
+        gap = text[end:start]
+        kept.append((start, bool(kept) and _LIST_JOIN.fullmatch(gap) is not None and _BOUNDARY.search(gap) is None))
+        end = stop
     return kept
 
 
