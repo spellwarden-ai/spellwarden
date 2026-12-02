@@ -177,7 +177,7 @@ def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -
         if item.preset_from is not None and report.preset is not None:  # 1.18.0: how a preset moved it
             severity += f" ({presets.change_words(item.preset_from, finding.severity, report.preset['name'])})"
         note = lowered_note(finding, item.suppressed)
-        if note is not None:  # 1.29.1: a lowered finding says what it was and, for a malicious indicator, that it still fails
+        if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
             severity += f" ({note})"
         lines.append(f"| {severity} | {_rule_cell(report, finding.rule_id, medium)} | {_code_cell(_location(item))} | "
                      f"{_text(finding.title)} |")

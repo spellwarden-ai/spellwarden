@@ -930,6 +930,39 @@ def _same_reading(builder: _Builder, through: str, own: str) -> bool:
     return all(linked is None or linked == mine for linked, mine in pairs)
 
 
+def _hidden_through(builder: _Builder, link: str) -> Notice | None:
+    """1.29.1 (found while reviewing T16; the same on 1.28.0): a link that no package holds was the notice `symlink_skipped`
+    whatever it named, so `.claude -> agent-config` at the root of a repository with `agent-config/settings.json` scanned as
+    holding no agent content while Claude Code loads the file as `.claude/settings.json`. A link to a directory inside the scan
+    root (the root included) is now the error `unsafe_path` when a file below that directory gets, at the path through the link,
+    a reading this scan gives by path that its own path does not (a configuration document, a plugin's conventional document, a
+    skill file, an agent card), or when a link lies below it; content an agent loads through the link would otherwise go unread.
+    Instruction files are left out of this check on purpose: a linked instruction folder is the notice of 1.19.0 unless
+    `--follow-links` reads it (Engine 1.20.0: scan selection, D40, D41). Any other link stays the notice."""
+    resolution = builder._resolve(link)
+    refusal = resolution.refusal
+    if refusal is None or "a directory inside the scan root" not in refusal.message:
+        return None
+    directory = resolution.directory or "."
+    prefix = "" if directory == "." else directory + "/"
+    for path in _under_range(builder, directory):
+        if path == link:
+            continue
+        if path in builder.links or (path in builder.entries
+                                     and not _same_document_reading(builder, f"{link}/{path[len(prefix):]}", path)):
+            return _link_refused(link, f"symbolic link to {directory if directory != '.' else '(the scan root)'!r}, a directory "
+                                       "whose files an agent would read through the link as agent content this scan does not "
+                                       "read there")
+    return None
+
+
+def _same_document_reading(builder: _Builder, through: str, own: str) -> bool:
+    """`_same_reading` without the two instruction-file readings (an instruction format and a plugin command or agent format),
+    which `--follow-links` governs for links outside packages."""
+    pairs = zip(_reading(builder, through), _reading(builder, own), strict=True)
+    return all(linked is None or linked == mine for index, (linked, mine) in enumerate(pairs) if index not in (2, 4))
+
+
 def _link_refused(path: str, why: str) -> Notice:
     return Notice("unsafe_path", path, f"{why}; {_LINK_WAY_OUT}")
 
@@ -956,9 +989,10 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
                 notice = Notice("file_missing", target, f"referenced by {manifest.path} but not in the file set")
                 builder.notices.append(notice)
                 # 1.29.1 (review F5): below a link to a directory, T16 must not accept the link: the file is read nowhere
+                folded_links = {_fold(link): link for link in builder.links}  # a case or NFC variant names the same link
                 for parent in _parents(target):
-                    if parent in builder.links:
-                        builder.reference_links.setdefault(parent, []).append(notice)
+                    if (link := folded_links.get(_fold(parent))) is not None:
+                        builder.reference_links.setdefault(link, []).append(notice)
             continue
         content = builder.read(target)
         if content is None:
@@ -1008,9 +1042,15 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                 continue  # remote plugins are inventory only: listed, locked, judged by SW-CFG-009, never fetched
             directory = source.local_path
             # 1.29.1 (review F5, r0:F3): a source that is a link, or lies below one, would have its files read nowhere
-            if (through := next((p for p in [directory, *_parents(directory)] if p in builder.links), None)) is not None:
-                builder.errors.append(Notice("unsafe_path", through, _SOURCE_LINK))
-                builder.followed.add(through)
+            folded_links = {_fold(link): link for link in builder.links}  # a case or NFC variant names the same link
+            through = next((folded_links[_fold(p)] for p in [directory, *_parents(directory)] if _fold(p) in folded_links), None)
+            if through is not None:
+                if through not in builder.followed:  # one error per link, however many sources lie below it (r1:F2)
+                    message = _SOURCE_LINK if _fold(through) == _fold(directory) else (
+                        f"the plugin source {directory!r} lies below the symbolic link {through!r}, which is not followed; "
+                        "replace the link with the directory, or point the source at the real directory")
+                    builder.errors.append(Notice("unsafe_path", through, message))
+                    builder.followed.add(through)
                 continue
             plugin_dirs.setdefault(directory, plugin.name)
     builder.plugin_directories = frozenset(plugin_dirs)  # 1.29.0 (spec 5.16, condition 5)
@@ -1068,7 +1108,11 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                                           "root whose files this scan reads at their own paths as members of the same package; "
                                           "not followed again"))
         elif path not in builder.followed:
-            builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
+            hidden = _hidden_through(builder, path)
+            if hidden is not None:
+                builder.errors.append(hidden)
+            else:
+                builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions)
     items = _items(builder, skills, plugin_items)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)

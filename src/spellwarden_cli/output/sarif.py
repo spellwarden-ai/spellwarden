@@ -69,7 +69,7 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         location["logicalLocations"] = [{"fullyQualifiedName": escape.message(item.item), "kind": "resource"}]
     result: dict = {
         "ruleId": finding.rule_id,
-        "level": LEVEL[fail_severity(finding)],  # 1.29.1 (item a): a lowered malicious indicator at the level it fails at
+        "level": LEVEL[fail_severity(finding)],  # 1.29.1 (owner decision 1): a lowered finding at the level it fails at
         "message": {"text": escape.message(text)},
         "locations": [location],
         "partialFingerprints": {"spellwarden/v1": finding.fingerprint},

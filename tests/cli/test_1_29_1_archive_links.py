@@ -106,7 +106,7 @@ def test_a_marketplace_source_below_a_link_to_a_directory_is_refused():
     files = {".claude-plugin/marketplace.json": market, "real/x/hooks/hooks.json": HOOK, "real/x/skills/a/SKILL.md": SKILL}
     found, notices = _judged(files, {"plugins": "real"})
     assert found == [("plugins", "real")]
-    assert "a plugin source that is a symbolic link is not followed" in _only(notices, "plugins")
+    assert "lies below the symbolic link 'plugins', which is not followed" in _only(notices, "plugins")
 
 
 def test_a_plugin_commands_folder_linked_to_a_directory_is_refused():
