@@ -237,10 +237,7 @@ def fail_severity(finding: Finding) -> str:
     fails at the more severe of the severity it had (`lowered_from`) and the one it shows, whatever its rule: lowering says how a
     reader may weigh the line, and never changes what CI does. A preset that raised it above `lowered_from` is judged at what it
     shows. Every other finding fails at its own `severity`. Counts and presets keep using `severity`."""
-    original = finding.lowered_from
-    if original is not None and SEVERITY_RANK[original] < SEVERITY_RANK[finding.severity]:
-        return original
-    return finding.severity
+    return finding.fail_severity()  # the engine's own answer (review N2 of round 2)
 
 
 def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:

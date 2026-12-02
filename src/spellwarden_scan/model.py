@@ -78,6 +78,9 @@ class FixLines(_Model):
     text: str
 
 
+_FAIL_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
 @dataclass(frozen=True, slots=True)
 class Finding(_Model):
     rule_id: str
@@ -95,6 +98,15 @@ class Finding(_Model):
     # (`report.fail_severity`); the fingerprint and baseline matching never read it, and `to_dict` leaves the key out when it is
     # None, so every other finding serialises as in 1.29.0
     lowered_from: str | None = None
+
+    def fail_severity(self) -> str:
+        """1.29.1 (owner decision 1, review N2 of round 2): the severity every threshold judges: the more severe of the severity
+        `rules.context` lowered the finding from (`lowered_from`) and the one it shows; `severity` for every other finding.
+        A marker an author writes for free changes how a finding is shown, never a gate: `--fail-on`, the curated flag and
+        the score, a hosted policy."""
+        if self.lowered_from is not None and _FAIL_RANK[self.lowered_from] < _FAIL_RANK[self.severity]:
+            return self.lowered_from
+        return self.severity
 
     def to_dict(self) -> dict:
         data = _Model.to_dict(self)

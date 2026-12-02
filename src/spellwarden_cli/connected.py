@@ -843,6 +843,9 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from")
 
 
+_FAIL_NAMES = {rank: name for name, rank in SEVERITY_RANK.items()}
+
+
 def _fail_rank(finding: dict) -> int:
     """1.29.1: the rank of a report finding dict by `report.fail_severity`: the more severe of `lowered_from` and `severity`."""
     ranks = [SEVERITY_RANK[finding["severity"]]]
@@ -868,7 +871,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
     ranked = sorted(report_dict["findings"], key=_fail_rank)  # stable: report order
-    report["findings"] = [{key: value for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
+    # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
+    report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else value) for key, value in f.items()
+                           if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
     report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
     if report_dict.get("agents"):
