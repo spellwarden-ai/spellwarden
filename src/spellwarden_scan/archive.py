@@ -10,6 +10,7 @@ import stat
 import unicodedata
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -167,7 +168,9 @@ def _open(data: bytes, limits: ArchiveLimits) -> tuple[zipfile.ZipFile, list[zip
     return archive, infos
 
 
-def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_modes: bool = False, root: str | None = ""):
+def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_modes: bool = False, root: str | None = "",
+               directory_link: Callable[[str, str, frozenset[str]], bool] | None = None,
+               skipped_links: list[tuple[str, str]] | None = None):
     """`{path: bytes}` of a zip held in memory; with `with_modes=True`,
     `(files, executable_paths)`. Raises `ArchiveError` (spec 5.6).
 
@@ -192,7 +195,17 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     regular file of the tree (the root's directory, the whole stripped archive for `""` and `None`) reached through
     directories of the tree only: the link's path then holds the target's bytes, executable when the target is, and the
     target's size counts again toward `max_uncompressed`. Every other link is `symlink`, with `why` saying which case; a
-    device, FIFO or socket is `symlink` with `why="special"`."""
+    device, FIFO or socket is `symlink` with `why="special"`.
+
+    1.29.1 (review of 1.29.0, item c): `directory_link` and `skipped_links` are opt-in and keyword-only. With a
+    `directory_link` judge, a link to a directory is skipped instead of refused when all of these hold: the directory is not
+    the tree's root and does not hold the link; it is no link itself; no link entry of the tree lies under it at any depth;
+    and `directory_link(link, directory, files)` returns True, called with the link's stripped path, the directory's stripped
+    path and the frozenset of every regular file of the tree. A skipped link is not in the result and is appended to
+    `skipped_links` as `(link, directory)` when that list is given; every other link is judged as above. The default,
+    `directory_link=None`, keeps refusing every link to a directory (`why="directory"`): a package hash computed from the
+    returned files does not cover a skipped link, so only a caller that holds the directory's files itself and has judged the
+    link may ask for it."""
     scope = None if root is None else root.strip("/")
     archive, infos = _open(data, limits)
     all_files = [info for info in infos if not info.is_dir()]
@@ -251,7 +264,7 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
         files[name] = content
         if _is_executable(info):
             executable.add(name)
-    _follow_links(archive, links, files, executable, directories, scope or "", limits, total)
+    _follow_links(archive, links, files, executable, directories, scope or "", limits, total, directory_link, skipped_links)
     _check_file_directory_clash(files, directories, scope)
     if with_modes:
         return files, frozenset(executable)
@@ -259,13 +272,15 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
 
 
 def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], files: dict[str, bytes], executable: set[str],
-                  directories: list[str], tree: str, limits: ArchiveLimits, total: int) -> None:
+                  directories: list[str], tree: str, limits: ArchiveLimits, total: int,
+                  directory_link: Callable[[str, str, frozenset[str]], bool] | None = None,
+                  skipped_links: list[tuple[str, str]] | None = None) -> None:
     """P6-10 spec 7.1.2, 7.2.3 to 7.2.5 (1.23.0): each link of the tree, in sorted order of its stripped name, is followed
     into `files` (and `executable`) or refused with the first case that applies: a target through a link, a target whose
     text walks through a name that is no directory of the tree (`dangling`: a file, or nothing, so no file system reaches
     the target), then a regular file (followed), a link (`chain`), a directory, nothing (`dangling`). A followed link's
     target size counts again toward `max_uncompressed` (D5), so links never multiply the bytes the engine judges past the
-    limit."""
+    limit. 1.29.1 (item c): a link to a directory is skipped, not refused, when `directory_link` accepts it (`unpack_zip`)."""
     regular = frozenset(files)
     named = frozenset(links)
     held = {"", *directories}  # every directory of the tree: directory entries and every proper prefix of a name
@@ -293,6 +308,12 @@ def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], f
         elif target in named:
             why = "chain"
         elif target in held:
+            if (directory_link is not None and target != tree and not name.startswith(target + "/")
+                    and not any(other.startswith(target + "/") for other in named)
+                    and directory_link(name, target, regular)):
+                if skipped_links is not None:
+                    skipped_links.append((name, target))
+                continue
             why = "directory"
         else:
             why = "dangling"

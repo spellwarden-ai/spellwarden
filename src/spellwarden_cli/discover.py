@@ -904,6 +904,37 @@ def _same_reading(builder: _Builder, through: str, own: str) -> bool:
     return all(linked is None or linked == mine for linked, mine in pairs)
 
 
+def _archive_reading(path: str) -> tuple[object, ...]:
+    """`_reading` for a file of an archive, which has no plugin directories: a conventional document is judged at any depth, on
+    the folded path's tail, the first matching name of `_CONVENTIONAL` winning as in `_Builder.conventional_folded`."""
+    folded = _fold(path)
+    conventional = next((name for name in _CONVENTIONAL if _named(folded, name)), None)
+    return _reader(path), conventional, instruction_files.format_of(path), _card_form(path)
+
+
+def archive_directory_link_ok(link: str, target: str, files: frozenset[str]) -> bool:
+    """1.29.1 (review of 1.29.0, item c): the judge `spellwarden_scan.archive.unpack_zip` takes as `directory_link`, the 1.29.0
+    condition 5 (spec 5.16) for a repository archive. `link` is a link entry's stripped path, `target` the directory it names,
+    `files` every regular file of the tree. True when every file `target/r` gives, at the path `link/r`, no reading that its own
+    path does not give: a configuration document (`_reader`), a conventional document, an instruction-file format or an agent
+    card form, all on the NFC and case folded path (`_fold`, as `_reading`). An archive has no plugin directories, so a
+    conventional document counts at any depth. A `SKILL.md` is a skill at its own path and at the path through the link alike.
+    False when a segment of `target` is one of `SKIP_DIRS` (condition 3): the local scan never reads it, so
+    the link would hide it. The other conditions (not the root, not holding the link, not a link, no link under it) are
+    `unpack_zip`'s: it holds the tree."""
+    if any(part in SKIP_DIRS for part in target.split("/")):
+        return False
+    prefix = target + "/"
+    for path in files:
+        if not path.startswith(prefix):
+            continue
+        through = _archive_reading(link + path[len(target):])
+        own = _archive_reading(path)
+        if not all(linked is None or linked == mine for linked, mine in zip(through, own, strict=True)):
+            return False
+    return True
+
+
 def _link_refused(path: str, why: str) -> Notice:
     return Notice("unsafe_path", path, f"{why}; {_LINK_WAY_OUT}")
 
