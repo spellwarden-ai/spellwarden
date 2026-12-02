@@ -11,7 +11,7 @@ from spellwarden_cli import clients, instruction_files, presets
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
-from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, split_in_tests
+from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, split_in_tests
 
 _VERDICT = {0: "passed", 2: "incomplete: see the errors above"}
 
@@ -220,6 +220,9 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
             moved = (f" ({presets.change_words(rf.preset_from, f.severity, report.preset['name'])})"
                      if rf.preset_from is not None and report.preset is not None else "")
             lines.append(f"  {f.severity} {f.rule_id} {terminal(f.location.path)}:{line} {terminal(f.title)}{moved}{accepted}")
+            note = lowered_note(f)
+            if note is not None:  # 1.29.1: a lowered finding says what it was and, for a malicious indicator, that it still fails
+                lines.append(f"    {note}")
             if item in scopes:
                 lines.append(f"    {terminal(scopes[item])}")
             if f.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.5): the setting lines, text to copy

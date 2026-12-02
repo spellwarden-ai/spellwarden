@@ -99,7 +99,9 @@ def test_negated_reads_the_clause_up_to_the_phrase_only():
 def test_lowered_keeps_everything_but_severity():
     for indicator in (True, False):
         finding = Finding("SW-SKL-008", "critical", "t", Location("SKILL.md", 3), "e", "f" * 64, indicator)
-        assert context.lowered(finding) == Finding("SW-SKL-008", "low", "t", Location("SKILL.md", 3), "e", "f" * 64, indicator)
+        # 1.29.1: also records the severity it had in `lowered_from`
+        assert context.lowered(finding) == Finding("SW-SKL-008", "low", "t", Location("SKILL.md", 3), "e", "f" * 64, indicator,
+                                                   None, "critical")
 
 
 def test_a_lowered_finding_keeps_the_rules_malicious_indicator():

@@ -90,11 +90,18 @@ class Finding(_Model):
     # 1.21.0 (P6-15 spec 6.3): set by SW-CFG-013, SW-A2A-006 and SW-MCP-003 only; the fingerprint and baseline matching never
     # read it, and `to_dict` leaves the key out when it is None, so every other finding serialises as in 1.20.0
     fix_lines: FixLines | None = None
+    # 1.29.1 (review of 1.29.0, item a): the severity the finding had before `rules.context.lowered` brought it to low (critical,
+    # high or medium), None for every finding that was not lowered. The command fails `--fail-on` at it for a malicious indicator
+    # (`report.fail_severity`); the fingerprint and baseline matching never read it, and `to_dict` leaves the key out when it is
+    # None, so every other finding serialises as in 1.29.0
+    lowered_from: str | None = None
 
     def to_dict(self) -> dict:
         data = _Model.to_dict(self)
         if self.fix_lines is None:
             del data["fix_lines"]
+        if self.lowered_from is None:
+            del data["lowered_from"]
         return data
 
 

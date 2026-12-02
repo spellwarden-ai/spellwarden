@@ -1,6 +1,7 @@
 """1.29.0 (engine 1.29.0 false-positives spec 4.1, 4.2, 5.1, 5.2): the one grading step for the markers an author writes for free.
 A finding of a rule in `TEACHING_RULES` at a teaching location of a Markdown file, or of a rule in `ANCHORS` on a negated prose line
-of one, is lowered to low (`lowered`), keeping the `malicious_indicator` its rule gave it; it is never dropped, and nothing in a script file is ever
+of one, is lowered to low (`lowered`), keeping the `malicious_indicator` its rule gave it and (1.29.1) recording the severity it had in
+`lowered_from`; it is never dropped, and nothing in a script file is ever
 lowered (the marker principle). Pure: no network, file system or environment."""
 from __future__ import annotations
 
@@ -226,8 +227,9 @@ ANCHORS: dict[str, Callable[[str], tuple[int, ...]]] = {
 def lowered(finding: Finding) -> Finding:
     """The finding at low: rule, title, location, evidence, fingerprint and `malicious_indicator` unchanged (D4). The indicator says
     what the rule detects, not how bad this line is, so a lowered finding of SW-SKL-004 or SW-SKL-008 still has it and a preset
-    never hides it."""
-    return dataclasses.replace(finding, severity="low")
+    never hides it. 1.29.1 (review of 1.29.0, item a): `lowered_from` holds the severity it had, so the command can still fail
+    `--fail-on` at it for a malicious indicator."""
+    return dataclasses.replace(finding, severity="low", lowered_from=finding.severity)
 
 
 def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
