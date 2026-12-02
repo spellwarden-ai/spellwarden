@@ -843,6 +843,14 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from")
 
 
+def _fail_rank(finding: dict) -> int:
+    """1.29.1: the rank of a report finding dict by `report.fail_severity`: the more severe of `lowered_from` and `severity`."""
+    ranks = [SEVERITY_RANK[finding["severity"]]]
+    if finding.get("lowered_from") is not None:
+        ranks.append(SEVERITY_RANK[finding["lowered_from"]])
+    return min(ranks)
+
+
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
@@ -858,9 +866,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
     cut: list[str] = []
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
-    report["findings"] = sorted(({key: value for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS}
-                                 for f in report_dict["findings"]),
-                                key=lambda f: SEVERITY_RANK[f["severity"]])  # stable: report order
+    # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
+    ranked = sorted(report_dict["findings"], key=_fail_rank)  # stable: report order
+    report["findings"] = [{key: value for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
     report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
     if report_dict.get("agents"):

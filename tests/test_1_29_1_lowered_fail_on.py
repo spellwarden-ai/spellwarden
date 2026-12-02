@@ -1,5 +1,5 @@
 """Engine 1.29.1 (review of 1.29.0, item a): a finding that `context.lowered` brings down to low records the severity it had
-(`lowered_from`), so the command can still fail `--fail-on` at that severity when the rule is a malicious indicator. The key is in
+(`lowered_from`), so the command can still fail `--fail-on` at that severity (owner decision 1: whatever the rule). The key is in
 `to_dict` only when set, so every other finding serialises as in 1.29.0."""
 from __future__ import annotations
 

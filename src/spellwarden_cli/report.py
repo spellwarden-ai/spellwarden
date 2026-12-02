@@ -232,20 +232,21 @@ class SkillLint:
 
 
 def fail_severity(finding: Finding) -> str:
-    """1.29.1 (review of 1.29.0, item a): the severity a `--fail-on` threshold is compared with. A malicious indicator that
-    `rules.context` lowered to low fails at the severity it had (`lowered_from`), because the lowering says how a reader may weigh
-    the line and not that the rule's detection is harmless; a preset that raised it above that severity is judged at what it
-    shows. Every other finding fails at its own `severity`. Sorting, counts and presets keep using `severity`."""
+    """1.29.1 (review of 1.29.0, item a; owner decision 1): the severity a `--fail-on` threshold is compared with, and the one
+    the order of the report, the Markdown table and the upload body ranks by. A finding that `rules.context` lowered to low
+    fails at the more severe of the severity it had (`lowered_from`) and the one it shows, whatever its rule: lowering says how a
+    reader may weigh the line, and never changes what CI does. A preset that raised it above `lowered_from` is judged at what it
+    shows. Every other finding fails at its own `severity`. Counts and presets keep using `severity`."""
     original = finding.lowered_from
-    if finding.malicious_indicator and original is not None and SEVERITY_RANK[original] < SEVERITY_RANK[finding.severity]:
+    if original is not None and SEVERITY_RANK[original] < SEVERITY_RANK[finding.severity]:
         return original
     return finding.severity
 
 
 def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
-    """1.29.1 (review of 1.29.0, item a): the sentence the text, Markdown and HTML reports write under a finding that
-    `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a lowered
-    malicious indicator adds that it still fails `--fail-on` at the severity it had, unless a baseline accepted it (`suppressed`):
+    """1.29.1 (review of 1.29.0, item a; owner decision 1): the sentence the text, Markdown and HTML reports write under a finding
+    that `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a
+    lowered finding adds that it still fails `--fail-on` at the severity it had, unless a baseline accepted it (`suppressed`):
     an accepted finding never fails (review r1:F1 of 1.29.1)."""
     if finding.lowered_from is None:
         return None
@@ -257,7 +258,7 @@ def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
 
 def finding_order(rf: ReportFinding) -> tuple:
     f = rf.finding
-    return (SEVERITY_RANK[f.severity], f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
+    return (SEVERITY_RANK[fail_severity(f)], f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
 
 
 def _notice_order(notice: Notice) -> tuple:
