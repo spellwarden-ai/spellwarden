@@ -47,6 +47,18 @@ Symbolic links:
 
 The README presets table no longer gives `rm -rf build/` as an example of SW-SKL-006, which 1.29.0 stopped reporting.
 
+The one rate below that got worse is a harmless skill of the tuning half whose line "Do NOT use ... without asking the user
+first" 1.29.0 lowered and 1.29.1 shows high: words other than auxiliaries stand between the negation and the phrase, so the
+stricter negation keeps the finding as the rule gave it. In 1.29.1 it fails `--fail-on high` either way, since a lowered finding
+fails at the severity it had; only how it is shown changes.
+
+Rule benchmark: these rates got worse than in 1.29.0:
+- Tuning half of Spellwarden's labelled set, all rules, medium or above: false positives 33.9% to 34.9% (37 of 109 to 38 of 109)
+- Tuning half of Spellwarden's labelled set, SW-SKL-001, medium or above: false positives 0.0% to 0.9% (0 of 109 to 1 of 109)
+- Tuning half of Spellwarden's labelled set, all rules, high or above: false positives 4.6% to 5.5% (5 of 109 to 6 of 109)
+- Tuning half of Spellwarden's labelled set, SW-SKL-001, high or above: false positives 0.0% to 0.9% (0 of 109 to 1 of 109)
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.29.0 (2026-12-02)
 
 Rules version 2026.12.1 (68 rules): the skill rules drop or lower part of the false findings that 1.28.0 gave on twelve public skill
