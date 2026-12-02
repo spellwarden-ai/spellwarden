@@ -6,8 +6,9 @@ the way the local scan does is the question T16 answers (`discover._Builder.dire
 and only the command's discovery holds those rules. `judge` therefore asks that discovery instead of copying it: it lays the
 archive's tree out in a temporary directory with real relative symbolic links, runs `list_files` and `discover.discover`
 with the default settings on it, and accepts a link only when discovery does, as a member link of a skill or plugin package
-(the notice `symlink_skipped` of T16, not the generic one of a link whose content is read nowhere). The local scan and
-the hosted scan then accept and refuse the same links, and a rule added to T16 reaches both.
+(the notice `symlink_skipped` of T16, not the generic one of a link whose content is read nowhere). The hosted scan so accepts
+only links the local scan accepts, and a rule added to T16 reaches both; it accepts fewer: a link no package holds, which the
+local scan may keep as a notice, and every link of an archive whose scan ends with any error are refused (fail closed).
 
 The limits rule holds: content the scanner leaves unread never looks like a pass. Every link `judge` cannot lay out, or that
 discovery does not accept, is an error notice, and so is every link when a file name of the archive is unsafe or the tree cannot
@@ -108,8 +109,15 @@ def _discovered(contents: Mapping[str, bytes], executable: Collection[str], link
     for link in laid:
         own = link[len(scope) + 1:] if scope else link
         named = [error for error in errors if error.path == own]
-        if named or own not in accepted:
-            refused[link] = Notice("unsafe_path", link, named[0].message if named else _NOT_ACCEPTED)
+        if named:
+            refused[link] = Notice("unsafe_path", link, named[0].message)
+        elif errors:
+            # 1.29.1 (round-2 review N1): any error of the walk or of discovery may hide a file below a target (a case
+            # collision drops both names from the file set), so no link of such an archive is accepted
+            refused[link] = Notice("unsafe_path", link, f"not judged: the repository scan of the archive ends with the error "
+                                                        f"{errors[0].code} at {errors[0].path!r}; not scanned")
+        elif own not in accepted:
+            refused[link] = Notice("unsafe_path", link, _NOT_ACCEPTED)
     return refused
 
 
