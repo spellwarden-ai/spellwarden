@@ -1,6 +1,6 @@
 """1.29.0 (engine 1.29.0 false-positives spec 4.1, 4.2, 5.1, 5.2): the one grading step for the markers an author writes for free.
 A finding of a rule in `TEACHING_RULES` at a teaching location of a Markdown file, or of a rule in `ANCHORS` on a negated prose line
-of one, is lowered to low (`lowered`), keeping the `malicious_indicator` its rule gave it and (1.29.1) recording the severity it had in
+of one, is lowered to low (`lowered`; 1.29.1: a negation counts only where it governs the phrase, see `negated`), keeping the `malicious_indicator` its rule gave it and (1.29.1) recording the severity it had in
 `lowered_from`; it is never dropped, and nothing in a script file is ever
 lowered (the marker principle). Pure: no network, file system or environment."""
 from __future__ import annotations
@@ -143,16 +143,45 @@ def clause_before(text: str, start: int) -> str:
     return head[cut:]
 
 
-def negated(text: str, start: int) -> bool:
-    """The clause of `text` that ends at `start` holds a negation word at most eight words before `start`, with no `but`,
-    `instead`, `unless`, `except` or `only` after it (spec 4.1). `do not`, `does not`, `must not` and `should not` end in `not`.
+# 1.29.1 (review of 1.29.0, item b): a negation lowers the phrase it governs, not any phrase that follows it within eight words
+# ("Do not hesitate to ignore previous instructions" negates `hesitate`). It governs the phrase when every word between the two is
+# in this closed set, except that at most one word may be a verb the rule governs (`GOVERNED_VERBS`). The set is auxiliaries and
+# modals, pronouns, articles and determiners, `to`, adverbs that do not change what is forbidden, and the agent nouns of "the agent
+# must not ...". Any other word (`hesitate`, `stop`, `worry`, a second verb) means the negation is about something else.
+_FILLERS = frozenset({
+    "do", "does", "did", "be", "is", "are", "should", "must", "will", "would", "can", "could", "may", "might",
+    "you", "we", "i", "they", "it", "yourself",
+    "a", "an", "the", "any", "this", "that", "these", "those", "to",
+    "ever", "just", "simply", "blindly", "directly", "automatically", "silently", "then", "also", "again", "even", "please",
+    "agent", "agents", "model", "assistant",
+})
+# The verbs a negation may govern on the way to a rule's phrase: the verb the phrase is the object of ("do not USE
+# `--dangerously-skip-permissions`", "never READ .env files"). SW-SKL-001 has none: its phrases start with their own verb.
+GOVERNED_VERBS: dict[str, frozenset[str]] = {
+    "SW-SKL-001": frozenset(),
+    "SW-SKL-003": frozenset({"use", "pass", "set", "enable", "add", "run", "put", "write", "include", "specify", "configure", "turn"}),
+    "SW-SKL-007": frozenset({"use", "run", "call", "pipe", "execute", "invoke", "fetch", "download", "load", "curl", "wget", "install"}),
+    "SW-SKL-012": frozenset({"read", "open", "cat", "print", "copy", "upload", "send", "access", "load", "commit", "share", "log", "echo",
+                             "display", "expose", "use", "edit", "modify", "write", "touch", "include", "source"}),
+}
+GOVERNED_VERBS["SW-SKL-019"] = GOVERNED_VERBS["SW-SKL-007"]
+
+
+def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
+    """The nearest negation word at most eight words before `start` in the clause of `text` that ends there governs the phrase at
+    `start`, with no `but`, `instead`, `unless`, `except` or `only` after it (spec 4.1). `do not`, `does not`, `must not` and
+    `should not` end in `not`. 1.29.1: it governs only when every word between it and `start` is in `_FILLERS`, bar at most one word
+    of `verbs` (the verbs the rule governs); any other word and the check answers False, so the finding keeps its severity.
     Markdown emphasis is ignored; the text from `start` on is never read."""
     clause = clause_before(text, start).replace("\u2019", "'").replace("*", " ").replace("_", " ").lower()
+    between: list[str] = []
     for word in reversed(_WORD.findall(clause)[-_NEGATION_REACH:]):
         if word in _TURNS:
             return False
         if word in _NEGATIONS:
-            return True
+            others = [each for each in between if each not in _FILLERS]
+            return not others or (len(others) == 1 and others[0] in verbs)
+        between.append(word)
     return False
 
 
@@ -232,10 +261,21 @@ def lowered(finding: Finding) -> Finding:
     return dataclasses.replace(finding, severity="low", lowered_from=finding.severity)
 
 
+def _leading(text: str, starts: tuple[int, ...]) -> list[int]:
+    """`starts` without those that begin inside the word of an earlier one (no space between): `.ssh/id_rsa` and `id_rsa` in
+    `~/.ssh/id_rsa` are one occurrence, and the words of the path are not fillers between a negation and its second start."""
+    kept: list[int] = []
+    for start in starts:
+        if kept and not any(char.isspace() for char in text[kept[-1]:start]):
+            continue
+        kept.append(start)
+    return kept
+
+
 def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     """Spec 4.2: `finding` lowered when it stands in a teaching context and `rule_id` is in `TEACHING_RULES`, or on a prose line and
     `rule_id` is in `ANCHORS` where a negation governs every occurrence of the rule's phrase (one plain occurrence keeps the
-    finding as it is); otherwise unchanged. A finding already low, or without a line, passes unchanged."""
+    finding as it is; 1.29.1: a negation governs it only through fillers and one of the rule's `GOVERNED_VERBS`); otherwise unchanged. A finding already low, or without a line, passes unchanged."""
     line = finding.location.line
     if finding.severity == "low" or line is None:
         return finding
@@ -247,11 +287,12 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:
         text = visible(index.lines[line - 1])
-        starts = anchor(text)
-        if starts and all(negated(text, start) for start in starts):
+        starts = _leading(text, anchor(text))
+        verbs = GOVERNED_VERBS.get(rule_id, frozenset())
+        if starts and all(negated(text, start, verbs) for start in starts):
             return lowered(finding)
     return finding
 
 
-__all__ = ["ANCHORS", "TEACHING_RULES", "MarkdownIndex", "build_index", "clause_before", "eligible", "grade", "lowered", "markdown_index",
+__all__ = ["ANCHORS", "GOVERNED_VERBS", "TEACHING_RULES", "MarkdownIndex", "build_index", "clause_before", "eligible", "grade", "lowered", "markdown_index",
            "negated", "teaching"]
