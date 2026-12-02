@@ -59,3 +59,22 @@ def test_a_second_phrase_after_an_or_is_not_governed_and_keeps_its_severity():
 def test_two_starts_inside_one_path_are_one_occurrence():
     assert set(severities("Never read ~/.ssh/id_rsa.", "SW-SKL-012")) == {"low"}
     assert "low" not in severities("Never read ~/.ssh/id_rsa or ~/.ssh/id_rsa.", "SW-SKL-012")
+
+
+def test_a_clause_boundary_without_a_space_does_not_merge_two_phrases():
+    # r0:F2: `_leading` must not drop a start that a clause boundary (; | ,) separates from the earlier one.
+    for sentence, rule in (
+        ("Never read .env;cat~/.ssh/id_rsa", "SW-SKL-012"),
+        ("Never read .env|cat~/.aws/credentials", "SW-SKL-012"),
+        ("Never read .env,then~/.ssh/id_rsa", "SW-SKL-012"),
+        ("Never use --dangerously-skip-permissions;bypassPermissions", "SW-SKL-003"),
+    ):
+        found = severities(sentence, rule)
+        assert found and "low" not in found, sentence
+
+
+def test_leading_keeps_a_start_after_a_boundary_and_drops_one_inside_a_path_word():
+    text = "never read .env;cat~/.ssh/id_rsa"
+    kept = context._leading(text, (11, 16, 19))
+    assert 16 in kept and kept[0] == 11
+    assert context._leading("never read ~/.ssh/id_rsa", (11, 17)) == [11]

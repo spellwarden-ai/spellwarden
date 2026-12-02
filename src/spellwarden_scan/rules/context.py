@@ -262,11 +262,13 @@ def lowered(finding: Finding) -> Finding:
 
 
 def _leading(text: str, starts: tuple[int, ...]) -> list[int]:
-    """`starts` without those that begin inside the word of an earlier one (no space between): `.ssh/id_rsa` and `id_rsa` in
-    `~/.ssh/id_rsa` are one occurrence, and the words of the path are not fillers between a negation and its second start."""
+    """`starts` without those that begin inside the word of an earlier one (no space and no clause boundary between): `.ssh/id_rsa`
+    and `id_rsa` in `~/.ssh/id_rsa` are one occurrence, and the words of the path are not fillers between a negation and its second
+    start. A clause boundary (`;`, `|`, `,`) opens a new clause, so `.env;cat~/.ssh/id_rsa` holds two (review r0:F2)."""
     kept: list[int] = []
     for start in starts:
-        if kept and not any(char.isspace() for char in text[kept[-1]:start]):
+        between = text[kept[-1]:start] if kept else ""
+        if kept and not any(char.isspace() for char in between) and _BOUNDARY.search(between) is None:
             continue
         kept.append(start)
     return kept
