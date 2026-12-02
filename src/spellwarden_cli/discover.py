@@ -963,25 +963,10 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
     directory below the target is skipped by name through the link as well. Instruction files are left out of the comparison
     on purpose: a linked instruction folder is the notice of 1.19.0 unless `--follow-links` reads it (Engine 1.20.0: scan
     selection, D40, D41)."""
-    current = link
-    for _hop in range(_CHAIN_HOPS + 1):
-        try:
-            raw = builder.fileset.link_target(current)
-            text = raw.decode("utf-8")
-            if _absolute(text):
-                return None  # an absolute target is never followed: the notice, as before
-            target = builder._link_target(current, text)
-        except _Escape:
-            return None  # outside the scan root: the notice, as before
-        except (UnsafePath, paths.TooLarge, OSError, UnicodeDecodeError) as exc:
-            return _link_refused(link, f"symbolic link that cannot be resolved inside the scan root ({exc})")
-        if target in builder.links:
-            current = target
-            continue
-        break
-    else:
-        return _link_refused(link, f"symbolic link at the start of a chain of more than {_CHAIN_HOPS} links")
-    if target in builder.entries:
+    target, refusal = _chain_end(builder, link)
+    if refusal is not None:
+        return refusal
+    if target is None or target in builder.entries:
         return None
     fileset = builder.fileset
     left_out = (*fileset.skipped_dirs, *fileset.deselected, *builder.too_large)
@@ -995,26 +980,82 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
                                        "form")
         return None  # names nothing the file set holds: a dangling link, nothing for an agent to load
     shown = target or "(the scan root)"
+    folded_link = _fold(link)
+    if any(_fold(card).startswith(folded_link + "/") for card in builder.listed_cards):
+        return _link_refused(link, f"symbolic link to {shown!r}, holding a path of `a2a.cards`")
+    if not _names_a_reader_folder(link):
+        return None  # no file below can gain a reading through this link's name (round-4 review Q2): nothing to read
     prefix = target + "/" if target else ""
     left_out = (*fileset.deselected, *builder.too_large)  # a skipped directory below is skipped by name through the link too
     if any(path == target or path.startswith(prefix) for path in left_out if path) if target else bool(left_out):
         return _link_refused(link, f"symbolic link to {shown!r}, a directory holding content this scan leaves out (an `exclude` "
                                    "match or a file over the size limit)")
-    if any(card.startswith(link + "/") for card in builder.listed_cards):
-        return _link_refused(link, f"symbolic link to {shown!r}, holding a path of `a2a.cards`")
     hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
                                  "agent content this scan does not read there")
     for path, rest in _shallow(builder, target):
         if path == link or link.startswith(path + "/"):
             continue
+        through = f"{link}/{rest}"
         if path in builder.links and path not in builder.followed:
-            resolved = builder._resolve(path)
-            if resolved.target is None and resolved.directory is not None:
-                return hidden  # a link to a directory below: what lies below it is not judged here
-        if ((path in builder.entries or path in builder.links)
-                and not _same_document_reading(builder, f"{link}/{rest}", path)):
+            # a link below, judged where it ends, through the same chain walk (round-4 review Q1, Q3)
+            inner, inner_refusal = _chain_end(builder, path)
+            if inner_refusal is not None:
+                return hidden
+            if inner is None:
+                continue  # outside the scan root: nothing this scan reads, through either path
+            if inner in builder.entries:
+                if not _same_document_reading(builder, through, inner):
+                    return hidden
+            elif inner == "" or inner in builder.directories:
+                if "/" in rest:
+                    continue  # two levels below: the last three segments of a path through it are the same either way
+                for below, below_rest in _shallow(builder, inner):
+                    if "/" in below_rest:
+                        continue
+                    if below in builder.links and below not in builder.followed:
+                        return hidden  # a third link: not judged here, fail closed
+                    if not _same_document_reading(builder, f"{through}/{below_rest}", below):
+                        return hidden
+            continue
+        if (path in builder.entries or path in builder.links) and not _same_document_reading(builder, through, path):
             return hidden
     return None
+
+
+# The directory names some reader looks for in the last three segments of a path (`_READERS`, `_card_form`, `_is_skill_file`,
+# `_copilot_hooks_file`), folded. A file can gain a reading through a link only when the link's own name or its parent's is one of
+# them; a test checks that every reading of a path holding none of them is the same at another directory (round-4 review Q2).
+_READER_FOLDERS = frozenset({".claude", ".vscode", ".cursor", ".codex", ".gemini", ".windsurf", ".devin", ".github", "copilot",
+                             "hooks", ".claude-plugin", ".well-known", "skills"})
+
+
+def _names_a_reader_folder(link: str) -> bool:
+    parts = _fold(link).split("/")
+    return any(part in _READER_FOLDERS for part in parts[-2:])
+
+
+def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
+    """Where the link `link` ends, resolved from its text as discovery resolves every link (`_link_target`), through a chain of at
+    most eight links: `(target, None)` for a path inside the scan root (a file, a directory, "" for the root, or a name the file
+    set does not hold); `(None, None)` for an absolute target or one outside the root (never followed: the notice);
+    `(None, refusal)` when the text cannot be resolved inside the root, or the chain is longer."""
+    current = link
+    for _hop in range(_CHAIN_HOPS + 1):
+        try:
+            raw = builder.fileset.link_target(current)
+            text = raw.decode("utf-8")
+            if _absolute(text):
+                return None, None
+            target = builder._link_target(current, text)
+        except _Escape:
+            return None, None
+        except (UnsafePath, paths.TooLarge, OSError, UnicodeDecodeError) as exc:
+            return None, _link_refused(link, f"symbolic link that cannot be resolved inside the scan root ({exc})")
+        if target in builder.links:
+            current = target
+            continue
+        return target, None
+    return None, _link_refused(link, f"symbolic link at the start of a chain of more than {_CHAIN_HOPS} links")
 
 
 def _shallow(builder: _Builder, target: str) -> list[tuple[str, str]]:
