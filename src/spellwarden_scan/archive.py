@@ -10,7 +10,6 @@ import stat
 import unicodedata
 import zipfile
 import zlib
-from collections.abc import Callable
 from dataclasses import dataclass
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -169,8 +168,7 @@ def _open(data: bytes, limits: ArchiveLimits) -> tuple[zipfile.ZipFile, list[zip
 
 
 def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_modes: bool = False, root: str | None = "",
-               directory_link: Callable[[str, str, frozenset[str]], bool] | None = None,
-               skipped_links: list[tuple[str, str]] | None = None):
+               directory_links: list[tuple[str, str]] | None = None):
     """`{path: bytes}` of a zip held in memory; with `with_modes=True`,
     `(files, executable_paths)`. Raises `ArchiveError` (spec 5.6).
 
@@ -197,17 +195,16 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     target's size counts again toward `max_uncompressed`. Every other link is `symlink`, with `why` saying which case; a
     device, FIFO or socket is `symlink` with `why="special"`.
 
-    1.29.1 (review of 1.29.0, item c): `directory_link` and `skipped_links` are opt-in and keyword-only. With a
-    `directory_link` judge, a link to a directory is skipped instead of refused when all of these hold: the directory is not
-    the tree's root and does not hold the link; it is no link itself; no link entry of the tree lies under it at any depth;
-    it holds a regular file; every name under it on the platform key (NFC, lower-cased) is under it byte for byte; at most
-    `MAX_DIRECTORY_LINKS` links of the archive have been judged; and `directory_link(link, directory, files)` returns True,
-    called with the link's stripped path, the directory's stripped
-    path and the frozenset of every regular file of the tree. A skipped link is not in the result and is appended to
-    `skipped_links` as `(link, directory)` when that list is given; every other link is judged as above. The default,
-    `directory_link=None`, keeps refusing every link to a directory (`why="directory"`): a package hash computed from the
-    returned files does not cover a skipped link, so only a caller that holds the directory's files itself and has judged the
-    link may ask for it."""
+    1.29.1 (owner decision 2, review of 1.29.0 item c): `directory_links` is opt-in and keyword-only. With a list, a link to a
+    directory is recorded in it as `(link, directory)`, the link's stripped path and the directory's, and left out of the
+    result, instead of refused, when all of these hold: the directory is not the tree's root and does not hold the link; it is
+    no link itself; no link entry of the tree lies under it at any depth; it holds a regular file; every name under it on the
+    platform key (NFC, lower-cased) is under it byte for byte; the link's own stripped name is not one Windows renames or
+    refuses (`_platform_unsafe`); and fewer than `MAX_DIRECTORY_LINKS` links have been recorded. Every other link is judged as
+    above and raises. The recorded links are unjudged: this function holds the archive, not the repository scan's rules, and a
+    package hash computed from the returned files does not cover a recorded link. A caller must judge every one with
+    `spellwarden_cli.archive_links.judge` before it trusts the files. The default, `directory_links=None`, keeps refusing every
+    link to a directory (`why="directory"`), as in 1.29.0."""
     scope = None if root is None else root.strip("/")
     archive, infos = _open(data, limits)
     all_files = [info for info in infos if not info.is_dir()]
@@ -266,7 +263,7 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
         files[name] = content
         if _is_executable(info):
             executable.add(name)
-    _follow_links(archive, links, files, executable, directories, scope or "", limits, total, directory_link, skipped_links)
+    _follow_links(archive, links, files, executable, directories, scope or "", limits, total, directory_links)
     _check_file_directory_clash(files, directories, scope)
     if with_modes:
         return files, frozenset(executable)
@@ -275,17 +272,16 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
 
 def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], files: dict[str, bytes], executable: set[str],
                   directories: list[str], tree: str, limits: ArchiveLimits, total: int,
-                  directory_link: Callable[[str, str, frozenset[str]], bool] | None = None,
-                  skipped_links: list[tuple[str, str]] | None = None) -> None:
+                  directory_links: list[tuple[str, str]] | None = None) -> None:
     """P6-10 spec 7.1.2, 7.2.3 to 7.2.5 (1.23.0): each link of the tree, in sorted order of its stripped name, is followed
     into `files` (and `executable`) or refused with the first case that applies: a target through a link, a target whose
     text walks through a name that is no directory of the tree (`dangling`: a file, or nothing, so no file system reaches
     the target), then a regular file (followed), a link (`chain`), a directory, nothing (`dangling`). A followed link's
     target size counts again toward `max_uncompressed` (D5), so links never multiply the bytes the engine judges past the
-    limit. 1.29.1 (item c): a link to a directory is skipped, not refused, when `directory_link` accepts it (`unpack_zip`)."""
+    limit. 1.29.1 (item c): a link to a directory is recorded in `directory_links`, not refused, when that list is given and
+    the link passes `_directory_link_skippable` (`unpack_zip`)."""
     regular = frozenset(files)
     named = frozenset(links)
-    judged = 0
     held = {"", *directories}  # every directory of the tree: directory entries and every proper prefix of a name
     for name in (*regular, *named, *directories):
         parts = name.split("/")
@@ -311,27 +307,25 @@ def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], f
         elif target in named:
             why = "chain"
         elif target in held:
-            if (directory_link is not None and judged < MAX_DIRECTORY_LINKS
+            if (directory_links is not None and len(directory_links) < MAX_DIRECTORY_LINKS and not _platform_unsafe(name)
                     and _directory_link_skippable(name, target, tree, regular, named)):
-                judged += 1
-                if directory_link(name, target, regular):
-                    if skipped_links is not None:
-                        skipped_links.append((name, target))
-                    continue
+                directory_links.append((name, target))
+                continue
             why = "directory"
         else:
             why = "dangling"
         raise ArchiveError("symlink", info.filename, why=why)
 
 
-# 1.29.1 (item c): the most links to a directory one archive may have judged by `directory_link`; a link past it is refused as
-# before (`why="directory"`). The judge reads every file below the target once per link, so the cap keeps a crafted archive of
-# many links to one large directory (each within `max_files`) from costing links x files readings.
+# 1.29.1 (item c): the most links to a directory one archive may have recorded in `directory_links`; a link past it is refused as
+# before (`why="directory"`). The judge (`spellwarden_cli.archive_links.judge`) walks the tree once for all of them, but each link
+# is a directory the repository scan reads again, so the cap keeps a crafted archive of many links to one large directory (each
+# within `max_files`) from costing links x files readings.
 MAX_DIRECTORY_LINKS = 64
 
 
 def _directory_link_skippable(name: str, target: str, tree: str, regular: frozenset[str], named: frozenset[str]) -> bool:
-    """1.29.1 (item c): the conditions `unpack_zip` checks itself before asking `directory_link`, each on the platform key as a
+    """1.29.1 (item c): the conditions `unpack_zip` checks itself before it records a link, each on the platform key as a
     case-insensitive, normalising extractor writes the names (`_platform_key`), so a case or NFC variant of the target cannot
     hold a file or a link the raw names place elsewhere: the target is not the tree's root and does not hold the link; no link
     entry lies under it at any depth; it holds at least one regular file; and every name under it on the platform key is under

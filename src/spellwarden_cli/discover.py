@@ -5,7 +5,6 @@ file). Only skill packages and configuration documents are read (plan P12)."""
 from __future__ import annotations
 
 import bisect
-import functools
 import ntpath
 import os
 import posixpath
@@ -903,50 +902,6 @@ def _same_reading(builder: _Builder, through: str, own: str) -> bool:
     """Condition 5: every part `through` (the path through the link) gives a file, its own path `own` gives it too."""
     pairs = zip(_reading(builder, through), _reading(builder, own), strict=True)
     return all(linked is None or linked == mine for linked, mine in pairs)
-
-
-@functools.lru_cache(maxsize=8192)
-def _archive_reading(path: str) -> tuple[object, ...]:
-    """`_reading` for a file of an archive, which has no plugin directories: a conventional document is judged at any depth, on
-    the folded path's tail, the first matching name of `_CONVENTIONAL` winning as in `_Builder.conventional_folded`."""
-    folded = _fold(path)
-    conventional = next((name for name in _CONVENTIONAL if _named(folded, name)), None)
-    return _reader(path), conventional, instruction_files.format_of(path), _card_form(path)
-
-
-def archive_directory_link_ok(link: str, target: str, files: frozenset[str]) -> bool:
-    """1.29.1 (review of 1.29.0, item c): the judge `spellwarden_scan.archive.unpack_zip` takes as `directory_link`, the 1.29.0
-    condition 5 (spec 5.16) for a repository archive. `link` is a link entry's stripped path, `target` the directory it names,
-    `files` every regular file of the tree. True when every file `target/r` gives, at the path `link/r`, no reading that its own
-    path does not give: a configuration document (`_reader`), a conventional document, an instruction-file format or an agent
-    card form, all on the NFC and case folded path (`_fold`, as `_reading`). An archive has no plugin directories, so a
-    conventional document counts at any depth. A `SKILL.md` is a skill at its own path and at the path through the link alike.
-    False when a segment of `target`, or a directory below it on the way to one of its files, is one of `SKIP_DIRS`, compared
-    lower-cased (condition 3): the local scan never reads it, so the link would hide it. The other conditions (not the root,
-    not holding the link, not a link, no link under it, a file under it, case variants) are `unpack_zip`'s: it holds the
-    tree."""
-    if any(part.lower() in _SKIP_FOLDED for part in target.split("/")):
-        return False
-    prefix = target + "/"
-    for path in files:
-        if not path.startswith(prefix):
-            continue
-        if _skipped_segment(path[len(prefix):]):  # a skipped directory below the target is content left out (r1:F13 of 1.29.0)
-            return False
-        through = _archive_reading(link + path[len(target):])
-        own = _archive_reading(path)
-        if not all(linked is None or linked == mine for linked, mine in zip(through, own, strict=True)):
-            return False
-    return True
-
-
-_SKIP_FOLDED = frozenset(name.lower() for name in SKIP_DIRS)
-
-
-def _skipped_segment(path: str) -> bool:
-    """A segment of `path` (its directories, not its file name) is one of `SKIP_DIRS`, compared lower-cased as a case-insensitive
-    extractor writes it (1.29.1, item c)."""
-    return any(part.lower() in _SKIP_FOLDED for part in path.split("/")[:-1]) if "/" in path else False
 
 
 def _link_refused(path: str, why: str) -> Notice:
