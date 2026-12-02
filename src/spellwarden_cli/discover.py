@@ -1019,6 +1019,10 @@ def _reads_differently(builder: _Builder, link: str, target: str, left_out: tupl
                 return True
             if inner is None:
                 continue  # outside the scan root: nothing this scan reads, through either path
+            skipped = (*builder.fileset.skipped_dirs, *left_out)
+            if any(part in SKIP_DIRS for part in inner.split("/")) or any(inner == out or inner.startswith(out + "/")
+                                                                          for out in skipped if out):
+                return True  # it ends at content this scan leaves out: the outer link would hide it (automated security review)
             if inner in builder.entries:
                 if not _same_document_reading(builder, through, inner):
                     return True

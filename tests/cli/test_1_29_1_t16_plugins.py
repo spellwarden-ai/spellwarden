@@ -350,3 +350,12 @@ def test_an_excluded_file_behind_a_nested_link_refuses_the_outer_link(make_repo,
     _symlink("../real", repo / "t" / "x")
     found = discover(list_files(str(repo), Settings(exclude=("real/skill.md",)), git=""))
     assert ".claude/skills" in [e.path for e in found.errors if e.code == "unsafe_path"], found.errors
+
+
+def test_a_nested_link_to_an_excluded_file_refuses_the_outer_link(make_repo, tmp_path):
+    # The automated security review of c3ee496: `.claude -> t`, `t/settings.json -> ../big.json` with big.json left out
+    repo = make_repo(tmp_path / "repo", {"big.json": SETTINGS, "t/readme.md": "r\n"})
+    _symlink("t", repo / ".claude")
+    _file_symlink("../big.json", repo / "t" / "settings.json")
+    found = discover(list_files(str(repo), Settings(exclude=("big.json",)), git=""))
+    assert ".claude" in [e.path for e in found.errors if e.code == "unsafe_path"], found.errors
