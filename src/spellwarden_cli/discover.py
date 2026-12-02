@@ -384,6 +384,12 @@ class _Builder:
         # resolution; the notice `symlink_skipped`, their target text in the package's `links`
         self.directory_links: dict[str, _Resolution] = {}
         self.plugin_directories: frozenset[str] = frozenset()  # set by `discover` once the local plugin directories are known
+        # 1.29.1 (review N5): `_reading` caches a path's reading once the plugin directories are final, and the mapping it passes
+        # to `_plugin_instruction` is built once; `_hidden_through` counts the directories it judges
+        self.plugin_directories_final = False
+        self.plugin_names: dict[str, str] | None = None
+        self.readings: dict[str, tuple[object, ...]] = {}
+        self.generic_links_judged = 0
         # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
         # `member` does not accept such a link, and the notices are dropped for the error it gives instead
         self.reference_links: dict[str, list[Notice]] = {}
@@ -915,13 +921,21 @@ def _reading(builder: _Builder, path: str) -> tuple[object, ...]:
     directory's conventional document, its instruction-file format, its agent-card form (or a path of `a2a.cards`) and, since
     1.29.1 (review F5), the format a local plugin's `commands/` or `agents/` folder gives it (`_plugin_instruction`) and (r0:F2)
     whether it is a skill file, `SKILL.md` or a loaded variant under `skills/<name>/` (`_is_skill_file`)."""
+    cached = builder.readings.get(path)
+    if cached is not None:  # 1.29.1 (review N5): a path's reading is read once per scan
+        return cached
     folded = _fold(path)  # both sides folded: a case variant of a document name is that document (NFC, then case folding)
     conventional = builder.conventional_folded.get(folded)
     card = "listed" if folded in builder.listed_folded else _card_form(path)
     # 1.29.1 (review F5): the `commands/` and `agents/` folders of a local plugin directory; only the format is compared
-    plugin = _plugin_instruction(path, dict.fromkeys(builder.plugin_directories, ""))
-    return (_reader(path), conventional, instruction_files.format_of(path), card, plugin[0] if plugin else None,
-            True if _is_skill_file(path) else None)
+    if builder.plugin_names is None or len(builder.plugin_names) != len(builder.plugin_directories):
+        builder.plugin_names = dict.fromkeys(builder.plugin_directories, "")
+    plugin = _plugin_instruction(path, builder.plugin_names)
+    reading = (_reader(path), conventional, instruction_files.format_of(path), card, plugin[0] if plugin else None,
+               True if _is_skill_file(path) else None)
+    if builder.plugin_directories_final:
+        builder.readings[path] = reading
+    return reading
 
 
 def _same_reading(builder: _Builder, through: str, own: str) -> bool:
@@ -930,29 +944,77 @@ def _same_reading(builder: _Builder, through: str, own: str) -> bool:
     return all(linked is None or linked == mine for linked, mine in pairs)
 
 
+# 1.29.1: the most links that no package holds whose target directory is read file by file (`_hidden_through`); each one past
+# it is the error `unsafe_path`, so a crafted repository of many links to one large directory stays linear (review N5)
+MAX_GENERIC_DIRECTORY_LINKS = 64
+_CHAIN_HOPS = 8
+
+
 def _hidden_through(builder: _Builder, link: str) -> Notice | None:
     """1.29.1 (found while reviewing T16; the same on 1.28.0): a link that no package holds was the notice `symlink_skipped`
     whatever it named, so `.claude -> agent-config` at the root of a repository with `agent-config/settings.json` scanned as
-    holding no agent content while Claude Code loads the file as `.claude/settings.json`. A link to a directory inside the scan
-    root (the root included) is now the error `unsafe_path` when a file below that directory gets, at the path through the link,
-    a reading this scan gives by path that its own path does not (a configuration document, a plugin's conventional document, a
-    skill file, an agent card), or when a link lies below it; content an agent loads through the link would otherwise go unread.
-    Instruction files are left out of this check on purpose: a linked instruction folder is the notice of 1.19.0 unless
-    `--follow-links` reads it (Engine 1.20.0: scan selection, D40, D41). Any other link stays the notice."""
-    resolution = builder._resolve(link)
-    refusal = resolution.refusal
-    if refusal is None or "a directory inside the scan root" not in refusal.message:
-        return None
-    directory = resolution.directory or "."
-    prefix = "" if directory == "." else directory + "/"
-    for path in _under_range(builder, directory):
-        if path == link:
+    holding no agent content while Claude Code loads the file as `.claude/settings.json`. The link's target is resolved from its
+    text as discovery resolves every link (`_link_target`), through a chain of at most eight links. It stays the notice when the
+    target is outside the scan root, names nothing, or is a regular file (file links keep the rules of 1.19.0). It is the error
+    `unsafe_path` when the target cannot be resolved inside the root, is reached through a link or after more than eight links,
+    names a listed path only in another case or Unicode form, is or lies in a directory the walk skipped or `exclude` dropped, or
+    when it is a directory of the file set (the root included) with a link that is not a followed file link below it, a skipped
+    directory, an excluded path or a file over the size limit below it, or a file below it that gets, at the path through the
+    link, a reading this scan gives by path that its own path does not (a configuration document, a plugin's conventional
+    document, a skill file, an agent card). Instruction files are left out of that comparison on purpose: a linked instruction
+    folder is the notice of 1.19.0 unless `--follow-links` reads it (Engine 1.20.0: scan selection, D40, D41). Past
+    `MAX_GENERIC_DIRECTORY_LINKS` directories judged, the link is the error too."""
+    current = link
+    for _hop in range(_CHAIN_HOPS + 1):
+        try:
+            raw = builder.fileset.link_target(current)
+            text = raw.decode("utf-8")
+            if _absolute(text):
+                return None  # an absolute target is never followed: the notice, as before
+            target = builder._link_target(current, text)
+        except _Escape:
+            return None  # outside the scan root: the notice, as before
+        except (UnsafePath, paths.TooLarge, OSError, UnicodeDecodeError) as exc:
+            return _link_refused(link, f"symbolic link that cannot be resolved inside the scan root ({exc})")
+        if target in builder.links:
+            current = target
             continue
-        if path in builder.links or (path in builder.entries
-                                     and not _same_document_reading(builder, f"{link}/{path[len(prefix):]}", path)):
-            return _link_refused(link, f"symbolic link to {directory if directory != '.' else '(the scan root)'!r}, a directory "
-                                       "whose files an agent would read through the link as agent content this scan does not "
-                                       "read there")
+        break
+    else:
+        return _link_refused(link, f"symbolic link at the start of a chain of more than {_CHAIN_HOPS} links")
+    if target in builder.entries:
+        return None
+    fileset = builder.fileset
+    left_out = (*fileset.skipped_dirs, *fileset.deselected, *builder.too_large)
+    if any(part in SKIP_DIRS for part in target.split("/")) or any(target == path or target.startswith(path + "/")
+                                                                   for path in left_out if path):
+        return _link_refused(link, f"symbolic link to {target!r}, which this scan leaves out (a skipped directory, an `exclude` "
+                                   "match or a file over the size limit)")
+    if target != "" and target not in builder.directories:
+        if builder.twin(target) is not None:
+            return _link_refused(link, f"symbolic link to {target!r}, which names a listed path only in another case or Unicode "
+                                       "form")
+        return None  # names nothing the file set holds: a dangling link, nothing for an agent to load
+    builder.generic_links_judged += 1
+    shown = target or "(the scan root)"
+    if builder.generic_links_judged > MAX_GENERIC_DIRECTORY_LINKS:
+        return _link_refused(link, f"symbolic link to {shown!r}, past the {MAX_GENERIC_DIRECTORY_LINKS} links to directories "
+                                   "outside skills and plugins that one scan judges")
+    prefix = target + "/" if target else ""
+    if any(path == target or path.startswith(prefix) for path in left_out if path) if target else bool(left_out):
+        return _link_refused(link, f"symbolic link to {shown!r}, a directory holding content this scan leaves out")
+    hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
+                                 "agent content this scan does not read there")
+    for path in _under_range(builder, target or "."):
+        if path == link or link.startswith(path + "/"):
+            continue
+        if path in builder.links and path not in builder.followed:
+            return hidden  # a file link discovery followed and read is judged like a file below (review N6)
+        if any(part in SKIP_DIRS for part in path[len(prefix):].split("/")[:-1]):
+            return hidden  # git lists it, but discovery reads nothing below a skipped directory name (T16 condition 3)
+        if ((path in builder.entries or path in builder.links)
+                and not _same_document_reading(builder, f"{link}/{path[len(prefix):]}", path)):
+            return hidden
     return None
 
 
@@ -1057,6 +1119,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     builder.listed_cards = frozenset(listed_cards)
     builder.conventional_folded = {_fold(_join(d, n)): n for d in plugin_dirs for n in reversed(_CONVENTIONAL)}
     builder.listed_folded = frozenset(_fold(card) for card in listed_cards)
+    builder.plugin_directories_final = True  # every input of `_reading` is now known: it may cache
     # A file's kind is the first role that reaches it: its global name, then a plugin's conventional path, then a
     # manifest reference; every later role adds what it finds to that one document (r1:F1). Since 1.20.0 the global name's row
     # of `_READERS` picks the reader (Engine 1.20.0: scan selection, 7.2.1).
