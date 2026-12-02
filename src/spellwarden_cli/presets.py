@@ -100,7 +100,8 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-003", "high", "high", "high"),
     Row("SW-SKL-004", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-005", "high", "high", "high"),
-    Row("SW-SKL-006", "high", "low", "common in benign operations skills (`rm -rf build/`); strict treats it as a direct risk"),
+    Row("SW-SKL-006", "high", "low",
+        "common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk"),
     Row("SW-SKL-007", "high", "high", "high"),
     Row("SW-SKL-008", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-009", "high", "low", "unpinned installs are the analyzer's most common benign category; strict treats them as "
