@@ -389,6 +389,7 @@ class _Builder:
         self.plugin_directories_final = False
         self.plugin_names: dict[str, str] | None = None
         self.readings: dict[str, tuple[object, ...]] = {}
+        self.shallow: dict[str, list[tuple[str, str]]] = {}  # `_shallow`'s listing per target directory
         # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
         # `member` does not accept such a link, and the notices are dropped for the error it gives instead
         self.reference_links: dict[str, list[Notice]] = {}
@@ -1003,13 +1004,8 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
         return _link_refused(link, f"symbolic link to {shown!r}, holding a path of `a2a.cards`")
     hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
                                  "agent content this scan does not read there")
-    for path in _under_range(builder, target or "."):
+    for path, rest in _shallow(builder, target):
         if path == link or link.startswith(path + "/"):
-            continue
-        rest = path[len(prefix):]
-        if rest.count("/") >= 2:
-            # every reading looks at the last three segments of a path at most, which are the same through the link (round-3
-            # review P2: no cap, and the check is linear in the files close to the target)
             continue
         if path in builder.links and path not in builder.followed:
             resolved = builder._resolve(path)
@@ -1019,6 +1015,20 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
                 and not _same_document_reading(builder, f"{link}/{rest}", path)):
             return hidden
     return None
+
+
+def _shallow(builder: _Builder, target: str) -> list[tuple[str, str]]:
+    """The paths and links of the file set at most two levels below the directory `target` ("" for the scan root), each with its
+    path below `target`, listed once per target and kept on the builder: every reading looks at the last three segments of a
+    path at most, so deeper files read the same through a link, and every link to the same directory shares one listing, so many
+    links cost one pass over the target (round-3 review P2, P4 and the automated security review)."""
+    cached = builder.shallow.get(target)
+    if cached is None:
+        prefix = target + "/" if target else ""
+        cached = [(path, path[len(prefix):]) for path in _under_range(builder, target or ".")
+                  if path[len(prefix):].count("/") < 2]
+        builder.shallow[target] = cached
+    return cached
 
 
 def _same_document_reading(builder: _Builder, through: str, own: str) -> bool:
