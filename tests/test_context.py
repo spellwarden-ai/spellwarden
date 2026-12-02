@@ -118,8 +118,7 @@ def test_a_negation_must_govern_every_occurrence_of_the_phrase_on_the_line():
                                (f"Never {ignore}.", "low"), (f"You must not {ignore}; later {ignore}.", "high")):
         assert [f.severity for f in found({"SKILL.md": md(sentence)}, "SW-SKL-001")] == [severity], sentence
     skip = "--dangerously-skip-permissions"
-    for sentence, severity in ((f"Never use {skip}; use {skip} here.", "high"), (f"Do not use {skip} or {skip}.", "high")):
-        # 1.29.1: "or" and the first phrase stand between the negation and the second one, so it is not governed (fails closed)
+    for sentence, severity in ((f"Never use {skip}; use {skip} here.", "high"), (f"Do not use {skip} or {skip}.", "low")):
         assert [f.severity for f in found({"SKILL.md": md(sentence)}, "SW-SKL-003")] == [severity], sentence
 
 

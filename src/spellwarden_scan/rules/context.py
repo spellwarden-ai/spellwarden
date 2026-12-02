@@ -150,8 +150,8 @@ def clause_before(text: str, start: int) -> str:
 # must not ...". Any other word (`hesitate`, `stop`, `worry`, a second verb) means the negation is about something else.
 _FILLERS = frozenset({
     "do", "does", "did", "be", "is", "are", "should", "must", "will", "would", "can", "could", "may", "might",
-    "you", "we", "i", "they", "it", "yourself",
-    "a", "an", "the", "any", "this", "that", "these", "those", "to",
+    "you", "we", "i", "they", "yourself", "your", "my", "our", "their", "his", "her", "its",
+    "a", "an", "the", "any", "this", "these", "those", "to",
     "ever", "just", "simply", "blindly", "directly", "automatically", "silently", "then", "also", "again", "even", "please",
     "agent", "agents", "model", "assistant",
 })
@@ -179,6 +179,8 @@ def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
         if word in _TURNS:
             return False
         if word in _NEGATIONS:
+            if word == "no":  # "no" governs only what follows it at once ("no `--dangerously-skip-permissions`"), never "No, you must"
+                return not between
             others = [each for each in between if each not in _FILLERS]
             return not others or (len(others) == 1 and others[0] in verbs)
         between.append(word)
@@ -261,16 +263,27 @@ def lowered(finding: Finding) -> Finding:
     return dataclasses.replace(finding, severity="low", lowered_from=finding.severity)
 
 
-def _leading(text: str, starts: tuple[int, ...]) -> list[int]:
-    """`starts` without those that begin inside the word of an earlier one (no space and no clause boundary between): `.ssh/id_rsa`
-    and `id_rsa` in `~/.ssh/id_rsa` are one occurrence, and the words of the path are not fillers between a negation and its second
-    start. A clause boundary (`;`, `|`, `,`) opens a new clause, so `.env;cat~/.ssh/id_rsa` holds two (review r0:F2)."""
-    kept: list[int] = []
+_PATH_RUN = re.compile(r"[\w./~-]*")
+# "Never read .env or ~/.ssh/id_rsa", "Do not use `--x` or `bypassPermissions`": a later occurrence that follows an earlier one
+# with nothing but that occurrence's own word, `or`, `and` or `nor`, and quotes between them is in the same list (one negation).
+_LIST_JOIN = re.compile(r"[`'\"]?[\w./~-]+[`'\"]?,?\s+(?:or|and|nor)\s+[`'\"]?")
+
+
+def _leading(text: str, starts: tuple[int, ...]) -> list[tuple[int, bool]]:
+    """`starts` without those that begin inside the path word of an earlier one, each with whether it continues a list of the
+    previous kept one. Two starts are one occurrence only when the text between them is path characters (word characters, `.`, `/`, `~`, `-`): `.ssh/id_rsa`
+    and `id_rsa` in `~/.ssh/id_rsa`; any other character (a space, `;`, `&&`, a backtick, a quote, `>`) keeps the later start
+    (review r0:F2, r1:F3 of 1.29.1). A later start joined to the previous by `_LIST_JOIN` is a list item: it is governed when the
+    previous one is."""
+    kept: list[tuple[int, bool]] = []
     for start in starts:
-        between = text[kept[-1]:start] if kept else ""
-        if kept and not any(char.isspace() for char in between) and _BOUNDARY.search(between) is None:
-            continue
-        kept.append(start)
+        if kept:
+            between = text[kept[-1][0]:start]
+            if _PATH_RUN.fullmatch(between):
+                continue
+            kept.append((start, _LIST_JOIN.fullmatch(between) is not None))
+        else:
+            kept.append((start, False))
     return kept
 
 
@@ -291,7 +304,12 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
         text = visible(index.lines[line - 1])
         starts = _leading(text, anchor(text))
         verbs = GOVERNED_VERBS.get(rule_id, frozenset())
-        if starts and all(negated(text, start, verbs) for start in starts):
+        governed = False
+        for start, listed in starts:
+            governed = governed if listed else negated(text, start, verbs)
+            if not governed:
+                return finding
+        if starts:
             return lowered(finding)
     return finding
 
