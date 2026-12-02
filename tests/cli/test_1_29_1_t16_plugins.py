@@ -124,6 +124,16 @@ def test_a_marketplace_source_that_is_a_link_to_a_directory_is_refused(make_repo
     assert "a plugin source that is a symbolic link is not followed" in message
 
 
+def test_a_marketplace_source_below_a_link_to_a_directory_is_refused(make_repo, run_cli, tmp_path):
+    repo = make_repo(tmp_path / "repo", {".claude-plugin/marketplace.json": _market(), "real/x/hooks/hooks.json": HOOKS,
+                                         "real/x/skills/demo/SKILL.md": SKILL})
+    _symlink("real", repo / "plugins")
+    code, report = _scan(run_cli, repo, tmp_path)
+    assert code == 2
+    message = _refused(report, "plugins")
+    assert "a plugin source that is a symbolic link is not followed" in message
+
+
 def test_the_getsentry_layout_stays_a_notice(make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", {".claude-plugin/marketplace.json": ROOT_PLUGIN, "skills/demo/SKILL.md": SKILL})
     _symlink("../skills", repo / ".agents" / "skills")

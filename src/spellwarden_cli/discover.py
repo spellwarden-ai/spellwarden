@@ -1007,9 +1007,10 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
             if source.kind != "local" or source.local_path is None:
                 continue  # remote plugins are inventory only: listed, locked, judged by SW-CFG-009, never fetched
             directory = source.local_path
-            if directory in builder.links:  # 1.29.1 (review F5): the link's files would be read nowhere
-                builder.errors.append(Notice("unsafe_path", directory, _SOURCE_LINK))
-                builder.followed.add(directory)
+            # 1.29.1 (review F5, r0:F3): a source that is a link, or lies below one, would have its files read nowhere
+            if (through := next((p for p in [directory, *_parents(directory)] if p in builder.links), None)) is not None:
+                builder.errors.append(Notice("unsafe_path", through, _SOURCE_LINK))
+                builder.followed.add(through)
                 continue
             plugin_dirs.setdefault(directory, plugin.name)
     builder.plugin_directories = frozenset(plugin_dirs)  # 1.29.0 (spec 5.16, condition 5)
