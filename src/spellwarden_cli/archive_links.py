@@ -5,7 +5,8 @@ links to a directory that it may leave out of the files, and judges nothing: whe
 the way the local scan does is the question T16 answers (`discover._Builder.directory_link_read`, false-positives spec 5.16),
 and only the command's discovery holds those rules. `judge` therefore asks that discovery instead of copying it: it lays the
 archive's tree out in a temporary directory with real relative symbolic links, runs `list_files` and `discover.discover`
-with the default settings on it, and accepts a link only when discovery does, as the notice `symlink_skipped`. The local scan and
+with the default settings on it, and accepts a link only when discovery does, as a member link of a skill or plugin package
+(the notice `symlink_skipped` of T16, not the generic one of a link whose content is read nowhere). The local scan and
 the hosted scan then accept and refuse the same links, and a rule added to T16 reaches both.
 
 The limits rule holds: content the scanner leaves unread never looks like a pass. Every link `judge` cannot lay out, or that
@@ -34,8 +35,9 @@ def judge(files: Mapping[str, bytes], executable: Collection[str], links: Sequen
 
     `files` is what `unpack_zip` returned (keys are archive-stripped paths with `/` separators, under `root` when one was named),
     `executable` the paths with the executable bit, `links` what it recorded as `(link, target directory)`, in the same names.
-    A link is accepted when discovery, run on the tree with default settings, gives it the notice `symlink_skipped` and no error
-    (T16: the link names a directory whose files the scan reads at their own paths as members of the same package). Any other
+    A link is accepted when discovery, run on the tree with default settings, keeps it as a directory link of a skill or plugin
+    package (`links`) and gives no error (T16: the link names a directory whose files the scan reads at their own paths as
+    members of the same package). Any other
     link is `unsafe_path`, with discovery's message when it names the link. A name or target that is absolute, holds an empty,
     `.` or `..` segment, a backslash, a drive or a NUL, or is not under `root` is `unsafe_path` as well, and a file name like
     that refuses every link: nothing is written for it. The tree lives in a temporary directory that is always removed."""
@@ -99,12 +101,14 @@ def _discovered(contents: Mapping[str, bytes], executable: Collection[str], link
         # `git=""`: the walk, so no repository is needed and none is consulted
         fileset = list_files(scan_root, Settings(), git="")
         found = discover.discover(fileset)
-    skipped = {n.path for n in found.notices if n.code == "symlink_skipped"}
+    # T16 acceptance is a package holding the link (`links` of a skill or plugin directory), never the notice code alone:
+    # an instruction folder's link whose content is read nowhere gets the generic `symlink_skipped` too
+    accepted = {path for package in (*found.skills, *found.plugin_dirs) for path in package.links}
     errors = [*fileset.errors, *found.errors]
     for link in laid:
         own = link[len(scope) + 1:] if scope else link
         named = [error for error in errors if error.path == own]
-        if named or own not in skipped:
+        if named or own not in accepted:
             refused[link] = Notice("unsafe_path", link, named[0].message if named else _NOT_ACCEPTED)
     return refused
 
