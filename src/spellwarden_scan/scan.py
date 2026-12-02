@@ -128,7 +128,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
         more = False
         for finding in rule.detect(subject):
             result = context.grade(rule.id, package, finding)
-            if result is finding:
+            if result is finding and result.lowered_from is None:  # 1.29.1 (N3): a finding the rule lowered itself is held too
                 yield result
             elif len(held) < max_per_rule:
                 held.append(result)
@@ -139,7 +139,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
             skipped = 0
             for finding in rule.detect(subject):
                 result = context.grade(rule.id, package, finding)
-                if result is finding:
+                if result is finding and result.lowered_from is None:
                     continue
                 if skipped < max_per_rule:
                     skipped += 1
