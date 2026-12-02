@@ -88,8 +88,6 @@ def test_a_directory_that_the_link_would_make_a_configuration_document_is_refuse
     assert "symbolic link to 'agent-config'" in _only(notices, ".claude")
 
 
-@pytest.mark.xfail(strict=True, reason="T16 condition 5 (`discover._reading`) does not read skill file names: `x/skill.md` is a "
-                   "loaded variant only at the link's path; reported, not changed by this slice")
 def test_a_loaded_variant_of_a_skill_file_below_the_target_is_refused():
     files = {".claude-plugin/marketplace.json": ROOT_PLUGIN, "skills/a/SKILL.md": SKILL, "shared/x/skill.md": SKILL}
     _, notices = _judged(files, {".claude/skills": "../shared"})

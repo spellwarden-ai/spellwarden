@@ -913,13 +913,15 @@ _CONVENTIONAL = ("hooks/hooks.json", ".claude-plugin/plugin.json", ".mcp.json")
 def _reading(builder: _Builder, path: str) -> tuple[object, ...]:
     """What discovery reads a file at `path` as by its path alone (spec 5.16, condition 5): its row of `_READERS`, a local plugin
     directory's conventional document, its instruction-file format, its agent-card form (or a path of `a2a.cards`) and, since
-    1.29.1 (review F5), the format a local plugin's `commands/` or `agents/` folder gives it (`_plugin_instruction`)."""
+    1.29.1 (review F5), the format a local plugin's `commands/` or `agents/` folder gives it (`_plugin_instruction`) and (r0:F2)
+    whether it is a skill file, `SKILL.md` or a loaded variant under `skills/<name>/` (`_is_skill_file`)."""
     folded = _fold(path)  # both sides folded: a case variant of a document name is that document (NFC, then case folding)
     conventional = builder.conventional_folded.get(folded)
     card = "listed" if folded in builder.listed_folded else _card_form(path)
     # 1.29.1 (review F5): the `commands/` and `agents/` folders of a local plugin directory; only the format is compared
     plugin = _plugin_instruction(path, dict.fromkeys(builder.plugin_directories, ""))
-    return _reader(path), conventional, instruction_files.format_of(path), card, plugin[0] if plugin else None
+    return (_reader(path), conventional, instruction_files.format_of(path), card, plugin[0] if plugin else None,
+            True if _is_skill_file(path) else None)
 
 
 def _same_reading(builder: _Builder, through: str, own: str) -> bool:
