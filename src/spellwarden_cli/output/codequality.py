@@ -9,7 +9,7 @@ import json
 
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output.upload import upload_path
-from spellwarden_cli.report import Report
+from spellwarden_cli.report import Report, fail_severity
 
 SEVERITY = {"critical": "critical", "high": "major", "medium": "minor", "low": "info"}
 PRESET_CHECK = "spellwarden-preset"
@@ -27,7 +27,7 @@ def render(report: Report) -> str:
             "description": description,
             "check_name": finding.rule_id,
             "fingerprint": finding.fingerprint,
-            "severity": SEVERITY[finding.severity],
+            "severity": SEVERITY[fail_severity(finding)],  # 1.29.1 (owner decision 1): a lowered finding at what it fails at
             "location": {"path": upload_path(report, finding.location.path), "lines": {"begin": finding.location.line or 1}},
         })
     notice = presets.notice_of(report)

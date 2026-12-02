@@ -838,8 +838,20 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 
 
 # The keys of a report finding that the upload document leaves out (`reduce_report`); `in_tests` (1.28.0, spec 5.5) is
-# presentation only, so the upload body stays byte-identical to 1.27.0's
-REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests")
+# presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
+# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it
+REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from")
+
+
+_FAIL_NAMES = {rank: name for name, rank in SEVERITY_RANK.items()}
+
+
+def _fail_rank(finding: dict) -> int:
+    """1.29.1: the rank of a report finding dict by `report.fail_severity`: the more severe of `lowered_from` and `severity`."""
+    ranks = [SEVERITY_RANK[finding["severity"]]]
+    if finding.get("lowered_from") is not None:
+        ranks.append(SEVERITY_RANK[finding["lowered_from"]])
+    return min(ranks)
 
 
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None) -> tuple[dict, int, list[str]]:
@@ -857,9 +869,11 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
     cut: list[str] = []
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
-    report["findings"] = sorted(({key: value for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS}
-                                 for f in report_dict["findings"]),
-                                key=lambda f: SEVERITY_RANK[f["severity"]])  # stable: report order
+    # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
+    ranked = sorted(report_dict["findings"], key=_fail_rank)  # stable: report order
+    # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
+    report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else value) for key, value in f.items()
+                           if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
     report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
     if report_dict.get("agents"):

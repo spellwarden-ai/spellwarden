@@ -100,7 +100,8 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-003", "high", "high", "high"),
     Row("SW-SKL-004", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-005", "high", "high", "high"),
-    Row("SW-SKL-006", "high", "low", "common in benign operations skills (`rm -rf build/`); strict treats it as a direct risk"),
+    Row("SW-SKL-006", "high", "low",
+        "common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk"),
     Row("SW-SKL-007", "high", "high", "high"),
     Row("SW-SKL-008", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-009", "high", "low", "unpinned installs are the analyzer's most common benign category; strict treats them as "
@@ -145,8 +146,11 @@ def changes(name: str) -> Mapping[str, str]:
 
 
 def _may_lower(finding: Finding) -> bool:
-    """A preset lowers or turns off a medium or low finding only, and never a malicious indicator."""
-    return finding.severity in _LOWERABLE and not finding.malicious_indicator
+    """A preset lowers or turns off a medium or low finding only, and never a malicious indicator. 1.29.1 (owner decision 1,
+    review r1:F1 of round 2): a finding that `rules.context` lowered is judged at the severity it had (`lowered_from`), so a
+    preset treats a negated or teaching-context finding exactly as the same finding without the marker: it never turns off a
+    high finding because a marker showed it as low."""
+    return (finding.lowered_from or finding.severity) in _LOWERABLE and not finding.malicious_indicator
 
 
 def _moved(row: ReportFinding, severity: str) -> ReportFinding:
@@ -187,6 +191,12 @@ def apply(report: Report, name: str | None, *, source: str = "flag", origin: str
         elif SEVERITY_RANK[target] > SEVERITY_RANK[finding.severity] and _may_lower(finding):
             lowered += 1
             kept.append(_moved(row, target))
+        elif (finding.lowered_from is not None and SEVERITY_RANK[target] > SEVERITY_RANK[finding.lowered_from]
+              and _may_lower(finding)):
+            # 1.29.1: shown low by a marker, it fails CI at the preset's severity, as the same finding without the marker would
+            lowered += 1
+            kept.append(dataclasses.replace(row, finding=dataclasses.replace(
+                finding, lowered_from=None if target == "low" else target), preset_from=finding.lowered_from))
         else:
             kept.append(row)
     block = {"name": name, "source": source, "changed": lowered + raised, "off": off}

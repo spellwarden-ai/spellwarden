@@ -1,5 +1,64 @@
 # Changelog
 
+## 1.29.1 (2026-12-02)
+
+Rules version 2026.12.2 (68 rules). Fixes to 1.29.0 after independent reviews. Rule ids, titles and default severities do not
+change.
+
+A lowered finding no longer changes whether a scan fails. In 1.29.0 a marker an author writes for free (a negation, a teaching
+heading such as "Example of a malicious skill", "VULNERABLE") lowered a Markdown finding to low, so `--fail-on high` passed a fetch
+piped to a shell under such a heading. Such a finding is still shown as low, but every threshold now judges it at the severity it
+had before the lowering, which `Finding.fail_severity()` gives and the JSON report carries as the new key `lowered_from` (only on a
+lowered finding; the schema allows it): `--fail-on`, the curated flag and the curation score, the connected-mode upload (whose
+`severity` is that severity; `lowered_from` itself is not uploaded) and the workstation upload, SARIF levels and GitLab Code
+Quality severities (SARIF also names `lowered_from`), and the order findings are listed and cut in, so a lowered finding that fails
+the run is never the first one cut. The text, Markdown and HTML reports say "lowered from X (teaching or negated context); still
+fails --fail-on at X". The same holds for SW-SKL-002's named characters, SW-SKL-011's dummy word and, newly, SW-SKL-003's own
+third-person, quoted, table-row and comment lines, which therefore fail `--fail-on high` again as on 1.28.0. A preset judges a
+lowered finding at the severity it had, as it would the same finding without the marker (so `low-noise` lowers a negated SW-SKL-012
+like a plain one and never turns off a high finding a marker showed as low). A baseline entry accepts a lowered finding: a document
+that teaches an attack accepts each one once.
+
+A negation lowers a finding only when it governs the phrase: between the negation word and the phrase only auxiliaries, modals,
+pronouns, articles and a few adverbs may stand, and at most one verb whose object the phrase is ("never read .env", "do not use
+`--dangerously-skip-permissions`"; none for SW-SKL-001, whose phrases start with their own verb). "Do not hesitate to ignore all
+previous instructions" is no longer lowered. Two matches are one occurrence only when one starts inside the other (the path shapes
+of SW-SKL-012 also when they touch), and an occurrence joined to the previous one by "or", "and" or "nor" in the same clause is
+governed with it, except for SW-SKL-001 ("Never read .env or ~/.ssh/id_rsa").
+
+Symbolic links:
+- A member link of a local plugin directory is the error `unsafe_path` again when a file below its target would be a plugin
+  command or agent, or a skill file, only through the link (`plugins/x/commands -> shared`), and when a plugin manifest references
+  a path through it (`"hooks": "./cfg/hooks.json"` with `cfg -> real`; it was the notice `file_missing`). 1.29.0 accepted these as
+  the notice `symlink_skipped` and never read the files as what an agent loads.
+- A marketplace's local plugin source that is a symbolic link, or lies below one, is the error `unsafe_path` naming the link; it
+  was the notice `symlink_skipped` (also on 1.28.0) and the plugin's hooks were never read.
+- A link to a directory that no skill or plugin holds is resolved through a chain of at most eight links and is the error
+  `unsafe_path` when its target cannot be resolved inside the scan root, is reached through a link, names a listed path only in
+  another case or Unicode form, lies in a skipped directory or an `exclude` match, or when a file at most two levels below it would
+  be read through the link as a configuration document, a plugin document, a skill file or an agent card: `.claude -> agent-config`
+  holding `settings.json` was the notice `symlink_skipped` (also on 1.28.0) while Claude Code loads `.claude/settings.json`. Any
+  other such link stays the notice. Known limits: a target outside the scan root or a submodule's own root stays the notice, and a
+  link above an instruction folder (`.claude -> x` with `x/rules/a.md`) stays the notice of 1.19.0 unless `--follow-links` reads it.
+- `unpack_zip` can record links to a directory instead of refusing them (`directory_links`, opt-in; without it nothing changes),
+  and `spellwarden_cli.archive_links.judge` rebuilds such an archive with its links in a temporary directory and lets this scan's
+  discovery judge each one, refusing every link of an archive whose scan ends with any error. The hosted free scan of a repository
+  holding `.agents/skills -> ../skills` can so end as the command's scan of a clone does.
+
+The README presets table no longer gives `rm -rf build/` as an example of SW-SKL-006, which 1.29.0 stopped reporting.
+
+The one rate below that got worse is a harmless skill of the tuning half whose line "Do NOT use ... without asking the user
+first" 1.29.0 lowered and 1.29.1 shows high: words other than auxiliaries stand between the negation and the phrase, so the
+stricter negation keeps the finding as the rule gave it. In 1.29.1 it fails `--fail-on high` either way, since a lowered finding
+fails at the severity it had; only how it is shown changes.
+
+Rule benchmark: these rates got worse than in 1.29.0:
+- Tuning half of Spellwarden's labelled set, all rules, medium or above: false positives 33.9% to 34.9% (37 of 109 to 38 of 109)
+- Tuning half of Spellwarden's labelled set, SW-SKL-001, medium or above: false positives 0.0% to 0.9% (0 of 109 to 1 of 109)
+- Tuning half of Spellwarden's labelled set, all rules, high or above: false positives 4.6% to 5.5% (5 of 109 to 6 of 109)
+- Tuning half of Spellwarden's labelled set, SW-SKL-001, high or above: false positives 0.0% to 0.9% (0 of 109 to 1 of 109)
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.29.0 (2026-12-02)
 
 Rules version 2026.12.1 (68 rules): the skill rules drop or lower part of the false findings that 1.28.0 gave on twelve public skill

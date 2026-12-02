@@ -163,7 +163,9 @@ def test_a_finding_lowered_by_context_keeps_its_malicious_indicator_so_no_preset
     (lowered,) = [f for f in scan_skill_package(make_package({"SKILL.md": skill}), RULES).findings if f.rule_id == "SW-SKL-004"]
     assert (lowered.severity, lowered.malicious_indicator) == ("low", True)
     assert presets._may_lower(lowered) is False
-    assert presets._may_lower(dataclasses.replace(lowered, malicious_indicator=False)) is True
+    # 1.29.1 (owner decision 1): a preset judges a context-lowered finding at the severity it had, critical here, so even
+    # without the indicator it is not a finding a preset may lower or turn off
+    assert presets._may_lower(dataclasses.replace(lowered, malicious_indicator=False)) is False
     for name in presets.PRESETS:
         assert applied([lowered], name).findings == report_of([lowered]).findings
 

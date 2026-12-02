@@ -18,7 +18,7 @@ from spellwarden_scan.rules import RULE_ID_RE
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output.text import client_lines, not_done_why
-from spellwarden_cli.report import Report, ReportFinding, rule_fix, split_in_tests
+from spellwarden_cli.report import Report, ReportFinding, lowered_note, rule_fix, split_in_tests
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_DOCS = "https://spellwarden.ai/docs/rules/{}?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs"
@@ -79,6 +79,9 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
              f'<p><span class="severity">{_e(f.severity)}</span> {rule} {_e(f.title)}</p>']
     if row.preset_from is not None and report.preset is not None:
         lines.append(f'<p class="preset-from">{_e(presets.change_words(row.preset_from, f.severity, report.preset["name"]))}</p>')
+    note = lowered_note(f, row.suppressed)
+    if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
+        lines.append(f'<p class="lowered-from">{_e(note)}</p>')
     if f.malicious_indicator:
         lines.append('<p class="malicious">Malicious indicator</p>')
     lines.append(f"<p>Location: <code>{_e(location)}</code></p>")

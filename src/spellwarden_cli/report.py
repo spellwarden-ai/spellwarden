@@ -231,9 +231,31 @@ class SkillLint:
                           for note in self.notes]}
 
 
+def fail_severity(finding: Finding) -> str:
+    """1.29.1 (review of 1.29.0, item a; owner decision 1): the severity a `--fail-on` threshold is compared with, and the one
+    the order of the report, the Markdown table and the upload body ranks by. A finding that `rules.context` lowered to low
+    fails at the more severe of the severity it had (`lowered_from`) and the one it shows, whatever its rule: lowering says how a
+    reader may weigh the line, and never changes what CI does. A preset that raised it above `lowered_from` is judged at what it
+    shows. Every other finding fails at its own `severity`. Counts and presets keep using `severity`."""
+    return finding.fail_severity()  # the engine's own answer (review N2 of round 2)
+
+
+def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
+    """1.29.1 (review of 1.29.0, item a; owner decision 1): the sentence the text, Markdown and HTML reports write under a finding
+    that `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a
+    lowered finding adds that it still fails `--fail-on` at the severity it had, unless a baseline accepted it (`suppressed`):
+    an accepted finding never fails (review r1:F1 of 1.29.1)."""
+    if finding.lowered_from is None:
+        return None
+    note = f"lowered from {finding.lowered_from} (teaching or negated context)"
+    if not suppressed and fail_severity(finding) != finding.severity:
+        note += f"; still fails --fail-on at {fail_severity(finding)}"
+    return note
+
+
 def finding_order(rf: ReportFinding) -> tuple:
     f = rf.finding
-    return (SEVERITY_RANK[f.severity], f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
+    return (SEVERITY_RANK[fail_severity(f)], f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
 
 
 def _notice_order(notice: Notice) -> tuple:
@@ -293,7 +315,7 @@ class Report:
         if self.fail_on != "never":
             limit = SEVERITY_RANK[self.fail_on]
             exempt = {agent.item for agent in self.agents if not agent.counts_toward_exit}  # a remote agent on a request (P16)
-            if any(SEVERITY_RANK[rf.finding.severity] <= limit for rf in self.unsuppressed() if rf.item not in exempt):
+            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):
                 return 1
         if self.lock.status in ("stale", "absent"):
             return 3

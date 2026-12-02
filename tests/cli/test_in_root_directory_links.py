@@ -170,6 +170,16 @@ def test_c25_a_case_variant_of_a_plugins_manifest_reached_through_the_link_stays
     assert ("unsafe_path", "plugins/p/.claude-plugin") in {(e.code, e.path) for e in found.errors}
 
 
+def test_c25_a_loaded_variant_of_a_skill_file_reached_through_the_link_stays_an_error(make_repo, tmp_path, run_cli):
+    # 1.29.1 (r0:F2): `.claude/skills/x/skill.md` is loaded as a skill; at `shared/x/skill.md` it is only a name-case notice
+    repo = _root_plugin_repo(make_repo, tmp_path, {"shared/x/skill.md": SKILL})
+    _symlink("../shared", repo / ".claude" / "skills")
+    found = _discover(repo)
+    assert ("unsafe_path", ".claude/skills") in {(e.code, e.path) for e in found.errors}
+    assert ".claude/skills" not in {n.path for n in found.notices if n.code == "symlink_skipped"}
+    assert _scan(run_cli, repo, tmp_path)[0] == 2
+
+
 def test_c25_the_accepted_link_to_a_root_plugins_skills_is_still_a_notice(make_repo, tmp_path):
     repo = _root_plugin_repo(make_repo, tmp_path)
     _symlink("../skills", repo / ".claude" / "skills")

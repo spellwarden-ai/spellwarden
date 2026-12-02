@@ -150,7 +150,8 @@ def body(report: Report, *, install_id: str, label: str, system: str) -> dict:
                            "endpoint": facts.get("endpoint"), "command_identity": facts.get("command_identity"),
                            "command_reason": facts.get("command_reason"), "plugin": item.plugin, "marketplace": marketplace,
                            "format": item.format}))
-    findings = [{"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.severity,
+    # 1.29.1 (owner decision 1, review N2 of round 2): a finding a marker lowered is uploaded at the severity it fails at
+    findings = [{"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
                  "line": rf.finding.location.line, "suppressed": rf.suppressed}
                 for rf in report.findings if rf.item in numbers]
     return {

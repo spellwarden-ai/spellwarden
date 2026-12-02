@@ -92,14 +92,16 @@ def test_negated_reads_the_clause_up_to_the_phrase_only():
     assert context.negated("You must not, under any reading, skip", 31) is False  # the comma ends the clause
     assert context.negated("Never, but only when asked, skip", 28) is False
     assert context.negated("You **must not** skip", 16) is True
-    assert context.negated("You don’t skip", 11) is True
+    assert context.negated("You don’t skip", 10) is True  # 1.29.1: the offset is where `skip` starts (11 was inside it)
     assert context.negated("not one two three four five six seven eight skip", 44) is False  # nine words back
 
 
 def test_lowered_keeps_everything_but_severity():
     for indicator in (True, False):
         finding = Finding("SW-SKL-008", "critical", "t", Location("SKILL.md", 3), "e", "f" * 64, indicator)
-        assert context.lowered(finding) == Finding("SW-SKL-008", "low", "t", Location("SKILL.md", 3), "e", "f" * 64, indicator)
+        # 1.29.1: also records the severity it had in `lowered_from`
+        assert context.lowered(finding) == Finding("SW-SKL-008", "low", "t", Location("SKILL.md", 3), "e", "f" * 64, indicator,
+                                                   None, "critical")
 
 
 def test_a_lowered_finding_keeps_the_rules_malicious_indicator():
@@ -161,7 +163,7 @@ def test_the_context_tests_are_linear():
     line = _line("word ")[: 300_000 - len(tail)] + tail
     starts = context.ANCHORS["SW-SKL-001"](line)
     assert len(starts) == context._ANCHOR_STARTS
-    assert all(context.negated(line, at) for at in starts)
+    assert all(context.negated(line, start) for start, _end in starts)
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 

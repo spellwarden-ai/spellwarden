@@ -11,11 +11,12 @@ _WEIGHTS = {"critical": 6.0, "high": 3.0, "medium": 1.0, "low": 0.25}
 
 
 def severities_of(items: Iterable[Finding | str]) -> list[str]:
-    """The severity of each item: a `Finding`'s `severity`, or the string itself (spec 5.2 allows
-    severity-only inputs). An unknown string raises `ValueError`."""
+    """The severity of each item: a `Finding`'s `fail_severity()` (1.29.1, owner decision 1: a finding a marker lowered weighs and
+    gates at the severity it had), or the string itself (spec 5.2 allows severity-only inputs). An unknown string raises
+    `ValueError`."""
     found: list[str] = []
     for item in items:
-        severity = item.severity if isinstance(item, Finding) else item
+        severity = item.fail_severity() if isinstance(item, Finding) else item
         if severity not in _WEIGHTS:
             raise ValueError(f"unknown severity {severity!r}")
         found.append(severity)

@@ -189,6 +189,8 @@
         "fix_lines": {"type": "object", "required": ["where", "text"],
                       "description": "Scanner 1.21.0: the lines to write where the fix is a setting (SW-CFG-013, SW-A2A-006 and SW-MCP-003 only), text to copy. The upload leaves this out.",
                       "properties": {"where": {"type": "string", "maxLength": 80}, "text": {"type": "string", "maxLength": 200}}},
+        "lowered_from": {"enum": ["critical", "high", "medium"],
+                         "description": "Scanner 1.29.1: the severity the finding had before a teaching or negated context lowered it to low; present only on a lowered finding. A lowered malicious indicator fails --fail-on at this severity. The upload leaves this out."},
         "baseline": {"oneOf": [
           {"type": "null"},
           {"type": "object", "required": ["reason", "added", "expires"],

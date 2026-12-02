@@ -1,5 +1,6 @@
-"""The current release is 1.29.0, in which the skill rules drop or lower the false findings they gave vendor skill repositories
-(rules version 2026.12.1, 68 rules); 1.28.0 read an executable file whose first line starts with `#!` as a script even as Markdown
+"""The current release is 1.29.1, in which a finding a marker lowered fails every threshold at the severity it had, a negation lowers
+only a phrase it governs and more symbolic links are judged (rules version 2026.12.2, 68 rules); 1.29.0 made the skill rules drop
+or lower the false findings they gave vendor skill repositories (rules version 2026.12.1); 1.28.0 read an executable file whose first line starts with `#!` as a script even as Markdown
 and the command's reports group the findings in tests and fixtures (rules version 2026.11.12); 1.27.0 made SW-SKL-010 report
 binary content only, read a readable text file listed as executable as a script and added `in_tests_or_fixtures` (rules version
 2026.11.11); 1.26.0 links the Markdown report back to
@@ -37,9 +38,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.29.0"
+    assert __version__ == "1.29.1"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.1"
+    assert RULES_VERSION == "2026.12.2"
     assert len(RuleSet.baseline()) == 68
 
 

@@ -288,7 +288,10 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             graded = [severity for severity in kept if severity is not None]
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
-                yield _finding("SW-SKL-003", severity, TITLES["SW-SKL-003"], unit.path, number, line)
+                finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
+                # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
+                yield context.lowered(finding) if severity == "low" else finding
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------

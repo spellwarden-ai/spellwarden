@@ -384,6 +384,16 @@ class _Builder:
         # resolution; the notice `symlink_skipped`, their target text in the package's `links`
         self.directory_links: dict[str, _Resolution] = {}
         self.plugin_directories: frozenset[str] = frozenset()  # set by `discover` once the local plugin directories are known
+        # 1.29.1 (review N5): `_reading` caches a path's reading once the plugin directories are final, and the mapping it passes
+        # to `_plugin_instruction` is built once
+        self.plugin_directories_final = False
+        self.plugin_names: dict[str, str] | None = None
+        self.readings: dict[str, tuple[object, ...]] = {}
+        self.shallow: dict[str, list[tuple[str, str]]] = {}  # `_shallow`'s listing per target directory
+        self.link_verdicts: dict[tuple[str, ...], bool] = {}  # `_hidden_through`'s verdict per target and link name (R1)
+        # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
+        # `member` does not accept such a link, and the notices are dropped for the error it gives instead
+        self.reference_links: dict[str, list[Notice]] = {}
         self.listed_cards: frozenset[str] = frozenset()  # the paths of `a2a.cards`, set by `discover`
         self.listed_folded: frozenset[str] = frozenset()  # the same paths, folded (1.29.0 condition 5)
         self.conventional_folded: dict[str, str] = {}  # folded path -> `_CONVENTIONAL` name, for every local plugin directory
@@ -485,8 +495,11 @@ class _Builder:
         resolution = self.resolved[path]
         if resolution.directory is not None:
             if inside is not None and self.directory_link_read(path, resolution.directory, inside):
-                self.directory_links[path] = resolution
-                return None
+                if path not in self.reference_links:
+                    self.directory_links[path] = resolution
+                    return None
+                # 1.29.1 (review F5): a manifest reference names a file below the link, which the scan never read there
+                self.notices[:] = [n for n in self.notices if not any(n is dropped for dropped in self.reference_links[path])]
             self.directory_links.pop(path, None)
             self.errors.append(resolution.refusal)  # type: ignore[arg-type]
             self.followed.add(path)
@@ -885,23 +898,208 @@ _MEMBER_OUTSIDE = ("symbolic link to a place outside the scan root; not followed
                    "with the file it names, or leave it out with `exclude` in .spellwarden/config.yml")
 
 
+# 1.29.1 (review F5): a marketplace's local plugin source that is itself a link to a directory
+_SOURCE_LINK = ("a plugin source that is a symbolic link is not followed; replace the link with the directory, or point the "
+                "source at the real directory")
+
+
+def _parents(path: str) -> list[str]:
+    """The directory paths above `path`, nearest first, without the scan root."""
+    found = []
+    parent = posixpath.dirname(path)
+    while parent:
+        found.append(parent)
+        parent = posixpath.dirname(parent)
+    return found
+
+
 # a local plugin directory's documents read by their path (the layouts `discover` reads; `.mcp.json` is also read at any depth)
 _CONVENTIONAL = ("hooks/hooks.json", ".claude-plugin/plugin.json", ".mcp.json")
 
 
 def _reading(builder: _Builder, path: str) -> tuple[object, ...]:
     """What discovery reads a file at `path` as by its path alone (spec 5.16, condition 5): its row of `_READERS`, a local plugin
-    directory's conventional document, its instruction-file format and its agent-card form (or a path of `a2a.cards`)."""
+    directory's conventional document, its instruction-file format, its agent-card form (or a path of `a2a.cards`) and, since
+    1.29.1 (review F5), the format a local plugin's `commands/` or `agents/` folder gives it (`_plugin_instruction`) and (r0:F2)
+    whether it is a skill file, `SKILL.md` or a loaded variant under `skills/<name>/` (`_is_skill_file`)."""
+    cached = builder.readings.get(path)
+    if cached is not None:  # 1.29.1 (review N5): a path's reading is read once per scan
+        return cached
     folded = _fold(path)  # both sides folded: a case variant of a document name is that document (NFC, then case folding)
     conventional = builder.conventional_folded.get(folded)
     card = "listed" if folded in builder.listed_folded else _card_form(path)
-    return _reader(path), conventional, instruction_files.format_of(path), card
+    # 1.29.1 (review F5): the `commands/` and `agents/` folders of a local plugin directory; only the format is compared
+    if builder.plugin_names is None or len(builder.plugin_names) != len(builder.plugin_directories):
+        builder.plugin_names = dict.fromkeys(builder.plugin_directories, "")
+    plugin = _plugin_instruction(path, builder.plugin_names)
+    reading = (_reader(path), conventional, instruction_files.format_of(path), card, plugin[0] if plugin else None,
+               True if _is_skill_file(path) else None)
+    if builder.plugin_directories_final:
+        builder.readings[path] = reading
+    return reading
 
 
 def _same_reading(builder: _Builder, through: str, own: str) -> bool:
     """Condition 5: every part `through` (the path through the link) gives a file, its own path `own` gives it too."""
     pairs = zip(_reading(builder, through), _reading(builder, own), strict=True)
     return all(linked is None or linked == mine for linked, mine in pairs)
+
+
+_CHAIN_HOPS = 8
+
+
+def _hidden_through(builder: _Builder, link: str) -> Notice | None:
+    """1.29.1 (found while reviewing T16; the same on 1.28.0): a link that no package holds was the notice `symlink_skipped`
+    whatever it named, so `.claude -> agent-config` at the root of a repository with `agent-config/settings.json` scanned as
+    holding no agent content while Claude Code loads the file as `.claude/settings.json`. The link's target is resolved from its
+    text as discovery resolves every link (`_link_target`), through a chain of at most eight links. It stays the notice when the
+    target is outside the scan root or absolute, names nothing, or is a regular file (file links keep the rules of 1.19.0). It
+    is the error `unsafe_path` when the target cannot be resolved inside the root, is reached through a link or after more than
+    eight links, names a listed path only in another case or Unicode form, is or lies in a skipped directory, a `SKIP_DIRS`
+    name or an `exclude` match; or when it is a directory of the file set (the root included) holding an `exclude` match or a
+    file over the size limit, an `a2a.cards` path runs through the link, a link to a directory lies at most two levels below
+    it, or a file (or followed file link) at most two levels below it gets, at the path through the link, a reading this scan
+    gives by path that its own path does not (a configuration document, a plugin's conventional document, a skill file, an
+    agent card). Deeper files need no check: every reading looks at the last three segments of a path at most. A skipped
+    directory below the target is skipped by name through the link as well. Instruction files are left out of the comparison
+    on purpose: a linked instruction folder is the notice of 1.19.0 unless `--follow-links` reads it (Engine 1.20.0: scan
+    selection, D40, D41)."""
+    target, refusal = _chain_end(builder, link)
+    if refusal is not None:
+        return refusal
+    if target is None or target in builder.entries:
+        return None
+    fileset = builder.fileset
+    left_out = (*fileset.skipped_dirs, *fileset.deselected, *builder.too_large)
+    if any(part in SKIP_DIRS for part in target.split("/")) or any(target == path or target.startswith(path + "/")
+                                                                   for path in left_out if path):
+        return _link_refused(link, f"symbolic link to {target!r}, which this scan leaves out (a skipped directory, an `exclude` "
+                                   "match or a file over the size limit)")
+    if target != "" and target not in builder.directories:
+        if builder.twin(target) is not None:
+            return _link_refused(link, f"symbolic link to {target!r}, which names a listed path only in another case or Unicode "
+                                       "form")
+        return None  # names nothing the file set holds: a dangling link, nothing for an agent to load
+    shown = target or "(the scan root)"
+    folded_link = _fold(link)
+    if any(_fold(card).startswith(folded_link + "/") for card in builder.listed_cards):
+        return _link_refused(link, f"symbolic link to {shown!r}, holding a path of `a2a.cards`")
+    if not _names_a_reader_folder(link):
+        return None  # no file below can gain a reading through this link's name (round-4 review Q2): nothing to read
+    prefix = target + "/" if target else ""
+    left_out = (*fileset.deselected, *builder.too_large)  # a skipped directory below is skipped by name through the link too
+    if any(path == target or path.startswith(prefix) for path in left_out if path) if target else bool(left_out):
+        return _link_refused(link, f"symbolic link to {shown!r}, a directory holding content this scan leaves out (an `exclude` "
+                                   "match or a file over the size limit)")
+    hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
+                                 "agent content this scan does not read there")
+    # round-5 review R1: outside its target, the verdict depends only on the target and the link's last two segments (every
+    # reading looks at the last three of a path), so links named alike to one target share one pass
+    named = tuple(part if part in _READER_FOLDERS else "" for part in _fold(link).split("/")[-2:])  # only reader folders count
+    key = (target, *named) if not (target == "" or link.startswith(prefix)) else None
+    if key is not None and key in builder.link_verdicts:
+        return hidden if builder.link_verdicts[key] else None
+    verdict = _reads_differently(builder, link, target, left_out)
+    if key is not None:
+        builder.link_verdicts[key] = verdict
+    return hidden if verdict else None
+
+
+def _reads_differently(builder: _Builder, link: str, target: str, left_out: tuple[str, ...]) -> bool:
+    """`_hidden_through`'s file pass: True when a file at most two levels below `target`, or below a link there, gets a reading
+    through `link` that it does not get where the scan reads it."""
+    for path, rest in _shallow(builder, target):
+        if path == link or link.startswith(path + "/"):
+            continue
+        through = f"{link}/{rest}"
+        if path in builder.links and path not in builder.followed:
+            # a link below, judged where it ends, through the same chain walk (round-4 review Q1, Q3)
+            inner, inner_refusal = _chain_end(builder, path)
+            if inner_refusal is not None:
+                return True
+            if inner is None:
+                continue  # outside the scan root: nothing this scan reads, through either path
+            skipped = (*builder.fileset.skipped_dirs, *left_out)
+            if any(part in SKIP_DIRS for part in inner.split("/")) or any(inner == out or inner.startswith(out + "/")
+                                                                          for out in skipped if out):
+                return True  # it ends at content this scan leaves out: the outer link would hide it (automated security review)
+            if inner in builder.entries:
+                if not _same_document_reading(builder, through, inner):
+                    return True
+            elif inner == "" or inner in builder.directories:
+                if "/" in rest:
+                    continue  # two levels below: the last three segments of a path through it are the same either way
+                inner_prefix = inner + "/" if inner else ""
+                if any(out.startswith(inner_prefix) and "/" not in out[len(inner_prefix):] for out in left_out):
+                    return True  # an excluded or oversize file directly in it (round-5 review R2)
+                for below, below_rest in _shallow(builder, inner):
+                    if "/" in below_rest:
+                        continue
+                    if below in builder.links and below not in builder.followed:
+                        return True  # a third link: not judged here, fail closed
+                    if not _same_document_reading(builder, f"{through}/{below_rest}", below):
+                        return True
+            continue
+        if (path in builder.entries or path in builder.links) and not _same_document_reading(builder, through, path):
+            return True
+    return False
+
+
+# The directory names some reader looks for in the last three segments of a path (`_READERS`, `_card_form`, `_is_skill_file`,
+# `_copilot_hooks_file`), folded. A file can gain a reading through a link only when the link's own name or its parent's is one of
+# them; a test checks that every reading of a path holding none of them is the same at another directory (round-4 review Q2).
+_READER_FOLDERS = frozenset({".claude", ".vscode", ".cursor", ".codex", ".gemini", ".windsurf", ".devin", ".github", "copilot",
+                             "hooks", ".claude-plugin", ".well-known", "skills"})
+
+
+def _names_a_reader_folder(link: str) -> bool:
+    parts = _fold(link).split("/")
+    return any(part in _READER_FOLDERS for part in parts[-2:])
+
+
+def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
+    """Where the link `link` ends, resolved from its text as discovery resolves every link (`_link_target`), through a chain of at
+    most eight links: `(target, None)` for a path inside the scan root (a file, a directory, "" for the root, or a name the file
+    set does not hold); `(None, None)` for an absolute target or one outside the root (never followed: the notice);
+    `(None, refusal)` when the text cannot be resolved inside the root, or the chain is longer."""
+    current = link
+    for _hop in range(_CHAIN_HOPS + 1):
+        try:
+            raw = builder.fileset.link_target(current)
+            text = raw.decode("utf-8")
+            if _absolute(text):
+                return None, None
+            target = builder._link_target(current, text)
+        except _Escape:
+            return None, None
+        except (UnsafePath, paths.TooLarge, OSError, UnicodeDecodeError) as exc:
+            return None, _link_refused(link, f"symbolic link that cannot be resolved inside the scan root ({exc})")
+        if target in builder.links:
+            current = target
+            continue
+        return target, None
+    return None, _link_refused(link, f"symbolic link at the start of a chain of more than {_CHAIN_HOPS} links")
+
+
+def _shallow(builder: _Builder, target: str) -> list[tuple[str, str]]:
+    """The paths and links of the file set at most two levels below the directory `target` ("" for the scan root), each with its
+    path below `target`, listed once per target and kept on the builder: every reading looks at the last three segments of a
+    path at most, so deeper files read the same through a link, and every link to the same directory shares one listing, so many
+    links cost one pass over the target (round-3 review P2, P4 and the automated security review)."""
+    cached = builder.shallow.get(target)
+    if cached is None:
+        prefix = target + "/" if target else ""
+        cached = [(path, path[len(prefix):]) for path in _under_range(builder, target or ".")
+                  if path[len(prefix):].count("/") < 2]
+        builder.shallow[target] = cached
+    return cached
+
+
+def _same_document_reading(builder: _Builder, through: str, own: str) -> bool:
+    """`_same_reading` without the two instruction-file readings (an instruction format and a plugin command or agent format),
+    which `--follow-links` governs for links outside packages."""
+    pairs = zip(_reading(builder, through), _reading(builder, own), strict=True)
+    return all(linked is None or linked == mine for index, (linked, mine) in enumerate(pairs) if index not in (2, 4))
 
 
 def _link_refused(path: str, why: str) -> Notice:
@@ -927,7 +1125,13 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
             continue
         if not builder.follow(target):
             if target not in builder.links and target not in builder.too_large:  # either is already an error
-                builder.notices.append(Notice("file_missing", target, f"referenced by {manifest.path} but not in the file set"))
+                notice = Notice("file_missing", target, f"referenced by {manifest.path} but not in the file set")
+                builder.notices.append(notice)
+                # 1.29.1 (review F5): below a link to a directory, T16 must not accept the link: the file is read nowhere
+                folded_links = {_fold(link): link for link in builder.links}  # a case or NFC variant names the same link
+                for parent in _parents(target):
+                    if (link := folded_links.get(_fold(parent))) is not None:
+                        builder.reference_links.setdefault(link, []).append(notice)
             continue
         content = builder.read(target)
         if content is None:
@@ -976,11 +1180,23 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
             if source.kind != "local" or source.local_path is None:
                 continue  # remote plugins are inventory only: listed, locked, judged by SW-CFG-009, never fetched
             directory = source.local_path
+            # 1.29.1 (review F5, r0:F3): a source that is a link, or lies below one, would have its files read nowhere
+            folded_links = {_fold(link): link for link in builder.links}  # a case or NFC variant names the same link
+            through = next((folded_links[_fold(p)] for p in [directory, *_parents(directory)] if _fold(p) in folded_links), None)
+            if through is not None:
+                if through not in builder.followed:  # one error per link, however many sources lie below it (r1:F2)
+                    message = _SOURCE_LINK if _fold(through) == _fold(directory) else (
+                        f"the plugin source {directory!r} lies below the symbolic link {through!r}, which is not followed; "
+                        "replace the link with the directory, or point the source at the real directory")
+                    builder.errors.append(Notice("unsafe_path", through, message))
+                    builder.followed.add(through)
+                continue
             plugin_dirs.setdefault(directory, plugin.name)
     builder.plugin_directories = frozenset(plugin_dirs)  # 1.29.0 (spec 5.16, condition 5)
     builder.listed_cards = frozenset(listed_cards)
     builder.conventional_folded = {_fold(_join(d, n)): n for d in plugin_dirs for n in reversed(_CONVENTIONAL)}
     builder.listed_folded = frozenset(_fold(card) for card in listed_cards)
+    builder.plugin_directories_final = True  # every input of `_reading` is now known: it may cache
     # A file's kind is the first role that reaches it: its global name, then a plugin's conventional path, then a
     # manifest reference; every later role adds what it finds to that one document (r1:F1). Since 1.20.0 the global name's row
     # of `_READERS` picks the reader (Engine 1.20.0: scan selection, 7.2.1).
@@ -1032,7 +1248,11 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                                           "root whose files this scan reads at their own paths as members of the same package; "
                                           "not followed again"))
         elif path not in builder.followed:
-            builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
+            hidden = _hidden_through(builder, path)
+            if hidden is not None:
+                builder.errors.append(hidden)
+            else:
+                builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions)
     items = _items(builder, skills, plugin_items)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)

@@ -13,7 +13,7 @@ from spellwarden_scan.text import replace_lone_surrogates, utf8
 
 from spellwarden_cli import escape, instruction_files
 from spellwarden_cli.output.upload import upload_path
-from spellwarden_cli.report import Report, ReportFinding, rule_fix, rule_url
+from spellwarden_cli.report import Report, ReportFinding, fail_severity, rule_fix, rule_url
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 INFORMATION_URI = "https://github.com/spellwarden-ai/spellwarden"
@@ -69,7 +69,7 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         location["logicalLocations"] = [{"fullyQualifiedName": escape.message(item.item), "kind": "resource"}]
     result: dict = {
         "ruleId": finding.rule_id,
-        "level": LEVEL[finding.severity],
+        "level": LEVEL[fail_severity(finding)],  # 1.29.1 (owner decision 1): a lowered finding at the level it fails at
         "message": {"text": escape.message(text)},
         "locations": [location],
         "partialFingerprints": {"spellwarden/v1": finding.fingerprint},
@@ -82,6 +82,8 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         result.setdefault("properties", {})["clients"] = clients_of.get(item.item, [])
     if item.preset_from is not None:  # 1.18.0: the severity without the preset
         result.setdefault("properties", {})["preset_from"] = item.preset_from
+    if finding.lowered_from is not None:  # 1.29.1 (item a): the severity before the teaching or negated context lowered it
+        result.setdefault("properties", {})["lowered_from"] = finding.lowered_from
     if item.in_tests:  # 1.28.0 (spec 5.6): presentation only; level, fingerprints and suppressions are unchanged
         result.setdefault("properties", {})["in_tests"] = True
     if finding.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.8): the setting lines, text to copy; never a SARIF `fixes` object

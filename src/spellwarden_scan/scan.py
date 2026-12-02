@@ -105,9 +105,10 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                     continue
                 seen.add((path, original))
                 text = lines[original - 1]
-                yield Finding(rule.id, finding.severity, finding.title, Location(path, original),
-                              bounded_evidence(EVIDENCE_PREFIX + text), fingerprint(rule.id, path, text),
-                              finding.malicious_indicator)
+                # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
+                yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
+                                          evidence=bounded_evidence(EVIDENCE_PREFIX + text),
+                                          fingerprint=fingerprint(rule.id, path, text))
 
     return dataclasses.replace(rule, detect=detect)
 
@@ -128,7 +129,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
         more = False
         for finding in rule.detect(subject):
             result = context.grade(rule.id, package, finding)
-            if result is finding:
+            if result is finding and result.lowered_from is None:  # 1.29.1 (N3): a finding the rule lowered itself is held too
                 yield result
             elif len(held) < max_per_rule:
                 held.append(result)
@@ -139,7 +140,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
             skipped = 0
             for finding in rule.detect(subject):
                 result = context.grade(rule.id, package, finding)
-                if result is finding:
+                if result is finding and result.lowered_from is None:
                     continue
                 if skipped < max_per_rule:
                     skipped += 1

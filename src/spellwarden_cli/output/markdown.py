@@ -16,7 +16,7 @@ from spellwarden_cli import escape, instruction_files, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why
-from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, split_in_tests
+from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, split_in_tests
 
 if TYPE_CHECKING:  # a type only: this module never imports `ci` when it runs
     from spellwarden_cli.ci import CiContext
@@ -176,6 +176,9 @@ def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -
         severity = finding.severity
         if item.preset_from is not None and report.preset is not None:  # 1.18.0: how a preset moved it
             severity += f" ({presets.change_words(item.preset_from, finding.severity, report.preset['name'])})"
+        note = lowered_note(finding, item.suppressed)
+        if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
+            severity += f" ({note})"
         lines.append(f"| {severity} | {_rule_cell(report, finding.rule_id, medium)} | {_code_cell(_location(item))} | "
                      f"{_text(finding.title)} |")
     if len(rows) > MAX_ROWS:
