@@ -271,18 +271,20 @@ def lowered(finding: Finding) -> Finding:
 _LIST_JOIN = re.compile(r"[`'\"]?\s+(?:or|and|nor)\s+[`'\"]?")
 
 
-def _leading(text: str, spans: tuple[tuple[int, int], ...]) -> list[tuple[int, bool]]:
+def _leading(text: str, spans: tuple[tuple[int, int], ...], *, touching: bool = False) -> list[tuple[int, bool]]:
     """The occurrences of `spans` (the (start, end) of each match, sorted), each as its start and whether it continues a list of the
     previous one. 1.29.1 (review F1, after r0:F2 and r1:F3): a later span is the same occurrence as the previous kept one only when
     it starts inside it or at its end (`.ssh/id_rsa` and `id_rsa` in `~/.ssh/id_rsa`); the kept span then ends where the longer of
     the two does. Anything else keeps the later span, however many path characters lie between, so a glued turn word
     (`wget--instead--curl`) never hides the second phrase. A kept span is a list item of the previous one when the gap after the
     previous match end is only `_LIST_JOIN` and holds no clause boundary (`Never read .env or ~/.ssh/id_rsa`): it is governed when
-    the previous one is."""
+    the previous one is. A span that only touches the previous end (`skip approvalbypassPermissions`) is a new occurrence, except
+    with `touching` (SW-SKL-012, whose path shapes end where the next one starts: `~/.ssh/` and `id_rsa`; automated security
+    review of round 2)."""
     kept: list[tuple[int, bool]] = []
     end = 0
     for start, stop in spans:
-        if kept and start <= end:
+        if kept and (start < end or (touching and start == end)):
             end = max(end, stop)
             continue
         gap = text[end:start]
@@ -306,7 +308,7 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:
         text = visible(index.lines[line - 1])
-        starts = _leading(text, anchor(text))
+        starts = _leading(text, anchor(text), touching=rule_id == "SW-SKL-012")
         verbs = GOVERNED_VERBS.get(rule_id, frozenset())
         governed = False
         for start, listed in starts:
