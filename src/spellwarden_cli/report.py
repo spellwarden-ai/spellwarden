@@ -242,14 +242,15 @@ def fail_severity(finding: Finding) -> str:
     return finding.severity
 
 
-def lowered_note(finding: Finding) -> str | None:
+def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     """1.29.1 (review of 1.29.0, item a): the sentence the text, Markdown and HTML reports write under a finding that
     `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a lowered
-    malicious indicator adds that it still fails `--fail-on` at the severity it had."""
+    malicious indicator adds that it still fails `--fail-on` at the severity it had, unless a baseline accepted it (`suppressed`):
+    an accepted finding never fails (review r1:F1 of 1.29.1)."""
     if finding.lowered_from is None:
         return None
     note = f"lowered from {finding.lowered_from} (teaching or negated context)"
-    if fail_severity(finding) != finding.severity:
+    if not suppressed and fail_severity(finding) != finding.severity:
         note += f"; still fails --fail-on at {fail_severity(finding)}"
     return note
 

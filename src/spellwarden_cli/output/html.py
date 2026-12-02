@@ -79,7 +79,7 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
              f'<p><span class="severity">{_e(f.severity)}</span> {rule} {_e(f.title)}</p>']
     if row.preset_from is not None and report.preset is not None:
         lines.append(f'<p class="preset-from">{_e(presets.change_words(row.preset_from, f.severity, report.preset["name"]))}</p>')
-    note = lowered_note(f)
+    note = lowered_note(f, row.suppressed)
     if note is not None:  # 1.29.1: a lowered finding says what it was and, for a malicious indicator, that it still fails
         lines.append(f'<p class="lowered-from">{_e(note)}</p>')
     if f.malicious_indicator:

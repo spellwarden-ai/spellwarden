@@ -148,3 +148,31 @@ def test_the_outputs_say_that_the_finding_was_lowered_and_still_fails():
         out = render(quiet)
         assert "lowered from high (teaching or negated context)" in out and "still fails" not in out
     assert to_json_dict(lowered)["findings"][0]["lowered_from"] == "critical"
+
+
+def test_an_accepted_lowered_finding_does_not_say_it_still_fails():
+    # Review r1:F1 of 1.29.1: an accepted finding never fails, so the report does not contradict its verdict.
+    row = _row("SW-SKL-004", "low", "critical", True)
+    accepted = _report(ReportFinding(row.finding, row.item, suppressed=True,
+                                     baseline={"reason": "teaching", "added": "2026-12-01", "expires": "2026-12-30"}))
+    assert accepted.exit_code() == 0
+    for render in (text.render, html.render):
+        out = render(accepted)
+        assert "lowered from critical (teaching or negated context)" in out and "still fails" not in out
+    assert "still fails" not in markdown.render(accepted)  # the Markdown summary lists no accepted finding
+
+
+def test_sarif_and_code_quality_show_a_lowered_malicious_finding_at_what_it_fails_at():
+    # Review r1:F5 of 1.29.1: the result level and the GitLab severity follow `fail_severity`; SARIF names `lowered_from`.
+    from spellwarden_cli.output import codequality, sarif
+
+    lowered = _report(_row("SW-SKL-004", "low", "critical", True))
+    (result,) = [r for r in json.loads(sarif.render(lowered))["runs"][0]["results"] if r["ruleId"] == "SW-SKL-004"]
+    assert result["level"] == "error" and result["properties"]["lowered_from"] == "critical"
+    (issue,) = json.loads(codequality.render(lowered))
+    assert issue["severity"] == "critical"
+    quiet = _report(_row("SW-SKL-012", "low", "high", False))
+    (result,) = [r for r in json.loads(sarif.render(quiet))["runs"][0]["results"] if r["ruleId"] == "SW-SKL-012"]
+    assert result["level"] == "note" and result["properties"]["lowered_from"] == "high"
+    (issue,) = json.loads(codequality.render(quiet))
+    assert issue["severity"] == "info"

@@ -220,7 +220,7 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
             moved = (f" ({presets.change_words(rf.preset_from, f.severity, report.preset['name'])})"
                      if rf.preset_from is not None and report.preset is not None else "")
             lines.append(f"  {f.severity} {f.rule_id} {terminal(f.location.path)}:{line} {terminal(f.title)}{moved}{accepted}")
-            note = lowered_note(f)
+            note = lowered_note(f, rf.suppressed)
             if note is not None:  # 1.29.1: a lowered finding says what it was and, for a malicious indicator, that it still fails
                 lines.append(f"    {note}")
             if item in scopes:
