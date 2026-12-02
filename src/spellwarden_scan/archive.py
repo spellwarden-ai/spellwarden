@@ -200,7 +200,9 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     1.29.1 (review of 1.29.0, item c): `directory_link` and `skipped_links` are opt-in and keyword-only. With a
     `directory_link` judge, a link to a directory is skipped instead of refused when all of these hold: the directory is not
     the tree's root and does not hold the link; it is no link itself; no link entry of the tree lies under it at any depth;
-    and `directory_link(link, directory, files)` returns True, called with the link's stripped path, the directory's stripped
+    it holds a regular file; every name under it on the platform key (NFC, lower-cased) is under it byte for byte; at most
+    `MAX_DIRECTORY_LINKS` links of the archive have been judged; and `directory_link(link, directory, files)` returns True,
+    called with the link's stripped path, the directory's stripped
     path and the frozenset of every regular file of the tree. A skipped link is not in the result and is appended to
     `skipped_links` as `(link, directory)` when that list is given; every other link is judged as above. The default,
     `directory_link=None`, keeps refusing every link to a directory (`why="directory"`): a package hash computed from the
@@ -283,6 +285,7 @@ def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], f
     limit. 1.29.1 (item c): a link to a directory is skipped, not refused, when `directory_link` accepts it (`unpack_zip`)."""
     regular = frozenset(files)
     named = frozenset(links)
+    judged = 0
     held = {"", *directories}  # every directory of the tree: directory entries and every proper prefix of a name
     for name in (*regular, *named, *directories):
         parts = name.split("/")
@@ -308,16 +311,44 @@ def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], f
         elif target in named:
             why = "chain"
         elif target in held:
-            if (directory_link is not None and target != tree and not name.startswith(target + "/")
-                    and not any(other.startswith(target + "/") for other in named)
-                    and directory_link(name, target, regular)):
-                if skipped_links is not None:
-                    skipped_links.append((name, target))
-                continue
+            if (directory_link is not None and judged < MAX_DIRECTORY_LINKS
+                    and _directory_link_skippable(name, target, tree, regular, named)):
+                judged += 1
+                if directory_link(name, target, regular):
+                    if skipped_links is not None:
+                        skipped_links.append((name, target))
+                    continue
             why = "directory"
         else:
             why = "dangling"
         raise ArchiveError("symlink", info.filename, why=why)
+
+
+# 1.29.1 (item c): the most links to a directory one archive may have judged by `directory_link`; a link past it is refused as
+# before (`why="directory"`). The judge reads every file below the target once per link, so the cap keeps a crafted archive of
+# many links to one large directory (each within `max_files`) from costing links x files readings.
+MAX_DIRECTORY_LINKS = 64
+
+
+def _directory_link_skippable(name: str, target: str, tree: str, regular: frozenset[str], named: frozenset[str]) -> bool:
+    """1.29.1 (item c): the conditions `unpack_zip` checks itself before asking `directory_link`, each on the platform key as a
+    case-insensitive, normalising extractor writes the names (`_platform_key`), so a case or NFC variant of the target cannot
+    hold a file or a link the raw names place elsewhere: the target is not the tree's root and does not hold the link; no link
+    entry lies under it at any depth; it holds at least one regular file; and every name under it on the platform key is under
+    it byte for byte."""
+    key = _platform_key(target)
+    if key == _platform_key(tree) or _platform_key(name).startswith(key + "/"):
+        return False
+    prefix = target + "/"
+    holds_file = False
+    for other in (*regular, *named):
+        folded_under = _platform_key(other).startswith(key + "/")
+        if folded_under != other.startswith(prefix):
+            return False
+        if folded_under and other in named:
+            return False
+        holds_file = holds_file or folded_under
+    return holds_file
 
 
 def _link_target(archive: zipfile.ZipFile, info: zipfile.ZipInfo, name: str, tree: str, limits: ArchiveLimits,

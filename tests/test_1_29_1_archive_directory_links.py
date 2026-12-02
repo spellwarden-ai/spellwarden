@@ -158,3 +158,70 @@ def test_the_judge_folds_case_like_discovery():
 
 def test_the_judge_reads_only_the_files_under_the_target():
     assert JUDGE(".claude", "d", frozenset({"d/x.md", "other/settings.json"})) is True
+
+
+# Review of 1.29.1 (leftovers r0:F3, r1:F2 and the automated security review): case variants, skipped directories below the
+# target, an empty target, and the cap on judged links.
+
+def test_the_judge_refuses_a_skip_directory_below_the_target():
+    assert JUDGE(".agents/skills", "skills", frozenset({"skills/a/SKILL.md", "skills/a/node_modules/x/index.js"})) is False
+
+
+def test_the_judge_folds_case_on_skip_directories():
+    assert JUDGE("l", "Node_Modules/pkg", frozenset({"Node_Modules/pkg/x.md"})) is False
+    assert JUDGE("l", "d", frozenset({"d/NODE_MODULES/x.md"})) is False
+
+
+def test_a_case_variant_of_the_target_holding_a_file_is_refused():
+    # On a case-insensitive extractor `Agent-Config/settings.json` lands in `agent-config/`, which the judge never saw.
+    data = _zip([("agent-config/notes.md", b"n"), ("Agent-Config/settings.json", b"{}")], [(".claude", b"agent-config")])
+    error = _refused(data, directory_link=JUDGE)
+    assert (error.code, error.why) == ("symlink", "directory")
+
+
+def test_a_case_variant_of_the_target_holding_a_link_is_refused():
+    data = _zip([("skills/a/SKILL.md", SKILL), ("docs/x.md", b"x")], [(".agents/skills", b"../skills"), ("Skills/b", b"../docs")])
+    with pytest.raises(ArchiveError):
+        unpack_zip(data, directory_link=JUDGE)
+
+
+def test_a_link_inside_a_case_variant_of_its_target_is_refused():
+    data = _zip([("skills/a/SKILL.md", SKILL)], [("Skills/loop", b"../skills")])
+    error = _refused(data, directory_link=JUDGE)
+    assert (error.code, error.why) == ("symlink", "directory")
+
+
+def test_a_target_without_a_regular_file_is_refused():
+    data = _zip([("skills/a/SKILL.md", SKILL)], [(".agents/skills", b"../skills"), ("x/empty", b"../skills/a")])
+    skipped: list[tuple[str, str]] = []
+    unpack_zip(data, directory_link=JUDGE, skipped_links=skipped)  # both hold a file
+    assert len(skipped) == 2
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.writestr(zipfile.ZipInfo("repo-main/README.md"), b"r")
+        handle.writestr(zipfile.ZipInfo("repo-main/empty/"), b"")
+        link = zipfile.ZipInfo("repo-main/l")
+        link.external_attr = LINK
+        handle.writestr(link, b"empty")
+    error = _refused(archive.getvalue(), directory_link=JUDGE)
+    assert (error.code, error.why) == ("symlink", "directory")
+
+
+def test_links_past_the_cap_are_refused_and_the_judge_is_called_at_most_cap_times():
+    from spellwarden_scan.archive import MAX_DIRECTORY_LINKS
+
+    calls = []
+
+    def judge(link, _target, _files):
+        calls.append(link)
+        return True
+
+    count = MAX_DIRECTORY_LINKS + 1
+    data = _zip([("d/f.md", b"f")], [(f"l/{index:03d}", b"../d") for index in range(count)])
+    error = _refused(data, directory_link=judge)
+    assert (error.code, error.why) == ("symlink", "directory")
+    assert len(calls) == MAX_DIRECTORY_LINKS
+    within = _zip([("d/f.md", b"f")], [(f"l/{index:03d}", b"../d") for index in range(MAX_DIRECTORY_LINKS)])
+    skipped: list[tuple[str, str]] = []
+    assert unpack_zip(within, directory_link=JUDGE, skipped_links=skipped) == {"d/f.md": b"f"}
+    assert len(skipped) == MAX_DIRECTORY_LINKS
