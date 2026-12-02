@@ -105,9 +105,10 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                     continue
                 seen.add((path, original))
                 text = lines[original - 1]
-                yield Finding(rule.id, finding.severity, finding.title, Location(path, original),
-                              bounded_evidence(EVIDENCE_PREFIX + text), fingerprint(rule.id, path, text),
-                              finding.malicious_indicator)
+                # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
+                yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
+                                          evidence=bounded_evidence(EVIDENCE_PREFIX + text),
+                                          fingerprint=fingerprint(rule.id, path, text))
 
     return dataclasses.replace(rule, detect=detect)
 
