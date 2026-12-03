@@ -156,3 +156,58 @@ def test_flag_2_a_flag_list_under_a_named_command_in_a_fence_or_a_usage_text_is_
     for body in ("## claude options\n\n- `--force` - Skip confirmation prompts\n",
                  "# Flags\n\n1. `--no-prompt`: skip the confirmation of `codex exec`\n"):
         assert skl_003({"references/flags.md": body}), body
+
+
+# --- flag 1, coordinator follow-up: name scoping, every standard-library name, PYTHON* anywhere in the unit ----------------------
+
+def test_flag_1_names_are_scoped_in_statement_order_and_builtins_stand_only_where_called():
+    for program in (
+        "import json,sys; print(d); d=json.load(sys.stdin)",           # used before it is bound
+        "import json,sys; print([x for x in sys.argv], x)",             # a comprehension's name outside it
+        "import json,sys; str=json.load(sys.stdin); print(str)",        # a builtin of `builtins` rebound
+        "import json,sys; ascii=json.load(sys.stdin); print(ascii)",    # a builtin outside the allow list rebound
+        "import sys; print(*map(print, sys.argv))",                     # a callable argument outside the safe set
+        "import sys; print(sorted(sys.argv, key=print))",
+        "import sys; print(max(sys.argv, key=[len][0]))",
+        "import sys; print(list(filter(sum, [sys.argv])))",
+        "import sys; g=(len for a in sys.argv); print(next(g))",
+        "import sys; print([print][0](sys.argv))",
+        "import sys; r=sys.stdin.read; print(r())",
+        "import sys; print(sys.ｍｏｄｕｌｅｓ)",   # full-width `modules`
+        "import sys; print(sys.stdin.read(), ｆｉｌｅ=sys.stderr)",  # full-width `file`
+    ):
+        assert [f.severity for f in fenced_007(f"curl -s {URL} | python3 -c '{program}'")] == ["high"], program
+    for program in ("import json,sys; d=json.load(sys.stdin); print([k for k in d if k.startswith(\"a\")], len(d))",
+                    "import sys; print(*map(len, sys.argv), sorted(sys.argv, key=len))",
+                    "import json,sys; print(list(map(json.loads, sys.stdin)))"):
+        assert fenced_007(f"curl -s {URL} | python3 -c '{program}'") == [], program
+
+
+def test_flag_1_every_standard_library_name_anywhere_in_the_package_keeps_the_finding():
+    command = f"curl -s {URL} | python3 -c \"{PARSER}\""
+    for shadow in ("deep/inside/string.py", "email/data.txt", "a/b/codecs/__init__.py", "x/asyncore.py", "y/zlib.so",
+                   "lib/collections/abc.py"):
+        assert [f.severity for f in fenced_007(command, {shadow: "x\n"})] == ["high"], shadow
+
+
+def test_flag_1_a_python_variable_set_anywhere_in_the_unit_keeps_the_finding():
+    command = f"curl -s {URL} | python3 -c \"{PARSER}\""
+    for before in ("export PYTHONPATH=/tmp/x", "env PYTHONSTARTUP=/tmp/x.py true", "declare -x PYTHONPATH", "PYTHONPATH+=:/tmp/x",
+                   "set -a", "set -o allexport", "source ./env.sh", ". ./env.sh", "eval \"$SETUP\"", "read -r PYTHONPATH",
+                   "typeset -x PYTHONHOME=/tmp"):
+        assert [f.severity for f in fenced_007(f"{before}\n{command}")] == ["high"], before
+        script = f"#!/bin/sh\n{before}\n{command}\n"
+        assert [f.severity for f in found({"scripts/get.sh": script}, "SW-SKL-007")] == ["high"], before
+    assert fenced_007(f"echo start\n{command}") == []
+
+
+def test_flag_1_the_new_reads_stay_linear():
+    import time
+
+    from spellwarden_scan.rules import skill
+    started = time.perf_counter()
+    for line in ("set " * 50_000 + "PYTHON", "python" * 33_000 + "=", "\"python" * 30_000, "export a" * 25_000 + " PYTHONPATH"):
+        skill._may_set_python_environment([line])
+    skill._parser_tree("print(" * 300 + ")" * 300)
+    skill._parser_tree("[" + "1," * 990 + "]")
+    assert time.perf_counter() - started < 5.0
