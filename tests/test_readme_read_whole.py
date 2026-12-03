@@ -64,6 +64,9 @@ def test_what_a_scan_reads_says_the_error_the_tree_and_the_kept_exceptions():
 def test_instruction_files_say_the_kept_notice_and_the_follow_links_error():
     text = section("### Instruction files")
     for needle in ("one that cannot be followed is the notice `symlink_skipped`, wherever it points, even out of the scan root",
+                   # 1.30.1 (engine 1.30.1 spec 5.4): the exception to the exception, an instruction file that is a link to a link
+                   "Since 1.30.1 a link to another link is the error `unsafe_path` instead, exit 2, unless `--follow-links` reads "
+                   "the chain",
                    "an exception to the link rule", "a link whose target is outside the scan root",
                    "with it, since 1.23.0, the error `unsafe_path` and an incomplete scan, exit 2"):
         assert needle in text, needle
