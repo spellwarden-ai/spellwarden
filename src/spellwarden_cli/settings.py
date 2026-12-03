@@ -19,7 +19,7 @@ from spellwarden_scan.relpath import UnsafePath, contain
 
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
-_KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset")
+_KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv")
 _A2A_KEYS = ("cards", "keys", "agents")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -44,6 +44,8 @@ class Flags:
     telemetry: bool | None = None
     upload: bool | None = None  # --upload / --no-upload
     preset: str | None = None  # --preset (1.18.0)
+    osv: bool | None = None  # --osv / --no-osv (1.31.0)
+    osv_db: str | None = None  # --osv-db DIR (1.31.0)
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,11 @@ class Settings:
     preset: str | None = None
     preset_source: str | None = None
     preset_origin: str | None = None
+    # 1.31.0 (engine 1.31.0 spec 5.1): the online OSV lookup (`--osv`, `SPELLWARDEN_OSV`, the key `osv`; off by default) and the
+    # offline database's directory (`--osv-db`, `SPELLWARDEN_OSV_DB`; never a settings key, so the scanned revision cannot choose
+    # the database the scan trusts)
+    osv: bool = False
+    osv_db: str | None = None
 
 
 def env_bool(value: str | None) -> bool | None:
@@ -128,11 +135,14 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     a2a = A2a(cards=tuple(a2a_mapping.get("cards", ())), keys=keys, agents=tuple(a2a_mapping.get("agents", ())),
               keys_bytes=_read_keys(root, keys, keys_read) if keys else None)
     preset, preset_source = _preset(flags, env, values)
+    osv = _first(flags.osv, _env_flag(env, "SPELLWARDEN_OSV"), values.get("osv"), False)
+    osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     return Settings(include=tuple(values.get("include", ())), exclude=tuple(values.get("exclude", ())),
                     fail_on=fail_on, probe=probe, probe_private=probe_private, telemetry=not telemetry_off,
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
-                    preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None)
+                    preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
+                    osv=osv, osv_db=osv_db)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
@@ -283,7 +293,7 @@ def _validate(document: object, name: str) -> dict:
         raise SettingsError(f"{name}: `fail-on` must be one of {', '.join(FAIL_ON)}")
     if "preset" in document and document["preset"] not in presets.PRESETS:
         raise SettingsError(f"{name}: `preset` must be one of {', '.join(presets.PRESETS)}")
-    for key in ("probe", "telemetry", "instructions"):
+    for key in ("probe", "telemetry", "instructions", "osv"):
         if key in document and not isinstance(document[key], bool):
             raise SettingsError(f"{name}: `{key}` must be true or false")
     if "connected" in document:

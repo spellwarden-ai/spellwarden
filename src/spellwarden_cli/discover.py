@@ -30,7 +30,7 @@ from spellwarden_scan.identity import is_skill_file as _is_skill_file
 from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_variant
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import framework_code, instruction_files, paths, userdocs
+from spellwarden_cli import framework_code, instruction_files, manifest_files, paths, userdocs
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet
 from spellwarden_cli.report import Notice
 
@@ -199,6 +199,13 @@ class Discovery:
     # Read by the config rules, the probe, the lock's `mcp-server` items, the items and the details only; never a `document` lock
     # item, an `mcp-config` item or a candidate of the connected registry gate.
     code_documents: tuple[ConfigDocument, ...] = ()
+    # 1.31.0 (engine 1.31.0 spec 5.2, 5.12): the dependency manifests of the file set and the `package.json` files with no npm
+    # lock beside them, read only by `discover(..., dependencies=True)` (a scan with `--osv` or `--osv-db`); empty otherwise
+    manifests: tuple[manifest_files.ManifestFile, ...] = ()
+    package_json_without_lock: tuple[str, ...] = ()
+    # the count of manifests of the file set that were not read (over the file cap, past the cap of manifests, a read that
+    # failed): `dependencies.run_phase` then never reports the lookup as complete
+    manifests_unread: int = 0
 
 
 def _lock_path() -> str:
@@ -1274,14 +1281,16 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 
 
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
-             instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None) -> Discovery:
+             instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
+             dependencies: bool = False) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
     scan selection, 7.20): with it, and with instruction files on, a linked directory in an instruction folder is followed and
     its files are instruction files under the link's path; without it, such a link is the notice `symlink_skipped`, as on
     1.19.0. Since 1.31.0 the MCP servers declared in framework code are read too (`framework_code`, always on); `deadline` is the
-    scan's `--time-limit`, read before each framework source file."""
+    scan's `--time-limit`, read before each framework source file. `dependencies` (1.31.0, a scan with `--osv` or `--osv-db`)
+    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`)."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1386,8 +1395,11 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline)
     builder.notices.extend(code.notices)
     builder.errors.extend(code.errors)
+    manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large) if dependencies
+                 else manifest_files.ManifestCollection())
+    builder.errors.extend(manifests.errors)
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions,
-                             frozenset(code.projects))
+                             frozenset(code.projects), manifests.oversize)
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
@@ -1396,17 +1408,21 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         builder.notices.append(Notice("no_agent_content", "", "No agent content found"))
     return Discovery(tuple(items), tuple(skills), tuple(builder.documents[p] for p in sorted(builder.documents)),
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
-                     instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents)
+                     instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
+                     manifests=manifests.files, package_json_without_lock=manifests.lockless,
+                     manifests_unread=manifests.unread)
 
 
 def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],
-                    listed_cards: Sequence[str], instructions: bool, framework_projects: frozenset[str] = frozenset()) -> bool:
+                    listed_cards: Sequence[str], instructions: bool, framework_projects: frozenset[str] = frozenset(),
+                    manifests: frozenset[str] = frozenset()) -> bool:
     """The files over `FILE_MAX` (1.16.1, README "Limits"). One that is agent content by the rules discovery reads it by (a
     configuration document's name, a skill file or any file of a skill, any file of a local plugin directory, an instruction
     file while they are on, a file named like an agent card or listed in `a2a.cards`) is the error `unreadable`: what the
     repository holds and the scanner leaves unread makes the scan incomplete (exit 2), and `exclude` is the way out. Any other
     file is the notice `file_too_large`, as before. Since 1.31.0 a candidate source file of a framework project
-    (`framework_projects`) is agent content too. Returns whether one was agent content."""
+    (`framework_projects`) is agent content too, and so is a dependency manifest of a scan with a lookup option (`manifests`).
+    Returns whether one was agent content."""
     listed = frozenset(listed_cards)
     unread = False
     for path in sorted(builder.too_large):
@@ -1414,7 +1430,8 @@ def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin
                  or any(_under(path, directory) for directory in plugin_dirs)
                  or (instructions and instruction_files.format_of(path) is not None)
                  or _card_form(path) is not None or path in listed
-                 or (_code_candidate(path) and framework_code.in_project(path, framework_projects)))
+                 or (_code_candidate(path) and framework_code.in_project(path, framework_projects))
+                 or path in manifests)
         if agent:
             unread = True
             builder.errors.append(Notice("unreadable", path, _TOO_LARGE))

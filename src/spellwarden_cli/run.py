@@ -70,6 +70,8 @@ class ScanOptions:
     follow_links: bool = False
     # 1.24.0 (speed and deadline spec 10.1): `--time-limit`, seconds from the start of the scan; None: no limit
     time_limit: float | None = None
+    # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
+    osv_cache: str | None = None
 
 
 def connected_config_problem(options: ScanOptions) -> Notice | None:

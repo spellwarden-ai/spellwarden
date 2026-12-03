@@ -38,7 +38,10 @@ ERROR_CODES = (*DOCUMENT_ERRORS, "unsafe_path", "case_collision", "unreadable", 
                # 1.24.0: a scan that reached `--time-limit`; the package was not judged
                "time_limit",
                # 1.31.0 (spec 8.3): the framework source files of a scan over the cap of spec section 7
-               "framework_code_limit")
+               "framework_code_limit",
+               # 1.31.0 (spec 8.3): more dependency manifests, entries or packages than a lookup reads; an --osv-db directory
+               # that holds no database of format 1
+               "dependencies_limit", "osv_db_unusable")
 # The error codes whose message says what to fix (O3 spec 6.9); the Markdown report prints them whole.
 CONNECTED_ERRORS = ERROR_CODES[ERROR_CODES.index("connected_config"):ERROR_CODES.index("registry_check_too_large") + 1]
 NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "symlink_skipped", "file_too_large",
@@ -71,7 +74,11 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.19.0: `scan --staged` ignored SPELLWARDEN_ORG or SPELLWARDEN_API_KEY, or, in CI, `connected.required`
                 "staged_credentials_ignored", "staged_connected_required",
                 # 1.31.0 (spec 6.4, 8.3): a framework declaration with a value computed at run time
-                "framework_declaration_computed")
+                "framework_declaration_computed",
+                # 1.31.0 (spec 5.10 to 5.12, 8.3): the dependency lookup of --osv and --osv-db, and the SW-DEP findings the
+                # upload leaves out
+                "osv_fork_disabled", "osv_lookup_incomplete", "osv_record_unread", "osv_not_looked_up", "osv_db_age",
+                "dependency_findings_not_uploaded")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")

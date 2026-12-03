@@ -97,6 +97,17 @@ def _add_scan(commands) -> None:
     private.add_argument("--probe-private", dest="probe_private", action="store_true", default=None,
                          help="allow probing private addresses on a trusted run (spec 6.8)")
     private.add_argument("--no-probe-private", dest="probe_private", action="store_false")
+    # 1.31.0 (engine 1.31.0 spec 5.1): known vulnerabilities and malicious packages; off unless one of these is given
+    osv = scan.add_mutually_exclusive_group()
+    osv.add_argument("--osv", dest="osv", action="store_true", default=None,
+                     help="look the dependencies up at OSV.dev (off by default): each package name and version is sent to "
+                          "OSV.dev, a Google service")
+    osv.add_argument("--no-osv", dest="osv", action="store_false")
+    scan.add_argument("--osv-db", metavar="DIR", default=None,
+                      help="look the dependencies up in the database `spellwarden osv download DIR` wrote, with no network "
+                           "call")
+    scan.add_argument("--osv-cache", metavar="DIR", default=None,
+                      help="with --osv: keep the records fetched in DIR and reuse them")
     scan.add_argument("--baseline", metavar="FILE", help="the baseline file, relative to the scan root")
     scan.add_argument("--config", metavar="FILE", help="a settings file instead of .spellwarden/config.yml")
     scan.add_argument("--as-of", type=_iso_date, metavar="YYYY-MM-DD", help="evaluation date (default: today, UTC)")
@@ -205,7 +216,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
         return _error_report(fail_on, as_of, "path_not_directory", args.path, "the scan path must be a directory",
                              caller), False
     flags = Flags(fail_on=args.fail_on, probe=args.probe, probe_private=args.probe_private,
-                  telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None))
+                  telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
+                  osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
     staged = None
@@ -260,7 +272,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
                               analyze=_analyze_options(args, model_key), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
-                              time_limit=getattr(args, "time_limit", None))
+                              time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -353,6 +365,8 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     analyze = _analyze_problem(args)
     if analyze is not None:
         return analyze
+    if getattr(args, "osv_cache", None) is not None and getattr(args, "osv", None) is not True:  # 1.31.0 (spec 5.1)
+        return "--osv-cache needs --osv"
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"
@@ -366,7 +380,10 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     for flag, given in (("PATH", args.path is not None), ("--locked", args.locked), ("--baseline", args.baseline is not None),
                         ("--config", args.config is not None), ("--preset", getattr(args, "preset", None) is not None),
                         ("--follow-links", getattr(args, "follow_links", False)),
-                        ("--time-limit", getattr(args, "time_limit", None) is not None)):
+                        ("--time-limit", getattr(args, "time_limit", None) is not None),
+                        ("--osv", getattr(args, "osv", None) is not None),
+                        ("--osv-db", getattr(args, "osv_db", None) is not None),
+                        ("--osv-cache", getattr(args, "osv_cache", None) is not None)):
         if given:
             return f"--user scans the home directory and cannot be used with {flag}"
     if args.inventory and args.probe:
