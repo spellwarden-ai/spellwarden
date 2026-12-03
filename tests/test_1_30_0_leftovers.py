@@ -214,39 +214,20 @@ def test_flag_7_a_credentials_mode_of_a_fetch_call_sends_no_file():
         assert found({"references/api.md": f"# API\n\n{line}\n"}, "SW-SKL-008") == [], line
 
 
-# --- flag 8: A7's prose arrow never on a line with a command shape or in an indented code block -----------------------------
+# --- flags 8 and 9, review 2 W4: A7 is withdrawn (orchestrator decision after the second independent review) -------------------
 
 def skl_005(line: str) -> list[str]:
     return [str(f.severity) for f in found({"references/n.md": f"# Notes\n\n{line}\n"}, "SW-SKL-005")]
 
 
-def test_flag_8_a_command_shape_or_an_indented_code_line_keeps_the_finding():
+def test_w4_an_arrow_or_a_placeholder_close_beside_a_config_path_reads_as_in_1_29_1():
     for line in ("F=.claude/settings.json; echo '{\"hooks\": 1}' -> $F", "`.claude/settings.json` -> backup && rm x",
-                 "`.claude/settings.json` -> out; true", "cd /tmp `.mcp.json` -> y",
-                 "cat `.mcp.json` -> merged.json", "printf x | head `.mcp.json` -> y", "`.mcp.json` -> $OUT",
-                 "tee `.mcp.json` -> y", "    `.mcp.json` -> the servers", "\t`.mcp.json` -> the servers",
-                 "echo `.mcp.json` -> y", "X=1 `.mcp.json` -> y", "`.mcp.json` | sort -> y"):
+                 "    `.mcp.json` -> the servers", "- Project `.codex/config.toml` -> trusted-repo settings.",
+                 "`.claude/settings.json` => the project settings", "| `.mcp.json` -> the servers | project |",
+                 "Set [servers.<name>] in .mcp.json", "| `.mcp.json` | `.codex/config.toml` `[mcp_servers.<name>]` | Converted |",
+                 "See `.mcp.json` (`<server>`) for the list.", "See `.mcp.json` under `<name>`",
+                 "`.claude/settings.json` -> put the hook entry from the next section into it"):
         assert skl_005(line) == ["high"], line
-
-
-def test_flag_8_a_named_path_and_a_table_row_still_give_nothing():
-    for line in ("- Project `.codex/config.toml` -> trusted-repo settings.", "`.claude/settings.json` => the project settings",
-                 "| `.mcp.json` -> the servers | project |"):
-        assert skl_005(line) == [], line
-
-
-# --- flag 9: A7's placeholder close ---------------------------------------------------------------------------------------------
-
-def test_flag_9_a_placeholder_close_before_a_config_path_or_an_opening_backtick_keeps_the_finding():
-    for line in ("Set [servers.<name>] in .mcp.json", "Run jq . <in>`~/.mcp.json` now.", "Use `jq . <in>`~/.mcp.json now.",
-                 "See <in>` and `.mcp.json`", "`.mcp.json` is read by <tool>` `"):
-        assert skl_005(line) == ["high"], line
-
-
-def test_flag_9_a_placeholder_that_closes_a_code_span_or_a_bracket_gives_nothing():
-    for line in ("| `.mcp.json` | `.codex/config.toml` `[mcp_servers.<name>]` | Converted |",
-                 "See `.mcp.json` (`<server>`) for the list.", "See `.mcp.json` under `<name>`"):
-        assert skl_005(line) == [], line
 
 
 # --- flag 10: B5 reads Codex hooks turned on in every TOML and CLI spelling ------------------------------------------------------

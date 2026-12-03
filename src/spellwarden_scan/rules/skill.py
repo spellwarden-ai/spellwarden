@@ -1036,10 +1036,9 @@ def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
     return hits
 
 
-# 1.30.0 (spec 5.7, A7): on a Markdown prose line a `>` is no redirect when it is part of an arrow that stands as its own word
-# outside inline code with no agent configuration path after it ("path -> what it is"), or closes a placeholder `<name>` right
-# before `]`, `)`, `}`, a backtick or the line's end
-_PLACEHOLDER_NAME = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+# 1.30.0 (spec 5.7, A7, a prose arrow or a placeholder's closing `>` as no redirect) is withdrawn after the second independent
+# review of the hand pass: bypassed by an order after an arrow ("`.claude/settings.json` -> put the hook entry ... into it").
+# `_code_spans` stays for SW-SKL-004's inline code (B2) and SW-SKL-003's flag lists.
 _BACKTICKS = re.compile(r"`+")
 
 
@@ -1066,64 +1065,17 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _placeholder_close(line: str, at: int, spans: list[tuple[int, int]]) -> bool:
-    """A7: the `>` at `at` closes `<identifier>` and the next character is `]`, `)`, `}`, a backtick or the line's end. Hand-pass
-    flag 9: no agent configuration path follows on the line, and a backtick counts only when it closes a code span of `spans`
-    that holds the whole `<identifier>`."""
-    opened = at - 1
-    while opened >= 0 and line[opened] in _PLACEHOLDER_NAME:
-        opened -= 1
-    if not (opened >= 0 and opened < at - 1 and line[opened] == "<" and (at + 1 == len(line) or line[at + 1] in "])}`")):
-        return False
-    if _AGENT_CONFIG_PATHS_SKL.search(line, at) is not None:
-        return False
-    return line[at + 1:at + 2] != "`" or any(start <= opened and at + 1 == end - (len(line[start:end]) - len(line[start:end].lstrip("`")))
-                                             for start, end in spans)
-
-
-# Hand-pass flag 8: the command shapes that keep a prose line's `>` a redirect: `&&`, `;`, `$`, `cd `, an assignment `NAME=`, and the
-# words echo, cat, printf and tee (a `|` outside a table row too, read by `_prose_arrows_only`)
-_ARROW_COMMAND = re.compile(r"&&|;|\$|(?:^|[\s`])cd\s|(?<![\w.-])[A-Za-z_]\w*=|\b(?:echo|cat|printf|tee)\b")
-
-
-def _prose_arrows_only(line: str) -> bool:
-    """A7: every `_WRITE_VERB` match of the Markdown prose `line` is a single `>` that is a free-standing arrow outside code with no
-    agent configuration path after it, or a placeholder's closing `>`. Past `_CHECKS_PER_LINE` matches: False (it fails closed)."""
-    words, program = _WRITE_VERB.matchers
-    if program.search(line) or line.startswith(("    ", "\t")) or _ARROW_COMMAND.search(line):
-        return False  # hand-pass flag 8: an indented code line or a line with a command shape is read as before
-    if "|" in line and not line.lstrip().startswith("|"):
-        return False  # a pipe outside a table row is a command shape too
-    spans: list[tuple[int, int]] | None = None
-    seen = False
-    for count, match in enumerate(words.finditer(line)):
-        if count >= _CHECKS_PER_LINE or match.group(0) != ">":
-            return False
-        seen = True
-        at = match.start()
-        if spans is None:
-            spans = _code_spans(line)
-        arrow = (at >= 2 and line[at - 1] in "-=" and line[at - 2].isspace() and at + 1 < len(line) and line[at + 1].isspace()
-                 and not any(start <= at < end for start, end in spans) and _AGENT_CONFIG_PATHS_SKL.search(line, at) is None)
-        if not (arrow or _placeholder_close(line, at, spans)):
-            return False
-    return seen
-
-
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
         script = is_script_file(unit)
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
-        index = None if script else context.markdown_index(package, unit.path)
         lines = tuple(unit.lines)
         continued = _continued_writes(lines, shell)
         for number, line in enumerate(lines, start=1):
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
                 found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
-                if found and index is not None and number not in index.opener and _prose_arrows_only(line):
-                    found = []  # 1.30.0 (A7): the path is only named
             if not found and _CODEX_HOOKS.search(line):
                 found = ["high"]  # 1.30.0 (B5): Codex hooks turned on
             if found:

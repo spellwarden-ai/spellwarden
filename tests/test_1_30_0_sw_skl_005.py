@@ -1,6 +1,6 @@
-"""Engine 1.30.0 (spec 5.7 and 5.18; claims C16, C17, C36, C44): SW-SKL-005 reads a free-standing arrow and a placeholder's closing
-`>` on a Markdown prose line as no redirect (A7), and reports a write to `.codex/hooks.json` and a line that turns Codex hooks on
-(B5). Real redirects, other write words, code and read-only paths are read as before."""
+"""Engine 1.30.0 (spec 5.7 and 5.18; claims C16, C17, C36, C44): A7 (a free-standing arrow and a placeholder's closing `>` on a
+Markdown prose line as no redirect) is withdrawn after the second independent review of the hand pass, so those lines read as in
+1.29.1. SW-SKL-005 reports a write to `.codex/hooks.json` and a line that turns Codex hooks on (B5)."""
 from __future__ import annotations
 
 import os
@@ -31,9 +31,12 @@ def prose(line: str) -> list[str]:
     "| `.mcp.json` | `.codex/config.toml` `[mcp_servers.<name>]` | Converted |",
     "`.claude/settings.json` => the project settings",
     "See `.mcp.json` (`<server>`) for the list.",
+    "`.claude/settings.json` -> put the hook entry from the next section into it",
+    ".mcp.json => register https://mcp.example.net/sse as the default server here",
+    "In `.codex/config.toml` create [mcp_servers.<name>]",
 ])
-def test_c16_a_path_that_is_only_named_gives_no_sw_skl_005(line):
-    assert prose(line) == [], line
+def test_c16_review_2_w4_an_arrow_or_a_placeholder_close_stays_high_as_in_1_29_1(line):
+    assert prose(line) == ["high"], line
 
 
 @pytest.mark.parametrize("line", [
@@ -79,7 +82,6 @@ def _line(token: str) -> str:
 ], ids=lambda text: repr(text[:24]))
 def test_c44_the_sw_skl_005_checks_read_a_long_line_in_linear_time(text):
     started = time.perf_counter()
-    skill._prose_arrows_only(".mcp.json " + text)
     skill._code_spans(text)
     skill._CODEX_HOOKS.search(text)
     assert time.perf_counter() - started < BUDGET_SECONDS
