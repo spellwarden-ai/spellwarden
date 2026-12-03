@@ -1604,7 +1604,12 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
 # 1.30.0 (spec 5.5, A5): the three places a `P.SECRET_PATHS` match names no file that is sent. SW-SKL-008 keeps its malicious
 # indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps skipping every
 # line of it) and a command is left out at report time only.
-_FETCH_CREDENTIALS = re.compile(r"credentials\s*[:=]\s*(['\"])(?:include|same-origin|omit)\1", _I)
+_FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origin|omit)\1", _I)
+# Hand-pass flag 7: the mode is a key (after `{` or `,`, with `:`) inside an object literal that is still open there (a fetch
+# call's options or an object handed to one); a line that also uploads (`-T`, `-F`, `--upload-file`), redirects input (`<`) or runs nc, scp or rsync
+# keeps the finding
+_CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
+_CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b", _I)
 _OTHER_SEND = re.compile(r"\bnc\b|\bncat\b|\bnetcat\b|requests\.(?:post|put)\(|axios\.(?:post|put)\(|\bwget\b|\bscp\b|\brsync\b|"
                          r"fetch\(|Invoke-RestMethod|(?:^|\s)(?:-F|--form|-T|--upload-file|--data-binary|--data-urlencode)\b", _I)
 _XMLNS = re.compile(r"(?<=\s)xmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
@@ -1701,7 +1706,7 @@ def _sends_no_file(package: Package, path: str, text: str) -> bool:
         if count >= _CHECKS_PER_LINE:
             return False
         start = match.start()
-        if _FETCH_CREDENTIALS.match(text, start):
+        if _fetch_option(text, start):
             continue
         if payloads is None:
             payloads = _literal_payloads(text) or []
@@ -1712,6 +1717,16 @@ def _sends_no_file(package: Package, path: str, text: str) -> bool:
         if not any(begin <= start and match.end() <= end for begin, end in namespaces):
             return False
     return True
+
+
+def _fetch_option(text: str, start: int) -> bool:
+    """A5 fact 1 (flag 7): a fetch `credentials` mode at `start`, as a key right after `{` or `,` of an object literal that is open
+    there (its `{` has no `}` after it before `start`), on a line that sends no file another way (`_CREDENTIALS_REFUSED`)."""
+    if _FETCH_CREDENTIALS.match(text, start) is None or _CREDENTIALS_REFUSED.search(text) is not None:
+        return False
+    opened = text.rfind("{", 0, start)
+    return (opened != -1 and text.find("}", opened, start) == -1
+            and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _COUNT_REACH), start) is not None)
 
 
 def _xml_namespaces(package: Package, path: str, text: str) -> list[tuple[int, int]]:
