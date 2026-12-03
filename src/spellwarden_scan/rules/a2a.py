@@ -31,6 +31,7 @@ from spellwarden_scan.a2a_proto import PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials
 from spellwarden_scan.model import CardOrigin, Finding, Location, SignatureOutcome
+from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
 from spellwarden_scan.rules import Rule, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.fix_lines import A2A_PKCE
@@ -585,15 +586,24 @@ def _model_texts(root: Obj) -> Iterator[tuple[str, str, int | None, str]]:
             yield f"{base}/description", "description", body.lines.get("description"), body["description"]
 
 
+def _card_injection(seen: str) -> bool:
+    """SW-A2A-014's injection test of a model text read as `seen`."""
+    return (any(pattern.search(seen) for pattern in P.INJECTION) or TOOL_INJECTION_TAG.search(seen) is not None
+            or TOOL_INJECTION_SECRET.search(seen) is not None)
+
+
 def _a2a_014(subject: CardSubject) -> Iterator[Finding]:
     root = _root(subject)
     if root is None:
         return
     for pointer, member, line, text in _model_texts(root):
         seen = visible(text)  # invisible characters do not break a phrase up
-        if (any(pattern.search(seen) for pattern in P.INJECTION) or TOOL_INJECTION_TAG.search(seen)
-                or TOOL_INJECTION_SECRET.search(seen)):
+        if _card_injection(seen):
             yield _finding("SW-A2A-014", subject, owner_identity(root, pointer), member, "injection", _at(pointer, text), line)
+        elif (decoded := decode_tags(text)) is not None and _card_injection(decoded):
+            # 1.30.1 (engine 1.30.1 spec 5.3.4, C4): an instruction written in tag characters, decoded and read the same way
+            yield _finding("SW-A2A-014", subject, owner_identity(root, pointer), member, "injection",
+                           _at(pointer, DECODED_TAGS + decoded), line)
         hidden = hidden_characters(text)
         if hidden:
             names = code_point_names("".join(hidden))

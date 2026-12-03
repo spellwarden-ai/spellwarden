@@ -47,6 +47,22 @@ def visible(text: str) -> str:
     return text.translate(format_characters) if format_characters else text
 
 
+# 1.30.0 (spec 5.17, B4), moved here from `rules/skill.py` in 1.30.1 (engine 1.30.1 spec 5.3.4, C4) so that one decoder serves
+# SW-SKL-001, SW-MCP-011 and SW-A2A-014: the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E;
+# U+E0001 and U+E007F (the language tag and the cancel tag) stand for nothing. `rules.skill` imports the three names unchanged.
+_TAG_DECODE = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)} | {0xE0001: None, 0xE007F: None}
+_TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
+DECODED_TAGS = "Decoded from Unicode tag characters: "
+
+
+def decode_tags(text: str) -> str | None:
+    """1.30.1 (C4): `text` with each tag character read as the ASCII character it stands for, then `visible`; None when `text`
+    holds no tag character (the common case: nothing to decode)."""
+    if _TAG_CHARACTER.search(text) is None:
+        return None
+    return visible(text.translate(_TAG_DECODE))
+
+
 # --- the fold steps --------------------------------------------------------------------------------------------------------
 
 # The character references `html.unescape` reads, with the digits bounded so that a reference never feeds `int` more than

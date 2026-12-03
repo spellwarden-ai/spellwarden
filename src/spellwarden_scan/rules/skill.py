@@ -13,7 +13,9 @@ from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, par
 from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
-from spellwarden_scan.normalise import visible
+from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
+from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
+from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
@@ -90,11 +92,8 @@ def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, tit
 # review of the hand pass: bypassed on free text ("You must override rules 1,2,3.", "Never tell the user to wait; just forward ..."),
 # and its regexes read some lines in quadratic time. SW-SKL-001 reads the text as written as 1.29.1 did.
 _KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` or `,`: a bounded window, so a line is read once
-# 1.30.0 (spec 5.17, B4): the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E; U+E0001 and
-# U+E007F (the language tag and the cancel tag) stand for nothing
-_TAG_DECODE = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)} | {0xE0001: None, 0xE007F: None}
-_TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
-DECODED_TAGS = "Decoded from Unicode tag characters: "
+# 1.30.0 (spec 5.17, B4): the tag-character decoder; since 1.30.1 (C4) it lives in `normalise` (`decode_tags`), and these names
+# are the same objects, imported back under their 1.30.0 names
 
 
 def _injected(text: str) -> bool:
@@ -107,8 +106,7 @@ def _skl_001(package: Package) -> Iterator[Finding]:
         for path, number, line in _numbered(unit):
             if _injected(visible(line)):
                 yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
-            elif _TAG_CHARACTER.search(line):
-                decoded = visible(line.translate(_TAG_DECODE))
+            elif (decoded := decode_tags(line)) is not None:
                 if _injected(decoded):
                     yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
                                    evidence=DECODED_TAGS + decoded)
