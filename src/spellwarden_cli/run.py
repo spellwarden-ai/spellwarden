@@ -142,7 +142,7 @@ def scan(options: ScanOptions) -> Report:
                else files.list_files(options.root, options.settings, env=options.env))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
-                              instructions=options.settings.instructions, follow_links=options.follow_links)
+                              instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline)
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")

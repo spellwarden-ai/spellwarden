@@ -19,11 +19,14 @@ MESSAGE = ("the scan's time limit was reached while reading docs/guide.md; this 
 ERROR = Notice("time_limit", "skills/setup", MESSAGE)
 
 
-def test_time_limit_is_the_last_error_code_and_is_in_the_schema_of_the_report():
-    assert ERROR_CODES[-1] == "time_limit" and ERROR_CODES.count("time_limit") == 1 and ERROR_CODES[-2] == "staged_unavailable"
+def test_time_limit_follows_staged_unavailable_and_is_in_the_schema_of_the_report():
+    # 1.31.0 appended `framework_code_limit` after it (engine 1.31.0 spec 8.3)
+    index = ERROR_CODES.index("time_limit")
+    assert ERROR_CODES.count("time_limit") == 1 and ERROR_CODES[index - 1] == "staged_unavailable"
+    assert ERROR_CODES[index + 1:] == ("framework_code_limit",)
     schema = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
     codes = schema["$defs"]["error"]["properties"]["code"]["enum"]
-    assert codes[-2:] == ["staged_unavailable", "time_limit"] and len(codes) == len(set(codes))
+    assert codes[-3:] == ["staged_unavailable", "time_limit", "framework_code_limit"] and len(codes) == len(set(codes))
     assert set(ERROR_CODES) <= set(codes)
 
 

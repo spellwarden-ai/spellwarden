@@ -115,7 +115,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.18.0: a preset other than balanced applied
         "preset",
         # 1.19.0: `scan --staged` ignored SPELLWARDEN_ORG or SPELLWARDEN_API_KEY, or, in CI, `connected.required`
-        "staged_credentials_ignored", "staged_connected_required")
+        "staged_credentials_ignored", "staged_connected_required",
+        # 1.31.0: a framework declaration with a value computed at run time
+        "framework_declaration_computed")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -131,7 +133,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.19.0: `scan --staged` outside a git repository, or the index could not be read
         "staged_unavailable",
         # 1.24.0: a scan that reached `--time-limit`; the package was not judged
-        "time_limit")
+        "time_limit",
+        # 1.31.0: more framework source than the scan reads
+        "framework_code_limit")
     assert len(set(NOTICE_CODES)) == len(NOTICE_CODES) and len(set(ERROR_CODES)) == len(ERROR_CODES)
 
 
