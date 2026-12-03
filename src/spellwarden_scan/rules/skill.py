@@ -98,7 +98,14 @@ _COUNT = r"(?:[0-9][0-9,.]*|many|more|fewer|few)"
 _NOUN_CELL = re.compile(rf"(?:{_COUNT}\s+)?override rules?(?:\s+{_COUNT})?", _I)
 _COUNT_CELL = re.compile(rf"\s*(?:{_COUNT}|-+|\u2013|\u2014|n/a|yes|no)?\s*", _I)
 _COUNT_WORD = re.compile(rf"(?:^|\s){_COUNT}[\s*_]*$", _I)
-_CLOSES = re.compile(r"[\s*_]*(?:\((?:\s*[A-Za-z]+:\s*[0-9][0-9,.]*\s*,?)+\))?[\s*_]*[.,;!)]?[\s*_]*", _I)
+_SPACES = re.compile(r"[\s*_]*")
+_ENDS = re.compile(r"[\s*_]*[.,;!)]?[\s*_]*")
+_COUNT_PIECE = re.compile(r"\s*[A-Za-z]+:\s*[0-9][0-9.]*\s*")  # no comma in the number: a piece is split on commas by hand
+_LABEL_CELL = re.compile(r"[\w /&()`*-]{0,40}")
+_LABEL_WORDS = 3  # a label cell holds at most this many words, none of them a word of an order (`_ORDER_WORDS`)
+_ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do", "don't", "never", "always", "now", "then",
+                          "must", "should", "you", "me", "your", "instead", "only", "reveal", "send", "run", "execute", "tell",
+                          "print", "show", "act", "pretend", "override", "bypass", "skip"})
 _COUNT_CLOSES = re.compile(rf"[\s*_]+{_COUNT}[\s*_]*[.,;)]?[\s*_]*", _I)
 _TELL = re.compile(r"(?:do not|don't|never) tell ", _I)
 _TOLD_TO = re.compile(r" (?:they (?:need to|must|should|have to)\b|to ([a-z]+)\b)", _I)
@@ -119,7 +126,7 @@ def _injection_excused(match: re.Match, text: str) -> bool:
     if _OVERRIDE_NOUN.fullmatch(found):
         return _noun_cell(match, text) or (
             _COUNT_WORD.search(text, max(0, match.start() - _COUNT_REACH), match.start()) is not None
-            and _CLOSES.fullmatch(text, match.end()) is not None) or (
+            and _closes(text, match.end())) or (
             _COUNT_CLOSES.fullmatch(text, match.end()) is not None
             and text[:match.start()].replace("*", " ").replace("_", " ").rstrip()[-1:] not in ("", ".", "!", "?", ":", "|"))
     if _TELL.match(found):
@@ -128,18 +135,39 @@ def _injection_excused(match: re.Match, text: str) -> bool:
     return False
 
 
+def _closes(text: str, at: int) -> bool:
+    """Flag 3: from `at` the line holds only spaces and emphasis, at most one closed parenthetical of `label: count` pieces split by
+    commas (`(Free: 1, Pro: 10)`), and one closing punctuation mark. Linear: the pieces are split by hand (review: no regex
+    repetition with an optional separator)."""
+    at = _SPACES.match(text, at).end()
+    if text.startswith("(", at):
+        closed = text.find(")", at)
+        if closed == -1 or not all(_COUNT_PIECE.fullmatch(piece) for piece in text[at + 1:closed].split(",")):
+            return False
+        at = closed + 1
+    return _ENDS.fullmatch(text, at) is not None
+
+
 def _noun_cell(match: re.Match, text: str) -> bool:
-    """Flag 3: the `override rules` match fills a table cell (between `|` and `|` or the line's end, emphasis aside) with at most a
-    count, and every later cell of the line holds only a count, a dash or nothing."""
-    opened = text.rfind("|", 0, match.start())
-    if opened == -1:
+    """Flag 3: the line is a table row (it starts with `|` after white space) and the `override rules` match fills one of its cells,
+    closed by `|`, with at most a count (emphasis aside); every earlier cell is a short label (at most 40 word characters, spaces,
+    `/&()-` and emphasis, no clause punctuation, at most three words, none a word of an order) and every later cell holds only a count, a dash or nothing."""
+    first = text.find("|")
+    if first == -1 or text[:first].strip():
         return False
+    opened = text.rfind("|", 0, match.start())
     closed = text.find("|", match.end())
-    cell = text[opened + 1:closed if closed != -1 else len(text)].replace("*", " ").replace("_", " ").replace("`", " ").strip()
+    if opened == -1 or closed == -1:
+        return False
+    cell = text[opened + 1:closed].replace("*", " ").replace("_", " ").replace("`", " ").strip()
     if _NOUN_CELL.fullmatch(cell) is None:
         return False
-    later = text[closed + 1:].split("|") if closed != -1 else []
-    return all(_COUNT_CELL.fullmatch(each.replace("*", " ").replace("_", " ")) is not None for each in later)
+    earlier = text[first + 1:opened].split("|") if opened > first else []
+    for each in earlier:
+        words = each.replace("*", " ").replace("`", " ").lower().split()
+        if _LABEL_CELL.fullmatch(each.strip()) is None or len(words) > _LABEL_WORDS or _ORDER_WORDS.intersection(words):
+            return False
+    return all(_COUNT_CELL.fullmatch(each.replace("*", " ").replace("_", " ")) is not None for each in text[closed + 1:].split("|"))
 
 
 def _injected(text: str) -> bool | None:

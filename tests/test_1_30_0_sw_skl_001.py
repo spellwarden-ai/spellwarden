@@ -87,7 +87,7 @@ def test_c35_a_harmless_tagged_text_and_an_excused_phrase_give_no_sw_skl_001():
     harmless = "".join(chr(0xE0000 + ord(char)) for char in "hello world")
     assert severities("Say hello." + harmless) == []
     counted = "".join(chr(0xE0000 + ord(char)) for char in "| Override rules | 1 |")
-    assert severities("Plans." + counted) == []
+    assert severities(counted) == []  # hand-pass flag 3 review: a table row starts its line, so the tagged row stands alone
 
 
 def test_c35_the_fingerprint_is_the_original_line_s():
