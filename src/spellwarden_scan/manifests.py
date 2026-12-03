@@ -413,24 +413,42 @@ def _requirements(path: str, text: str) -> ManifestRead:
     return found.result(tuple(includes))
 
 
-def _line_finder(text: str):
-    """`find(needle, start) -> (line, end)`: the 1-based line of the first occurrence of `needle` at or after offset `start`,
-    and the offset after it; `(None, start)` when there is none."""
+# A string or a comment of a TOML document that `tomllib` has read: leftmost-first, so a quote inside a comment or a `#` inside a
+# string is consumed by its token. Multi-line forms first.
+_TOML_TOKEN = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"{3,5}'  # a multi-line basic string
+                         r"|'''(?:[^']|'(?!''))*'{3,5}"  # a multi-line literal string
+                         r'|"(?:[^"\\\n]|\\.)*"'  # a basic string
+                         r"|'[^'\n]*'"  # a literal string
+                         r"|#[^\n]*", re.S)  # a comment
+
+
+def _string_index(text: str) -> tuple[dict[str, list[int]], list[int]]:
+    """Every string value of a TOML document mapped to the offsets where it is written, in order, and the offsets where lines
+    start: one pass over the text (security flag 2), so each requirement is placed by a dictionary look-up and a bisection,
+    never by a search of the text from its table to the end of the file."""
+    index: dict[str, list[int]] = {}
+    for match in _TOML_TOKEN.finditer(text):
+        token = match.group()
+        if token.startswith("#"):
+            continue
+        if token.startswith("'") and not token.startswith("\'\'\'"):
+            value = token[1:-1]
+        elif token.startswith('"') and not token.startswith('"""') and "\\" not in token:
+            value = token[1:-1]
+        else:
+            try:
+                value = tomllib.loads("v = " + token)["v"]
+            except (tomllib.TOMLDecodeError, KeyError, ValueError):
+                continue
+        index.setdefault(value, []).append(match.start())
     starts = [0, *(match.end() for match in re.finditer(r"\n", text))]
-
-    def find(needle: str, start: int) -> tuple[int | None, int]:
-        index = text.find(needle, start)
-        if index < 0:
-            return None, start
-        return bisect.bisect_right(starts, index), index + len(needle)
-
-    return find
+    return index, starts
 
 
 def _pyproject(path: str, text: str) -> ManifestRead:
     document = _toml(text)
     found = _Collector(path, "PyPI", "manifest")
-    find = _line_finder(text)
+    strings, starts = _string_index(text)
     project = document.get("project") if isinstance(document.get("project"), dict) else {}
     tables: list[tuple[str, list]] = []
     if isinstance(project.get("dependencies"), list):
@@ -446,13 +464,16 @@ def _pyproject(path: str, text: str) -> ManifestRead:
     cursors: dict[str, int] = {}
     for header, items in tables:
         if header not in cursors:
-            _line, cursors[header] = find(header, 0)
+            cursors[header] = max(text.find(header), 0)  # the table's header, else the whole file (an inline table)
         for item in items:
             if not isinstance(item, str):
                 continue  # `{include-group = "x"}`: the group it names is read on its own
-            line, end = find(item, cursors[header])
-            if line is not None:
-                cursors[header] = end
+            offsets = strings.get(item, ())
+            at = bisect.bisect_left(offsets, cursors[header])
+            line = None
+            if at < len(offsets):
+                line = bisect.bisect_right(starts, offsets[at])
+                cursors[header] = offsets[at] + 1
             _requirement(found, item, line)
     return found.result(not_read=_tables_not_read(document))
 

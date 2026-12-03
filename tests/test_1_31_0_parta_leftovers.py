@@ -134,3 +134,21 @@ def test_flag_1_a_lock_of_49000_packages_numbers_its_headers_in_linear_time(name
 def test_flag_1_more_package_headers_than_the_cap_are_refused():
     text = "".join(f'[[package]]\nname = "p{i}"\nversion = "1"\n' for i in range(manifests.MAX_ENTRIES + 1))
     assert read_manifest("poetry.lock", text.encode()).error == "too_many_entries"
+
+
+def test_flag_2_requirements_written_with_escapes_are_placed_in_linear_time():
+    """An item the text search cannot find (written with a TOML escape) scanned from its table to the end of the file, and the
+    cursor moved only on a hit: 40,000 such items took many seconds. The strings are now indexed once by their decoded value."""
+    items = ",\n".join(f'  "sw-fixture-p\\u0030{i}==1.0"' for i in range(40_000))
+    text = f'[project]\nname = "x"\ndependencies = [\n{items},\n  "sw-fixture-last==2.0",\n]\n'
+    started = time.perf_counter()
+    result = read_manifest("pyproject.toml", text.encode())
+    assert time.perf_counter() - started < 3.0 * SPEED_FACTOR
+    assert len(result.dependencies) == 40_001 and result.dependencies[0].line == 4
+    assert result.dependencies[-1].line == 40_004 and result.dependencies[-1].name == "sw-fixture-last"
+
+
+def test_flag_2_a_requirement_is_placed_at_its_string_never_in_a_comment_or_inside_a_longer_string():
+    text = ('[project]\nname = "x"\ndescription = "pins sw-fixture-left==1.0"\n# sw-fixture-left==1.0 is pinned below\n'
+            'dependencies = [\n  \'sw-fixture-left==1.0\',\n]\n')
+    assert deps(read_manifest("pyproject.toml", text.encode())) == [("sw-fixture-left", "1.0", 6)]
