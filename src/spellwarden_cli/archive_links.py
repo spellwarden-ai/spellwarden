@@ -15,6 +15,7 @@ discovery does not accept, is an error notice, and so is every link when a file 
 be written (a system that may not create symbolic links, such as Windows without the privilege, refuses every link)."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
@@ -63,6 +64,46 @@ def judge(files: Mapping[str, bytes], executable: Collection[str], links: Sequen
     if layable:
         refused.update(_discovered(files, executable, layable, scope))
     return tuple(refused[link] for link, _ in links if link in refused)
+
+
+# 1.30.0 (engine 1.30.0 spec 5.19, C2): the first line of `link_digest_input`, versioned so a later form can be told apart
+DIGEST_HEADER = "spellwarden-directory-links/1"
+_LINE_BREAKS = ("\t", "\n", "\r")
+
+
+def link_digest_input(files: Mapping[str, bytes], links: Sequence[tuple[str, str]], *, root: str = "") -> bytes:
+    """1.30.0 (engine 1.30.0 spec 5.19, C2): the bytes a host folds into a package hash, so that a change behind an archive's
+    accepted directory links changes the hash. `files` and `links` are what `unpack_zip(..., directory_links=found)` returned
+    (pass the links `judge` accepted), `root` the same `root`. UTF-8 text: the line `spellwarden-directory-links/1`, then for each
+    link in code-point order of its path, then of its target path (review 2, F-k: a link path given twice is deterministic), the
+    line `link<TAB>link path<TAB>target path<TAB>n`, then for each of the `n` files of `files` below the target (any depth), in
+    code-point order of the path below the target, the line `file<TAB>path below the target<TAB>size<TAB>sha256 hex`; each line
+    ends with a line feed. A target no file lies under has `n` = 0. The lines carry the link and target paths as given, `root`
+    included (`pkg/.agents/skills`), so a host passes the same `root` it scans with and the same paths give the same bytes. A path
+    holding a tab, a line feed or a carriage return, a link or target that is not a plain relative path under `root`, and a link
+    whose target is a file of `files` are a `ValueError` naming it. Deterministic and pure: it reads nothing from disk and runs no
+    discovery; `judge` and `unpack_zip` are unchanged."""
+    scope = root.strip("/")
+    out = [DIGEST_HEADER + "\n"]
+    for link, target in sorted(links):
+        for name in (link, target):
+            if any(mark in name for mark in _LINE_BREAKS):
+                raise ValueError(f"path holds a tab, a line feed or a carriage return: {name!r}")
+            if not _plain(name, scope):
+                raise ValueError(f"link or target outside the scan root or not a plain relative path: {name!r}")
+        if target in files:
+            raise ValueError(f"link {link!r} names a file, not a directory: {target!r}")
+        prefix = target + "/"
+        below = sorted((path[len(prefix):], content) for path, content in files.items() if path.startswith(prefix))
+        out.append(f"link\t{link}\t{target}\t{len(below)}\n")
+        for rest, content in below:
+            if any(mark in rest for mark in _LINE_BREAKS):
+                raise ValueError(f"path holds a tab, a line feed or a carriage return: {prefix + rest!r}")
+            out.append(f"file\t{rest}\t{len(content)}\t{hashlib.sha256(content).hexdigest()}\n")
+    try:
+        return "".join(out).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"a path cannot be written as UTF-8: {exc.object[exc.start:exc.end]!r}") from None
 
 
 def _discovered(contents: Mapping[str, bytes], executable: Collection[str], links: Sequence[tuple[str, str]],

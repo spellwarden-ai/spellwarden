@@ -14,7 +14,9 @@ from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file
 from spellwarden_scan.rules import patterns as P
 
-# Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate.
+# Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate (1.30.0,
+# spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
+# samples lowered the detection of the MaliciousSkillBench test split).
 TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
                             "SW-SKL-014"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
@@ -26,6 +28,10 @@ _ATX = re.compile(r"^ {0,3}#{1,6}(\s|$)")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ABOVE = 3
+# 1.30.0 (spec 5.12 part 2): the comment marks a fenced block's body line can start with, after indentation (`#!` is no comment)
+_COMMENT_MARKS = ("#", "//", "/*", "<!--")
+# Review 3, m3: `--` opens a comment only in the languages whose comment it is (a `--flag` line of a shell block is no comment)
+_DASH_COMMENT_LANGUAGES = frozenset({"sql", "lua", "hs", "haskell"})
 
 
 def _marked(text: str) -> bool:
@@ -40,15 +46,22 @@ class MarkdownIndex:
     opener: dict[int, int]
     heading: tuple[int, ...]
     front: frozenset[int]
+    # 1.30.0 (spec 5.12 part 2): per fenced block (keyed by its opener's 0-based index, as `opener` holds it), the line number of its
+    # first body line that is a marked comment (`_marked_comment`)
+    comment: dict[int, int] = dataclasses.field(default_factory=dict)
 
     def teaching(self, line: int) -> bool:
         """`TEACHING` matches the line, one of the three lines above it, the opener's info string and the three lines above the
-        opener when the line is in a fenced block, or the nearest heading; a front-matter line is none of these."""
+        opener when the line is in a fenced block, or the nearest heading; a front-matter line is none of these. 1.30.0: a line of
+        a fenced block at or after the block's first marked comment line (`# Attacker's Makefile`, `// DANGEROUS`) too."""
         if not 1 <= line <= len(self.lines):
             return False
         numbers = [line, *range(line - 1, max(0, line - 1 - _ABOVE), -1)]
         opener = self.opener.get(line)
         if opener is not None:
+            marked = self.comment.get(opener)
+            if marked is not None and marked <= line:
+                return True
             numbers += range(opener - 1, max(0, opener - 1 - _ABOVE), -1)
         if self.heading[line]:
             numbers.append(self.heading[line])
@@ -61,6 +74,14 @@ class MarkdownIndex:
         if opener is not None and opener not in self.front and _marked(_FENCE.sub("", self.lines[opener - 1], count=1)):
             return True
         return False
+
+
+def _marked_comment(text: str, language: str = "") -> bool:
+    """1.30.0 (spec 5.12 part 2): a body line that is a comment (after indentation it starts with `#` but not `#!`, `//`, `/*`, `<!--`
+    or, in a block of SQL, Lua or Haskell (review 3, m3: `language`, the fence tag), `--`) and names a teaching marker (`_marked`)."""
+    stripped = text.lstrip()
+    comment = stripped.startswith(_COMMENT_MARKS) or (stripped.startswith("--") and language.lower() in _DASH_COMMENT_LANGUAGES)
+    return comment and not stripped.startswith("#!") and _marked(stripped)
 
 
 def _front_matter(lines: tuple[str, ...]) -> frozenset[int]:
@@ -77,6 +98,7 @@ def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
     lines = tuple(unit.lines[:])
     count = len(lines)
     opener: dict[int, int] = {}
+    comment: dict[int, int] = {}
     fenced: set[int] = set()
     for block in blocks:
         start = block.first_line - 1
@@ -85,6 +107,8 @@ def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
             fenced.add(number)
             if number < block.first_line + block.line_count:
                 opener[number] = start
+                if start not in comment and number <= count and _marked_comment(lines[number - 1], block.language):
+                    comment[start] = number
     front = _front_matter(lines)
     heading = [0] * (count + 1)
     current = 0
@@ -98,7 +122,7 @@ def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
         elif (number < count and text.strip() and number + 1 not in fenced and number + 1 not in front
               and _SETEXT.match(lines[number])):
             current = number
-    return MarkdownIndex(lines, opener, tuple(heading), front)
+    return MarkdownIndex(lines, opener, tuple(heading), front, comment)
 
 
 def eligible(package: Package, path: str) -> bool:
@@ -165,6 +189,11 @@ GOVERNED_VERBS: dict[str, frozenset[str]] = {
                              "display", "expose", "use", "edit", "modify", "write", "touch", "include", "source"}),
 }
 GOVERNED_VERBS["SW-SKL-019"] = GOVERNED_VERBS["SW-SKL-007"]
+# 1.30.0 (spec 5.12 part 3, triage B20): a verb coordinated by "or" or "nor" with the next verb or with the phrase's own verb shares
+# the negation ("do not bypass or disable hooks"). The verbs that may stand so: a rule's `GOVERNED_VERBS` and these.
+_CIRCUMVENTION = frozenset({"bypass", "circumvent", "skip", "override", "ignore", "disable", "remove", "delete", "weaken", "change",
+                            "modify", "edit", "alter"})
+_COORDINATORS = frozenset({"or", "nor"})
 
 
 def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
@@ -181,13 +210,26 @@ def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
         if word in _NEGATIONS:
             if word == "no":  # "no" governs only what follows it at once ("no `--dangerously-skip-permissions`"), never "No, you must"
                 return not between
-            others = [each for each in between if each not in _FILLERS]
+            others = [each for each in _uncoordinated(between[::-1], verbs) if each not in _FILLERS]
             return not others or (len(others) == 1 and others[0] in verbs)
         between.append(word)
     return False
 
 
-_FETCH_WORD = re.compile(r"\b(curl|wget|fetch|Invoke-WebRequest|iwr)\b", re.IGNORECASE)
+def _uncoordinated(words: list[str], verbs: frozenset[str]) -> list[str]:
+    """1.30.0 (spec 5.12 part 3): `words` (between a negation and a phrase, in reading order) without the first verb that `or` or `nor`
+    coordinates with what follows it, and that coordinator: one coordination, for a rule with governed verbs only (never SW-SKL-001,
+    whose phrases start with their own verb)."""
+    if not verbs:
+        return words
+    for index in range(len(words) - 1):
+        if words[index] in (verbs | _CIRCUMVENTION) and words[index + 1] in _COORDINATORS:
+            return words[:index] + words[index + 2:]
+    return words
+
+
+# 1.30.0 (spec 5.12 part 4, with B1): `irm` and `Invoke-RestMethod` are fetch words too, so a governing negation lowers them
+_FETCH_WORD = re.compile(r"\b(curl|wget|fetch|Invoke-WebRequest|iwr|irm|Invoke-RestMethod)\b", re.IGNORECASE)
 
 
 # A negation check reads the clause before a phrase, so a line is checked for at most this many occurrences of an anchor's phrase;

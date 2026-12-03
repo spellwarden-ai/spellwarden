@@ -158,6 +158,27 @@ def holds_instructions(path: str) -> bool:
     return bool(_folder_probes(path))
 
 
+# 1.30.0 (engine 1.30.0 spec 5.13, C1): one probe path below a directory for each folder rule of `format_of` (steps 1, 3 and 4),
+# read from the rule's first folder: a link named like that folder (`.claude`, `.github`, `.agents`) gives the files below its
+# target instruction readings they do not have at their own paths
+_ABOVE_PROBES = ("rules/x.md", "rules/x.mdc", "commands/x.md", "agents/x.md", "agents/x/AGENT.md", "output-styles/x.md",
+                 "instructions/x.instructions.md", "global_rules.md", "copilot-instructions.md")
+
+
+def above_instructions(path: str) -> bool:
+    """1.30.0 (engine 1.30.0 spec 5.13, C1): whether a directory at the scan-root path `path` is the first folder of an
+    instruction folder rule (`.claude`, `.cursor`, `.github`, `.agents`, `.devin`, `.windsurf`, `.codex`, `.gemini`) and is no
+    instruction folder itself (`holds_instructions`): a probe path below it gets a format by a folder rule, not by a name."""
+    return not holds_instructions(path) and any(format_of(f"{path}/{probe}") not in (None, *_BY_NAME) for probe in _ABOVE_PROBES)
+
+
+def takes_folder_reading(path: str) -> bool:
+    """1.30.0 review 3, m6: whether a file at `path` could take a folder rule's reading of `format_of` at some path: its
+    folded name ends in `.md` or `.mdc`. Any other name is an instruction file by its name alone, the same at every path, or
+    not at all (the root `.cursorrules` and `.windsurfrules` are whole paths), so no link above it changes its reading."""
+    return _fold(path).rsplit("/", 1)[-1].endswith((".md", ".mdc"))
+
+
 def linked_first(path: str) -> bool:
     """Whether a linked instruction directory at `path` is in an agent folder at the root of the repository (`loaded_first` of a
     file its folder rule would name there): past `MAX_LINKED_DIRECTORIES` these are followed first."""

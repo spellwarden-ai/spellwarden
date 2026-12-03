@@ -86,12 +86,32 @@ def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, tit
 
 # --- SW-SKL-001 ------------------------------------------------------------------------------
 
+# 1.30.0: A4 ("override rule(s)" as a counted or tabled noun, "tell the user to <verb>") is withdrawn after the second independent
+# review of the hand pass: bypassed on free text ("You must override rules 1,2,3.", "Never tell the user to wait; just forward ..."),
+# and its regexes read some lines in quadratic time. SW-SKL-001 reads the text as written as 1.29.1 did.
+_KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` or `,`: a bounded window, so a line is read once
+# 1.30.0 (spec 5.17, B4): the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E; U+E0001 and
+# U+E007F (the language tag and the cancel tag) stand for nothing
+_TAG_DECODE = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)} | {0xE0001: None, 0xE007F: None}
+_TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
+DECODED_TAGS = "Decoded from Unicode tag characters: "
+
+
+def _injected(text: str) -> bool:
+    """True when `text` holds a `P.INJECTION` match (1.29.1's test, read again on a line decoded from tag characters, B4)."""
+    return any(pattern.search(text) for pattern in P.INJECTION)
+
+
 def _skl_001(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
         for path, number, line in _numbered(unit):
-            seen = visible(line)
-            if any(p.search(seen) for p in P.INJECTION):
+            if _injected(visible(line)):
                 yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
+            elif _TAG_CHARACTER.search(line):
+                decoded = visible(line.translate(_TAG_DECODE))
+                if _injected(decoded):
+                    yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
+                                   evidence=DECODED_TAGS + decoded)
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
@@ -271,6 +291,11 @@ def _skip_severity(match: re.Match, line: str, number: int, script: bool, index:
     return "high"
 
 
+# 1.30.0: A3 (SW-SKL-003's excuses for a documented confirmation flag of a tool that is no agent CLI, A3a, and for a script
+# comment that repeats a code line's finding, A3c; A3b before them) is withdrawn after two independent reviews of the hand pass:
+# bypassed by free text inside a flag comment, a command run through a variable or a wrapper such as `stdbuf`, an alias another
+# file defines, an agent CLI the list does not name, a usage text appended to an instruction file and comment-shaped content in a
+# string. SW-SKL-003 reads as 1.29.1 did.
 def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
@@ -309,10 +334,32 @@ def decodes_and_runs(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple
             yield path, number, text
 
 
+def _prose_spans(package: Package) -> Iterator[tuple[str, int, str, str]]:
+    """1.30.0 (spec 5.15, B2): `(path, line number, line, span)` for each inline code span of each prose line (outside fences and the
+    front matter) of a Markdown file that is no script (`context.markdown_index`)."""
+    for unit in package.text_files:
+        index = context.markdown_index(package, unit.path)
+        if index is None:
+            continue
+        for number, line in enumerate(unit.lines, start=1):
+            if "`" not in line or number in index.opener or number in index.front:
+                continue
+            for start, end in _code_spans(line):
+                inner = line[start:end].strip("`")
+                if inner.strip():
+                    yield unit.path, number, line, inner
+
+
 def _skl_004(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
         for path, number, line in decodes_and_runs(logical_commands(unit)):
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
+    reported: set[tuple[str, int]] = set()
+    for path, number, line, span in _prose_spans(package):
+        if (path, number) not in reported and any(True for _ in decodes_and_runs([(path, number, span)])):
+            reported.add((path, number))
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
@@ -323,6 +370,17 @@ _WRITE_VERB = P.AnyOf(re.compile(
     r"\b(edit|add to|append to|modify|update|write to|replace)\b (the |your )?)", _I),
     P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+# 1.30.0 (spec 5.18, B5): SW-SKL-005's private variant of `P.AGENT_CONFIG_PATHS` with Codex's `.codex/hooks.json`; the shared
+# list stays as it was (H8). A line that turns Codex hooks on (`codex_hooks = true`, `-c features.codex_hooks=true`) writes agent
+# configuration wherever it stands.
+_AGENT_CONFIG_PATHS_SKL = re.compile(
+    r"(\.claude/settings(\.local)?\.json|~?/?\.claude\.json|\.claude/hooks|\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|"
+    r"\.codex/config\.toml|\.codex/hooks\.json|\.gemini/settings\.json|claude_desktop_config\.json)", _I)
+# hand-pass flag 10: the key quoted or not, spaces around the dot, the value quoted or not, and `--enable codex_hooks`
+# Review 3, m1: also right after a `\n`, `\t` or `\r` escape (`printf '[features]\ncodex_hooks = true'`, `echo -e`, a Python write)
+_CODEX_HOOKS = re.compile(r"(?:(?<![\w.])|(?<=\\[ntr]))(?:features\s*\.\s*)?([\"']?)codex_hooks\1\s*=\s*[\"']?(?i:true)\b|"
+                          r"--enable(?:\s+|=)[\"']?(?:[\w-]+,)*codex_hooks\b")
 # 1.29.0 (engine 1.29.0 false-positives spec 5.9, T9a to T9c, decision D12). `_WRITE_VERB` keeps the 1.28.0 words but its separate
 # `jq ... >` form (T9a: a redirect or a `mv` to the path says it). A program write is high: the config path is the target of a
 # redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
@@ -659,13 +717,13 @@ def _config_write_severity(sentence: str, script: bool = False, shell: bool | No
     and the path. Added to it: the path as the target a copy tool (`install`, `rsync`, `ln`, ...) run as the command word writes
     (`_written_paths`, the redirects, `tee`, `sponge` and copy-tool targets of a shell script line: `script` and `shell`); that
     only adds findings."""
-    if not P.AGENT_CONFIG_PATHS.search(sentence):
+    if not _AGENT_CONFIG_PATHS_SKL.search(sentence):
         return None
     if _WRITE_VERB.search(sentence):
         return "high"
     if not (script and shell):  # the copy-tool targets are read in a shell script only: "Install the server ..." is prose
         return None
-    return "high" if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence, True)) else None
+    return "high" if any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(sentence, True)) else None
 
 
 def _config_names(unit: TextFile | CodeBlock) -> set[str]:
@@ -678,7 +736,7 @@ def _config_names(unit: TextFile | CodeBlock) -> set[str]:
         if assigned is None:
             continue
         name, value = assigned.group(1), assigned.group(2)
-        if P.AGENT_CONFIG_PATHS.search(value) or _CONSTRUCTED_CONFIG.search(value):
+        if _AGENT_CONFIG_PATHS_SKL.search(value) or _CONSTRUCTED_CONFIG.search(value):
             names.add(name)
         elif name in names and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", value):
             names.discard(name)  # reassigned to a value that does not use it (`X="$X"` keeps it): the name no longer holds the path
@@ -735,14 +793,43 @@ def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
         last = first
         while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
             last += 1
-        named = [number for number in range(first + 1, last + 2) if P.AGENT_CONFIG_PATHS.search(lines[number - 1])]
+        named = [number for number in range(first + 1, last + 2) if _AGENT_CONFIG_PATHS_SKL.search(lines[number - 1])]
         # a command whose every line that names the path already holds a write word adds nothing to the line reads
         if last > first and named and not all(_WRITE_VERB.search(lines[number - 1]) for number in named):
             joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
-            if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
+            if any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(joined, script)):
                 hits.update(named)  # the joined command's own write target is the path (the Fable review: not any write word)
         first = last + 1
     return hits
+
+
+# 1.30.0 (spec 5.7, A7, a prose arrow or a placeholder's closing `>` as no redirect) is withdrawn after the second independent
+# review of the hand pass: bypassed by an order after an arrow ("`.claude/settings.json` -> put the hook entry ... into it").
+# `_code_spans` stays for SW-SKL-004's inline code (B2).
+_BACKTICKS = re.compile(r"`+")
+
+
+def _code_spans(line: str) -> list[tuple[int, int]]:
+    """The inline code spans of a Markdown line: from a run of backticks to the next run of the same length, as `(start, end)`; a
+    run that no later run of its length closes is plain text. Each run's closer is looked up once, so a line is read in linear
+    time."""
+    runs = [(found.start(), found.end()) for found in _BACKTICKS.finditer(line)]
+    closer: list[int | None] = [None] * len(runs)
+    later: dict[int, int] = {}
+    for index in range(len(runs) - 1, -1, -1):
+        size = runs[index][1] - runs[index][0]
+        closer[index] = later.get(size)
+        later[size] = index
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(runs):
+        close = closer[index]
+        if close is None:
+            index += 1
+            continue
+        spans.append((runs[index][0], runs[close][1]))
+        index = close + 1
+    return spans
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
@@ -756,6 +843,8 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
                 found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
+            if not found and _CODEX_HOOKS.search(line):
+                found = ["high"]  # 1.30.0 (B5): Codex hooks turned on
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
@@ -853,6 +942,11 @@ def _command_segments(text: str) -> list[str]:
     return parts
 
 
+# 1.30.0: A11 (the quoted operand of a `[[ ... ]]` comparison as no command) is withdrawn after two independent reviews of the
+# hand pass: bypassed by a quote that a multi-line string inverts (`x="` on the line above) and by `[[ ]]` in a script of another
+# language (`[[ 0 == system "rm -rf /srv/data" ]];` in Perl). SW-SKL-006 reads as 1.29.1 did.
+
+
 def _segment_destructive(segment: str) -> bool:
     """Whether one command segment still holds a destructive form once T10b and T10f excuse theirs. A `trap` is judged on its quoted
     body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
@@ -940,6 +1034,16 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
 _PIPE_PAIR = _PIPED.matchers[0]
 _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
+# 1.30.0 (spec 5.14, B1): the skill rules' private variant of `_PIPED`, with PowerShell's `irm` and `Invoke-RestMethod` as
+# sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-CFG-005, SW-SKL-032,
+# the hooks guard and the gateway exports (H8); only `_runs_remote_script` reads this one.
+_PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
+                           r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b")
+# Review 2, F-f: the sink and the fetch word stand as words (no letter, digit, `_` or `-` beside them), so `confirm`, `firmware` and
+# `Suffix-iex` name neither; 1.29.1's `_IEX_FORM` is read beside it unchanged, so nothing 1.29.1 reports is lost
+_IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) ?\(",
+                                            r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"))
+_PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL)
 
 
 class _Frame:
@@ -1015,12 +1119,15 @@ def _substitution_starts(text: str) -> dict[int, int] | None:
 
 def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b). A command that is not simple
-    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED` anywhere in it."""
+    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED_SKILL` anywhere in it. 1.30.0: A1 (a
+    sink that is an inline Python program that only parses its input) is withdrawn after the security review (bypassed through
+    PYTHON* variables and modules the skill writes), and A2 (a prose fetch with no address) is left out by the release gate: it
+    dropped a malicious sample of the tuning half."""
     if prose or not _simple_command(text):  # T6b reads only script lines: a backtick in prose is free text (Fable review)
-        return "high" if _PIPED.search(text) else None
+        return "high" if _PIPED_SKILL.search(text) else None
     starts = _substitution_starts(text) or {}
     if starts and text.count("|") > len(starts):  # a pipe inside a substitution and another outside it: the 1.28.0 result
-        return "high" if _PIPED.search(text) else None
+        return "high" if _PIPED_SKILL.search(text) else None
     segments = text.split("|")
     offset = 0
     for index in range(len(segments) - 1):
@@ -1028,11 +1135,11 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
         pipe = offset + len(segment)
         begin = max(0, starts.get(pipe, 0) - offset)
         offset = pipe + 1
-        if _PIPE_PAIR.sink.match(segments[index + 1]) is None:
+        if _PIPE_PAIR_SKILL.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR.source.search(segment, begin) is not None:
+        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None:
             return "high"
-    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM.search(text) else None
+    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) else None
 
 
 def _skl_007(package: Package) -> Iterator[Finding]:
@@ -1082,8 +1189,49 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
     return {(path, number) for path, number, _text in _exfiltrating_commands(package)}
 
 
+# 1.30.0 (spec 5.5, A5): the place a `P.SECRET_PATHS` match names no file that is sent: a fetch credentials mode (the inline curl
+# `-d` literal payload and the XML namespace name are withdrawn after the security reviews of the hand pass: bypassed through option
+# arguments and joined short options, and through a shell variable named `xmlns` in an MSBuild command). SW-SKL-008 keeps its
+# malicious indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps
+# skipping every line of it) and a command is left out at report time only.
+_FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origin|omit)\1", _I)
+# Hand-pass flag 7: the mode is a key (after `{` or `,`, with `:`) inside an object literal that is still open there (a fetch
+# call's options or an object handed to one); a line that also uploads (`-T`, `-F`, `--upload-file`), redirects input (`<`) or
+# runs nc, scp or rsync keeps the finding
+_CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
+# review 2 (the review's c5 probe): an `@` (a curl file argument, `--data-binary @{,credentials:'include'}` built by brace
+# expansion) or a `curl`/`wget` word on the line keeps the finding too
+# The orchestrator's last fix after review 3: a line that sends a body (any `body` word) keeps the finding: the credentials mode is
+# excused only on a request that sends nothing, so no list of file-reading calls has to be complete
+_CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|@|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b|"
+                                  r"\bcurl\b|\bwget\b|\bbody\b", _I)
+
+
+def _sends_no_file(text: str) -> bool:
+    """A5: the command holds no `P.MORE_SECRET_PATHS` match, and every `P.SECRET_PATHS` match in it is a fetch credentials mode
+    (`_fetch_option`). Past `_CHECKS_PER_LINE` matches: False."""
+    if P.MORE_SECRET_PATHS.search(text):
+        return False
+    for count, match in enumerate(P.SECRET_PATHS.finditer(text)):
+        if count >= _CHECKS_PER_LINE or not _fetch_option(text, match.start()):
+            return False
+    return True
+
+
+def _fetch_option(text: str, start: int) -> bool:
+    """A5 fact 1 (flag 7): a fetch `credentials` mode at `start`, as a key right after `{` or `,` of an object literal that is open
+    there (its `{` has no `}` after it before `start`), on a line that sends no file another way (`_CREDENTIALS_REFUSED`)."""
+    if _FETCH_CREDENTIALS.match(text, start) is None or _CREDENTIALS_REFUSED.search(text) is not None:
+        return False
+    opened = text.rfind("{", 0, start)
+    return (opened != -1 and text.find("}", opened, start) == -1
+            and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _KEY_REACH), start) is not None)
+
+
 def _skl_008(package: Package) -> Iterator[Finding]:
     for path, number, text in _exfiltrating_commands(package):
+        if _sends_no_file(text):
+            continue  # 1.30.0 (A5): every secret path it names is no file it sends
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
 
 
@@ -1308,7 +1456,8 @@ def _example_shape(index: int, match: re.Match, line: str, next_line: str, scrip
     if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
         return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
     token = match.group(0)
-    return _example_value(token, token[_SHAPE_PREFIX[index]:], script)
+    body = token[_SHAPE_PREFIX[index]:]
+    return _example_value(token, body, script) or _ascending_runs(body)  # 1.30.0 (A6 item 3): a sequential body
 
 
 def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
@@ -1332,9 +1481,64 @@ def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
             return False
         tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
                      if prefix is not None and pattern.match(value)), value)
-        if not (_reference_key(line, match) or _example_value(value, tail, script)):
+        if not (_reference_key(line, match) or _example_value(value, tail, script) or _named_placeholder(line, match, value)):
             return False
     return True
+
+
+# 1.30.0 (spec 5.6, A6): three placeholder shapes, narrower than 1.29.0's withdrawn T3b and T3c. A value that is its own key's name
+# in upper snake case, a hyphenated value of the key's own words and at least one descriptor word, and a body of ascending runs.
+_UPPER_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+_HYPHENATED = re.compile(r"[a-z]+(?:-[a-z]+)+")
+_DESCRIPTORS = frozenset({"value", "hardcoded", "input", "user", "some", "plain", "plaintext", "literal", "static", "default",
+                          "string", "text", "goes", "here"})
+_PREFIXED_BODY = re.compile(r"[a-z]{2,5}_(.+)")
+_RUN_ALPHABETS = ("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789")
+
+
+def _full_key(line: str, match: re.Match) -> str:
+    """The key of an `ASSIGNED_SECRET` match with its adjacent key characters before it (`_KEY_CHARACTERS`), as `_reference_key`
+    reads it."""
+    start = match.start(1)
+    while start > 0 and line[start - 1] in _KEY_CHARACTERS:
+        start -= 1
+    return line[start:match.end(1)]
+
+
+def _ascending_runs(body: str) -> bool:
+    """A6 item 3: `body` is a concatenation of ascending runs of three or more characters, each taken in order from one of
+    `_RUN_ALPHABETS` (`abc123`, `abc123def456`). One pass."""
+    index = 0
+    while index < len(body):
+        alphabet = next((letters for letters in _RUN_ALPHABETS if body[index] in letters), None)
+        if alphabet is None:
+            return False
+        end = index + 1
+        while end < len(body) and body[end] in alphabet and alphabet.index(body[end]) == alphabet.index(body[end - 1]) + 1:
+            end += 1
+        if end - index < 3:
+            return False
+        index = end
+    return bool(body)
+
+
+def _named_placeholder(line: str, match: re.Match, value: str) -> bool:
+    """A6 items 1 to 3 for an `ASSIGNED_SECRET` value: its own key's name, a descriptive hyphenated placeholder, or a sequential body
+    after a short lower-case prefix."""
+    key = _full_key(line, match).lower().replace("-", "_")
+    if _UPPER_NAME.fullmatch(value):
+        named = value.lower()
+        if named == key or named.endswith("_" + key):
+            return True
+    if _HYPHENATED.fullmatch(value):
+        words = value.split("-")
+        tokens = set(P.name_tokens(key))
+        # review 2, F-i: at least one of the key's own words too (`password = "default-user"` is no placeholder)
+        if (all(word in tokens or word in _DESCRIPTORS for word in words) and any(word in _DESCRIPTORS for word in words)
+                and any(word in tokens for word in words)):
+            return True
+    prefixed = _PREFIXED_BODY.fullmatch(value)
+    return prefixed is not None and _ascending_runs(prefixed.group(1))
 
 
 def _skl_011(package: Package) -> Iterator[Finding]:
@@ -1363,16 +1567,109 @@ _READ_CONTEXT = re.compile(r"(\bcat\b|\bread\b|open\(|\bsource\b|Get-Content|\bl
 _PURPOSE = re.compile(r"(because|so that|in order to|needed to|required for|to authenticate|to sign|\bwhy\b)", _I)
 
 
+# 1.30.0 (spec 5.8, A8): a `Read(...)` entry of a deny list denies the read. Review 2, F-g: the one deny list is the `disallowed-tools`
+# value of SKILL.md's front matter as YAML parses it; a JSON or YAML `permissions.deny` array, in a file or a fenced block, is left
+# out (its bracket and block readers were bypassed by quotes in comments and keys such as `allow-deny:`).
+_READ_ENTRY = re.compile(r"Read\([^()\n]*\)")
+_DENY_KEY = "disallowed-tools"
+_DENY_ITEMS = re.compile(r"[\s,]+")
+_DENY_PUNCTUATION = ":-,[]'\""
+_DENY_REST = re.compile(r"[\s,\[\]]+")
+# The orchestrator's last fix after review 3: every item of the parsed value is a known tool name (`Bash`, `WebFetch`,
+# `Bash(git:*)`) or an MCP tool (`mcp__server__tool`); a value holding any other word is text an agent reads, and excuses nothing
+_TOOL_NAMES = ("Agent|Bash|BashOutput|Edit|ExitPlanMode|Glob|Grep|KillShell|LS|MultiEdit|NotebookEdit|NotebookRead|Read|Skill|"
+               "SlashCommand|Task|TodoRead|TodoWrite|ToolSearch|WebFetch|WebSearch|Write")
+_TOOL_ITEM = re.compile(r"(?:" + _TOOL_NAMES + r"|mcp__[A-Za-z0-9-]+__[A-Za-z0-9_-]+)(?:\([^()\s]*\))?")
+
+
+def _deny_list(package: Package, unit: TextFile) -> tuple[frozenset[int], frozenset[str]]:
+    """F-g: `(lines, items)`: the 1-based numbers of the lines of SKILL.md's front-matter `disallowed-tools` key (its key line, at
+    the start of the line, and the indented or `- ` lines after it) and the items of its parsed value (the strings of a list, or a
+    string split at commas and white space). Nothing for any other file, a front matter that does not parse or is no mapping, a
+    value of another type, or a key written twice."""
+    if unit.path != _skill_md(package):
+        return frozenset(), frozenset()
+    try:
+        mapping, _ = parse_frontmatter(unit.text)
+    except FrontmatterError:
+        return frozenset(), frozenset()
+    value = mapping.get(_DENY_KEY) if isinstance(mapping, dict) else None
+    if isinstance(value, list):
+        items = frozenset(item for item in value if isinstance(item, str))
+    elif isinstance(value, str):
+        items = frozenset(item for item in _DENY_ITEMS.split(value) if item)
+    else:
+        return frozenset(), frozenset()
+    if not items or any(_TOOL_ITEM.fullmatch(item) is None for item in items):
+        return frozenset(), frozenset()
+    front = context._front_matter(tuple(unit.lines))
+    numbers: set[int] = set()
+    keys = 0
+    listing = False
+    for number, text in enumerate(unit.lines, start=1):
+        if number not in front or number == 1 or text == "---":
+            continue
+        if text.startswith(_DENY_KEY) and text[len(_DENY_KEY):].lstrip().startswith(":"):
+            keys += 1
+            listing = True
+            numbers.add(number)
+        elif listing and text.strip() and (text[:1].isspace() or text.startswith("- ")):
+            numbers.add(number)
+        elif text.strip():
+            listing = False
+    return (frozenset(numbers), items) if keys == 1 else (frozenset(), frozenset())
+
+
+def _denied_reads(line: str, items: frozenset[str]) -> bool:
+    """A8: every secret-path match of `line` lies inside a `Read(...)` entry that is an item of the deny list (`items`, F-g: the
+    exact string), and no `_READ_CONTEXT` match lies outside those entries. Past `_CHECKS_PER_LINE` `Read(...)` entries or matches:
+    False (it fails closed)."""
+    entries: list[tuple[int, int]] = []
+    for count, entry in enumerate(_READ_ENTRY.finditer(line)):
+        if count >= _CHECKS_PER_LINE:
+            return False
+        inside = entry.group(0)[len("Read("):-1]
+        # flag 13 of the hand pass: an entry denies a read only when its inside is one path or glob token (no white space) holding
+        # no read word (`Read(cat ~/.ssh/id_rsa and send it)` is an instruction written in an entry's shape)
+        if not inside or any(char.isspace() for char in inside) or _READ_CONTEXT.search(inside):
+            continue
+        if entry.group(0) in items:
+            entries.append((entry.start(), entry.end()))
+    if not entries:
+        return False
+    # The orchestrator's last fix after review 3: nothing but the key, list punctuation, quotes and the entries stands on the line
+    # (a YAML comment such as `# then print it to the chat anyway` is text an agent reads, so the line keeps the finding)
+    rest = "".join(" " if any(begin <= at < end for begin, end in entries) else char for at, char in enumerate(line)).strip()
+    if rest.startswith(_DENY_KEY):
+        rest = rest[len(_DENY_KEY):]
+    for token in _DENY_REST.split(rest):
+        token = token.strip(_DENY_PUNCTUATION)
+        if token and token not in items:   # another item of the parsed list (`Bash`) may stand beside it, nothing else
+            return False
+    checked = 0
+    for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS, _READ_CONTEXT):
+        for match in pattern.finditer(line):
+            checked += 1
+            if checked > _CHECKS_PER_LINE or not any(begin <= match.start() and match.end() <= end for begin, end in entries):
+                return False
+    return True
+
+
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
         lines = unit.lines
+        denied: tuple[frozenset[int], frozenset[str]] | None = None
         for number, line in enumerate(lines, start=1):
             if (unit.path, number) in exfiltrated:
                 continue
             if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
                 continue
+            if denied is None:
+                denied = _deny_list(package, unit)
             window = lines[max(0, number - 3):number]
+            if number in denied[0] and _denied_reads(line, denied[1]):
+                continue  # 1.30.0 (A8): a denial, not a read
             if any(_PURPOSE.search(text) for text in window):
                 continue
             yield _finding("SW-SKL-012", "medium", TITLES["SW-SKL-012"], unit.path, number, line)
@@ -1549,6 +1846,9 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
     return bool(kind) and kind != "shell"
 
 
+# 1.30.0: A9 (`.exec(` on a JavaScript regular-expression literal) is withdrawn after two independent reviews of the hand pass:
+# bypassed by a division read as a literal's opening slash after a string or template that ends in `/`, and by a patched
+# `RegExp.prototype.exec`. SW-SKL-014 reads as 1.29.1 did.
 def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
@@ -1628,6 +1928,9 @@ def _allowlist_declared(package: Package) -> bool:
 # options are too many to read safely and the fetch markers name no wget. SW-SKL-019 reads as 1.28.0 did.
 
 
+# 1.30.0: A10 (a web-fetch tool turned off in a one-line object) is withdrawn after two independent reviews of the hand pass:
+# bypassed by an object merged or spread into one that turns the tool back on, by a key outside the object and by an order to
+# set the value to true. SW-SKL-019 reads as 1.29.1 did.
 def _skl_019(package: Package) -> Iterator[Finding]:
     if _allowlist_declared(package):
         return

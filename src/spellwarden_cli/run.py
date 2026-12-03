@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import date
+import hashlib
 import os
 import re
 import time
@@ -378,7 +379,10 @@ def skill_lint(found: Discovery, refused: Mapping[str, str] | None = None) -> tu
             metadata = metadata_of(skill.engine_files(), "" if skill.path == "." else skill.path)
         except FrontmatterLimit:
             continue
-        metas.append(SkillMeta(skill.path, metadata.name, metadata.description))
+        # 1.30.0 (engine 1.30.0 spec 5.20, D1): the SKILL.md bytes as the scan read them, so identical copies form one lint group
+        skill_md = skill.engine_files().get(skill.engine_key())
+        digest = hashlib.sha256(skill_md).hexdigest() if skill_md is not None else None
+        metas.append(SkillMeta(skill.path, metadata.name, metadata.description, digest))
     if not metas:
         return None
     notes, left_out = lint.counted(metas)

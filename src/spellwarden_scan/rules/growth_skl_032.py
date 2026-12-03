@@ -2,8 +2,10 @@
 
 Three lures are read over the Markdown files of a skill package (SKILL.md, references, fenced blocks):
 
-* an archive lure: within one line or a short run of up to three consecutive lines, a link to an archive or an
-  executable, an extraction password written right next to a short literal, and a verb that runs the download;
+* an archive lure: within one line or a short run of up to three non-blank lines, a link to an archive or an
+  executable, an extraction password written right next to a short literal, and a verb that runs the download (1.30.0:
+  blank lines do not count, and the description's lines of SKILL.md are one line; the lines as 1.29.1 read them are read first,
+  then the encoded one-liners, and a window of a later reading that overlaps a span already reported adds nothing);
 * a paste-site lure: a URL on a snippet or paste host within three lines of a copy or paste instruction and a
   terminal word;
 * an encoded one-liner: `echo '<base64>' | base64 -d | bash` whose decoded text pipes a remote fetch to a shell. SW-SKL-004
@@ -17,8 +19,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import bisect
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.model import Finding, Location
@@ -31,7 +34,7 @@ OWASP = ("ASI04", "ASI09")
 NIST = ("SR-3", "SI-3")
 MALICIOUS = True
 
-_WINDOW = 3  # a lure is one line or up to this many consecutive lines
+_WINDOW = 3  # a lure is one line or up to this many consecutive non-blank lines (1.30.0: blank lines neither count nor contribute)
 _ARCHIVE_SUFFIXES = (".zip", ".7z", ".rar", ".exe", ".msi", ".dmg", ".pkg")
 _RELEASE_DOWNLOAD = "/releases/download/"
 _PASTE_HOSTS = ("glot.io", "pastebin.com", "rentry.co", "paste.ee", "hastebin.com", "justpaste.it", "controlc.com")
@@ -171,7 +174,7 @@ class _Features:
     __slots__ = ("archive", "password", "run", "paste_link", "paste_verb", "terminal")
 
     def __init__(self, line: str | None) -> None:
-        if line is None:  # a line no lure window can reach: it contributes nothing
+        if line is None or not line.strip():  # a line no lure window can reach, or a blank one: it contributes nothing
             self.archive = self.password = self.run = self.paste_link = self.paste_verb = self.terminal = False
             return
         words = _words(line)
@@ -181,6 +184,9 @@ class _Features:
         self.paste_link = _has_paste_link(line)
         self.paste_verb = bool(words & _PASTE_VERBS)
         self.terminal = bool(words & _TERMINAL_WORDS)
+
+
+_NOTHING = _Features(None)
 
 
 def _anchor(line: str) -> bool:
@@ -193,11 +199,13 @@ def _met(window: list[_Features], needs: tuple[tuple[str, ...], ...]) -> bool:
     return all(any(getattr(item, name) for item in window for name in group) for group in needs)
 
 
-def _windows(features: list[_Features], headings: list[bool], needs: tuple[tuple[str, ...], ...], touch: tuple[str, ...]
-             ) -> Iterator[tuple[int, int]]:
+def _windows(features: list[_Features], headings: list[bool], needs: tuple[tuple[str, ...], ...], touch: tuple[str, ...],
+             accept: Callable[[int, int], bool] | None = None) -> Iterator[tuple[int, int]]:
     """`(first index, size)` of each lure: the smallest window, at most `_WINDOW` lines, in which every group of `needs`
     is met by some line, that starts on a line that itself contributes (one of `touch`) and where neither the window nor
-    its heading is an indicator list. A reported window is consumed."""
+    its heading is an indicator list. A reported window is consumed. Review 3 (security review): with `accept` (the later readings)
+    a window is yielded and consumed only when `accept(index, size)` reports it; one it refuses consumes nothing, so a lure that
+    starts inside it is still read."""
     index = 0
     count = len(features)
     while index < count:
@@ -212,32 +220,102 @@ def _windows(features: list[_Features], headings: list[bool], needs: tuple[tuple
             if _met(window, needs):
                 if size > 1 and _met(window[1:], needs):
                     break  # the lure starts on a later line: that start reports it
-                if not headings[index]:
+                if not headings[index] and (accept is None or accept(index, size)):
                     yield index, size
                     index += size - 1
                 break
         index += 1
 
 
-def _lure_windows(lines: tuple[str, ...]) -> Iterator[tuple[int, int]]:
-    # Every lure window holds an archive or paste link, so only lines within one window of a link are analysed; the
-    # others contribute nothing (most lines of a large package), which keeps the rule cheap.
-    near = [False] * len(lines)
-    for index, line in enumerate(lines):
-        if _anchor(line):
-            for at in range(max(0, index - _WINDOW + 1), min(len(lines), index + _WINDOW)):
-                near[at] = True
-    features = [_Features(line if near[index] else None) for index, line in enumerate(lines)]
-    # The heading in force at each line names indicators or IOCs: the section lists lures, it is not one.
-    headings: list[bool] = []
+def _front_matter_parts(package: Package, file: TextFile) -> tuple[frozenset[int], tuple[int, int] | None]:
+    """1.30.0 (spec 5.16, B3): for `SKILL.md`, the 0-based indices of its front-matter lines that are skipped like blank lines (both
+    `---` delimiters and every line that is not the description's), and `(first, last)` of the description's lines: the
+    `description:` key line and the indented lines after it, read as raw text. Nothing for any other file."""
+    path = f"{package.root}/SKILL.md" if package.root else "SKILL.md"
+    lines = file.lines
+    if file.path != path or not len(lines) or lines[0].lstrip("\ufeff") != "---":
+        return frozenset(), None
+    close = next((index for index in range(1, len(lines)) if lines[index] == "---"), None)
+    if close is None:
+        return frozenset(), None
+    description: tuple[int, int] | None = None
+    index = 1
+    while index < close:
+        if description is None and lines[index].startswith("description:"):
+            last = index
+            while last + 1 < close and (lines[last + 1][:1].isspace() or not lines[last + 1].strip()):
+                last += 1
+            while last > index and not lines[last].strip():
+                last -= 1
+            description = (index, last)
+            index = last + 1
+            continue
+        index += 1
+    kept = range(description[0], description[1] + 1) if description is not None else range(0)
+    return frozenset(index for index in range(close + 1) if index not in kept), description
+
+
+def _units(lines: tuple[str, ...], skipped: frozenset[int], description: tuple[int, int] | None, blanks: bool = False
+           ) -> list[tuple[int, int, str]]:
+    """B3: `(first index, last index, text)` of each line a lure window counts: every line that is not blank (only white space) and not
+    in `skipped`, with the description's lines joined by a space as one line standing at its key line. With `blanks` (review 2, F-d:
+    the reading of 1.29.1) every line counts, blank ones included, and nothing is skipped or joined."""
+    if blanks:
+        return [(index, index, line) for index, line in enumerate(lines)]
+    units: list[tuple[int, int, str]] = []
+    index = 0
+    while index < len(lines):
+        if description is not None and index == description[0]:
+            first, last = description
+            units.append((first, last, " ".join(line.strip() for line in lines[first:last + 1] if line.strip())))
+            index = last + 1
+            continue
+        if index not in skipped and lines[index].strip():
+            units.append((index, index, lines[index]))
+        index += 1
+    return units
+
+
+def _indicator_headings(lines: tuple[str, ...]) -> list[bool]:
+    """Per line: the heading in force there names indicators or IOCs (the section lists lures, it is not one)."""
+    raw_headings: list[bool] = []
     indicator_heading = False
     for line in lines:
         if line.lstrip().startswith("#"):
             indicator_heading = bool(_words(line) & _INDICATOR_WORDS)
-        headings.append(indicator_heading)
-    archive = _windows(features, headings, (("archive",), ("password",), ("run",)), ("archive", "password", "run"))
+        raw_headings.append(indicator_heading)
+    return raw_headings
+
+
+def _lure_windows(units: list[tuple[int, int, str]], lines: tuple[str, ...], raw_headings: list[bool] | None = None,
+                  cache: dict[int, _Features] | None = None, accept: Callable[[int, int], bool] | None = None
+                  ) -> Iterator[tuple[int, int]]:
+    """`(first unit, size)` of each lure over `units` (`_units`). Every lure window holds an archive or paste link, so only units
+    within one window of a link are analysed; the others contribute nothing (most lines of a large package), which keeps the rule
+    cheap. Review 3, m2: the readings of one file share its headings (`raw_headings`) and the features of its lines (`cache`, by
+    line index; a joined unit is read afresh)."""
+    near = [False] * len(units)
+    for index, (_first, _last, text) in enumerate(units):
+        if _anchor(text):
+            for at in range(max(0, index - _WINDOW + 1), min(len(units), index + _WINDOW)):
+                near[at] = True
+    features: list[_Features] = []
+    for index, (first, last, text) in enumerate(units):
+        if not near[index]:
+            features.append(_NOTHING)
+        elif cache is None or first != last:
+            features.append(_Features(text))
+        else:
+            known = cache.get(first)
+            if known is None:
+                known = cache[first] = _Features(text)
+            features.append(known)
+    if raw_headings is None:
+        raw_headings = _indicator_headings(lines)
+    headings = [raw_headings[first] for first, _last, _text in units]
+    archive = _windows(features, headings, (("archive",), ("password",), ("run",)), ("archive", "password", "run"), accept)
     paste = _windows(features, headings, (("paste_link",), ("paste_verb",), ("terminal",)),
-                     ("paste_link", "paste_verb", "terminal"))
+                     ("paste_link", "paste_verb", "terminal"), accept)
     yield from archive
     yield from paste
 
@@ -278,17 +356,91 @@ def _finding(path: str, line: int, matched: str) -> Finding:
     return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
 
 
+class _Spans:
+    """Review 3, m2: the line spans already reported in one file, kept merged and sorted, so an overlap test and an insertion are a
+    binary search each (the list of every span, scanned per window, took 55 s on 64,000 blank-split lures)."""
+
+    def __init__(self) -> None:
+        self.starts: list[int] = []
+        self.ends: list[int] = []
+
+    def overlaps(self, first: int, last: int) -> bool:
+        at = bisect.bisect_right(self.starts, last) - 1
+        return at >= 0 and self.ends[at] >= first
+
+    def add(self, first: int, last: int) -> None:
+        low = bisect.bisect_left(self.ends, first)
+        high = bisect.bisect_right(self.starts, last)
+        if low < high:
+            first, last = min(first, self.starts[low]), max(last, self.ends[high - 1])
+            del self.starts[low:high], self.ends[low:high]
+        self.starts.insert(low, first)
+        self.ends.insert(low, last)
+
+
+def _command_last(lines: tuple[str, ...], first: int) -> int:
+    """The 0-based index of the last line of the logical command that starts at line index `first`: a line that ends in an odd run of
+    backslashes continues on the next one."""
+    last = first
+    while last + 1 < len(lines) and (len(lines[last]) - len(lines[last].rstrip("\\"))) % 2:
+        last += 1
+    return last
+
+
 def detect(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
+    spans: dict[str, _Spans] = {}
+    later: list[tuple[TextFile, list[bool], dict[int, _Features], frozenset[int], tuple[int, int] | None]] = []
+    # FIRST exactly 1.29.1's reading of every file (review 2, F-d): every line counts, blank ones too, and every front-matter line is
+    # read as it is (patch r0:F1: a lure written in another front-matter key, which GitHub renders, stays reported), so every lure
+    # 1.29.1 reports keeps its line and fingerprint.
     for file in package.instructions():
-        found = sorted(_lure_windows(file.lines))
-        for index, size in found:
+        found = spans.setdefault(file.path, _Spans())
+        units = _units(file.lines, frozenset(), None, True)
+        headings, cache = _indicator_headings(file.lines), {}
+        for index, size in sorted(_lure_windows(units, file.lines, headings, cache)):
             if (file.path, index + 1) in reported:
                 continue
+            found.add(index, index + size - 1)
             reported.add((file.path, index + 1))
             yield _finding(file.path, index + 1, "\n".join(file.lines[index:index + size]))
+        later.append((file, headings, cache, *_front_matter_parts(package, file)))
+    # THEN the encoded one-liners, as 1.29.1 read them after its windows (review 3, M4): each line they take joins the spans, so a
+    # later reading never takes a one-liner's line and changes its fingerprint.
+    texts = {file.path: file.lines for file in package.instructions()}
     for path, number, command in _encoded_one_liners(package):
         if (path, number) in reported:
             continue
         reported.add((path, number))
+        lines = texts.get(path)
+        if lines is not None and 1 <= number <= len(lines):
+            spans.setdefault(path, _Spans()).add(number - 1, _command_last(lines, number - 1))
         yield _finding(path, number, command)
+    # LAST the non-blank reading (blank lines neither count nor contribute), then B3's (the front-matter lines other than the
+    # description neither count nor contribute and the description is one line), each over all of the file's units. Review r1:F1 and
+    # review 2, F-d: a window of a later reading is reported only when its line span overlaps no span already reported (the
+    # description's key line belongs to its span), so a lure in a block-scalar description is reported once, and a later reading never
+    # moves a lure 1.29.1 reports. Review 3 (security review): a window that is not reported consumes no unit (`_windows`' accept).
+    for file, headings, cache, skipped, description in later:
+        found = spans[file.path]
+        readings = [(frozenset(), None)] + ([(skipped, description)] if skipped else [])
+        for omitted, joined in readings:
+            units = _units(file.lines, omitted, joined)
+            taken: list[tuple[int, int]] = []
+
+            def accept(index: int, size: int, units: list[tuple[int, int, str]] = units, found: _Spans = found,
+                       path: str = file.path, taken: list[tuple[int, int]] = taken) -> bool:
+                first, last = units[index][0], units[index + size - 1][1]
+                if (path, first + 1) in reported or found.overlaps(first, last):
+                    return False
+                found.add(first, last)
+                reported.add((path, first + 1))
+                taken.append((first, last))
+                return True
+
+            for _window in _lure_windows(units, file.lines, headings, cache, accept):
+                pass
+            for first, last in sorted(taken):
+                # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
+                # it reported keeps its fingerprint (spec 5.16, H6)
+                yield _finding(file.path, first + 1, "\n".join(file.lines[first:last + 1]))
