@@ -940,6 +940,13 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
 _PIPE_PAIR = _PIPED.matchers[0]
 _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
+# 1.30.0 (spec 5.14, B1): the skill rules' private variant of `_PIPED`, with PowerShell's `irm` and `Invoke-RestMethod` as
+# sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-CFG-005, SW-SKL-032,
+# the hooks guard and the gateway exports (H8); only `_runs_remote_script` reads this one.
+_PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
+                           r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b")
+_IEX_FORM_SKILL = P.Then(r"(iex|Invoke-Expression) ?\(", r"(irm|Invoke-RestMethod|iwr|Invoke-WebRequest|DownloadString)")
+_PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL)
 
 
 class _Frame:
@@ -1013,14 +1020,75 @@ def _substitution_starts(text: str) -> dict[int, int] | None:
     return {at: sub[0] for at, sub in pipes if sub[1]}
 
 
+# 1.30.0 (spec 5.1, A1): an inline Python program that only parses what a fetch pipes into it. The sink of a pair is excused only
+# when it is exactly `python`, `python3` or `python3.N` with at most the options `-I -S -E -B -u -s` and then `-c` and one quoted
+# literal, followed by plain argument words only, and the program passes the allow list below. Everything else keeps the finding.
+_PARSER_SINK = re.compile(r"\s*(?:python|python3(?:\.[0-9]+)?)((?:\s+-[ISEBus]+)*)\s+-c\s+(?:'([^']*)'|\"([^\"]*)\")((?:\s+\S+)*)\s*")
+_ARGV_WORD = re.compile(r"[A-Za-z0-9_./:=@%+,~][A-Za-z0-9_./:=@%+,~-]*")
+_PARSER_IMPORT = re.compile(r"import\s+((?:json|sys|re|urllib\.parse)(?:\s*,\s*(?:json|sys|re|urllib\.parse))*)")
+_PARSER_MODULE = re.compile(r"(?<![\w.])(json|sys|re|urllib)\b")
+_PARSER_NAMES = re.compile(r"(?:json\.(?:loads|load|dumps)|sys\.(?:stdin|stdout|stderr|argv|exit)|"
+                           r"re\.(?:match|search|fullmatch|findall|sub|split)|"
+                           r"urllib\.parse\.(?:urlencode|quote_plus|quote|unquote|urlparse|urlsplit|parse_qs))(?![\w])")
+_PARSER_DENIED = ("__", "exec", "eval", "compile", "breakpoint", "getattr", "setattr", "delattr", "vars(", "dir(", "type(", "globals",
+                  "locals", "open(", "input(", "help(", "write", "system", "popen", "spawn", "fork", "subprocess", "os.", "/dev/stdin",
+                  "`", "$(")
+
+
+def _parser_program(program: str) -> bool:
+    """A1, items 3 to 5: every `import` is a statement `import <json|sys|re|urllib.parse, ...>` at the program's start or after a
+    `;`, every other use of those modules is one of `_PARSER_NAMES`, and no name of `_PARSER_DENIED` occurs. A program with more
+    than `_CHECKS_PER_LINE` import statements keeps the finding (it fails closed), so each module name is compared with a bounded
+    number of them and the program is read in linear time (H13; review round 1, F4)."""
+    if any(name in program for name in _PARSER_DENIED):
+        return False
+    imports: list[tuple[int, int]] = []
+    offset = 0
+    for statement in program.split(";"):
+        stripped = statement.lstrip()
+        at = offset + len(statement) - len(stripped)
+        offset += len(statement) + 1
+        if "import" not in statement:
+            continue
+        found = _PARSER_IMPORT.fullmatch(stripped.rstrip())
+        if found is None or statement.count("import") != 1 or len(imports) >= _CHECKS_PER_LINE:
+            return False
+        imports.append((at, at + len(stripped)))
+    for match in _PARSER_MODULE.finditer(program):
+        if any(start <= match.start() < stop for start, stop in imports):
+            continue
+        if _PARSER_NAMES.match(program, match.start()) is None:
+            return False
+    return True
+
+
+def _parses_only(sink: str, last: bool) -> bool:
+    """A1: the segment after a `|` (`sink`) runs an inline Python program that only parses its input, and it is the pipeline's last
+    segment (`last`; a program whose output is piped on can feed a shell). Its options are only `-I -S -E -B -u -s`, then `-c` and
+    one quoted literal (in double quotes with no `$` and no backtick), then plain argument words, none of them `-`."""
+    if not last:
+        return False
+    found = _PARSER_SINK.fullmatch(sink)
+    if found is None:
+        return False
+    program = found.group(2) if found.group(2) is not None else found.group(3)
+    if found.group(3) is not None and ("$" in program or "`" in program):
+        return False
+    if not all(_ARGV_WORD.fullmatch(word) for word in found.group(4).split()):
+        return False
+    return _parser_program(program)
+
+
 def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b). A command that is not simple
-    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED` anywhere in it."""
+    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED_SKILL` anywhere in it. 1.30.0: a pair
+    of a simple command whose sink only parses (A1, `_parses_only`) is no pair; the substitution and `iex` forms stay. A2 (a prose
+    fetch with no address) is left out by the release gate: it dropped a malicious sample of the tuning half."""
     if prose or not _simple_command(text):  # T6b reads only script lines: a backtick in prose is free text (Fable review)
-        return "high" if _PIPED.search(text) else None
+        return "high" if _PIPED_SKILL.search(text) else None
     starts = _substitution_starts(text) or {}
     if starts and text.count("|") > len(starts):  # a pipe inside a substitution and another outside it: the 1.28.0 result
-        return "high" if _PIPED.search(text) else None
+        return "high" if _PIPED_SKILL.search(text) else None
     segments = text.split("|")
     offset = 0
     for index in range(len(segments) - 1):
@@ -1028,11 +1096,12 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
         pipe = offset + len(segment)
         begin = max(0, starts.get(pipe, 0) - offset)
         offset = pipe + 1
-        if _PIPE_PAIR.sink.match(segments[index + 1]) is None:
+        if _PIPE_PAIR_SKILL.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR.source.search(segment, begin) is not None:
+        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None and not _parses_only(segments[index + 1],
+                                                                                           index + 2 == len(segments)):
             return "high"
-    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM.search(text) else None
+    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) else None
 
 
 def _skl_007(package: Package) -> Iterator[Finding]:

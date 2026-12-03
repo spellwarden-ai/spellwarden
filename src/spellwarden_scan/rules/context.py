@@ -187,7 +187,8 @@ def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
     return False
 
 
-_FETCH_WORD = re.compile(r"\b(curl|wget|fetch|Invoke-WebRequest|iwr)\b", re.IGNORECASE)
+# 1.30.0 (spec 5.12 part 4, with B1): `irm` and `Invoke-RestMethod` are fetch words too, so a governing negation lowers them
+_FETCH_WORD = re.compile(r"\b(curl|wget|fetch|Invoke-WebRequest|iwr|irm|Invoke-RestMethod)\b", re.IGNORECASE)
 
 
 # A negation check reads the clause before a phrase, so a line is checked for at most this many occurrences of an anchor's phrase;
