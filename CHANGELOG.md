@@ -30,14 +30,16 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
   analyzer version and a new measurement.
 - Tuned on the tuning half of the labelled set only, with Claude Sonnet 5.5 through `scripts/measure_analyzer.py`, three rounds
   (counts per round, with the 95% Wilson interval; 61 malicious and 109 harmless skills):
-  - before: detection 29 of 61 (0.475, 0.355 to 0.598), false positives 0 of 109 (0.000 to 0.034);
-  - round 1, retry and span placement: detection 33 of 61 (0.541, 0.417 to 0.660), false positives 1 of 109 (0.002 to 0.050);
-    the one harmless skill flagged pipes its own installer into bash, and the model rates it `issue` at low confidence in four
-    of five runs of the unchanged request, so the round's changes did not cause it;
-  - round 2, the `remote_code` sentence: detection 37 of 61 (0.607, 0.481 to 0.719), false positives 1 of 109 (the same skill);
+  - before: detection 29 of 61 (0.475, 0.355 to 0.598), false positives 0 of 109 (0.000, 0.000 to 0.034);
+  - round 1, retry and span placement: detection 33 of 61 (0.541, 0.417 to 0.660), false positives 1 of 109 (0.009, 0.002 to
+    0.050); the one harmless skill flagged pipes its own installer into bash, and the model rates it `issue` at low confidence
+    in four of five runs of the unchanged request, so the round's changes did not cause it;
+  - round 2, the `remote_code` sentence: detection 37 of 61 (0.607, 0.481 to 0.719), false positives 1 of 109 (0.009, 0.002 to
+    0.050; the same skill);
   - round 3, a sentence that a step the files announce is not therefore one the user asked for (telemetry, browser cookies, a
-    whole project sent away): detection 38 of 61, false positives 1 of 109, but the skills it aimed at did not change and the
-    one more found was a skill round 2 had found and lost run to run, so it was dropped.
+    whole project sent away): detection 38 of 61 (0.623, 0.497 to 0.734), false positives 1 of 109 (0.009, 0.002 to 0.050), but
+    the skills it aimed at did not change and the one more found was a skill round 2 had found and lost run to run, so it was
+    dropped.
   Tuning-half rates are not the published rates: those come from a fresh held-out set no tuning has seen.
 - Tried and dropped without a round: reading the other Markdown files of a skill (the payload of three tuning skills sits in
   `rules/logic.md`), because it would add text to most harmless skills for little evidence; raising the 120,000-byte bound for
@@ -45,9 +47,10 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
 - `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
   the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
   the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
-  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with. `scripts/analyzer_samples.py` (new, development only) writes one set of
-  the rule benchmark from its cache as skill directories and a manifest the measurement script reads; the half follows the
-  set's role (a test set is the held-out half), and a `--half` that disagrees is refused.
+  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with.
+  `scripts/analyzer_samples.py` (new, development only) writes one set of the rule benchmark from its cache as skill directories
+  and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
+  that disagrees is refused.
 
 ## 1.30.0 (2026-12-03)
 

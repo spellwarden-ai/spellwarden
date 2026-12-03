@@ -1,6 +1,9 @@
 """`spellwarden scan --analyze` (Phase 4 batch B spec 11.3): after the rules, each skill's SKILL.md and scripts go to the
 model endpoint the user names (`model_client.py`), and the report gains one `analysis` entry per skill (the fields of spec
-6.4) and the notice `model_assisted`. Imported only under `--analyze`, so a scan without it builds no request and imports no
+6.4) and the notice `model_assisted`. Since P5-2 a reply whose first fault breaks the format (`analyzer.should_retry`) is asked
+once more with a fresh nonce (`analyzer.retry_request`) at `analyzer.RETRY_TEMPERATURE`, once at most, so a skill costs at most
+two calls; the entry then holds `retry_reason`, and the notice counts the skills asked once more. An endpoint error is never
+retried. Imported only under `--analyze`, so a scan without it builds no request and imports no
 module of the model client.
 
 Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code,

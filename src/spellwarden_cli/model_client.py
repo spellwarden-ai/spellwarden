@@ -1,5 +1,7 @@
 """The model client of `spellwarden scan --analyze` (Phase 4 batch B spec 11.3): one OpenAI-compatible chat completion per
-skill, sent to the endpoint the user names, with the user's key. Spellwarden's own service is never involved.
+skill, and since P5-2 a second one when the first reply broke the format (`analysis.py` decides; the retry passes
+`analyzer.RETRY_TEMPERATURE`, the first call goes at temperature 0), sent to the endpoint the user names, with the user's key.
+Spellwarden's own service is never involved.
 
 Rules for the endpoint (spec 11.3, D26): `https` for any host; `http` only for a loopback address (127.0.0.0/8, ::1 or
 `localhost`); no user name, password, query or fragment in the URL. The host is resolved and the connection pinned to the

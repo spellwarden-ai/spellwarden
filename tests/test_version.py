@@ -291,3 +291,18 @@ def test_the_changelog_has_the_1_24_0_entry_above_1_23_0():
     assert not re.search(r"<[a-z_0-9]+>", raw), "a figure of the measurements is still a slot"
     for character in ("\u2014", "\u2013", "!"):
         assert character not in raw
+
+
+def test_the_changelog_has_the_1_31_0_entry_above_1_30_0():
+    """P5-2 (review B10): the analyzer's retry, span placement and request change, with the library names the hosted product
+    adopts; the orchestrator sets the date and the version when the release is tagged."""
+    text = (PYPROJECT.parent / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert text.index("## 1.31.0 (") < text.index("## 1.30.0 (")
+    raw = text[text.index("## 1.31.0 ("):text.index("## 1.30.0 (")]
+    entry = " ".join(raw.split())
+    for needle in ("Analyzer version 2", "`analyzer.should_retry`", "`analyzer.retry_request`", "`analyzer.SPAN_LINE_SEARCH`",
+                   "`analyzer.RETRY_TEMPERATURE`", "`retry_reason`", "once at most", "costs at most two calls to the endpoint",
+                   "The rules, their versions and `RULES_VERSION` do not change"):
+        assert needle.lower() in entry.lower(), needle
+    for character in ("\u2014", "\u2013", "!"):
+        assert character not in raw
