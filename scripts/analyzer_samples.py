@@ -1,7 +1,7 @@
 """Writes one set of the rule benchmark as skill directories and a manifest for `scripts/measure_analyzer.py` (P5-2). Development
 only: not part of the wheel, never run by `make check` or CI.
 
-    uv run --locked python scripts/analyzer_samples.py --set NAME --half tuning|held-out --samples DIR --manifest-out FILE \\
+    uv run --locked python scripts/analyzer_samples.py --set NAME [--half tuning|held-out] --samples DIR --manifest-out FILE \\
         [--cache DIR]
 
 The samples come from the benchmark's cache (`benchmarks/rule_benchmark.py`: `--cache`, else `SPELLWARDEN_BENCHMARK_CACHE`, else
@@ -9,8 +9,10 @@ the per-user cache directory; `rule_benchmark.py fetch` fills it). Every file is
 checked byte by byte and root by root against `benchmarks/manifest.json` before it is written. Each skill root of an item becomes
 the directory `<samples>/<item id>/<root number>/`. An item with one root is the sample `<item id>`; an item with several roots
 is one sample per root, `<item id>.<root number>`, joined by `unit` (the item id), so the measurement counts the item once, found
-when any of its roots is found, as the benchmark does. Each sample carries the item's stratum, the stratum's label and the
-given `--half`, and its root's package hash, which `measure_analyzer.py` compares again before any call.
+when any of its roots is found, as the benchmark does. Each sample carries the item's stratum, the stratum's label, the half
+and its root's package hash, which `measure_analyzer.py` compares again before any call. The half follows the set's role in
+`benchmarks/manifest.json` (`ROLE_HALF`: a `tuning` set is the half `tuning`, a `test` set the half `held-out`); `--half` may be
+left out, and a `--half` that disagrees with the role is refused (review B4), so a test set is never written as a tuning half.
 
 A sample is hostile data. Nothing is printed but counts and paths; no file is run; files are written with mode 0600 in
 directories of mode 0700, without an executable mode (the benchmark records none, so a script is chosen by its directory and
@@ -27,6 +29,7 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 HALVES = ("tuning", "held-out")
+ROLE_HALF = {"tuning": "tuning", "test": "held-out"}
 
 
 def load_benchmark():
@@ -44,10 +47,17 @@ def inside_repository(path: Path) -> bool:
     return resolved == REPOSITORY or REPOSITORY in resolved.parents
 
 
-def samples_of(manifest, objects, rebuild, set_name: str, half: str) -> list[tuple[dict, dict[str, bytes]]]:
-    """The (manifest sample, files) pairs of one benchmark set, in the manifest's item order."""
+def samples_of(manifest, objects, rebuild, set_name: str, half: str | None) -> list[tuple[dict, dict[str, bytes]]]:
+    """The (manifest sample, files) pairs of one benchmark set, in the manifest's item order, in the half of the set's role
+    (`ROLE_HALF`); a `half` given that is not the role's is a `ValueError`."""
     if set_name not in manifest.sets:
         raise ValueError(f"the benchmark has no set {set_name!r}")
+    role = manifest.sets[set_name].get("role")
+    if role not in ROLE_HALF:
+        raise ValueError(f"the set {set_name!r} has no role tuning or test")
+    if half is not None and half != ROLE_HALF[role]:
+        raise ValueError(f"the set {set_name!r} has the role {role}: its samples are the half {ROLE_HALF[role]}, not {half}")
+    half = ROLE_HALF[role]
     strata = manifest.sets[set_name]["strata"]
     pairs: list[tuple[dict, dict[str, bytes]]] = []
     for item in manifest.items:
@@ -82,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="analyzer_samples.py",
                                      description="Write a benchmark set as samples and a manifest for measure_analyzer.py.")
     parser.add_argument("--set", required=True, dest="set_name")
-    parser.add_argument("--half", required=True, choices=HALVES)
+    parser.add_argument("--half", choices=HALVES, help="the half of the set's role; refused when it is another")
     parser.add_argument("--samples", required=True, type=Path)
     parser.add_argument("--manifest-out", required=True, type=Path)
     parser.add_argument("--cache", type=Path)

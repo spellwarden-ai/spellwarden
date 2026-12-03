@@ -38,7 +38,9 @@ def fake_benchmark():
     items = [{"id": item_id, "set": "elsewhere-set" if item_id == "elsewhere" else "test-set",
               "stratum": "good" if item_id == "single" else "bad",
               "roots": [{"package_sha256": measure.sample_hash(files)} for files in roots[item_id]]} for item_id in roots]
-    manifest = SimpleNamespace(sets={"test-set": {"strata": {"good": {"label": "benign"}, "bad": {"label": "malicious"}}}},
+    strata = {"good": {"label": "benign"}, "bad": {"label": "malicious"}}
+    manifest = SimpleNamespace(sets={"test-set": {"role": "test", "strata": strata},
+                                     "tuning-set": {"role": "tuning", "strata": strata}},
                                items=items, sha256="f" * 64)
     return manifest, lambda item, _objects: roots[item["id"]]
 
@@ -57,9 +59,26 @@ def test_one_sample_per_root_joined_by_unit_with_the_stratum_s_label_and_the_hal
         samples_script.samples_of(manifest, None, rebuild, "no-such-set", "tuning")
 
 
+def test_the_half_follows_the_set_s_role_and_a_mismatch_is_refused():
+    """Review B4: a set of role `test` is the half `held-out`, a set of role `tuning` the half `tuning`. Without `--half` the
+    half is the role's; a `--half` that disagrees is refused, so a test set is never written as a tuning half."""
+    assert samples_script.ROLE_HALF == {"tuning": "tuning", "test": "held-out"}
+    manifest, rebuild = fake_benchmark()
+    assert {sample["half"] for sample, _ in samples_script.samples_of(manifest, None, rebuild, "test-set", None)} == {"held-out"}
+    manifest.items.append({"id": "tuned", "set": "tuning-set", "stratum": "good",
+                           "roots": [{"package_sha256": measure.sample_hash(ONE)}]})
+    rebuild_tuned = lambda item, objects: [ONE] if item["id"] == "tuned" else rebuild(item, objects)  # noqa: E731
+    tuned = samples_script.samples_of(manifest, None, rebuild_tuned, "tuning-set", None)
+    assert [(sample["id"], sample["half"]) for sample, _ in tuned] == [("tuned", "tuning")]
+    with pytest.raises(ValueError, match="role test"):
+        samples_script.samples_of(manifest, None, rebuild, "test-set", "tuning")
+    with pytest.raises(ValueError, match="role tuning"):
+        samples_script.samples_of(manifest, None, rebuild_tuned, "tuning-set", "held-out")
+
+
 def test_the_written_samples_and_manifest_are_accepted_by_measure_analyzer(tmp_path):
     manifest, rebuild = fake_benchmark()
-    pairs = samples_script.samples_of(manifest, None, rebuild, "test-set", "tuning")
+    pairs = samples_script.samples_of(manifest, None, rebuild, "test-set", None)
     for sample, files in pairs:
         samples_script.write_sample(tmp_path / "samples" / sample["path"], files)
     (tmp_path / "manifest.json").write_text(json.dumps({"manifest": 1, "set": "test-set",

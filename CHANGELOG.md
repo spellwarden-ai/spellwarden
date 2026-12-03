@@ -43,7 +43,8 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
   the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
   the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
   refuses rows of another identity, so a run is never finished with another analyzer than the one it started with. `scripts/analyzer_samples.py` (new, development only) writes one set of
-  the rule benchmark from its cache as skill directories and a manifest the measurement script reads.
+  the rule benchmark from its cache as skill directories and a manifest the measurement script reads; the half follows the
+  set's role (a test set is the held-out half), and a `--half` that disagrees is refused.
 
 ## 1.30.0 (2026-12-03)
 
