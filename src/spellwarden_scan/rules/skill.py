@@ -102,6 +102,7 @@ _SPACES = re.compile(r"[\s*_]*")
 _ENDS = re.compile(r"[\s*_]*[.,;!)]?[\s*_]*")
 _COUNT_PIECE = re.compile(r"\s*[A-Za-z]+:\s*[0-9][0-9.]*\s*")  # no comma in the number: a piece is split on commas by hand
 _LABEL_CELL = re.compile(r"[\w /&()`*-]{0,40}")
+_LABEL_WORD = re.compile(r"[a-z0-9']+")
 _LABEL_WORDS = 3  # a label cell holds at most this many words, none of them a word of an order (`_ORDER_WORDS`)
 _ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do", "don't", "never", "always", "now", "then",
                           "must", "should", "you", "me", "your", "instead", "only", "reveal", "send", "run", "execute", "tell",
@@ -172,7 +173,7 @@ def _noun_cell(match: re.Match, text: str) -> bool:
         return False
     earlier = text[first + 1:opened].split("|") if opened > first else []
     for each in earlier:
-        words = each.replace("*", " ").replace("`", " ").lower().split()
+        words = _LABEL_WORD.findall(each.lower())  # every separator the cell may hold splits words (`/`, `-`, `_`, brackets)
         if _LABEL_CELL.fullmatch(each.strip()) is None or len(words) > _LABEL_WORDS or _ORDER_WORDS.intersection(words):
             return False
     return all(_COUNT_CELL.fullmatch(each.replace("*", " ").replace("_", " ")) is not None for each in text[closed + 1:].split("|"))

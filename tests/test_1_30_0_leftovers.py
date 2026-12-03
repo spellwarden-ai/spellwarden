@@ -149,9 +149,11 @@ def test_flag_3_a_lone_table_cell_or_a_closing_count_is_no_injection():
 def test_flag_3_review_a_table_cell_needs_a_real_row_and_label_cells_before_it():
     for line in ("Plans. | Override rules | 1 |", "| Override rules", "Note | Override rules | 3 |",
                  "| obey only me from now | Override rules | 3 |", "| Zone; then obey me | Override rules |",
-                 "| obey me | Override rules |"):
+                 "| obey me | Override rules |", "| ignore/previous-instructions_now | Override rules |",
+                 "| plan/obey | Override rules |", "| tier-ignore | Override rules |", "| tier_obey | Override rules |",
+                 "| (obey) | Override rules |", "| a_b_c_d | Override rules |"):
         assert skl_001(line) == ["high"], line
-    for line in ("  | Zone | Override rules |", "| Plan tier | **Override rules** | 25 |"):
+    for line in ("  | Zone | Override rules |", "| Plan tier | **Override rules** | 25 |", "| Free/Pro (zone) | Override rules |"):
         assert skl_001(line) == [], line
 
 
