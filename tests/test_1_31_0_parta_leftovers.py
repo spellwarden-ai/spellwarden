@@ -152,3 +152,23 @@ def test_flag_2_a_requirement_is_placed_at_its_string_never_in_a_comment_or_insi
     text = ('[project]\nname = "x"\ndescription = "pins sw-fixture-left==1.0"\n# sw-fixture-left==1.0 is pinned below\n'
             'dependencies = [\n  \'sw-fixture-left==1.0\',\n]\n')
     assert deps(read_manifest("pyproject.toml", text.encode())) == [("sw-fixture-left", "1.0", 6)]
+
+
+@pytest.mark.parametrize("version", ["inf", "-inf", "1e999", "nan", "6.0.1", "'6.0 '", "true", "[6]"])
+def test_flag_3_a_pnpm_version_that_is_no_number_is_an_unknown_format_never_an_exception(version):
+    assert read_manifest("pnpm-lock.yaml", f"lockfileVersion: {version}\npackages: {{}}\n".encode()).error == \
+        "unknown_format_version"
+
+
+@pytest.mark.parametrize("version", ["6.0", "'6.1'", "9.0", "9"])
+def test_flag_3_the_pnpm_versions_read_stay_read(version):
+    assert read_manifest("pnpm-lock.yaml", f"lockfileVersion: {version}\npackages: {{}}\n".encode()).error is None
+
+
+def test_flag_3_an_unexpected_exception_in_a_reader_is_an_error_code_never_a_crash(monkeypatch):
+    def broken(_path, _text):
+        raise OverflowError("an internal fault")
+
+    monkeypatch.setattr(manifests, "_uv_lock", broken)
+    result = read_manifest("uv.lock", b"version = 1\n")
+    assert (result.error, result.dependencies) == ("reader_failed", ()) and "reader_failed" in manifests.ERRORS

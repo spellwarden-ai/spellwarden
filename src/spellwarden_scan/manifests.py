@@ -40,7 +40,8 @@ LOCK_NAMES = {"package-lock.json": "package-lock", "npm-shrinkwrap.json": "packa
 FORMAT_WORDS = {"package-lock": "package-lock.json", "yarn": "yarn.lock", "pnpm": "pnpm-lock.yaml",
                 "requirements": "a requirements file", "pyproject": "pyproject.toml", "uv": "uv.lock", "poetry": "poetry.lock",
                 "pipfile": "Pipfile.lock"}
-ERRORS = ("not_json", "not_toml", "not_yaml", "not_utf8", "too_deep", "unknown_format_version", "too_many_entries")
+ERRORS = ("not_json", "not_toml", "not_yaml", "not_utf8", "too_deep", "unknown_format_version", "too_many_entries",
+          "reader_failed")
 _REQUIREMENTS_NAME = re.compile(r"requirements.*\.txt")
 _LOADER = yaml.CSafeLoader if getattr(yaml, "__with_libyaml__", False) else yaml.SafeLoader
 
@@ -98,7 +99,8 @@ class _Collector:
 def read_manifest(path: str, content: bytes, *, as_format: str | None = None) -> ManifestRead:
     """The dependencies `path` names (spec 5.2), by the format its base name gives (`manifest_format`), or by `as_format` (a
     key of `FORMAT_WORDS`: `requirements` for a file another requirements file includes with `-r`, whatever its name). Never
-    raises for any content; a file that cannot be read as its format is a `ManifestRead` with `error` set and no dependency. A
+    raises for any content; a file that cannot be read as its format is a `ManifestRead` with `error` set and no dependency (an
+    unexpected exception in a reader is `reader_failed`: the file is unread, never passed). A
     path that is no manifest, or an unknown `as_format`, is a `ValueError` (a caller error)."""
     kind = as_format if as_format is not None else manifest_format(path)
     if kind not in FORMAT_WORDS:
@@ -115,6 +117,8 @@ def read_manifest(path: str, content: bytes, *, as_format: str | None = None) ->
         return ManifestRead((), 0, 0, refusal.code)
     except RecursionError:
         return ManifestRead((), 0, 0, "too_deep")
+    except Exception:  # noqa: BLE001 - security flag 3: a fault of a reader leaves the file unread (exit 2), never a crash
+        return ManifestRead((), 0, 0, "reader_failed")
 
 
 # --- shared -------------------------------------------------------------------------------------------------------------
@@ -317,13 +321,14 @@ def _yarn_berry(path: str, text: str) -> ManifestRead:
     return found.result()
 
 
+_PNPM_VERSION = re.compile(r"(\d{1,4})(?:\.\d{1,4})?")
+
+
 def _pnpm(path: str, text: str) -> ManifestRead:
     root = _compose(text)
     raw_version = _scalar(root, "lockfileVersion")
-    try:
-        major = int(float(raw_version)) if raw_version is not None else None
-    except ValueError:
-        major = None
+    number = _PNPM_VERSION.fullmatch(raw_version) if raw_version is not None else None  # never float(): `inf` overflows int()
+    major = int(number.group(1)) if number is not None else None
     if major not in (6, 9):
         raise _Refusal("unknown_format_version")
     found = _Collector(path, "npm", "lockfile")

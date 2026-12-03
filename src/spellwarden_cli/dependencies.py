@@ -34,7 +34,8 @@ FORK_MESSAGE = ("--osv is off on a pull or merge request from a fork or Dependab
                 "looked up online")
 REASONS = {"not_json": "it is not valid JSON", "not_toml": "it is not valid TOML", "not_yaml": "it is not valid YAML",
            "not_utf8": "it is not UTF-8 text", "too_deep": "it is nested deeper than the reader allows",
-           "unknown_format_version": "its format version is not one the scanner reads"}
+           "unknown_format_version": "its format version is not one the scanner reads",
+           "reader_failed": "the scanner's reader failed on it (an internal fault: please report the file's shape)"}
 
 
 def _forked(options) -> bool:

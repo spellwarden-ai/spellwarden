@@ -30,9 +30,9 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   outside them counts as not looked up.
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
-- Limits: a manifest that does not parse is the error `unreadable`; more than 1,000 manifests, 50,000 entries in one or 200,000
-  packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is the new error `osv_db_unusable`
-  (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
+- Limits: a manifest that does not parse (or that a reader fails on) is the error `unreadable`; more than 1,000 manifests,
+  50,000 entries in one or 200,000 packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is
+  the new error `osv_db_unusable` (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
   never a failure on its own; the new notices `osv_fork_disabled`, `osv_not_looked_up` and `osv_db_age` say what was not looked up
   and how old the database is, and every report's dependency line says "no known vulnerabilities" only after a complete lookup.
 - Reports: a SW-DEP finding holds `advisory`; the report holds `dependencies` when a lookup ran; text, Markdown, HTML and SARIF
