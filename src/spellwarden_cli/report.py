@@ -312,6 +312,9 @@ class Report:
     # 1.18.0: the preset applied, `{"name", "source", "changed", "off"}` (`presets.apply`), for strict or low-noise only; None
     # without a preset or with balanced, and then not serialised, so such a report is byte-identical to 1.17.0's.
     preset: dict | None = None
+    # 1.31.0 (engine 1.31.0 spec 8.2): the dependency lookup, `{"lookup", "database", "files", "packages", "checked",
+    # "not_checked", "complete"}` (`database` offline only); None without `--osv` or `--osv-db`, and then not serialised
+    dependencies: dict | None = None
     # Per item path, the facts a CycloneDX document and the workstation upload may carry, already free of secrets
     # (`details.item_details`): hashes, transports, reduced endpoints and sources, command identities. Not serialised.
     details: dict = field(default_factory=dict, compare=False, repr=False)
@@ -395,6 +398,8 @@ def to_json_dict(report: Report) -> dict:
         document["analysis"] = [dict(entry) for entry in report.analysis]
     if report.preset is not None:
         document["preset"] = dict(report.preset)
+    if report.dependencies is not None:
+        document["dependencies"] = dict(report.dependencies)
     return document
 
 

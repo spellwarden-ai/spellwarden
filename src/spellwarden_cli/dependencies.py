@@ -1,0 +1,306 @@
+"""The dependency phase of a scan (engine 1.31.0 spec 5.12): known vulnerabilities and malicious packages, with `--osv` (the
+online lookup at OSV.dev) or `--osv-db DIR` (the offline database). Without either, nothing here runs and the report has no
+`dependencies` block: a scan without a lookup option makes no network call and reads no manifest for this purpose.
+
+`run_phase` collects the dependencies (the manifests discovery read, the files a requirements file includes with `-r` or a
+launch names with `--with-requirements`, and the packages each MCP server of a configuration file or of framework code
+launches), looks them up, judges them with the
+`dependency` rules and appends the findings, notices and errors. Two tiers, as the limits rule says: a manifest the repository
+holds that cannot be read, or more than the caps, is an error (the scan is incomplete, exit 2, `exclude` the way out); what a
+remote party answers or fails to answer is a notice, never lowers a judgement and never reads as "no vulnerabilities"."""
+from __future__ import annotations
+
+import posixpath
+from collections.abc import Sequence
+from datetime import date
+
+from spellwarden_scan import RuleSet
+from spellwarden_scan.deadline import Deadline
+from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
+from spellwarden_scan.model import Dependency
+from spellwarden_scan.osv import normalise
+from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
+from spellwarden_scan.scan import evaluate_dependencies
+
+from spellwarden_cli import paths
+from spellwarden_cli.discover import Discovery, SkillPackage
+from spellwarden_cli.files import FILE_MAX
+from spellwarden_cli.report import Notice, ReportFinding
+
+ONLINE, OFFLINE = "osv.dev", "offline"
+MAX_PACKAGES = 200_000
+WAY_OUT = "fix the file, or leave it out with `exclude` in .spellwarden/config.yml"
+FORK_MESSAGE = ("--osv is off on a pull or merge request from a fork or Dependabot, as --probe is: the dependencies were not "
+                "looked up online")
+REASONS = {"not_json": "it is not valid JSON", "not_toml": "it is not valid TOML", "not_yaml": "it is not valid YAML",
+           "not_utf8": "it is not UTF-8 text", "too_deep": "it is nested deeper than the reader allows",
+           "unknown_format_version": "its format version is not one the scanner reads"}
+
+
+def _forked(options) -> bool:
+    from spellwarden_cli import ci  # here, like run.run_probes: ci imports main inside run_gitlab
+
+    context = options.context if options.context is not None else ci.detect(options.env)
+    return bool(context.is_request and (context.fork or context.dependabot))
+
+
+def active(options) -> bool:
+    """Whether a lookup runs: `--osv-db` is given, or `--osv` is in effect on a run that is no request from a fork or
+    Dependabot. Discovery reads the manifests only then."""
+    settings = options.settings
+    return settings.osv_db is not None or (settings.osv and not _forked(options))
+
+
+def _plural(count: int, one: str, many: str | None = None) -> str:
+    return f"{count} {one if count == 1 else (many or one + 's')}"
+
+
+def _item_of(path: str, skills: Sequence[SkillPackage]) -> str:
+    """The skill directory holding `path` (the deepest), else the file's own path (spec 5.12 step 4)."""
+    best = None
+    for skill in skills:
+        if skill.path == "." or path.startswith(skill.path + "/"):
+            if best is None or best == "." or (skill.path != "." and len(skill.path) > len(best)):
+                best = skill.path
+    return best if best is not None else path
+
+
+def _age(downloaded_at: str, as_of: date) -> str:
+    try:
+        days = (as_of - date.fromisoformat(downloaded_at[:10])).days
+    except ValueError:
+        return "at an unknown date"
+    if days < 0:
+        return f"downloaded {downloaded_at[:10]} (after the scan's date)"
+    words = "today" if days == 0 else "1 day ago" if days == 1 else f"{days} days ago"
+    return f"downloaded {downloaded_at[:10]} ({words})"
+
+
+class _Collected:
+    def __init__(self) -> None:
+        self.dependencies: list[Dependency] = []
+        self.items: dict[tuple[str, str, str, str | None], str] = {}
+        self.files: set[str] = set()
+        self.uncheckable = 0  # entries with nothing to look up: not registry versions, docker images, unsent words
+        self.unread_sources = 0  # a file named by -r or --with-requirements that is not read, a package.json without a lock
+
+    def add(self, dependency: Dependency, item: str) -> None:
+        self.dependencies.append(dependency)
+        key = (dependency.path, dependency.ecosystem, normalise(dependency.ecosystem, dependency.name), dependency.version)
+        self.items.setdefault(key, item)
+
+
+def _resolve(base: str, named: str) -> str | None:
+    """The scan-root path a requirements file names (`-r`), relative to the directory of `base`; None for a URL, an absolute
+    path or a path that leaves the scan root."""
+    if "://" in named or named.startswith(("/", "\\")) or (len(named) > 1 and named[1] == ":"):
+        return None
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), named.replace("\\", "/")))
+    return None if joined == ".." or joined.startswith("../") else joined
+
+
+def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notice], errors: list[Notice],
+                    deadline: Deadline | None, launch_files: Sequence[tuple[str, str]] = ()) -> None:
+    """Reads the manifests discovery found, the files they include with `-r`, and `launch_files`: `(item, file)` for each
+    requirements file a server's launch names with `--with-requirements` (`_launches`), read as a requirements file when it is
+    in the file set, under any name (spec 5.4), and resolved against the scan root (decision PA8)."""
+    fileset = found.fileset
+    listed = fileset.paths() if fileset is not None else frozenset()
+    too_large = frozenset(fileset.too_large) if fileset is not None else frozenset()
+    queue: list[tuple[str, bytes, str | None]] = [(m.path, m.content, None) for m in found.manifests]
+    seen = {path for path, _content, _format in queue}
+    for item, named in launch_files:
+        _include("", named, listed, too_large, fileset, seen, queue, collected, notices, errors,
+                 option="--with-requirements", where=item)
+    index = 0
+    while index < len(queue):
+        path, content, as_format = queue[index]
+        index += 1
+        if deadline is not None and deadline.expired():
+            rest = [entry[0] for entry in queue[index - 1:]]
+            more = f"; {_plural(len(rest) - 1, 'more manifest')} not read either" if len(rest) > 1 else ""
+            collected.unread_sources += len(rest)
+            errors.append(Notice("time_limit", path, "the scan's time limit was reached before this dependency manifest was "
+                                 f"read{more}; not looked up, so the scan is incomplete: split the content, leave the file out "
+                                 "with `exclude` in .spellwarden/config.yml, or raise --time-limit"))
+            return
+        result = read_manifest(path, content, as_format=as_format)
+        kind = as_format or manifest_format(path)
+        if result.error is not None:
+            collected.unread_sources += 1
+        if result.error == "too_many_entries":
+            errors.append(Notice("dependencies_limit", path, "more than 50,000 entries, more than a manifest may hold for the "
+                                 f"lookup; not looked up, so the scan is incomplete: {WAY_OUT}"))
+            continue
+        if result.error is not None:
+            errors.append(Notice("unreadable", path, f"not read as {FORMAT_WORDS[kind]}: {REASONS[result.error]}; not looked "
+                                 f"up, so the scan is incomplete: {WAY_OUT}"))
+            continue
+        collected.files.add(path)
+        item = _item_of(path, found.skills)
+        for dependency in result.dependencies:
+            collected.add(dependency, item)
+        collected.uncheckable += result.not_registry
+        if result.unpinned:
+            notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.unpinned, 'requirement')} without an exact "
+                                  "version: looked up only for records that affect every version"))
+        if result.not_registry:
+            notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.not_registry, 'entry', 'entries')} name no "
+                                  "registry version (a path, a link, a URL or a git source); not looked up"))
+        for named in result.includes:
+            _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
+
+
+def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], queue: list, collected: _Collected,
+             notices: list[Notice], errors: list[Notice], *, option: str = "-r", where: str | None = None) -> None:
+    """Queues the requirements file `named` (by `-r` in the file `base`, or by `--with-requirements` in a launch, whose notice
+    is placed at `where`, the server's item) when it is in the file set. A file that is not in the scan, is too large or cannot
+    be read is counted as an unread source, so the lookup is never `complete`."""
+    target = _resolve(base, named)
+    if target is not None and target in too_large:
+        collected.unread_sources += 1
+        errors.append(Notice("unreadable", target, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is incomplete: "
+                             "make the file smaller, or leave it out with `exclude` in .spellwarden/config.yml"))
+        return
+    if target is None or target not in listed:
+        collected.unread_sources += 1
+        notices.append(Notice("osv_not_looked_up", where if where is not None else base,
+                              f"the requirements file {named} that {option} names is not in the scan; not looked up"))
+        return
+    if target in seen:
+        return
+    seen.add(target)
+    try:
+        content = fileset.read(target)
+    except (OSError, paths.UnsafePath, paths.TooLarge) as error:
+        collected.unread_sources += 1
+        errors.append(Notice("unreadable", target, f"cannot be read ({type(error).__name__}); not looked up, so the scan is "
+                             f"incomplete: {WAY_OUT}"))
+        return
+    queue.append((target, content, "requirements"))
+
+
+def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *, online: bool) -> list[tuple[str, str]]:
+    """Collects the packages every server launches. Returns `(item, file)` for each requirements file a launch names with
+    `--with-requirements`, which `_read_manifests` reads when it is in the file set."""
+    documents = [(doc, "launch") for doc in found.documents if doc.error in (None, "truncated")]
+    documents += [(doc, "code") for doc in found.code_documents if doc.error in (None, "truncated")]
+    launch_files: list[tuple[str, str]] = []
+    for document, origin in documents:
+        for entry in document.servers:
+            item = f"{document.path}#{entry.name}"
+            docker = unsent = 0
+            for package in launched_packages(entry):
+                if package.ecosystem == "docker":
+                    docker += 1
+                    continue
+                if package.ambiguous and online:
+                    unsent += 1  # it may be an option's value: never sent to OSV.dev (spec 5.4, D39)
+                    continue
+                collected.files.add(document.path)
+                collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin),
+                              item)
+            launch_files.extend((item, named) for named in launch_requirement_files(entry))
+            collected.uncheckable += docker + unsent
+            if docker:
+                notices.append(Notice("osv_not_looked_up", item, "docker image: OSV has no ecosystem for container images; "
+                                      "not looked up"))
+            if unsent:
+                notices.append(Notice("osv_not_looked_up", item, f"{_plural(unsent, 'word')} that may be an option's value "
+                                      f"{'was' if unsent == 1 else 'were'} not sent to OSV.dev"))
+    return launch_files
+
+
+def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
+    keys: set[tuple] = set()
+    for dependency in dependencies:
+        name = normalise(dependency.ecosystem, dependency.name)
+        keys.add((dependency.ecosystem, name, dependency.version) if dependency.version is not None
+                 else (dependency.ecosystem, name))
+    return keys
+
+
+def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
+              errors: list[Notice], *, deadline: Deadline | None = None) -> dict | None:
+    """The phase of spec 5.12; the report's `dependencies` block, or None when no lookup ran. Appends to `findings`, `notices`
+    and `errors`."""
+    settings = options.settings
+    if settings.osv and _forked(options):
+        notices.append(Notice("osv_fork_disabled", "", FORK_MESSAGE))
+    if not active(options):
+        return None
+    from spellwarden_cli import osv_api, osv_db, probing  # here, below the check: a scan without a lookup imports neither
+
+    online = settings.osv_db is None
+    database = None
+    if not online:
+        try:
+            database = osv_db.OsvDatabase.open(settings.osv_db)
+        except osv_db.OsvDbUnusable as error:
+            errors.append(Notice("osv_db_unusable", "", str(error)))
+            return None
+    try:
+        collected = _Collected()
+        collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
+        launch_files = _launches(found, collected, notices, online=online)
+        _read_manifests(found, collected, notices, errors, deadline, launch_files)
+        for path in found.package_json_without_lock:
+            collected.unread_sources += 1
+            notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "
+                                  "looked up"))
+        keys = _keys(collected.dependencies)
+        if len(keys) > MAX_PACKAGES:
+            errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
+                                 "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
+                                 "in .spellwarden/config.yml"))
+            return None
+        shortfall = False
+        if online:
+            answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
+            result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE,
+                                           confirmed=answer.confirmed)
+            checked = keys & answer.checked
+            for identifier in sorted(answer.unread):
+                notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; its "
+                                      "findings are rated medium, the documented default"))
+            if len(checked) < len(keys) or answer.shortfalls:
+                shortfall = True
+                reasons = "; ".join(answer.shortfalls) or "the lookup did not answer them"
+                notices.append(Notice("osv_lookup_incomplete", "", f"{len(keys) - len(checked)} of {len(keys)} packages were not "
+                                      f"looked up at OSV.dev ({reasons}); they may have known vulnerabilities"))
+            block = {"lookup": ONLINE}
+        else:
+            held = set(database.sources)
+            records = {}
+            for key in sorted({(key[0], key[1]) for key in keys if key[0] in held}):
+                records[key] = database.records(*key)
+            checked = {key for key in keys if key[0] in held}
+            for ecosystem in sorted({key[0] for key in keys} - held):
+                count = sum(1 for key in keys if key[0] == ecosystem)
+                notices.append(Notice("osv_not_looked_up", "", f"{_plural(count, 'package')} of {ecosystem}: the database holds "
+                                      f"no {ecosystem} data; not looked up"))
+            result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules,
+                                           lookup=OFFLINE)
+            ages = ", ".join(f"{ecosystem} {_age(when, options.as_of)}" for ecosystem, when in sorted(database.sources.items()))
+            notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}"))
+            block = {"lookup": OFFLINE, "database": dict(sorted(database.sources.items()))}
+    except osv_db.OsvDbUnusable as error:
+        errors.append(Notice("osv_db_unusable", "", str(error)))
+        return None
+    finally:
+        if database is not None:
+            database.close()
+    for finding in result.findings:
+        key = (finding.location.path, finding.advisory.ecosystem, normalise(finding.advisory.ecosystem, finding.advisory.package),
+               finding.advisory.version)
+        findings.append(ReportFinding(finding, collected.items.get(key, finding.location.path)))
+    if result.truncated:
+        notices.append(Notice("findings_truncated", "", f"{result.truncated} more known-vulnerability findings were not kept"))
+    packages = len(keys) + collected.uncheckable
+    not_checked = packages - len(checked)
+    block.update({"files": len(collected.files), "packages": packages, "checked": len(checked), "not_checked": not_checked,
+                  "complete": not_checked == 0 and not shortfall and collected.unread_sources == 0})
+    return block
+
+
+__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "active", "run_phase"]

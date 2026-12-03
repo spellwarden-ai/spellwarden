@@ -22,7 +22,7 @@ from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import TextLimit
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import details, discover, files
+from spellwarden_cli import dependencies, details, discover, files
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -144,7 +144,8 @@ def scan(options: ScanOptions) -> Report:
                else files.list_files(options.root, options.settings, env=options.env))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
-                              instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline)
+                              instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
+                              dependencies=dependencies.active(options))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
@@ -179,6 +180,9 @@ def scan(options: ScanOptions) -> Report:
             findings.extend(gate_findings)
         except connected.ConnectedFail as failed:  # the check could not be made: exit 2, no SW-REG findings
             errors.append(Notice(failed.code, "", failed.message))
+    # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
+    # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
+    dependency_block = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline)
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -201,7 +205,7 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        analysis=analysed)
+        analysis=analysed, dependencies=dependency_block)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:
         # O3 spec 6.7: after the exit code is decided and before any output is written, so every output carries the

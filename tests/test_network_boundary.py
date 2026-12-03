@@ -1,6 +1,6 @@
 """Spec 2 invariant 2 and claim C16 (O3 spec 6.11): of both packages, only `spellwarden_cli/net.py` (the probe),
 `ping.py` (the usage ping), `forge.py` (the comment), `api.py` (the connected API) and, since 1.17.0, `model_client.py` (the
-model endpoint of `--analyze`, Phase 4 batch B spec 11.3) import `socket`, `ssl`, `http` or `urllib.request`; only `files.py` and
+model endpoint of `--analyze`, Phase 4 batch B spec 11.3) import `socket`, `ssl`, `http` or `urllib.request`; since 1.31.0 `osv_api.py` (the online OSV lookup) and `osv_db.py` (the download of the offline database) reach the network through `net.Fetcher` only; only `files.py` and
 `ci.py` (git) import `subprocess`; nothing imports modules by name at run time to get around this."""
 from __future__ import annotations
 
@@ -106,3 +106,14 @@ def test_the_analyzer_modules_are_imported_only_inside_a_function():
         found = {imported_name for imported_name in _module_level_imports(tree)
                  if imported_name in lazy or imported_name.startswith(tuple(f"{module}." for module in lazy))}
         assert not found, f"{name} imports {sorted(found)} at its top level"
+
+
+def test_the_osv_modules_reach_the_network_through_net_only():
+    """Engine 1.31.0 (spec 4.3, D31): the online lookup (`osv_api.py`) and the download of the offline database (`osv_db.py`)
+    reach the network through `net.Fetcher` alone; neither imports a network module itself, so `NETWORK_MODULES` stays at five.
+    (The first test of this file already says so; this one keeps the intent written down.)"""
+    trees = dict(modules())
+    for name in ("spellwarden_cli/osv_api.py", "spellwarden_cli/osv_db.py"):
+        names = imported(trees[name])
+        assert not reaches(names, NETWORK), name
+        assert "spellwarden_cli.net" in names, name
