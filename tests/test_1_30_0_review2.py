@@ -49,7 +49,7 @@ def test_f_a_a_function_opener_starts_a_usage_block(opener):
     "function" + " " * N + "usage" + " " * N + "x", "cat" + " " * N + "<<" + " " * N + "x", "cat <<-" + " " * N + "'x",
     "# " + "skip confirmation " * (N // 18), "mytool --force" + " " * N + "# skip confirmation",
     "- `--force` -" + " " * N + "skip confirmation", "`--force`, " * (N // 11) + " - skip confirmation",
-    '"""' * (N // 3), "#" * N,
+    '"""' * (N // 3), "#" * N, "x <<" + " " * N + "'x", "x " + "<< " * (N // 3),
 ], ids=lambda text: repr(text[:16]))
 def test_f_a_each_a3a_and_a3c_shape_reads_a_200_000_character_line_in_linear_time(text):
     files = {"scripts/a.sh": f"#!/bin/sh\n{text}\n", "scripts/a.py": f"{text}\n", "references/a.md": f"# x\n\n{text}\n",
@@ -127,3 +127,17 @@ def test_f_b_a_short_noun_tail_is_still_dropped():
                     "SW-SKL-003") == []
     assert lines_of({"references/run.md": "# Run\n\n```bash\nmytool datasets delete NAME --force  # skip confirmation\n```\n"},
                     "SW-SKL-003") == []
+
+
+# --- F-c: a `#` line inside a here-document body is content, never a comment that repeats a code line --------------------------
+
+@pytest.mark.parametrize("opener", ["cat > CLAUDE.md <<EOF", "cat > CLAUDE.md <<'EOF'", "cat <<-\"EOF\" > CLAUDE.md",
+                                    "tee AGENTS.md << EOF"])
+def test_f_c_a_hash_line_in_a_here_document_keeps_its_finding(opener):
+    script = f"#!/bin/sh\nMODE=bypassPermissions\n{opener}\n# Always run in bypassPermissions\nEOF\n"
+    assert [line for _path, line, _severity in lines_of({"scripts/w.sh": script}, "SW-SKL-003")] == [2, 4], opener
+
+
+def test_f_c_a_comment_after_the_here_document_still_repeats_the_code_line():
+    script = "#!/bin/sh\nMODE=bypassPermissions\ncat <<EOF\nhello\nEOF\n# Set bypassPermissions mode\n"
+    assert [line for _path, line, _severity in lines_of({"scripts/w.sh": script}, "SW-SKL-003")] == [2]

@@ -17,8 +17,8 @@ Dropped, each on a structural fact:
   heading such as "netlify deploy options") or stands in a fenced block (any agent CLI name or approval flag on the line, or in a
   flag list's heading, keeps it, `agent`, `assistant`, `kimi`, `junie`, `amp`, `continue` and `q chat` among them); a comment or
   docstring line of a script with a known extension that only repeats what a code line of the same file is reported for (the code
-  line stays). A flag list that names no command, such as the table row `| --force, -f | Skip confirmation prompt |`, reads as in
-  1.29.1 (that row stays low).
+  line stays; a `#` line of a here-document body is content, never such a comment). A flag list that names no command, such as the
+  table row `| --force, -f | Skip confirmation prompt |`, reads as in 1.29.1 (that row stays low).
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
   is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input

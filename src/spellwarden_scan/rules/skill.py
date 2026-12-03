@@ -590,16 +590,25 @@ def _script_comment_kind(path: str) -> str:
     return "//" if lowered.endswith(_SLASH_COMMENT_FILES) else ""
 
 
+_HEREDOC_OPEN = re.compile(r"<<[-~]?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\1")
+
+
 def _commentary(lines: tuple[str, ...], mark: str, python: bool) -> frozenset[int]:
     """A3c: the 1-based numbers of the comment lines (after indentation `mark`, but not `#!`; in a shell file a `//` line is a
     command) and, in a `.py` file (`python`), the docstring lines: a triple-quoted string opening its own statement at the file's
     start or after a line ending in `:`. Strings are tracked from the top by counting the triple quotes of each line: an odd count
-    toggles, a line that opens and closes counts as inside. One pass."""
+    toggles, a line that opens and closes counts as inside. Review 2, F-c: in a file with `#` comments no line of a here-document
+    body (after a `<<WORD` on a line that is no comment, up to the line that is only `WORD`) is a comment: it is content. One pass."""
     found: set[int] = set()
     inside = doc = False
     previous = ""
+    heredoc: str | None = None
     for number, line in enumerate(lines, start=1):
         stripped = line.strip()
+        if heredoc is not None:
+            if stripped == heredoc:
+                heredoc = None
+            continue
         quotes = line.count('"""') + line.count("\'\'\'") if python else 0
         if inside:
             if doc:
@@ -617,6 +626,8 @@ def _commentary(lines: tuple[str, ...], mark: str, python: bool) -> frozenset[in
             found.add(number)
         elif stripped:
             previous = stripped
+            if mark == "#" and not python and "<<" in line and (opened := _HEREDOC_OPEN.search(line)) is not None:
+                heredoc = opened.group(2)
     return frozenset(found)
 
 
