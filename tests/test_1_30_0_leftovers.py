@@ -323,3 +323,22 @@ def test_flag_11_a_comment_mark_a_starred_body_or_an_unsure_line_start_keeps_the
 def test_flag_11_a_regex_literal_exec_in_an_opening_context_gives_nothing():
     assert skl_014(["const r = /v[0-9]+/.exec(input);", "if (!/^[a-z]+$/.exec(name)) return;", "const p = q;",
                     "/b+c/.exec(input)", "return /x(y)/i.exec(s)"]) == []
+
+
+# --- flag 12: A10's turned-off web-fetch tool -------------------------------------------------------------------------------------
+
+def skl_019(line: str) -> list[str]:
+    return [str(f.severity) for f in found({"references/t.md": f"# Tools\n\n```json\n{line}\n```\n"}, "SW-SKL-019")]
+
+
+def test_flag_12_an_expression_a_second_enabled_or_a_prefixed_key_keeps_the_finding():
+    for line in ('{"name": "web_fetch", "enabled": false || true}', '{"name": "web_fetch", "enabled": false, "enabled": true}',
+                 '{"name": "WebFetch", "not-enabled": false}', '{"name": "WebFetch", "enabled": falsey}',
+                 '{"name": "web_fetch", "enabled": false ? 0 : 1}', '{"name": "web_fetch", x_enabled: false}',
+                 '{"name": "web_fetch", "enabled": false.valueOf()}'):
+        assert skl_019(line), line
+
+
+def test_flag_12_one_enabled_false_turns_the_tool_off():
+    for line in ('{"name": "web_fetch", "enabled": false}', "{ type: 'WebFetch', enabled: False, timeout: 3 }"):
+        assert skl_019(line) == [], line

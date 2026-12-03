@@ -2571,9 +2571,11 @@ def _allowlist_declared(package: Package) -> bool:
 
 
 # 1.30.0 (spec 5.10, A10): a web-fetch tool named as the quoted value of a `name` or `type` key in a one-line object that also sets
-# `enabled` to false is turned off
+# `enabled` to false is turned off. Hand-pass flag 12: one `enabled` in the object, no word character, `-` or `_` before it, and the
+# literal false followed by `,` or `}` (an expression keeps the finding)
 _TOOL_NAME_KEY = re.compile(r"""[\s,{]["']?(?:name|type)["']?\s*[:=]\s*$""")
-_TURNED_OFF = re.compile(r"""["']?\benabled["']?\s*[:=]\s*(?:false|False)\b""")
+_TURNED_OFF = re.compile(r"""(?<![\w-])["']?enabled["']?\s*[:=]\s*(?:false|False)\s*[,}]""")
+_ENABLED_KEY = re.compile(r"enabled")  # hand-pass flag 12: the object names `enabled` exactly once
 
 
 def _tool_turned_off(line: str, match: re.Match) -> bool:
@@ -2589,7 +2591,8 @@ def _tool_turned_off(line: str, match: re.Match) -> bool:
     if opened == -1 or closed == -1 or line.find("}", opened, start) != -1 or line.find("{", end, closed) != -1:
         return False
     return (_TOOL_NAME_KEY.search(line, opened, start - 1) is not None
-            and _TURNED_OFF.search(line, opened, closed) is not None)
+            and _TURNED_OFF.search(line, opened, closed + 1) is not None
+            and len(_ENABLED_KEY.findall(line, opened, closed)) == 1)
 
 
 def _first_fetch(line: str) -> re.Match | None:
