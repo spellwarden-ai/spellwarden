@@ -186,6 +186,20 @@ def test_an_error_region_that_names_a_declaration_makes_the_file_unread(source, 
 
 
 @pytest.mark.parametrize(("source", "line"), [
+    # a declaration through a local name: an alias, a namespace, a destructured name, and a region that ends before the name
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\n<<<<<<< HEAD\nconst s = new Stdio({ command: "npx", args: ["-y", "pkg"] });\n'
+     '=======\n>>>>>>> b\n', 2),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst s = @ new Stdio({ command: "npx", args: ["-y", "pkg"] });\n', 2),
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = @ new MCPServerStdio({ command: "npx", args: ["-y", "pkg"] });\n', 2),
+    ('import * as oa from "@openai/agents";\nconst s = @ new oa.MCPServerStdio({ command: "npx", args: ["-y", "pkg"] });\n', 2),
+    ('const { MCPServerStdio: Stdio } = require("@openai/agents");\nconst s = @ new Stdio({ command: "npx", args: ["-y", "pkg"] });\n', 2),
+])
+def test_an_error_region_on_a_line_with_a_local_name_of_a_framework_import_makes_the_file_unread(source, line):
+    result = read_source("broken.ts", source.encode())
+    assert result.error == "error_region" and result.error_line == line and result.document is None
+
+
+@pytest.mark.parametrize(("source", "line"), [
     # decision P5: the unread part is on a later line of the declaration and names no class
     ('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\nconst client = new MultiServerMCPClient({\n'
      '  weather: { url: "http://w.example.com/mcp" },\n  math: { transport "stdio", command: "npx" },\n});\n', 2),

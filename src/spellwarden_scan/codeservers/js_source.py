@@ -551,13 +551,17 @@ def read_js(path: str, content: bytes) -> E.SourceRead:
     try:
         tree = _parser(path).parse(content)
         module = _Module(tree.root_node)
+        local = sorted(name for name, origins in module.origins.items() if any(item[0] in _MODULES for item in origins))
         for error in module.errors:
             region = error if not error.is_missing else (error.parent or error)
-            # the region's text from the start of its first line: a declaration whose arguments the parser could not read ends
-            # just before the region (`new MCPServerStdio({ a: "x" ;` leaves `new MCPServerStdio` outside it)
+            # the region's lines whole: a declaration whose arguments the parser could not read ends just before the region
+            # (`new MCPServerStdio({ a: "x" ;` leaves `new MCPServerStdio` outside it), and a name the file imports from a
+            # framework module under another name (`as Stdio`, a namespace, a destructured name) is as good as the class name
             start = content.rfind(b"\n", 0, region.start_byte) + 1
-            text = content[start:region.end_byte].decode("utf-8", "replace")
-            named = next((name for name in DECLARATION_NAMES if name in text), None)
+            end = content.find(b"\n", region.end_byte)
+            text = content[start:len(content) if end < 0 else end].decode("utf-8", "replace")
+            named = next((name for name in DECLARATION_NAMES if name in text), None) or next(
+                (name for name in local if re.search(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])", text)), None)
             if named is not None:
                 return E.refused("error_region", _line(region), f"a part the parser could not read names {named}")
         if not module.imports:
