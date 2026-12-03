@@ -174,6 +174,9 @@ def test_a_link_below_a_followed_directory_is_followed_one_level_only(make_repo,
 
 
 def test_links_that_follow_links_never_follows(make_repo, tmp_path):
+    """1.30.0, owner decision 2026-12-02: a link above an instruction folder is the error unsafe_path, and --follow-links reads
+    it (engine 1.30.0 spec 5.13, C1). Up to 1.29.1 `.claude -> x` was the notice `symlink_skipped` with or without the argument,
+    and `x/rules/a.md`, a Claude rule only through the link, was read nowhere."""
     files = {"x/AGENTS.md": "# A\n", "x/rules/a.md": "# R\n", "styles/s.md": "# S\n", "skills/s/SKILL.md":
              "---\nname: s\ndescription: d\n---\n", "shared-rules/a.md": "# A\n"}
     links = {".claude": "x", "docs/shared": "../x", ".cursor/agents/more": "../../styles",
@@ -182,9 +185,15 @@ def test_links_that_follow_links_never_follows(make_repo, tmp_path):
     for follow in (True, False):
         found = _found(repo, follow_links=follow)
         skipped = {n.path for n in found.notices if n.code == "symlink_skipped"}
-        assert {".claude", "docs/shared", ".cursor/agents/more"} <= skipped, follow
+        assert {"docs/shared", ".cursor/agents/more"} <= skipped, follow
         assert ("unsafe_path", "skills/s/.claude/rules/shared") in _codes(found.errors), follow
-        assert set(_instructions(found)) == {"x/AGENTS.md"}, follow
+    without = _found(repo, follow_links=False)
+    assert ("unsafe_path", ".claude") in _codes(without.errors)
+    assert ".claude" not in {n.path for n in without.notices}
+    assert set(_instructions(without)) == {"x/AGENTS.md"}
+    followed = _found(repo, follow_links=True)
+    assert ".claude" not in {e.path for e in followed.errors} | {n.path for n in followed.notices}
+    assert _instructions(followed) == {"x/AGENTS.md": "agents-md", ".claude/rules/a.md": "claude-rule"}
 
 
 def test_below_a_followed_directory_only_instruction_files_are_made(make_repo, tmp_path):
