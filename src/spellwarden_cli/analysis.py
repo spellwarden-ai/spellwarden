@@ -307,8 +307,9 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
 
 
 def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_unwritable: bool = False) -> Notice:
-    """The notice `model_assisted` (spec 11.3, 4.10): what was analysed by which model, that it is advisory, the measured
-    label and the guide; with `cache_unwritable`, that the directory of `--analyze-cache` could not be written."""
+    """The notice `model_assisted` (spec 11.3, 4.10): what was analysed by which model, how many skills were asked once more
+    (P5-2), that it is advisory, the measured label and the guide; with `cache_unwritable`, that the directory of
+    `--analyze-cache` could not be written."""
     counts = {status: sum(1 for entry in entries if entry["status"] == status) for status in analyzer.STATUSES}
     issues = sum(1 for entry in entries for category in entry["categories"] if category["verdict"] == "issue")
     label = analyzer.measured_label(options.model)
@@ -318,6 +319,9 @@ def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_un
                           ("not_analyzed", "not analysed")):
         if counts[status]:
             parts.append(f"{counts[status]} {words}")
+    retried = sum(1 for entry in entries if entry.get("retry_reason") is not None)  # P5-2 review B5: a second call each
+    if retried:
+        parts.append(f"{retried} asked once more")
     message = ", ".join(parts) + ". Advisory: its verdicts never change the exit code."
     if cache_unwritable:
         message += " The directory of --analyze-cache could not be written, so results were not kept there."

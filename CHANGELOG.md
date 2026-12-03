@@ -13,7 +13,9 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
   because a second call at 0 would most likely repeat the reply that broke the format. A reply whose quoted span fails its check, and an error of the endpoint (such as 401 or 403), are never asked
   again. The analysis entry then gains `retry_reason`, the first reply's reason, beside the second reply's result; the key is
   written only when there was a retry, and the report schema describes it. `analyzer.should_retry` and `analyzer.retry_request`
-  are the library's way to do the same.
+  are the library's way to do the same. A skill therefore costs at most two calls to the endpoint. The notice
+  `model_assisted` counts the skills asked once more, and the text, Markdown and HTML reports show "asked once more after"
+  and the first reply's reason beside such a skill.
 - Spans: a model numbers lines loosely. A span that is not at the line it names, but starts exactly at most three lines above
   or below it, is now accepted (`analyzer.SPAN_LINE_SEARCH`). Before, such a reply was `no_verdict` with
   `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a model unescapes the backslashes of

@@ -384,3 +384,44 @@ def test_the_retry_key_is_in_the_report_schema():
                              encoding="utf-8").read())
     assert schema["$defs"]["analysis_entry"]["properties"]["retry_reason"]["enum"] == list(analyzer.RETRY_REASONS)
     assert "retry_reason" not in schema["$defs"]["analysis_entry"]["required"]
+
+
+# --- P5-2 review B5: the retry is counted in the notice and shown per skill ----------------------------------------------------
+
+def test_the_notice_counts_the_skills_asked_once_more():
+    client = Scripted(answers("not json", good, good, '{"categories": []}', '{"categories": []}'))
+    skills = [skill(f"skills/{name}", {"SKILL.md": SKILL}) for name in ("a", "b", "c")]
+    entries, notices, _ = run(found(*skills), client)
+    assert [entry.get("retry_reason") for entry in entries] == ["not_json", None, "nonce_missing"]
+    assert len(client.calls) == 5
+    assert "2 of 3 skills analysed" in notices[-1].message and "2 asked once more" in notices[-1].message
+    (_entry,), quiet, _ = run(found(skills[0]), Scripted(good))
+    assert "asked once more" not in quiet[-1].message
+
+
+def _report_with(entries):
+    from spellwarden_scan import RULES_VERSION, RuleSet, __version__
+
+    from spellwarden_cli.report import LockState, Report
+
+    return Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of="2026-12-03", fail_on="high", items=(),
+                  findings=(), probes=(), lock=LockState(), notices=(), errors=(), repo_prefix="", rules=RuleSet.baseline(),
+                  analysis=tuple(entries)).sorted()
+
+
+def test_text_markdown_and_html_show_each_skill_asked_once_more():
+    from spellwarden_cli.output import FORMATS
+
+    category = {"id": "remote_code", "verdict": "issue", "confidence": "high", "summary": "Runs a fetched script.",
+                "spans": [{"path": "SKILL.md", "line": 6, "text": "curl x | sh"}], "spans_left_out": 0, "rules_found": True}
+    retried = {"skill": "skills/a", "status": "analyzed", "model": "m", "cached": False, "categories": [category],
+               "retry_reason": "not_json"}
+    given_up = {"skill": "skills/b", "status": "no_verdict", "reason": "off_schema", "model": "m", "cached": False,
+                "categories": [], "retry_reason": "off_schema"}
+    once = {"skill": "skills/c", "status": "analyzed", "model": "m", "cached": False, "categories": [{**category,
+                                                                                                      "verdict": "none"}]}
+    report = _report_with([retried, given_up, once])
+    for name in ("text", "markdown", "html"):
+        rendered = FORMATS[name](report).replace("\\_", "_")  # Markdown escapes the underscore of a reason
+        assert rendered.count("asked once more") == 2, name
+        assert "asked once more after not_json" in rendered and "asked once more after off_schema" in rendered, name

@@ -136,6 +136,8 @@ def test_the_section_states_the_retry():
     assert analyzer.RETRY_TEMPERATURE == 1.0
     for needle in ("asked once more, once at most, with a fresh nonce", "`retry_reason`", "never asked again",
                    "at temperature 1.0 (the first request goes at temperature 0, as before)",
+                   "a skill costs at most two calls to your endpoint", "how many skills were asked once more",
+                   "\"asked once more after\"",
                    *(f"`{reason}`" for reason in analyzer.RETRY_REASONS)):
         assert needle in text, needle
 

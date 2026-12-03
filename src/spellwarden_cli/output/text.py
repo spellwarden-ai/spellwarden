@@ -159,6 +159,13 @@ def not_done_why(entry: dict) -> str:
     return why
 
 
+def retried(entry: dict) -> str:
+    """P5-2 review B5: ", asked once more after <reason>" for an analysis whose first reply broke the format, else ""; the
+    reason is one of `analyzer.RETRY_REASONS`, never text of the reply."""
+    reason = entry.get("retry_reason")
+    return f", asked once more after {reason}" if reason else ""
+
+
 def analysis_lines(report: Report) -> list[str]:
     """Phase 4 batch B spec 11.3: under `--analyze`, each skill's analysis: the categories with an issue (confidence,
     summary, quoted spans), the categories where the rules found an issue and the model did not, the count of the rest; or
@@ -169,9 +176,10 @@ def analysis_lines(report: Report) -> list[str]:
     for entry in report.analysis:
         cached = ", cached" if entry["cached"] else ""
         if entry["status"] != "analyzed":
-            lines.append(f"  {terminal(entry['skill'])}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})")
+            lines.append(f"  {terminal(entry['skill'])}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
+                         f"{terminal(retried(entry))}")
             continue
-        lines.append(f"  {terminal(entry['skill'])}: analysed by {terminal(entry['model'])}{cached}")
+        lines.append(f"  {terminal(entry['skill'])}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
         quiet = 0
         for category in entry["categories"]:
             if category["verdict"] == "issue":
