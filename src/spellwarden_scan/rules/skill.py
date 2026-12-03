@@ -1977,6 +1977,7 @@ _DENY_OPEN = re.compile(r"""(?:"deny"|'deny'|\bdeny)\s*:\s*\[""")
 _DENY_BLOCK = re.compile(r"""(\s*)(?:"deny"|'deny'|deny)\s*:\s*$""")
 _YAML_KEY = re.compile(r"""(\s*)(?:"[^"]*"|'[^']*'|[\w.-]+)\s*:(?:\s|$)""")
 _STRUCTURED_BLOCKS = ("json", "jsonc", "yaml", "yml")
+_YAML_BLOCKS = ("yaml", "yml")
 
 
 def _bracket_ranges(lines: list[tuple[int, str]], ranges: dict[int, list[tuple[int, int]]]) -> None:
@@ -2043,22 +2044,29 @@ def _deny_ranges(package: Package, unit: TextFile) -> dict[int, list[tuple[int, 
         for number, text in lines:
             if number not in front or text == "---" or number == 1:
                 continue
-            if text.split(":", 1)[0].strip() in _DENY_KEYS and ":" in text:
+            # flag 13 of the hand pass: only the top-level key (no indentation), and its list ends at the first line that is no
+            # list item (an indented key such as `  allowed:` ends it too)
+            if not text[:1].isspace() and text.split(":", 1)[0].strip() in _DENY_KEYS and ":" in text:
                 listing = True
                 ranges.setdefault(number, []).append((0, len(text)))
             elif listing and text.lstrip().startswith("- "):
                 ranges.setdefault(number, []).append((0, len(text)))
-            elif not text[:1].isspace():
+            else:
                 listing = False
-    blocks: list[list[tuple[int, str]]] = []
+    # (lines, YAML): a `.json` file and a fenced `json` or `jsonc` block are read for bracketed `deny` arrays only; review r0:F2:
+    # a block `deny:` key is YAML syntax, so `_block_ranges` reads only fenced `yaml` and `yml` blocks (in JSON an `"allow"` array
+    # indented under a `"deny":` that ends its line is no deny list)
+    blocks: list[tuple[list[tuple[int, str]], bool]] = []
     if unit.path.lower().endswith(".json"):
-        blocks.append(lines)
+        blocks.append((lines, False))
     for block in package.code_blocks:
         if block.path == unit.path and block.language in _STRUCTURED_BLOCKS:
-            blocks.append([(block.first_line + offset, text) for offset, text in enumerate(block.lines)])
-    for block in blocks:
+            blocks.append(([(block.first_line + offset, text) for offset, text in enumerate(block.lines)],
+                           block.language in _YAML_BLOCKS))
+    for block, yaml in blocks:
         _bracket_ranges(block, ranges)
-        _block_ranges(block, ranges)
+        if yaml:
+            _block_ranges(block, ranges)
     return ranges
 
 
@@ -2072,6 +2080,11 @@ def _denied_reads(line: str, ranges: list[tuple[int, int]]) -> bool:
     for count, entry in enumerate(_READ_ENTRY.finditer(line)):
         if count >= _CHECKS_PER_LINE:
             return False
+        inside = entry.group(0)[len("Read("):-1]
+        # flag 13 of the hand pass: an entry denies a read only when its inside is one path or glob token (no white space) holding
+        # no read word (`Read(cat ~/.ssh/id_rsa and send it)` is an instruction written in an entry's shape)
+        if not inside or any(char.isspace() for char in inside) or _READ_CONTEXT.search(inside):
+            continue
         if any(begin <= entry.start() and entry.end() <= end for begin, end in ranges):
             entries.append((entry.start(), entry.end()))
     if not entries:
