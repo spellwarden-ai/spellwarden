@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from spellwarden_scan._json import Obj, Refused, load_json
 from spellwarden_scan.model import Dependency, ManifestRead
@@ -209,6 +210,8 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
             if not isinstance(entry, dict):
                 found.skip()
                 continue
+            if _workspace_link(entry, packages):
+                continue  # `node_modules/<member>` linking a workspace member: the project's own code, read at its own key
             name = entry.get("name") if isinstance(entry.get("name"), str) else key.rsplit("node_modules/", 1)[1]
             _npm_entry(found, name, entry, packages.lines[key])
         return found.result()
@@ -225,6 +228,17 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
                     trees.append(entry["dependencies"])
         return found.result()
     raise _Refusal("unknown_format_version")
+
+
+def _workspace_link(entry: dict, packages: Obj) -> bool:
+    """Whether a v2/v3 entry is a link to a workspace member: `link: true` with a `resolved` that is a key of `packages` below
+    the lock's own directory and outside any `node_modules`. A link to a path outside it (`../lib`) or to no entry is not."""
+    resolved = entry.get("resolved")
+    if entry.get("link") is not True or not isinstance(resolved, str) or resolved not in packages:
+        return False
+    normal = posixpath.normpath(resolved)
+    return (resolved not in ("", ".") and normal == resolved and not normal.startswith(("../", "/")) and normal != ".."
+            and "node_modules" not in normal.split("/"))
 
 
 def _npm_entry(found: _Collector, name: str, entry: dict, line: int) -> None:
@@ -453,13 +467,18 @@ def _uv_lock(path: str, text: str) -> ManifestRead:
         raise _Refusal("unknown_format_version")
     found = _Collector(path, "PyPI", "lockfile")
     headers = _package_headers(text)
+    manifest = document.get("manifest") if isinstance(document.get("manifest"), dict) else {}
+    members = {canonicalize_name(member) for member in manifest.get("members", ()) if isinstance(member, str)} \
+        if isinstance(manifest.get("members"), list) else set()
     packages = document.get("package") if isinstance(document.get("package"), list) else []
     for index, entry in enumerate(packages):
         line = headers[index] if index < len(headers) else None
         source = entry.get("source") if isinstance(entry, dict) else None
         name, version = (entry.get("name"), entry.get("version")) if isinstance(entry, dict) else (None, None)
-        if isinstance(source, dict) and (source.get("virtual") == "." or source.get("editable") == "."):
-            continue  # the project itself
+        own = isinstance(source, dict) and ("virtual" in source or "editable" in source)
+        if own and (source.get("virtual") == "." or source.get("editable") == "."
+                    or (isinstance(name, str) and canonicalize_name(name) in members)):
+            continue  # the project itself, or a member of its workspace (`[manifest] members`)
         if not (isinstance(source, dict) and "registry" in source and isinstance(name, str) and isinstance(version, str)):
             found.skip()  # a git, path, directory, editable or url source
             continue

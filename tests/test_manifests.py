@@ -66,7 +66,7 @@ def test_package_lock_v3_reads_the_packages_map():
     assert result.error is None
     assert deps(result) == [("sw-fixture-left", "1.2.0", 6), ("@sw-fixture/scoped", "2.0.0-beta.1", 10),
                             ("sw-fixture-real", "3.1.4", 11)]
-    assert (result.unpinned, result.not_registry) == (0, 3)
+    assert (result.unpinned, result.not_registry) == (0, 2)  # the git and file entries; the workspace link is skipped (r0:F3)
     assert {(d.ecosystem, d.path, d.origin) for d in result.dependencies} == {("npm", "package-lock.json", "lockfile")}
 
 
