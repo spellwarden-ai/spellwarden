@@ -359,6 +359,17 @@ def test_should_retry_follows_the_reason(reason):
     assert analyzer.should_retry(analyzer.AnalyzerResult("no_verdict", (), reason)) is (reason in analyzer.RETRY_REASONS)
 
 
+def test_the_first_fault_decides_whether_a_reply_is_retried():
+    """Review B6: `parse_reply` stops at the first fault. A reply without the nonce is retried even when a span is also wrong; a
+    reply whose bad span comes before a missing category is not."""
+    req = request()
+    misquoted = json.loads(with_issue(req, text="Text that is not in the file"))
+    assert analyzer.should_retry(analyzer.parse_reply(json.dumps({**misquoted, "nonce": "other"}), req)) is True
+    short = {**misquoted, "categories": misquoted["categories"][:-1]}  # a category missing after the bad span
+    result = analyzer.parse_reply(json.dumps(short), req)
+    assert result.reason == "span_not_in_source" and analyzer.should_retry(result) is False
+
+
 def test_an_analysed_result_is_never_retried():
     req = request()
     assert analyzer.should_retry(analyzer.parse_reply(with_issue(req), req)) is False

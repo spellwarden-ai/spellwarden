@@ -10,12 +10,13 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
 - Retry: when the model's reply breaks the format (not one JSON object, off the schema, without this request's nonce, or a
   category missing, named twice or outside the list), the analyzer asks once more, once at most, with the same request and a
   fresh nonce. The first request still goes at temperature 0; the retry goes at temperature 1.0 (`analyzer.RETRY_TEMPERATURE`),
-  because a second call at 0 would most likely repeat the reply that broke the format. A reply whose quoted span fails its check, and an error of the endpoint (such as 401 or 403), are never asked
-  again. The analysis entry then gains `retry_reason`, the first reply's reason, beside the second reply's result; the key is
-  written only when there was a retry, and the report schema describes it. `analyzer.should_retry` and `analyzer.retry_request`
-  are the library's way to do the same. A skill therefore costs at most two calls to the endpoint. The notice
-  `model_assisted` counts the skills asked once more, and the text, Markdown and HTML reports show "asked once more after"
-  and the first reply's reason beside such a skill.
+  because a second call at 0 would most likely repeat the reply that broke the format. The checks stop at the first fault they
+  find, and that fault alone decides: a reply whose first fault is a quoted span that fails its check is not asked again, and
+  neither is an error of the endpoint (such as 401 or 403). The analysis entry then gains `retry_reason`, the first reply's
+  reason, beside the second reply's result; the key is written only when there was a retry, and the report schema describes it.
+  `analyzer.should_retry` and `analyzer.retry_request` are the library's way to do the same. A skill therefore costs at most two
+  calls to the endpoint. The notice `model_assisted` counts the skills asked once more, and the text, Markdown and HTML reports
+  show "asked once more after" and the first reply's reason beside such a skill.
 - Spans: a model numbers lines loosely. A span that is not at the line it names, but starts exactly at most three lines above
   or below it, is now accepted (`analyzer.SPAN_LINE_SEARCH`). Before, such a reply was `no_verdict` with
   `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a model unescapes the backslashes of

@@ -45,9 +45,11 @@ REPLY_REASONS = ("not_json", "off_schema", "nonce_missing", "category_missing", 
                  "span_unknown_path", "span_line", "span_not_in_source", "span_too_short")
 # P5-2: the reasons of a `no_verdict` that a second call can cure, because the reply broke the format (not one JSON object, off
 # the schema, without this request's nonce, a category missing, named twice or outside the list). The command and the
-# measurement then ask once more, `MAX_RETRIES` at most, with a fresh nonce (`retry_request`). A failed span check is never
-# retried: that reply quoted text the files do not hold at the line it names, and asking again would only shop for an answer.
-# A call that gave no reply (the endpoint's error) is never retried either.
+# measurement then ask once more, `MAX_RETRIES` at most, with a fresh nonce (`retry_request`). `parse_reply` stops at the
+# first fault it finds, and that reason alone decides (review B6): a reply whose first fault is a failed span check is not
+# retried (it quoted text the files do not hold at the line it names, and asking again would only shop for an answer), while a
+# reply that also breaks the format before its spans are checked is. A call that gave no reply (the endpoint's error) is not
+# retried either.
 RETRY_REASONS = ("not_json", "off_schema", "nonce_missing", "category_missing", "category_unknown", "category_duplicate")
 MAX_RETRIES = 1
 # Review B1: the sampling temperature of that one retry. The first request goes at temperature 0, as it always did; a second

@@ -130,11 +130,13 @@ def test_the_section_says_what_the_nonce_does_the_span_rule_and_how_rates_will_b
 
 
 def test_the_section_states_the_retry():
-    """P5-2: one retry for a reply off the format, with a fresh nonce and `retry_reason`; never for a span or the endpoint."""
+    """P5-2: one retry for a reply off the format, with a fresh nonce and `retry_reason`; not when the first fault is a span,
+    never for the endpoint (review B6: the first fault decides)."""
     text = section("### Model-assisted analyzer: `--analyze`")
     assert analyzer.MAX_RETRIES == 1
     assert analyzer.RETRY_TEMPERATURE == 1.0
-    for needle in ("asked once more, once at most, with a fresh nonce", "`retry_reason`", "never asked again",
+    for needle in ("asked once more, once at most, with a fresh nonce", "`retry_reason`", "the checks stop at the first fault they find and that fault alone decides",
+                   "a reply whose first fault is a span that fails its check is not asked again",
                    "at temperature 1.0 (the first request goes at temperature 0, as before)",
                    "a skill costs at most two calls to your endpoint", "how many skills were asked once more",
                    "\"asked once more after\"",
