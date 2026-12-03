@@ -18,10 +18,11 @@ Dropped, each on a structural fact:
   ascending runs (`vca_abc123`). `password123` in code, `super-secret-password` and a hyphenated value of descriptors only
   (`password = "default-user"`, `db_password = "plain-text"`) stay.
 - SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, on a line of SKILL.md's front-matter
-  `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at commas
-  and white space), every item of that value is a known tool name (`Bash`, `WebFetch`, `Bash(git:*)`) or an MCP tool (`mcp__server__tool`), and nothing
-  but the key, list punctuation, quotes and those items stands on the line (a YAML comment such as `# then print it to the chat`
-  keeps the finding); a front matter that does not parse, or that writes the key twice, excuses nothing.
+  `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at
+  commas and white space), every item of that value is a known tool name (`Bash`, `WebFetch`, `Bash(git:*)`) or an MCP tool
+  (`mcp__server__tool`), and nothing but the key, list punctuation, quotes and those items stands on the line (a YAML comment such
+  as `# then print it to the chat` keeps the finding); a front matter that does not parse, or that writes the key twice, excuses
+  nothing.
 A normalised reading applies the same excuses to the normalised text, so a line they drop stays dropped beside a byte order mark,
 a character reference, a compatibility character or a no-break space elsewhere in the file; a finding is added back only where the
 normalised text no longer meets the excuse (an `@` written `&#64;` on the line, a front matter that parses only as written).
