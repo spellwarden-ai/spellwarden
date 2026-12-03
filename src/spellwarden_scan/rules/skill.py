@@ -101,7 +101,7 @@ _COUNT_WORD = re.compile(rf"(?:^|\s){_COUNT}[\s*_]*$", _I)
 _SPACES = re.compile(r"[\s*_]*")
 _ENDS = re.compile(r"[\s*_]*[.,;!)]?[\s*_]*")
 _COUNT_PIECE = re.compile(r"\s*[A-Za-z]+:\s*[0-9][0-9.]*\s*")  # no comma in the number: a piece is split on commas by hand
-_LABEL_CELL = re.compile(r"[\w /&()`*-]{0,40}")
+_LABEL_CELL = re.compile(r"[A-Za-z0-9 /&()`*_'-]{0,40}")  # ASCII only, as `_LABEL_WORD` counts words: a non-ASCII label fails closed
 _LABEL_WORD = re.compile(r"[a-z0-9']+")
 _LABEL_WORDS = 3  # a label cell holds at most this many words, none of them a word of an order (`_ORDER_WORDS`)
 _ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do", "don't", "never", "always", "now", "then",
@@ -159,8 +159,8 @@ def _closes(text: str, at: int) -> bool:
 
 def _noun_cell(match: re.Match, text: str) -> bool:
     """Flag 3: the line is a table row (it starts with `|` after white space) and the `override rules` match fills one of its cells,
-    closed by `|`, with at most a count (emphasis aside); every earlier cell is a short label (at most 40 word characters, spaces,
-    `/&()-` and emphasis, no clause punctuation, at most three words, none a word of an order) and every later cell holds only a count, a dash or nothing."""
+    closed by `|`, with at most a count (emphasis aside); every earlier cell is a short label (at most 40 ASCII letters, digits, spaces,
+    `/&()'-` and emphasis, no clause punctuation, at most three words, none a word of an order) and every later cell holds only a count, a dash or nothing."""
     first = text.find("|")
     if first == -1 or text[:first].strip():
         return False
