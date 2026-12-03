@@ -1,12 +1,14 @@
 """Scan links back (spec 5.9, 5.11, claim C13): `spellwarden scan --no-invite` leaves the dashboard line and the badge offer out
 of the Markdown report and keeps its rule links; every other report is byte-identical across a local run, a local run with
-`--no-invite` and a GitHub `push` run on the default branch of a public repository; and each run, repeated in its own environment,
-writes the same Markdown (the README's promise as the owner amended it, spec section 14, Q1)."""
+`--no-invite` and a GitHub `push` run on the default branch of a public repository, but for the report line `--no-invite` leaves
+out of the text and HTML reports since 1.30.1; and each run, repeated in its own environment, writes the same Markdown (the
+README's promise as the owner amended it, spec section 14, Q1)."""
 from __future__ import annotations
 
 import json
 
 from spellwarden_cli.output import markdown
+from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT
 
 OTHER_FORMATS = (("json", "report.json"), ("sarif", "report.sarif"), ("text", "report.txt"), ("cyclonedx", "report.cdx.json"),
                  ("html", "report.html"), ("gitlab-codequality", "gl-code-quality-report.json"))
@@ -53,8 +55,17 @@ def test_only_the_markdown_report_depends_on_the_run_and_a_repeated_run_writes_t
         assert code == 1, name  # SW-CFG-001 is high, the default threshold
         assert first == again, name
         written[name] = first
+    # 1.30.1 (engine 1.30.1 spec 5.2): `--no-invite` also leaves the report line out of the text and HTML reports, once each
+    report_lines = {"report.txt": f"{REPORT_PROMPT} {REPORT_PAGE}\n".encode(),
+                    "report.html": f'<p class="report-it">{REPORT_PROMPT} <a href="{REPORT_PAGE}">{REPORT_PAGE}</a></p>\n'.encode()}
     for _, file_name in OTHER_FORMATS:
-        assert written["local"][file_name] == written["no-invite"][file_name] == written["github push"][file_name], file_name
+        assert written["local"][file_name] == written["github push"][file_name], file_name
+        line = report_lines.get(file_name)
+        if line is None:
+            assert written["local"][file_name] == written["no-invite"][file_name], file_name
+        else:
+            assert written["local"][file_name].count(line) == 1, file_name
+            assert written["local"][file_name].replace(line, b"") == written["no-invite"][file_name], file_name
     pushed = written["github push"]["report.md"].decode("utf-8")
     assert pushed.endswith(markdown.SUMMARY_TAIL) and RULE_LINK.format("github-action") in pushed
     assert markdown.dashboard_line("github-action") in pushed and "utm_medium=cli" not in pushed

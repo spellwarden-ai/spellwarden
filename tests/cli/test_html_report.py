@@ -19,6 +19,7 @@ from spellwarden_scan.evidence import fingerprint
 
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import FORMATS, json_out
+from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +55,9 @@ def test_escape_html_writes_text_that_cannot_become_markup():
 def test_the_fixture_with_script_and_markup_shows_them_as_text(tmp_path):
     text = record.html_report(tmp_path)
     golden = (record.GOLDEN / "html-escape.html").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
-    assert text == golden
+    # 1.30.1 (engine 1.30.1 spec 5.2): the command writes the report line before `</main>`; every other byte is 1.18.0's
+    line = f'<p class="report-it">{REPORT_PROMPT} <a href="{REPORT_PAGE}">{REPORT_PAGE}</a></p>\n'
+    assert text.count(line) == 1 and text.replace(line, "") == golden
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text and "&lt;img src=x onerror=alert(1)&gt;" in text
     assert "\\u{200B}" in text and "​" not in text and SCRIPT not in text and IMAGE not in text
     assert inert_problems(text) == []

@@ -38,7 +38,8 @@ def test_the_text_report_puts_the_scope_under_each_finding_and_counts_the_files(
         at = lines.index(path)
         assert lines[at + 1].startswith("  high SW-SKL-001 ") and lines[at + 2] == f"    {scope}", path
     assert "instruction files: 11 scanned" in lines
-    assert lines.index("instruction files: 11 scanned") == len(lines) - 2  # just above the summary line
+    # just above the summary line and, since 1.30.1, the report line under it
+    assert lines.index("instruction files: 11 scanned") == len(lines) - 3
     other = lines.index("skills/setup") if "skills/setup" in lines else None
     assert other is None or not lines[other + 2].startswith("    Applied")  # a finding of a skill has no scope line
 

@@ -272,6 +272,7 @@ def credential_problem(credentials: Credentials) -> str | None:
 def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], credentials: Credentials) -> int:
     from spellwarden_cli import userscan
     from spellwarden_cli.main import write_outputs
+    from spellwarden_cli.output import markdown
 
     as_of = args.as_of or datetime.now(UTC).date()
     fail_on = args.fail_on or "high"
@@ -308,7 +309,8 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
         outcome = upload_outcome(report, install_id=install_id, label=label, org=credentials.workstation_org,
                                  key=credentials.workstation_key, env=env, home=home, log=log)
         report = with_outcome(report, outcome, label=label)
-    write_outputs(report, outputs, stdout=sys.stdout)
+    # 1.30.1 (spec 5.2): the report line, hidden by --no-invite; no dashboard line on a workstation (`invite` stays False)
+    write_outputs(report, outputs, stdout=sys.stdout, links=markdown.MarkdownLinks(report=not getattr(args, "no_invite", False)))
     if not args.quiet:
         for fmt, path in outputs:
             if path is not None:

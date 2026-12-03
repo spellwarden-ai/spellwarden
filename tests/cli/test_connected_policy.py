@@ -60,7 +60,8 @@ def test_org_rules_document_is_applied_and_reported(make_repo, run_cli, tmp_path
     # text: the finding, then the connected line after the summary
     assert "high SW-ORG-010 skills/deploy/run.sh:2 Mentions the staging bastion" in text
     lines = text.rstrip("\n").splitlines()
-    assert lines[-2].endswith("failed at high")
+    assert lines[-3].endswith("failed at high")
+    assert lines[-2] == "False alarm or miss? Report it: https://github.com/spellwarden-ai/spellwarden/issues/new/choose"
     assert lines[-1] == ("Connected to Acme as gitlab:gitlab.com/acme/tools (oidc): 1 organisation rules (organisation rules, "
                          "chosen by the organisation), registry gate on, scope all")
     # SARIF carries the rule and the result, Markdown the section, Code Quality the check name
