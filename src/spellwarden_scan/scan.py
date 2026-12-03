@@ -181,7 +181,10 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     directory)` in the names of `files`: with them the result's `sha256` and `package_sha256` are the hosted registry's folded
     hashes (`identity.package_hashes`), relative to `root` and over the files under `root` only, computed before any file is
     read; an `identity.LinkRefused` (a `ValueError`) propagates and nothing is judged. Without them (the default) both are as
-    before, byte for byte."""
+    before, byte for byte: `sha256` then hashes every file as given, files outside `root` included, so it is not the hosted scan
+    hash of a package whose `files` hold more than its folder. A host that wants the hosted pair with or without links calls
+    `identity.package_hashes` (an empty `directory_links` gives the unfolded hosted pair; tests/test_1_30_1_identity.py,
+    `test_a1_without_links_the_hosted_no_link_values`), never this function's `sha256` (final review r0:F2)."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
     nested_roots = tuple(nested_roots)
