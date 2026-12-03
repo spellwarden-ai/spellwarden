@@ -66,7 +66,7 @@ def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport
     """The servers to probe, sorted by item, and the `unresolved` skips."""
     targets: list[ProbeTarget] = []
     skipped: list[ProbeReport] = []
-    for document in found.documents:
+    for document in (*found.documents, *found.code_documents):  # 1.31.0 (spec 6.5): servers declared in framework code too
         if document.error not in (None, "truncated"):
             continue
         for server in document.servers:

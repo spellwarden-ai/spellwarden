@@ -4,7 +4,7 @@ the baseline and the lock, and return the sorted `Report`. The three seams
 at the end are filled by Task 8 (baseline, lock) and Task 11 (probe)."""
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import date
@@ -18,7 +18,7 @@ from spellwarden_scan import (RULES_VERSION, Finding, OrgRuleBudget, RuleSet, __
                               scan_skill_package)
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
-from spellwarden_scan.model import SkillMeta
+from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import TextLimit
 
 from spellwarden_cli import agents as agents_module
@@ -355,7 +355,27 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         findings.extend(ReportFinding(finding, finding.location.path) for finding in result.findings)
         if result.truncated:
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more configuration findings were not kept"))
+    # 1.31.0 (spec 6.5, D38): the servers declared in framework code, in a call of their own, so the findings, caps and order of
+    # the configuration files above do not change; a finding's item is the entry's `mcp-server` item, since a source file is none
+    code = [document for document in found.code_documents if document.error in (None, "truncated")]
+    if code:
+        result = scan_agent_config(code, rules)
+        findings.extend(ReportFinding(finding, code_item(code, finding)) for finding in result.findings)
+        if result.truncated:
+            notices.append(Notice("findings_truncated", "", f"{result.truncated} more findings on MCP servers declared in "
+                                                            "framework code were not kept"))
     return findings
+
+
+def code_item(documents: Sequence[ConfigDocument], finding: Finding) -> str:
+    """The `mcp-server` item `<file>#<name>` of the entry a finding on framework code stands at: the entry of its document whose
+    line is the finding's line, the first in file order when a one-line map puts two servers on one line (spec 6.5)."""
+    for document in documents:
+        if document.path == finding.location.path:
+            for server in document.servers:
+                if server.line == finding.location.line:
+                    return f"{document.path}#{server.name}"
+    return finding.location.path
 
 
 LINT_GUIDE_URL = ("https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli"

@@ -126,6 +126,9 @@ def compute_lock(found: Discovery) -> dict:
     for skill in found.skills:
         items.append({"kind": "skill", "path": skill.path, "name": skill.name,
                       "sha256": _package_hash(skill.path, skill.files, skill.links, skill.own)})
+    for document in found.code_documents:  # 1.31.0 (spec 6.5, D25): each declaration's hash, no `document` item for its file
+        items.extend({"kind": "mcp-server", "path": f"{document.path}#{server.name}", "sha256": server.raw_sha256}
+                     for server in document.servers)
     for instruction in found.instruction_files:  # 1.13.0 (Phase 3 batch 1 spec 10.4): each file pinned by its name and bytes
         items.append({"kind": "instructions", "path": instruction.path, "format": instruction.format,
                       "sha256": canonical_sha256({instruction.name: instruction.content})})
@@ -338,7 +341,7 @@ def _warn(message: str) -> None:
 def _remote_servers(found: Discovery) -> list[tuple[str, str]]:
     """`(item, url)` of every remote server entry of a judged configuration document."""
     servers: list[tuple[str, str]] = []
-    for document in found.documents:
+    for document in (*found.documents, *found.code_documents):  # 1.31.0: servers declared in framework code too
         if document.error not in (None, "truncated"):
             continue
         for server in document.servers:
