@@ -9,7 +9,9 @@ registry gate. Since 1.1.0 it also compiles organisation rules
 (`compile_org_rule`), validates policy pack documents (`validate_pack`) and
 builds their exports (`build_export`). Since 1.14.0 `cyclonedx` writes CycloneDX 1.7
 documents (the scanner's `--format cyclonedx` and the hosted AI bill of materials). Since 1.15.0 `toolhash` computes the
-canonical listing and hashes of what a probed MCP server advertised (SW-MCP-012 and the lock file's probed pins)."""
+canonical listing and hashes of what a probed MCP server advertised (SW-MCP-012 and the lock file's probed pins). Since 1.31.0
+`codeservers` reads the MCP servers that agent framework code declares (LangChain and the OpenAI Agents SDK, in Python, notebooks,
+JavaScript and TypeScript) into configuration documents the `config` rules judge."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -25,6 +27,7 @@ from spellwarden_scan.agentconfig import (
 from spellwarden_scan import cyclonedx, frameworks, gate, identity, toolhash  # noqa: F401 (`spellwarden_scan.gate`, `.identity`: O3 spec 5.4; `.frameworks`: 1.13.0; `.cyclonedx`: 1.14.0; `.toolhash`: 1.15.0)
 from spellwarden_scan import lint  # noqa: F401 (`spellwarden_scan.lint`, the description lint: Phase 4 batch B spec 11.4, 1.17.0)
 from spellwarden_scan import analyzer  # noqa: F401 (`spellwarden_scan.analyzer`, the analyzer's interface: Phase 4 batch B spec 11.2)
+from spellwarden_scan import codeservers  # MCP servers declared in agent framework code (engine 1.31.0 spec 6.2)
 from spellwarden_scan.archive import REPOSITORY_LIMITS, ArchiveError, ArchiveLimits, list_zip, unpack_zip
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.deadline import Deadline, TimeLimit
@@ -81,4 +84,6 @@ __all__ = [
     "Deadline", "TimeLimit",
     # scan feedback fixes spec 4: added in 1.27.0
     "in_tests_or_fixtures",
+    # engine 1.31.0 spec 6.2: added in 1.31.0
+    "codeservers",
 ]
