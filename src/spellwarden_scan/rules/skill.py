@@ -2388,7 +2388,7 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
 # TypeScript unit only
 _JS_FILES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
 _JS_BLOCKS = frozenset(("js", "javascript", "ts", "typescript", "jsx", "tsx"))
-_REGEX_OPENERS = frozenset("=(,:[!&|?{};")
+_REGEX_OPENERS = frozenset("=(,:[!&|?{;")  # review 2, F-e: no `}`, `)` or `]`, after which a `/` divides
 _ENDS_IN_REFERENCE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);$")
 
 
@@ -2402,7 +2402,7 @@ def _regex_exec(line: str, start: int, previous: str = "") -> bool:
     """A9: the `exec(` at `start` follows `.` and a regex literal: `/.../` with optional flags right before the `.`, holding no
     unescaped `/`, whose opening `/` follows (after spaces) the line start, one of `_REGEX_OPENERS` or the word `return`.
     Hand-pass flag 11: no `/*` or `//` before the match on the line, a body that neither starts nor ends with `*`, and at the line's
-    start only when the line before (`previous`) is blank or ends a statement (`;`, `{` or `}`)."""
+    start only when the previous non-blank line (`previous`) ends in `;` or `{` (review 2, F-e)."""
     if line[start:start + 4] != "exec" or start < 3 or line[start - 1] != "." or "/*" in line[:start] or "//" in line[:start]:
         return False
     close = start - 2
@@ -2424,8 +2424,9 @@ def _regex_exec(line: str, start: int, previous: str = "") -> bool:
     before = line[:opening].rstrip()
     if not before:
         ended = previous.rstrip()
-        # review 2, F-b: a line that ends in an HTML character reference (`&amp;`) ends no statement
-        return not ended or (ended[-1] in ";{}" and _ENDS_IN_REFERENCE.search(ended[-40:]) is None)
+        # review 2, F-e: only after a previous non-blank line that ends in `;` or `{` (a blank line ends no statement; the file's
+        # first line has none before it); F-b: a line that ends in an HTML character reference (`&amp;`) ends no statement
+        return bool(ended) and ended[-1] in ";{" and _ENDS_IN_REFERENCE.search(ended[-40:]) is None
     return before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
 
 
@@ -2456,7 +2457,8 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             others = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
             firing, suppressed = _eval_matches(line, javascript, previous)
-            previous = line
+            if line.strip():
+                previous = line  # review 2, F-e: the previous non-blank line
             if not others and not firing:
                 excuse(package, "SW-SKL-014", path, number, suppressed)  # 1.30.0 (A9): a regex literal's .exec(
                 continue

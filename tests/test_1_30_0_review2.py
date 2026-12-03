@@ -203,3 +203,24 @@ def test_f_d_every_sw_skl_032_finding_of_1_29_1_on_a_fixed_seed_fuzz_stays_at_it
         now = {(f.location.path, f.location.line, f.fingerprint) for f in result if f.rule_id == "SW-SKL-032"}
         missing += [(number, *old) for old in case["found"] if tuple(old) not in now]
     assert missing == []
+
+
+# --- F-e: SW-SKL-014's regex literal opens only after an operator or a statement end, never after a closing brace ---------------
+
+@pytest.mark.parametrize("script", [
+    "const s = require('child_process');\nconst q = {} / 1 /s.exec(process.env.CMD);\n",
+    "const s = require('child_process');\nconst n = 4\n\n/ 2 /s.exec(process.env.CMD)\n",
+    "const s = require('child_process');\nconst o = {}\n/ 2 /s.exec(process.argv[2])\n",
+    "const s = require('child_process');\nif (x) {}\n\n/ 2 /s.exec(process.argv[2])\n",
+    "/ 2 /s.exec(process.argv[2])\n",
+])
+def test_f_e_a_division_read_as_a_regex_literal_keeps_the_finding(script):
+    assert [str(f.severity) for f in found({"scripts/run.js": script}, "SW-SKL-014")] == ["medium"], script
+
+
+@pytest.mark.parametrize("script", [
+    "const m = /a(b)/.exec(text);\n", "if (/a(b)/.exec(text)) {}\n", "x = 1;\n\n/a(b)/.exec(text)\n",
+    "function f() {\n/a(b)/.exec(text)\n}\n",
+])
+def test_f_e_a_regex_literal_after_an_operator_or_a_statement_end_gives_nothing(script):
+    assert found({"scripts/run.js": script}, "SW-SKL-014") == [], script

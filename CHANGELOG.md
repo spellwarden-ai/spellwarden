@@ -30,7 +30,9 @@ Dropped, each on a structural fact:
   front-matter `disallowed-tools` up to its first line that is no list item, a bracketed `deny` array of a `.json` file or a fenced
   `json`, `jsonc` or `yaml` block, or a block `deny:` key of a fenced `yaml` block only), by its position.
 - SW-SKL-014: `.exec(` on a regular-expression literal in a JavaScript or TypeScript unit, with no `/*` or `//` before it on the
-  line, a body that neither starts nor ends with `*`, and at a line's start only after a blank line or one that ends a statement.
+  line, a body that neither starts nor ends with `*`, opened after an operator, `(`, `[`, `,`, `:`, `{`, `;` or `return` (never
+  after `}`, `)` or `]`, where a `/` divides), and at a line's start only when the previous non-blank line ends in `;` or `{` (not in
+  an HTML character reference such as `&amp;`).
 - SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that names `enabled` once
   and sets it to the literal false (followed by `,` or `}`).
 - SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
