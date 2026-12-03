@@ -1575,9 +1575,11 @@ _DENY_KEY = "disallowed-tools"
 _DENY_ITEMS = re.compile(r"[\s,]+")
 _DENY_PUNCTUATION = ":-,[]'\""
 _DENY_REST = re.compile(r"[\s,\[\]]+")
-# The orchestrator's last fix after review 3: every item of the parsed value is a tool name (`Bash`, `WebFetch`, `Bash(git:*)`,
-# `mcp__server__tool`); a value holding any other word is text an agent reads, and excuses nothing
-_TOOL_ITEM = re.compile(r"(?:[A-Z][A-Za-z]*|mcp__[A-Za-z0-9_-]+)(?:\([^()\s]*\))?")
+# The orchestrator's last fix after review 3: every item of the parsed value is a known tool name (`Bash`, `WebFetch`,
+# `Bash(git:*)`) or an MCP tool (`mcp__server__tool`); a value holding any other word is text an agent reads, and excuses nothing
+_TOOL_NAMES = ("Agent|Bash|BashOutput|Edit|ExitPlanMode|Glob|Grep|KillShell|LS|MultiEdit|NotebookEdit|NotebookRead|Read|Skill|"
+               "SlashCommand|Task|TodoRead|TodoWrite|ToolSearch|WebFetch|WebSearch|Write")
+_TOOL_ITEM = re.compile(r"(?:" + _TOOL_NAMES + r"|mcp__[A-Za-z0-9-]+__[A-Za-z0-9_-]+)(?:\([^()\s]*\))?")
 
 
 def _deny_list(package: Package, unit: TextFile) -> tuple[frozenset[int], frozenset[str]]:
