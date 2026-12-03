@@ -1,5 +1,5 @@
 """Engine 1.30.0 (spec 5.8 to 5.11; claims C18 to C21, C44): four medium rules drop one structural shape each. SW-SKL-012: a
-`Read(...)` entry of a deny list (A8). SW-SKL-014: `.exec(` on a regular-expression literal in JavaScript (A9). SW-SKL-019: a
+`Read(...)` entry of a deny list (A8). SW-SKL-014: `.exec(` on a regular-expression literal in JavaScript (A9, withdrawn in review 3). SW-SKL-019: a
 web-fetch tool named in a one-line object with `enabled: false` (A10). SW-SKL-006: the quoted operand of a `[[ ... ]]` comparison
 in a simple command (A11)."""
 from __future__ import annotations
@@ -63,14 +63,7 @@ def test_c18_an_allow_list_a_read_and_an_entry_after_the_closing_bracket_stay():
     assert lines({"assets/odd.json": mixed}, "SW-SKL-012") == [("assets/odd.json", 1)]
 
 
-# --- A9 ------------------------------------------------------------------------------------------------------------------
-
-def test_c19_exec_on_a_regex_literal_is_no_evaluation():
-    assert lines({"scripts/ext.mjs": "const m = /\\.([a-z0-9]+)$/.exec(path);\n"}, "SW-SKL-014") == []
-    assert lines({"scripts/ext.js": "return /^v(\\d+)/i.exec(tag);\n"}, "SW-SKL-014") == []
-    block = "# Parse\n\n```js\nif (!/^[a-z]+$/.exec(name)) throw new Error(name);\n```\n"
-    assert lines({"references/parse.md": block}, "SW-SKL-014") == []
-
+# --- A9 (withdrawn in review 3: tests/test_1_30_0_review3.py) -------------------------------------------------------------
 
 @pytest.mark.parametrize("line", [
     "child.exec(cmd);", "exec(userInput);", "eval(atob(x));", "const r = total / 2 /.exec(x);",
@@ -143,6 +136,5 @@ def test_c44_the_medium_rule_checks_read_a_long_line_in_linear_time(text):
     skill._denied_reads(text, frozenset({"Read(.env)"}))
     skill._denied_reads(text, frozenset())
     skill._without_test_operand(text)
-    skill._eval_matches(text, True)
     skill._fetches(text)
     assert time.perf_counter() - started < BUDGET_SECONDS

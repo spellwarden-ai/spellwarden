@@ -78,20 +78,6 @@ def test_f_b_carry_a_second_match_the_folding_brings_out_on_an_excused_line_stay
     assert found({}, "SW-SKL-012", plain) == []  # only runs of spaces differ: the excuse is carried
 
 
-def test_f_b_carry_is_recorded_only_where_the_line_would_have_fired():
-    from spellwarden_scan.package import EXCUSED, Package
-
-    files = {"scripts/t.js": "const t = { name: 'web_fetch', enabled: false };\nconst m = /a(b)/.exec(text);\nlet x = 1;\n",
-             "scripts/h.sh": "#!/bin/bash\nif [[ \"$c\" == *\"rm -rf\"* ]]; then exit 2; fi\nif [[ $a == b ]]; then :; fi\n"}
-    package = Package.build(make_package({"SKILL.md": clean_md(), **files}))
-    for rule in (skill._skl_006, skill._skl_014, skill._skl_019):
-        assert list(rule(package)) == []
-    recorded = package.shared.get(EXCUSED, {})
-    assert sorted((rule, path, line) for rule, path, line in recorded) == [
-        ("SW-SKL-006", "scripts/h.sh", 2), ("SW-SKL-014", "scripts/t.js", 2), ("SW-SKL-019", "scripts/t.js", 1)]
-    assert all(keys for keys in recorded.values())
-
-
 @pytest.mark.parametrize("files", [
     {"scripts/run.sh": "#!/bin/sh\nAGENT=\"$1\"\n\"$AGENT\" -p \"$2\" --yes  # skip confirmation\n"},
     {"scripts/run.sh": "#!/bin/sh\n$CMD -p x --yes  # skip confirmation\n"},
@@ -170,7 +156,7 @@ def test_f_d_every_sw_skl_032_finding_of_1_29_1_on_a_fixed_seed_fuzz_stays_at_it
     assert missing == []
 
 
-# --- F-e: SW-SKL-014's regex literal opens only after an operator or a statement end, never after a closing brace ---------------
+# --- F-e: SW-SKL-014's regex literal (A9 withdrawn in review 3, so a division reads as in 1.29.1) -------------------------------
 
 @pytest.mark.parametrize("script", [
     "const s = require('child_process');\nconst q = {} / 1 /s.exec(process.env.CMD);\n",
@@ -185,14 +171,6 @@ def test_f_d_every_sw_skl_032_finding_of_1_29_1_on_a_fixed_seed_fuzz_stays_at_it
 ])
 def test_f_e_a_division_read_as_a_regex_literal_keeps_the_finding(script):
     assert [str(f.severity) for f in found({"scripts/run.js": script}, "SW-SKL-014")] == ["medium"], script
-
-
-@pytest.mark.parametrize("script", [
-    "const m = /a(b)/.exec(text);\n", "if (/a(b)/.exec(text)) {}\n", "x = 1; /a(b)/.exec(text)\n",
-    "function f() { return /a(b)/.exec(text)\n}\n",
-])
-def test_f_e_a_regex_literal_after_an_operator_or_a_statement_end_gives_nothing(script):
-    assert found({"scripts/run.js": script}, "SW-SKL-014") == [], script
 
 
 # --- F-f: SW-SKL-007's Invoke-Expression ( form needs a fetch word, not a fetch word's letters inside another word -------------

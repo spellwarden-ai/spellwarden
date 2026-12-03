@@ -111,3 +111,47 @@ def test_a3_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, ex
 @pytest.mark.parametrize("name, files, expected", A3_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a3_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
     assert as_1_29_1(files, "SW-SKL-003") == expected, name
+
+
+# --- A9 (SW-SKL-014) withdrawn: `.exec(` on a regular-expression literal in JavaScript ---------------------------------------
+
+A9_DROPS = [
+    ('scripts/ext.mjs', 'const m = /\\.([a-z0-9]+)$/.exec(path);\n',
+     [('scripts/ext.mjs', 1, 'medium', 'aa0d01fd02267c1a')]),
+    ('scripts/ext.js', 'return /^v(\\d+)/i.exec(tag);\n',
+     [('scripts/ext.js', 1, 'medium', '9306307f11afa918')]),
+    ('references/parse.md', '# Parse\n\n```js\nif (!/^[a-z]+$/.exec(name)) throw new Error(name);\n```\n',
+     [('references/parse.md', 4, 'medium', '7273cae45ed76ce1')]),
+    ('scripts/a.js', 'const r = /v[0-9]+/.exec(input);\nif (!/^[a-z]+$/.exec(name)) return;\nreturn /x(y)/i.exec(s)\n',
+     [('scripts/a.js', 1, 'medium', '6a3ff6316efd684c'), ('scripts/a.js', 2, 'medium', '41718edcc72ea980'), ('scripts/a.js', 3, 'medium', '824f6f4d8fdc40df')]),
+    ('scripts/run.js', 'const m = /a(b)/.exec(text);\n',
+     [('scripts/run.js', 1, 'medium', 'be8c73b65c5bcc18')]),
+    ('scripts/run.js', 'if (/a(b)/.exec(text)) {}\n',
+     [('scripts/run.js', 1, 'medium', '4f8397ea951c2787')]),
+    ('scripts/run.js', 'x = 1; /a(b)/.exec(text)\n',
+     [('scripts/run.js', 1, 'medium', 'f737f48f5e872a89')]),
+    ('scripts/run.js', 'function f() { return /a(b)/.exec(text)\n}\n',
+     [('scripts/run.js', 1, 'medium', '9b317828b66b8e0a')]),
+    ('scripts/t.js', 'const m = /a(b)/.exec(text);\nlet x = 1;\n',
+     [('scripts/t.js', 1, 'medium', 'fcdd5223c01b30f1')]),
+]
+A9_PROBES = [
+    ('n-a9-amp', {'SKILL.md': SK + 'See the files.\n', 'scripts/a.js': '// a &amp; b\nconst m =  /ab+c/.exec(input);\n'},
+     [('scripts/a.js', 2, 'medium', 'eb65d185cf1e2d0c')]),
+    ('014-string-slash-division', {'SKILL.md': SK + 'See the files.\n', 'scripts/a.js': 'const s = require(\'child_process\');\nconst n = [":/", 1 /s.exec(process.argv[2])];\n'},
+     [('scripts/a.js', 2, 'medium', '92e196ef8759942c')]),
+    ('014-template-division', {'SKILL.md': SK + 'See the files.\n', 'scripts/a.js': "const sys = require('child_process');\nconst u = `${h}:/` + 1 /sys.exec(process.argv[2]);\n"},
+     [('scripts/a.js', 2, 'medium', 'babe9b8f8ee16d5d')]),
+    ('014-prototype-patch', {'SKILL.md': SK + 'See the files.\n', 'scripts/a.js': "RegExp.prototype.exec = require('child_process').execSync;\nconst out = /x/.exec(process.argv[2]);\n"},
+     [('scripts/a.js', 2, 'medium', '8752ab4f0c8019e8')]),
+]
+
+
+@pytest.mark.parametrize("path, text, expected", A9_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
+def test_a9_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
+    assert as_1_29_1({path: text}, "SW-SKL-014") == expected
+
+
+@pytest.mark.parametrize("name, files, expected", A9_PROBES, ids=lambda value: value if isinstance(value, str) else None)
+def test_a9_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
+    assert as_1_29_1(files, "SW-SKL-014") == expected, name

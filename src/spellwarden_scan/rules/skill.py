@@ -1947,62 +1947,9 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
     return bool(kind) and kind != "shell"
 
 
-# 1.30.0 (spec 5.9, A9): `.exec(` called on a JavaScript regular-expression literal is `RegExp.prototype.exec`, in a JavaScript or
-# TypeScript unit only
-_JS_FILES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
-_JS_BLOCKS = frozenset(("js", "javascript", "ts", "typescript", "jsx", "tsx"))
-_REGEX_OPENERS = frozenset("=(,:[!&|?{;")  # review 2, F-e: no `}`, `)` or `]`, after which a `/` divides
-
-
-def _javascript(unit: TextFile | CodeBlock) -> bool:
-    if isinstance(unit, CodeBlock):
-        return unit.language in _JS_BLOCKS
-    return unit.path.lower().endswith(_JS_FILES)
-
-
-def _regex_exec(line: str, start: int) -> bool:
-    """A9: the `exec(` at `start` follows `.` and a regex literal: `/.../` with optional flags right before the `.`, holding no
-    unescaped `/`, whose opening `/` follows (after spaces) one of `_REGEX_OPENERS` or the word `return` on the same line.
-    Hand-pass flag 11: no `/*` or `//` before the match on the line and a body that neither starts nor ends with `*`. Review 2,
-    F-e: never at a line's start (the previous line's `;` or `{` may stand in a comment: `const n = 4 // ok;`)."""
-    if line[start:start + 4] != "exec" or start < 3 or line[start - 1] != "." or "/*" in line[:start] or "//" in line[:start]:
-        return False
-    close = start - 2
-    while close >= 0 and line[close] in "dgimsuvy":
-        close -= 1
-    if close < 1 or line[close] != "/":
-        return False
-    opening = close - 1
-    while opening >= 0:
-        if line[opening] == "/":
-            slashes = 0
-            while opening - slashes - 1 >= 0 and line[opening - slashes - 1] == "\\":
-                slashes += 1
-            if slashes % 2 == 0:
-                break
-        opening -= 1
-    if opening < 0 or opening == close - 1 or line[opening + 1] == "*" or line[close - 1] == "*":
-        return False
-    before = line[:opening].rstrip()
-    if not before:
-        return False
-    return before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
-
-
-def _eval_matches(line: str, javascript: bool) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
-    """`(firing, suppressed)`: the `construct` keys of the `_EVAL_NONLITERAL` matches of the line that fire and of those A9 suppressed
-    (a regex literal's `.exec(` in a JavaScript unit). Past `_CHECKS_PER_LINE` matches, `BOUND` fires (it fails closed)."""
-    firing: list[tuple[int, str]] = []
-    suppressed: list[tuple[int, str]] = []
-    for count, match in enumerate(_EVAL_NONLITERAL.finditer(line)):
-        if count >= _CHECKS_PER_LINE:
-            firing.append(BOUND)
-            break
-        key = construct(line, match.start(), match.end())
-        (suppressed if javascript and _regex_exec(line, match.start()) else firing).append(key)
-    return firing, suppressed
-
-
+# 1.30.0: A9 (`.exec(` on a JavaScript regular-expression literal) is withdrawn after two independent reviews of the hand pass:
+# bypassed by a division read as a literal's opening slash after a string or template that ends in `/`, and by a patched
+# `RegExp.prototype.exec`. SW-SKL-014 reads as 1.29.1 did.
 def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
@@ -2010,17 +1957,11 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     1.28.0 read them: every check but the base64 and hex runs."""
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
-        javascript = _javascript(unit)
         for path, number, line in _numbered(unit):
-            others = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
-            firing, suppressed = _eval_matches(line, javascript)
-            if not others and not firing:
-                excuse(package, "SW-SKL-014", path, number, suppressed)  # 1.30.0 (A9): a regex literal's .exec(
-                continue
-            if not others and isinstance(package, View) and carried(package, "SW-SKL-014", path, number, firing):
-                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
-            yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
+            fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
+            if fires:
+                yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
 
 # --- SW-SKL-015 and SW-SKL-031 --------------------------------------------------------------------
