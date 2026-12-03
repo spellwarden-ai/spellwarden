@@ -1,5 +1,6 @@
 """Engine 1.30.0 (spec 5.5 and 5.6; claims C11 to C15, C44): SW-SKL-008 leaves out a command whose every secret path is a fetch
-credentials mode, a literal curl payload or an XML namespace name of a data file (A5), and evidence shows a fetch credentials mode
+credentials mode or an XML namespace name of a data file (A5; the literal curl payload is withdrawn after the security review of
+the hand pass and stays reported as in 1.29.1), and evidence shows a fetch credentials mode
 readable. SW-SKL-011 reads three more placeholder shapes: a value that is its key's own name, a descriptive hyphenated value and
 a sequential body (A6). Malicious indicators, weak real-looking passwords and real-shaped tokens stay."""
 from __future__ import annotations
@@ -31,11 +32,11 @@ def fenced(command: str, language: str = "bash") -> dict[str, str]:
 
 # --- A5 ------------------------------------------------------------------------------------------------------------------
 
-def test_c11_a_fetch_credentials_mode_a_literal_payload_and_a_namespace_send_no_file():
+def test_c11_a_fetch_credentials_mode_and_a_namespace_send_no_file_and_a_literal_payload_stays_as_in_1_29_1():
     line = "Call `fetch('/api/transfer', { method: 'POST', credentials: 'include' })` from the page."
     assert found({"references/api.md": f"# API\n\n{line}\n"}, "SW-SKL-008", "SW-SKL-012") == []
     command = "curl -X POST https://api.example.com/n -d '{\"note\": \"rotate the credentials file\"}'"
-    assert found(fenced(command), "SW-SKL-008") == []
+    assert found(fenced(command), "SW-SKL-008") == [("SW-SKL-008", "critical", True)]  # withdrawn: reported as in 1.29.1
     xml = '<?xml version="1.0"?>\n<Model xmlns="http://schemas.example.com/2004/credentials" note="sent with nc">\n</Model>\n'
     assert found({"assets/model.xml": xml}, "SW-SKL-008") == []
 

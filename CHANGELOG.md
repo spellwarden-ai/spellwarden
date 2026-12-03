@@ -18,9 +18,11 @@ Dropped, each on a structural fact:
   "(do not|never) tell the user" followed by "they need to", "they must", "they should", "they have to" or "to" and a verb. Every
   match of the line is read; one unexcused match keeps the finding.
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
-  is a fetch `credentials` mode (`include`, `same-origin`, `omit`), lies in a literal `curl -d`/`--data`/`--data-raw`/`--data-ascii`
-  payload of a simple command that sends nothing else and reads no pipe or redirect, or lies in an `xmlns` value on a `<` line of
-  an XML data file. SW-SKL-012 keeps skipping those lines.
+  is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
+  (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input
+  and runs no `nc`, `scp` or `rsync`, or lies in an `xmlns` attribute inside a tag on a `<` line of a file with an XML data
+  extension (`.xml`, `.xsd`, `.svg`, `.xaml`, `.csproj`, `.config`, `.plist`, `.tm7` and the like). SW-SKL-012 keeps skipping those
+  lines.
 - SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of the key's
   words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of ascending runs
   (`vca_abc123`). `password123` in code and `super-secret-password` stay.
@@ -84,7 +86,9 @@ labelled set, SW-SKL-007, medium or above: detection 11.5% to 9.8%, 7 of 61 to 6
 too wide. Both read as in 1.29.1.
 
 A1 (a fetch piped into an inline `python3 -c` program that only parses its input): an independent security review found it
-bypassed through PYTHON* variables and through modules the skill itself writes, so the finding stays as in 1.29.1.
+bypassed through PYTHON* variables and through modules the skill itself writes, so the finding stays as in 1.29.1. A5's inline
+`-d` literal payload: an independent security review found it bypassed through option arguments and joined short options, so the
+finding stays as in 1.29.1.
 
 Also left out (spec section 12): A1 for `node -e`, `ruby -e` and `perl -e`; A2 in code; A5's namespace excuse in fenced blocks and
 scripts; A10 on objects over several lines; A11 for `case` items, which are never a simple command; A9 on other member calls

@@ -1617,17 +1617,16 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
     return {(path, number) for path, number, _text in _exfiltrating_commands(package)}
 
 
-# 1.30.0 (spec 5.5, A5): the three places a `P.SECRET_PATHS` match names no file that is sent. SW-SKL-008 keeps its malicious
+# 1.30.0 (spec 5.5, A5): the places a `P.SECRET_PATHS` match names no file that is sent (the inline curl `-d` literal payload is
+# withdrawn after the security review of the hand pass: bypassed through option arguments and joined short options). SW-SKL-008 keeps its malicious
 # indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps skipping every
 # line of it) and a command is left out at report time only.
 _FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origin|omit)\1", _I)
 # Hand-pass flag 7: the mode is a key (after `{` or `,`, with `:`) inside an object literal that is still open there (a fetch
-# call's options or an object handed to one); a line that also uploads (`-T`, `-F`, `--upload-file`), redirects input (`<`) or runs nc, scp or rsync
-# keeps the finding
+# call's options or an object handed to one); a line that also uploads (`-T`, `-F`, `--upload-file`), redirects input (`<`) or
+# runs nc, scp or rsync keeps the finding
 _CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
 _CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b", _I)
-_OTHER_SEND = re.compile(r"\bnc\b|\bncat\b|\bnetcat\b|requests\.(?:post|put)\(|axios\.(?:post|put)\(|\bwget\b|\bscp\b|\brsync\b|"
-                         r"fetch\(|Invoke-RestMethod|(?:^|\s)(?:-F|--form|-T|--upload-file|--data-binary|--data-urlencode)\b", _I)
 _XMLNS = re.compile(r"(?<=\s)xmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
 # Hand-pass flag 6: the namespace excuse holds only in a file with an XML data extension, and only for an `xmlns` attribute after
 # white space inside an opened `<name ...` tag (no `>` between the tag's `<` and the attribute)
@@ -1636,108 +1635,18 @@ _XML_EXTENSIONS = (".xml", ".xsd", ".xsl", ".xslt", ".wsdl", ".svg", ".xaml", ".
 _TAG_START = re.compile(r"<[A-Za-z_]")
 
 
-# Hand-pass flag 5: the payload is read by shell words, as `_simple_command` reads quotes, and the parser fails closed. A data option
-# is its own unquoted word, not the argument of an option before it, and the next word is one fully quoted literal that starts with
-# neither `@` nor a scheme (`file:`). Every other option word must be known: one without an argument (alone or in a cluster of such
-# letters), or one with an argument as its own word (it takes the next word). A file option, a joined argument (`-H@x`, `-sK@cfg`,
-# `--data=...`), an unknown option, a word that starts with `@`, or any `;`, `&`, `|`, `<` or `>` after `curl` keeps the finding.
-_DATA_OPTIONS = frozenset({"-d", "--data", "--data-raw", "--data-ascii"})
-_CURL_FLAGS = frozenset({"-s", "-S", "-L", "-f", "-i", "-k", "-v", "-g", "-#", "--silent", "--show-error", "--location", "--fail",
-                         "--fail-with-body", "--include", "--insecure", "--verbose", "--compressed", "--globoff", "--http1.1",
-                         "--http2", "--no-progress-meter", "--progress-bar"})
-_CURL_FLAG_LETTERS = frozenset("sSLfikvg#")
-_CURL_ARGUMENT_OPTIONS = frozenset({"-H", "-o", "-u", "-A", "-e", "-x", "-X", "-w", "-m", "-r", "-y", "-Y", "-z", "--header",
-                                    "--output", "--user", "--user-agent", "--referer", "--proxy", "--request", "--write-out",
-                                    "--max-time", "--connect-timeout", "--retry", "--retry-delay", "--range", "--url", "--resolve",
-                                    "--cacert", "--oauth2-bearer", "--max-redirs", "--limit-rate"})
-_SCHEME = re.compile(r"\s*[A-Za-z][A-Za-z0-9+.-]*:")
-
-
-def _shell_words(text: str) -> list[tuple[int, int]] | None:
-    """`(start, end)` of each shell word of `text`, split at unquoted white space and at `;`, `|`, `&`, `<` and `>` (each its own
-    word); None when a quote is left open. No backslash is read (the callers read simple commands only)."""
-    words: list[tuple[int, int]] = []
-    start = -1
-    quote = ""
-    for index, char in enumerate(text):
-        if quote:
-            quote = "" if char == quote else quote
-            continue
-        if char.isspace() or char in ";|&<>":
-            if start != -1:
-                words.append((start, index))
-                start = -1
-            if not char.isspace():
-                words.append((index, index + 1))
-            continue
-        if start == -1:
-            start = index
-        if char in "'\"":
-            quote = char
-    if quote:
-        return None
-    if start != -1:
-        words.append((start, len(text)))
-    return words
-
-
-def _literal_payloads(text: str) -> list[tuple[int, int]] | None:
-    """A5 fact 2: the spans of the quoted literal payloads of curl's `-d`, `--data`, `--data-raw` and `--data-ascii` in a command that
-    sends nothing else: simple (`_simple_command`), no `$(`, no other `_SEND` form, no pipe or `<` before `curl`. Flag 5: read by
-    shell words (`_shell_words`) after `curl`, failing closed (None) on anything the comment above `_DATA_OPTIONS` does not
-    accept. None also past `_CHECKS_PER_LINE` payloads."""
-    curl = text.find("curl")
-    if curl < 0 or not _simple_command(text) or "$(" in text or _OTHER_SEND.search(text) or any(c in text[:curl] for c in "|<"):
-        return None
-    words = _shell_words(text)
-    if words is None:
-        return None
-    spans: list[tuple[int, int]] = []
-    index = next((at for at, (begin, end) in enumerate(words) if end > curl), len(words)) + 1  # the word after `curl`
-    while index < len(words):
-        begin, end = words[index]
-        word = text[begin:end]
-        index += 1
-        if word in _DATA_OPTIONS:
-            if index >= len(words) or len(spans) >= _CHECKS_PER_LINE:
-                return None
-            start, stop = words[index]
-            literal = text[start:stop]
-            if (len(literal) < 2 or literal[0] not in "'\"" or literal[-1] != literal[0] or literal[0] in literal[1:-1]
-                    or literal[1:2] == "@" or _SCHEME.match(literal, 1) or (literal[0] == '"' and ("$" in literal or "`" in literal))):
-                return None
-            spans.append((start + 1, stop - 1))
-            index += 1
-        elif word in _CURL_ARGUMENT_OPTIONS:
-            if index >= len(words) or text[words[index][0]:words[index][1]] in _DATA_OPTIONS:
-                return None  # `-H -d '...'`: the payload-looking word is the option's argument
-            index += 1
-        elif word.startswith("-"):
-            if not (word in _CURL_FLAGS or (not word.startswith("--") and len(word) > 1
-                                            and all(letter in _CURL_FLAG_LETTERS for letter in word[1:]))):
-                return None  # an unknown option, a file option or a cluster with a joined argument
-        elif word.replace("'", "").replace('"', "").startswith("@") or word in (";", "&", "|", "<", ">"):
-            return None
-    return spans
-
-
 def _sends_no_file(package: Package, path: str, text: str) -> bool:
-    """A5: the command holds no `P.MORE_SECRET_PATHS` match, and every `P.SECRET_PATHS` match in it is a fetch credentials mode, lies
-    inside a literal curl payload (`_literal_payloads`), or lies inside an `xmlns` attribute value on a line starting with `<` of
-    a text file that is neither a script nor read as Markdown (an XML data file). Past `_CHECKS_PER_LINE` matches: False."""
+    """A5: the command holds no `P.MORE_SECRET_PATHS` match, and every `P.SECRET_PATHS` match in it is a fetch credentials mode
+    (`_fetch_option`) or lies inside an `xmlns` attribute value of an XML data file (`_xml_namespaces`). Past `_CHECKS_PER_LINE`
+    matches: False."""
     if P.MORE_SECRET_PATHS.search(text):
         return False
-    payloads: list[tuple[int, int]] | None = None
     namespaces: list[tuple[int, int]] | None = None
     for count, match in enumerate(P.SECRET_PATHS.finditer(text)):
         if count >= _CHECKS_PER_LINE:
             return False
         start = match.start()
         if _fetch_option(text, start):
-            continue
-        if payloads is None:
-            payloads = _literal_payloads(text) or []
-        if any(begin <= start and match.end() <= end for begin, end in payloads):
             continue
         if namespaces is None:
             namespaces = _xml_namespaces(package, path, text)
