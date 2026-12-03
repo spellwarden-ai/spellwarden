@@ -19,10 +19,10 @@ Dropped, each on a structural fact:
   docstring line of a script with a known extension that only repeats what a code line of the same file is reported for (the code
   line stays; a `#` line of a here-document body is content, never such a comment). A flag list that names no command, such as the
   table row `| --force, -f | Skip confirmation prompt |`, reads as in 1.29.1 (that row stays low).
-- SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
-  is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
-  (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input
-  and runs no `nc`, `scp` or `rsync`. SW-SKL-012 keeps skipping those lines.
+- SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret
+  path is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
+  (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input,
+  runs no `nc`, `scp` or `rsync`, holds no `@` and names no `curl` or `wget`. SW-SKL-012 keeps skipping those lines.
 - SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of at
   least one of the key's words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of
   ascending runs (`vca_abc123`). `password123` in code, `super-secret-password` and a hyphenated value of descriptors only

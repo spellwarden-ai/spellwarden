@@ -1691,7 +1691,10 @@ _FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origi
 # call's options or an object handed to one); a line that also uploads (`-T`, `-F`, `--upload-file`), redirects input (`<`) or
 # runs nc, scp or rsync keeps the finding
 _CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
-_CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b", _I)
+# review 2 (the review's c5 probe): an `@` (a curl file argument, `--data-binary @{,credentials:'include'}` built by brace
+# expansion) or a `curl`/`wget` word on the line keeps the finding too
+_CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|@|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b|"
+                                  r"\bcurl\b|\bwget\b", _I)
 
 
 def _sends_no_file(text: str) -> bool:
