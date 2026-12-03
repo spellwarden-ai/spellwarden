@@ -486,8 +486,15 @@ def test_the_request_for_a_skill_is_the_one_measured_for_analyzer_version_2():
     reads beyond skills and must leave this request as it is."""
     import hashlib
 
+    import inspect
+
+    from spellwarden_cli.model_client import ModelClient
+
     req = request(executable_paths=frozenset({"skills/deploy/run"}))
     assert analyzer.ANALYZER_VERSION == "2"
+    # review B11: the first call's parameters are part of the request: the answer's cap and temperature 0
+    assert analyzer.ANALYZER_MAX_TOKENS == 4096 and analyzer.ANALYZER_MAX_BYTES == 120_000
+    assert inspect.signature(ModelClient.complete).parameters["temperature"].default == 0
     assert hashlib.sha256(req.system.encode("utf-8")).hexdigest() == (
         "2ca9f11ab1e3a1c4952bcb307826c39892d61b11916487589809e0d81c2c6944")
     assert hashlib.sha256(req.user.encode("utf-8")).hexdigest() == (

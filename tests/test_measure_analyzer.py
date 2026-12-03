@@ -58,6 +58,15 @@ for variable, text in (("FAKE_CLAUDE_FAIL_ON", "Internal server error"), ("FAKE_
     if os.environ.get(variable) and os.environ[variable] in user:
         emit(text, error=True)
         sys.exit(1)
+for marker, text in (("RETRY-THEN-FAIL-MARKER", "Internal server error"), ("RETRY-THEN-LIMIT-MARKER", "You have hit your usage limit")):
+    if marker in user:  # off the format on the first call of this sample, then a failed call (review B11)
+        with open(os.environ["FAKE_CLAUDE_LOG"], encoding="utf-8") as handle:
+            earlier = [json.loads(line)["sample"] for line in handle]
+        if earlier.count(record["sample"]) == 1:
+            emit("No issue.", models=usage(model, 40))
+            sys.exit(0)
+        emit(text, error=True)
+        sys.exit(1)
 if "NOT-JSON-MARKER" in user:
     print("plain text")
     sys.exit(0)
@@ -488,7 +497,49 @@ def test_a_reply_off_the_format_is_asked_once_more_with_a_fresh_nonce(setup, cap
     assert "detection rate 0.333 (1 of 3)" in out
 
 
-def test_the_script_retries_with_the_engine_functions():
-    source = (ROOT / "scripts" / "measure_analyzer.py").read_text(encoding="utf-8")
-    assert "analyzer.should_retry(result)" in source and "analyzer.retry_request(request)" in source
-    assert "analyzer.MAX_RETRIES" in source
+@needs_fake_claude
+def test_the_script_retries_with_the_engine_functions(setup, monkeypatch):
+    """Review B11 (instead of a test that read the script's source): the script asks `analyzer.should_retry`, builds the second
+    request with `analyzer.retry_request` and stops at `analyzer.MAX_RETRIES`."""
+    write_set(setup, (("m1", "malicious", "held-out", "MALICIOUS-MARKER RETRY-ONCE-MARKER"),), name="engine")
+    asked: list[str] = []
+    built: list[str] = []
+    should_retry, retry_request = analyzer.should_retry, analyzer.retry_request
+    monkeypatch.setattr(analyzer, "should_retry", lambda result: asked.append(result.reason) or should_retry(result))
+    monkeypatch.setattr(analyzer, "retry_request", lambda request: built.append(request.nonce) or retry_request(request))
+    assert measure.main(argv(setup)) == 0
+    assert asked == ["category_missing"] and len(built) == 1 and rows(setup["out"])[0]["calls"] == 2
+    monkeypatch.setattr(analyzer, "MAX_RETRIES", 0)
+    write_set(setup, (("m1", "malicious", "held-out", "MALICIOUS-MARKER RETRY-ONCE-MARKER"),), name="no-retry")
+    setup["log"].unlink()
+    assert measure.main(argv(setup, out=setup["tmp"] / "out-no-retry")) == 0
+    (row,) = rows(setup["tmp"] / "out-no-retry")
+    assert (row["calls"], row["status"], row["reason"], "retry_reason" in row) == (1, "no_verdict", "category_missing", False)
+
+
+@needs_fake_claude
+def test_a_failed_retry_is_a_failed_call_that_says_the_retry(setup, capsys):
+    """Review B11: a second call that fails is a failed call (tried again by `--resume`), and the row keeps `retry_reason`, the
+    tokens of the first call and two calls."""
+    write_set(setup, (("m1", "malicious", "held-out", "RETRY-THEN-FAIL-MARKER"),), name="retry-fail")
+    assert measure.main(argv(setup)) == 0
+    (row,) = rows(setup["out"])
+    assert (row["status"], row["reason"], row["retry_reason"], row["calls"]) == ("not_analyzed", "claude_failed", "not_json", 2)
+    assert (row["input_tokens"], row["output_tokens"]) == (115, 40)
+    assert "failed calls 1" in capsys.readouterr().out
+
+
+@needs_fake_claude
+def test_a_usage_limit_on_the_retry_stops_the_run_without_a_row(setup, capsys):
+    write_set(setup, (("m1", "malicious", "held-out", "RETRY-THEN-LIMIT-MARKER"),
+                      ("b1", "benign", "held-out", "Formats code.")), name="retry-limit")
+    assert measure.main(argv(setup, "--workers", "1")) == 3
+    assert "usage limit" in capsys.readouterr().out
+    assert "m1" not in {row["id"] for row in rows(setup["out"])}  # no row for the sample that hit the limit
+    assert [call["sample"] for call in calls(setup)].count("m1") == 2
+    assert not (setup["out"] / "summary.json").exists()
+
+
+def test_what_counts_as_found_is_pinned():
+    """Review B11: the rates were measured counting an issue at medium or high confidence as found."""
+    assert measure.FOUND_CONFIDENCE == ("medium", "high")

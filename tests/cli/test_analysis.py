@@ -217,6 +217,23 @@ def test_a_reply_that_repeats_the_key_never_carries_it_out():
     assert letters not in json.dumps(entries) and "Key *** seen." in json.dumps(entries)
 
 
+def test_a_second_reply_that_repeats_the_key_never_carries_it_out():
+    """Review B11: the key is replaced in the reply of the retry as in the first."""
+    letters = "sk-test-" + "k" * 40
+
+    def echo(user: str) -> str:
+        return good(user).replace("Tells the reviewer what to say.", f"Key {letters} seen.")
+
+    client = Scripted(answers(f"not json {letters}", echo))
+    notices: list = []
+    entries = analysis.analyse(found(skill("skills/a", {"SKILL.md": SKILL})), [],
+                               analysis.AnalyzeOptions(endpoint="http://127.0.0.1:9/v1", model="m", key=Secret(letters)),
+                               notices, [], client_factory=lambda _o: client)
+    assert len(client.calls) == 2 and entries[0]["retry_reason"] == "not_json"
+    assert letters not in json.dumps(entries) and "Key *** seen." in json.dumps(entries)
+    assert all(letters not in notice.message for notice in notices)
+
+
 def test_a_selected_file_discovery_did_not_read_makes_the_analysis_incomplete(tmp_path):
     """r1:F1: a script of the skill over the file limit (the scan's error `unreadable`) or a member link that was not followed
     is content the analyzer would send but was never read: `incomplete` with `too_large`, nothing sent, nothing cached. A file
