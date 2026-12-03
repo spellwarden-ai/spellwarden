@@ -74,3 +74,36 @@ source = { registry = "https://pypi.org/simple" }
 def test_uv_lock_workspace_members_are_skipped_and_other_editables_still_count():
     result = read_manifest("uv.lock", UV_WORKSPACE.encode())
     assert deps(result) == [("sw-fixture-left", "1.2.0", 27)] and result.not_registry == 1
+
+
+# --- r0:F2: Poetry and PDM tables without their lock ------------------------------------------------------------------------------
+
+POETRY_ONLY = """[tool.poetry]
+name = "sw-fixture-app"
+
+[tool.poetry.dependencies]
+python = "^3.11"
+sw-fixture-left = "1.2.0"
+
+[tool.poetry.group.test.dependencies]
+sw-fixture-dev = "^0.1"
+
+[tool.poetry.group.empty.dependencies]
+
+[tool.pdm.dev-dependencies]
+lint = ["sw-fixture-lint==1.0.0"]
+"""
+
+
+def test_a_pyproject_names_the_poetry_and_pdm_tables_it_does_not_read():
+    result = read_manifest("pyproject.toml", POETRY_ONLY.encode())
+    assert result.error is None and result.dependencies == ()
+    assert result.not_read == ("[tool.poetry.dependencies]", "[tool.poetry.group.test.dependencies]",
+                               "[tool.pdm.dev-dependencies]")
+
+
+def test_a_poetry_table_with_python_only_or_none_is_nothing_left_unread():
+    text = '[project]\nname = "x"\ndependencies = ["sw-fixture-left==1.2.0"]\n[tool.poetry.dependencies]\npython = "^3.11"\n'
+    result = read_manifest("pyproject.toml", text.encode())
+    assert deps(result) == [("sw-fixture-left", "1.2.0", 3)] and result.not_read == ()
+    assert read_manifest("pyproject.toml", b'[tool.pdm]\ndistribution = true\n').not_read == ()

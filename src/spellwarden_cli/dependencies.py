@@ -147,6 +147,16 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         if result.not_registry:
             notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.not_registry, 'entry', 'entries')} name no "
                                   "registry version (a path, a link, a URL or a git source); not looked up"))
+        poetry = [table for table in result.not_read if table.startswith("[tool.poetry")]
+        pdm = [table for table in result.not_read if table.startswith("[tool.pdm")]
+        if poetry or pdm:
+            collected.unread_sources += 1  # dependencies the file names that are not looked up: never "complete" (r0:F2)
+        if poetry:
+            notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(poetry)} are not read: Poetry's "
+                                  "versions are known only from a poetry.lock beside the file; not looked up"))
+        if pdm:
+            notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(pdm)} are not read: the scanner "
+                                  "reads neither PDM's tables nor pdm.lock; not looked up"))
         for named in result.includes:
             _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
 

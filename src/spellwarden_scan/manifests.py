@@ -91,8 +91,8 @@ class _Collector:
         self._count()
         self.not_registry += 1
 
-    def result(self, includes: tuple[str, ...] = ()) -> ManifestRead:
-        return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes)
+    def result(self, includes: tuple[str, ...] = (), not_read: tuple[str, ...] = ()) -> ManifestRead:
+        return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes, not_read)
 
 
 def read_manifest(path: str, content: bytes, *, as_format: str | None = None) -> ManifestRead:
@@ -454,7 +454,30 @@ def _pyproject(path: str, text: str) -> ManifestRead:
             if line is not None:
                 cursors[header] = end
             _requirement(found, item, line)
-    return found.result()
+    return found.result(not_read=_tables_not_read(document))
+
+
+def _tables_not_read(document: dict) -> tuple[str, ...]:
+    """The non-empty Poetry and PDM dependency tables of a pyproject.toml (`ManifestRead.not_read`). Poetry's are resolved only
+    by a `poetry.lock` beside the file (the command then reads the lock, never this file); PDM's development groups by a
+    `pdm.lock`, which is not read. Either way their packages are not looked up, and the file never reads as complete."""
+    tool = document.get("tool") if isinstance(document.get("tool"), dict) else {}
+    poetry = tool.get("poetry") if isinstance(tool.get("poetry"), dict) else {}
+    pdm = tool.get("pdm") if isinstance(tool.get("pdm"), dict) else {}
+    tables: list[str] = []
+    main = poetry.get("dependencies")
+    if isinstance(main, dict) and any(name != "python" for name in main):
+        tables.append("[tool.poetry.dependencies]")
+    if poetry.get("dev-dependencies"):
+        tables.append("[tool.poetry.dev-dependencies]")
+    groups = poetry.get("group") if isinstance(poetry.get("group"), dict) else {}
+    for name, group in groups.items():
+        if isinstance(group, dict) and group.get("dependencies"):
+            tables.append(f"[tool.poetry.group.{name}.dependencies]")
+    development = pdm.get("dev-dependencies")
+    if any(development.values()) if isinstance(development, dict) else development:
+        tables.append("[tool.pdm.dev-dependencies]")
+    return tuple(tables)
 
 
 def _package_headers(text: str) -> list[int]:

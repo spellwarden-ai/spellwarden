@@ -23,8 +23,11 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   `requirements*.txt` and the files they include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
   configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev. A
-  workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry `workspace:` resolution, a uv.lock
-  `[manifest]` member) are the project's code and are not looked up; a link or editable source outside them counts as not looked up.
+  `pyproject.toml` with Poetry or PDM dependency tables (`[tool.poetry.dependencies]` beyond `python`, its dev and group tables,
+  `[tool.pdm.dev-dependencies]`) and no `poetry.lock` beside it: the notice `osv_not_looked_up` names the tables, which are not
+  read, and the lookup is incomplete. A workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry
+  `workspace:` resolution, a uv.lock `[manifest]` member) are the project's code and are not looked up; a link or editable source
+  outside them counts as not looked up.
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
 - Limits: a manifest that does not parse is the error `unreadable`; more than 1,000 manifests, 50,000 entries in one or 200,000

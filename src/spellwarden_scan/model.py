@@ -514,12 +514,16 @@ class ManifestRead(_Model):
     `version` None), the count of unpinned entries among them, the count of entries that name no registry version (a path, a
     VCS source, a link: not looked up), `error` (`not_json`, `not_toml`, `not_yaml`, `not_utf8`, `too_deep`,
     `unknown_format_version` or `too_many_entries`; when set, `dependencies` is empty) and `includes`, the files a requirements
-    file names with `-r` or `--requirement`, as written, for the caller to resolve and read."""
+    file names with `-r` or `--requirement`, as written, for the caller to resolve and read. `not_read` (1.31.0 review r0:F2):
+    the tables of a `pyproject.toml` that name dependencies the reader does not read, `[tool.poetry.dependencies]` (beyond
+    `python`), `[tool.poetry.dev-dependencies]`, `[tool.poetry.group.<name>.dependencies]` and `[tool.pdm.dev-dependencies]`,
+    non-empty ones only, in that order: their packages are not looked up, so the caller counts the file as a source not read."""
     dependencies: tuple[Dependency, ...]
     unpinned: int
     not_registry: int
     error: str | None
     includes: tuple[str, ...] = ()
+    not_read: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -612,4 +616,4 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 }
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
-                           "unsigned_members", "lists_read", "lists_cut", "aliases", "includes"})
+                           "unsigned_members", "lists_read", "lists_cut", "aliases", "includes", "not_read"})
