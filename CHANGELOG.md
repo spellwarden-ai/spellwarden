@@ -7,6 +7,36 @@ declare (P6-13); a repository without such code gets the report of 1.30.0 apart 
 
 ### P6-13: MCP servers declared in agent framework code
 
+- New: a scan reads the MCP servers a program connects to through LangChain and LangGraph (`langchain-mcp-adapters`
+  `MultiServerMCPClient`, `langchain.mcp.MCPAdapter`; `@langchain/mcp-adapters` `MultiServerMCPClient` and `MCPAdapter`) and the
+  OpenAI Agents SDK (`agents.mcp` `MCPServerStdio`, `MCPServerSse`, `MCPServerStreamableHttp`, `agents.HostedMCPTool`;
+  `@openai/agents` `MCPServerStdio` with `fullCommand`, `MCPServerStreamableHttp`, `MCPServerSSE`, `hostedMcpTool`), in `.py`,
+  `.ipynb`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` files of a framework project: the directory of a
+  manifest or lock file whose text names one of the frameworks. Always on, with no setting; `exclude` leaves a file out.
+- Python is parsed with `ast` under the running Python and notebooks through their code cells; JavaScript and TypeScript with
+  tree-sitter. Nothing is imported or run. Aliases, namespace imports, `require` and `await import(...)` resolve, a name bound once
+  in the file and never changed in place resolves to its value, and an environment read is the reference `${NAME}` (its literal
+  default, when it has one).
+- Each declared server is judged by `SW-CFG-001` to `004`, `010`, `013` and `015` at the source file and line, is an `mcp-server`
+  item `<file>#<name>` (unnamed declarations are `<form>#N`), is pinned in the lock file by the declaration's hash, is probed under
+  `--probe` and pinned by `lock --probe`, is a service of the CycloneDX document and is uploaded in connected mode. The connected
+  registry gate does not judge it. Precision of the configuration rules on framework declarations has not been measured.
+- A value computed at run time (a parameter, a call, a name bound twice or changed in place, a comprehension, a spread) is not
+  judged and never looks clean: the notice `framework_declaration_computed` names the file, line, form and fields, at most 50 per
+  file and then one with the count left out.
+- Limits (repository content, an incomplete scan, exit 2, `exclude` the way out): a candidate that names a framework module in an
+  import and does not parse is the error `unreadable`, and so is one over 10 MiB; more than 200 servers in one file is `truncated`;
+  more than 20,000 framework source files or 256 MiB in one scan is the new error `framework_code_limit`; `--time-limit` covers
+  this reading too (`time_limit`).
+- New runtime dependencies: `tree-sitter`, `tree-sitter-javascript` and `tree-sitter-typescript` (MIT), in the lock and in the
+  image's wheelhouse. On musl on aarch64 (Alpine Linux on arm64) `tree-sitter` and `tree-sitter-typescript` have no wheel, so
+  `pip install spellwarden` needs a C compiler there; the Docker image needs none.
+- Library: `spellwarden_scan.codeservers` holds the four entry points the hosted scan can call, `project_frameworks`,
+  `is_candidate`, `may_import_framework` and `read_source` (returning a `SourceRead` with a synthetic `ConfigDocument`).
+  `import spellwarden_scan` does not load tree-sitter.
+- Upgrading: a repository with framework code gains `mcp-server` items and lock items (a stale lock, exit 3, until
+  `spellwarden lock` runs once), may gain `SW-CFG` findings at the source file and line, and an error for a framework file that
+  does not parse.
 - SW-CFG-013 makes no finding on a server declared in framework code part of which is computed at run time: its read-only switch
   may be in the part that was not read, and the notice `framework_declaration_computed` names that part. Its findings on
   configuration files do not change.
