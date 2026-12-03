@@ -35,6 +35,14 @@ _WRAPPERS = ("parenthesized_expression", "as_expression", "satisfies_expression"
 _MUTATORS = frozenset({"push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"})
 _OBJECT_MUTATORS = frozenset({"Object.assign", "Object.defineProperty", "Object.defineProperties", "Object.setPrototypeOf",
                               "Reflect.set", "Reflect.defineProperty", "Reflect.deleteProperty", "Reflect.setPrototypeOf"})
+# What a value may be passed to without being changed (security flag 2): any other call may change an object or an array it is
+# given, so a name declared once with one and passed to it is computed
+_READING_FUNCTIONS = frozenset({
+    "console.log", "console.info", "console.warn", "console.error", "console.debug", "console.dir", "console.table",
+    "JSON.stringify", "String", "Number", "Boolean", "Array.isArray", "Array.from", "Object.keys", "Object.values",
+    "Object.entries", "structuredClone", "parseInt", "parseFloat", "encodeURIComponent", "isNaN"})
+_READING_METHODS = frozenset({"join", "includes", "indexOf", "startsWith", "endsWith", "concat", "slice", "toString", "get",
+                              "has", "debug", "info", "warn", "error", "log"})
 _LANGUAGES: dict[str, Any] = {}
 _IDENTIFIERS = frozenset({"identifier", "property_identifier", "shorthand_property_identifier",
                           "shorthand_property_identifier_pattern", "type_identifier", "private_property_identifier"})
@@ -155,6 +163,25 @@ def _module_of(call) -> str | None:
     return _string(named[0]) if len(named) == 1 and named[0].type == "string" else None
 
 
+def _roots(node) -> list[str]:
+    """The names a value passed to a call hands over: itself, the name a member or subscript chain starts at, and the same
+    inside an array or object literal (a shorthand property included)."""
+    node = _unwrap(node)
+    if node is None:
+        return []
+    while node is not None and node.type in ("member_expression", "subscript_expression"):
+        node = _unwrap(node.child_by_field_name("object"))
+    if node is None:
+        return []
+    if node.type in ("identifier", "shorthand_property_identifier"):
+        return [_text(node)]
+    if node.type in ("array", "object", "spread_element"):
+        return [name for child in node.named_children for name in _roots(child)]
+    if node.type == "pair":
+        return _roots(node.child_by_field_name("value"))
+    return []
+
+
 def _walk(root):
     stack = [root]
     while stack:
@@ -188,20 +215,27 @@ class _Module:
         self.pending: list[tuple[Any, Any]] = []  # `const { X: Y } = ns`: (the pattern, `ns`), resolved after the walk
         self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
         self.memo: dict[tuple[str, int, int], tuple[Any, int]] = {}  # (name, hops, depth) -> its value and its items
+        self.dynamic = False  # the file calls `eval` or holds a `with` statement: no name is known to hold its literal
         for index, node in enumerate(_walk(root)):
             if index % 4096 == 0:
                 _check(deadline)
             self._visit(node)
-        for name in sorted(self.changed):  # a change through another name of the same value (`const b = a`, then `b.k = v`)
-            value = _unwrap(self.values.get(name))
-            while value is not None and value.type == "identifier" and _text(value) not in self.changed:
-                self.changed.add(_text(value))
-                value = _unwrap(self.values.get(_text(value)))
         for pattern, value in self.pending:  # names destructured from a namespace of a framework module (r1:F4)
             module = self._namespace(value)
             if module in _MODULES:
                 self._destructured(pattern, module, counted=True)
         self.suspects = self._suspects()
+        for call in self.calls:
+            self._passed(call)
+        for name in sorted(self.changed):  # a change through another name of the same value or a part of it (`const b = a`
+            value = _unwrap(self.values.get(name))  # or `const b = a.k`, then `b.x = v`; security flag 2)
+            while value is not None and value.type in ("identifier", "member_expression", "subscript_expression"):
+                while value is not None and value.type in ("member_expression", "subscript_expression"):
+                    value = _unwrap(value.child_by_field_name("object"))
+                if value is None or value.type != "identifier" or _text(value) in self.changed:
+                    break
+                self.changed.add(_text(value))
+                value = _unwrap(self.values.get(_text(value)))
 
     def _origin(self, name: str, module: str, export: str | None, counted: bool = False) -> None:
         if not counted:
@@ -303,11 +337,36 @@ class _Module:
             operator = node.child_by_field_name("operator")
             if operator is not None and _text(operator) == "delete":
                 self._change(node.child_by_field_name("argument"))
+        elif kind == "with_statement":
+            self.dynamic = True
         elif kind == "for_in_statement":
             self.counts.update(_pattern_names(node.child_by_field_name("left")))
             right = node.child_by_field_name("right")
             if right is not None:
                 self.links.append((_pattern_names(node.child_by_field_name("left")), right))
+
+    def _passed(self, call) -> None:
+        """A value passed to a call that may change it is changed (security flag 2): any call but a declaration and the readers
+        above. A direct `eval` makes every name computed."""
+        function = _unwrap(call.child_by_field_name("constructor" if call.type == "new_expression" else "function"))
+        arguments = call.child_by_field_name("arguments")
+        if function is None or arguments is None:
+            return
+        if function.type == "identifier" and _text(function) == "eval" and not self.counts["eval"]:
+            self.dynamic = True
+        if _dotted(function) in _READING_FUNCTIONS:
+            return
+        if function.type == "member_expression":
+            method = function.child_by_field_name("property")
+            if method is not None and _text(method) in _READING_METHODS:
+                return
+        try:
+            if self.callee(function) is not None or self.possible_forms(function):
+                return
+        except _Unread:
+            pass
+        for argument in arguments.named_children:
+            self.changed.update(_roots(argument))
 
     def _change(self, node) -> None:
         """Marks the name a member or subscript chain starts at (`a` of `a.b[c].d`) as changed in place."""
@@ -477,7 +536,7 @@ class _Module:
         return None
 
     def resolvable(self, name: str) -> bool:
-        return self.counts[name] == 1 and name in self.values and name not in self.changed
+        return self.counts[name] == 1 and name in self.values and name not in self.changed and not self.dynamic
 
     def initializer(self, name: str):
         """The initializer of a name `resolvable` accepts. One that holds an ERROR or MISSING node was read in part only, so the

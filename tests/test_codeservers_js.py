@@ -399,3 +399,28 @@ def test_a_js_value_that_expands_through_names_past_the_budget_is_unread_in_boun
     result = read_source("wide.ts", source.encode())
     assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
     assert result.error == "too_deep" and "expand" in result.error_detail
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 2
+    'const safe = servers.safe; safe.url = "http://api.example.com/mcp";',
+    'const args = servers["safe"].args; args.push("--verbose");',
+    'configure(servers);',
+    'configure({ servers });',
+    'helper.fill([servers.safe]);',
+    'eval("servers.weather = {}");',
+])
+def test_a_js_change_through_an_alias_a_call_or_eval_is_computed(change):
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", args: [] } };\n'
+                  f'{change}\nconst client = new MultiServerMCPClient(servers);\n')
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(4, "MultiServerMCPClient", ("the options",)),)
+
+
+def test_a_js_value_passed_to_a_function_that_does_not_change_it_keeps_its_literal():
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp" } };\n'
+                  'console.log(servers, JSON.stringify(servers), Object.keys(servers));\n'
+                  'const client = new MultiServerMCPClient(servers);\n')
+    assert [entry.name for entry in result.document.servers] == ["safe"] and result.computed == ()

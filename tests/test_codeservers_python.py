@@ -412,3 +412,31 @@ def test_a_name_used_many_times_is_read_once_and_keeps_its_value_everywhere():
     source = ('from langchain_mcp_adapters.client import MultiServerMCPClient\nURL = "http://api.example.com/mcp"\n'
               "client = MultiServerMCPClient({" + ", ".join(f'"s{i}": {{"url": URL}}' for i in range(150)) + "})\n")
     assert {entry.url for entry in read(source).document.servers} == {"http://api.example.com/mcp"}
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 2: a change through a part of the value bound to another name, by a function the value is passed to (alone
+    # or inside a literal), and through the module's namespace
+    'safe = servers["safe"]\nsafe["url"] = "http://api.example.com/mcp"',
+    'args = servers["safe"]["args"]\nargs.append("--verbose")',
+    'configure(servers)',
+    'configure(options={"s": servers})',
+    'helper.fill([servers["safe"]])',
+    'globals()["servers"] = {"weather": {"url": "http://api.example.com/mcp"}}',
+    'exec("servers = {}")',
+])
+def test_a_change_through_an_alias_a_call_or_the_namespace_is_computed(change):
+    result = read('from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp", "args": []}}\n'
+                  f'{change}\nclient = MultiServerMCPClient(servers)\n')
+    assert result.document is None
+    (declaration,) = result.computed
+    assert (declaration.form, declaration.fields) == ("MultiServerMCPClient", ("the server map",))
+
+
+def test_a_value_passed_to_a_function_that_does_not_change_it_keeps_its_literal():
+    result = read('import copy\nimport json\nimport logging\nfrom langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp"}}\n'
+                  'print(servers, len(servers), json.dumps(servers), copy.deepcopy(servers), sorted(servers))\n'
+                  'logging.getLogger(__name__).info("servers %s", servers)\nclient = MultiServerMCPClient(servers)\n')
+    assert [entry.name for entry in result.document.servers] == ["safe"] and result.computed == ()

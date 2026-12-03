@@ -54,6 +54,38 @@ def _check(deadline: Deadline | None) -> None:
         raise _Expired
 
 
+# What a value may be passed to without being changed (security flag 2): any other call may change a list or a dict it is given,
+# so a name bound once to one and passed to it is computed. The builtins below (when the file does not bind the name), these
+# functions by origin, and the methods by name (a logger's, `str.join`, `str.format`, `dict.get`) only read what they are given.
+_READING_BUILTINS = frozenset({
+    "print", "len", "str", "repr", "bool", "int", "float", "list", "tuple", "dict", "set", "frozenset", "sorted", "reversed",
+    "enumerate", "zip", "iter", "type", "id", "hash", "any", "all", "min", "max", "sum", "format", "getattr", "hasattr",
+    "callable", "isinstance", "issubclass", "range", "ascii"})
+_READING_FUNCTIONS = frozenset({"json.dumps", "json.dump", "copy.copy", "copy.deepcopy", "os.getenv", "os.environ.get",
+                                "pathlib.Path", "pprint.pprint", "pprint.pformat", "shlex.join", "shlex.quote"})
+_READING_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "critical", "exception", "log", "join", "format",
+                              "get", "startswith", "endswith", "count", "index"})
+# Calls that read or rebind the module's names by their text: with one in the file, no name is known to hold its literal
+_NAMESPACE_CALLS = frozenset({"globals", "locals", "exec", "eval"})
+
+
+def _roots(node: ast.expr) -> list[str]:
+    """The names a value passed to a call hands over: itself, the name a subscript or attribute chain starts at, and the same
+    inside a list, tuple, set or dict literal."""
+    if isinstance(node, (ast.Subscript, ast.Attribute)):
+        while isinstance(node, (ast.Subscript, ast.Attribute)):
+            node = node.value
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Starred):
+        return _roots(node.value)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [name for item in node.elts for name in _roots(item)]
+    if isinstance(node, ast.Dict):
+        return [name for item in node.values for name in _roots(item)]
+    return []
+
+
 def framework_module(module: str) -> bool:
     return any(module == name or module.startswith(name + ".") for name in FRAMEWORK_MODULES)
 
@@ -82,17 +114,27 @@ class _Module:
         self.links: list[tuple[list[str], list[ast.expr]]] = []  # (names bound, the expressions they are bound from)
         self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
         self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
+        self.dynamic = False  # the file reads or rebinds its names by their text (`globals()`, `exec`): no name resolves
+        calls: list[ast.Call] = []
         for index, node in enumerate(ast.walk(tree)):
             if index % 4096 == 0:
                 _check(deadline)
             self._bind(node)
             self._change(node)
-        for name in sorted(self.changed):  # a change through another name of the same value (`b = a`, then `b[k] = v`)
-            value = self.values.get(name)
-            while isinstance(value, ast.Name) and value.id not in self.changed:
+            if isinstance(node, ast.Call):
+                calls.append(node)
+        self.suspects = self._suspects()
+        for call in calls:
+            self._passed(call)
+        for name in sorted(self.changed):  # a change through another name of the same value or a part of it (`b = a` or
+            value = self.values.get(name)  # `b = a["k"]`, then `b[k] = v`; security flag 2)
+            while isinstance(value, (ast.Name, ast.Subscript, ast.Attribute)):
+                while isinstance(value, (ast.Subscript, ast.Attribute)):
+                    value = value.value
+                if not isinstance(value, ast.Name) or value.id in self.changed:
+                    break
                 self.changed.add(value.id)
                 value = self.values.get(value.id)
-        self.suspects = self._suspects()
 
     def _count(self, names: list[str]) -> None:
         self.counts.update(names)
@@ -146,6 +188,22 @@ class _Module:
             base = base.value
         if isinstance(base, ast.Name):
             self.changed.add(base.id)
+
+    def _passed(self, call: ast.Call) -> None:
+        """A value passed to a call that may change it is changed (security flag 2): any call but a declaration and the readers
+        above. A call of `globals()`, `locals()`, `vars()`, `exec` or `eval` makes every name computed."""
+        func = call.func
+        if isinstance(func, ast.Name) and self.counts[func.id] == 0:
+            if func.id in _NAMESPACE_CALLS or (func.id == "vars" and not call.args):
+                self.dynamic = True
+            if func.id in _READING_BUILTINS:
+                return
+        if isinstance(func, ast.Attribute) and func.attr in _READING_METHODS:
+            return
+        if self.origin(func) in _READING_FUNCTIONS or self.form(func) is not None or self.possible_forms(func):
+            return
+        for argument in [*call.args, *(keyword.value for keyword in call.keywords)]:
+            self.changed.update(_roots(argument))
 
     def _import(self, node: ast.Import | ast.ImportFrom) -> None:
         for alias in node.names:
@@ -254,7 +312,7 @@ class _Module:
         return set()
 
     def resolvable(self, name: str) -> bool:
-        return self.counts[name] == 1 and name in self.values and name not in self.changed
+        return self.counts[name] == 1 and name in self.values and name not in self.changed and not self.dynamic
 
     def target(self, node: ast.expr, hops: int = 0) -> ast.expr:
         """The expression a once-assigned name stands for, followed through at most `MAX_HOPS` names."""
