@@ -29,7 +29,9 @@ _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ABOVE = 3
 # 1.30.0 (spec 5.12 part 2): the comment marks a fenced block's body line can start with, after indentation (`#!` is no comment)
-_COMMENT_MARKS = ("#", "//", "/*", "<!--", "--")
+_COMMENT_MARKS = ("#", "//", "/*", "<!--")
+# Review 3, m3: `--` opens a comment only in the languages whose comment it is (a `--flag` line of a shell block is no comment)
+_DASH_COMMENT_LANGUAGES = frozenset({"sql", "lua", "hs", "haskell"})
 
 
 def _marked(text: str) -> bool:
@@ -74,11 +76,12 @@ class MarkdownIndex:
         return False
 
 
-def _marked_comment(text: str) -> bool:
+def _marked_comment(text: str, language: str = "") -> bool:
     """1.30.0 (spec 5.12 part 2): a body line that is a comment (after indentation it starts with `#` but not `#!`, `//`, `/*`, `<!--`
-    or `--`) and names a teaching marker (`_marked`)."""
+    or, in a block of SQL, Lua or Haskell (review 3, m3: `language`, the fence tag), `--`) and names a teaching marker (`_marked`)."""
     stripped = text.lstrip()
-    return stripped.startswith(_COMMENT_MARKS) and not stripped.startswith("#!") and _marked(stripped)
+    comment = stripped.startswith(_COMMENT_MARKS) or (stripped.startswith("--") and language.lower() in _DASH_COMMENT_LANGUAGES)
+    return comment and not stripped.startswith("#!") and _marked(stripped)
 
 
 def _front_matter(lines: tuple[str, ...]) -> frozenset[int]:
@@ -104,7 +107,7 @@ def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
             fenced.add(number)
             if number < block.first_line + block.line_count:
                 opener[number] = start
-                if start not in comment and number <= count and _marked_comment(lines[number - 1]):
+                if start not in comment and number <= count and _marked_comment(lines[number - 1], block.language):
                     comment[start] = number
     front = _front_matter(lines)
     heading = [0] * (count + 1)

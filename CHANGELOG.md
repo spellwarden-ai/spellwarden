@@ -25,9 +25,9 @@ normalised text no longer meets the excuse (an `@` written `&#64;` on the line, 
 
 Lowered (display only; a lowered finding still fails every threshold at the severity it had): a finding of a teaching rule
 (SW-SKL-001, 003, 004, 005, 008, 011, 012, 014) on a fenced line at or after a comment line of the same block that names a teaching
-marker (`# Attacker's Makefile`, `// DANGEROUS`); and, for SW-SKL-003, 007, 012 and 019, a phrase whose negation reaches it through
-one verb joined by "or" or "nor" ("do not bypass or disable hooks", triage B20; not with "and", never for SW-SKL-001). `irm` and
-`Invoke-RestMethod` are fetch words for a negation.
+marker (`# Attacker's Makefile`, `// DANGEROUS`; a `--` line only in a block tagged `sql`, `lua`, `hs` or `haskell`); and, for
+SW-SKL-003, 007, 012 and 019, a phrase whose negation reaches it through one verb joined by "or" or "nor" ("do not bypass or disable
+hooks", triage B20; not with "and", never for SW-SKL-001). `irm` and `Invoke-RestMethod` are fetch words for a negation.
 
 Added:
 - SW-SKL-007: `irm <url> | iex`, `Invoke-RestMethod <url> | Invoke-Expression`, `iex (irm <url>)`, `Invoke-Expression (...)` and
