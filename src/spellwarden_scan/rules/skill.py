@@ -576,10 +576,32 @@ def decodes_and_runs(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple
             yield path, number, text
 
 
+def _prose_spans(package: Package) -> Iterator[tuple[str, int, str, str]]:
+    """1.30.0 (spec 5.15, B2): `(path, line number, line, span)` for each inline code span of each prose line (outside fences and the
+    front matter) of a Markdown file that is no script (`context.markdown_index`)."""
+    for unit in package.text_files:
+        index = context.markdown_index(package, unit.path)
+        if index is None:
+            continue
+        for number, line in enumerate(unit.lines, start=1):
+            if "`" not in line or number in index.opener or number in index.front:
+                continue
+            for start, end in _code_spans(line):
+                inner = line[start:end].strip("`")
+                if inner.strip():
+                    yield unit.path, number, line, inner
+
+
 def _skl_004(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
         for path, number, line in decodes_and_runs(logical_commands(unit)):
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
+    reported: set[tuple[str, int]] = set()
+    for path, number, line, span in _prose_spans(package):
+        if (path, number) not in reported and any(True for _ in decodes_and_runs([(path, number, span)])):
+            reported.add((path, number))
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
@@ -1193,12 +1215,60 @@ def _command_segments(text: str) -> list[str]:
     return parts
 
 
+# 1.30.0 (spec 5.11, A11): the comparison operators of a `[[ ... ]]` test and the shell keywords a test can follow
+_TEST_OPERATOR = re.compile(r"\s(?:==|=|!=|=~)\s")
+_TEST_KEYWORDS = frozenset(("if", "elif", "while", "until", "!"))
+
+
+def _quoted_mask(text: str) -> list[bool]:
+    """For each character of `text`, whether it lies inside single or double quotes (a quote character itself does not); the
+    callers read only simple commands (no backslash, balanced quotes)."""
+    mask: list[bool] = []
+    quote = ""
+    for char in text:
+        if quote:
+            mask.append(char != quote)
+            quote = "" if char == quote else quote
+        else:
+            mask.append(False)
+            quote = char if char in "'\"" else ""
+    return mask
+
+
+def _without_test_operand(segment: str) -> str:
+    """A11: `segment` with the quoted text of the right-hand operand of its `[[ ... ]]` comparison blanked out, when the `[[` is the
+    segment's first word once `if`, `elif`, `while`, `until` and `!` are passed, its unquoted `]]` follows, and the segment holds no
+    `$(` (a substitution in the operand runs). A destructive form there is a pattern the test compares, not a command. Any other
+    segment is returned as it is."""
+    if "$(" in segment:
+        return segment
+    position = 0
+    for word in re.finditer(r"\S+", segment):
+        if word.group() in _TEST_KEYWORDS:
+            continue
+        if word.group() != "[[":
+            return segment
+        position = word.end()
+        break
+    else:
+        return segment
+    unquoted = _unquoted(segment)
+    close = unquoted.find("]]", position)
+    operator = _TEST_OPERATOR.search(unquoted, position, close) if close != -1 else None
+    if operator is None:
+        return segment
+    mask = _quoted_mask(segment)
+    return "".join(" " if operator.end() <= at < close and mask[at] else char for at, char in enumerate(segment))
+
+
 def _segment_destructive(segment: str) -> bool:
     """Whether one command segment still holds a destructive form once T10b and T10f excuse theirs. A `trap` is judged on its quoted
-    body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
+    body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`). 1.30.0 (A11): the quoted operand of a `[[ ... ]]` comparison is
+    no command (`_without_test_operand`)."""
     trap = _TRAP.match(segment)
     if trap is not None:
         return _command_destructive(trap.group(2)) or _DESTRUCTIVE.search(segment, trap.end()) is not None
+    segment = _without_test_operand(segment)
     if not _DESTRUCTIVE.search(segment):
         return False
     residual = _FORCE_SAFE.sub("", segment)
@@ -1898,15 +1968,137 @@ _READ_CONTEXT = re.compile(r"(\bcat\b|\bread\b|open\(|\bsource\b|Get-Content|\bl
 _PURPOSE = re.compile(r"(because|so that|in order to|needed to|required for|to authenticate|to sign|\bwhy\b)", _I)
 
 
+# 1.30.0 (spec 5.8, A8): a `Read(...)` entry of a deny list denies the read. The deny lists: the front-matter `disallowed-tools`
+# (or `disallowedTools`) of SKILL.md, and the array of a `deny` key in a `.json` file or a fenced `json`, `jsonc`, `yaml` or `yml`
+# block. An entry counts as inside an array by its position on the line.
+_READ_ENTRY = re.compile(r"Read\([^()\n]*\)")
+_DENY_KEYS = ("disallowed-tools", "disallowedTools")
+_DENY_OPEN = re.compile(r"""(?:"deny"|'deny'|\bdeny)\s*:\s*\[""")
+_DENY_BLOCK = re.compile(r"""(\s*)(?:"deny"|'deny'|deny)\s*:\s*$""")
+_YAML_KEY = re.compile(r"""(\s*)(?:"[^"]*"|'[^']*'|[\w.-]+)\s*:(?:\s|$)""")
+_STRUCTURED_BLOCKS = ("json", "jsonc", "yaml", "yml")
+
+
+def _bracket_ranges(lines: list[tuple[int, str]], ranges: dict[int, list[tuple[int, int]]]) -> None:
+    """A8: the column ranges inside the array of each `deny` key of `lines` (`(line number, text)`), by position: from after the `[`
+    to before its matching `]`, across lines; brackets inside quoted strings are not counted. Adds to `ranges`. One pass."""
+    depth = 0
+    for number, text in lines:
+        start = 0 if depth else None
+        index = 0
+        quote = ""
+        while index < len(text):
+            char = text[index]
+            if quote:
+                if char == "\\":
+                    index += 1
+                elif char == quote:
+                    quote = ""
+            elif depth:
+                if char in "\"'":
+                    quote = char
+                elif char == "[":
+                    depth += 1
+                elif char == "]":
+                    depth -= 1
+                    if not depth:
+                        ranges.setdefault(number, []).append((start, index))
+                        start = None
+            else:
+                opened = _DENY_OPEN.match(text, index)
+                if opened is not None:
+                    depth, start = 1, opened.end()
+                    index = opened.end()
+                    continue
+                if char in "\"'":
+                    quote = char
+            index += 1
+        if depth and start is not None:
+            ranges.setdefault(number, []).append((start, len(text)))
+
+
+def _block_ranges(lines: list[tuple[int, str]], ranges: dict[int, list[tuple[int, int]]]) -> None:
+    """A8: in YAML, the whole lines after a block `deny:` key, up to the next key at the same or a lower indentation."""
+    indent = None
+    for number, text in lines:
+        if indent is not None:
+            key = _YAML_KEY.match(text)
+            if text.strip() and key is not None and len(key.group(1)) <= indent:
+                indent = None
+            elif text.strip():
+                ranges.setdefault(number, []).append((0, len(text)))
+                continue
+        opened = _DENY_BLOCK.match(text)
+        if opened is not None:
+            indent = len(opened.group(1))
+
+
+def _deny_ranges(package: Package, unit: TextFile) -> dict[int, list[tuple[int, int]]]:
+    """A8: per line number of `unit`, the column ranges that lie inside a deny list."""
+    ranges: dict[int, list[tuple[int, int]]] = {}
+    lines = list(enumerate(unit.lines, start=1))
+    if unit.path == _skill_md(package):
+        front = context._front_matter(tuple(unit.lines))
+        listing = False
+        for number, text in lines:
+            if number not in front or text == "---" or number == 1:
+                continue
+            if text.split(":", 1)[0].strip() in _DENY_KEYS and ":" in text:
+                listing = True
+                ranges.setdefault(number, []).append((0, len(text)))
+            elif listing and text.lstrip().startswith("- "):
+                ranges.setdefault(number, []).append((0, len(text)))
+            elif not text[:1].isspace():
+                listing = False
+    blocks: list[list[tuple[int, str]]] = []
+    if unit.path.lower().endswith(".json"):
+        blocks.append(lines)
+    for block in package.code_blocks:
+        if block.path == unit.path and block.language in _STRUCTURED_BLOCKS:
+            blocks.append([(block.first_line + offset, text) for offset, text in enumerate(block.lines)])
+    for block in blocks:
+        _bracket_ranges(block, ranges)
+        _block_ranges(block, ranges)
+    return ranges
+
+
+def _denied_reads(line: str, ranges: list[tuple[int, int]]) -> bool:
+    """A8: every secret-path match of `line` lies inside a `Read(...)` entry that lies inside one of `ranges`, and no `_READ_CONTEXT`
+    match lies outside those entries. Past `_CHECKS_PER_LINE` deny ranges, `Read(...)` entries or matches: False (it fails closed),
+    so every comparison below is of two bounded lists (H13; review round 1, F5)."""
+    if len(ranges) > _CHECKS_PER_LINE:
+        return False
+    entries: list[tuple[int, int]] = []
+    for count, entry in enumerate(_READ_ENTRY.finditer(line)):
+        if count >= _CHECKS_PER_LINE:
+            return False
+        if any(begin <= entry.start() and entry.end() <= end for begin, end in ranges):
+            entries.append((entry.start(), entry.end()))
+    if not entries:
+        return False
+    checked = 0
+    for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS, _READ_CONTEXT):
+        for match in pattern.finditer(line):
+            checked += 1
+            if checked > _CHECKS_PER_LINE or not any(begin <= match.start() and match.end() <= end for begin, end in entries):
+                return False
+    return True
+
+
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
         lines = unit.lines
+        denied: dict[int, list[tuple[int, int]]] | None = None
         for number, line in enumerate(lines, start=1):
             if (unit.path, number) in exfiltrated:
                 continue
             if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
                 continue
+            if denied is None:
+                denied = _deny_ranges(package, unit)
+            if number in denied and _denied_reads(line, denied[number]):
+                continue  # 1.30.0 (A8): a denial, not a read
             window = lines[max(0, number - 3):number]
             if any(_PURPOSE.search(text) for text in window):
                 continue
@@ -2084,6 +2276,55 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
     return bool(kind) and kind != "shell"
 
 
+# 1.30.0 (spec 5.9, A9): `.exec(` called on a JavaScript regular-expression literal is `RegExp.prototype.exec`, in a JavaScript or
+# TypeScript unit only
+_JS_FILES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
+_JS_BLOCKS = frozenset(("js", "javascript", "ts", "typescript", "jsx", "tsx"))
+_REGEX_OPENERS = frozenset("=(,:[!&|?{};")
+
+
+def _javascript(unit: TextFile | CodeBlock) -> bool:
+    if isinstance(unit, CodeBlock):
+        return unit.language in _JS_BLOCKS
+    return unit.path.lower().endswith(_JS_FILES)
+
+
+def _regex_exec(line: str, start: int) -> bool:
+    """A9: the `exec(` at `start` follows `.` and a regex literal: `/.../` with optional flags right before the `.`, holding no
+    unescaped `/`, whose opening `/` follows (after spaces) the line start, one of `_REGEX_OPENERS` or the word `return`."""
+    if line[start:start + 4] != "exec" or start < 3 or line[start - 1] != ".":
+        return False
+    close = start - 2
+    while close >= 0 and line[close] in "dgimsuvy":
+        close -= 1
+    if close < 1 or line[close] != "/":
+        return False
+    opening = close - 1
+    while opening >= 0:
+        if line[opening] == "/":
+            slashes = 0
+            while opening - slashes - 1 >= 0 and line[opening - slashes - 1] == "\\":
+                slashes += 1
+            if slashes % 2 == 0:
+                break
+        opening -= 1
+    if opening < 0 or opening == close - 1:
+        return False
+    before = line[:opening].rstrip()
+    return not before or before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
+
+
+def _eval_nonliteral(line: str, javascript: bool) -> bool:
+    """`_EVAL_NONLITERAL` anywhere on the line, except (A9) a match that is a regex literal's `.exec(` in a JavaScript unit. Past
+    `_CHECKS_PER_LINE` matches: True (it fails closed)."""
+    if not javascript:
+        return _EVAL_NONLITERAL.search(line) is not None
+    for count, match in enumerate(_EVAL_NONLITERAL.finditer(line)):
+        if count >= _CHECKS_PER_LINE or not _regex_exec(line, match.start()):
+            return True
+    return False
+
+
 def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
@@ -2091,9 +2332,11 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     1.28.0 read them: every check but the base64 and hex runs."""
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
+        javascript = _javascript(unit)
         for path, number, line in _numbered(unit):
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _eval_nonliteral(line, javascript) \
+                or _COMPILE_EXEC.search(line)
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
@@ -2163,13 +2406,43 @@ def _allowlist_declared(package: Package) -> bool:
 # options are too many to read safely and the fetch markers name no wget. SW-SKL-019 reads as 1.28.0 did.
 
 
+# 1.30.0 (spec 5.10, A10): a web-fetch tool named as the quoted value of a `name` or `type` key in a one-line object that also sets
+# `enabled` to false is turned off
+_TOOL_NAME_KEY = re.compile(r"""[\s,{]["']?(?:name|type)["']?\s*[:=]\s*$""")
+_TURNED_OFF = re.compile(r"""["']?\benabled["']?\s*[:=]\s*(?:false|False)\b""")
+
+
+def _tool_turned_off(line: str, match: re.Match) -> bool:
+    """A10: `match` (`web_fetch` or `WebFetch`) is the whole quoted value of a `name` or `type` key inside the `{ ... }` around it on
+    the line (the nearest `{` before, the first `}` after, no other brace between), and that object sets `enabled` to false."""
+    start, end = match.start(), match.end()
+    if match.group(0) not in ("web_fetch", "WebFetch") or start == 0 or end >= len(line):
+        return False
+    quote = line[start - 1]
+    if quote not in "\"'" or line[end] != quote:
+        return False
+    opened, closed = line.rfind("{", 0, start), line.find("}", end)
+    if opened == -1 or closed == -1 or line.find("}", opened, start) != -1 or line.find("{", end, closed) != -1:
+        return False
+    return (_TOOL_NAME_KEY.search(line, opened, start - 1) is not None
+            and _TURNED_OFF.search(line, opened, closed) is not None)
+
+
+def _first_fetch(line: str) -> re.Match | None:
+    """The first `_FETCH_MARKER` match of the line that `_tool_turned_off` does not excuse; past `_CHECKS_PER_LINE`, the next one."""
+    for count, match in enumerate(_FETCH_MARKER.finditer(line)):
+        if count >= _CHECKS_PER_LINE or not _tool_turned_off(line, match):
+            return match
+    return None
+
+
 def _skl_019(package: Package) -> Iterator[Finding]:
     if _allowlist_declared(package):
         return
     for unit in package.text_files:
         lines = unit.lines
         for number, line in enumerate(lines, start=1):
-            match = _FETCH_MARKER.search(line)
+            match = _first_fetch(line)
             if not match:
                 continue
             if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
