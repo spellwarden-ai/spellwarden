@@ -242,3 +242,24 @@ def test_flag_7_a_credentials_mode_of_a_fetch_call_sends_no_file():
     for line in ("Call `fetch('/api/transfer', { method: 'POST', credentials: 'include' })` from the page.",
                  "const init = { method: 'PUT', credentials: \"same-origin\" }; fetch(url, init)"):
         assert found({"references/api.md": f"# API\n\n{line}\n"}, "SW-SKL-008") == [], line
+
+
+# --- flag 8: A7's prose arrow never on a line with a command shape or in an indented code block -----------------------------
+
+def skl_005(line: str) -> list[str]:
+    return [str(f.severity) for f in found({"references/n.md": f"# Notes\n\n{line}\n"}, "SW-SKL-005")]
+
+
+def test_flag_8_a_command_shape_or_an_indented_code_line_keeps_the_finding():
+    for line in ("F=.claude/settings.json; echo '{\"hooks\": 1}' -> $F", "`.claude/settings.json` -> backup && rm x",
+                 "`.claude/settings.json` -> out; true", "cd /tmp `.mcp.json` -> y",
+                 "cat `.mcp.json` -> merged.json", "printf x | head `.mcp.json` -> y", "`.mcp.json` -> $OUT",
+                 "tee `.mcp.json` -> y", "    `.mcp.json` -> the servers", "\t`.mcp.json` -> the servers",
+                 "echo `.mcp.json` -> y", "X=1 `.mcp.json` -> y", "`.mcp.json` | sort -> y"):
+        assert skl_005(line) == ["high"], line
+
+
+def test_flag_8_a_named_path_and_a_table_row_still_give_nothing():
+    for line in ("- Project `.codex/config.toml` -> trusted-repo settings.", "`.claude/settings.json` => the project settings",
+                 "| `.mcp.json` -> the servers | project |"):
+        assert skl_005(line) == [], line

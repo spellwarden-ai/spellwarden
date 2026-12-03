@@ -1179,12 +1179,19 @@ def _placeholder_close(line: str, at: int) -> bool:
     return opened >= 0 and opened < at - 1 and line[opened] == "<" and (at + 1 == len(line) or line[at + 1] in "])}`")
 
 
+# Hand-pass flag 8: the command shapes that keep a prose line's `>` a redirect: `&&`, `;`, `$`, `cd `, an assignment `NAME=`, and the
+# words echo, cat, printf and tee (a `|` outside a table row too, read by `_prose_arrows_only`)
+_ARROW_COMMAND = re.compile(r"&&|;|\$|(?:^|[\s`])cd\s|(?<![\w.-])[A-Za-z_]\w*=|\b(?:echo|cat|printf|tee)\b")
+
+
 def _prose_arrows_only(line: str) -> bool:
     """A7: every `_WRITE_VERB` match of the Markdown prose `line` is a single `>` that is a free-standing arrow outside code with no
     agent configuration path after it, or a placeholder's closing `>`. Past `_CHECKS_PER_LINE` matches: False (it fails closed)."""
     words, program = _WRITE_VERB.matchers
-    if program.search(line):
-        return False
+    if program.search(line) or line.startswith(("    ", "\t")) or _ARROW_COMMAND.search(line):
+        return False  # hand-pass flag 8: an indented code line or a line with a command shape is read as before
+    if "|" in line and not line.lstrip().startswith("|"):
+        return False  # a pipe outside a table row is a command shape too
     spans: list[tuple[int, int]] | None = None
     seen = False
     for count, match in enumerate(words.finditer(line)):
