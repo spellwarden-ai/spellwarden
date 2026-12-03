@@ -23,9 +23,10 @@ from dataclasses import dataclass, field
 
 from spellwarden_scan import analyzer
 from spellwarden_scan.evidence import mask_credentials
-from spellwarden_scan.identity import package_files, package_sha256
+from spellwarden_scan.identity import LinkRefused, package_files, package_sha256
 from spellwarden_scan.package import TEXT_MAX
 
+from spellwarden_cli import skill_identity
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.files import FILE_MAX
 from spellwarden_cli.report import Notice, ReportFinding
@@ -63,6 +64,16 @@ def _root(skill: SkillPackage) -> str:
 def _package_hash(skill: SkillPackage) -> str | None:
     identified = package_files(skill.engine_files(), _root(skill), skill.nested)
     return None if identified.unhashable else package_sha256(identified.files)
+
+
+def _reported_identity(found: Discovery, skill: SkillPackage) -> str | None:
+    """1.30.1 (engine 1.30.1 spec 5.1.9): the `package_sha256` an `analysis` entry reports, the identity the registry holds with
+    each accepted directory link folded in (the value `connected.registry.items[].identity` shows); None when a link cannot be
+    hashed. The cache key stays `_package_hash`: for a skill without such a link the two are equal."""
+    try:
+        return skill_identity.skill_hashes(found, skill).package_sha256
+    except LinkRefused:
+        return None
 
 
 def cache_path(cache_dir: str, package_hash: str, model: str) -> str:
@@ -246,7 +257,8 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
     entries: list[dict] = []
     unwritten: list[str] = []  # the skills whose result the cache directory could not keep
     for skill in sorted(found.skills, key=lambda one: one.path):
-        package_hash = _package_hash(skill)
+        package_hash = _package_hash(skill)  # the cache key
+        reported = _reported_identity(found, skill)  # what the entry says
         rules = analyzer.rules_found(open_ids.get(skill.path, ()))
         unread = _unread(found, skill, errors, refused, text_limited, time_limited)
         if unread is not None:  # before the cache and the request: nothing is sent or kept for a skill not read whole
@@ -258,12 +270,12 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
             limit = analyzer.NotAnalyzed("too_large", bytes=size, max=options.max_bytes, path=unread[0])
             notice = Notice("analysis_incomplete", skill.path, _unread_message(*unread))
             (errors if incomplete_analysis_is_scan_error(limit.code) else notices).append(notice)
-            entries.append(_entry(skill, package_hash, options, "incomplete", limit=limit.to_dict()))
+            entries.append(_entry(skill, reported, options, "incomplete", limit=limit.to_dict()))
             continue
         cached_path = cache_path(options.cache_dir, package_hash, options.model) if options.cache_dir and package_hash else None
         cached = _read_cache(cached_path, package_hash, options.model) if cached_path else None
         if cached is not None:
-            entries.append(_entry(skill, package_hash, options, "analyzed", cached=True,
+            entries.append(_entry(skill, reported, options, "analyzed", cached=True,
                                   categories=_with_rules(cached, rules, skill)))
             continue
         request = analyzer.build_request(skill.engine_files(), root=_root(skill), max_bytes=options.max_bytes,
@@ -271,32 +283,33 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         if isinstance(request, analyzer.NotAnalyzed):
             notice = Notice("analysis_incomplete", skill.path, limit_message(request))
             (errors if incomplete_analysis_is_scan_error(request.code) else notices).append(notice)
-            entries.append(_entry(skill, package_hash, options, "incomplete", limit=request.to_dict()))
+            entries.append(_entry(skill, reported, options, "incomplete", limit=request.to_dict()))
             continue
-        entries.append(_call(skill, package_hash, options, client, request, rules, cached_path, unwritten))
+        entries.append(_call(skill, package_hash, options, client, request, rules, cached_path, unwritten, reported=reported))
     notices.append(summary_notice(entries, options, cache_unwritable=bool(unwritten)))
     return tuple(entries)
 
 
 def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions, client, request: analyzer.AnalyzerRequest,
-          rules: dict[str, bool], cached_path: str | None, unwritten: list[str]) -> dict:
+          rules: dict[str, bool], cached_path: str | None, unwritten: list[str], *, reported: str | None) -> dict:
+    """The model's answer for one skill: `package_hash` keys the cache, `reported` is the identity the entry names (1.30.1)."""
     from spellwarden_cli.model_client import ModelError
 
     try:
         reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS)
     except ModelError as error:
         endpoint = {"code": error.code, "status": error.status, "message": error.message}
-        return _entry(skill, package_hash, options, "not_analyzed", reason="endpoint_error", endpoint=endpoint)
+        return _entry(skill, reported, options, "not_analyzed", reason="endpoint_error", endpoint=endpoint)
     if options.key is not None and options.key.value:  # a model that repeats the key: it never reaches a report or the cache
         reply = reply.replace(options.key.value, "***")
     result = analyzer.parse_reply(reply, request)
     if result.status != "analyzed":
-        return _entry(skill, package_hash, options, "no_verdict", reason=result.reason)
+        return _entry(skill, reported, options, "no_verdict", reason=result.reason)
     categories = [category.to_dict() for category in result.categories]
     if cached_path is not None and package_hash is not None:
         if not _write_cache(cached_path, package_hash, options.model, categories):
             unwritten.append(skill.path)
-    return _entry(skill, package_hash, options, "analyzed", categories=_with_rules(categories, rules, skill))
+    return _entry(skill, reported, options, "analyzed", categories=_with_rules(categories, rules, skill))
 
 
 def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_unwritable: bool = False) -> Notice:

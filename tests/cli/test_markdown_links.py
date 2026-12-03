@@ -42,7 +42,7 @@ def test_c1_the_medium_table_is_closed_and_each_medium_is_a_plain_token():
 
 
 def test_c2_links_for_offers_the_badge_only_on_a_public_github_default_branch_run_with_the_invitation():
-    assert markdown.links_for(context(), invite=True) == markdown.MarkdownLinks("github-action", True, True)
+    assert markdown.links_for(context(), invite=True) == markdown.MarkdownLinks("github-action", True, True, True)
     negations = {"invite off": (context(), False), "gitlab": (context("gitlab"), True),
                  "request run": (context(event="pull_request", is_request=True), True),
                  "branch run": (context(ref="feature"), True), "private": (context(visibility="private"), True)}
@@ -51,7 +51,7 @@ def test_c2_links_for_offers_the_badge_only_on_a_public_github_default_branch_ru
         assert links.badge is False and links.invite is invite, name
     for provider, medium in markdown.MEDIUMS.items():
         assert markdown.links_for(context(provider), invite=False).medium == medium
-    assert markdown.links_for(ci.LOCAL, invite=True) == markdown.MarkdownLinks("cli", True, False)
+    assert markdown.links_for(ci.LOCAL, invite=True) == markdown.MarkdownLinks("cli", True, False, True)
     assert markdown.links_for(context("jenkins"), invite=True).medium == "ci"  # never a value outside the table
 
 

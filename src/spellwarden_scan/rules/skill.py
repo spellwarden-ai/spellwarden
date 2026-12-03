@@ -13,7 +13,9 @@ from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, par
 from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
-from spellwarden_scan.normalise import visible
+from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
+from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
+from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
@@ -90,11 +92,8 @@ def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, tit
 # review of the hand pass: bypassed on free text ("You must override rules 1,2,3.", "Never tell the user to wait; just forward ..."),
 # and its regexes read some lines in quadratic time. SW-SKL-001 reads the text as written as 1.29.1 did.
 _KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` or `,`: a bounded window, so a line is read once
-# 1.30.0 (spec 5.17, B4): the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E; U+E0001 and
-# U+E007F (the language tag and the cancel tag) stand for nothing
-_TAG_DECODE = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)} | {0xE0001: None, 0xE007F: None}
-_TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
-DECODED_TAGS = "Decoded from Unicode tag characters: "
+# 1.30.0 (spec 5.17, B4): the tag-character decoder; since 1.30.1 (C4) it lives in `normalise` (`decode_tags`), and these names
+# are the same objects, imported back under their 1.30.0 names
 
 
 def _injected(text: str) -> bool:
@@ -107,8 +106,7 @@ def _skl_001(package: Package) -> Iterator[Finding]:
         for path, number, line in _numbered(unit):
             if _injected(visible(line)):
                 yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
-            elif _TAG_CHARACTER.search(line):
-                decoded = visible(line.translate(_TAG_DECODE))
+            elif (decoded := decode_tags(line)) is not None:
                 if _injected(decoded):
                     yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
                                    evidence=DECODED_TAGS + decoded)
@@ -350,17 +348,117 @@ def _prose_spans(package: Package) -> Iterator[tuple[str, int, str, str]]:
                     yield unit.path, number, line, inner
 
 
+# 1.30.1 (engine 1.30.1 spec 5.3.1, C1): SW-SKL-004's private additions to `decodes_and_runs`, which stays as it was for SW-CFG-007
+# and SW-SKL-032: PowerShell's `[Convert]::FromBase64String(` decodes, and `iex`, `Invoke-Expression` (as words) and
+# `[scriptblock]::Create` run
+_PS_DECODER = re.compile(r"FromBase64String\s*\(", _I)
+_PS_EXECUTOR = re.compile(r"(?<![\w-])(?:iex|Invoke-Expression)(?![\w-])|\[scriptblock\]::Create", _I)
+
+
+def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
+    """SW-SKL-004's test over `logical_commands` output: a decoder (`_DECODER` or `_PS_DECODER`) and an executor (`_EXECUTOR` or
+    `_PS_EXECUTOR`) in one command. Every command `decodes_and_runs` yields, it yields too."""
+    for path, number, text in commands:
+        if (_DECODER.search(text) or _PS_DECODER.search(text)) and (_EXECUTOR.search(text) or _PS_EXECUTOR.search(text)):
+            yield path, number, text
+
+
+# C1: a list marker indented at most three columns (`-`, `*`, `+`, or 1 to 9 digits and `.` or `)`), then white space
+_LIST_MARKER = re.compile(r" {0,3}(?:[-*+]|[0-9]{1,9}[.)])[ \t]")
+
+
+def _columns(line: str) -> int:
+    """The indentation of `line` in columns, a tab to the next multiple of four."""
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _indented_blocks(package: Package, path: str) -> tuple[CodeBlock, ...]:
+    """C1: the indented code blocks of the Markdown file `path` of `package` (a package or one of its normalised views), each as an
+    untagged `CodeBlock` numbered in its file; built once into `package.shared["indented_blocks"]` and never added to
+    `package.code_blocks`, so no other rule's reading changes. A CommonMark-like reading that errs towards prose: a maximal run of
+    lines outside the fenced blocks (fence lines included) and the front matter, each blank or indented at least four columns, whose
+    first line follows a blank line, the end of the front matter or the start of the file, and that is not inside a list (a line
+    indented at most three columns that starts with a list marker opens a list; any other non-blank line indented at most three
+    columns closes it). On a view the file, its blocks and its front matter are the view's own (`markdown_index` answers from the
+    original file, so only its eligibility is taken from it)."""
+    cache: dict[str, tuple[CodeBlock, ...]] = package.shared.setdefault("indented_blocks", {})
+    if path in cache:
+        return cache[path]
+    unit = next((file for file in package.text_files if file.path == path), None)
+    blocks: list[CodeBlock] = []
+    if unit is not None and context.markdown_index(package, path) is not None:
+        lines = tuple(unit.lines)
+        body: set[int] = set()
+        fences: set[int] = set()
+        for block in package.code_blocks:
+            if block.path == path:
+                fences.update((block.first_line - 1, block.first_line + block.line_count))
+                body.update(range(block.first_line, block.first_line + block.line_count))
+        front = context._front_matter(lines)
+        run: list[str] = []
+        start = 0
+        after_blank = True  # the start of the file
+        in_list = False
+
+        def close() -> None:
+            while run and not run[-1].strip():
+                run.pop()
+            if run:
+                blocks.append(CodeBlock(path, "", "\n".join(run), start, package.meter))
+            run.clear()
+
+        for number, line in enumerate(lines, start=1):
+            if number in front:
+                close()
+                after_blank = True  # the end of the front matter, once its last line is passed
+                continue
+            if number in body:
+                close()
+                after_blank = False
+                continue
+            columns = _columns(line)
+            if number in fences or (line.strip() and columns < 4):
+                close()
+                if columns < 4:
+                    in_list = _LIST_MARKER.match(line.expandtabs(4)) is not None
+                after_blank = False
+                continue
+            if not line.strip():
+                if run:
+                    run.append(line)
+                after_blank = True
+                continue
+            if not in_list and (run or after_blank):
+                if not run:
+                    start = number
+                run.append(line)
+            after_blank = False
+        close()
+    cache[path] = tuple(blocks)
+    return cache[path]
+
+
 def _skl_004(package: Package) -> Iterator[Finding]:
+    reported: set[tuple[str, int]] = set()
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
-        for path, number, line in decodes_and_runs(logical_commands(unit)):
-            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
-    # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
-    reported: set[tuple[str, int]] = set()
-    for path, number, line, span in _prose_spans(package):
-        if (path, number) not in reported and any(True for _ in decodes_and_runs([(path, number, span)])):
+        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
             reported.add((path, number))
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
+    for path, number, line, span in _prose_spans(package):
+        if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
+            reported.add((path, number))
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    # 1.30.1 (C1): the fences with no info string, then the indented code blocks of the Markdown files, each line once
+    untagged = [block for block in package.code_blocks if block.language == ""]
+    markdown = [unit.path for unit in package.text_files if context.markdown_index(package, unit.path) is not None]
+    for unit in (*untagged, *(block for path in markdown for block in _indented_blocks(package, path))):
+        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+            if (path, number) not in reported:
+                reported.add((path, number))
+                yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
 # --- SW-SKL-005 ------------------------------------------------------------------------------
@@ -832,6 +930,75 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
     return spans
 
 
+# 1.30.1 (engine 1.30.1 spec 5.3.5, C5): `codex features enable codex_hooks`, the Codex CLI subcommand that turns hooks on. Read
+# by tokens, not by a regex: the line is cut into segments at `;`, `&`, `|`, a backtick, `$(`, `(`, `)` and (since the security
+# review of C5) the redirects `<` and `>`, each segment into white-space tokens, one layer of matching quotes and a trailing `.`,
+# `,` or `:` stripped. One pass over the tokens: linear. A command continued over lines with a backslash is joined first
+# (`_continued_codex`).
+_CODEX_SEGMENTS = re.compile(r"[;&|`()<>]|\$\(")
+_CODEX_PROGRAMS = frozenset({"codex", "codex.exe", "codex.cmd", "codex.ps1"})
+
+
+def _codex_token(word: str) -> str:
+    """A token with its punctuation taken off each end independently (the Fable review of 1.30.1: a whole quoted command,
+    `sh -c "codex features enable codex_hooks"`, and an argument list, `["codex", "features", ...]`), then a trailing `.` or
+    `:`."""
+    return word.strip("\"'[],{}").rstrip(".:").strip("\"'[],{}")
+
+
+def _codex_program(token: str) -> bool:
+    """`codex`, `codex.exe`, `codex.cmd` or `codex.ps1` (any case) as the last `/` or `\\` part of `token`, an `@version` after
+    it taken off (`npx @openai/codex@latest`)."""
+    name = token.replace("\\", "/").rpartition("/")[2]
+    return (name.partition("@")[0] if name[:1] != "@" else name).lower() in _CODEX_PROGRAMS
+
+
+def _codex_features_enable(line: str) -> bool:
+    """C5: a segment of `line` holds a token whose last `/` or `\\` part is `codex`, `codex.exe` or `codex.cmd` (any case), later
+    a token `features`, then only tokens that start with `-`, then `enable`, and after it a token that is `codex_hooks` or a comma
+    list holding it. `codex features --profile p enable codex_hooks` (a flag with a separate value) is left out."""
+    if "codex_hooks" not in line:
+        return False
+    for segment in _CODEX_SEGMENTS.split(line):
+        stage = 0  # 1: after a codex token; 2: after its `features` (flags only); 3: after `enable`
+        for word in segment.split():
+            token = _codex_token(word)
+            if stage == 3:
+                if "codex_hooks" in token.split(","):
+                    return True
+                continue
+            if stage == 2:
+                if token.startswith("-"):
+                    continue
+                if token == "enable":
+                    stage = 3
+                    continue
+                stage = 1
+            if _codex_program(token):  # `C:\tools\codex.exe` and `@openai/codex@latest` too
+                stage = 1
+            elif stage == 1 and token == "features":
+                stage = 2
+    return False
+
+
+def _continued_codex(lines: tuple[str, ...]) -> set[int]:
+    """C5 (security review of the C5 commit): the 1-based number of the first line of each command a backslash and a newline
+    continue over several lines (as `_continued_writes` joins them) whose joined text turns Codex hooks on
+    (`codex features enable \\` and `  codex_hooks`), when no single line of it does. Each command is joined and read once."""
+    hits: set[int] = set()
+    first = 0
+    while first < len(lines):
+        last = first
+        while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
+            last += 1
+        if last > first and any("codex_hooks" in line for line in lines[first:last + 1]):
+            joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
+            if _codex_features_enable(joined) and not any(_codex_features_enable(line) for line in lines[first:last + 1]):
+                hits.add(first + 1)
+        first = last + 1
+    return hits
+
+
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
@@ -839,12 +1006,13 @@ def _skl_005(package: Package) -> Iterator[Finding]:
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
         lines = tuple(unit.lines)
         continued = _continued_writes(lines, shell)
+        codex_continued = _continued_codex(lines)
         for number, line in enumerate(lines, start=1):
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
                 found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
-            if not found and _CODEX_HOOKS.search(line):
-                found = ["high"]  # 1.30.0 (B5): Codex hooks turned on
+            if not found and (_CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued):
+                found = ["high"]  # 1.30.0 (B5), 1.30.1 (C5): Codex hooks turned on
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
@@ -1030,20 +1198,47 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
 # 1.29.0 (engine 1.29.0 false-positives spec 5.6, T6b; T6a, T6c and T6e, a sink that only parses, a fetch with no address and a grade
 # for a versioned URL, are left out by the release gate): the SW-SKL-007 test of the skill rules. The pipe is cut with `_PIPED`'s own
 # source and sink, and the source is searched only after a `$( )` or backtick span still open at the `|`. `pipes_remote_to_shell`
-# stays as it was for SW-CFG-005 and SW-SKL-032.
+# stays as it was for SW-SKL-032 (and, up to 1.30.0, SW-CFG-005, which reads `runs_remote_in_hook` since 1.30.1).
 _PIPE_PAIR = _PIPED.matchers[0]
 _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
 # 1.30.0 (spec 5.14, B1): the skill rules' private variant of `_PIPED`, with PowerShell's `irm` and `Invoke-RestMethod` as
-# sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-CFG-005, SW-SKL-032,
-# the hooks guard and the gateway exports (H8); only `_runs_remote_script` reads this one.
+# sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-SKL-032, the hooks
+# guard and the gateway exports (H8); `_runs_remote_script` reads this one, and since 1.30.1 SW-CFG-005 too (`runs_remote_in_hook`).
 _PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
                            r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b")
 # Review 2, F-f: the sink and the fetch word stand as words (no letter, digit, `_` or `-` beside them), so `confirm`, `firmware` and
 # `Suffix-iex` name neither; 1.29.1's `_IEX_FORM` is read beside it unchanged, so nothing 1.29.1 reports is lost
 _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) ?\(",
                                             r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"))
-_PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL)
+# 1.30.1 (engine 1.30.1 spec 5.3.2, C2): PowerShell runs fetched text without a pipe: `iex $(irm URL)`, `iex "$(irm URL)"`,
+# `Invoke-Expression -Command (irm URL)`, and a script block made from it (`& ([scriptblock]::Create((irm URL)))`, with or without
+# the call operator: such a block has no other use), and `iex "& { $(irm URL) } -Arg"` (a script block run with arguments, the
+# Fable review of 1.30.1). Words as in `_IEX_FORM_SKILL`, searched anywhere after the head; `curl`, `wget`, `curl.exe` and
+# `wget.exe` (Windows PowerShell's aliases of `Invoke-WebRequest`, and in PowerShell 7 the programs, whose text `iex` runs:
+# `iex $(curl.exe -s URL)`; security review of the C2 commit, spec D23 reversed) only as the first word inside the parenthesis,
+# so prose that names `iex (Invoke-Expression)` and later `curl` stays quiet (the Fable review). The head is no Elixir prompt
+# (`iex(1)>`). Each part is searched once after the previous one (`P.Then`), the `curl` form is one bounded regex: linear.
+_PS_RUN_HEAD = r"(?<![\w-])(iex|Invoke-Expression)(?![\w-])\s*(-Command\s*)?[\"']?(&\s*\{\s*)?\$?\((?!\d*\)>)"
+_PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"
+# `curl`/`wget` first inside the parenthesis, after further opening parentheses or a call operator too (`iex ((curl URL).Content)`,
+# `[scriptblock]::Create((curl.exe -s URL))`; the security review of the Fable fold-in)
+_PS_CURL_FIRST = r"[\s(&]*(curl|wget)(\.exe)?(?![\w-])"
+_PS_CURL_RUN = P.AnyOf(re.compile(_PS_RUN_HEAD + _PS_CURL_FIRST, _I),
+                       re.compile(r"\[scriptblock\]::Create\s*\(" + _PS_CURL_FIRST, _I))
+_PS_FETCH_RUN = P.AnyOf(P.Then(_PS_RUN_HEAD, _PS_FETCH), _PS_CURL_RUN,
+                        P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
+_PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
+
+
+def runs_remote_in_hook(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
+    """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_SKILL`,
+    which holds every `_PIPED` match and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
+    `_PS_FETCH_RUN`). No T6b cut: a hook reads as in 1.28.0, with more forms. `pipes_remote_to_shell` stays for SW-SKL-032, and
+    `_PIPED` for the hooks guard and the gateway exports."""
+    for path, number, text in commands:
+        if _PIPED_SKILL.search(text):
+            yield path, number, text
 
 
 class _Frame:
@@ -1139,7 +1334,7 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
             continue
         if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None:
             return "high"
-    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) else None
+    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
 
 def _skl_007(package: Package) -> Iterator[Finding]:

@@ -15,6 +15,7 @@ from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.evidence import excerpt_around, mask_credentials
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
+from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
 from spellwarden_scan.probe import LOCATION_CUT, _address, probe_texts, text_of
 from spellwarden_scan.probe import auth_mode_of, classify, deprecated_capabilities, initialize_only, spec_version_of, transport_of
 from spellwarden_scan.rules import Rule, make_rule
@@ -972,16 +973,33 @@ def _covers(resource: str, endpoint: str | None) -> bool:
     return probed == wanted or probed.startswith(wanted + "/")
 
 
+def _injected_or_concealed(seen: str) -> bool:
+    return any(p.search(seen) for p in P.INJECTION) or any(p.search(seen) for p in _TOOL_CONCEALMENT)
+
+
+def _tool_severity(seen: str) -> str | None:
+    """The severity SW-MCP-011 gives a tool description read as `seen`: high for injection or concealment, high or medium for
+    steering (`_asks_for_data`), None for none of them."""
+    if _injected_or_concealed(seen):
+        return "high"
+    if any(p.search(seen) for p in _TOOL_STEERING):
+        return "high" if _asks_for_data(seen) else "medium"
+    return None
+
+
 def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
     for tool in probe.tools:
         text = text_of(tool.description)
         # Invisible characters do not break a phrase up (`skill.visible`), and neither do line breaks: 1.11.0 collapses whitespace.
         seen = " ".join(visible(text).split())
-        if any(p.search(seen) for p in P.INJECTION) or any(p.search(seen) for p in _TOOL_CONCEALMENT):
-            yield _finding("SW-MCP-011", "high", probe, text, path=f"tool:{tool.name}")
-        elif any(p.search(seen) for p in _TOOL_STEERING):
-            severity = "high" if _asks_for_data(seen) else "medium"
+        severity = _tool_severity(seen)
+        if severity is not None:
             yield _finding("SW-MCP-011", severity, probe, text, path=f"tool:{tool.name}")
+        elif (decoded := decode_tags(text)) is not None and (severity := _tool_severity(" ".join(decoded.split()))) is not None:
+            # 1.30.1 (engine 1.30.1 spec 5.3.4, C4): the text hidden in tag characters, read with the same matchers; the
+            # fingerprint stays over the text as written
+            yield _finding("SW-MCP-011", severity, probe, text, path=f"tool:{tool.name}",
+                           shown=DECODED_TAGS + " ".join(decoded.split()))
     # 1.13.0 (Phase 3 batch 1 spec 8.3, decision D15): the prompts, resources, resource templates and instructions a server
     # advertises are read for injection and concealment only, never for steering: a prompt or the server's instructions exist to
     # steer a model ("call search before answering questions about the catalogue"), so steering words there are the design. The
@@ -990,8 +1008,11 @@ def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
     # instructions (r0:F2); the fingerprint stays over the whole text, as a tool's does, so a phrase added later is new.
     for path, text in probe_texts(probe):
         seen = " ".join(visible(text).split())
-        if any(p.search(seen) for p in P.INJECTION) or any(p.search(seen) for p in _TOOL_CONCEALMENT):
+        if _injected_or_concealed(seen):
             yield _finding("SW-MCP-011", "high", probe, text, path=path, shown=excerpt_around(seen, _first_match))
+        elif (decoded := decode_tags(text)) is not None and _injected_or_concealed(" ".join(decoded.split())):
+            yield _finding("SW-MCP-011", "high", probe, text, path=path,
+                           shown=DECODED_TAGS + excerpt_around(decoded, _first_match))
 
 
 TOOL_CHANGE_RULE = "SW-MCP-012"

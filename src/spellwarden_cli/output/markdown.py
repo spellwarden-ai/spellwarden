@@ -14,6 +14,7 @@ from spellwarden_scan.gate import GATE_REASONS
 
 from spellwarden_cli import escape, instruction_files, presets
 from spellwarden_cli.output import agents as agent_view
+from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why
 from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, split_in_tests
@@ -55,6 +56,7 @@ class MarkdownLinks:
     medium: str = "cli"   # a value of MEDIUMS: the utm_medium of every spellwarden.ai and dash link the report writes
     invite: bool = False  # the dashboard line may be written (free mode decides the rest, spec 5.5)
     badge: bool = False   # the badge offer may be written (free mode and the cap decide the rest, spec 5.6, 5.7)
+    report: bool = False  # 1.30.1 (spec 5.2): the line that links the report forms may be written (`--no-invite` hides it)
 
 
 LOCAL_LINKS = MarkdownLinks()
@@ -65,7 +67,7 @@ def links_for(context: CiContext, *, invite: bool) -> MarkdownLinks:
     a public GitHub repository, and only when `invite`."""
     badge = (invite and context.provider == "github" and context.run_kind() == "default_branch"
              and context.visibility == "public")
-    return MarkdownLinks(medium=MEDIUMS.get(context.provider, MEDIUMS["other"]), invite=invite, badge=badge)
+    return MarkdownLinks(medium=MEDIUMS.get(context.provider, MEDIUMS["other"]), invite=invite, badge=badge, report=invite)
 
 
 def tagged(page: str, medium: str, campaign: str) -> str:
@@ -436,6 +438,8 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     free = _free_mode(report)
     if links.invite and free:
         lines += [dashboard_line(medium), ""]
+    if report_forms.shown(report, links.report):  # 1.30.1 (spec 5.2): part of the body, so `SUMMARY_TAIL` still comes last
+        lines += [f"{report_forms.REPORT_PROMPT} <{report_forms.REPORT_PAGE}>", ""]
     lines.append(f"Spellwarden {_text(report.scanner_version)}, rules {_text(report.rules_version)}. "
                  f"[What each rule checks]({tagged(RULES_DOCS_PAGE, medium, 'rule-docs')}), [source code]({README_URL})")
     text = escape.log_lines("\n".join(lines) + "\n")

@@ -103,8 +103,8 @@ def _add_scan(commands) -> None:
     scan.add_argument("--no-telemetry", action="store_true", help="send no usage ping")
     # Scan links back (spec 5.9): one flag, no settings key and no environment variable, so a scanned file cannot change it
     scan.add_argument("--no-invite", action="store_true",
-                      help="leave the Spellwarden dashboard line and the README badge offer out of the Markdown report; the rule "
-                           "page links stay")
+                      help="leave the Spellwarden dashboard line and the README badge offer out of the Markdown report, and the "
+                           "report-a-false-alarm line out of the text, Markdown and HTML reports; the rule page links stay")
     upload = scan.add_mutually_exclusive_group()
     upload.add_argument("--upload", dest="upload", action="store_true", default=None,
                         help="in connected mode, upload the results in CI (default: on); with --user, upload the "
@@ -117,8 +117,9 @@ def _add_scan(commands) -> None:
     # Engine 1.20.0 (owner decision spec:Q5): follow a linked directory in an instruction folder; off by default, and not
     # recorded in the lock, so `lock` and `baseline` take it too
     scan.add_argument("--follow-links", action="store_true",
-                      help="follow a linked directory in an instruction folder and judge its files under the link's path (off "
-                           "by default; give lock and baseline the same argument)")
+                      help="follow a linked directory in an instruction folder and judge its files under the link's path, and "
+                           "read an instruction file that is a link to a link (off by default; give lock and baseline the same "
+                           "argument)")
     # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files; there is no
     # environment variable and no settings key for it, so a file in the repository cannot raise or remove it
     scan.add_argument("--time-limit", type=_positive_seconds, metavar="SECONDS", default=None,
@@ -294,12 +295,22 @@ def _request_opts_out(root: str) -> bool:
     return not own.telemetry
 
 
+def _render(fmt: str, report: Report, links: markdown.MarkdownLinks) -> str:
+    """One report in one format. 1.30.1 (spec 5.2): the text and HTML reports get the report line by `links.report`."""
+    if fmt == "markdown":
+        return markdown.render(report, links)
+    if fmt in ("text", "html"):
+        return FORMATS[fmt](report, report_link=links.report)
+    return FORMATS[fmt](report)
+
+
 def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdout: TextIO,
                   links: markdown.MarkdownLinks | None = None) -> None:
-    """Each format to its file (written to a temporary file in the same directory, then renamed) or to stdout. Only the
-    Markdown report receives `links` (scan links back spec 5.9); without it, it is a local run's with no invitation."""
+    """Each format to its file (written to a temporary file in the same directory, then renamed) or to stdout. The Markdown
+    report receives `links` (scan links back spec 5.9), and since 1.30.1 the text and HTML reports its `report` switch; without
+    it, it is a local run's with no invitation and no report line."""
     for fmt, path in outputs:
-        text = markdown.render(report, links or markdown.LOCAL_LINKS) if fmt == "markdown" else FORMATS[fmt](report)
+        text = _render(fmt, report, links or markdown.LOCAL_LINKS)
         if path is None:
             write_stdout(text, stdout)
             continue
