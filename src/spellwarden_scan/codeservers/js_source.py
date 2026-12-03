@@ -414,11 +414,30 @@ class _Module:
             stack.extend(node.children)
 
     def possible_forms(self, callee) -> set[str]:
-        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none)."""
+        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none): a name
+        that may (r1:F4), an import of one beside another binding of the same name (r0:F5), and a callee with a class's own name
+        whose origin is not clear (a parameter, a module not followed; security flag 3)."""
         callee = _unwrap(callee)
-        if callee is not None and callee.type == "identifier":
-            return set(self.suspects.get(_text(callee), ()))
-        return set()
+        forms: set[str] = set()
+        if callee is None:
+            return forms
+        if callee.type == "identifier":
+            name = _text(callee)
+            forms.update(self.suspects.get(name, ()))
+            forms.update(export for module, export in self.origins.get(name, ())
+                         if module in _MODULES and export in _MODULES[module][1])
+            tail = name
+        elif callee.type == "member_expression":
+            base, prop = _unwrap(callee.child_by_field_name("object")), callee.child_by_field_name("property")
+            tail = _text(prop) if prop is not None else None
+            if base is not None and base.type == "identifier" and tail is not None:
+                forms.update(tail for module, export in self.origins.get(_text(base), ())
+                             if export is None and module in _MODULES and tail in _MODULES[module][1])
+        else:
+            return forms
+        if tail in DECLARATION_NAMES:
+            forms.add(tail)
+        return forms
 
     def local_names(self) -> list[str]:
         """The names the file binds to a declaration of a framework module (`MCPServerStdio as Stdio`) or to the module itself

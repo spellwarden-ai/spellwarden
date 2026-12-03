@@ -133,9 +133,11 @@ def test_every_import_form_resolves_the_class(imports):
     assert list(found) == ["MCPServerStdio#1"]
 
 
-def test_a_class_of_the_same_name_from_elsewhere_is_no_declaration():
+def test_a_class_of_the_same_name_from_elsewhere_is_no_declaration_and_is_named_as_not_judged():
     result = read('from agents.mcp import MCPServerSse\nfrom mylib import MCPServerStdio\ns = MCPServerStdio(params={"command": "npx"})\n')
-    assert result.imports and result.document is None and result.computed == ()
+    # `mylib` may re-export the framework's class, which is not followed (security flag 3): never passed over in silence
+    assert result.imports and result.document is None
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStdio", ("the declaration class",)),)
 
 
 def test_a_file_without_a_framework_import_reads_nothing():
@@ -372,3 +374,20 @@ def test_an_instance_of_a_framework_class_called_is_no_declaration():
     result = read('from agents.mcp import MCPServerStdio\nserver = MCPServerStdio(name="s", params={"command": "npx"})\n'
                   'server()\nprint(isinstance(server, MCPServerStdio))\n')
     assert [entry.name for entry in result.document.servers] == ["s"] and result.computed == ()
+
+
+@pytest.mark.parametrize("source", [
+    # r0:F5: a framework import beside another binding of the same name fails the one-origin test
+    "try:\n    from agents.mcp import MCPServerStdio\nexcept ImportError:\n    MCPServerStdio = None\ns = MCPServerStdio",
+    "from agents.mcp import MCPServerStdio\ndef f(MCPServerStdio):\n    pass\ns = MCPServerStdio",
+    "from agents import mcp\ndef f(mcp):\n    pass\ns = mcp.MCPServerStdio",
+    # security flag 3: the class's own name where its origin is not clear (a star import, a parameter, a module not followed)
+    "from agents.mcp import *\ns = MCPServerStdio",
+    "import agents\ndef f(module):\n    return module.MCPServerStdio",
+    "import agents\nfrom myapp.mcp import MCPServerStdio\ns = MCPServerStdio",
+])
+def test_a_callee_with_the_name_of_a_framework_class_and_an_unclear_origin_is_a_computed_declaration(source):
+    source += STDIO_PARAMS
+    result = read(source)
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(source.count("\n"), "MCPServerStdio", ("the declaration class",)),)

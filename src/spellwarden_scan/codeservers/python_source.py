@@ -27,6 +27,7 @@ FORMS: dict[str, tuple[str, str]] = {
     "agents.HostedMCPTool": ("openai-agents", "HostedMCPTool"),
     "agents.tool.HostedMCPTool": ("openai-agents", "HostedMCPTool"),
 }
+FORM_NAMES = frozenset(form for _framework, form in FORMS.values())
 FRAMEWORK_MODULES = ("langchain_mcp_adapters", "langchain.mcp", "agents")
 # `MultiServerMCPClient`'s `transport` values (langchain-mcp-adapters 0.3.2 `create_session`), and FastMCP's (`MCPAdapter`)
 _ADAPTER_TRANSPORTS = {"stdio": "stdio", "sse": "sse", "streamable_http": "http", "streamable-http": "http", "http": "http",
@@ -144,7 +145,10 @@ class _Module:
                 bound = alias.asname or alias.name.split(".")[0]
                 origin = alias.name if alias.asname else alias.name.split(".")[0]
                 module = alias.name
-            elif node.level or node.module is None or alias.name == "*":
+            elif node.level or node.module is None:
+                continue
+            elif alias.name == "*":  # binds names not listed here: a class's own name is then a callee of unclear origin
+                self.imports = self.imports or framework_module(node.module)
                 continue
             else:
                 bound = alias.asname or alias.name
@@ -222,9 +226,23 @@ class _Module:
             stack.extend(ast.iter_child_nodes(node))
 
     def possible_forms(self, callee: ast.expr) -> set[str]:
-        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none)."""
-        if isinstance(callee, ast.Name):
-            return set(self.suspects.get(callee.id, ()))
+        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none): a name
+        that may (r1:F4), an import of one beside another binding of the same name (`try:` an import, `except:` a fallback;
+        r0:F5), and a callee with a class's own name whose origin is not clear (a star import, a parameter, a project module
+        not followed; security flag 3)."""
+        forms = set(self.suspects.get(callee.id, ())) if isinstance(callee, ast.Name) else set()
+        forms.update(FORMS[path][1] for path in self._possible_origins(callee) if path in FORMS)
+        tail = callee.id if isinstance(callee, ast.Name) else callee.attr if isinstance(callee, ast.Attribute) else None
+        if tail in FORM_NAMES:
+            forms.add(tail)
+        return forms
+
+    def _possible_origins(self, node: ast.expr) -> set[str]:
+        """Every dotted path an expression may name through any import of its first name."""
+        if isinstance(node, ast.Attribute):
+            return {f"{base}.{node.attr}" for base in self._possible_origins(node.value)}
+        if isinstance(node, ast.Name):
+            return set(self.origins.get(node.id, ()))
         return set()
 
     def resolvable(self, name: str) -> bool:

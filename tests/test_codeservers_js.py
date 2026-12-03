@@ -168,9 +168,10 @@ def test_a_computed_value_of_a_flat_map_is_named_as_a_server_not_read():
     assert result.computed == (ComputedDeclaration(2, "MultiServerMCPClient", ("the server weather", "the server docs")),)
 
 
-def test_a_class_of_the_same_name_from_another_module_is_no_declaration():
+def test_a_class_of_the_same_name_from_another_module_is_no_declaration_and_is_named_as_not_judged():
     result = read('import "@openai/agents";\nimport { MCPServerStdio } from "./local";\nnew MCPServerStdio({ command: "npx" });\n')
     assert result.imports and result.document is None
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStdio", ("the declaration class",)),)
 
 
 @pytest.mark.parametrize(("source", "line"), [
@@ -351,3 +352,19 @@ def test_a_js_instance_of_a_framework_class_called_is_no_declaration():
     result = read('import { MCPServerStdio } from "@openai/agents";\nconst server = new MCPServerStdio({ name: "s", command: "npx" });\n'
                   'server.connect();\nconst ok = server instanceof MCPServerStdio;\n')
     assert [entry.name for entry in result.document.servers] == ["s"] and result.computed == ()
+
+
+@pytest.mark.parametrize("source", [
+    # r0:F5: a framework import beside another binding of the same name fails the one-origin test
+    'import { MCPServerStdio } from "@openai/agents";\nfunction f() { let MCPServerStdio = 1; }\nconst s = new MCPServerStdio',
+    'import * as oa from "@openai/agents";\nfunction g(oa) {}\nconst s = new oa.MCPServerStdio',
+    # security flag 3: the class's own name where its origin is not clear (a module not followed, a parameter)
+    'import "@openai/agents";\nimport { MCPServerStdio } from "./local";\nconst s = new MCPServerStdio',
+    'import "@openai/agents";\nfunction h(mod) {\n  return new mod.MCPServerStdio',
+])
+def test_a_js_callee_with_the_name_of_a_framework_class_and_an_unclear_origin_is_a_computed_declaration(source):
+    source += JS_STDIO + ("}\n" if "function h" in source else "")
+    result = read(source)
+    assert result.document is None
+    line = source.count("\n") - (1 if "function h" in source else 0)
+    assert result.computed == (ComputedDeclaration(line, "MCPServerStdio", ("the declaration class",)),)
