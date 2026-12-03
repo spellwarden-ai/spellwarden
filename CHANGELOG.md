@@ -2,8 +2,43 @@
 
 ## 1.31.0 (unreleased)
 
-Rules version 2026.12.4 (68 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
-declare (P6-13); a repository without such code gets the report of 1.30.0 apart from the version strings.
+Rules version 2026.12.4 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
+declare (P6-13); a repository without such code gets the report of 1.30.0 apart from the version strings. With `--osv` or `--osv-db`
+a scan also reports known vulnerabilities and malicious packages among the npm and PyPI packages a repository pins or a server
+launches (P6-8, two new rules); without either it makes no network call and reports nothing of them.
+
+### P6-8: known vulnerabilities and malicious packages
+
+- New rules: `SW-DEP-001` Dependency with a known vulnerability (default high; each finding takes its record's severity) and
+  `SW-DEP-002` Known malicious package (critical, malicious indicator), in the new family `SW-DEP` and area `dependency`, tagged
+  ASI04, MCP04, SR-3 (and SI-3), AML.T0010.001 (and AML.T0011.001), AST02 (and AST01). Both are measured on the new `oracle` design
+  before release (their records are pending until then).
+- New: `scan --osv` (`SPELLWARDEN_OSV`, the settings key `osv`; off by default, off on a request from a fork or Dependabot) looks
+  each package up at OSV.dev, which receives each package name and version; `--osv-cache DIR` keeps the records it fetched.
+  `spellwarden osv download DIR [--ecosystem npm|PyPI]` builds an offline database from Google's OSV bucket (MD5 of `X-Goog-Hash`
+  and the zip's CRCs checked, withdrawn records dropped, the old database kept on any failure), and `scan --osv-db DIR`
+  (`SPELLWARDEN_OSV_DB`, never a settings key) reads it with no network call and states its age.
+- Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
+  `requirements*.txt` and the files they include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
+  `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
+  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev.
+- Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
+  a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
+- Limits: a manifest that does not parse is the error `unreadable`; more than 1,000 manifests, 50,000 entries in one or 200,000
+  packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is the new error `osv_db_unusable`
+  (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
+  never a failure on its own; the new notices `osv_fork_disabled`, `osv_not_looked_up` and `osv_db_age` say what was not looked up
+  and how old the database is, and every report's dependency line says "no known vulnerabilities" only after a complete lookup.
+- Reports: a SW-DEP finding holds `advisory`; the report holds `dependencies` when a lookup ran; text, Markdown, HTML and SARIF
+  show the record, the package and the fixed version; the CycloneDX document carries each package as a component with its package
+  URL and each finding as a vulnerability affecting it.
+- Baseline: `baseline add`, `prune` and `list` take `--osv-db DIR` (never an online lookup); an SW-DEP entry they could not judge is
+  kept and listed as `lookup`; `--rule SW-DEP-NNN` is accepted; SW-DEP-002 entries last at most 30 days. A scanner older than 1.31.0
+  refuses a baseline with an `SW-DEP` entry and a settings file with `osv`.
+- Connected mode: SW-DEP findings and the `dependencies` block are not uploaded yet (the new notice
+  `dependency_findings_not_uploaded`); the exit code is decided as before.
+- New runtime dependency: `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of PEP 440 version ordering.
+  npm SemVer ordering and CVSS v3 scores are the scanner's own code; the `cvss` package (LGPL) is not used.
 
 ### P6-13: MCP servers declared in agent framework code
 
