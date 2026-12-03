@@ -124,3 +124,61 @@ def test_an_oversize_workspace_file_covers_nothing_and_is_not_read():
     reads: list[str] = []
     result = manifest_files.collect(list(contents), lambda path: reads.append(path) or contents.get(path), ["package.json"])
     assert result.lockless == ("packages/a/package.json",) and "package.json" not in reads
+
+
+# --- r1:F1: each SW-DEP baseline entry is judged on its own file -----------------------------------------------------------------
+
+FIXED_LOCK = json.dumps({"lockfileVersion": 3, "packages": {"": {}, "node_modules/sw-fixture-left": {"version": "1.2.1"}}},
+                        indent=2) + "\n"
+DOCKER = json.dumps({"mcpServers": {"d": {"command": "docker", "args": ["run", "-i", "--rm", "sw-fixture/image:1"]}}}, indent=2)
+
+
+def accept(run_cli, repo, fingerprint: str, path: str) -> None:
+    code, _out, err = run_cli(["baseline", "add", str(repo), "--fingerprint", fingerprint, "--rule", "SW-DEP-001",
+                               "--finding-path", path, "--reason", "Accepted from the CI report.", "--as-of", "2026-12-03"])
+    assert (code, err) == (0, "")
+
+
+def states(run_cli, repo, *args) -> dict[str, str]:
+    code, out, _err = run_cli(["baseline", "list", str(repo), "--as-of", "2026-12-03", *args])
+    assert code == 0
+    return {line.split()[4]: line.split()[0] for line in out.splitlines()}
+
+
+def test_a_docker_launch_beside_a_fully_checked_lock_leaves_the_lock_entry_judged(make_repo, run_cli, tmp_path, database):
+    repo = make_repo(tmp_path / "repo", {"package-lock.json": FIXED_LOCK, ".mcp.json": DOCKER})
+    accept(run_cli, repo, "ab" * 32, "package-lock.json")
+    accept(run_cli, repo, "cd" * 32, ".mcp.json")
+    assert states(run_cli, repo, "--osv-db", str(database)) == {"package-lock.json": "unmatched", ".mcp.json": "lookup"}
+    assert states(run_cli, repo) == {"package-lock.json": "lookup", ".mcp.json": "lookup"}
+    code, out, _err = run_cli(["baseline", "prune", str(repo), "--as-of", "2026-12-03", "--osv-db", str(database)])
+    assert code == 0 and out == "Removed 1 entry from .spellwarden/baseline.yml.\n"
+    assert states(run_cli, repo, "--osv-db", str(database)) == {".mcp.json": "lookup"}
+
+
+def test_a_requirements_file_with_an_unread_include_is_not_judged_and_its_neighbours_are(make_repo, run_cli, tmp_path, database):
+    repo = make_repo(tmp_path / "repo", {"package-lock.json": FIXED_LOCK, "requirements.txt": "-r base.txt\nsw-fixture-py==1.0\n",
+                                         "app/requirements.txt": "-r extra.txt\n", "app/extra.txt": "-r missing.txt\n",
+                                         "web/requirements.txt": "sw-fixture-py==1.0\n", "web/pyproject.toml":
+                                         '[tool.poetry.dependencies]\nsw-fixture-py = "1.0"\n'})
+    for index, path in enumerate(["package-lock.json", "requirements.txt", "app/requirements.txt", "app/extra.txt",
+                                  "web/requirements.txt", "web/pyproject.toml"]):
+        accept(run_cli, repo, f"{index:02x}" * 32, path)
+    assert states(run_cli, repo, "--osv-db", str(database)) == {
+        "package-lock.json": "unmatched", "requirements.txt": "lookup", "app/requirements.txt": "lookup",
+        "app/extra.txt": "lookup", "web/requirements.txt": "unmatched", "web/pyproject.toml": "lookup"}
+
+
+def test_a_package_of_an_included_file_that_was_not_looked_up_leaves_its_includer_unjudged(make_repo, run_cli, tmp_path,
+                                                                                            monkeypatch):
+    # The database holds npm only: the PyPI pin of base.txt is not looked up, so requirements.txt, which names it, is not judged.
+    body = osv_zip(LEFT, EVIL)
+    monkeypatch.setattr(osv_db, "FETCHER", lambda: Downloads({"npm": (200, [("X-Goog-Hash", goog_hash(body))], body)}))
+    monkeypatch.setattr(osv_db, "NOW", lambda: "2026-12-01T10:00:00Z")
+    osv_db.build(tmp_path / "npm-db", ["npm"])
+    repo = make_repo(tmp_path / "repo", {"requirements.txt": "-r base.txt\n", "base.txt": "sw-fixture-py==1.0\n",
+                                         "package-lock.json": FIXED_LOCK})
+    accept(run_cli, repo, "ab" * 32, "requirements.txt")
+    accept(run_cli, repo, "cd" * 32, "package-lock.json")
+    assert states(run_cli, repo, "--osv-db", str(tmp_path / "npm-db")) == {"requirements.txt": "lookup",
+                                                                            "package-lock.json": "unmatched"}

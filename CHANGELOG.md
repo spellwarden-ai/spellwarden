@@ -41,9 +41,11 @@ launches (P6-8, two new rules); without either it makes no network call and repo
 - Reports: a SW-DEP finding holds `advisory`; the report holds `dependencies` when a lookup ran; text, Markdown, HTML and SARIF
   show the record, the package and the fixed version; the CycloneDX document carries each package as a component with its package
   URL and each finding as a vulnerability affecting it.
-- Baseline: `baseline add`, `prune` and `list` take `--osv-db DIR` (never an online lookup); an SW-DEP entry they could not judge is
-  kept and listed as `lookup`; `--rule SW-DEP-NNN` is accepted; SW-DEP-002 entries last at most 30 days. A scanner older than 1.31.0
-  refuses a baseline with an `SW-DEP` entry and a settings file with `osv`.
+- Baseline: `baseline add`, `prune` and `list` take `--osv-db DIR` (never an online lookup); an SW-DEP entry is judged on its own
+  file, only when every package of that file was looked up with nothing of it left unread (one unchecked file elsewhere no longer
+  stops it), and an entry they could not judge is kept and listed as `lookup`; `--rule SW-DEP-NNN` is accepted; SW-DEP-002
+  entries last at most 30 days. A scanner older than 1.31.0 refuses a baseline with an `SW-DEP` entry and a settings file with
+  `osv`.
 - Connected mode: SW-DEP findings and the `dependencies` block are not uploaded yet (the new notice
   `dependency_findings_not_uploaded`); the exit code is decided as before.
 - New runtime dependency: `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of PEP 440 version ordering.
