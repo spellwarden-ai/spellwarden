@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 Severity = Literal["critical", "high", "medium", "low"]
-Area = Literal["skill", "mcp", "config", "registry", "a2a"]
+Area = Literal["skill", "mcp", "config", "registry", "a2a", "dependency"]
 SEVERITY_RANK: dict[str, int] = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -78,6 +78,39 @@ class FixLines(_Model):
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class Dependency(_Model):
+    """One package a manifest, a lock file or a server launch names (engine 1.31.0 spec 5.3). `ecosystem` is `npm` or `PyPI`;
+    `name` as written; `version` the exact version, or None when none is known (an unpinned requirement or launch, matched only
+    by records that affect every version); `path` the scan-root path of the file and `line` the line of the entry; `origin`
+    is `lockfile`, `manifest`, `launch` or `code`."""
+    ecosystem: str
+    name: str
+    version: str | None
+    path: str
+    line: int | None
+    origin: str
+
+
+@dataclass(frozen=True, slots=True)
+class Advisory(_Model):
+    """What a SW-DEP finding says about its record (engine 1.31.0 spec 5.3). Text from the record (the summary) is a remote
+    party's, cut, and every output escapes it. Never read by the fingerprint or the baseline. `severity_source` is `database`,
+    `cvss_v3`, `unrated` or `unread`; `lookup` is `osv.dev` or `offline`."""
+    id: str
+    aliases: tuple[str, ...]
+    url: str
+    summary: str | None
+    ecosystem: str
+    package: str
+    version: str | None
+    fixed: str | None
+    severity_source: str
+    cvss_vector: str | None
+    modified: str | None
+    lookup: str
+
+
 _FAIL_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -98,6 +131,9 @@ class Finding(_Model):
     # (`report.fail_severity`); the fingerprint and baseline matching never read it, and `to_dict` leaves the key out when it is
     # None, so every other finding serialises as in 1.29.0
     lowered_from: str | None = None
+    # 1.31.0 (spec 5.3): the record a SW-DEP finding reports; None on every other finding, and then left out of `to_dict`, so
+    # every other finding serialises as in 1.30.0. The fingerprint and baseline matching never read it
+    advisory: Advisory | None = None
 
     def fail_severity(self) -> str:
         """1.29.1 (owner decision 1, review N2 of round 2): the severity every threshold judges: the more severe of the severity
@@ -114,6 +150,8 @@ class Finding(_Model):
             del data["fix_lines"]
         if self.lowered_from is None:
             del data["lowered_from"]
+        if self.advisory is None:
+            del data["advisory"]
         return data
 
 
@@ -471,6 +509,29 @@ class ConfigScanResult(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class ManifestRead(_Model):
+    """`read_manifest`'s answer for one file (engine 1.31.0 spec 5.3): the dependencies it names (an unpinned requirement with
+    `version` None), the count of unpinned entries among them, the count of entries that name no registry version (a path, a
+    VCS source, a link: not looked up), `error` (`not_json`, `not_toml`, `not_yaml`, `not_utf8`, `too_deep`,
+    `unknown_format_version` or `too_many_entries`; when set, `dependencies` is empty) and `includes`, the files a requirements
+    file names with `-r` or `--requirement`, as written, for the caller to resolve and read."""
+    dependencies: tuple[Dependency, ...]
+    unpinned: int
+    not_registry: int
+    error: str | None
+    includes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DependencyScanResult(_Model):
+    """`evaluate_dependencies`'s result (engine 1.31.0 spec 5.9): the SW-DEP findings it kept and the count the cap left out."""
+    findings: tuple[Finding, ...]
+    truncated: int
+    rules_version: str
+    scanner_version: str
+
+
+@dataclass(frozen=True, slots=True)
 class CardOrigin(_Model):
     """Where an agent card came from (O4 spec 5.2). `source` is `repository` or `remote`; `path_form` is `well_known`
     (`.../.well-known/agent-card.json`), `legacy_path` (`.../.well-known/agent.json`), `named` (another file named
@@ -520,6 +581,9 @@ class A2aScanResult(_Model):
 _NESTED: dict[tuple[str, str], tuple[str, type]] = {
     ("Finding", "location"): ("one", Location),
     ("Finding", "fix_lines"): ("one", FixLines),
+    ("Finding", "advisory"): ("one", Advisory),
+    ("ManifestRead", "dependencies"): ("many", Dependency),
+    ("DependencyScanResult", "findings"): ("many", Finding),
     ("SkillScanResult", "findings"): ("many", Finding),
     ("SkillScanResult", "metadata"): ("one", Metadata),
     ("SkillScanResult", "lint"): ("many", LintNote),
@@ -548,4 +612,4 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 }
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
-                           "unsigned_members", "lists_read", "lists_cut"})
+                           "unsigned_members", "lists_read", "lists_cut", "aliases", "includes"})

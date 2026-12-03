@@ -752,6 +752,7 @@ version = "1.31.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "packaging" },
     { name = "pyyaml" },
     { name = "tree-sitter" },
     { name = "tree-sitter-javascript" },
@@ -777,6 +778,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=45.0.0" },
+    { name = "packaging", specifier = ">=24.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "tree-sitter", specifier = ">=0.25" },
     { name = "tree-sitter-javascript", specifier = ">=0.23" },

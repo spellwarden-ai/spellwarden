@@ -29,7 +29,7 @@ One distribution holds two import packages. `spellwarden_scan` is the engine and
 pipx run spellwarden scan .          # or: pip install spellwarden, then spellwarden scan .
 ```
 
-Python 3.11 or newer. The runtime dependencies are PyYAML; `cryptography`, which verifies the signatures on A2A agent cards; and, since 1.31.0, `tree-sitter` with its grammars `tree-sitter-javascript` and `tree-sitter-typescript` (MIT), which parse the JavaScript and TypeScript files of a framework project (see [What a scan reads](#what-a-scan-reads)).
+Python 3.11 or newer. The runtime dependencies are PyYAML; `cryptography`, which verifies the signatures on A2A agent cards; and, since 1.31.0, `tree-sitter` with its grammars `tree-sitter-javascript` and `tree-sitter-typescript` (MIT), which parse the JavaScript and TypeScript files of a framework project (see [What a scan reads](#what-a-scan-reads)), and `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of Python version ordering, with which the lookup of known vulnerabilities compares PyPI versions (see [Known vulnerabilities](#known-vulnerabilities---osv-and---osv-db)).
 
 ## Report a miss or a false alarm
 
