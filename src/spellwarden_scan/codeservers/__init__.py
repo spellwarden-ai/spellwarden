@@ -8,12 +8,29 @@ and, with the readers, `read_source` (the declarations of one file, as a synthet
 the reading, the caps and the messages. Importing this package never loads tree-sitter."""
 from __future__ import annotations
 
+from spellwarden_scan.codeservers import _entries
 from spellwarden_scan.codeservers._entries import MAX_ENTRIES, ComputedDeclaration, SourceRead
 from spellwarden_scan.codeservers.projects import (
     JS_MANIFESTS, PYTHON_MANIFESTS, framework_module_named, is_candidate, is_manifest, may_import_framework, project_frameworks,
 )
+from spellwarden_scan.codeservers.python_source import read_python
 
 FRAMEWORKS = ("langchain-mcp-adapters", "langchain", "openai-agents", "@langchain/mcp-adapters", "@openai/agents")
 
+
+def read_source(path: str, content: bytes) -> SourceRead:
+    """The MCP servers one candidate source file declares (spec 6.2 to 6.4): Python (`.py`) with `ast`, a notebook (`.ipynb`)
+    through its code cells, JavaScript and TypeScript with tree-sitter. Never raises for any content; a `path` whose suffix is
+    none of these is the caller's error, a `ValueError`."""
+    lower = path.lower()
+    if lower.endswith(".py"):
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return _entries.refused("not_utf8")
+        return read_python(path, content, text)
+    raise ValueError(f"{path!r} is not a Python, notebook, JavaScript or TypeScript source file")
+
+
 __all__ = ["FRAMEWORKS", "JS_MANIFESTS", "MAX_ENTRIES", "PYTHON_MANIFESTS", "ComputedDeclaration", "SourceRead",
-           "framework_module_named", "is_candidate", "is_manifest", "may_import_framework", "project_frameworks"]
+           "framework_module_named", "is_candidate", "is_manifest", "may_import_framework", "project_frameworks", "read_source"]

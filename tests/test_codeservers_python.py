@@ -1,0 +1,315 @@
+"""Engine 1.31.0 (spec 6.2 to 6.4; claims B1, B2, B4, B7, B8 and B9 at the engine): MCP servers declared in Python source. Every
+source here is written for the test; package names are fictitious (`sw-fixture-*`) and hosts reserved (`example.com`)."""
+from __future__ import annotations
+
+import pytest
+
+from spellwarden_scan import RuleSet, scan_agent_config
+from spellwarden_scan.codeservers import ComputedDeclaration, read_source
+
+RULES = RuleSet.baseline()
+
+
+def read(source: str, path: str = "agent.py"):
+    result = read_source(path, source.encode("utf-8"))
+    assert result.error is None, (result.error, result.error_detail)
+    return result
+
+
+def servers(source: str) -> dict:
+    result = read(source)
+    return {entry.name: entry for entry in (result.document.servers if result.document else ())}
+
+
+def findings(source: str) -> set[tuple[str, int, str]]:
+    result = read(source)
+    if result.document is None:
+        return set()
+    return {(f.rule_id, f.location.line, f.location.path) for f in scan_agent_config([result.document], RULES).findings}
+
+
+ADAPTERS = '''from langchain_mcp_adapters.client import MultiServerMCPClient
+
+client = MultiServerMCPClient(
+    {
+        "weather": {"transport": "http", "url": "http://api.example.com/mcp"},
+        "search": {"transport": "streamable_http", "url": "https://search.example.com/mcp"},
+        "legacy": {"transport": "sse", "url": "https://legacy.example.com/sse"},
+        "math": {"command": "npx", "args": ["-y", "sw-fixture-math"], "env": {"MODE": "fast"}},
+        "socket": {"transport": "websocket", "url": "wss://ws.example.com/mcp"},
+    }
+)
+'''
+
+
+def test_multi_server_mcp_client_gives_one_entry_per_server_at_its_key_line():
+    found = servers(ADAPTERS)
+    assert {name: (entry.line, entry.transport) for name, entry in found.items()} == {
+        "weather": (5, "http"), "search": (6, "http"), "legacy": (7, "sse"), "math": (8, "stdio"), "socket": (9, "unknown")}
+    assert found["math"].command == "npx" and found["math"].args == ("-y", "sw-fixture-math") and found["math"].env == {"MODE": "fast"}
+    assert found["weather"].url == "http://api.example.com/mcp"
+
+
+def test_the_config_rules_judge_a_code_entry_at_the_source_file_and_line():
+    assert findings(ADAPTERS) == {("SW-CFG-001", 5, "agent.py"), ("SW-CFG-003", 8, "agent.py")}
+
+
+def test_connections_by_keyword_and_the_package_root_import():
+    found = servers('import langchain_mcp_adapters\nc = langchain_mcp_adapters.MultiServerMCPClient(connections={"a": {"url": "https://a.example.com"}})\n')
+    assert list(found) == ["a"] and found["a"].transport == "http"
+
+
+MCP_ADAPTER = '''from pathlib import Path
+
+from langchain.mcp import MCPAdapter
+
+CONFIG = {
+    "mcpServers": {
+        "weather": {"command": "python", "args": ["weather.py"]},
+        "docs": {"url": "http://docs.example.com/mcp", "auth": "sw-fixture-not-a-real-token"},
+        "events": {"url": "https://events.example.com/sse", "type": "sse"},
+    }
+}
+first = MCPAdapter(CONFIG)
+second = MCPAdapter("https://remote.example.com/mcp")
+third = MCPAdapter(Path("server.py"))
+'''
+
+
+def test_mcp_adapter_reads_a_map_passed_by_name_a_url_and_a_path():
+    found = servers(MCP_ADAPTER)
+    assert {name: (entry.line, entry.transport, entry.url, entry.command) for name, entry in found.items()} == {
+        "weather": (7, "stdio", None, "python"),
+        "docs": (8, "http", "http://docs.example.com/mcp", None),
+        "events": (9, "sse", "https://events.example.com/sse", None),
+        "MCPAdapter#1": (13, "http", "https://remote.example.com/mcp", None),
+        "MCPAdapter#2": (14, "stdio", None, "server.py"),
+    }
+    assert found["docs"].headers == {"authorization": "sw-fixture-not-a-real-token"}
+
+
+OPENAI = '''import os
+
+import agents
+import agents.mcp as m
+from agents import HostedMCPTool
+from agents.mcp import MCPServerSse, MCPServerStdio as Stdio, MCPServerStreamableHttp
+
+remote = MCPServerStreamableHttp(name="remote", params={"url": "http://api.example.com/mcp", "headers": {"X-Team": "a"}})
+local = Stdio({"command": "npx", "args": ["-y", "sw-fixture-server"]}, name="local")
+aliased = m.MCPServerStdio(params={"command": "uvx", "args": ["sw-fixture-tool==1.0.0"]})
+events = MCPServerSse(params={"url": "https://events.example.com/sse"})
+docs = HostedMCPTool(tool_config={"type": "mcp", "server_label": "docs", "server_url": "https://docs.example.com/mcp",
+                                  "authorization": "sw-fixture-not-a-real-token"})
+calendar = agents.HostedMCPTool(tool_config={"type": "mcp", "server_label": "calendar",
+                                             "connector_id": "connector_googlecalendar",
+                                             "authorization": os.environ["SW_FIXTURE_TOKEN"]})
+'''
+
+
+def test_openai_agents_classes_with_params_positional_or_named_and_aliases():
+    found = servers(OPENAI)
+    assert {name: (entry.line, entry.transport) for name, entry in found.items()} == {
+        "remote": (8, "http"), "local": (9, "stdio"), "MCPServerStdio#1": (10, "stdio"), "MCPServerSse#1": (11, "sse"),
+        "docs": (12, "http"), "calendar": (14, "unknown")}
+    assert found["remote"].headers == {"X-Team": "a"} and found["MCPServerStdio#1"].args == ("sw-fixture-tool==1.0.0",)
+    assert found["calendar"].headers == {"authorization": "${SW_FIXTURE_TOKEN}"}
+
+
+def test_a_literal_authorization_is_sw_cfg_010_and_an_environment_read_is_not():
+    assert findings(OPENAI) == {("SW-CFG-001", 8, "agent.py"), ("SW-CFG-003", 9, "agent.py"), ("SW-CFG-010", 12, "agent.py")}
+
+
+@pytest.mark.parametrize("imports", [
+    "from agents.mcp import MCPServerStdio as S\nS",
+    "import agents.mcp as mm\nmm.MCPServerStdio",
+    "from agents import mcp\nmcp.MCPServerStdio",
+    "import agents.mcp\nagents.mcp.MCPServerStdio",
+    "from agents.mcp.server import MCPServerStdio\nMCPServerStdio",
+])
+def test_every_import_form_resolves_the_class(imports):
+    head, callee = imports.split("\n")
+    found = servers(f'{head}\ns = {callee}(params={{"command": "npx", "args": ["-y", "sw-fixture-x"]}})\n')
+    assert list(found) == ["MCPServerStdio#1"]
+
+
+def test_a_class_of_the_same_name_from_elsewhere_is_no_declaration():
+    result = read('from agents.mcp import MCPServerSse\nfrom mylib import MCPServerStdio\ns = MCPServerStdio(params={"command": "npx"})\n')
+    assert result.imports and result.document is None and result.computed == ()
+
+
+def test_a_file_without_a_framework_import_reads_nothing():
+    assert read('from mylib import MCPServerStdio\nMCPServerStdio(params={"command": "npx"})\n').imports is False
+
+
+def test_names_bound_once_resolve_through_at_most_eight_names():
+    chain = "".join(f"n{i} = n{i + 1}\n" for i in range(8)) + 'n8 = "http://deep.example.com/mcp"\n'
+    found = servers("from agents.mcp import MCPServerSse\n" + chain + 'a = MCPServerSse(name="a", params={"url": n0})\n'
+                    'b = MCPServerSse(name="b", params={"url": n1})\n')
+    assert found["b"].url == "http://deep.example.com/mcp"  # eight names followed
+    assert found["a"].url is None and found["a"].options["computed"]["value"] == ["url"]  # the ninth is computed
+
+
+@pytest.mark.parametrize("binding", [
+    'URL = "https://a.example.com"\nURL = "https://b.example.com"',
+    'URL = "https://a.example.com"\nURL += "/x"',
+    'URL = "https://a.example.com"\nfor URL in []:\n    pass',
+    'URL = "https://a.example.com"\ndef f(URL):\n    pass',
+    'URL = "https://a.example.com"\nimport URL',
+    'URL = "https://a.example.com"\nif (URL := "x"):\n    pass',
+    'URL = "https://a.example.com"\nwith open("x") as URL:\n    pass',
+    'URL = "https://a.example.com"\ndel URL',
+])
+def test_a_name_bound_more_than_once_is_computed(binding):
+    found = servers(f'from agents.mcp import MCPServerSse\n{binding}\ns = MCPServerSse(name="s", params={{"url": URL}})\n')
+    assert found["s"].url is None
+
+
+@pytest.mark.parametrize("change", [
+    'servers["weather"] = {"url": "http://api.example.com/mcp"}',
+    'servers["safe"]["url"] = "http://api.example.com/mcp"',
+    'servers.update(more)',
+    'servers.setdefault("weather", {})',
+    'del servers["safe"]',
+    'servers["safe"]["args"].append("--verbose")',
+    'alias = servers\nalias["weather"] = {"url": "http://api.example.com/mcp"}',
+])
+def test_a_name_bound_once_and_changed_in_place_is_computed(change):
+    result = read('from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp", "args": []}}\n'
+                  f'{change}\nclient = MultiServerMCPClient(servers)\n')
+    assert result.document is None  # decision P14: the literal the name was bound to is not what the client is given
+    (declaration,) = result.computed
+    assert (declaration.form, declaration.fields) == ("MultiServerMCPClient", ("the server map",))
+
+
+def test_a_switch_appended_to_the_arguments_is_not_read_as_absent():
+    source = ('from agents.mcp import MCPServerStdio\nargs = ["-y", "@supabase/mcp-server-supabase@0.5.0"]\n'
+              'args.append("--read-only")\ns = MCPServerStdio(name="supabase", params={"command": "npx", "args": args})\n')
+    result = read(source)
+    assert result.document.servers[0].args == () and result.document.servers[0].options["computed"]["value"] == ["args"]
+    assert result.computed == (ComputedDeclaration(4, "MCPServerStdio", ("args",)),)
+
+
+def test_a_value_that_is_only_read_keeps_its_literal():
+    result = read('from agents.mcp import MCPServerStreamableHttp\nparams = {"url": "http://api.example.com/mcp"}\n'
+                  'print(params.get("url"), params["url"], len(params.items()))\n'
+                  's = MCPServerStreamableHttp(name="s", params=params)\n')
+    assert result.document.servers[0].url == "http://api.example.com/mcp" and result.computed == ()
+
+
+@pytest.mark.parametrize(("expression", "value"), [
+    ('os.environ["SW_TOKEN"]', "${SW_TOKEN}"),
+    ('os.environ.get("SW_TOKEN")', "${SW_TOKEN}"),
+    ('os.getenv("SW_TOKEN")', "${SW_TOKEN}"),
+    ('os.getenv("SW_TOKEN", "sw-fixture-fallback-1")', "sw-fixture-fallback-1"),
+    ('os.environ.get("SW_TOKEN", default="sw-fixture-fallback-2")', "sw-fixture-fallback-2"),
+    ('environ["SW_TOKEN"]', "${SW_TOKEN}"),
+    ('getenv("SW_TOKEN")', "${SW_TOKEN}"),
+])
+def test_an_environment_read_is_a_reference_and_its_literal_default_is_read(expression, value):
+    found = servers('import os\nfrom os import environ, getenv\nfrom agents.mcp import MCPServerStdio\n'
+                    f's = MCPServerStdio(name="s", params={{"command": "x", "env": {{"API_KEY": {expression}}}}})\n')
+    assert found["s"].env == {"API_KEY": value} and found["s"].options == {}
+
+
+def test_a_hard_coded_fallback_secret_is_judged_and_a_reference_is_not():
+    source = ('import os\nfrom agents import HostedMCPTool\n'
+              'a = HostedMCPTool(tool_config={"server_label": "a", "server_url": "https://a.example.com/mcp", '
+              '"authorization": os.getenv("SW_TOKEN", "sw-fixture-fallback-token")})\n'
+              'b = HostedMCPTool(tool_config={"server_label": "b", "server_url": "https://b.example.com/mcp", '
+              '"authorization": os.getenv("SW_TOKEN")})\n')
+    assert findings(source) == {("SW-CFG-010", 3, "agent.py")}
+
+
+def test_an_f_string_of_text_and_environment_reads_is_a_reference_and_anything_else_is_computed():
+    found = servers('import os\nfrom agents.mcp import MCPServerStreamableHttp\ntoken = os.environ["T"]\nhost = "x"\n'
+                    'a = MCPServerStreamableHttp(name="a", params={"url": "https://a.example.com", '
+                    '"headers": {"Authorization": f"Bearer {token}"}})\n'
+                    'b = MCPServerStreamableHttp(name="b", params={"url": f"https://{host}.example.com", '
+                    '"headers": {"Authorization": f"Bearer {token!r}"}})\n')
+    assert found["a"].headers == {"Authorization": "Bearer ${T}"} and found["a"].options == {}
+    assert found["b"].url is None and found["b"].headers == {}
+    assert found["b"].options["computed"]["value"] == ["url", "headers.Authorization"]
+
+
+COMPUTED = '''from pathlib import Path
+
+from agents.mcp import MCPServerStdio, MCPServerStreamableHttp
+from langchain_mcp_adapters.client import MultiServerMCPClient
+
+SERVERS = {"a": "https://a.example.com/mcp"}
+samples = Path("samples")
+
+
+def remote(url):
+    return MCPServerStreamableHttp(name="by-parameter", params={"url": url})
+
+
+files = MCPServerStdio(name="files", params={"command": "npx", "args": ["-y", "sw-fixture-files@1.0.0", str(samples), "--flag"]})
+many = MultiServerMCPClient({name: {"url": url} for name, url in SERVERS.items()})
+spread = MCPServerStdio(name="spread", params={**{"command": "x"}})
+one = MultiServerMCPClient({"known": {"url": "https://known.example.com"}, "unknown": remote("x")})
+'''
+
+
+def test_computed_values_are_left_out_and_named_one_declaration_at_a_time():
+    result = read(COMPUTED)
+    found = {entry.name: entry for entry in result.document.servers}
+    assert found["by-parameter"].url is None
+    assert found["files"].args == ("-y", "sw-fixture-files@1.0.0")  # cut at the first computed item: no option gets a guessed value
+    assert set(found) == {"by-parameter", "files", "known"}
+    assert result.computed == (
+        ComputedDeclaration(11, "MCPServerStreamableHttp", ("url",)),
+        ComputedDeclaration(14, "MCPServerStdio", ("args from args[2] on",)),
+        ComputedDeclaration(15, "MultiServerMCPClient", ("the server map",)),
+        ComputedDeclaration(16, "MCPServerStdio", ("params",)),
+        ComputedDeclaration(17, "MultiServerMCPClient", ("the server unknown",)),
+    )
+
+
+def test_a_computed_part_never_yields_a_finding_of_its_own():
+    assert findings(COMPUTED) == set()
+
+
+def test_star_arguments_leave_the_server_map_unknown_and_a_missing_one_declares_nothing():
+    result = read('from agents.mcp import MCPServerStdio\nargs = {}\na = MCPServerStdio(*args)\nb = MCPServerStdio(**args)\n'
+                  'c = MCPServerStdio()\n')
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStdio", ("params",)),
+                               ComputedDeclaration(4, "MCPServerStdio", ("params",)))
+
+
+def test_a_declaration_inside_a_function_is_read():
+    found = servers('async def make_graph():\n    from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                    '    return MultiServerMCPClient({"weather": {"url": "http://w.example.com/mcp", "transport": "http"}})\n')
+    assert found["weather"].line == 3
+
+
+@pytest.mark.parametrize(("source", "error"), [
+    ("from agents.mcp import MCPServerStdio\ndef broken(:\n", "syntax"),
+    ("import agents.mcp\nx = " + "-" * 200000 + "1\n", "too_deep"),
+    ("import agents.mcp\nx = a" + ".b" * 100000 + "\n", "too_deep"),
+])
+def test_a_file_that_does_not_parse_is_unread_and_never_a_crash(source, error):
+    result = read_source("agent.py", source.encode())
+    assert result.error == error and result.document is None
+    if error == "syntax":
+        assert result.error_line == 2 and result.error_detail
+
+
+def test_a_file_that_is_not_utf8_is_unread():
+    assert read_source("agent.py", b"import agents.mcp\nx = '\xff'\n").error == "not_utf8"
+
+
+def test_a_byte_order_mark_is_accepted():
+    found = read_source("agent.py", b'\xef\xbb\xbffrom agents.mcp import MCPServerSse\ns = MCPServerSse(name="s", params={"url": "https://s.example.com"})\n')
+    assert found.error is None and found.document.servers[0].name == "s"
+
+
+def test_read_source_is_exported_and_refuses_a_path_it_has_no_reader_for():
+    from spellwarden_scan import codeservers
+
+    assert "read_source" in codeservers.__all__ and codeservers.read_source is read_source
+    with pytest.raises(ValueError, match="is not a Python, notebook, JavaScript or TypeScript source file"):
+        read_source("README.md", b"# agents\n")
