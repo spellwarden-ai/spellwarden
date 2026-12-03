@@ -9,7 +9,8 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
 
 - Retry: when the model's reply breaks the format (not one JSON object, off the schema, without this request's nonce, or a
   category missing, named twice or outside the list), the analyzer asks once more, once at most, with the same request and a
-  fresh nonce. A reply whose quoted span fails its check, and an error of the endpoint (such as 401 or 403), are never asked
+  fresh nonce. The first request still goes at temperature 0; the retry goes at temperature 1.0 (`analyzer.RETRY_TEMPERATURE`),
+  because a second call at 0 would most likely repeat the reply that broke the format. A reply whose quoted span fails its check, and an error of the endpoint (such as 401 or 403), are never asked
   again. The analysis entry then gains `retry_reason`, the first reply's reason, beside the second reply's result; the key is
   written only when there was a retry, and the report schema describes it. `analyzer.should_retry` and `analyzer.retry_request`
   are the library's way to do the same.

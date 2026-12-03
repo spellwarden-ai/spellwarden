@@ -285,7 +285,8 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
     retried: dict = {}  # P5-2: `retry_reason`, the first reply's reason, only when the analyzer asked once more
     for attempt in range(1 + analyzer.MAX_RETRIES):
         try:
-            reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS)
+            sampling = {"temperature": analyzer.RETRY_TEMPERATURE} if attempt else {}  # review B1: the first call as measured
+            reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS, **sampling)
         except ModelError as error:  # the endpoint's error is never retried
             endpoint = {"code": error.code, "status": error.status, "message": error.message}
             return _entry(skill, package_hash, options, "not_analyzed", reason="endpoint_error", endpoint=endpoint, **retried)

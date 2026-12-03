@@ -133,7 +133,9 @@ def test_the_section_states_the_retry():
     """P5-2: one retry for a reply off the format, with a fresh nonce and `retry_reason`; never for a span or the endpoint."""
     text = section("### Model-assisted analyzer: `--analyze`")
     assert analyzer.MAX_RETRIES == 1
+    assert analyzer.RETRY_TEMPERATURE == 1.0
     for needle in ("asked once more, once at most, with a fresh nonce", "`retry_reason`", "never asked again",
+                   "at temperature 1.0 (the first request goes at temperature 0, as before)",
                    *(f"`{reason}`" for reason in analyzer.RETRY_REASONS)):
         assert needle in text, needle
 

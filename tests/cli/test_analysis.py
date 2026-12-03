@@ -37,10 +37,12 @@ class Scripted:
     def __init__(self, answer) -> None:
         self.answer = answer
         self.calls: list[str] = []
+        self.temperatures: list[float | None] = []  # None: the call left the client's default (0)
 
-    def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None) -> str:
         assert max_tokens == analyzer.ANALYZER_MAX_TOKENS and system == analyzer.SYSTEM
         self.calls.append(user)
+        self.temperatures.append(temperature)
         return self.answer(user)
 
 
@@ -340,11 +342,11 @@ def test_an_endpoint_error_is_never_retried():
 
 def test_an_endpoint_error_on_the_retry_is_not_analyzed_and_says_the_retry():
     class SecondFails(Scripted):
-        def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+        def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None) -> str:
             if self.calls:
                 self.calls.append(user)
                 raise ModelError("timeout")
-            return super().complete(system, user, max_tokens=max_tokens)
+            return super().complete(system, user, max_tokens=max_tokens, temperature=temperature)
 
     client = SecondFails(lambda _u: "not json")
     (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
@@ -363,6 +365,18 @@ def test_a_first_reply_that_passes_carries_no_retry_key_and_a_retried_result_is_
     (second,), _, _ = run(one, retried, cache_dir=str(cache))
     assert first["retry_reason"] == "not_json" and second["cached"] is True and "retry_reason" not in second
     assert len(retried.calls) == 2
+
+
+def test_the_first_call_is_unchanged_and_the_retry_samples_at_a_non_zero_temperature():
+    """Review B1: the first request is the one measured (the client's default temperature, 0). A second call at temperature 0
+    would most likely repeat the reply that broke the format, so the retry asks at `analyzer.RETRY_TEMPERATURE`."""
+    assert analyzer.RETRY_TEMPERATURE == 1.0
+    client = Scripted(answers("not json", good))
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert entry["retry_reason"] == "not_json" and client.temperatures == [None, analyzer.RETRY_TEMPERATURE]
+    once = Scripted(good)
+    run(found(skill("skills/a", {"SKILL.md": SKILL})), once)
+    assert once.temperatures == [None]
 
 
 def test_the_retry_key_is_in_the_report_schema():

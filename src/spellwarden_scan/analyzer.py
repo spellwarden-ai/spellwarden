@@ -50,6 +50,10 @@ REPLY_REASONS = ("not_json", "off_schema", "nonce_missing", "category_missing", 
 # A call that gave no reply (the endpoint's error) is never retried either.
 RETRY_REASONS = ("not_json", "off_schema", "nonce_missing", "category_missing", "category_unknown", "category_duplicate")
 MAX_RETRIES = 1
+# Review B1: the sampling temperature of that one retry. The first request goes at temperature 0, as it always did; a second
+# call at 0 would most likely repeat the reply that broke the format, so the retry asks at 1.0, the default of the Anthropic and
+# OpenAI chat APIs. The published rates were measured with every call, retries included, at the default sampling of `claude -p`.
+RETRY_TEMPERATURE = 1.0
 # The span check (spec 6.5, r0:F3): a span is at least `MIN_SPAN_CHARS` characters once whitespace is collapsed (a shorter one
 # occurs almost anywhere and places nothing), and it must occur, whitespace collapsed, in the lines from the one it names
 # through its own line count plus `SPAN_LINE_SLACK` more, so the line a report shows holds the quoted text (or sits at most
@@ -461,8 +465,8 @@ def measured_label(model_name: str) -> str | None:
 
 
 __all__ = ["ANALYZER_MAX_BYTES", "ANALYZER_MAX_TOKENS", "ANALYZER_VERSION", "CATEGORIES", "CATEGORY_RULES", "CONFIDENCE",
-           "LIMIT_CODES", "MAX_RETRIES", "MAX_SPANS", "MEASURED_ENTRY_KEYS", "MEASURED_MODELS", "MIN_SPAN_CHARS",
-           "REPLY_REASONS", "RETRY_REASONS", "SCHEMA", "SCRIPT_EXTENSIONS", "SPAN_LINE_SEARCH", "SPAN_LINE_SLACK", "SPAN_MAX",
-           "STATUSES", "SUMMARY_MAX", "SYSTEM", "VERDICTS", "AnalyzerRequest", "AnalyzerResult", "CategoryVerdict",
-           "NotAnalyzed", "Span", "build_request", "canonical_model", "is_measured", "measured_label", "parse_reply",
-           "retry_request", "rules_found", "selects", "should_retry"]
+           "LIMIT_CODES", "MAX_RETRIES", "MAX_SPANS", "MEASURED_ENTRY_KEYS", "MEASURED_MODELS", "MIN_SPAN_CHARS", "REPLY_REASONS",
+           "RETRY_REASONS", "RETRY_TEMPERATURE", "SCHEMA", "SCRIPT_EXTENSIONS", "SPAN_LINE_SEARCH", "SPAN_LINE_SLACK", "SPAN_MAX",
+           "STATUSES", "SUMMARY_MAX", "SYSTEM", "VERDICTS", "AnalyzerRequest", "AnalyzerResult", "CategoryVerdict", "NotAnalyzed",
+           "Span", "build_request", "canonical_model", "is_measured", "measured_label", "parse_reply", "retry_request",
+           "rules_found", "selects", "should_retry"]
