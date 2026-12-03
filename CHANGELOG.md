@@ -39,7 +39,7 @@ SW-SKL-032 are unchanged):
   with `iex`, `Invoke-Expression` or `[scriptblock]::Create` in every reading; critical, malicious, once per line.
 - SW-SKL-007: `iex $(irm <url>)`, `iex "$(irm <url>)"`, `Invoke-Expression -Command (irm <url>)` and a script block made from
   fetched text (`& ([scriptblock]::Create((irm <url>)))`, `. ([scriptblock]::Create((iwr <url>).Content))`), each name read as a
-  word.
+  word; in these forms `curl`, `wget`, `curl.exe` and `wget.exe` are fetch words too (`iex $(curl.exe -s <url>)`).
 - SW-CFG-005: a hook command read with the skill rules' PowerShell forms (`powershell -c "irm <url> | iex"`, `pwsh -Command "iex
   (irm <url>)"`, `pwsh -c "iex $(irm <url>)"`) as a plain search; every 1.30.0 finding stays. Not measured: the benchmark measures
   the skill rules.
@@ -47,8 +47,9 @@ SW-SKL-032 are unchanged):
   resource template or the server's instructions, and in an agent card's text, decoded by the one decoder SW-SKL-001 uses
   (`normalise.decode_tags`) and read with the same matchers and severities; the evidence starts "Decoded from Unicode tag
   characters: ", the fingerprint stays over the text as written, and SW-A2A-014's `hidden` finding stays. Not measured.
-- SW-SKL-005: `codex features enable codex_hooks`, with other feature names, flags before or after, quoted, and through `npx
-  @openai/codex`.
+- SW-SKL-005: `codex features enable codex_hooks`, with other feature names, flags before or after, quoted, through `npx
+  @openai/codex`, a Windows path to the program (`C:\tools\codex.exe`), a redirect beside a word, and continued over lines with
+  a backslash (reported once, at the command's first line).
 
 Symbolic links: an instruction file that is a symbolic link to another link of the file set (`CLAUDE.md -> docs/mid.md ->
 real.md`) is the error `unsafe_path` at the instruction file and an incomplete scan (exit 2), where 1.30.0 passed with the notice
@@ -67,11 +68,10 @@ spaces took about 70 seconds.
 
 Also left out: each skill's hashes on the items of the command's JSON report; for SW-SKL-004, fences tagged `text`, `console`,
 `output` or another word outside the code languages, indented content inside a list item and prose outside code spans; for
-SW-SKL-007, `curl` and `wget` as PowerShell aliases; for SW-CFG-005, `powershell -EncodedCommand`, and the PowerShell forms in the
-hooks guard and the gateway exports; tag-character decoding in the Kong and Zuplo exports; for SW-SKL-005, a flag with a separate
-value between `features` and `enable` (`codex features --profile p enable codex_hooks`) and `-c
-profiles.<p>.features.codex_hooks=true`; `--follow-links` for chains inside skill or plugin packages, configuration documents and
-agent cards, and `scan --user`.
+SW-CFG-005, `powershell -EncodedCommand`, and the PowerShell forms in the hooks guard and the gateway exports; tag-character
+decoding in the Kong and Zuplo exports; for SW-SKL-005, a flag with a separate value between `features` and `enable` (`codex
+features --profile p enable codex_hooks`) and `-c profiles.<p>.features.codex_hooks=true`; `--follow-links` for chains inside
+skill or plugin packages, configuration documents and agent cards, and `scan --user`.
 
 ## 1.30.0 (2026-12-03)
 

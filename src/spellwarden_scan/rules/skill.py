@@ -931,9 +931,11 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
 
 
 # 1.30.1 (engine 1.30.1 spec 5.3.5, C5): `codex features enable codex_hooks`, the Codex CLI subcommand that turns hooks on. Read
-# by tokens, not by a regex: the line is cut into segments at `;`, `&`, `|`, a backtick, `$(`, `(` and `)`, each segment into
-# white-space tokens, one layer of matching quotes and a trailing `.`, `,` or `:` stripped. One pass over the tokens: linear.
-_CODEX_SEGMENTS = re.compile(r"[;&|`()]|\$\(")
+# by tokens, not by a regex: the line is cut into segments at `;`, `&`, `|`, a backtick, `$(`, `(`, `)` and (since the security
+# review of C5) the redirects `<` and `>`, each segment into white-space tokens, one layer of matching quotes and a trailing `.`,
+# `,` or `:` stripped. One pass over the tokens: linear. A command continued over lines with a backslash is joined first
+# (`_continued_codex`).
+_CODEX_SEGMENTS = re.compile(r"[;&|`()<>]|\$\(")
 _CODEX_PROGRAMS = frozenset({"codex", "codex.exe", "codex.cmd"})
 
 
@@ -946,9 +948,9 @@ def _codex_token(word: str) -> str:
 
 
 def _codex_features_enable(line: str) -> bool:
-    """C5: a segment of `line` holds a token whose last `/` part is `codex`, `codex.exe` or `codex.cmd` (any case), later a token
-    `features`, then only tokens that start with `-`, then `enable`, and after it a token that is `codex_hooks` or a comma list
-    holding it. `codex features --profile p enable codex_hooks` (a flag with a separate value) is left out."""
+    """C5: a segment of `line` holds a token whose last `/` or `\\` part is `codex`, `codex.exe` or `codex.cmd` (any case), later
+    a token `features`, then only tokens that start with `-`, then `enable`, and after it a token that is `codex_hooks` or a comma
+    list holding it. `codex features --profile p enable codex_hooks` (a flag with a separate value) is left out."""
     if "codex_hooks" not in line:
         return False
     for segment in _CODEX_SEGMENTS.split(line):
@@ -966,11 +968,29 @@ def _codex_features_enable(line: str) -> bool:
                     stage = 3
                     continue
                 stage = 1
-            if token.rpartition("/")[2].lower() in _CODEX_PROGRAMS:
+            if token.replace("\\", "/").rpartition("/")[2].lower() in _CODEX_PROGRAMS:  # `C:\tools\codex.exe` too
                 stage = 1
             elif stage == 1 and token == "features":
                 stage = 2
     return False
+
+
+def _continued_codex(lines: tuple[str, ...]) -> set[int]:
+    """C5 (security review of the C5 commit): the 1-based number of the first line of each command a backslash and a newline
+    continue over several lines (as `_continued_writes` joins them) whose joined text turns Codex hooks on
+    (`codex features enable \\` and `  codex_hooks`), when no single line of it does. Each command is joined and read once."""
+    hits: set[int] = set()
+    first = 0
+    while first < len(lines):
+        last = first
+        while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
+            last += 1
+        if last > first and any("codex_hooks" in line for line in lines[first:last + 1]):
+            joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
+            if _codex_features_enable(joined) and not any(_codex_features_enable(line) for line in lines[first:last + 1]):
+                hits.add(first + 1)
+        first = last + 1
+    return hits
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
@@ -980,11 +1000,12 @@ def _skl_005(package: Package) -> Iterator[Finding]:
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
         lines = tuple(unit.lines)
         continued = _continued_writes(lines, shell)
+        codex_continued = _continued_codex(lines)
         for number, line in enumerate(lines, start=1):
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
                 found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
-            if not found and (_CODEX_HOOKS.search(line) or _codex_features_enable(line)):
+            if not found and (_CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued):
                 found = ["high"]  # 1.30.0 (B5), 1.30.1 (C5): Codex hooks turned on
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
@@ -1186,9 +1207,11 @@ _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) 
                                             r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"))
 # 1.30.1 (engine 1.30.1 spec 5.3.2, C2): PowerShell runs fetched text without a pipe: `iex $(irm URL)`, `iex "$(irm URL)"`,
 # `Invoke-Expression -Command (irm URL)`, and a script block made from it (`& ([scriptblock]::Create((irm URL)))`, with or without
-# the call operator: such a block has no other use). Words as in `_IEX_FORM_SKILL`; `curl` and `wget`, Windows PowerShell's aliases
-# of `Invoke-WebRequest`, are no fetch words here. Each part is searched once after the previous one (`P.Then`): linear.
-_PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"
+# the call operator: such a block has no other use). Words as in `_IEX_FORM_SKILL`, and (security review of the C2 commit, spec
+# D23 reversed) `curl`, `wget`, `curl.exe` and `wget.exe`: Windows PowerShell's aliases of `Invoke-WebRequest`, and in PowerShell 7
+# the programs, whose text `iex` runs (`iex $(curl.exe -s URL)`). Each part is searched once after the previous one (`P.Then`):
+# linear.
+_PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest|curl|wget)(?![\w-])|DownloadString"
 _PS_FETCH_RUN = P.AnyOf(P.Then(r"(?<![\w-])(iex|Invoke-Expression)(?![\w-])\s*(-Command\s*)?[\"']?\$?\(", _PS_FETCH),
                         P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
 _PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
