@@ -2392,7 +2392,6 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
 _JS_FILES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
 _JS_BLOCKS = frozenset(("js", "javascript", "ts", "typescript", "jsx", "tsx"))
 _REGEX_OPENERS = frozenset("=(,:[!&|?{;")  # review 2, F-e: no `}`, `)` or `]`, after which a `/` divides
-_ENDS_IN_REFERENCE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);$")
 
 
 def _javascript(unit: TextFile | CodeBlock) -> bool:
@@ -2401,11 +2400,11 @@ def _javascript(unit: TextFile | CodeBlock) -> bool:
     return unit.path.lower().endswith(_JS_FILES)
 
 
-def _regex_exec(line: str, start: int, previous: str = "") -> bool:
+def _regex_exec(line: str, start: int) -> bool:
     """A9: the `exec(` at `start` follows `.` and a regex literal: `/.../` with optional flags right before the `.`, holding no
-    unescaped `/`, whose opening `/` follows (after spaces) the line start, one of `_REGEX_OPENERS` or the word `return`.
-    Hand-pass flag 11: no `/*` or `//` before the match on the line, a body that neither starts nor ends with `*`, and at the line's
-    start only when the previous non-blank line (`previous`) ends in `;` or `{` (review 2, F-e)."""
+    unescaped `/`, whose opening `/` follows (after spaces) one of `_REGEX_OPENERS` or the word `return` on the same line.
+    Hand-pass flag 11: no `/*` or `//` before the match on the line and a body that neither starts nor ends with `*`. Review 2,
+    F-e: never at a line's start (the previous line's `;` or `{` may stand in a comment: `const n = 4 // ok;`)."""
     if line[start:start + 4] != "exec" or start < 3 or line[start - 1] != "." or "/*" in line[:start] or "//" in line[:start]:
         return False
     close = start - 2
@@ -2426,14 +2425,11 @@ def _regex_exec(line: str, start: int, previous: str = "") -> bool:
         return False
     before = line[:opening].rstrip()
     if not before:
-        ended = previous.rstrip()
-        # review 2, F-e: only after a previous non-blank line that ends in `;` or `{` (a blank line ends no statement; the file's
-        # first line has none before it); F-b: a line that ends in an HTML character reference (`&amp;`) ends no statement
-        return bool(ended) and ended[-1] in ";{" and _ENDS_IN_REFERENCE.search(ended[-40:]) is None
+        return False
     return before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
 
 
-def _eval_matches(line: str, javascript: bool, previous: str = "") -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+def _eval_matches(line: str, javascript: bool) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
     """`(firing, suppressed)`: the `construct` keys of the `_EVAL_NONLITERAL` matches of the line that fire and of those A9 suppressed
     (a regex literal's `.exec(` in a JavaScript unit). Past `_CHECKS_PER_LINE` matches, `BOUND` fires (it fails closed)."""
     firing: list[tuple[int, str]] = []
@@ -2443,7 +2439,7 @@ def _eval_matches(line: str, javascript: bool, previous: str = "") -> tuple[list
             firing.append(BOUND)
             break
         key = construct(line, match.start(), match.end())
-        (suppressed if javascript and _regex_exec(line, match.start(), previous) else firing).append(key)
+        (suppressed if javascript and _regex_exec(line, match.start()) else firing).append(key)
     return firing, suppressed
 
 
@@ -2455,13 +2451,10 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         javascript = _javascript(unit)
-        previous = ""
         for path, number, line in _numbered(unit):
             others = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
-            firing, suppressed = _eval_matches(line, javascript, previous)
-            if line.strip():
-                previous = line  # review 2, F-e: the previous non-blank line
+            firing, suppressed = _eval_matches(line, javascript)
             if not others and not firing:
                 excuse(package, "SW-SKL-014", path, number, suppressed)  # 1.30.0 (A9): a regex literal's .exec(
                 continue

@@ -254,8 +254,14 @@ def test_flag_11_a_comment_mark_a_starred_body_or_an_unsure_line_start_keeps_the
 
 
 def test_flag_11_a_regex_literal_exec_in_an_opening_context_gives_nothing():
-    assert skl_014(["const r = /v[0-9]+/.exec(input);", "if (!/^[a-z]+$/.exec(name)) return;", "const p = q;",
-                    "/b+c/.exec(input)", "return /x(y)/i.exec(s)"]) == []
+    assert skl_014(["const r = /v[0-9]+/.exec(input);", "if (!/^[a-z]+$/.exec(name)) return;", "return /x(y)/i.exec(s)"]) == []
+
+
+def test_flag_11_review_2_a_regex_literal_at_a_line_s_start_keeps_the_finding():
+    # review 2, F-e follow-up: the previous line's `;` or `{` may stand in a comment (`const n = 4 // ok;`), so a line's start
+    # never opens a regex literal
+    assert skl_014(["const p = q;", "/b+c/.exec(input)", "const n = 4 // ok;", "/ 2 /s.exec(x)", "if (x) {", "/a/.exec(s)",
+                    "const o = 1; /* {", "/a/.exec(s)"]) == [2, 4, 6, 8]
 
 
 # --- flag 12: A10's turned-off web-fetch tool -------------------------------------------------------------------------------------
