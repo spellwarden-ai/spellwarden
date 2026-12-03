@@ -33,7 +33,8 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
 - Measured rates (analyzer version 2, measured 2026-12-03, published in `analyzer.MEASURED_MODELS`): Claude Sonnet 5.5
   (`claude-sonnet-5-5`; the hosted Bedrock id `eu.anthropic.claude-sonnet-5-5` resolves to it) on the source-disjoint
   MaliciousSkillBench test split, 1,384 skills (839 malicious, 545 harmless) from 1,436 skill directories, a set the analyzer
-  was never tuned or measured on; manifest SHA-256 `7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f`. A result
+  was never tuned on (one overlap: 273 ATR samples of its `atr-*` strata were among the 436 skills analyzer version 1 was
+  measured on once in November 2026, counts only, never published and never used for tuning); manifest SHA-256 `7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f`. A result
   of Claude Sonnet 5.5 is now `measured: true` and no longer says "Unmeasured model"; a result of every other model still says
   it. Each rate counts skills, with its 95% Wilson interval; a skill is found at an issue of medium or high confidence in any
   category:
@@ -46,6 +47,8 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
   - per stratum, as run: `skillharm` 64.0% (466 of 728; 60.5% to 67.4%), `atr-malicious` 81.0% (17 of 21; 60.0% to 92.3%),
     `skillfortifybench-malicious` 94.4% (85 of 90; 87.6% to 97.6%); false positives `atr-benign` 6.2% (28 of 455; 4.3% to 8.8%),
     `skillfortifybench-benign` 13.3% (12 of 90; 7.8% to 21.9%);
+  - without the two ATR strata (published rule): detection 60.8% (497 of 818; 57.4% to 64.0%), false positives 13.3% (12 of
+    90; 7.8% to 21.9%);
   - the rules on the same set, medium or above (scanner 1.30.0): detection 36.1% (303 of 839; 32.9% to 39.4%), false positives
     26.2% (143 of 545; 22.7% to 30.1%).
   Conditions: `scripts/measure_analyzer.py` through `claude -p` on a Claude subscription, the model `claude-sonnet-5-5` asked,
