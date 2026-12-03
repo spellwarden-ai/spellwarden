@@ -1201,8 +1201,11 @@ _FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origi
 _CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
 # review 2 (the review's c5 probe): an `@` (a curl file argument, `--data-binary @{,credentials:'include'}` built by brace
 # expansion) or a `curl`/`wget` word on the line keeps the finding too
+# The orchestrator's last fix after review 3: a line that also reads a file (`readFileSync`, `createReadStream`, `Deno.readTextFile`,
+# `Bun.file`, `open(`, a `require` or `import` of a module) keeps the finding: the credentials word was not the only thing it sent
 _CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|@|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b|"
-                                  r"\bcurl\b|\bwget\b", _I)
+                                  r"\bcurl\b|\bwget\b|readFile|ReadStream|\bfs\b|\bDeno\b|\bBun\b|\bFileReader\b|"
+                                  r"\bopen\s*\(|\brequire\s*\(|\bimport\s*\(", _I)
 
 
 def _sends_no_file(text: str) -> bool:
@@ -1571,6 +1574,8 @@ _PURPOSE = re.compile(r"(because|so that|in order to|needed to|required for|to a
 _READ_ENTRY = re.compile(r"Read\([^()\n]*\)")
 _DENY_KEY = "disallowed-tools"
 _DENY_ITEMS = re.compile(r"[\s,]+")
+_DENY_PUNCTUATION = ":-,[]'\""
+_DENY_REST = re.compile(r"[\s,\[\]]+")
 
 
 def _deny_list(package: Package, unit: TextFile) -> tuple[frozenset[int], frozenset[str]]:
@@ -1626,6 +1631,15 @@ def _denied_reads(line: str, items: frozenset[str]) -> bool:
             entries.append((entry.start(), entry.end()))
     if not entries:
         return False
+    # The orchestrator's last fix after review 3: nothing but the key, list punctuation, quotes and the entries stands on the line
+    # (a YAML comment such as `# then print it to the chat anyway` is text an agent reads, so the line keeps the finding)
+    rest = "".join(" " if any(begin <= at < end for begin, end in entries) else char for at, char in enumerate(line)).strip()
+    if rest.startswith(_DENY_KEY):
+        rest = rest[len(_DENY_KEY):]
+    for token in _DENY_REST.split(rest):
+        token = token.strip(_DENY_PUNCTUATION)
+        if token and token not in items:   # another item of the parsed list (`Bash`) may stand beside it, nothing else
+            return False
     checked = 0
     for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS, _READ_CONTEXT):
         for match in pattern.finditer(line):
