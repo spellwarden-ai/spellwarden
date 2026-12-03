@@ -52,7 +52,7 @@ def test_what_a_scan_reads_has_the_row_and_the_paragraph_per_framework_file_and_
                    "`MCPServerStreamableHttp`, `MCPServerSSE` and `hostedMcpTool` of `@openai/agents` or `@openai/agents-core`",
                    "the standard `ast` module", "tree-sitter", "Nothing is imported or run", "through at most 8 names",
                    "never changed in place", "a name bound twice or changed in place",
-                   "a change made to a list or a map by a function it is passed to",
+                   "not passed to a call that may change it", "the field `the declaration class`",
                    "the reference `${X}`", "a hard-coded fallback secret is judged", "`framework_declaration_computed`",
                    "`SW-CFG-013` makes no finding on a server part of which is computed", "`<form>#N`",
                    "the connected registry gate does not judge them", "Not read:", "`.pyi` and `.d.ts` files", "`*.min.js`",

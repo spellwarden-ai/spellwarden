@@ -40,6 +40,28 @@ declare (P6-13); a repository without such code gets the report of 1.30.0 apart 
 - SW-CFG-013 makes no finding on a server declared in framework code part of which is computed at run time: its read-only switch
   may be in the part that was not read, and the notice `framework_declaration_computed` names that part. Its findings on
   configuration files do not change.
+- A class bound once to another name (`Stdio = MCPServerStdio`, `const Stdio = oa.MCPServerStdio`, `require(m).MCPServerStdio`, a
+  name destructured from a namespace) is read as the class. A call whose class is known only at run time (a conditional, a name
+  bound twice, `partial`, a subclass, a loop over classes, a name both imported from a framework and bound otherwise, a class's
+  own name from a star import, a parameter or a project module) is named in `framework_declaration_computed` with the field
+  `the declaration class`, never passed over. `hostedMcpTool` called with `new` is read, since it returns its object either way.
+- A value is computed, not read as written, when a part of it bound to another name is changed, when it is passed to a call that
+  may change it (any call but a declaration and a reader such as `print`, `json.dumps` or `console.log`), and in a file that
+  calls `globals()`, `locals()`, `vars()`, `exec` or `eval` (in JavaScript, `eval` or a `with` statement).
+- A JavaScript or TypeScript file is unread (`unreadable`) when a part tree-sitter could not read splits a declaration: the
+  nearest line before and after the part is judged too, outside imports, declarations read whole, comments, strings and types,
+  and a class called without `new` in such a file is unread rather than passed over. A part that names only another export of a
+  framework (`Agent` in a variance annotation the grammar does not know) leaves the file read. Many such parts take linear time.
+- A notebook's IPython lines are read as IPython runs them and only at the start of a statement: a magic, shell or help line
+  keeps its indentation as an empty statement, `%time`, `%timeit` and `%prun` lines are the statement they run, a name assigned a
+  shell or magic result is computed, and a line inside open brackets or a string is Python. Cells are split into lines only
+  where Python splits them.
+- The import pre-filter also passes a module written as Python reads it (compatibility letters such as `𝐚gents`), a notebook's
+  JSON escapes and a JavaScript string's escapes; an identifier written with escapes is read as its letters.
+- A file whose values expand through names to more than 1,000,000 items is unread (`unreadable`) at once, and `--time-limit` is
+  read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
+- A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
+  notice `no_agent_content` no longer stands beside it.
 
 ## 1.30.0 (2026-12-03)
 
