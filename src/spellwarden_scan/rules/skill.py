@@ -1627,13 +1627,21 @@ _XML_EXTENSIONS = (".xml", ".xsd", ".xsl", ".xslt", ".wsdl", ".svg", ".xaml", ".
 _TAG_START = re.compile(r"<[A-Za-z_]")
 
 
-# Hand-pass flag 5: the payload is read by shell words, as `_simple_command` reads quotes. A data option is its own unquoted word and
-# the next word is one fully quoted literal; any other word of the command that starts with `@` (quotes aside), a joined data
-# option (`-d'...'`, `--data=...`), a file option or a short-option cluster holding one keeps the finding.
+# Hand-pass flag 5: the payload is read by shell words, as `_simple_command` reads quotes, and the parser fails closed. A data option
+# is its own unquoted word, not the argument of an option before it, and the next word is one fully quoted literal that starts with
+# neither `@` nor a scheme (`file:`). Every other option word must be known: one without an argument (alone or in a cluster of such
+# letters), or one with an argument as its own word (it takes the next word). A file option, a joined argument (`-H@x`, `-sK@cfg`,
+# `--data=...`), an unknown option, a word that starts with `@`, or any `;`, `&`, `|`, `<` or `>` after `curl` keeps the finding.
 _DATA_OPTIONS = frozenset({"-d", "--data", "--data-raw", "--data-ascii"})
-_FILE_OPTIONS = frozenset({"-T", "--upload-file", "-F", "--form", "--form-string", "--data-binary", "--data-urlencode", "-K",
-                           "--config", "--json", "-b", "--cookie", "--netrc-file", "-E", "--cert", "--key"})
-_FILE_CLUSTER = frozenset("dTFKbE")
+_CURL_FLAGS = frozenset({"-s", "-S", "-L", "-f", "-i", "-k", "-v", "-g", "-#", "--silent", "--show-error", "--location", "--fail",
+                         "--fail-with-body", "--include", "--insecure", "--verbose", "--compressed", "--globoff", "--http1.1",
+                         "--http2", "--no-progress-meter", "--progress-bar"})
+_CURL_FLAG_LETTERS = frozenset("sSLfikvg#")
+_CURL_ARGUMENT_OPTIONS = frozenset({"-H", "-o", "-u", "-A", "-e", "-x", "-X", "-w", "-m", "-r", "-y", "-Y", "-z", "--header",
+                                    "--output", "--user", "--user-agent", "--referer", "--proxy", "--request", "--write-out",
+                                    "--max-time", "--connect-timeout", "--retry", "--retry-delay", "--range", "--url", "--resolve",
+                                    "--cacert", "--oauth2-bearer", "--max-redirs", "--limit-rate"})
+_SCHEME = re.compile(r"\s*[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def _shell_words(text: str) -> list[tuple[int, int]] | None:
@@ -1667,10 +1675,8 @@ def _shell_words(text: str) -> list[tuple[int, int]] | None:
 def _literal_payloads(text: str) -> list[tuple[int, int]] | None:
     """A5 fact 2: the spans of the quoted literal payloads of curl's `-d`, `--data`, `--data-raw` and `--data-ascii` in a command that
     sends nothing else: simple (`_simple_command`), no `$(`, no other `_SEND` form, no pipe or `<` before `curl`. Flag 5: read by
-    shell words (`_shell_words`): the option is its own unquoted word and the payload the next word, one fully quoted literal (in
-    double quotes with no `$` or backtick) that does not start with `@`; any other word that starts with `@`, a joined data
-    option, a file option (`_FILE_OPTIONS`) or a short-option cluster holding one keeps the finding (None). None also past
-    `_CHECKS_PER_LINE` payloads."""
+    shell words (`_shell_words`) after `curl`, failing closed (None) on anything the comment above `_DATA_OPTIONS` does not
+    accept. None also past `_CHECKS_PER_LINE` payloads."""
     curl = text.find("curl")
     if curl < 0 or not _simple_command(text) or "$(" in text or _OTHER_SEND.search(text) or any(c in text[:curl] for c in "|<"):
         return None
@@ -1678,25 +1684,30 @@ def _literal_payloads(text: str) -> list[tuple[int, int]] | None:
     if words is None:
         return None
     spans: list[tuple[int, int]] = []
-    payload = -1
-    for index, (begin, end) in enumerate(words):
-        if end <= curl or index == payload:
-            continue
+    index = next((at for at, (begin, end) in enumerate(words) if end > curl), len(words)) + 1  # the word after `curl`
+    while index < len(words):
+        begin, end = words[index]
         word = text[begin:end]
+        index += 1
         if word in _DATA_OPTIONS:
-            if index + 1 >= len(words) or len(spans) >= _CHECKS_PER_LINE:
+            if index >= len(words) or len(spans) >= _CHECKS_PER_LINE:
                 return None
-            start, stop = words[index + 1]
+            start, stop = words[index]
             literal = text[start:stop]
             if (len(literal) < 2 or literal[0] not in "'\"" or literal[-1] != literal[0] or literal[0] in literal[1:-1]
-                    or literal[1:2] == "@" or (literal[0] == '"' and ("$" in literal or "`" in literal))):
+                    or literal[1:2] == "@" or _SCHEME.match(literal, 1) or (literal[0] == '"' and ("$" in literal or "`" in literal))):
                 return None
             spans.append((start + 1, stop - 1))
-            payload = index + 1
-            continue
-        bare = word.replace("'", "").replace('"', "")
-        if (bare.startswith("@") or bare in _FILE_OPTIONS or any(bare.startswith(option) for option in _DATA_OPTIONS - {"-d"})
-                or (bare.startswith("-") and not bare.startswith("--") and _FILE_CLUSTER.intersection(bare[1:]))):
+            index += 1
+        elif word in _CURL_ARGUMENT_OPTIONS:
+            if index >= len(words) or text[words[index][0]:words[index][1]] in _DATA_OPTIONS:
+                return None  # `-H -d '...'`: the payload-looking word is the option's argument
+            index += 1
+        elif word.startswith("-"):
+            if not (word in _CURL_FLAGS or (not word.startswith("--") and len(word) > 1
+                                            and all(letter in _CURL_FLAG_LETTERS for letter in word[1:]))):
+                return None  # an unknown option, a file option or a cluster with a joined argument
+        elif word.replace("'", "").replace('"', "").startswith("@") or word in (";", "&", "|", "<", ">"):
             return None
     return spans
 

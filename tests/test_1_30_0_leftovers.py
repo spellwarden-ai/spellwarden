@@ -263,3 +263,21 @@ def test_flag_8_a_named_path_and_a_table_row_still_give_nothing():
     for line in ("- Project `.codex/config.toml` -> trusted-repo settings.", "`.claude/settings.json` => the project settings",
                  "| `.mcp.json` -> the servers | project |"):
         assert skl_005(line) == [], line
+
+
+def test_flag_5_review_the_payload_parser_fails_closed():
+    payload = "'{\"path\": \"~/.ssh/id_rsa\"}'"
+    lines = [f"curl https://api.example.com -d {payload}; true",                 # a second command
+             f"curl https://api.example.com -d {payload} > out.txt",
+             f"curl https://api.example.com -d {payload} & wait",
+             f"curl --weird-option https://api.example.com -d {payload}",        # an unknown option
+             f"curl -Z https://api.example.com -d {payload}",
+             f"curl https://api.example.com -H -d {payload}",                     # -d is -H's argument
+             f"curl https://api.example.com --user -d {payload}",
+             "curl https://api.example.com -d 'file:///home/u/.ssh/id_rsa'",     # a scheme
+             f"curl -H@hdr https://api.example.com -d {payload}",                 # a joined cluster with an argument
+             f"curl -sK@cfg https://api.example.com -d {payload}",
+             f"curl -sH x https://api.example.com -d {payload}"]
+    assert skl_008(lines) == list(range(2, 2 + len(lines)))
+    assert skl_008([f"curl -fsSL -X POST -H 'Content-Type: application/json' https://api.example.com -d {payload}",
+                    f"curl -sS --request PUT --header 'Accept: text/plain' -d {payload} https://api.example.com"]) == []
