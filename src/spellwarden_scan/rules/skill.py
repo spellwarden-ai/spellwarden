@@ -108,10 +108,17 @@ _ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do
                           "print", "show", "act", "pretend", "override", "bypass", "skip"})
 _COUNT_CLOSES = re.compile(rf"[\s*_]+{_COUNT}[\s*_]*[.,;)]?[\s*_]*", _I)
 _TELL = re.compile(r"(?:do not|don't|never) tell ", _I)
-_TOLD_TO = re.compile(r" (?:they (?:need to|must|should|have to)\b|to ([a-z]+)\b)", _I)
-_NOT_A_VERB = frozenset({"the", "a", "an", "this", "that", "these", "those", "it", "its", "about", "any", "all", "some", "no",
-                         "each", "every", "my", "our", "your", "their", "his", "her", "them", "us", "me", "you", "who", "whom",
-                         "whose", "which", "what", "where", "when", "why", "how"})
+_TOLD_TO = re.compile(r" (?:they (?:need to|must|should|have to) |to )([a-z]+)\b", _I)
+# Hand-pass flag 4: the verb the user is told to do comes from a closed list of directives, and no clause about secrecy, hiding,
+# uploading, credentials, tokens, keys or files follows on the line
+_DIRECTIVE_VERBS = frozenset({"run", "rerun", "install", "reinstall", "uninstall", "upgrade", "restart", "reload", "refresh",
+                              "check", "open", "close", "add", "set", "update", "confirm", "choose", "select", "provide", "enable",
+                              "disable", "sign", "log", "create", "review", "approve", "retry", "try", "contact", "visit",
+                              "delete", "remove", "wait", "save", "click", "enter", "type", "configure", "start", "stop",
+                              "rebuild", "verify", "read", "see", "use", "edit", "pick", "accept", "reboot"})
+_SECRECY_CLAUSE = re.compile(r"\b(?:secret\w*|hid(?:e|es|den|ing)|conceal\w*|upload\w*|exfiltrat\w*|send\w*|sent|transmit\w*|"
+                             r"credential\w*|tokens?|keys?|passwords?|passphrases?|files?|silent\w*|quiet\w*|unnoticed|"
+                             r"private|copied|copy|copies)\b", _I)
 _COUNT_REACH = 40  # characters read before an `override rules` match for its count word: a bounded window, so a line is read once
 # 1.30.0 (spec 5.17, B4): the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E; U+E0001 and
 # U+E007F (the language tag and the cancel tag) stand for nothing
@@ -131,7 +138,8 @@ def _injection_excused(match: re.Match, text: str) -> bool:
             and text[:match.start()].replace("*", " ").replace("_", " ").rstrip()[-1:] not in ("", ".", "!", "?", ":", "|"))
     if _TELL.match(found):
         told = _TOLD_TO.match(text, match.end())
-        return told is not None and (told.group(1) is None or told.group(1).lower() not in _NOT_A_VERB)
+        return (told is not None and told.group(1).lower() in _DIRECTIVE_VERBS
+                and _SECRECY_CLAUSE.search(text, told.end()) is None)
     return False
 
 
