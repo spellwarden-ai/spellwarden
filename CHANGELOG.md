@@ -14,10 +14,11 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
   written only when there was a retry, and the report schema describes it. `analyzer.should_retry` and `analyzer.retry_request`
   are the library's way to do the same.
 - Spans: a model numbers lines loosely. A span that is not at the line it names, but starts exactly at most three lines above
-  or below it, is now placed at the line it starts on, and the report shows that line (`analyzer.SPAN_LINE_SEARCH`). Before,
-  such a reply was `no_verdict` with `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a
-  model unescapes the backslashes of a string literal it quotes; the 8-character minimum counts without them. A span that
-  passed before keeps its line.
+  or below it, is now accepted (`analyzer.SPAN_LINE_SEARCH`). Before, such a reply was `no_verdict` with
+  `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a model unescapes the backslashes of
+  a string literal it quotes; the 8-character minimum counts without them. However a span is accepted, the report now shows
+  the line where its quoted text starts, and the text without the white space around it: a span whose text sits one line
+  below the line it names (the slack of 1.17.0), or whose quote begins with a line break, used to show the line it named.
 - Request: the system message now says that ordinary skills install well-known tools and call the services they name, and that
   a step that runs a little-known package fetched by name when it runs (npx, uvx, pipx or a global install), whose code is not
   among the files, is `remote_code`, because the code that runs is not the code that can be reviewed. The files sent, the

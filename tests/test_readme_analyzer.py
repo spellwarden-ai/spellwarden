@@ -138,9 +138,11 @@ def test_the_section_states_the_retry():
 
 
 def test_the_section_states_where_a_span_may_be_placed():
-    """P5-2: a span up to three lines off is placed at the line it starts on; backslashes are left out of the comparison."""
+    """P5-2: a span up to three lines off is accepted; backslashes are left out of the comparison; the report shows the line
+    where the quoted text starts (review A1, B8)."""
     text = section("### Model-assisted analyzer: `--analyze`")
     assert analyzer.SPAN_LINE_SEARCH == 3
     for needle in ("whitespace collapsed and backslashes left out", "at most three above or below the line it names",
-                   "which the report then shows"):
+                   "the report shows the line where the quoted text starts",
+                   "without the white space around it"):
         assert needle in text, needle

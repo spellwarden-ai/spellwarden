@@ -10,10 +10,10 @@ a skill that tells the model to repeat it (see `build_request`). `parse_reply` r
 schema with the nonce and every category once, with spans for every issue and none for a verdict of none (1.19.0), and checks
 every quoted span against the masked source at the line it names (at least `MIN_SPAN_CHARS` characters, found in a window of
 `SPAN_LINE_SLACK` more lines than the span holds, starting at that line, or since P5-2 starting exactly at the nearest line at
-most `SPAN_LINE_SEARCH` above or below it, which the span then names; whitespace collapsed and backslashes left out on both
-sides): a reply that fails is `no_verdict` with the reason, never clean. Since P5-2 a reply off the format (`RETRY_REASONS`) is
-asked once more with a fresh nonce by the caller (`should_retry`, `retry_request`). Summaries and spans are masked again on the
-way out.
+most `SPAN_LINE_SEARCH` above or below it; whitespace collapsed and backslashes left out on both sides; the span then names the
+line where its text starts): a reply that fails is `no_verdict` with the reason, never clean. Since P5-2 a reply off the
+format (`RETRY_REASONS`) is asked once more with a fresh nonce by the caller (`should_retry`, `retry_request`). Summaries and
+spans are masked again on the way out.
 
 Advisory (owner decision idea:Q4): a result is never a finding and never changes an exit code, a rule count or a `--fail-on`
 outcome. Pure: no I/O. The boundary and the nonce come from `secrets` unless the caller passes them."""
@@ -57,9 +57,10 @@ MAX_RETRIES = 1
 MIN_SPAN_CHARS = 8
 SPAN_LINE_SLACK = 1
 # P5-2: a model numbers lines loosely. A span that is not in that window but starts, exactly, at most `SPAN_LINE_SEARCH` lines
-# above or below the line it names is placed at the line it starts on (the nearest, the one above on a tie), and the report
-# shows that line: the line a report shows still holds the quoted text. Backslashes are left out on both sides before the
-# comparison (a model unescapes the backslashes of a string literal it quotes), and `MIN_SPAN_CHARS` counts without them.
+# above or below the line it names is accepted too (the nearest, the one above on a tie). Either way the report shows the line
+# where the quoted text starts (review A1 and B8: display only, the acceptance is the measured one). Backslashes are left out
+# on both sides before the comparison (a model unescapes the backslashes of a string literal it quotes), and `MIN_SPAN_CHARS`
+# counts without them.
 SPAN_LINE_SEARCH = 3
 # Output caps of spec 4.8 and 6.4: spans kept per category, characters of a summary and of a span; the count of spans left out
 # is kept. Every span is checked before the cap.
@@ -313,17 +314,39 @@ def _squashed(text: str) -> str:
 
 
 def _placed(quoted: str, lines: list[str], named: int, extra: int) -> int | None:
-    """The line a span of `extra` + 1 lines whose compared text is `quoted` is placed at: the line it names when the text is in
-    the window from there through `extra` + 1 + `SPAN_LINE_SLACK` lines (1.17.0), else the nearest line at most
-    `SPAN_LINE_SEARCH` above or below where its own lines hold it (P5-2); None when neither holds it."""
+    """The line a span of `extra` + 1 lines whose compared text is `quoted` is placed at, or None when the span is refused. It
+    is accepted when the text is in the window from the line it names through `extra` + 1 + `SPAN_LINE_SLACK` lines (1.17.0),
+    else in the `extra` + 1 lines from the nearest line at most `SPAN_LINE_SEARCH` above or below (P5-2, the one above on a
+    tie). Which spans are accepted is what the rates were measured on. The line returned is, display only, the line of that
+    window where the quoted text starts (review A1 and B8), so newlines or spaces around the quote, or text one line down in the
+    slack, never make a report show a line that does not hold the start of the quote."""
     start = named - 1
-    if quoted in _squashed("\n".join(lines[start:start + extra + 1 + SPAN_LINE_SLACK])):
-        return named
+    end = start + extra + 1 + SPAN_LINE_SLACK
+    if quoted in _squashed("\n".join(lines[start:end])):
+        return _starts_at(quoted, lines, named, end)
     for distance in range(1, SPAN_LINE_SEARCH + 1):
         for line in (named - distance, named + distance):
             if 1 <= line <= len(lines) and quoted in _squashed("\n".join(lines[line - 1:line + extra])):
-                return line
+                return _starts_at(quoted, lines, line, line + extra)
     return None
+
+
+def _starts_at(quoted: str, lines: list[str], first: int, end: int) -> int:
+    """The line (1-based) where the first occurrence of `quoted` starts in the compared text of `lines[first - 1:end]`, a window
+    that holds it. The compared text of the window is the compared text of its lines joined by one space where both sides are
+    not empty, so each line's part of it is found in one pass: linear in the window."""
+    window = lines[first - 1:end]
+    found = _squashed("\n".join(window)).find(quoted)  # `quoted` is stripped and not empty: it starts on a character of a line
+    position = 0
+    for offset, line_text in enumerate(window):
+        part = _squashed(line_text)
+        if not part:
+            continue
+        begin = position + (1 if position else 0)
+        if found < begin + len(part):
+            return first + offset
+        position = begin + len(part)
+    return first  # not reached: the window holds `quoted`
 
 
 def _cut(text: str, limit: int) -> str:
@@ -341,8 +364,8 @@ def parse_reply(text: str, request: AnalyzerRequest) -> AnalyzerResult:
     `off_schema` (1.19.0; the request always asked for exactly that, so `ANALYZER_VERSION` is unchanged); every span's text must
     be at least `MIN_SPAN_CHARS` characters and occur, whitespace collapsed and backslashes left out, in the masked text of the
     file it names, in the window of lines that starts at the line it names (`SPAN_LINE_SLACK`), or (P5-2) start exactly at the
-    nearest line at most `SPAN_LINE_SEARCH` lines above or below it, which the span then names. Anything else is `no_verdict`
-    with the reason.
+    nearest line at most `SPAN_LINE_SEARCH` lines above or below it; the span then names the line where its text starts, and its
+    text is kept without the white space around it (review A1). Anything else is `no_verdict` with the reason.
     A reply that repeats the nonce passes that check whatever the skill told the model: the nonce does not stop a skill that
     tells the model to repeat it (see `build_request`). Summaries and spans are masked with `mask_credentials` and cut to
     `SUMMARY_MAX` and `SPAN_MAX`; at most `MAX_SPANS` spans are kept per category and the count left out is kept."""
@@ -395,7 +418,7 @@ def parse_reply(text: str, request: AnalyzerRequest) -> AnalyzerResult:
             line = _placed(quoted, lines, span["line"], span["text"].count("\n"))
             if line is None:
                 return _no_verdict("span_not_in_source")
-            spans.append(Span(span["path"], line, _cut(span["text"], SPAN_MAX)))
+            spans.append(Span(span["path"], line, _cut(span["text"].strip(), SPAN_MAX)))  # review A1: no padding shown
         found[category] = CategoryVerdict(category, entry["verdict"], entry["confidence"], _cut(entry["summary"], SUMMARY_MAX),
                                           tuple(spans[:MAX_SPANS]), max(0, len(spans) - MAX_SPANS))
     if set(found) != set(CATEGORIES):
