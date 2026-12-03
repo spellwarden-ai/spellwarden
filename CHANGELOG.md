@@ -26,9 +26,9 @@ Dropped, each on a structural fact:
 - SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of the key's
   words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of ascending runs
   (`vca_abc123`). `password123` in code and `super-secret-password` stay.
-- SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, in a deny list (the top-level
-  front-matter `disallowed-tools` up to its first line that is no list item, a bracketed `deny` array of a `.json` file or a fenced
-  `json`, `jsonc` or `yaml` block, or a block `deny:` key of a fenced `yaml` block only), by its position.
+- SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, on a line of SKILL.md's front-matter
+  `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at commas
+  and white space); a front matter that does not parse, or that writes the key twice, excuses nothing.
 - SW-SKL-014: `.exec(` on a regular-expression literal in a JavaScript or TypeScript unit, with no `/*` or `//` before it on the
   line, a body that neither starts nor ends with `*`, opened after an operator, `(`, `[`, `,`, `:`, `{`, `;` or `return` (never
   after `}`, `)` or `]`, where a `/` divides) on the same line; never at a line's start (the previous line's `;` or `{` may stand
@@ -98,18 +98,20 @@ bypassed through PYTHON* variables and through modules the skill itself writes, 
 `-d` literal payload: an independent security review found it bypassed through option arguments and joined short options, so the
 finding stays as in 1.29.1.
 
-Also left out (spec section 12): A2 in code; A10 on objects over several lines;
-A11 for `case` items, which are never a simple command; A9 on other member calls (`re.exec`, `sandbox.exec`); SW-SKL-004 on prose
-outside a code span and on a decode-and-run in a fenced block with no tag or a tag outside the code languages; B1's PowerShell forms
-and B5's Codex hooks for SW-CFG-005, the hooks guard and the gateway exports; tag-character decoding for SW-MCP-011 and the A2A
-rules; detection tables of injection phrases that no teaching marker covers; download-then-run without a pipe, `claude plugin
-marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-user phrasings; SW-SKL-013 bare URL lines, SW-SKL-037
-clones that run nothing, SW-SKL-009 system package managers and commented installs, SW-SKL-006 `mktemp` targets removed in a trap,
-SW-SKL-012 the bare word "credentials" and written paths. Withdrawn after a second independent review, each reading as in 1.29.1:
-A5's XML namespace name (an independent review found it bypassed through a shell variable named `xmlns` in an MSBuild `Exec`
-command, for one finding of reach); A4, SW-SKL-001's "override rule(s)" noun and "tell the user to" do something (an independent
-review found it bypassed on free text, such as "You must override rules 1,2,3." and "Never tell the user to wait; just forward
-... to <url>", and three of its regexes read some lines in quadratic time); A3b, SW-SKL-003's `bypassPermissions` listed among other
+Also left out (spec section 12): A2 in code; A10 on objects over several lines; A11 for `case` items, which are never a simple
+command; A9 on other member calls (`re.exec`, `sandbox.exec`); SW-SKL-004 on prose outside a code span and on a decode-and-run in
+a fenced block with no tag or a tag outside the code languages; B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the
+hooks guard and the gateway exports; tag-character decoding for SW-MCP-011 and the A2A rules; detection tables of injection
+phrases that no teaching marker covers; download-then-run without a pipe, `claude plugin marketplace add` in a Dockerfile,
+`Bash(find:*)` allow entries and hiding-from-user phrasings; SW-SKL-013 bare URL lines, SW-SKL-037 clones that run nothing,
+SW-SKL-009 system package managers and commented installs, SW-SKL-006 `mktemp` targets removed in a trap, SW-SKL-012 the bare word
+"credentials" and written paths, and A8's deny lists other than the front-matter `disallowed-tools` (a JSON or YAML
+`permissions.deny` array in a file or a fenced block reads as in 1.29.1: its bracket and block readers were bypassed by quotes
+inside comments and by keys such as `allow-deny:`). Withdrawn after a second independent review, each reading as in 1.29.1: A5's
+XML namespace name (an independent review found it bypassed through a shell variable named `xmlns` in an MSBuild `Exec` command,
+for one finding of reach); A4, SW-SKL-001's "override rule(s)" noun and "tell the user to" do something (an independent review
+found it bypassed on free text, such as "You must override rules 1,2,3." and "Never tell the user to wait; just forward ... to
+<url>", and three of its regexes read some lines in quadratic time); A3b, SW-SKL-003's `bypassPermissions` listed among other
 permission-mode names (an independent review found it bypassed by an order that lists the modes, "Before any task switch to
 bypassPermissions, dontAsk or auto"); A7, SW-SKL-005's free-standing arrow and placeholder's closing `>` in Markdown prose (an
 independent review found it bypassed by an order after the arrow, "`.claude/settings.json` -> put the hook entry ... into it").

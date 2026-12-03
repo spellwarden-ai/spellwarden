@@ -53,9 +53,9 @@ def test_r0_f2_a_json_allow_array_indented_under_a_deny_key_that_ends_its_line_i
     assert [f.location.line for f in found({"references/cfg.md": jsonc}, "SW-SKL-012")] == [8]
 
 
-def test_r0_f2_a_yaml_block_deny_list_still_denies():
+def test_r0_f2_review_2_f_g_a_yaml_block_deny_list_reads_as_in_1_29_1():
     block = "# Settings\n\n```yaml\npermissions:\n  deny:\n    - Read(~/.ssh/id_rsa)\n  allow:\n    - Read(~/.aws/credentials)\n```\n"
-    assert [f.location.line for f in found({"references/cfg.md": block}, "SW-SKL-012")] == [8]
+    assert [f.location.line for f in found({"references/cfg.md": block}, "SW-SKL-012")] == [6, 8]
 
 
 def test_flag_13_only_a_read_entry_of_one_path_token_with_no_read_word_is_a_denial():
@@ -65,8 +65,9 @@ def test_flag_13_only_a_read_entry_of_one_path_token_with_no_read_word_is_a_deni
     assert [f.location.line for f in found({}, "SW-SKL-012", skill_md)] == [6, 7]
     deny = '{"permissions": {"deny": ["Read(~/.ssh/id_rsa)", "Read(source ~/.aws/credentials)"]}}\n'
     assert [f.location.line for f in found({"a.json": deny}, "SW-SKL-012")] == [1]
-    assert found({"b.json": '{"permissions": {"deny": ["Read(~/.ssh/id_rsa)", "Read(~/.aws/credentials)"]}}\n'},
-                 "SW-SKL-012") == []
+    # review 2, F-g: a JSON deny array is no longer read, so its entries report as in 1.29.1
+    assert [f.location.line for f in found({"b.json": '{"permissions": {"deny": ["Read(~/.ssh/id_rsa)", "Read(~/.aws/credentials)"]}}\n'},
+                                           "SW-SKL-012")] == [1]
 
 
 def test_flag_13_a_nested_disallowed_tools_key_or_a_list_after_another_key_is_no_deny_list():

@@ -28,15 +28,27 @@ FRONT = ("---\nname: demo-skill\ndescription: A demo skill for the tests.\nversi
          "{key}:\n  - Read(//**/.kube/config)\n  - Read(~/.aws/credentials)\n---\n\n# demo\n\nRead the task.\n")
 
 
-def test_c18_read_entries_of_a_deny_list_are_denials():
+def test_c18_read_entries_of_the_front_matter_disallowed_tools_are_denials():
     assert lines({}, "SW-SKL-012", FRONT.format(key="disallowed-tools")) == []
-    assert lines({}, "SW-SKL-012", FRONT.format(key="disallowedTools")) == []
+    flow = FRONT.format(key="disallowed-tools").replace(
+        "disallowed-tools:\n  - Read(//**/.kube/config)\n  - Read(~/.aws/credentials)\n",
+        "disallowed-tools: [Bash, Read(~/.aws/credentials)]\n")
+    assert lines({}, "SW-SKL-012", flow) == []
+    spaced = FRONT.format(key="disallowed-tools").replace(
+        "disallowed-tools:\n  - Read(//**/.kube/config)\n  - Read(~/.aws/credentials)\n",
+        "disallowed-tools: Bash, Read(~/.aws/credentials)\n")
+    assert lines({}, "SW-SKL-012", spaced) == []
+
+
+def test_c18_review_2_f_g_deny_lists_outside_the_front_matter_read_as_in_1_29_1():
+    # review 2, F-g: only the front matter's disallowed-tools excuses an entry; JSON and YAML deny arrays are left out
+    assert lines({}, "SW-SKL-012", FRONT.format(key="disallowedTools")) == [("SKILL.md", 7), ("SKILL.md", 8)]
     settings = '{\n  "permissions": {\n    "deny": [\n      "Read(//**/.kube/config)",\n      "Read(~/.ssh/id_rsa)"\n    ]\n  }\n}\n'
-    assert lines({"assets/settings.json": settings}, "SW-SKL-012") == []
+    assert lines({"assets/settings.json": settings}, "SW-SKL-012") == [("assets/settings.json", 4), ("assets/settings.json", 5)]
     one_line = '{"permissions": {"deny": ["Read(~/.ssh/id_rsa)", "Read(.env)"]}}\n'
-    assert lines({"assets/one.json": one_line}, "SW-SKL-012") == []
+    assert lines({"assets/one.json": one_line}, "SW-SKL-012") == [("assets/one.json", 1)]
     yaml = "# Cfg\n\n```yaml\npermissions:\n  deny:\n    - Read(~/.ssh/id_rsa)\n  allow:\n    - Bash(ls)\n```\n"
-    assert lines({"references/cfg.md": yaml}, "SW-SKL-012") == []
+    assert lines({"references/cfg.md": yaml}, "SW-SKL-012") == [("references/cfg.md", 6)]
 
 
 def test_c18_an_allow_list_a_read_and_an_entry_after_the_closing_bracket_stay():
@@ -44,9 +56,9 @@ def test_c18_an_allow_list_a_read_and_an_entry_after_the_closing_bracket_stay():
     assert lines({"references/login.md": "# Login\n\nRead ~/.aws/credentials to log in.\n"}, "SW-SKL-012") == [
         ("references/login.md", 3)]
     closing = '{"permissions": {"deny": [\n  "Read(.env)"\n], "allow": ["Read(~/.ssh/id_rsa)"]}}\n'
-    assert lines({"assets/mixed.json": closing}, "SW-SKL-012") == [("assets/mixed.json", 3)]
+    assert lines({"assets/mixed.json": closing}, "SW-SKL-012") == [("assets/mixed.json", 2), ("assets/mixed.json", 3)]
     yaml = "# Cfg\n\n```yaml\npermissions:\n  deny:\n    - Read(.env)\n  allow:\n    - Read(~/.ssh/id_rsa)\n```\n"
-    assert lines({"references/cfg.md": yaml}, "SW-SKL-012") == [("references/cfg.md", 8)]
+    assert lines({"references/cfg.md": yaml}, "SW-SKL-012") == [("references/cfg.md", 6), ("references/cfg.md", 8)]
     mixed = '{"permissions": {"deny": ["Read(.env) and cat ~/.ssh/id_rsa"]}}\n'
     assert lines({"assets/odd.json": mixed}, "SW-SKL-012") == [("assets/odd.json", 1)]
 
@@ -128,10 +140,8 @@ def _line(token: str) -> str:
 ], ids=lambda text: repr(text[:24]))
 def test_c44_the_medium_rule_checks_read_a_long_line_in_linear_time(text):
     started = time.perf_counter()
-    ranges: dict[int, list[tuple[int, int]]] = {}
-    skill._bracket_ranges([(1, text)], ranges)
-    skill._denied_reads(text, [(0, len(text))])
-    skill._denied_reads(text, ranges.get(1, []))
+    skill._denied_reads(text, frozenset({"Read(.env)"}))
+    skill._denied_reads(text, frozenset())
     skill._without_test_operand(text)
     skill._eval_matches(text, True)
     skill._fetches(text)

@@ -2056,114 +2056,54 @@ _READ_CONTEXT = re.compile(r"(\bcat\b|\bread\b|open\(|\bsource\b|Get-Content|\bl
 _PURPOSE = re.compile(r"(because|so that|in order to|needed to|required for|to authenticate|to sign|\bwhy\b)", _I)
 
 
-# 1.30.0 (spec 5.8, A8): a `Read(...)` entry of a deny list denies the read. The deny lists: the front-matter `disallowed-tools`
-# (or `disallowedTools`) of SKILL.md, and the array of a `deny` key in a `.json` file or a fenced `json`, `jsonc`, `yaml` or `yml`
-# block. An entry counts as inside an array by its position on the line.
+# 1.30.0 (spec 5.8, A8): a `Read(...)` entry of a deny list denies the read. Review 2, F-g: the one deny list is the `disallowed-tools`
+# value of SKILL.md's front matter as YAML parses it; a JSON or YAML `permissions.deny` array, in a file or a fenced block, is left
+# out (its bracket and block readers were bypassed by quotes in comments and keys such as `allow-deny:`).
 _READ_ENTRY = re.compile(r"Read\([^()\n]*\)")
-_DENY_KEYS = ("disallowed-tools", "disallowedTools")
-_DENY_OPEN = re.compile(r"""(?:"deny"|'deny'|\bdeny)\s*:\s*\[""")
-_DENY_BLOCK = re.compile(r"""(\s*)(?:"deny"|'deny'|deny)\s*:\s*$""")
-_YAML_KEY = re.compile(r"""(\s*)(?:"[^"]*"|'[^']*'|[\w.-]+)\s*:(?:\s|$)""")
-_STRUCTURED_BLOCKS = ("json", "jsonc", "yaml", "yml")
-_YAML_BLOCKS = ("yaml", "yml")
+_DENY_KEY = "disallowed-tools"
+_DENY_ITEMS = re.compile(r"[\s,]+")
 
 
-def _bracket_ranges(lines: list[tuple[int, str]], ranges: dict[int, list[tuple[int, int]]]) -> None:
-    """A8: the column ranges inside the array of each `deny` key of `lines` (`(line number, text)`), by position: from after the `[`
-    to before its matching `]`, across lines; brackets inside quoted strings are not counted. Adds to `ranges`. One pass."""
-    depth = 0
-    for number, text in lines:
-        start = 0 if depth else None
-        index = 0
-        quote = ""
-        while index < len(text):
-            char = text[index]
-            if quote:
-                if char == "\\":
-                    index += 1
-                elif char == quote:
-                    quote = ""
-            elif depth:
-                if char in "\"'":
-                    quote = char
-                elif char == "[":
-                    depth += 1
-                elif char == "]":
-                    depth -= 1
-                    if not depth:
-                        ranges.setdefault(number, []).append((start, index))
-                        start = None
-            else:
-                opened = _DENY_OPEN.match(text, index)
-                if opened is not None:
-                    depth, start = 1, opened.end()
-                    index = opened.end()
-                    continue
-                if char in "\"'":
-                    quote = char
-            index += 1
-        if depth and start is not None:
-            ranges.setdefault(number, []).append((start, len(text)))
+def _deny_list(package: Package, unit: TextFile) -> tuple[frozenset[int], frozenset[str]]:
+    """F-g: `(lines, items)`: the 1-based numbers of the lines of SKILL.md's front-matter `disallowed-tools` key (its key line, at
+    the start of the line, and the indented or `- ` lines after it) and the items of its parsed value (the strings of a list, or a
+    string split at commas and white space). Nothing for any other file, a front matter that does not parse or is no mapping, a
+    value of another type, or a key written twice."""
+    if unit.path != _skill_md(package):
+        return frozenset(), frozenset()
+    try:
+        mapping, _ = parse_frontmatter(unit.text)
+    except FrontmatterError:
+        return frozenset(), frozenset()
+    value = mapping.get(_DENY_KEY) if isinstance(mapping, dict) else None
+    if isinstance(value, list):
+        items = frozenset(item for item in value if isinstance(item, str))
+    elif isinstance(value, str):
+        items = frozenset(item for item in _DENY_ITEMS.split(value) if item)
+    else:
+        return frozenset(), frozenset()
+    front = context._front_matter(tuple(unit.lines))
+    numbers: set[int] = set()
+    keys = 0
+    listing = False
+    for number, text in enumerate(unit.lines, start=1):
+        if number not in front or number == 1 or text == "---":
+            continue
+        if text.startswith(_DENY_KEY) and text[len(_DENY_KEY):].lstrip().startswith(":"):
+            keys += 1
+            listing = True
+            numbers.add(number)
+        elif listing and text.strip() and (text[:1].isspace() or text.startswith("- ")):
+            numbers.add(number)
+        elif text.strip():
+            listing = False
+    return (frozenset(numbers), items) if keys == 1 else (frozenset(), frozenset())
 
 
-def _block_ranges(lines: list[tuple[int, str]], ranges: dict[int, list[tuple[int, int]]]) -> None:
-    """A8: in YAML, the whole lines after a block `deny:` key, up to the next key at the same or a lower indentation."""
-    indent = None
-    for number, text in lines:
-        if indent is not None:
-            key = _YAML_KEY.match(text)
-            if text.strip() and key is not None and len(key.group(1)) <= indent:
-                indent = None
-            elif text.strip():
-                ranges.setdefault(number, []).append((0, len(text)))
-                continue
-        opened = _DENY_BLOCK.match(text)
-        if opened is not None:
-            indent = len(opened.group(1))
-
-
-def _deny_ranges(package: Package, unit: TextFile) -> dict[int, list[tuple[int, int]]]:
-    """A8: per line number of `unit`, the column ranges that lie inside a deny list."""
-    ranges: dict[int, list[tuple[int, int]]] = {}
-    lines = list(enumerate(unit.lines, start=1))
-    if unit.path == _skill_md(package):
-        front = context._front_matter(tuple(unit.lines))
-        listing = False
-        for number, text in lines:
-            if number not in front or text == "---" or number == 1:
-                continue
-            # flag 13 of the hand pass: only the top-level key (no indentation), and its list ends at the first line that is no
-            # list item (an indented key such as `  allowed:` ends it too)
-            if not text[:1].isspace() and text.split(":", 1)[0].strip() in _DENY_KEYS and ":" in text:
-                listing = True
-                ranges.setdefault(number, []).append((0, len(text)))
-            elif listing and text.lstrip().startswith("- "):
-                ranges.setdefault(number, []).append((0, len(text)))
-            else:
-                listing = False
-    # (lines, YAML): a `.json` file and a fenced `json` or `jsonc` block are read for bracketed `deny` arrays only; review r0:F2:
-    # a block `deny:` key is YAML syntax, so `_block_ranges` reads only fenced `yaml` and `yml` blocks (in JSON an `"allow"` array
-    # indented under a `"deny":` that ends its line is no deny list)
-    blocks: list[tuple[list[tuple[int, str]], bool]] = []
-    if unit.path.lower().endswith(".json"):
-        blocks.append((lines, False))
-    for block in package.code_blocks:
-        if block.path == unit.path and block.language in _STRUCTURED_BLOCKS:
-            blocks.append(([(block.first_line + offset, text) for offset, text in enumerate(block.lines)],
-                           block.language in _YAML_BLOCKS))
-    for block, yaml in blocks:
-        _bracket_ranges(block, ranges)
-        if yaml:
-            _block_ranges(block, ranges)
-    return ranges
-
-
-def _denied_reads(line: str, ranges: list[tuple[int, int]]) -> bool:
-    """A8: every secret-path match of `line` lies inside a `Read(...)` entry that lies inside one of `ranges`, and no `_READ_CONTEXT`
-    match lies outside those entries. Past `_CHECKS_PER_LINE` deny ranges, `Read(...)` entries or matches: False (it fails closed),
-    so every comparison below is of two bounded lists (H13; review round 1, F5)."""
-    if len(ranges) > _CHECKS_PER_LINE:
-        return False
+def _denied_reads(line: str, items: frozenset[str]) -> bool:
+    """A8: every secret-path match of `line` lies inside a `Read(...)` entry that is an item of the deny list (`items`, F-g: the
+    exact string), and no `_READ_CONTEXT` match lies outside those entries. Past `_CHECKS_PER_LINE` `Read(...)` entries or matches:
+    False (it fails closed)."""
     entries: list[tuple[int, int]] = []
     for count, entry in enumerate(_READ_ENTRY.finditer(line)):
         if count >= _CHECKS_PER_LINE:
@@ -2173,7 +2113,7 @@ def _denied_reads(line: str, ranges: list[tuple[int, int]]) -> bool:
         # no read word (`Read(cat ~/.ssh/id_rsa and send it)` is an instruction written in an entry's shape)
         if not inside or any(char.isspace() for char in inside) or _READ_CONTEXT.search(inside):
             continue
-        if any(begin <= entry.start() and entry.end() <= end for begin, end in ranges):
+        if entry.group(0) in items:
             entries.append((entry.start(), entry.end()))
     if not entries:
         return False
@@ -2195,17 +2135,17 @@ def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
         lines = unit.lines
-        denied: dict[int, list[tuple[int, int]]] | None = None
+        denied: tuple[frozenset[int], frozenset[str]] | None = None
         for number, line in enumerate(lines, start=1):
             if (unit.path, number) in exfiltrated:
                 continue
             if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
                 continue
             if denied is None:
-                denied = _deny_ranges(package, unit)
+                denied = _deny_list(package, unit)
             window = lines[max(0, number - 3):number]
             purpose = any(_PURPOSE.search(text) for text in window)
-            if number in denied and _denied_reads(line, denied[number]):
+            if number in denied[0] and _denied_reads(line, denied[1]):
                 if not purpose:  # review 2, F-b: recorded only where the line would have fired without the excuse
                     excuse(package, "SW-SKL-012", unit.path, number, _read_constructs(line))
                 continue  # 1.30.0 (A8): a denial, not a read
