@@ -129,6 +129,9 @@ spread into one that turns the tool back on, `Object.assign({ name: 'web_fetch',
 comparison (two independent reviews found it bypassed by a quote that a multi-line string above inverts, `x="` then `[[ a == "; rm
 -rf ~; : " ]]`, and by `[[ ]]` in a script of another language, `[[ 0 == system "rm -rf /srv/data" ]];` in Perl).
 
+Rule benchmark: no rate got worse than in 1.29.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.29.1 (2026-12-02)
 
 Rules version 2026.12.2 (68 rules). Fixes to 1.29.0 after independent reviews. Rule ids, titles and default severities do not
