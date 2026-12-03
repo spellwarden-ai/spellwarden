@@ -210,3 +210,19 @@ def test_a_report_with_the_new_codes_validates_against_the_report_schema(make_re
     assert {entry["code"] for entry in report["notices"]} >= {"framework_declaration_computed"}
     schema = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
     jsonschema.validators.validator_for(schema)(schema).validate(report)
+
+
+@pytest.mark.parametrize("source", [
+    # r1:F6: a computed declaration only, an import of a framework with no declaration, and a file that does not parse
+    "from agents.mcp import MCPServerSse\ndef f(params):\n    return MCPServerSse(params=params)\n",
+    "from agents.mcp import MCPServerSse\n",
+    BROKEN,
+])
+def test_framework_code_that_was_read_or_refused_is_agent_content(make_repo, tmp_path, source):
+    result = found(make_repo, tmp_path, {"pyproject.toml": PYPROJECT, "agent.py": source})
+    assert codes(result.notices, "no_agent_content") == []
+
+
+def test_a_framework_project_whose_files_import_no_framework_has_no_agent_content(make_repo, tmp_path):
+    result = found(make_repo, tmp_path, {"pyproject.toml": PYPROJECT, "agent.py": "import os\n"})
+    assert codes(result.notices, "no_agent_content") == [""]

@@ -1392,7 +1392,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
     # a look-alike file that is not a card is no agent content (r0:F3)
-    if not items and not any(is_card(card) for card in cards) and not agents_configured and not unread:
+    # framework code that imports a framework, or was not read, is agent content even when it gave no server (r1:F6)
+    if (not items and not any(is_card(card) for card in cards) and not agents_configured and not unread
+            and not code.agent_content):
         builder.notices.append(Notice("no_agent_content", "", "No agent content found"))
     return Discovery(tuple(items), tuple(skills), tuple(builder.documents[p] for p in sorted(builder.documents)),
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
