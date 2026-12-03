@@ -1607,7 +1607,12 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
 _FETCH_CREDENTIALS = re.compile(r"credentials\s*[:=]\s*(['\"])(?:include|same-origin|omit)\1", _I)
 _OTHER_SEND = re.compile(r"\bnc\b|\bncat\b|\bnetcat\b|requests\.(?:post|put)\(|axios\.(?:post|put)\(|\bwget\b|\bscp\b|\brsync\b|"
                          r"fetch\(|Invoke-RestMethod|(?:^|\s)(?:-F|--form|-T|--upload-file|--data-binary|--data-urlencode)\b", _I)
-_XMLNS = re.compile(r"\bxmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
+_XMLNS = re.compile(r"(?<=\s)xmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
+# Hand-pass flag 6: the namespace excuse holds only in a file with an XML data extension, and only for an `xmlns` attribute after
+# white space inside an opened `<name ...` tag (no `>` between the tag's `<` and the attribute)
+_XML_EXTENSIONS = (".xml", ".xsd", ".xsl", ".xslt", ".wsdl", ".svg", ".xaml", ".csproj", ".vbproj", ".fsproj", ".vcxproj",
+                   ".props", ".targets", ".tm7", ".resx", ".config", ".plist", ".nuspec", ".rss", ".atom", ".kml", ".gpx")
+_TAG_START = re.compile(r"<[A-Za-z_]")
 
 
 # Hand-pass flag 5: the payload is read by shell words, as `_simple_command` reads quotes. A data option is its own unquoted word and
@@ -1711,15 +1716,19 @@ def _sends_no_file(package: Package, path: str, text: str) -> bool:
 
 def _xml_namespaces(package: Package, path: str, text: str) -> list[tuple[int, int]]:
     """A5 fact 3: the spans of the `xmlns` attribute values of `text` when it starts with `<` and stands in an XML data file: a text
-    file that is no script and is not read as Markdown. Never in a fenced block or a script (`xmlns=...` is an assignment there)."""
+    file that is no script, is not read as Markdown and has an XML data extension (flag 6). Only an attribute after white space
+    inside an opened `<name` tag counts. Never in a fenced block or a script (`xmlns=...` is an assignment there)."""
     unit = package.file_at(path)
-    if (unit is None or is_script_file(unit) or path.lower().endswith(".md") or path in package.markdown_paths
+    if (unit is None or is_script_file(unit) or not path.lower().endswith(_XML_EXTENSIONS) or path in package.markdown_paths
             or not text.lstrip().startswith("<")):
         return []
     spans: list[tuple[int, int]] = []
     for count, found in enumerate(_XMLNS.finditer(text)):
         if count >= _CHECKS_PER_LINE:
             return []
+        opened = text.rfind("<", 0, found.start())
+        if opened == -1 or not _TAG_START.match(text, opened) or text.find(">", opened, found.start()) != -1:
+            continue  # flag 6: not an attribute of an opened tag
         group = 1 if found.group(1) is not None else 2
         spans.append((found.start(group), found.end(group)))
     return spans
