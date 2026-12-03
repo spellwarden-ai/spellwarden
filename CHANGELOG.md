@@ -81,9 +81,15 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   bound twice, `partial`, a subclass, a loop over classes, a name both imported from a framework and bound otherwise, a class's
   own name from a star import, a parameter or a project module) is named in `framework_declaration_computed` with the field
   `the declaration class`, never passed over. `hostedMcpTool` called with `new` is read, since it returns its object either way.
-- A value is computed, not read as written, when a part of it bound to another name is changed, when it is passed to a call that
-  may change it (any call but a declaration and a reader such as `print`, `json.dumps` or `console.log`), and in a file that
-  calls `globals()`, `locals()`, `vars()`, `exec` or `eval` (in JavaScript, `eval` or a `with` statement).
+- A value is computed, not read as written, unless every use of it, and of each name a part of it is bound to (`b = a["k"]`,
+  `for c in a.values()`), only reads it: a test, a comparison with a literal, an f-string, a declaration, a method that changes
+  nothing (`get`, `items`, a string's methods), a reader such as `print`, `len`, `json.dumps` or `console.log`, a logger's
+  method on `logging.getLogger(...)` (or a name bound only to it), and `join` or `format` on a string literal. The same method
+  on any other receiver (`helper.get(value)`, `cfg.format(value)`), another method, a value returned, stored in an object or
+  passed to any other call may change it; a string or an environment read keeps its value wherever it is passed. A file that
+  reaches its names by their text or its namespace (`globals()`, `locals()`, `vars()`, `exec`, `eval`, `__import__`, the
+  `builtins` module, `sys.modules`, `__main__`, a frame's or a function's globals, `getattr` with a computed name) holds no
+  name read as written (in JavaScript, `eval` or a `with` statement).
 - A JavaScript or TypeScript file is unread (`unreadable`) when a part tree-sitter could not read splits a declaration: the
   nearest line before and after the part is judged too, outside imports, declarations read whole, comments, strings and types,
   and a class called without `new` in such a file is unread rather than passed over. A part that names only another export of a
