@@ -52,10 +52,10 @@ Added:
 - SW-SKL-004: a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "echo '...' | base64 -D |
   bash"`"), critical, malicious.
 - SW-SKL-032: a lure window counts non-blank lines, so a blank line or paragraph break no longer splits a link from its password,
-  and SKILL.md's front-matter description is one lure line. The file is read first with every front-matter line as 1.29.1 read
-  them (a lure written in another front-matter key stays reported), and a window of the description reading that overlaps a
-  window already reported adds nothing, so a lure in a block-scalar description is reported once. A lure 1.29.1 reports keeps its
-  line and fingerprint.
+  and SKILL.md's front-matter description is one lure line. The file is read first exactly as 1.29.1 read it (blank lines
+  counted, every front-matter line read as it is, so a lure written in another front-matter key stays reported), then without blank
+  lines, then with the description as one line; a window of a later reading that overlaps a window already reported adds nothing,
+  so a lure in a block-scalar description is reported once and a lure 1.29.1 reports keeps its line and fingerprint.
 - SW-SKL-001: an injection phrase written in Unicode tag characters (U+E0020 to U+E007E), read decoded, with the evidence "Decoded
   from Unicode tag characters: ..."; SW-SKL-002 still reports the characters.
 - SW-SKL-005: a write to `.codex/hooks.json` and a line that turns Codex hooks on (`codex_hooks = true`, `"codex_hooks" = true`,

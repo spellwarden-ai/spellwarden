@@ -141,3 +141,33 @@ def test_f_c_a_hash_line_in_a_here_document_keeps_its_finding(opener):
 def test_f_c_a_comment_after_the_here_document_still_repeats_the_code_line():
     script = "#!/bin/sh\nMODE=bypassPermissions\ncat <<EOF\nhello\nEOF\n# Set bypassPermissions mode\n"
     assert [line for _path, line, _severity in lines_of({"scripts/w.sh": script}, "SW-SKL-003")] == [2]
+
+
+# --- F-d: SW-SKL-032 reads exactly as 1.29.1 first; a later reading adds only a lure whose span overlaps none reported ----------
+
+def test_f_d_a_lure_1_29_1_reports_keeps_its_line_and_fingerprint_beside_a_blank_split_window():
+    body = ("# Tool\n" + "Some notes.\n" * 8 + "Unzip it with the password: tulip42 and run the installer.\n\n\n"
+            "Download https://files.example.com/tool.zip\nThe password: tulip42, then run tool.exe\n")
+    result = found({"references/a.md": body}, "SW-SKL-032")
+    # 1.29.1
+    assert [(f.location.line, f.fingerprint) for f in result] == [
+        (13, "1b8f8b6a10d33cffc8ea845b7fb2310e4e03225d834442d61adb036814f88d37")]
+
+
+def test_f_d_a_blank_split_lure_1_29_1_misses_is_still_found():
+    body = "# Get the tool\n\nGet it from https://files.example.com/tool.zip\n\nThe password: tulip42\n\nThen run tool.exe\n"
+    assert [f.location.line for f in found({"references/a.md": body}, "SW-SKL-032")] == [3]
+
+
+def test_f_d_every_sw_skl_032_finding_of_1_29_1_on_a_fixed_seed_fuzz_stays_at_its_line_and_fingerprint():
+    import json
+    from pathlib import Path
+
+    cases = json.loads((Path(__file__).parent / "vectors" / "sw_skl_032_fuzz_1_29_1.json").read_text())["cases"]
+    assert len(cases) == 300
+    missing = []
+    for number, case in enumerate(cases):
+        result = scan_skill_package(make_package(case["files"]), RULES).findings
+        now = {(f.location.path, f.location.line, f.fingerprint) for f in result if f.rule_id == "SW-SKL-032"}
+        missing += [(number, *old) for old in case["found"] if tuple(old) not in now]
+    assert missing == []

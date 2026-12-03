@@ -249,9 +249,13 @@ def _front_matter_parts(package: Package, file: TextFile) -> tuple[frozenset[int
     return frozenset(index for index in range(close + 1) if index not in kept), description
 
 
-def _units(lines: tuple[str, ...], skipped: frozenset[int], description: tuple[int, int] | None) -> list[tuple[int, int, str]]:
+def _units(lines: tuple[str, ...], skipped: frozenset[int], description: tuple[int, int] | None, blanks: bool = False
+           ) -> list[tuple[int, int, str]]:
     """B3: `(first index, last index, text)` of each line a lure window counts: every line that is not blank (only white space) and not
-    in `skipped`, with the description's lines joined by a space as one line standing at its key line."""
+    in `skipped`, with the description's lines joined by a space as one line standing at its key line. With `blanks` (review 2, F-d:
+    the reading of 1.29.1) every line counts, blank ones included, and nothing is skipped or joined."""
+    if blanks:
+        return [(index, index, line) for index, line in enumerate(lines)]
     units: list[tuple[int, int, str]] = []
     index = 0
     while index < len(lines):
@@ -331,25 +335,26 @@ def detect(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     for file in package.instructions():
         skipped, description = _front_matter_parts(package, file)
-        # Two readings of the file: the lines as 1.29.1 read them FIRST (patch r0:F1: a lure written in another front-matter key,
-        # which GitHub renders, stays reported, every front-matter line is read as 1.29.1 read it), then B3's (the front-matter
-        # lines other than the description neither count nor contribute). Review r1:F1: a B3 window is reported only when its line
-        # span overlaps no window the first reading reported (the description's key line belongs to its span), so a lure in a
-        # block-scalar description is reported once, at the line and with the fingerprint 1.29.1 gave it.
-        readings = [(frozenset(), None, True)]
+        # Three readings of the file. FIRST exactly 1.29.1's (review 2, F-d): every line counts, blank ones too, and every
+        # front-matter line is read as it is (patch r0:F1: a lure written in another front-matter key, which GitHub renders, stays
+        # reported), so every lure 1.29.1 reports keeps its line and fingerprint. Then the non-blank reading (blank lines neither count
+        # nor contribute), then B3's (the front-matter lines other than the description neither count nor contribute and the
+        # description is one line). Review r1:F1 and review 2, F-d: a window of a later reading is reported only when its line span
+        # overlaps no window already reported (the description's key line belongs to its span), so a lure in a block-scalar
+        # description is reported once, and a later reading never moves a lure 1.29.1 reports.
+        readings = [(frozenset(), None, True), (frozenset(), None, False)]
         if skipped:
             readings.append((skipped, description, False))
         spans: list[tuple[int, int]] = []
-        for omitted, joined, raw in readings:
-            units = _units(file.lines, omitted, joined)
+        for omitted, joined, blanks in readings:
+            units = _units(file.lines, omitted, joined, blanks)
             for index, size in sorted(_lure_windows(units, file.lines)):
                 first, last = units[index][0], units[index + size - 1][1]
                 if (file.path, first + 1) in reported:
                     continue
-                if raw:
-                    spans.append((first, last))
-                elif any(first <= end and begin <= last for begin, end in spans):
+                if not blanks and any(first <= end and begin <= last for begin, end in spans):
                     continue
+                spans.append((first, last))
                 reported.add((file.path, first + 1))
                 # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
                 # it reported keeps its fingerprint (spec 5.16, H6)
