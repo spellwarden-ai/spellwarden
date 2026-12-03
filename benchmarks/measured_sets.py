@@ -7,10 +7,14 @@ the arithmetic: counts, hashes and dates. A record never holds a sample, a host,
 it is longer than `MAX_STRING` characters. `severity_for` is the table of the spec's section 8.1: the severity follows from the
 measured precision on the holdout, and a precision that does not reach the medium bar means the rule is not released.
 
-A set is scored in one of two designs (spec 8.1a): a split set scores the held-out half of its frame, a whole-frame set scores
-every flagged unit of the frame, because too few units are flagged to leave half of them out. A record without `design` is a split
-record; a whole-frame record says `"design": "whole_frame"` and holds `scored` where a split record holds `split`, `tuning` and
-`holdout`. A rule measured again keeps its earlier records under `superseded` (file version 2).
+A set is scored in one of three designs (spec 8.1a; engine 1.31.0 spec 5.13): a split set scores the held-out half of its frame,
+a whole-frame set scores every flagged unit of the frame, because too few units are flagged to leave half of them out, and an
+oracle set (`ORACLE_RULES`, the dependency rules) scores every flagged unit of its frame with an independent matcher as the label
+instead of language models: a unit is positive when OSV.dev's own matcher, asked the same day, names a record of its group. A
+record without `design` is a split record; a whole-frame or oracle record says its design and holds `scored` where a split
+record holds `split`, `tuning` and `holdout`. An oracle record holds no `severity` (a dependency finding takes its advisory's,
+and SW-DEP-002 is critical as a malicious indicator), no owner audit and no planted catch, and must reach the high bar. A rule
+measured again keeps its earlier records under `superseded` (file version 2).
 
 Run `python benchmarks/measured_sets.py render` to write the README block from the record, and `render --check` to compare."""
 from __future__ import annotations
@@ -33,7 +37,12 @@ PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015")
 STATUSES = ("pending", "measured", "withdrawn")
 REASONS = ("g0_failed", "precision_below_bar", "not_assessable")
 WHOLE_FRAME_REASONS = ("precision_below_bar", "not_assessable")  # a set below the band is withdrawn on its split record
-DESIGNS = ("split", "whole_frame")  # a record without `design` is a split record
+DESIGNS = ("split", "whole_frame", "oracle")  # a record without `design` is a split record
+# Engine 1.31.0 (spec 5.13, Q2): the rules measured on the oracle design, and the words of their severity cell in the README table
+ORACLE_RULES = ("SW-DEP-001", "SW-DEP-002")
+ORACLE_SEVERITY_WORDS = {"SW-DEP-001": "per advisory", "SW-DEP-002": "critical (malicious indicator)"}
+# Every oracle record says in its limits what its precision is (spec 5.13): agreement with OSV.dev's matcher, not truth.
+ORACLE_LIMIT = "Precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data."
 VERSIONS = (1, 2)  # of the file; version 2 adds `superseded`
 SEVERITIES = ("medium", "high")
 MAX_STRING = 300
@@ -50,11 +59,14 @@ SET_WORDS = {
     "SW-SKL-038": "public skill packages, command and agent files and instruction files",
     "SW-MCP-013": "public tool lists of remote MCP servers",
     "SW-CFG-015": "public MCP client configuration files",
+    # engine 1.31.0 (spec 5.13): the frames of the oracle design
+    "SW-DEP-001": "dependencies of public skill repositories and packages that public MCP client configuration files launch",
+    "SW-DEP-002": "dependencies of public skill repositories, launched packages and units derived from malicious-package records",
 }
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
-_RULE_ID = re.compile(r"SW-(?:SKL|MCP|CFG)-\d{3}")
+_RULE_ID = re.compile(r"SW-(?:SKL|MCP|CFG|DEP)-\d{3}")
 _SET_NAME = re.compile(r"[a-z0-9-]{1,60}")
 _SHAPES = {
     "frame": {"units", "kind", "collected", "components"},
@@ -73,14 +85,19 @@ _TOP = {"status", "set", "design", "frozen_sha256", "frozen_at", "measured_on", 
 _MAY_BE_NULL = {"recall", "planted_catch"}
 # The kinds of unit a set holds (spec 8.7.1): a skill text file, a command or agent file, an instruction file, a probed tool
 # signature, and a server entry of an MCP client configuration under the engine's document kind (`mcp-config`, `settings`).
-KINDS = ("skill", "command_agent", "instruction", "tool", "mcp-config", "settings")
+KINDS = ("skill", "command_agent", "instruction", "tool", "mcp-config", "settings",
+         # engine 1.31.0 (spec 5.13): a dependency of a lock file or manifest, a package a server launches, and a unit derived
+         # from a malicious-package record
+         "lockfile", "launch", "malicious-record")
 TUNING_ROUNDS = (1, 2, 3)  # at most three rounds (spec 8.8)
 _PENDING = {"status", "set", "limits"}
 _SPLIT_ONLY, _WHOLE_ONLY = {"split", "tuning", "holdout"}, {"scored"}
-_MEASURED = {  # by design; recall and the planted catch may be null
+_MEASURED = {  # by design; recall and the planted catch may be null (an oracle record's recall may not)
     "split": _TOP - {"reason", "recall", "planted_catch", "design", *_WHOLE_ONLY},
     "whole_frame": _TOP - {"reason", "recall", "planted_catch", *_SPLIT_ONLY},
+    "oracle": _TOP - {"reason", "planted_catch", "severity", "owner_audit", *_SPLIT_ONLY},
 }
+_ORACLE_ABSENT = {"severity", "owner_audit", "planted_catch"}
 _WHOLE_WITHDRAWN = (_MEASURED["whole_frame"] - {"severity"}) | {"reason"}  # a withdrawal keeps its precision (8.6)
 
 
@@ -185,7 +202,9 @@ def check_record(rule_id: str, record: object) -> list[str]:
         problems.append(f"{rule_id}: unknown member {unknown[0]!r}")
     if "design" in record and record["design"] not in DESIGNS:
         problems.append(f"{rule_id}: design is not one of {', '.join(DESIGNS)}")
-    design = "whole_frame" if record.get("design") == "whole_frame" else "split"
+    design = record.get("design") if record.get("design") in ("whole_frame", "oracle") else "split"
+    if design == "oracle" or (rule_id in ORACLE_RULES and status != "pending"):
+        return problems + _oracle_problems(rule_id, record, status)
     whole = design == "whole_frame"
     forbidden = _SPLIT_ONLY if whole else _WHOLE_ONLY
     held = sorted(forbidden & set(record))
@@ -241,6 +260,94 @@ def check_record(rule_id: str, record: object) -> list[str]:
     counts, precision = record.get(name), record.get("precision")
     if (measured or (whole and status == "withdrawn")) and isinstance(counts, Mapping) and not problems:
         problems += _consistency_problems(rule_id, record, name, counts, precision, whole)
+    return problems
+
+
+def _oracle_problems(rule_id: str, record: Mapping, status: str) -> list[str]:
+    """Every reason `record` is not a valid oracle record (engine 1.31.0 spec 5.13): only for a rule of `ORACLE_RULES`, with the
+    design `oracle`; a measured record holds every member of `_MEASURED["oracle"]` (recall included), no severity, owner audit or
+    planted catch, the sentence `ORACLE_LIMIT`, consistent counts and precision, the count gate passed (at least 60 flagged units
+    from 20 components) and the high bar met; a withdrawn record holds `g0`, `scored` and a reason of `REASONS`, consistent with
+    its counts."""
+    problems = []
+    if rule_id not in ORACLE_RULES:
+        problems.append(f"{rule_id}: only the rules of ORACLE_RULES are measured on the oracle design")
+    if record.get("design") != "oracle":
+        problems.append(f"{rule_id}: a rule of ORACLE_RULES is measured on the oracle design")
+    held = sorted((_SPLIT_ONLY | _ORACLE_ABSENT) & set(record))
+    if held:
+        problems.append(f"{rule_id}: an oracle record holds no {held[0]}")
+    if status == "measured":
+        absent = sorted(_MEASURED["oracle"] - set(record))
+        if absent:
+            problems.append(f"{rule_id}: a measured record lacks {absent[0]}")
+        if "reason" in record:
+            problems.append(f"{rule_id}: a measured record holds no reason, only a withdrawn one does")
+    elif status == "withdrawn" and (record.get("reason") not in REASONS or not {"g0", "scored"} <= set(record)):
+        problems.append(f"{rule_id}: an oracle withdrawn record holds g0 and scored and a reason, one of {', '.join(REASONS)}")
+    if not isinstance(record.get("set"), str) or _SET_NAME.fullmatch(record["set"]) is None:
+        problems.append(f"{rule_id}: set is not a set name")
+    if any(len(text) > MAX_STRING for text in _strings(record)):
+        problems.append(f"{rule_id}: a string is longer than {MAX_STRING} characters")
+    limits = record.get("limits")
+    if not isinstance(limits, list) or not limits or not all(isinstance(text, str) and text for text in limits):
+        problems.append(f"{rule_id}: limits is not a list of sentences")
+    elif ORACLE_LIMIT not in limits:
+        problems.append(f"{rule_id}: an oracle record's limits hold the sentence {ORACLE_LIMIT!r}")
+    for key, pattern in (("frozen_sha256", _SHA256), ("candidate_commit", _COMMIT)):
+        if key in record and (not isinstance(record[key], str) or pattern.fullmatch(record[key]) is None):
+            problems.append(f"{rule_id}: {key} is not a hash")
+    for key in ("frozen_at", "measured_on"):
+        if key in record and (not isinstance(record[key], str) or _DATE.fullmatch(record[key]) is None):
+            problems.append(f"{rule_id}: {key} is not a date")
+    if "kinds" in record:
+        kinds = record["kinds"]
+        if not isinstance(kinds, list) or not kinds or not all(isinstance(kind, str) and kind in KINDS for kind in kinds):
+            problems.append(f"{rule_id}: kinds is not a non-empty list of kinds, from {', '.join(KINDS)}")
+    measured = status == "measured"
+    required = (set(_SHAPES) - _SPLIT_ONLY - {"owner_audit", "planted_catch"}) if measured else {"g0", "scored"}
+    problems += _shape_problems(rule_id, record, _SPLIT_ONLY | {"owner_audit", "planted_catch"}, required, True)
+    if measured and record.get("recall") is None and "recall" in record:
+        problems.append(f"{rule_id}: an oracle record's recall is measured, never null")
+    if status != "pending" and not problems:
+        problems += _oracle_consistency(rule_id, record, status)
+    return problems
+
+
+def _oracle_consistency(rule_id: str, record: Mapping, status: str) -> list[str]:
+    problems = []
+    counts = record["scored"]
+    positive, benign = counts["positive"], counts["benign"]
+    if counts["flagged"] != positive + benign + counts["ambiguous"] + counts["error"]:
+        problems.append(f"{rule_id}: scored.flagged is not the sum of positive, benign, ambiguous and error")
+    labelled = positive + benign
+    precision = record.get("precision")
+    expected = (positive / labelled if labelled else 0.0, *wilson(positive, labelled))
+    for key, want in zip(("value", "low", "high"), expected, strict=True):
+        if isinstance(precision, Mapping) and abs(precision[key] - want) > TOLERANCE:
+            problems.append(f"{rule_id}: precision.{key} is {precision[key]} and the counts give {want:.3f}")
+    high = severity_for(positive, benign) == "high"
+    g0 = record["g0"]
+    gate = g0["flagged_units"] >= G0_UNITS and g0["components"] >= G0_COMPONENTS
+    if g0["flagged_units"] != counts["flagged"]:
+        problems.append(f"{rule_id}: g0.flagged_units is {g0['flagged_units']} and scored.flagged is {counts['flagged']}, but "
+                        "the scored units of an oracle set are its flagged units")
+    if g0["passed"] != gate:
+        problems.append(f"{rule_id}: g0.passed must say whether {G0_UNITS} flagged units from {G0_COMPONENTS} components were "
+                        "reached")
+    if status == "measured":
+        if not gate:
+            problems.append(f"{rule_id}: the count gate G0 needs {G0_UNITS} flagged units from {G0_COMPONENTS} components, "
+                            "and must have passed")
+        if not high:
+            problems.append(f"{rule_id}: the scored units do not meet the high bar, so the rule is not released")
+    elif record["reason"] == "g0_failed" and gate:
+        problems.append(f"{rule_id}: g0_failed needs a count gate that did not pass")
+    elif record["reason"] == "precision_below_bar" and (high or labelled < MIN_LABELLED or not gate):
+        problems.append(f"{rule_id}: precision_below_bar needs the count gate passed, at least {MIN_LABELLED} labelled units "
+                        "and a precision below the high bar")
+    elif record["reason"] == "not_assessable" and labelled >= MIN_LABELLED:
+        problems.append(f"{rule_id}: not_assessable needs fewer than {MIN_LABELLED} labelled units")
     return problems
 
 
@@ -364,7 +471,7 @@ def release_problems(document: Mapping, registered: Mapping[str, str], *, releas
             problems.append(f"{rule_id}: has a {status} record and is not registered")
         elif status == "pending":
             problems.append(f"{rule_id}: not measured yet, so it cannot be released")
-        elif status == "measured" and registered[rule_id] != record.get("severity"):
+        elif status == "measured" and rule_id not in ORACLE_RULES and registered[rule_id] != record.get("severity"):
             problems.append(f"{rule_id}: registered at {registered[rule_id]} and measured at {record.get('severity')}")
     return problems
 
@@ -378,12 +485,14 @@ def _range(value: Mapping) -> str:
 
 
 def _scope(record: Mapping) -> str:
+    if record.get("design") == "oracle":
+        return "whole frame, labelled by OSV.dev's matcher"
     return "whole frame" if record.get("design") == "whole_frame" else "holdout half"
 
 
 def _counts(record: Mapping) -> Mapping:
-    """The flagged units a record scored: `scored` of a whole-frame record, `holdout` of a split record."""
-    return record["scored" if record.get("design") == "whole_frame" else "holdout"]
+    """The flagged units a record scored: `scored` of a whole-frame or oracle record, `holdout` of a split record."""
+    return record["scored" if record.get("design") in ("whole_frame", "oracle") else "holdout"]
 
 
 def _result(record: Mapping) -> str:
@@ -412,11 +521,12 @@ def _withdrawn_line(rule_id: str, record: Mapping) -> str:
 
 
 def _superseded_line(rule_id: str, record: Mapping, number: int) -> str:
-    design = "a whole-frame design" if record.get("design") == "whole_frame" else "a split design"
+    design = {"whole_frame": "a whole-frame design", "oracle": "an oracle design"}.get(record.get("design"), "a split design")
     first = "first measured" if number == 1 else "then measured"
     if record["status"] == "measured":
         result = _result(record)
-        return f"{rule_id} was {first} on {design} at {record['severity']}" + (f" ({result})" if result else "") + \
+        severity = ORACLE_SEVERITY_WORDS.get(rule_id, "") if record.get("design") == "oracle" else record["severity"]
+        return f"{rule_id} was {first} on {design} at {severity}" + (f" ({result})" if result else "") + \
             ", and measured again."
     if record["reason"] == "g0_failed":
         g0 = record["g0"]
@@ -443,7 +553,8 @@ def block(document: Mapping) -> str:
             recall_text = _range(recall) if recall else "not estimated"
             size = f"{record['frame']['units']:,} units of {SET_WORDS[rule_id]}"
             scored = f"{_counts(record)['flagged']} ({_scope(record)})"
-            cells = (rule_id, size, scored, _range(record["precision"]), recall_text, record["severity"],
+            severity = ORACLE_SEVERITY_WORDS[rule_id] if record.get("design") == "oracle" else record["severity"]
+            cells = (rule_id, size, scored, _range(record["precision"]), recall_text, severity,
                      record["measured_on"], " ".join(record["limits"]))
             lines.append("| " + " | ".join(str(cell) for cell in cells) + " |")
     else:

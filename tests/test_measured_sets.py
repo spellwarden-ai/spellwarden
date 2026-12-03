@@ -382,7 +382,7 @@ def real_record(name: str) -> dict:
 
 
 def test_the_designs_and_the_band_of_a_whole_frame_set_are_the_specs():  # claim 32
-    assert ms.DESIGNS == ("split", "whole_frame") and ms.WHOLE_FRAME_G0 == (20, 10)
+    assert ms.DESIGNS == ("split", "whole_frame", "oracle") and ms.WHOLE_FRAME_G0 == (20, 10)  # 1.31.0 added the oracle design
 
 
 def test_a_whole_frame_record_measured_or_withdrawn_is_valid():  # claim 31
@@ -662,3 +662,86 @@ def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_an
     assert "SW-SKL-038" not in {rule.id for rule in RuleSet.baseline()}
     assert "SW-SKL-038 was withdrawn by the count gate before release: 2 flagged units from 2 components, where 60 and 20 were needed; its id stays reserved." in ms.block(loaded)
     assert rb.main(["check-measured", "--release"]) == 0
+
+# --- the oracle design (engine 1.31.0 spec 5.13, Q2; claim A25 in part) ------------------------------------------------------------
+
+def oracle(positive: int = 60, benign: int = 5, **more) -> dict:
+    """A valid `measured` oracle record whose scored units have `positive` and `benign` labels, everything else consistent."""
+    labelled = positive + benign
+    value, (low, high) = positive / labelled, ms.wilson(positive, labelled)
+    record = {
+        "status": "measured", "set": "sw-dep-001-v1", "design": "oracle", "frozen_sha256": "a" * 64, "frozen_at": "2026-12-10",
+        "frame": {"units": 5000, "kind": "dependency units", "collected": "2026-12-09", "components": 300},
+        "g0": {"flagged_units": labelled + 1, "components": 40, "passed": True},
+        "scored": {"flagged": labelled + 1, "positive": positive, "benign": benign, "ambiguous": 1, "error": 0},
+        "precision": {"value": round(value, 3), "low": round(low, 3), "high": round(high, 3)},
+        "recall": {"value": 0.9, "low": 0.8, "high": 0.95, "method": "units OSV.dev flagged that the frozen matcher reports"},
+        "measured_on": "2026-12-10", "candidate_commit": "b" * 40, "kinds": ["lockfile", "launch", "malicious-record"],
+        "limits": [ms.ORACLE_LIMIT, "It does not see a package installed outside a lock file."],
+    }
+    record.update(more)
+    return record
+
+
+def test_the_oracle_design_is_registered_for_the_dependency_rules():
+    assert ms.DESIGNS == ("split", "whole_frame", "oracle") and ms.ORACLE_RULES == ("SW-DEP-001", "SW-DEP-002")
+    assert {"lockfile", "launch", "malicious-record"} <= set(ms.KINDS) and ms.SEVERITIES == ("medium", "high")
+    assert ms._RULE_ID.fullmatch("SW-DEP-001")
+
+
+@pytest.mark.parametrize("rule_id", ["SW-DEP-001", "SW-DEP-002"])
+def test_a_consistent_oracle_record_is_valid_and_holds_no_severity(rule_id):
+    assert ms.check_record(rule_id, oracle()) == []
+    assert ms.check_record(rule_id, {"status": "pending", "set": rule_id.lower() + "-v1", "limits": ["Not measured yet."]}) == []
+
+
+@pytest.mark.parametrize("record, problem", [
+    (oracle(severity="high"), "an oracle record holds no severity"),
+    (oracle(owner_audit={"items": 10, "agreement": 1.0}), "an oracle record holds no owner_audit"),
+    (oracle(planted_catch={"caught": 1, "planted": 1}), "an oracle record holds no planted_catch"),
+    (oracle(holdout={"flagged": 1, "positive": 1, "benign": 0, "ambiguous": 0, "error": 0}), "an oracle record holds no holdout"),
+    (oracle(recall=None), "recall is measured, never null"),
+    (oracle(limits=["It does not see everything."]), "limits hold the sentence"),
+    (oracle(45, 20), "do not meet the high bar"),
+    (oracle(g0={"flagged_units": 66, "components": 10, "passed": False}), "count gate G0 needs 60 flagged units from 20 components"),
+    (oracle(g0={"flagged_units": 50, "components": 40, "passed": True}), "the scored units of an oracle set are its flagged units"),
+    (oracle(precision={"value": 0.5, "low": 0.4, "high": 0.6}), "precision.value is 0.5"),
+    (oracle(design="whole_frame"), "measured on the oracle design"),
+])
+def test_an_oracle_record_that_breaks_a_rule_names_it(record, problem):
+    found = ms.check_record("SW-DEP-001", record)
+    assert any(problem in line for line in found), found
+
+
+def test_only_the_dependency_rules_take_the_oracle_design_and_they_take_no_other():
+    assert any("only the rules of ORACLE_RULES" in p for p in ms.check_record("SW-MCP-013", oracle()))
+    whole = {key: value for key, value in oracle().items() if key not in ("design",)}
+    assert any("measured on the oracle design" in p for p in ms.check_record("SW-DEP-002", whole))
+    no_recall = {key: value for key, value in oracle().items() if key != "recall"}
+    assert any("lacks recall" in p for p in ms.check_record("SW-DEP-001", no_recall))
+
+
+def test_an_oracle_withdrawal_agrees_with_its_counts():
+    below = oracle(45, 20, status="withdrawn", reason="precision_below_bar")
+    assert ms.check_record("SW-DEP-001", below) == []
+    wrong = oracle(status="withdrawn", reason="precision_below_bar")
+    assert any("precision_below_bar needs" in p for p in ms.check_record("SW-DEP-001", wrong))
+    small = oracle(20, 2, status="withdrawn", reason="g0_failed", g0={"flagged_units": 23, "components": 10, "passed": False})
+    assert ms.check_record("SW-DEP-002", small) == []
+
+
+def test_the_release_gate_does_not_compare_an_oracle_record_with_a_severity(monkeypatch):
+    monkeypatch.setattr(ms, "PENDING_RULES", tuple(dict.fromkeys((*ms.PENDING_RULES, "SW-DEP-001", "SW-DEP-002"))))
+    registered = {"SW-DEP-001": "high", "SW-DEP-002": "critical"}
+    ready = document(SW_DEP_001=oracle(), SW_DEP_002=oracle(set="sw-dep-002-v1"))
+    found = ms.release_problems(ready, registered, release=True)
+    assert not [p for p in found if p.startswith("SW-DEP")], found
+
+
+def test_the_readme_row_of_an_oracle_record_says_what_its_severity_is():
+    lines = ms.block(document(SW_DEP_001=oracle(), SW_DEP_002=oracle(set="sw-dep-002-v1"))).splitlines()
+    first = next(line for line in lines if line.startswith("| SW-DEP-001 |"))
+    second = next(line for line in lines if line.startswith("| SW-DEP-002 |"))
+    assert "| per advisory | 2026-12-10 |" in first and "| critical (malicious indicator) | 2026-12-10 |" in second
+    assert "(whole frame, labelled by OSV.dev's matcher)" in first and ms.ORACLE_LIMIT in first
+
