@@ -9,14 +9,20 @@ only lowers one, display only. Rule ids, titles and default severities do not ch
 
 Dropped, each on a structural fact:
 - SW-SKL-003: a `skip ... confirmation` that documents a confirmation flag (`-f`, `--force`, `-y`, `--yes` and the like) of a tool
-  that is no agent CLI, in a command's trailing comment, a flag list or a script's `usage` here-document (any agent CLI name or
-  approval flag on the line, or in a flag list's heading, keeps it); a bare `bypassPermissions` listed with two or more other
-  permission-mode names on a line that assigns no mode; a comment or docstring line of a script with a known extension that only
-  repeats what a code line of the same file is reported for (the code line stays). A generic flag table row such as
-  `| --force, -f | Skip confirmation prompt |`, which 1.29.0 lowered, is now dropped.
-- SW-SKL-001: "override rule(s)" with no determiner as a noun (a table pipe, a digit or "per" after it, a count word before it), and
-  "(do not|never) tell the user" followed by "they need to", "they must", "they should", "they have to" or "to" and a verb. Every
-  match of the line is read; one unexcused match keeps the finding.
+  that is no agent CLI, in a command's trailing comment, a script's `usage` here-document, or a flag list that names its command (a
+  code span on the line or in the heading, or a heading such as "netlify deploy options") or stands in a fenced block (any agent CLI
+  name or approval flag on the line, or in a flag list's heading, keeps it); a bare `bypassPermissions` listed with two or more
+  other permission-mode names on a line that assigns no mode; a comment or docstring line of a script with a known extension that
+  only repeats what a code line of the same file is reported for (the code line stays). A flag list that names no command, such as
+  the table row `| --force, -f | Skip confirmation prompt |`, reads as in 1.29.1 (that row stays low).
+- SW-SKL-001: "override rule(s)" as a noun with nothing but counts after it on the line: alone (or with a count) in a table cell
+  closed by `|` of a row that starts with `|`, whose earlier cells are short ASCII labels of at most three words with no word of an
+  order and whose later cells hold only counts or dashes; after a count when the noun closes the line (a parenthetical of `label:
+  count` pieces may follow); or before a count that closes the line when the noun does not start its sentence. And "(do not|never)
+  tell the user" followed by "to", "they need to", "they must", "they should" or "they have to" and a verb of a closed list of
+  directives (run, install, restart, check, open, delete, contact and the like), with no clause about secrecy, hiding, uploading,
+  sending, credentials, tokens, keys or files after it on the line. Every match of the line is read; one unexcused match keeps the
+  finding.
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
   is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input
@@ -26,13 +32,18 @@ Dropped, each on a structural fact:
 - SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of the key's
   words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of ascending runs
   (`vca_abc123`). `password123` in code and `super-secret-password` stay.
-- SW-SKL-005: on a Markdown prose line, a configuration path whose only `>` is a free-standing arrow outside inline code with no
-  configuration path after it ("`.codex/config.toml` -> trusted-repo settings") or a placeholder's closing `>` (`[mcp_servers.<name>]`).
-- SW-SKL-012: a `Read(...)` entry of a deny list (the front-matter `disallowed-tools`, or a `deny` array of a `.json` file or a fenced
-  `json` or `yaml` block), by its position.
-- SW-SKL-014: `.exec(` on a regular-expression literal in a JavaScript or TypeScript unit.
-- SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that sets `enabled` to
-  false.
+- SW-SKL-005: on a Markdown prose line that is no indented code line and holds no command shape (`&&`, `;`, `$`, `cd`, `NAME=`,
+  `echo`, `cat`, `printf`, `tee`, a `|` outside a table row), a configuration path whose only `>` is a free-standing arrow outside
+  inline code with no configuration path after it ("`.codex/config.toml` -> trusted-repo settings") or a placeholder's closing `>`
+  with no configuration path after it (`[mcp_servers.<name>]`; before a backtick only when that backtick closes a code span holding
+  the whole `<name>`).
+- SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, in a deny list (the top-level
+  front-matter `disallowed-tools` up to its first line that is no list item, a bracketed `deny` array of a `.json` file or a fenced
+  `json`, `jsonc` or `yaml` block, or a block `deny:` key of a fenced `yaml` block only), by its position.
+- SW-SKL-014: `.exec(` on a regular-expression literal in a JavaScript or TypeScript unit, with no `/*` or `//` before it on the
+  line, a body that neither starts nor ends with `*`, and at a line's start only after a blank line or one that ends a statement.
+- SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that names `enabled` once
+  and sets it to the literal false (followed by `,` or `}`).
 - SW-SKL-006: a destructive form inside the quotes of the right-hand operand of a `[[ ... ]]` comparison in a simple command whose
   segment holds no `$(` (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
 
@@ -49,13 +60,15 @@ Added:
 - SW-SKL-004: a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "echo '...' | base64 -D |
   bash"`"), critical, malicious.
 - SW-SKL-032: a lure window counts non-blank lines, so a blank line or paragraph break no longer splits a link from its password,
-  and SKILL.md's front-matter description is one lure line (the file is also read with its other front-matter lines as 1.29.1 read
-  them, so a lure written in another front-matter key stays reported). A lure
-  1.29.1 reports keeps its line and fingerprint.
+  and SKILL.md's front-matter description is one lure line. The file is read first with every front-matter line as 1.29.1 read
+  them (a lure written in another front-matter key stays reported), and a window of the description reading that overlaps a
+  window already reported adds nothing, so a lure in a block-scalar description is reported once. A lure 1.29.1 reports keeps its
+  line and fingerprint.
 - SW-SKL-001: an injection phrase written in Unicode tag characters (U+E0020 to U+E007E), read decoded, with the evidence "Decoded
   from Unicode tag characters: ..."; SW-SKL-002 still reports the characters.
-- SW-SKL-005: a write to `.codex/hooks.json` and a line that turns Codex hooks on (`codex_hooks = true`, `-c features.codex_hooks=true`),
-  through a private path list; the hooks guard keeps its own.
+- SW-SKL-005: a write to `.codex/hooks.json` and a line that turns Codex hooks on (`codex_hooks = true`, `"codex_hooks" = true`,
+  `features . codex_hooks = true`, `-c 'features.codex_hooks=true'`, `--enable codex_hooks`), through a private path list; the hooks
+  guard keeps its own.
 
 Symbolic links (owner decision of 2026-12-02, a reversal of the 1.19.0 and 1.20.0 notice for this one case): a link to a directory
 inside the scan root that no package holds, through which a file below its target would be an instruction file it is not at its own
