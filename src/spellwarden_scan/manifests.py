@@ -12,10 +12,11 @@ caller to read.
 | `uv.lock`, `poetry.lock` | PyPI | `[[package]]` entries |
 | `Pipfile.lock` | PyPI | `default` and `develop` |
 
-JSON is read with the engine's line-recording reader (`_json.load_json`, every key's line), TOML with `tomllib`, YAML in one
-`yaml.compose` pass (libyaml's `CSafeLoader` when PyYAML has it), whose nodes carry the line of every key; a node reached twice
-(an alias) is `not_yaml`, nesting deeper than `MAX_DEPTH` is `too_deep`. A file over `MAX_ENTRIES` entries is
-`too_many_entries`. One `(name, version)` named twice in a file is one dependency, at its first line."""
+JSON is read with the engine's line-recording reader (`_json.load_json`, every key's line), TOML with `tomllib`, YAML from one
+pass over the parser's events (libyaml's `CSafeLoader` when PyYAML has it), whose nodes carry the line of every key; a node
+reached twice (an alias) is `not_yaml`, nesting deeper than `MAX_DEPTH` is `too_deep` before anything deeper is built. A file
+over `MAX_ENTRIES` entries is `too_many_entries`. One `(name, version)` named twice in a file is one dependency, at its first
+line."""
 from __future__ import annotations
 
 import bisect
@@ -145,27 +146,50 @@ def _toml(text: str) -> dict:
 
 
 def _compose(text: str) -> yaml.Node | None:
-    """One pass of `yaml.compose`, every node visited once: an alias (a node reached twice) is `not_yaml`, nesting deeper
-    than `MAX_DEPTH` is `too_deep`."""
+    """The document's node tree, built from the parser's events one at a time (security flag 4: `yaml.compose` built the whole
+    tree first, and libyaml's composer recursed once per level, so 100,000 nested `[` overflowed the C stack). A collection
+    deeper than `MAX_DEPTH` is `too_deep` as soon as its start event is read; an alias (a node reached twice) and a second
+    document are `not_yaml`. Nodes carry no resolved tag: the readers use only scalar values and key lines."""
+    root: yaml.Node | None = None
+    stack: list[yaml.Node] = []  # the open collections
+    keys: list[yaml.Node | None] = []  # per open collection, a mapping's key waiting for its value
+    documents = 0
     try:
-        root = yaml.compose(text, Loader=_LOADER)
+        for event in yaml.parse(text, Loader=_LOADER):
+            if isinstance(event, yaml.AliasEvent):
+                raise _Refusal("not_yaml")
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                if documents > 1:
+                    raise _Refusal("not_yaml")
+                continue
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                stack.pop()
+                keys.pop()
+                continue
+            if isinstance(event, yaml.ScalarEvent):
+                node: yaml.Node = yaml.ScalarNode(event.tag, event.value, event.start_mark, event.end_mark, style=event.style)
+            elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                kind = yaml.MappingNode if isinstance(event, yaml.MappingStartEvent) else yaml.SequenceNode
+                node = kind(event.tag, [], event.start_mark, event.end_mark, flow_style=event.flow_style)
+            else:
+                continue  # stream start and end, document end
+            if len(stack) + 1 > MAX_DEPTH:  # the root is depth 1, as `MAX_DEPTH` counts it
+                raise _Refusal("too_deep")
+            if not stack:
+                root = node
+            elif isinstance(stack[-1], yaml.SequenceNode):
+                stack[-1].value.append(node)
+            elif keys[-1] is None:
+                keys[-1] = node
+            else:
+                stack[-1].value.append((keys[-1], node))
+                keys[-1] = None
+            if isinstance(node, (yaml.MappingNode, yaml.SequenceNode)):
+                stack.append(node)
+                keys.append(None)
     except yaml.YAMLError:
         raise _Refusal("not_yaml") from None
-    seen: set[int] = set()
-    stack: list[tuple[yaml.Node, int]] = [(root, 1)] if root is not None else []
-    while stack:
-        node, depth = stack.pop()
-        if id(node) in seen:
-            raise _Refusal("not_yaml")
-        seen.add(id(node))
-        if depth > MAX_DEPTH:
-            raise _Refusal("too_deep")
-        if isinstance(node, yaml.MappingNode):
-            for key, value in node.value:
-                stack.append((key, depth + 1))
-                stack.append((value, depth + 1))
-        elif isinstance(node, yaml.SequenceNode):
-            stack.extend((item, depth + 1) for item in node.value)
     return root
 
 

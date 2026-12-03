@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 
 import pytest
+import yaml
 
 from spellwarden_scan import manifests
 from spellwarden_scan.manifests import read_manifest
@@ -172,3 +175,38 @@ def test_flag_3_an_unexpected_exception_in_a_reader_is_an_error_code_never_a_cra
     monkeypatch.setattr(manifests, "_uv_lock", broken)
     result = read_manifest("uv.lock", b"version = 1\n")
     assert (result.error, result.dependencies) == ("reader_failed", ()) and "reader_failed" in manifests.ERRORS
+
+
+_DEEP = """
+import sys, time
+from spellwarden_scan import manifests
+import yaml
+if sys.argv[2] == "SafeLoader":
+    manifests._LOADER = yaml.SafeLoader
+depth = 200_000
+heads = {"flow": "[" * depth + "]" * depth, "map": "{a: " * depth + "1" + "}" * depth}
+text = (("lockfileVersion: '9.0'\\npackages: " if sys.argv[1] == "pnpm-lock.yaml" else "__metadata:\\n  version: 8\\nx: ")
+        + heads[sys.argv[3]] + "\\n")
+started = time.perf_counter()
+print(manifests.read_manifest(sys.argv[1], text.encode()).error, time.perf_counter() - started)
+"""
+
+
+@pytest.mark.parametrize("loader", ["CSafeLoader", "SafeLoader"])
+@pytest.mark.parametrize("name", ["pnpm-lock.yaml", "yarn.lock"])
+@pytest.mark.parametrize("shape", ["flow", "map"])
+def test_flag_4_deep_yaml_is_too_deep_before_any_tree_is_built(loader, name, shape):
+    """`yaml.compose` built the whole node tree before the depth was checked: with libyaml, 100,000 nested `[` overflowed the C
+    stack and killed the process (exit 139). The events are now consumed one by one and the depth refused at `MAX_DEPTH`."""
+    if not hasattr(yaml, loader):
+        pytest.skip(f"PyYAML was built without {loader}")
+    done = subprocess.run([sys.executable, "-c", _DEEP, name, loader, shape], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-500:]
+    error, seconds = done.stdout.split()
+    assert error == "too_deep" and float(seconds) < 2.0 * SPEED_FACTOR
+
+
+def test_flag_4_compose_is_no_longer_called(monkeypatch):
+    monkeypatch.setattr(yaml, "compose", lambda *_a, **_k: pytest.fail("yaml.compose builds the tree before the depth check"))
+    text = "lockfileVersion: '9.0'\npackages:\n  sw-fixture-left@1.2.0:\n    resolution: {integrity: x}\n"
+    assert deps(read_manifest("pnpm-lock.yaml", text.encode())) == [("sw-fixture-left", "1.2.0", 3)]
