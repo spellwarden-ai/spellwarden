@@ -1130,20 +1130,37 @@ def pipes_remote_to_shell(commands: Iterable[tuple[str, int, str]]) -> Iterator[
 # 1.29.0 (engine 1.29.0 false-positives spec 5.6, T6b; T6a, T6c and T6e, a sink that only parses, a fetch with no address and a grade
 # for a versioned URL, are left out by the release gate): the SW-SKL-007 test of the skill rules. The pipe is cut with `_PIPED`'s own
 # source and sink, and the source is searched only after a `$( )` or backtick span still open at the `|`. `pipes_remote_to_shell`
-# stays as it was for SW-CFG-005 and SW-SKL-032.
+# stays as it was for SW-SKL-032 (and, up to 1.30.0, SW-CFG-005, which reads `runs_remote_in_hook` since 1.30.1).
 _PIPE_PAIR = _PIPED.matchers[0]
 _SUBSTITUTED = _PIPED.matchers[1]
 _IEX_FORM = _PIPED.matchers[2]
 # 1.30.0 (spec 5.14, B1): the skill rules' private variant of `_PIPED`, with PowerShell's `irm` and `Invoke-RestMethod` as
-# sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-CFG-005, SW-SKL-032,
-# the hooks guard and the gateway exports (H8); only `_runs_remote_script` reads this one.
+# sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-SKL-032, the hooks
+# guard and the gateway exports (H8); `_runs_remote_script` reads this one, and since 1.30.1 SW-CFG-005 too (`runs_remote_in_hook`).
 _PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
                            r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b")
 # Review 2, F-f: the sink and the fetch word stand as words (no letter, digit, `_` or `-` beside them), so `confirm`, `firmware` and
 # `Suffix-iex` name neither; 1.29.1's `_IEX_FORM` is read beside it unchanged, so nothing 1.29.1 reports is lost
 _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) ?\(",
                                             r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"))
-_PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL)
+# 1.30.1 (engine 1.30.1 spec 5.3.2, C2): PowerShell runs fetched text without a pipe: `iex $(irm URL)`, `iex "$(irm URL)"`,
+# `Invoke-Expression -Command (irm URL)`, and a script block made from it (`& ([scriptblock]::Create((irm URL)))`, with or without
+# the call operator: such a block has no other use). Words as in `_IEX_FORM_SKILL`; `curl` and `wget`, Windows PowerShell's aliases
+# of `Invoke-WebRequest`, are no fetch words here. Each part is searched once after the previous one (`P.Then`): linear.
+_PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"
+_PS_FETCH_RUN = P.AnyOf(P.Then(r"(?<![\w-])(iex|Invoke-Expression)(?![\w-])\s*(-Command\s*)?[\"']?\$?\(", _PS_FETCH),
+                        P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
+_PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
+
+
+def runs_remote_in_hook(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
+    """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_SKILL`,
+    which holds every `_PIPED` match and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
+    `_PS_FETCH_RUN`). No T6b cut: a hook reads as in 1.28.0, with more forms. `pipes_remote_to_shell` stays for SW-SKL-032, and
+    `_PIPED` for the hooks guard and the gateway exports."""
+    for path, number, text in commands:
+        if _PIPED_SKILL.search(text):
+            yield path, number, text
 
 
 class _Frame:
@@ -1239,7 +1256,7 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
             continue
         if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None:
             return "high"
-    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) else None
+    return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
 
 def _skl_007(package: Package) -> Iterator[Finding]:
