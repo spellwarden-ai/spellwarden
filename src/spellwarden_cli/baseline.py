@@ -25,6 +25,9 @@ REG_PREFIX = "SW-REG-"
 # Rules whose findings only a connected run produces (the registry gate, the organisation's rules): an offline
 # command cannot see them, so it cannot judge an entry that names one.
 CONNECTED_PREFIXES = (REG_PREFIX, "SW-ORG-")
+# 1.31.0 (engine 1.31.0 spec 5.12, D29): rules whose findings only a scan with a dependency lookup produces. A baseline command
+# compared with a report that ran no lookup (no `--osv-db`) cannot judge such an entry: it keeps it and lists it as `lookup`.
+LOOKUP_PREFIXES = ("SW-DEP-",)
 DEFAULT_DAYS = 90
 PRUNE_GRACE_DAYS = 30
 REASON_MAX = 1000
@@ -168,6 +171,10 @@ def is_connected_rule(rule: str) -> bool:
     return rule.startswith(CONNECTED_PREFIXES)
 
 
+def is_lookup_rule(rule: str) -> bool:
+    return rule.startswith(LOOKUP_PREFIXES)
+
+
 def _span(entry: Entry) -> int:
     return (entry.expires - entry.added).days
 
@@ -228,14 +235,18 @@ def apply(baseline: Baseline, findings: Sequence[ReportFinding], *, as_of: date,
     return kept, notices, errors
 
 
-def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding]) -> str:
+def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding], looked_up: bool = False) -> str:
+    """`invalid`, `expired`, `active`, or for an entry that matches no current finding `connected` (a rule only a connected run
+    produces), `lookup` (1.31.0: a SW-DEP rule, when the report ran no dependency lookup, `looked_up` False) or `unmatched`."""
     finding = current.get(entry.fingerprint)
     if entry.added > as_of or (finding is not None and _problem_at(entry, finding, as_of) is not None):
         return "invalid"
     if as_of > entry.expires:
         return "expired"
     if finding is None:
-        return "connected" if is_connected_rule(entry.rule) else "unmatched"
+        if is_connected_rule(entry.rule):
+            return "connected"
+        return "lookup" if is_lookup_rule(entry.rule) and not looked_up else "unmatched"
     return "active"
 
 
@@ -279,8 +290,9 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     which.add_argument("--fingerprint", nargs="+", metavar="FP", help="The fingerprints of the findings to accept.")
     which.add_argument("--all", action="store_true", help="Accept every current finding not yet accepted.")
     add.add_argument("--reason", required=True, help="Why the finding is acceptable; kept in the file.")
-    add.add_argument("--rule", metavar="RULE", help="With one --fingerprint taken from a connected report: the finding's "
-                     "SW-REG or SW-ORG rule id (a scan without a connection cannot see such a finding).")
+    add.add_argument("--rule", metavar="RULE", help="With one --fingerprint taken from a connected report or a report with a "
+                     "dependency lookup: the finding's SW-REG, SW-ORG or SW-DEP rule id (this command cannot see such a "
+                     "finding without them).")
     add.add_argument("--finding-path", metavar="PATH", dest="finding_path", default="",
                      help="With --rule: the finding's path, kept in the entry.")
     until = add.add_mutually_exclusive_group()
@@ -298,6 +310,9 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
                          help="The evaluation date (default: today in UTC).")
         sub.add_argument("--follow-links", action="store_true", dest="follow_links",
                          help="Follow a linked directory in an instruction folder, as `scan --follow-links` does.")
+        sub.add_argument("--osv-db", metavar="DIR", dest="osv_db", default=None,
+                         help="Look the dependencies up in the offline OSV database in DIR, as `scan --osv-db` does, so SW-DEP "
+                              "findings can be accepted and kept; no network call.")
 
 
 def _prepare(args: argparse.Namespace, *, rewrite: bool) -> tuple[str, date, Baseline]:
@@ -332,11 +347,12 @@ def _expiry(args: argparse.Namespace, finding: Finding, as_of: date) -> date:
 
 
 def _connected_finding(args: argparse.Namespace) -> Finding:
-    """The finding `--rule` names for the one `--fingerprint`: it comes from a connected report, so this offline scan
-    cannot look it up. Only a registry or organisation rule may be named this way."""
-    if not RULE_ID.fullmatch(args.rule) or not is_connected_rule(args.rule):
-        raise commands.CommandError(f"--rule takes an SW-REG or SW-ORG rule id (SW-REG-001, SW-ORG-012); {args.rule!r} "
-                                    f"is judged by the scan itself, so name it without --rule")
+    """The finding `--rule` names for the one `--fingerprint`: it comes from a connected report or (1.31.0) from a report with
+    a dependency lookup, so this scan cannot look it up. Only a registry, organisation or dependency rule may be named this
+    way."""
+    if not RULE_ID.fullmatch(args.rule) or not (is_connected_rule(args.rule) or is_lookup_rule(args.rule)):
+        raise commands.CommandError(f"--rule takes an SW-REG, SW-ORG or SW-DEP rule id (SW-REG-001, SW-ORG-012, SW-DEP-001); "
+                                    f"{args.rule!r} is judged by the scan itself, so name it without --rule")
     if len(args.fingerprint) != 1:
         raise commands.CommandError("--rule describes one finding: give exactly one --fingerprint")
     if not _FINGERPRINT.fullmatch(args.fingerprint[0]):
@@ -355,7 +371,8 @@ def cmd_add(args: argparse.Namespace) -> int:
         if args.rule is not None:
             chosen = [_connected_finding(args)]
         else:
-            report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links)
+            report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links,
+                                             osv_db=args.osv_db)
             if any(error.code == "baseline_invalid" for error in report.errors):
                 raise commands.CommandError(f"{BASELINE_PATH} has invalid entries; fix them first")
             if args.all:
@@ -386,12 +403,16 @@ def cmd_prune(args: argparse.Namespace) -> int:
         if not existing.entries:
             print("Nothing to prune.")
             return 0
-        report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links)
+        report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links,
+                                         osv_db=args.osv_db)
         current = {item.finding.fingerprint for item in report.findings}
         cutoff = as_of - timedelta(days=PRUNE_GRACE_DAYS)
-        # A registry or organisation entry cannot match anything in an offline scan: it stays until it has expired.
+        # A registry or organisation entry cannot match anything in an offline scan: it stays until it has expired. So does a
+        # SW-DEP entry when this scan ran no dependency lookup (1.31.0: no --osv-db).
+        unjudged = report.dependencies is None
         kept = [entry for entry in existing.entries
-                if (entry.fingerprint in current or is_connected_rule(entry.rule)) and entry.expires >= cutoff]
+                if (entry.fingerprint in current or is_connected_rule(entry.rule) or (unjudged and is_lookup_rule(entry.rule)))
+                and entry.expires >= cutoff]
         removed = len(existing.entries) - len(kept)
         if removed:
             commands.write_in_root(root, BASELINE_PATH, render_baseline(kept))
@@ -404,12 +425,13 @@ def cmd_prune(args: argparse.Namespace) -> int:
 def cmd_list(args: argparse.Namespace) -> int:
     try:
         root, as_of, existing = _prepare(args, rewrite=False)
-        report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links)
+        report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links,
+                                         osv_db=args.osv_db)
     except commands.CommandError as exc:
         return commands.fail(str(exc))
     current = {item.finding.fingerprint: item.finding for item in report.findings}
     for entry in sorted(existing.entries, key=lambda e: (e.expires, e.fingerprint)):
-        state = entry_state(entry, as_of=as_of, current=current)
+        state = entry_state(entry, as_of=as_of, current=current, looked_up=report.dependencies is not None)
         print(f"{state:<9} {entry.expires.isoformat()}  {entry.fingerprint[:12]}  {escape.terminal(entry.rule or '-')}  "
               f"{escape.terminal(entry.path or '-')}  {escape.terminal(entry.reason)}")
     for notice in existing.invalid:

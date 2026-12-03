@@ -212,7 +212,10 @@ def scan(options: ScanOptions) -> Report:
         # outcome. The upload is a notice; the exit code is what `report` already says.
         outcome = connected.upload(state, report, context, options)
         report.connected["upload"] = outcome
-        report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
+        extra = [connected.upload_notice(outcome)]
+        held_back = connected.dependency_notice(report) if outcome.get("status") == "uploaded" else None
+        extra += [held_back] if held_back is not None else []  # 1.31.0 (spec 5.12): SW-DEP findings stay on the machine
+        report = dataclasses.replace(report, notices=(*report.notices, *extra)).sorted()
     # 1.18.0: the preset last, after the upload, so the upload carries every finding at its rule's own severity and the exit code
     # that gives; the reports written and the process exit code are the preset's. No preset, or balanced: the same report.
     from spellwarden_cli import presets
