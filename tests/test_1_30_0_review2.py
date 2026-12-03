@@ -82,6 +82,38 @@ def test_f_b_a_regex_exec_after_a_line_ending_in_an_html_reference_reads_as_in_1
     assert [(f.location.line, f.evidence.startswith("Matched after normalising")) for f in result] == [(3, False)]
 
 
+def test_f_b_carry_a_second_match_the_folding_brings_out_on_an_excused_line_stays_reported():
+    # the text as written excuses the Read(...) entry of the deny list; `look  in` matches a read word only once its spaces fold
+    skill_md = clean_md() .replace("---\n\n", "disallowed-tools: Read(~/.ssh/id_rsa) look  in\n---\n\n", 1)
+    result = found({}, "SW-SKL-012", skill_md)
+    assert [str(f.severity) for f in result] == ["medium"]
+    assert result[0].evidence.startswith("Matched after normalising")
+    plain = clean_md().replace("---\n\n", "disallowed-tools: Read(~/.ssh/id_rsa)   Bash\n---\n\n", 1)
+    assert found({}, "SW-SKL-012", plain) == []  # only runs of spaces differ: the excuse is carried
+
+
+def test_f_b_carry_a_context_line_another_step_changes_does_not_carry_the_excuse():
+    body = "# Fl\u200bags\n\n```text\n  -f, --force   skip confirmation\n```\n"
+    result = found({"references/flags.md": body}, "SW-SKL-003")
+    assert [(f.location.line, f.evidence.startswith("Matched after normalising")) for f in result] == [(4, True)]
+    script = "#!/bin/sh\nusage() {  # sh\u200bow the flags\n  cat <<EOF\n  -f, --force    skip confirmation\nEOF\n}\n"
+    assert [line for _path, line, _severity in lines_of({"scripts/tool.sh": script}, "SW-SKL-003")] == [4]
+
+
+def test_f_b_carry_is_recorded_only_where_the_line_would_have_fired():
+    from spellwarden_scan.package import EXCUSED, Package
+
+    files = {"scripts/t.js": "const t = { name: 'web_fetch', enabled: false };\nconst m = /a(b)/.exec(text);\nlet x = 1;\n",
+             "scripts/h.sh": "#!/bin/bash\nif [[ \"$c\" == *\"rm -rf\"* ]]; then exit 2; fi\nif [[ $a == b ]]; then :; fi\n"}
+    package = Package.build(make_package({"SKILL.md": clean_md(), **files}))
+    for rule in (skill._skl_006, skill._skl_014, skill._skl_019):
+        assert list(rule(package)) == []
+    recorded = package.shared.get(EXCUSED, {})
+    assert sorted((rule, path, line) for rule, path, line in recorded) == [
+        ("SW-SKL-006", "scripts/h.sh", 2), ("SW-SKL-014", "scripts/t.js", 2), ("SW-SKL-019", "scripts/t.js", 1)]
+    assert all(keys for keys in recorded.values())
+
+
 @pytest.mark.parametrize("files", [
     {"scripts/run.sh": "#!/bin/sh\nAGENT=\"$1\"\n\"$AGENT\" -p \"$2\" --yes  # skip confirmation\n"},
     {"scripts/run.sh": "#!/bin/sh\n$CMD -p x --yes  # skip confirmation\n"},

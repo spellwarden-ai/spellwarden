@@ -36,8 +36,9 @@ Dropped, each on a structural fact:
 - SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
   `[[ ... ]]` comparison in a simple command whose segment holds no `$(`, backtick, `<(` or `>(`
   (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
-A normalised reading adds no finding back at a line one of these excuses dropped when no step but the folding of runs of spaces
-changes that line; at a line another step changes, the normalised reading stands.
+A normalised reading adds no finding back at a line one of these excuses dropped only when every construct that makes the rule fire
+there in the normalised reading is one the excuse dropped (the same match, white space aside) and no step but the folding of runs of
+spaces changes any line of the file; a different match, or a file another step changes, keeps the normalised reading.
 
 Lowered (display only; a lowered finding still fails every threshold at the severity it had): a finding of a teaching rule
 (SW-SKL-001, 003, 004, 005, 008, 011, 012, 014) on a fenced line at or after a comment line of the same block that names a teaching

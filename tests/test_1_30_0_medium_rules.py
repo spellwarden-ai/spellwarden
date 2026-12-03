@@ -133,6 +133,6 @@ def test_c44_the_medium_rule_checks_read_a_long_line_in_linear_time(text):
     skill._denied_reads(text, [(0, len(text))])
     skill._denied_reads(text, ranges.get(1, []))
     skill._without_test_operand(text)
-    skill._eval_nonliteral(text, True)
-    skill._first_fetch(text)
+    skill._eval_matches(text, True)
+    skill._fetches(text)
     assert time.perf_counter() - started < BUDGET_SECONDS

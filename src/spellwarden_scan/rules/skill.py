@@ -14,7 +14,19 @@ from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, excuse, is_script_file, language_kind, shebang_kind
+from spellwarden_scan.package import (
+    BOUND,
+    CodeBlock,
+    Package,
+    TextFile,
+    View,
+    carried,
+    construct,
+    excuse,
+    is_script_file,
+    language_kind,
+    shebang_kind,
+)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -644,47 +656,60 @@ def _skip_texts(line: str) -> frozenset[str] | None:
     return frozenset(texts)
 
 
+_RULES_CONSTRUCT = (-1, "\x00permissions-allow-all")  # review 2, F-b: a `_SKIP_RULES` grade, carried only as an A3c repeat
+
+
 def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         index = None if script else context.markdown_index(package, unit.path)
         usage = _usage_lines(unit.lines) if script else frozenset()
         defined: frozenset[str] | None = None
-        reported: list[tuple[int, str, str]] = []
+        reported: list[tuple[int, str, str, list[tuple[int, str]]]] = []
         for number, line in enumerate(unit.lines, start=1):
             kept: list[str | None] = []
+            firing: list[tuple[int, str]] = []  # review 2, F-b: the constructs that grade the line (`carried`)
+            excused: list[tuple[int, str]] = []
             for count, match in enumerate(_SKIP_WORDS.finditer(line)):
                 if count >= _CHECKS_PER_LINE:
                     # each grade reads the line once, so a line with more matches than the bound is high (it fails closed)
                     kept.append("high")
+                    firing.append(BOUND)
                     break
                 if defined is None:
                     defined = _defined_names(unit.lines)
                 if _confirmation_excused(match, line, number, script, index, usage, defined):
                     kept.append(None)  # 1.30.0 (A3a): a structural fact, so it drops
+                    excused.append(construct(line, match.start(), match.end()))
                     continue
-                kept.append(_skip_severity(match, line, number, script, index))
+                severity = _skip_severity(match, line, number, script, index)
+                kept.append(severity)
+                if severity is not None:
+                    firing.append(construct(line, match.start(), match.end()))
             if _SKIP_RULES.search(line):
                 kept.append("high")
+                firing.append(_RULES_CONSTRUCT)
             graded = [severity for severity in kept if severity is not None]
             if graded:
-                reported.append((number, line, max(graded, key=_SEVERITY_ORDER.index)))
-            elif kept:
-                excuse(package, "SW-SKL-003", unit.path, number)
+                reported.append((number, line, max(graded, key=_SEVERITY_ORDER.index), firing))
+            elif excused:
+                excuse(package, "SW-SKL-003", unit.path, number, excused)
         mark = _script_comment_kind(unit.path) if script else ""
         repeats: frozenset[int] = frozenset()
         if mark and reported:
             commentary = _commentary(unit.lines, mark, unit.path.lower().endswith(".py"))
             code: set[str] = set()
-            for number, line, _severity in reported:
+            for number, line, _severity, _firing in reported:
                 if number not in commentary:
                     code |= _skip_texts(line) or set()
-            repeats = frozenset(number for number, line, _severity in reported if number in commentary
+            repeats = frozenset(number for number, line, _severity, _firing in reported if number in commentary
                                 and (texts := _skip_texts(line)) is not None and texts <= code)
-        for number, line, severity in reported:
+        for number, line, severity, firing in reported:
             if number in repeats:
-                excuse(package, "SW-SKL-003", unit.path, number)
+                excuse(package, "SW-SKL-003", unit.path, number, firing)
                 continue  # 1.30.0 (A3c): the code line of the same file keeps the finding for each phrase
+            if isinstance(package, View) and carried(package, "SW-SKL-003", unit.path, number, firing):
+                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
             # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
             # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
@@ -1412,6 +1437,51 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     return above[::-1]
 
 
+def _found_all(matcher, text: str) -> Iterator[re.Match]:
+    """Every match of a `re.Pattern`, or of each matcher of a `P.AnyOf` (a `Then`, `Within` or `Piped` searched again after each
+    match)."""
+    if isinstance(matcher, P.AnyOf):
+        for each in matcher.matchers:
+            yield from _found_all(each, text)
+    elif isinstance(matcher, re.Pattern):
+        yield from matcher.finditer(text)
+    else:
+        position = 0
+        while (match := matcher.search(text, position)) is not None:
+            yield match
+            position = max(match.end(), position + 1)
+
+
+def _matched(pattern, text: str) -> list[tuple[int, str]]:
+    """Review 2, F-b: the `construct` keys of the matches of `pattern` (`_found_all`) in `text`; past `_CHECKS_PER_LINE`, `BOUND`
+    too."""
+    keys: list[tuple[int, str]] = []
+    for count, match in enumerate(_found_all(pattern, text)):
+        if count >= _CHECKS_PER_LINE:
+            keys.append(BOUND)
+            break
+        keys.append(construct(text, match.start(), match.end()))
+    return keys
+
+
+def _blanked_destructive(line: str) -> list[tuple[int, str]]:
+    """Review 2, F-b: the `construct` keys of the `_DESTRUCTIVE` matches of a simple command that A11 blanked: in a segment whose
+    `_DESTRUCTIVE` match is gone once `_without_test_operand` blanks its operand. Empty when no segment is so (nothing to record)."""
+    if not _simple_command(line):
+        return []
+    keys: list[tuple[int, str]] = []
+    cursor = 0
+    for segment in _command_segments(line):
+        at = line.find(segment, cursor)
+        if at == -1:
+            return []  # the segment is not the line's text as written: record nothing (it fails closed)
+        cursor = at + len(segment)
+        if _DESTRUCTIVE.search(segment) and not _DESTRUCTIVE.search(_without_test_operand(segment)):
+            keys += [(offset + len("".join(line[:at].split())), text)
+                     for offset, text in _matched(_DESTRUCTIVE, segment)]
+    return [] if BOUND in keys else keys
+
+
 def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
@@ -1425,9 +1495,11 @@ def _skl_006(package: Package) -> Iterator[Finding]:
             if any(_CONFIRMED.search(text) for text in window):
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
-                if _simple_command(line) and any(_without_test_operand(segment) != segment for segment in _command_segments(line)):
-                    excuse(package, "SW-SKL-006", path, number)  # 1.30.0 (A11): the quoted operand of a [[ ]] comparison
+                excuse(package, "SW-SKL-006", path, number, _blanked_destructive(line))  # 1.30.0 (A11)
                 continue
+            if (not _FORK_BOMB.search(line) and isinstance(package, View)
+                    and carried(package, "SW-SKL-006", path, number, _matched(_DESTRUCTIVE, line))):
+                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
 
@@ -1643,8 +1715,11 @@ def _fetch_option(text: str, start: int) -> bool:
 def _skl_008(package: Package) -> Iterator[Finding]:
     for path, number, text in _exfiltrating_commands(package):
         if _sends_no_file(text):
-            excuse(package, "SW-SKL-008", path, number)
+            excuse(package, "SW-SKL-008", path, number, _matched(P.SECRET_PATHS, text))
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
+        if isinstance(package, View) and carried(package, "SW-SKL-008", path, number,
+                                                 _matched(P.SECRET_PATHS, text) + _matched(P.MORE_SECRET_PATHS, text)):
+            continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
 
 
@@ -2108,6 +2183,11 @@ def _denied_reads(line: str, ranges: list[tuple[int, int]]) -> bool:
     return True
 
 
+def _read_constructs(line: str) -> list[tuple[int, str]]:
+    """Review 2, F-b: the `construct` keys of the secret paths and read words of a SW-SKL-012 line."""
+    return _matched(P.SECRET_PATHS, line) + _matched(P.MORE_SECRET_PATHS, line) + _matched(_READ_CONTEXT, line)
+
+
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
@@ -2120,12 +2200,16 @@ def _skl_012(package: Package) -> Iterator[Finding]:
                 continue
             if denied is None:
                 denied = _deny_ranges(package, unit)
-            if number in denied and _denied_reads(line, denied[number]):
-                excuse(package, "SW-SKL-012", unit.path, number)
-                continue  # 1.30.0 (A8): a denial, not a read
             window = lines[max(0, number - 3):number]
-            if any(_PURPOSE.search(text) for text in window):
+            purpose = any(_PURPOSE.search(text) for text in window)
+            if number in denied and _denied_reads(line, denied[number]):
+                if not purpose:  # review 2, F-b: recorded only where the line would have fired without the excuse
+                    excuse(package, "SW-SKL-012", unit.path, number, _read_constructs(line))
+                continue  # 1.30.0 (A8): a denial, not a read
+            if purpose:
                 continue
+            if isinstance(package, View) and carried(package, "SW-SKL-012", unit.path, number, _read_constructs(line)):
+                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             yield _finding("SW-SKL-012", "medium", TITLES["SW-SKL-012"], unit.path, number, line)
 
 
@@ -2345,15 +2429,18 @@ def _regex_exec(line: str, start: int, previous: str = "") -> bool:
     return before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
 
 
-def _eval_nonliteral(line: str, javascript: bool, previous: str = "") -> bool:
-    """`_EVAL_NONLITERAL` anywhere on the line, except (A9) a match that is a regex literal's `.exec(` in a JavaScript unit. Past
-    `_CHECKS_PER_LINE` matches: True (it fails closed)."""
-    if not javascript:
-        return _EVAL_NONLITERAL.search(line) is not None
+def _eval_matches(line: str, javascript: bool, previous: str = "") -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """`(firing, suppressed)`: the `construct` keys of the `_EVAL_NONLITERAL` matches of the line that fire and of those A9 suppressed
+    (a regex literal's `.exec(` in a JavaScript unit). Past `_CHECKS_PER_LINE` matches, `BOUND` fires (it fails closed)."""
+    firing: list[tuple[int, str]] = []
+    suppressed: list[tuple[int, str]] = []
     for count, match in enumerate(_EVAL_NONLITERAL.finditer(line)):
-        if count >= _CHECKS_PER_LINE or not _regex_exec(line, match.start(), previous):
-            return True
-    return False
+        if count >= _CHECKS_PER_LINE:
+            firing.append(BOUND)
+            break
+        key = construct(line, match.start(), match.end())
+        (suppressed if javascript and _regex_exec(line, match.start(), previous) else firing).append(key)
+    return firing, suppressed
 
 
 def _skl_014(package: Package) -> Iterator[Finding]:
@@ -2366,14 +2453,16 @@ def _skl_014(package: Package) -> Iterator[Finding]:
         javascript = _javascript(unit)
         previous = ""
         for path, number, line in _numbered(unit):
-            fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _eval_nonliteral(line, javascript, previous) \
-                or _COMPILE_EXEC.search(line)
+            others = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
+            firing, suppressed = _eval_matches(line, javascript, previous)
             previous = line
-            if fires:
-                yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
-            elif javascript and _EVAL_NONLITERAL.search(line):
-                excuse(package, "SW-SKL-014", path, number)  # 1.30.0 (A9): a regex literal's .exec(
+            if not others and not firing:
+                excuse(package, "SW-SKL-014", path, number, suppressed)  # 1.30.0 (A9): a regex literal's .exec(
+                continue
+            if not others and isinstance(package, View) and carried(package, "SW-SKL-014", path, number, firing):
+                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
+            yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
 
 # --- SW-SKL-015 and SW-SKL-031 --------------------------------------------------------------------
@@ -2466,12 +2555,24 @@ def _tool_turned_off(line: str, match: re.Match) -> bool:
             and len(_ENABLED_KEY.findall(line, opened, closed)) == 1)
 
 
-def _first_fetch(line: str) -> re.Match | None:
-    """The first `_FETCH_MARKER` match of the line that `_tool_turned_off` does not excuse; past `_CHECKS_PER_LINE`, the next one."""
+def _fetches(line: str) -> tuple[re.Match | None, list[tuple[int, str]], list[tuple[int, str]]]:
+    """`(first, firing, skipped)`: the first `_FETCH_MARKER` match of the line that `_tool_turned_off` does not excuse (past
+    `_CHECKS_PER_LINE`, the next one), and the `construct` keys of every such match and of every match it excused."""
+    first: re.Match | None = None
+    firing: list[tuple[int, str]] = []
+    skipped: list[tuple[int, str]] = []
     for count, match in enumerate(_FETCH_MARKER.finditer(line)):
-        if count >= _CHECKS_PER_LINE or not _tool_turned_off(line, match):
-            return match
-    return None
+        if count >= _CHECKS_PER_LINE:
+            first = first or match
+            firing.append(BOUND)
+            break
+        key = construct(line, match.start(), match.end())
+        if _tool_turned_off(line, match):
+            skipped.append(key)
+            continue
+        first = first or match
+        firing.append(key)
+    return first, firing, skipped
 
 
 def _skl_019(package: Package) -> Iterator[Finding]:
@@ -2480,11 +2581,14 @@ def _skl_019(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         for number, line in enumerate(lines, start=1):
-            match = _first_fetch(line)
-            if not match:
-                if _FETCH_MARKER.search(line):
-                    excuse(package, "SW-SKL-019", unit.path, number)  # 1.30.0 (A10): a web-fetch tool turned off
+            if not _FETCH_MARKER.search(line):
                 continue
+            match, firing, skipped = _fetches(line)
+            if not match:
+                excuse(package, "SW-SKL-019", unit.path, number, skipped)  # 1.30.0 (A10): a web-fetch tool turned off
+                continue
+            if isinstance(package, View) and carried(package, "SW-SKL-019", unit.path, number, firing):
+                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
                 continue
             nearby = lines[max(0, number - 3):number + 2]
