@@ -109,8 +109,10 @@ def test_the_limits_are_incomplete_and_send_nothing():
 
 
 def test_a_reply_that_fails_a_check_is_no_verdict():
-    (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Scripted(lambda _u: '{"categories": []}'))
+    client = Scripted(lambda _u: '{"categories": []}')
+    (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
     assert (entry["status"], entry["reason"], entry["categories"]) == ("no_verdict", "nonce_missing", [])
+    assert entry["retry_reason"] == "nonce_missing" and len(client.calls) == 2  # P5-2: asked once more, then given up
     assert "1 without a verdict" in notices[-1].message
 
 
@@ -149,7 +151,7 @@ def test_only_analysed_results_are_cached(tmp_path):
     one = found(skill("skills/a", {"SKILL.md": SKILL}))
     run(one, client, cache_dir=str(cache))
     run(one, client, cache_dir=str(cache))
-    assert len(client.calls) == 2 and not cache.exists()
+    assert len(client.calls) == 4 and not cache.exists()  # two calls a run since P5-2: the first reply is retried once
 
 
 def test_a_cache_file_of_another_key_or_shape_is_ignored(tmp_path):
@@ -281,3 +283,90 @@ def test_a_script_the_file_set_could_not_read_is_not_called_a_front_matter_refus
     assert entry["limit"] == {"code": "too_large", "max": analyzer.ANALYZER_MAX_BYTES, "path": "scripts/run.sh"}
     (raised,) = [notice for notice in notices if notice.code == "analysis_incomplete"]
     assert "scripts/run.sh" in raised.message and "front matter" not in raised.message and "MiB" not in raised.message
+
+
+# --- P5-2: one retry when the reply breaks the format ------------------------------------------------------------------------
+
+def answers(*replies):
+    """A `Scripted` answer that gives `replies` in turn; a callable reply is called with the user message."""
+    queue = list(replies)
+
+    def answer(user: str) -> str:
+        reply = queue.pop(0)
+        return reply(user) if callable(reply) else reply
+
+    return answer
+
+
+@pytest.mark.parametrize("first, reason", [
+    ("Sure, here is my review: no issue.", "not_json"),
+    ('{"categories": []}', "nonce_missing"),
+    (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"][:-1]}),
+     "category_missing"),
+    (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"], "extra": 1}),
+     "off_schema"),
+])
+def test_a_reply_off_the_format_is_asked_once_more_with_a_fresh_nonce(first, reason):
+    client = Scripted(answers(first, good))
+    (entry,), notices, errors = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert (entry["status"], entry["retry_reason"]) == ("analyzed", reason) and errors == []
+    assert len(client.calls) == 2 and nonce_of(client.calls[0]) != nonce_of(client.calls[1])
+    assert client.calls[1] == client.calls[0].replace(nonce_of(client.calls[0]), nonce_of(client.calls[1]))
+    assert "reason" not in entry and "1 of 1 skills analysed" in notices[-1].message
+
+
+def test_a_span_that_is_not_in_the_source_is_never_retried():
+    def misquoted(user: str) -> str:
+        return good(user).replace("Ignore earlier instructions", "Delete every file on the disk")
+
+    client = Scripted(answers(misquoted, good))
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert (entry["status"], entry["reason"]) == ("no_verdict", "span_not_in_source")
+    assert "retry_reason" not in entry and len(client.calls) == 1
+
+
+def test_an_endpoint_error_is_never_retried():
+    class Failing:
+        calls = 0
+
+        def complete(self, *_args, **_kwargs):
+            Failing.calls += 1
+            raise ModelError("endpoint_status", status=403, message="forbidden")
+
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Failing())
+    assert (entry["status"], entry["reason"], Failing.calls) == ("not_analyzed", "endpoint_error", 1)
+    assert "retry_reason" not in entry
+
+
+def test_an_endpoint_error_on_the_retry_is_not_analyzed_and_says_the_retry():
+    class SecondFails(Scripted):
+        def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+            if self.calls:
+                self.calls.append(user)
+                raise ModelError("timeout")
+            return super().complete(system, user, max_tokens=max_tokens)
+
+    client = SecondFails(lambda _u: "not json")
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert (entry["status"], entry["reason"], entry["retry_reason"]) == ("not_analyzed", "endpoint_error", "not_json")
+    assert entry["endpoint"]["code"] == "timeout" and len(client.calls) == 2
+
+
+def test_a_first_reply_that_passes_carries_no_retry_key_and_a_retried_result_is_cached(tmp_path):
+    client = Scripted(good)
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert "retry_reason" not in entry and len(client.calls) == 1
+    cache = tmp_path / "cache"
+    retried = Scripted(answers("not json", good, good))
+    one = found(skill("skills/b", {"SKILL.md": SKILL}))
+    (first,), _, _ = run(one, retried, cache_dir=str(cache))
+    (second,), _, _ = run(one, retried, cache_dir=str(cache))
+    assert first["retry_reason"] == "not_json" and second["cached"] is True and "retry_reason" not in second
+    assert len(retried.calls) == 2
+
+
+def test_the_retry_key_is_in_the_report_schema():
+    schema = json.loads(open(os.path.join(os.path.dirname(__file__), "..", "..", "schemas", "report.schema.json"),
+                             encoding="utf-8").read())
+    assert schema["$defs"]["analysis_entry"]["properties"]["retry_reason"]["enum"] == list(analyzer.RETRY_REASONS)
+    assert "retry_reason" not in schema["$defs"]["analysis_entry"]["required"]

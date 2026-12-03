@@ -282,21 +282,27 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
           rules: dict[str, bool], cached_path: str | None, unwritten: list[str]) -> dict:
     from spellwarden_cli.model_client import ModelError
 
-    try:
-        reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS)
-    except ModelError as error:
-        endpoint = {"code": error.code, "status": error.status, "message": error.message}
-        return _entry(skill, package_hash, options, "not_analyzed", reason="endpoint_error", endpoint=endpoint)
-    if options.key is not None and options.key.value:  # a model that repeats the key: it never reaches a report or the cache
-        reply = reply.replace(options.key.value, "***")
-    result = analyzer.parse_reply(reply, request)
+    retried: dict = {}  # P5-2: `retry_reason`, the first reply's reason, only when the analyzer asked once more
+    for attempt in range(1 + analyzer.MAX_RETRIES):
+        try:
+            reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS)
+        except ModelError as error:  # the endpoint's error is never retried
+            endpoint = {"code": error.code, "status": error.status, "message": error.message}
+            return _entry(skill, package_hash, options, "not_analyzed", reason="endpoint_error", endpoint=endpoint, **retried)
+        if options.key is not None and options.key.value:  # a model that repeats the key: it never reaches a report or the cache
+            reply = reply.replace(options.key.value, "***")
+        result = analyzer.parse_reply(reply, request)
+        if attempt == analyzer.MAX_RETRIES or not analyzer.should_retry(result):
+            break
+        retried = {"retry_reason": result.reason}
+        request = analyzer.retry_request(request)
     if result.status != "analyzed":
-        return _entry(skill, package_hash, options, "no_verdict", reason=result.reason)
+        return _entry(skill, package_hash, options, "no_verdict", reason=result.reason, **retried)
     categories = [category.to_dict() for category in result.categories]
     if cached_path is not None and package_hash is not None:
         if not _write_cache(cached_path, package_hash, options.model, categories):
             unwritten.append(skill.path)
-    return _entry(skill, package_hash, options, "analyzed", categories=_with_rules(categories, rules, skill))
+    return _entry(skill, package_hash, options, "analyzed", categories=_with_rules(categories, rules, skill), **retried)
 
 
 def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_unwritable: bool = False) -> Notice:

@@ -126,3 +126,21 @@ def test_the_section_says_what_the_nonce_does_the_span_rule_and_how_rates_will_b
         assert needle in text, needle
     assert "held-out half" not in README
     assert "its `limit` names that file in `path`" in " ".join(section("### Limits").split())
+
+
+def test_the_section_states_the_retry():
+    """P5-2: one retry for a reply off the format, with a fresh nonce and `retry_reason`; never for a span or the endpoint."""
+    text = section("### Model-assisted analyzer: `--analyze`")
+    assert analyzer.MAX_RETRIES == 1
+    for needle in ("asked once more, once at most, with a fresh nonce", "`retry_reason`", "never asked again",
+                   *(f"`{reason}`" for reason in analyzer.RETRY_REASONS)):
+        assert needle in text, needle
+
+
+def test_the_section_states_where_a_span_may_be_placed():
+    """P5-2: a span up to three lines off is placed at the line it starts on; backslashes are left out of the comparison."""
+    text = section("### Model-assisted analyzer: `--analyze`")
+    assert analyzer.SPAN_LINE_SEARCH == 3
+    for needle in ("whitespace collapsed and backslashes left out", "at most three above or below the line it names",
+                   "which the report then shows"):
+        assert needle in text, needle

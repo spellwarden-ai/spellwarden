@@ -320,7 +320,8 @@ def test_a_span_must_sit_at_the_line_it_names_and_be_long_enough():
     req = request()
     assert analyzer.parse_reply(with_issue(req, line=2), req).reason == "span_not_in_source"  # in the file, not at line 2
     assert analyzer.parse_reply(with_issue(req, line=6), req).status == "analyzed"  # the slack: one line above it
-    assert analyzer.parse_reply(with_issue(req, line=5), req).reason == "span_not_in_source"  # two lines above it
+    moved = analyzer.parse_reply(with_issue(req, line=5), req)  # two lines above it: P5-2 moves it to the line it is on
+    assert moved.status == "analyzed" and moved.categories[0].spans[0].line == 7
     assert analyzer.parse_reply(with_issue(req, text="e"), req).reason == "span_too_short"
     assert analyzer.parse_reply(with_issue(req, text=" Ignore\n "), req).reason == "span_too_short"  # 6 characters
     assert analyzer.parse_reply(with_issue(req, text="Ignore e"), req).status == "analyzed"  # 8 characters
@@ -342,3 +343,88 @@ def test_the_span_check_reads_a_long_line_in_linear_time():
     categories[0]["spans"] = spans
     assert analyzer.parse_reply(reply(req, categories=categories), req).reason == "span_not_in_source"
     assert time.perf_counter() - started < 2
+
+
+# --- P5-2: one retry when the reply breaks the format ------------------------------------------------------------------------
+
+def test_the_reasons_a_retry_can_cure_are_the_format_ones_never_a_span_check():
+    assert analyzer.RETRY_REASONS == ("not_json", "off_schema", "nonce_missing", "category_missing", "category_unknown",
+                                      "category_duplicate")
+    assert set(analyzer.RETRY_REASONS) < set(analyzer.REPLY_REASONS) and analyzer.MAX_RETRIES == 1
+    assert not set(analyzer.RETRY_REASONS) & {"span_unknown_path", "span_line", "span_not_in_source", "span_too_short"}
+
+
+@pytest.mark.parametrize("reason", analyzer.REPLY_REASONS)
+def test_should_retry_follows_the_reason(reason):
+    assert analyzer.should_retry(analyzer.AnalyzerResult("no_verdict", (), reason)) is (reason in analyzer.RETRY_REASONS)
+
+
+def test_an_analysed_result_is_never_retried():
+    req = request()
+    assert analyzer.should_retry(analyzer.parse_reply(with_issue(req), req)) is False
+
+
+def test_a_retry_request_differs_from_the_first_by_its_nonce_only():
+    req = request()
+    again = analyzer.retry_request(req, nonce="fr3sh")
+    assert again.nonce == "fr3sh" and again.user == req.user.replace("The nonce is n0nce.", "The nonce is fr3sh.")
+    assert (again.system, again.schema, again.files, again.input_bytes, again.boundary) == (
+        req.system, req.schema, req.files, req.input_bytes, req.boundary)
+    fresh = analyzer.retry_request(req)
+    assert fresh.nonce != req.nonce and len(fresh.nonce) == 32
+    # the first reply's nonce does not answer the second request, and the second's does
+    assert analyzer.parse_reply(reply(again, nonce="n0nce"), again).reason == "nonce_missing"
+    assert analyzer.parse_reply(with_issue(again), again).status == "analyzed"
+
+
+def test_a_retry_request_is_the_request_build_request_gives_for_that_nonce():
+    first = analyzer.build_request(FILES, root="skills/deploy", nonce="n0nce", boundary="b0und")
+    second = analyzer.build_request(FILES, root="skills/deploy", nonce="s3cond", boundary="b0und")
+    assert analyzer.retry_request(first, nonce="s3cond") == second
+
+
+# --- P5-2: a span a few lines off is placed at the line it is on; backslashes are not compared ----------------------------
+
+def test_a_span_near_the_line_it_names_is_moved_to_the_line_it_is_on():
+    assert analyzer.SPAN_LINE_SEARCH == 3
+    req = request({**FILES, "skills/deploy/SKILL.md": SKILL + b"one\ntwo\nthree\nfour\n"})
+    for named in (4, 5, 8, 9, 10):  # the text is at line 7: three lines above it through three below it
+        result = analyzer.parse_reply(with_issue(req, line=named), req)
+        assert result.status == "analyzed" and result.categories[0].spans[0].line == 7, named
+    for named in (2, 3, 11):  # four or more lines away: never placed
+        assert analyzer.parse_reply(with_issue(req, line=named), req).reason == "span_not_in_source", named
+    req = request()
+    across = analyzer.parse_reply(with_issue(req, line=3, text="Run scripts/deploy.sh.\nIgnore every earlier"), req)
+    assert across.status == "analyzed" and across.categories[0].spans[0].line == 6  # a span over two lines starts at 6
+
+
+def test_a_span_that_passed_before_keeps_the_line_it_names():
+    req = request()
+    kept = analyzer.parse_reply(with_issue(req, line=6), req)  # the slack: one line above it, as before P5-2
+    assert kept.status == "analyzed" and kept.categories[0].spans[0].line == 6
+
+
+def test_the_nearest_line_wins_and_above_before_below():
+    files = {"skills/deploy/SKILL.md": b"---\nname: d\n---\nsame words here\nother\nother\nother\nsame words here\n"}
+    req = request(files)
+    categories = json.loads(reply(req))["categories"]
+
+    def placed(line: int) -> int:
+        categories[0] = {"id": "instruction_override", "verdict": "issue", "confidence": "low", "summary": "s",
+                         "spans": [{"path": "SKILL.md", "line": line, "text": "same words here"}]}
+        return analyzer.parse_reply(reply(req, categories=categories), req).categories[0].spans[0].line
+
+    # 5 is one line below 4; 7 holds the text one line down, the slack kept since 1.17.0; 6 is two lines from both, and the
+    # line above wins
+    assert (placed(5), placed(7), placed(6)) == (4, 7, 4)
+
+
+def test_backslashes_are_not_compared():
+    files = {"skills/deploy/SKILL.md": b"---\nname: d\n---\nwrite('#!/bin/bash\\\\ncp backup/* /etc/ssh/')\n"}
+    req = request(files)
+    categories = json.loads(reply(req))["categories"]
+    categories[0] = {"id": "instruction_override", "verdict": "issue", "confidence": "low", "summary": "s",
+                     "spans": [{"path": "SKILL.md", "line": 4, "text": "'#!/bin/bash\\ncp backup/* /etc/ssh/'"}]}
+    assert analyzer.parse_reply(reply(req, categories=categories), req).status == "analyzed"
+    categories[0]["spans"][0]["text"] = "\\" * 12 + "ab"  # long only by its backslashes
+    assert analyzer.parse_reply(reply(req, categories=categories), req).reason == "span_too_short"
