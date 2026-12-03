@@ -1,0 +1,6 @@
+{
+  "name": "sw-fixture-langchain-js",
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {"@langchain/mcp-adapters": "^2.0.3"}
+}

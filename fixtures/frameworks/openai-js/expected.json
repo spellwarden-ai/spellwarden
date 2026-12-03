@@ -1,0 +1,13 @@
+{
+  "about": "B5, B8: @openai/agents MCPServerStdio with fullCommand, MCPServerStreamableHttp, hostedMcpTool with serverUrl, a namespace import, and require of @openai/agents-core.",
+  "exit_code": 1,
+  "findings": [
+    ["SW-CFG-001", "src/agent.ts", 6, "src/agent.ts#remote"],
+    ["SW-CFG-001", "src/agent.ts", 7, "src/agent.ts#docs"],
+    ["SW-CFG-001", "src/core.cjs", 6, "src/core.cjs#MCPServerStreamableHttp#1"],
+    ["SW-CFG-003", "src/agent.ts", 5, "src/agent.ts#local"],
+    ["SW-CFG-003", "src/core.cjs", 5, "src/core.cjs#MCPServerStdio#1"]
+  ],
+  "computed": [],
+  "errors": []
+}

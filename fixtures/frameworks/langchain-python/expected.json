@@ -1,0 +1,12 @@
+{
+  "about": "B1, B2: langchain-mcp-adapters MultiServerMCPClient (transport http, streamable_http, stdio and missing) and langchain.mcp.MCPAdapter with a module-level map passed by name.",
+  "exit_code": 1,
+  "findings": [
+    ["SW-CFG-001", "adapter.py", 6, "adapter.py#docs"],
+    ["SW-CFG-001", "agent.py", 6, "agent.py#weather"],
+    ["SW-CFG-003", "adapter.py", 7, "adapter.py#files"],
+    ["SW-CFG-003", "agent.py", 8, "agent.py#math"]
+  ],
+  "computed": [],
+  "errors": []
+}

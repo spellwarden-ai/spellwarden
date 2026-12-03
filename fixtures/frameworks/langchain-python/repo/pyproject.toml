@@ -1,0 +1,4 @@
+[project]
+name = "sw-fixture-langchain-agent"
+version = "0.1.0"
+dependencies = ["langchain-mcp-adapters>=0.3", "langchain[mcp]>=1.4"]

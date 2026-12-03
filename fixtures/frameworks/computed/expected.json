@@ -1,0 +1,17 @@
+{
+  "about": "B7: a parameter URL, args with str(path), a server map from a comprehension, a name assigned twice, an f-string of an environment read (no notice), and SW-CFG-013 quiet on a computed part and firing on the literal twins.",
+  "exit_code": 1,
+  "findings": [
+    ["SW-CFG-013", "agent.py", 34, "agent.py#supabase-literal"],
+    ["SW-CFG-013", "agent.py", 37, "agent.py#kubernetes-literal"]
+  ],
+  "computed": [
+    ["agent.py", 17, "MCPServerStreamableHttp", "url"],
+    ["agent.py", 20, "MCPServerStdio", "args from args[2] on"],
+    ["agent.py", 21, "MultiServerMCPClient", "the server map"],
+    ["agent.py", 22, "MCPServerStreamableHttp", "url"],
+    ["agent.py", 26, "MCPServerStdio", "args from args[2] on"],
+    ["agent.py", 30, "MCPServerStdio", "env.ALLOW_ONLY_NON_DESTRUCTIVE_TOOLS"]
+  ],
+  "errors": []
+}
