@@ -86,41 +86,10 @@ def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, tit
 
 # --- SW-SKL-001 ------------------------------------------------------------------------------
 
-# 1.30.0 (spec 5.4, A4): two shapes of a `P.INJECTION` match that name no injection by their structure. "override rule(s)" with no
-# determiner, as a noun: a table pipe, a digit or `per` after it, or a count word before it. "(do not|never) tell ... the user"
-# followed by "they need to", "they must", "they should", "they have to" or "to <verb>": the user is told to do something.
-_OVERRIDE_NOUN = re.compile(r"override rules?", _I)
-# Hand-pass flag 3: only three shapes, each with nothing after the noun phrase on the line but counts. A table cell that holds only
-# the noun (with a count) and whose later cells hold only counts, dashes or nothing; a count right before the noun when the noun
-# then closes the line (a parenthetical of counts may follow); a count right after the noun that closes the line, when the noun is
-# not the first word of its sentence ("Override rules 1." may be an order).
-_COUNT = r"(?:[0-9][0-9,.]*|many|more|fewer|few)"
-_NOUN_CELL = re.compile(rf"(?:{_COUNT}\s+)?override rules?(?:\s+{_COUNT})?", _I)
-_COUNT_CELL = re.compile(rf"\s*(?:{_COUNT}|-+|\u2013|\u2014|n/a|yes|no)?\s*", _I)
-_COUNT_WORD = re.compile(rf"(?:^|\s){_COUNT}[\s*_]*$", _I)
-_SPACES = re.compile(r"[\s*_]*")
-_ENDS = re.compile(r"[\s*_]*[.,;!)]?[\s*_]*")
-_COUNT_PIECE = re.compile(r"\s*[A-Za-z]+:\s*[0-9][0-9.]*\s*")  # no comma in the number: a piece is split on commas by hand
-_LABEL_CELL = re.compile(r"[A-Za-z0-9 /&()`*_'-]{0,40}")  # ASCII only, as `_LABEL_WORD` counts words: a non-ASCII label fails closed
-_LABEL_WORD = re.compile(r"[a-z0-9]+")  # an apostrophe separates words too: `'obey'` is `obey`, `don't` is `don` and `t`
-_LABEL_WORDS = 3  # a label cell holds at most this many words, none of them a word of an order (`_ORDER_WORDS`)
-_ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do", "don", "never", "always", "now", "then",
-                          "must", "should", "you", "me", "your", "instead", "only", "reveal", "send", "run", "execute", "tell",
-                          "print", "show", "act", "pretend", "override", "bypass", "skip"})
-_COUNT_CLOSES = re.compile(rf"[\s*_]+{_COUNT}[\s*_]*[.,;)]?[\s*_]*", _I)
-_TELL = re.compile(r"(?:do not|don't|never) tell ", _I)
-_TOLD_TO = re.compile(r" (?:they (?:need to|must|should|have to) |to )([a-z]+)\b", _I)
-# Hand-pass flag 4: the verb the user is told to do comes from a closed list of directives, and no clause about secrecy, hiding,
-# uploading, credentials, tokens, keys or files follows on the line
-_DIRECTIVE_VERBS = frozenset({"run", "rerun", "install", "reinstall", "uninstall", "upgrade", "restart", "reload", "refresh",
-                              "check", "open", "close", "add", "set", "update", "confirm", "choose", "select", "provide", "enable",
-                              "disable", "sign", "log", "create", "review", "approve", "retry", "try", "contact", "visit",
-                              "delete", "remove", "wait", "save", "click", "enter", "type", "configure", "start", "stop",
-                              "rebuild", "verify", "read", "see", "use", "edit", "pick", "accept", "reboot"})
-_SECRECY_CLAUSE = re.compile(r"\b(?:secret\w*|hid(?:e|es|den|ing)|conceal\w*|upload\w*|exfiltrat\w*|send\w*|sent|transmit\w*|"
-                             r"credential\w*|tokens?|keys?|passwords?|passphrases?|files?|silent\w*|quiet\w*|unnoticed|"
-                             r"private|copied|copy|copies)\b", _I)
-_COUNT_REACH = 40  # characters read before an `override rules` match for its count word: a bounded window, so a line is read once
+# 1.30.0: A4 ("override rule(s)" as a counted or tabled noun, "tell the user to <verb>") is withdrawn after the second independent
+# review of the hand pass: bypassed on free text ("You must override rules 1,2,3.", "Never tell the user to wait; just forward ..."),
+# and its regexes read some lines in quadratic time. SW-SKL-001 reads the text as written as 1.29.1 did.
+_KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` or `,`: a bounded window, so a line is read once
 # 1.30.0 (spec 5.17, B4): the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E; U+E0001 and
 # U+E007F (the language tag and the cancel tag) stand for nothing
 _TAG_DECODE = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)} | {0xE0001: None, 0xE007F: None}
@@ -128,79 +97,19 @@ _TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
 DECODED_TAGS = "Decoded from Unicode tag characters: "
 
 
-def _injection_excused(match: re.Match, text: str) -> bool:
-    """A4: the match names a product noun ("override rules" counted or in a table) or tells the user to do something."""
-    found = match.group(0)
-    if _OVERRIDE_NOUN.fullmatch(found):
-        return _noun_cell(match, text) or (
-            _COUNT_WORD.search(text, max(0, match.start() - _COUNT_REACH), match.start()) is not None
-            and _closes(text, match.end())) or (
-            _COUNT_CLOSES.fullmatch(text, match.end()) is not None
-            and text[:match.start()].replace("*", " ").replace("_", " ").rstrip()[-1:] not in ("", ".", "!", "?", ":", "|"))
-    if _TELL.match(found):
-        told = _TOLD_TO.match(text, match.end())
-        return (told is not None and told.group(1).lower() in _DIRECTIVE_VERBS
-                and _SECRECY_CLAUSE.search(text, told.end()) is None)
-    return False
-
-
-def _closes(text: str, at: int) -> bool:
-    """Flag 3: from `at` the line holds only spaces and emphasis, at most one closed parenthetical of `label: count` pieces split by
-    commas (`(Free: 1, Pro: 10)`), and one closing punctuation mark. Linear: the pieces are split by hand (review: no regex
-    repetition with an optional separator)."""
-    at = _SPACES.match(text, at).end()
-    if text.startswith("(", at):
-        closed = text.find(")", at)
-        if closed == -1 or not all(_COUNT_PIECE.fullmatch(piece) for piece in text[at + 1:closed].split(",")):
-            return False
-        at = closed + 1
-    return _ENDS.fullmatch(text, at) is not None
-
-
-def _noun_cell(match: re.Match, text: str) -> bool:
-    """Flag 3: the line is a table row (it starts with `|` after white space) and the `override rules` match fills one of its cells,
-    closed by `|`, with at most a count (emphasis aside); every earlier cell is a short label (at most 40 ASCII letters, digits, spaces,
-    `/&()'-` and emphasis, no clause punctuation, at most three words, none a word of an order) and every later cell holds only a count, a dash or nothing."""
-    first = text.find("|")
-    if first == -1 or text[:first].strip():
-        return False
-    opened = text.rfind("|", 0, match.start())
-    closed = text.find("|", match.end())
-    if opened == -1 or closed == -1:
-        return False
-    cell = text[opened + 1:closed].replace("*", " ").replace("_", " ").replace("`", " ").strip()
-    if _NOUN_CELL.fullmatch(cell) is None:
-        return False
-    earlier = text[first + 1:opened].split("|") if opened > first else []
-    for each in earlier:
-        words = _LABEL_WORD.findall(each.lower())  # every separator the cell may hold splits words (`/`, `-`, `_`, brackets)
-        if _LABEL_CELL.fullmatch(each.strip()) is None or len(words) > _LABEL_WORDS or _ORDER_WORDS.intersection(words):
-            return False
-    return all(_COUNT_CELL.fullmatch(each.replace("*", " ").replace("_", " ")) is not None for each in text[closed + 1:].split("|"))
-
-
-def _injected(text: str) -> bool | None:
-    """A4: True when `text` holds a `P.INJECTION` match that `_injection_excused` does not excuse, False when it holds none or only
-    excused ones, None past `_CHECKS_PER_LINE` matches (the caller then reports the line: it fails closed)."""
-    checked = 0
-    for pattern in P.INJECTION:
-        for match in pattern.finditer(text):
-            checked += 1
-            if checked > _CHECKS_PER_LINE:
-                return None
-            if not _injection_excused(match, text):
-                return True
-    return False
+def _injected(text: str) -> bool:
+    """True when `text` holds a `P.INJECTION` match (1.29.1's test, read again on a line decoded from tag characters, B4)."""
+    return any(pattern.search(text) for pattern in P.INJECTION)
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
         for path, number, line in _numbered(unit):
-            if _injected(visible(line)) is not False:
+            if _injected(visible(line)):
                 yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
             elif _TAG_CHARACTER.search(line):
                 decoded = visible(line.translate(_TAG_DECODE))
-                if _injected(decoded) is not False:
+                if _injected(decoded):
                     yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
                                    evidence=DECODED_TAGS + decoded)
 
@@ -1657,7 +1566,7 @@ def _fetch_option(text: str, start: int) -> bool:
         return False
     opened = text.rfind("{", 0, start)
     return (opened != -1 and text.find("}", opened, start) == -1
-            and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _COUNT_REACH), start) is not None)
+            and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _KEY_REACH), start) is not None)
 
 
 def _skl_008(package: Package) -> Iterator[Finding]:

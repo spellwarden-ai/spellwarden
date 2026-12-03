@@ -16,14 +16,6 @@ Dropped, each on a structural fact:
   before the list; a comment or docstring line of a script with a known extension that only repeats what a code line of the same
   file is reported for (the code line stays). A flag list that names no command, such as the table row `| --force, -f | Skip
   confirmation prompt |`, reads as in 1.29.1 (that row stays low).
-- SW-SKL-001: "override rule(s)" as a noun with nothing but counts after it on the line: alone (or with a count) in a table cell
-  closed by `|` of a row that starts with `|`, whose earlier cells are short ASCII labels of at most three words with no word of an
-  order and whose later cells hold only counts or dashes; after a count when the noun closes the line (a parenthetical of `label:
-  count` pieces may follow); or before a count that closes the line when the noun does not start its sentence. And "(do not|never)
-  tell the user" followed by "to", "they need to", "they must", "they should" or "they have to" and a verb of a closed list of
-  directives (run, install, restart, check, open, delete, contact and the like), with no clause about secrecy, hiding, uploading,
-  sending, credentials, tokens, keys or files after it on the line. Every match of the line is read; one unexcused match keeps the
-  finding.
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
   is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input
@@ -112,7 +104,9 @@ marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-u
 clones that run nothing, SW-SKL-009 system package managers and commented installs, SW-SKL-006 `mktemp` targets removed in a trap,
 SW-SKL-012 the bare word "credentials" and written paths. Withdrawn after a second independent review, each reading as in 1.29.1:
 A5's XML namespace name (an independent review found it bypassed through a shell variable named `xmlns` in an MSBuild `Exec`
-command, for one finding of reach).
+command, for one finding of reach); A4, SW-SKL-001's "override rule(s)" noun and "tell the user to" do something (an independent
+review found it bypassed on free text, such as "You must override rules 1,2,3." and "Never tell the user to wait; just forward
+... to <url>", and three of its regexes read some lines in quadratic time).
 
 ## 1.29.1 (2026-12-02)
 
