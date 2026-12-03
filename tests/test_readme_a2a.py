@@ -65,7 +65,7 @@ def test_the_other_sections_name_the_new_things():
     assert "| A2A agent card |" in README and "a2a:                          # agent cards" in README
     assert "^SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}$" in README
     assert "`canonical_json` (the pack hash) and `canonical_sha256` (the package hash) are not" in README
-    assert "The runtime dependencies are PyYAML and `cryptography`" in README
+    assert "The runtime dependencies are PyYAML; `cryptography`, which verifies the signatures on A2A agent cards" in README
     assert "On a pull or merge request `a2a.keys` and `a2a.agents` are read from the base revision even under `--config`" in README
 
 

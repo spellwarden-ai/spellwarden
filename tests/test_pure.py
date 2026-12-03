@@ -8,7 +8,10 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src" / "spellwarden_scan"
 FORBIDDEN_MODULES = {"os", "subprocess", "socket", "urllib", "http", "requests", "boto3", "botocore", "spellwarden",
                      "importlib", "pathlib", "shutil", "tempfile", "glob"}
-ALLOWED_THIRD_PARTY = {"yaml"}
+# 1.31.0 (spec 2026-12-03 section 4.2): the tree-sitter runtime and its two grammars parse the JavaScript and TypeScript of framework
+# declarations from bytes in memory and do no I/O; `codeservers/js_source.py` imports them inside a function, at the first JS/TS
+# file, so `import spellwarden_scan` never loads the C extension (tests/test_1_31_0_framework_dependencies.py).
+ALLOWED_THIRD_PARTY = {"yaml", "tree_sitter", "tree_sitter_javascript", "tree_sitter_typescript"}
 # `zipfile.ZipFile.open` streams an entry from bytes; it is the one `.open(` the engine may call.
 OPEN_ALLOWED_IN = {"archive.py"}
 

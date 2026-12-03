@@ -28,7 +28,7 @@ One distribution holds two import packages. `spellwarden_scan` is the engine and
 pipx run spellwarden scan .          # or: pip install spellwarden, then spellwarden scan .
 ```
 
-Python 3.11 or newer. The runtime dependencies are PyYAML and `cryptography`, which verifies the signatures on A2A agent cards.
+Python 3.11 or newer. The runtime dependencies are PyYAML; `cryptography`, which verifies the signatures on A2A agent cards; and, since 1.31.0, `tree-sitter` with its grammars `tree-sitter-javascript` and `tree-sitter-typescript` (MIT), which parse the JavaScript and TypeScript files of a framework project (see [What a scan reads](#what-a-scan-reads)).
 
 ## Report a miss or a false alarm
 
@@ -954,7 +954,7 @@ a2a:
 
 **What is not checked.** The extended card (it needs authentication), the agent's behaviour on the wire, TLS versions and HSTS of its endpoints, caching headers, and key expiry or revocation. The specification says "Expired or revoked keys MUST NOT be used for verification" (8.4.3) but defines no way to know a key is expired or revoked: the trusted key file is your own list, so removing a key from `a2a.keys` is how a repository revokes it.
 
-**Installing.** The scanner verifies signatures with the `cryptography` package, a compiled dependency that is imported by one module only. It installs from wheels: on Linux (glibc and musl, x86_64 and aarch64), macOS and Windows; a platform without a wheel cannot install 1.3.0. The image and the Action's pinned requirements carry the same packages with their hashes. The Action runs on the Python 3.11 or newer it finds on the runner; the locked `cffi` ships wheels for Python 3.11 to 3.14 at the time of this release, so on a newer Python add `actions/setup-python` until a later scanner release.
+**Installing.** The scanner verifies signatures with the `cryptography` package, a compiled dependency that is imported by one module only. It installs from wheels on Linux with glibc (x86_64 and aarch64), on Linux with musl on x86_64, on macOS and on Windows. Since 1.31.0 `tree-sitter` and `tree-sitter-typescript` publish no wheel for musl on aarch64 (Alpine Linux on arm64): there `pip install spellwarden` builds the two from source and needs a C compiler, or use the Docker image, which is built for both architectures on glibc. A platform with neither a wheel nor a C compiler cannot install the scanner. The image and the Action's pinned requirements carry the same packages with their hashes. The Action runs on the Python 3.11 or newer it finds on the runner; the locked `cffi` ships wheels for Python 3.11 to 3.14 at the time of this release, so on a newer Python add `actions/setup-python` until a later scanner release.
 
 ### Description lint
 
