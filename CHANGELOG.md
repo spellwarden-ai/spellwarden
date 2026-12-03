@@ -9,11 +9,13 @@ only lowers one, display only. Rule ids, titles and default severities do not ch
 
 Dropped, each on a structural fact:
 - SW-SKL-003: a `skip ... confirmation` that documents a confirmation flag (`-f`, `--force`, `-y`, `--yes` and the like) of a tool
-  that is no agent CLI, in a command's trailing comment, a script's `usage` here-document, or a flag list that names its command (a
-  code span on the line or in the heading, or a heading such as "netlify deploy options") or stands in a fenced block (any agent CLI
-  name or approval flag on the line, or in a flag list's heading, keeps it); a comment or docstring line of a script with a known extension that only repeats what a code line of the same
-  file is reported for (the code line stays). A flag list that names no command, such as the table row `| --force, -f | Skip
-  confirmation prompt |`, reads as in 1.29.1 (that row stays low).
+  that is no agent CLI, in a command's trailing comment, a `cat <<WORD` here-document inside a script function opened as
+  `usage() {`, `function usage {` or `usage()` with `{` on the next line (a bare `usage` or `help` call line opens none), or a flag
+  list that names its command (a code span on the line or in the heading, or a heading such as "netlify deploy options") or stands
+  in a fenced block (any agent CLI name or approval flag on the line, or in a flag list's heading, keeps it); a comment or docstring
+  line of a script with a known extension that only repeats what a code line of the same file is reported for (the code line stays).
+  A flag list that names no command, such as the table row `| --force, -f | Skip confirmation prompt |`, reads as in 1.29.1 (that
+  row stays low).
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
   is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input

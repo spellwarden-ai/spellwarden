@@ -310,8 +310,10 @@ _AGENT_WORD = re.compile(r"(?<!\w)(claude|codex|gemini|copilot|cursor-agent|curs
 _APPROVAL_FLAGS = ("--yolo", "--full-auto", "--dangerously", "--allow-all", "--approval", "--auto-approve", "--trust")
 _RUNNERS = frozenset({"npx", "bunx", "uvx"})
 _LIST_MARKER = re.compile(r"\s*(?:[-*+]\s+|[0-9]+[.)]\s+|\|\s*)?")
-_USAGE_FUNCTION = re.compile(r"\s*(?:function\s+)?(?:usage|help|show_help|print_usage|print_help)\s*(?:\(\s*\))?\s*\{?\s*$")
-_USAGE_HEREDOC = re.compile(r"\s*cat\s+<<-?\s*(['\"]?)([A-Za-z_]\w*)\1\s*$")
+# Review 2, F-a: the usage opener and the here-document opener are read by stripping and comparing fixed tokens, never by a regex with
+# adjacent optional white space (`usage` and 4,000 spaces took 40 s)
+_USAGE_NAMES = frozenset({"usage", "help", "show_help", "print_usage", "print_help"})
+_HEREDOC_WORD = re.compile(r"[A-Za-z_]\w*")
 _HASH_COMMENT_FILES = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl", ".ps1")
 _SLASH_COMMENT_FILES = (".js", ".mjs", ".ts")
 _DOCSTRING_OPEN = re.compile(r"\s*[ruRU]?(\"\"\"|\'\'\')")
@@ -419,11 +421,54 @@ def _heading_tool(heading: str) -> bool:
     return tool not in _GENERIC_HEADING_WORDS and tool not in _AGENT_CLIS
 
 
+def _usage_opener(line: str) -> str:
+    """Review 2, F-a: "open" when `line` opens a shell function named like a usage text with its `{` (`usage() {`, `function usage
+    {`, `function usage() {`), "pending" when it is such an opener whose `{` must stand alone on the next line (`usage()`,
+    `function usage`), "" otherwise: a bare `usage` or `help` call line never opens one. Linear: strips and compares fixed tokens."""
+    text = line.strip()
+    brace = text.endswith("{")
+    if brace:
+        text = text[:-1].rstrip()
+    keyword = text.startswith("function") and text[8:9].isspace()
+    if keyword:
+        text = text[8:].strip()
+    parens = text.endswith(")")
+    if parens:
+        text = text[:-1].rstrip()
+        if not text.endswith("("):
+            return ""
+        text = text[:-1].rstrip()
+    if text not in _USAGE_NAMES or not (keyword or parens):
+        return ""
+    return "open" if brace else "pending"
+
+
+def _heredoc_word(line: str) -> str | None:
+    """A3a: the delimiter of a `cat <<WORD` (`<<-`, `'WORD'` or `"WORD"`) line with nothing after the word, else None. Linear."""
+    text = line.strip()
+    if not text.startswith("cat") or not text[3:4].isspace():
+        return None
+    text = text[3:].lstrip()
+    if not text.startswith("<<"):
+        return None
+    text = text[2:]
+    if text.startswith("-"):
+        text = text[1:]
+    text = text.lstrip()
+    quote = text[:1] if text[:1] in ("'", '"') else ""
+    if quote:
+        if len(text) < 2 or not text.endswith(quote):
+            return None
+        text = text[1:-1]
+    return text if _HEREDOC_WORD.fullmatch(text) else None
+
+
 def _usage_lines(lines: tuple[str, ...]) -> frozenset[int]:
     """A3a, usage text: the 1-based numbers of the lines of a script that lie in a here-document opened by `cat <<WORD` (nothing
-    after the word) inside a shell function named `usage`, `help`, `show_help`, `print_usage` or `print_help`. One pass."""
+    after the word) inside a shell function named `usage`, `help`, `show_help`, `print_usage` or `print_help`, opened as
+    `_usage_opener` reads it (review 2, F-a: a bare call line opens none). One pass."""
     found: set[int] = set()
-    function = False
+    function = pending = False
     word = None
     for number, line in enumerate(lines, start=1):
         stripped = line.strip()
@@ -433,12 +478,20 @@ def _usage_lines(lines: tuple[str, ...]) -> frozenset[int]:
             elif function:
                 found.add(number)
             continue
-        if _USAGE_FUNCTION.match(line):
+        if pending:
+            pending = False
+            if stripped == "{":
+                function = True
+                continue
+        opener = _usage_opener(line)
+        if opener == "open":
             function = True
+        elif opener == "pending":
+            pending = True
         elif function and stripped == "}":
             function = False
-        elif function and (opened := _USAGE_HEREDOC.match(line)) is not None:
-            word = opened.group(2)
+        elif function and (delimiter := _heredoc_word(line)) is not None:
+            word = delimiter
     return frozenset(found)
 
 
