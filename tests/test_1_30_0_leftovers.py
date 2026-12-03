@@ -307,3 +307,19 @@ def test_flag_10_codex_hooks_turned_on_in_quoted_spaced_and_cli_forms_is_reporte
         result = found({"references/cfg.md": f"# Config\n\n```toml\n{code}\n```\n"}, "SW-SKL-005")
         assert [str(f.severity) for f in result] == ["high"], code
     assert found({"references/cfg.md": "# Config\n\n```toml\n[features]\ncodex_hooks = false\n```\n"}, "SW-SKL-005") == []
+
+
+# --- flag 11: A9's regex literal ------------------------------------------------------------------------------------------------
+
+def skl_014(lines: list[str]) -> list[int]:
+    return [f.location.line for f in found({"scripts/a.js": "\n".join(lines) + "\n"}, "SW-SKL-014")]
+
+
+def test_flag_11_a_comment_mark_a_starred_body_or_an_unsure_line_start_keeps_the_finding():
+    assert skl_014(["const m = /*a/.exec(input)", "const m = /a*/.exec(input)", "const p = q", "/a/.exec(input)",
+                    "const r = 2; // /a/.exec(input)", "let s = t /* x */ || /a/.exec(input)"]) == [1, 2, 4, 5, 6]
+
+
+def test_flag_11_a_regex_literal_exec_in_an_opening_context_gives_nothing():
+    assert skl_014(["const r = /v[0-9]+/.exec(input);", "if (!/^[a-z]+$/.exec(name)) return;", "const p = q;",
+                    "/b+c/.exec(input)", "return /x(y)/i.exec(s)"]) == []

@@ -2447,10 +2447,12 @@ def _javascript(unit: TextFile | CodeBlock) -> bool:
     return unit.path.lower().endswith(_JS_FILES)
 
 
-def _regex_exec(line: str, start: int) -> bool:
+def _regex_exec(line: str, start: int, previous: str = "") -> bool:
     """A9: the `exec(` at `start` follows `.` and a regex literal: `/.../` with optional flags right before the `.`, holding no
-    unescaped `/`, whose opening `/` follows (after spaces) the line start, one of `_REGEX_OPENERS` or the word `return`."""
-    if line[start:start + 4] != "exec" or start < 3 or line[start - 1] != ".":
+    unescaped `/`, whose opening `/` follows (after spaces) the line start, one of `_REGEX_OPENERS` or the word `return`.
+    Hand-pass flag 11: no `/*` or `//` before the match on the line, a body that neither starts nor ends with `*`, and at the line's
+    start only when the line before (`previous`) is blank or ends a statement (`;`, `{` or `}`)."""
+    if line[start:start + 4] != "exec" or start < 3 or line[start - 1] != "." or "/*" in line[:start] or "//" in line[:start]:
         return False
     close = start - 2
     while close >= 0 and line[close] in "dgimsuvy":
@@ -2466,19 +2468,21 @@ def _regex_exec(line: str, start: int) -> bool:
             if slashes % 2 == 0:
                 break
         opening -= 1
-    if opening < 0 or opening == close - 1:
+    if opening < 0 or opening == close - 1 or line[opening + 1] == "*" or line[close - 1] == "*":
         return False
     before = line[:opening].rstrip()
-    return not before or before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
+    if not before:
+        return not previous.strip() or previous.rstrip()[-1] in ";{}"
+    return before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
 
 
-def _eval_nonliteral(line: str, javascript: bool) -> bool:
+def _eval_nonliteral(line: str, javascript: bool, previous: str = "") -> bool:
     """`_EVAL_NONLITERAL` anywhere on the line, except (A9) a match that is a regex literal's `.exec(` in a JavaScript unit. Past
     `_CHECKS_PER_LINE` matches: True (it fails closed)."""
     if not javascript:
         return _EVAL_NONLITERAL.search(line) is not None
     for count, match in enumerate(_EVAL_NONLITERAL.finditer(line)):
-        if count >= _CHECKS_PER_LINE or not _regex_exec(line, match.start()):
+        if count >= _CHECKS_PER_LINE or not _regex_exec(line, match.start(), previous):
             return True
     return False
 
@@ -2491,10 +2495,12 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         javascript = _javascript(unit)
+        previous = ""
         for path, number, line in _numbered(unit):
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _eval_nonliteral(line, javascript) \
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _eval_nonliteral(line, javascript, previous) \
                 or _COMPILE_EXEC.search(line)
+            previous = line
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
