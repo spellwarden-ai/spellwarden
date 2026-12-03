@@ -1,10 +1,12 @@
 """MCP servers declared in JavaScript and TypeScript source (engine 1.31.0, spec 6.2 to 6.4), parsed with tree-sitter, which is
 imported here at the first JS/TS file and nowhere else (spec 4.2). tree-sitter recovers from syntax errors: a file whose error
 regions name no declaration class and lie in no declaration is read (such a region cannot hide a declaration or a part of one);
-a region that names a class, or lies inside a declaration or a value one uses, makes the file unread. Pure: the parser reads the
-bytes it is given."""
+a region that names a class, lies inside a declaration or a value one uses, or splits one (the class on the line beside it
+outside a declaration read whole, or called in the wrong form), makes the file unread. Pure: the parser reads the bytes it is
+given."""
 from __future__ import annotations
 
+import bisect
 import re
 from collections import Counter
 from typing import Any
@@ -160,6 +162,7 @@ class _Module:
         self.calls: list[Any] = []  # `new X(...)` and `f(...)`, in file order
         self.errors: list[Any] = []  # ERROR and MISSING nodes
         self.changed: set[str] = set()  # the names whose value the file changes in place
+        self.bindings: list[tuple[int, int]] = []  # the bytes of every import statement and `require`/`import()` declarator
         for index, node in enumerate(_walk(root)):
             if index % 4096 == 0:
                 _check(deadline)
@@ -180,6 +183,7 @@ class _Module:
         if kind == "ERROR" or node.is_missing:
             self.errors.append(node)
         if kind == "import_statement":
+            self.bindings.append((node.start_byte, node.end_byte))
             source = node.child_by_field_name("source")
             module = _string(source) if source is not None else ""
             framework = framework_of(module)
@@ -205,6 +209,7 @@ class _Module:
                 required = _unwrap(required.named_children[0]) if required.named_children else None
             module = _module_of(required) if required is not None and required.type == "call_expression" else None
             if module is not None:
+                self.bindings.append((node.start_byte, node.end_byte))
                 framework = framework_of(module) or module
                 if name.type == "identifier":
                     self._origin(_text(name), framework, None)
@@ -571,6 +576,10 @@ def _error_rows(errors) -> list[tuple[int, int]]:
     return [(first, last) for first, last in merged]
 
 
+def _line_starts(content: bytes) -> list[int]:
+    return [0, *(match.end() for match in re.finditer(rb"\n", content))]
+
+
 def _region_names(content: bytes, errors, local: list[str], deadline: Deadline | None) -> tuple[int, str] | None:
     """`(line, name)` of the first error region whose lines name a declaration class or a local name of a framework import, else
     None. Every region is judged on its whole lines: a declaration whose arguments the parser could not read ends just before the
@@ -578,15 +587,63 @@ def _region_names(content: bytes, errors, local: list[str], deadline: Deadline |
     module under another name (`as Stdio`, a namespace, a destructured name) is as good as the class name. The spans of the
     regions are merged first and each merged span is searched once with one pattern, so the time is linear in the file's size
     however many regions it holds (r1:F2)."""
-    starts = [0, *(match.end() for match in re.finditer(rb"\n", content))]
+    starts = _line_starts(content)
     pattern = _names_pattern(local)
     for index, (first, last) in enumerate(_error_rows(errors)):
         if index % 256 == 0:
             _check(deadline)
-        end = starts[last + 1] if last + 1 < len(starts) else len(content)
-        match = pattern.search(content, starts[first], end)
+        match = pattern.search(content, starts[first], _line_end(content, starts, last))
         if match is not None:
             return first + 1, match.group(0).decode("utf-8", "replace")
+    return None
+
+
+def _line_end(content: bytes, starts: list[int], row: int) -> int:
+    return starts[row + 1] if row + 1 < len(starts) else len(content)
+
+
+def _neighbour_names(content: bytes, root, errors, local: list[str], accounted: list[tuple[int, int]],
+                     deadline: Deadline | None) -> tuple[int, str] | None:
+    """`(line of the region, name)` when the nearest line that is not blank before or after an error region names a declaration
+    class or a local name of a framework import outside what the reader accounts for (r1:F1): an error region can split a
+    declaration (`const s = new` / a conflict marker / `MCPServerStdio({...})`), leaving the class on the next line in a form
+    the reader passes over. A name in an import, in the class of a declaration read whole, in a comment, in a string or in a
+    type is accounted for. Each line between two regions is looked at at most twice, so the time stays linear."""
+    starts = _line_starts(content)
+    rows = _error_rows(errors)
+    pattern = re.compile(rb"(?<![\w$])(?:" + b"|".join(re.escape(name.encode("utf-8"))
+                                                        for name in (*DECLARATION_NAMES, *local)) + rb")(?![\w$])")
+    accounted = sorted(accounted)
+    begins = [start for start, _end in accounted]
+
+    def blank(row: int) -> bool:
+        return not content[starts[row]:_line_end(content, starts, row)].strip()
+
+    def named(row: int) -> str | None:
+        for match in pattern.finditer(content, starts[row], _line_end(content, starts, row)):
+            at = bisect.bisect_right(begins, match.start()) - 1
+            if at >= 0 and accounted[at][1] >= match.end():
+                continue
+            node = root.named_descendant_for_byte_range(match.start(), match.end())
+            if node is not None and node.type in ("comment", "string_fragment", "type_identifier"):
+                continue
+            return match.group(0).decode("utf-8", "replace")
+        return None
+
+    for index, (first, last) in enumerate(rows):
+        if index % 256 == 0:
+            _check(deadline)
+        floor = rows[index - 1][1] if index else -1
+        ceiling = rows[index + 1][0] if index + 1 < len(rows) else len(starts)
+        before = first - 1
+        while before > floor and blank(before):
+            before -= 1
+        after = last + 1
+        while after < ceiling and blank(after):
+            after += 1
+        for row in (before, after):
+            if floor < row < ceiling and (name := named(row)) is not None:
+                return first + 1, name
     return None
 
 
@@ -613,19 +670,39 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         tree = _parser(path).parse(content)
         module = _Module(tree.root_node, deadline)
         local = module.local_names()
-        named = _region_names(content, module.errors, local, deadline) if module.errors else None
-        if named is not None:
-            return E.refused("error_region", named[0], f"a part the parser could not read names {named[1]}")
-        if not module.imports:
-            return E.SourceRead(imports=False, document=None, computed=())
-        reader = _Reader(module)
+        declarations, wrong = [], []
         for index, call in enumerate(sorted(module.calls, key=lambda node: node.start_byte)):
             if index % 256 == 0:
                 _check(deadline)
             target = call.child_by_field_name("constructor" if call.type == "new_expression" else "function")
             found = module.callee(target) if target is not None else None
-            if found is None or (call.type == "new_expression") == (found[1] == "hostedMcpTool"):
-                continue  # a class is called with `new`, `hostedMcpTool` without
+            if found is None:
+                continue
+            # a class is constructed with `new`; `hostedMcpTool` is a function that returns an object, so it gives the same
+            # object with `new` or without. A class called without `new` throws before any server exists.
+            if call.type != "new_expression" and found[1] != "hostedMcpTool":
+                wrong.append((call, found[1]))
+            else:
+                declarations.append((call, found))
+        if module.errors:
+            named = _region_names(content, module.errors, local, deadline)
+            if named is not None:
+                return E.refused("error_region", named[0], f"a part the parser could not read names {named[1]}")
+            accounted = [*module.bindings, *(
+                (target.start_byte, target.end_byte) for call, _found in declarations
+                if call.child_by_field_name("arguments") is not None and not call.has_error
+                for target in [call.child_by_field_name("constructor" if call.type == "new_expression" else "function")])]
+            named = _neighbour_names(content, tree.root_node, module.errors, local, accounted, deadline)
+            if named is not None:
+                return E.refused("error_region", named[0], f"the line beside a part the parser could not read names {named[1]}")
+            if wrong:  # an error region may have split `new` from the class (r1:F1)
+                call, form = wrong[0]
+                return E.refused("error_region", _line(call), f"{form} is called without `new` in a file the parser could not "
+                                                              "read whole")
+        if not module.imports:
+            return E.SourceRead(imports=False, document=None, computed=())
+        reader = _Reader(module)
+        for call, found in declarations:
             if module.errors and call.child_by_field_name("arguments") is None:
                 return E.refused("error_region", _line(call), f"the arguments of {found[1]} could not be read")
             if call.has_error:  # an ERROR or MISSING node inside the declaration: a server or a field of it may be lost there

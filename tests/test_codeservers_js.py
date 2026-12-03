@@ -173,12 +173,6 @@ def test_a_class_of_the_same_name_from_another_module_is_no_declaration():
     assert result.imports and result.document is None
 
 
-def test_hosted_mcp_tool_called_with_new_and_a_class_called_without_are_not_declarations():
-    result = read('import { MCPServerStdio, hostedMcpTool } from "@openai/agents";\nMCPServerStdio({ command: "npx" });\n'
-                  'new hostedMcpTool({ serverLabel: "x", serverUrl: "http://x.example.com" });\n')
-    assert result.document is None
-
-
 @pytest.mark.parametrize(("source", "line"), [
     ('import { MCPServerStdio } from "@openai/agents";\nconst s = new MCPServerStdio({ fullCommand: "npx -y pkg" ;;;\n', 2),
     ('import { MCPServerStdio } from "@openai/agents";\nconst s = new MCPServerStdio(\n  { fullCommand: "npx -y pkg" ;\n', 2),
@@ -219,9 +213,9 @@ def test_an_unread_part_inside_a_declaration_or_a_value_it_uses_makes_the_file_u
 
 
 def test_an_error_region_that_names_no_declaration_leaves_the_file_read():
-    found = servers('import { MCPServerStreamableHttp } from "@openai/agents";\nconst broken = { a: 1 b };\n'
+    found = servers('import { MCPServerStreamableHttp } from "@openai/agents";\nconst broken = { a: 1 b };\nconst other = 2;\n'
                     'const s = new MCPServerStreamableHttp({ url: "http://api.example.com/mcp" });\n')
-    assert found["MCPServerStreamableHttp#1"].line == 3
+    assert found["MCPServerStreamableHttp#1"].line == 4
 
 
 @pytest.mark.parametrize("path", ["a.js", "a.mjs", "a.cjs", "a.jsx", "a.ts", "a.mts", "a.cts", "a.tsx"])
@@ -280,3 +274,40 @@ def test_an_error_region_that_names_another_export_of_a_framework_module_leaves_
 def test_an_error_region_that_names_a_namespace_of_a_framework_module_makes_the_file_unread():
     result = read_source("ns.ts", b'import * as oa from "@openai/agents";\nconst s = @ oa;\n')
     assert result.error == "error_region" and result.error_detail.endswith("names oa")
+
+
+@pytest.mark.parametrize(("source", "line"), [
+    # r1:F1: an error region splits `new` from the class, which is left as a call without `new`
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new\n<<<<<<< HEAD\nMCPServerStdio({ command: "npx", args: ["-y","pkg"] });\n'
+     '=======\nconst t = 1;\n>>>>>>> b\n', 3),
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new\n#\nMCPServerStdio({ command: "npx", args: ["-y","pkg"] });\n', 3),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst s = new\n#\nStdio({ command: "npx", args: ["-y","pkg"] });\n', 3),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst s = new\n\n#\n\nStdio({ command: "npx", args: ["-y","pkg"] });\n', 4),
+    # the name on the line after a region, outside any declaration the reader read
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new #\nMCPServerStdio\n;({ command: "npx" });\n', 2),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst k = Stdio\n#\n;({ command: "npx" });\n', 3),
+])
+def test_a_declaration_split_by_an_error_region_makes_the_file_unread(source, line):
+    result = read_source("split.ts", source.encode())
+    assert result.error == "error_region" and result.error_line == line and result.document is None, result
+
+
+def test_a_region_beside_an_import_a_comment_a_type_or_a_declaration_read_whole_leaves_the_file_read():
+    found = servers('import { MCPServerStdio } from "@openai/agents";\nconst broken = { a: 1 b };\n'
+                    'const s = new MCPServerStdio({ name: "s", command: "npx", args: ["-y", "pkg"] });\n'
+                    'const also = { c: 1 d };\n// MCPServerStdio\nconst more = { e: 1 f };\nlet t: MCPServerStdio | undefined;\n')
+    assert found["s"].line == 3
+
+
+def test_hosted_mcp_tool_called_with_new_is_a_declaration_and_a_class_called_without_is_not():
+    # `hostedMcpTool` is a function that returns an object, so `new hostedMcpTool(...)` returns that object; a class called
+    # without `new` throws before any server exists
+    result = read('import { MCPServerStdio, hostedMcpTool } from "@openai/agents";\nMCPServerStdio({ command: "npx" });\n'
+                  'new hostedMcpTool({ serverLabel: "x", serverUrl: "http://x.example.com" });\n')
+    assert [(entry.name, entry.line) for entry in result.document.servers] == [("x", 3)]
+
+
+def test_a_class_called_without_new_in_a_file_with_an_error_region_makes_the_file_unread():
+    result = read_source("a.ts", b'import { MCPServerStdio } from "@openai/agents";\nconst x = { a: 1 b };\n\nconst y = 2;\n'
+                                 b'MCPServerStdio({ command: "npx" });\n')
+    assert result.error == "error_region" and result.error_line == 5
