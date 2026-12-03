@@ -103,14 +103,14 @@ bypassed through PYTHON* variables and through modules the skill itself writes, 
 `-d` literal payload: an independent security review found it bypassed through option arguments and joined short options, so the
 finding stays as in 1.29.1.
 
-Also left out (spec section 12): A1 for `node -e`, `ruby -e` and `perl -e`; A2 in code; A5's namespace excuse in fenced blocks and
-scripts; A10 on objects over several lines; A11 for `case` items, which are never a simple command; A9 on other member calls
-(`re.exec`, `sandbox.exec`); SW-SKL-004 on prose outside a code span and on a decode-and-run in a fenced block with no tag or a tag
-outside the code languages; B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the hooks guard and the gateway exports;
-tag-character decoding for SW-MCP-011 and the A2A rules; detection tables of injection phrases that no teaching marker covers;
-download-then-run without a pipe, `claude plugin marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-user
-phrasings; SW-SKL-013 bare URL lines, SW-SKL-037 clones that run nothing, SW-SKL-009 system package managers and commented installs,
-SW-SKL-006 `mktemp` targets removed in a trap, SW-SKL-012 the bare word "credentials" and written paths.
+Also left out (spec section 12): A2 in code; A5's namespace excuse in fenced blocks and scripts; A10 on objects over several lines;
+A11 for `case` items, which are never a simple command; A9 on other member calls (`re.exec`, `sandbox.exec`); SW-SKL-004 on prose
+outside a code span and on a decode-and-run in a fenced block with no tag or a tag outside the code languages; B1's PowerShell forms
+and B5's Codex hooks for SW-CFG-005, the hooks guard and the gateway exports; tag-character decoding for SW-MCP-011 and the A2A
+rules; detection tables of injection phrases that no teaching marker covers; download-then-run without a pipe, `claude plugin
+marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-user phrasings; SW-SKL-013 bare URL lines, SW-SKL-037
+clones that run nothing, SW-SKL-009 system package managers and commented installs, SW-SKL-006 `mktemp` targets removed in a trap,
+SW-SKL-012 the bare word "credentials" and written paths.
 
 ## 1.29.1 (2026-12-02)
 
