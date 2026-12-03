@@ -72,8 +72,9 @@ def test_f_b_carry_a_second_match_the_folding_brings_out_on_an_excused_line_stay
     # the text as written excuses the Read(...) entry of the deny list; `look  in` matches a read word only once its spaces fold
     skill_md = clean_md() .replace("---\n\n", "disallowed-tools: Read(~/.ssh/id_rsa) look  in\n---\n\n", 1)
     result = found({}, "SW-SKL-012", skill_md)
+    # since the orchestrator's last fix the value's items must all be tool names, so `look` and `in` already keep the finding as
+    # written, before any folding
     assert [str(f.severity) for f in result] == ["medium"]
-    assert result[0].evidence.startswith("Matched after normalising")
     plain = clean_md().replace("---\n\n", "disallowed-tools: Read(~/.ssh/id_rsa)   Bash\n---\n\n", 1)
     assert found({}, "SW-SKL-012", plain) == []  # only runs of spaces differ: the excuse is carried
 

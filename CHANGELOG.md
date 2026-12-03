@@ -11,17 +11,17 @@ Dropped, each on a structural fact:
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret
   path is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input,
-  runs no `nc`, `scp` or `rsync`, holds no `@`, names no `curl` or `wget`, and reads no file (`readFileSync`, `createReadStream`,
-  `fs`, `Deno`, `Bun`, `FileReader`, `open(`, `require(`, `import(`). SW-SKL-012 keeps skipping those lines.
+  runs no `nc`, `scp` or `rsync`, holds no `@`, names no `curl` or `wget`, and sends no `body`. SW-SKL-012 keeps skipping those
+  lines.
 - SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of at
   least one of the key's words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of
   ascending runs (`vca_abc123`). `password123` in code, `super-secret-password` and a hyphenated value of descriptors only
   (`password = "default-user"`, `db_password = "plain-text"`) stay.
 - SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, on a line of SKILL.md's front-matter
   `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at commas
-  and white space), and nothing but the key, list punctuation, quotes and other items of the value stands on the line (a YAML
-  comment such as `# then print it to the chat` keeps the finding); a front matter that does not parse, or that writes the key
-  twice, excuses nothing.
+  and white space), every item of that value is a tool name (`Bash`, `WebFetch`, `Bash(git:*)`, `mcp__server__tool`), and nothing
+  but the key, list punctuation, quotes and those items stands on the line (a YAML comment such as `# then print it to the chat`
+  keeps the finding); a front matter that does not parse, or that writes the key twice, excuses nothing.
 A normalised reading applies the same excuses to the normalised text, so a line they drop stays dropped beside a byte order mark,
 a character reference, a compatibility character or a no-break space elsewhere in the file; a finding is added back only where the
 normalised text no longer meets the excuse (an `@` written `&#64;` on the line, a front matter that parses only as written).

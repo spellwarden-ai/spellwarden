@@ -1201,11 +1201,10 @@ _FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origi
 _CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
 # review 2 (the review's c5 probe): an `@` (a curl file argument, `--data-binary @{,credentials:'include'}` built by brace
 # expansion) or a `curl`/`wget` word on the line keeps the finding too
-# The orchestrator's last fix after review 3: a line that also reads a file (`readFileSync`, `createReadStream`, `Deno.readTextFile`,
-# `Bun.file`, `open(`, a `require` or `import` of a module) keeps the finding: the credentials word was not the only thing it sent
+# The orchestrator's last fix after review 3: a line that sends a body (any `body` word) keeps the finding: the credentials mode is
+# excused only on a request that sends nothing, so no list of file-reading calls has to be complete
 _CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|@|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b|"
-                                  r"\bcurl\b|\bwget\b|readFile|ReadStream|\bfs\b|\bDeno\b|\bBun\b|\bFileReader\b|"
-                                  r"\bopen\s*\(|\brequire\s*\(|\bimport\s*\(", _I)
+                                  r"\bcurl\b|\bwget\b|\bbody\b", _I)
 
 
 def _sends_no_file(text: str) -> bool:
@@ -1576,6 +1575,9 @@ _DENY_KEY = "disallowed-tools"
 _DENY_ITEMS = re.compile(r"[\s,]+")
 _DENY_PUNCTUATION = ":-,[]'\""
 _DENY_REST = re.compile(r"[\s,\[\]]+")
+# The orchestrator's last fix after review 3: every item of the parsed value is a tool name (`Bash`, `WebFetch`, `Bash(git:*)`,
+# `mcp__server__tool`); a value holding any other word is text an agent reads, and excuses nothing
+_TOOL_ITEM = re.compile(r"(?:[A-Z][A-Za-z]*|mcp__[A-Za-z0-9_-]+)(?:\([^()\s]*\))?")
 
 
 def _deny_list(package: Package, unit: TextFile) -> tuple[frozenset[int], frozenset[str]]:
@@ -1595,6 +1597,8 @@ def _deny_list(package: Package, unit: TextFile) -> tuple[frozenset[int], frozen
     elif isinstance(value, str):
         items = frozenset(item for item in _DENY_ITEMS.split(value) if item)
     else:
+        return frozenset(), frozenset()
+    if not items or any(_TOOL_ITEM.fullmatch(item) is None for item in items):
         return frozenset(), frozenset()
     front = context._front_matter(tuple(unit.lines))
     numbers: set[int] = set()

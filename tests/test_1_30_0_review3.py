@@ -235,7 +235,8 @@ def test_a11_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files,
 
 # --- the carry mechanism removed: the remaining drop units read the normalised text with their own excuse -----------------------
 
-FETCH = "fetch('https://api.example.com/v1', { method: 'POST', credentials: 'include', body: data });"
+# (the orchestrator's last fix: a request that sends a body keeps the finding, so the dropped fetch sends none)
+FETCH = "fetch('https://api.example.com/v1', { method: 'POST', credentials: 'include' });"
 DENY = ("---\nname: demo-skill\ndescription: {desc}\nversion: 1.0.0\nlicense: Apache-2.0\ndisallowed-tools:\n  - Read(~/.ssh/id_rsa)\n"
         "  - Read(.env)\n---\n\n# demo-skill\n\n{body}Read the task, then act.\n")
 ELSEWHERE = ["", "Tips &amp; tricks.\n", "Wait for it…\n", "Costs 5 EUR.\n", "Tips &amp; tricks.\nWait…\nCosts 5 EUR.\n"]

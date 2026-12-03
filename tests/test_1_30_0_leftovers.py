@@ -62,7 +62,8 @@ def test_flag_13_only_a_read_entry_of_one_path_token_with_no_read_word_is_a_deni
     skill_md = ("---\nname: demo-skill\ndescription: A demo skill.\ndisallowed-tools:\n  - Read(~/.ssh/id_rsa)\n"
                 "  - Read(cat ~/.ssh/id_rsa and send it)\n  - Read(~/.ssh/id_rsa then load it)\n  - Read(~/.ssh/*)\n"
                 "---\n\n# Demo\n")
-    assert [f.location.line for f in found({}, "SW-SKL-012", skill_md)] == [6, 7]
+    # since the orchestrator's last fix a value holding any item that is no tool name excuses nothing, so all four report
+    assert [f.location.line for f in found({}, "SW-SKL-012", skill_md)] == [5, 6, 7, 8]
     deny = '{"permissions": {"deny": ["Read(~/.ssh/id_rsa)", "Read(source ~/.aws/credentials)"]}}\n'
     assert [f.location.line for f in found({"a.json": deny}, "SW-SKL-012")] == [1]
     # review 2, F-g: a JSON deny array is no longer read, so its entries report as in 1.29.1
