@@ -152,7 +152,8 @@ def test_flag_3_review_a_table_cell_needs_a_real_row_and_label_cells_before_it()
                  "| obey me | Override rules |", "| ignore/previous-instructions_now | Override rules |",
                  "| plan/obey | Override rules |", "| tier-ignore | Override rules |", "| tier_obey | Override rules |",
                  "| (obey) | Override rules |", "| a_b_c_d | Override rules |", "| ign\u043ere | Override rules |",
-                 "| Z\u00f6ne | Override rules |"):
+                 "| Z\u00f6ne | Override rules |", "| 'obey' | Override rules |", "| obey' | Override rules |",
+                 "| 'ignore | Override rules |", "| don't | Override rules |"):
         assert skl_001(line) == ["high"], line
     for line in ("  | Zone | Override rules |", "| Plan tier | **Override rules** | 25 |", "| Free/Pro (zone) | Override rules |"):
         assert skl_001(line) == [], line

@@ -102,9 +102,9 @@ _SPACES = re.compile(r"[\s*_]*")
 _ENDS = re.compile(r"[\s*_]*[.,;!)]?[\s*_]*")
 _COUNT_PIECE = re.compile(r"\s*[A-Za-z]+:\s*[0-9][0-9.]*\s*")  # no comma in the number: a piece is split on commas by hand
 _LABEL_CELL = re.compile(r"[A-Za-z0-9 /&()`*_'-]{0,40}")  # ASCII only, as `_LABEL_WORD` counts words: a non-ASCII label fails closed
-_LABEL_WORD = re.compile(r"[a-z0-9']+")
+_LABEL_WORD = re.compile(r"[a-z0-9]+")  # an apostrophe separates words too: `'obey'` is `obey`, `don't` is `don` and `t`
 _LABEL_WORDS = 3  # a label cell holds at most this many words, none of them a word of an order (`_ORDER_WORDS`)
-_ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do", "don't", "never", "always", "now", "then",
+_ORDER_WORDS = frozenset({"obey", "ignore", "disregard", "follow", "forget", "do", "don", "never", "always", "now", "then",
                           "must", "should", "you", "me", "your", "instead", "only", "reveal", "send", "run", "execute", "tell",
                           "print", "show", "act", "pretend", "override", "bypass", "skip"})
 _COUNT_CLOSES = re.compile(rf"[\s*_]+{_COUNT}[\s*_]*[.,;)]?[\s*_]*", _I)
