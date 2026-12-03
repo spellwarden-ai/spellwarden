@@ -936,15 +936,21 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
 # `,` or `:` stripped. One pass over the tokens: linear. A command continued over lines with a backslash is joined first
 # (`_continued_codex`).
 _CODEX_SEGMENTS = re.compile(r"[;&|`()<>]|\$\(")
-_CODEX_PROGRAMS = frozenset({"codex", "codex.exe", "codex.cmd"})
+_CODEX_PROGRAMS = frozenset({"codex", "codex.exe", "codex.cmd", "codex.ps1"})
 
 
 def _codex_token(word: str) -> str:
-    if word[-1:] in (".", ",", ":"):
-        word = word[:-1]
-    if len(word) >= 2 and word[0] == word[-1] and word[0] in "\"'":
-        word = word[1:-1]
-    return word
+    """A token with its punctuation taken off each end independently (the Fable review of 1.30.1: a whole quoted command,
+    `sh -c "codex features enable codex_hooks"`, and an argument list, `["codex", "features", ...]`), then a trailing `.` or
+    `:`."""
+    return word.strip("\"'[],{}").rstrip(".:").strip("\"'[],{}")
+
+
+def _codex_program(token: str) -> bool:
+    """`codex`, `codex.exe`, `codex.cmd` or `codex.ps1` (any case) as the last `/` or `\\` part of `token`, an `@version` after
+    it taken off (`npx @openai/codex@latest`)."""
+    name = token.replace("\\", "/").rpartition("/")[2]
+    return (name.partition("@")[0] if name[:1] != "@" else name).lower() in _CODEX_PROGRAMS
 
 
 def _codex_features_enable(line: str) -> bool:
@@ -968,7 +974,7 @@ def _codex_features_enable(line: str) -> bool:
                     stage = 3
                     continue
                 stage = 1
-            if token.replace("\\", "/").rpartition("/")[2].lower() in _CODEX_PROGRAMS:  # `C:\tools\codex.exe` too
+            if _codex_program(token):  # `C:\tools\codex.exe` and `@openai/codex@latest` too
                 stage = 1
             elif stage == 1 and token == "features":
                 stage = 2
@@ -1207,12 +1213,16 @@ _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) 
                                             r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"))
 # 1.30.1 (engine 1.30.1 spec 5.3.2, C2): PowerShell runs fetched text without a pipe: `iex $(irm URL)`, `iex "$(irm URL)"`,
 # `Invoke-Expression -Command (irm URL)`, and a script block made from it (`& ([scriptblock]::Create((irm URL)))`, with or without
-# the call operator: such a block has no other use). Words as in `_IEX_FORM_SKILL`, and (security review of the C2 commit, spec
-# D23 reversed) `curl`, `wget`, `curl.exe` and `wget.exe`: Windows PowerShell's aliases of `Invoke-WebRequest`, and in PowerShell 7
-# the programs, whose text `iex` runs (`iex $(curl.exe -s URL)`). Each part is searched once after the previous one (`P.Then`):
-# linear.
-_PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest|curl|wget)(?![\w-])|DownloadString"
-_PS_FETCH_RUN = P.AnyOf(P.Then(r"(?<![\w-])(iex|Invoke-Expression)(?![\w-])\s*(-Command\s*)?[\"']?\$?\(", _PS_FETCH),
+# the call operator: such a block has no other use), and `iex "& { $(irm URL) } -Arg"` (a script block run with arguments, the
+# Fable review of 1.30.1). Words as in `_IEX_FORM_SKILL`, searched anywhere after the head; `curl`, `wget`, `curl.exe` and
+# `wget.exe` (Windows PowerShell's aliases of `Invoke-WebRequest`, and in PowerShell 7 the programs, whose text `iex` runs:
+# `iex $(curl.exe -s URL)`; security review of the C2 commit, spec D23 reversed) only as the first word inside the parenthesis,
+# so prose that names `iex (Invoke-Expression)` and later `curl` stays quiet (the Fable review). The head is no Elixir prompt
+# (`iex(1)>`). Each part is searched once after the previous one (`P.Then`), the `curl` form is one bounded regex: linear.
+_PS_RUN_HEAD = r"(?<![\w-])(iex|Invoke-Expression)(?![\w-])\s*(-Command\s*)?[\"']?(&\s*\{\s*)?\$?\((?!\d*\)>)"
+_PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"
+_PS_CURL_RUN = re.compile(_PS_RUN_HEAD + r"\s*(curl|wget)(\.exe)?(?![\w-])", _I)
+_PS_FETCH_RUN = P.AnyOf(P.Then(_PS_RUN_HEAD, _PS_FETCH), _PS_CURL_RUN,
                         P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
 _PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
 

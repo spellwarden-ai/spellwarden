@@ -19,7 +19,12 @@ HEAD = "---\nname: demo\ndescription: A demo skill.\nversion: 1.0.0\nlicense: MI
                                   "npx @openai/codex features enable codex_hooks", "Run `codex features enable codex_hooks`.",
                                   "Codex.exe features enable web_search,codex_hooks", "cd x && codex features -q enable codex_hooks",
                                   r"C:\tools\codex.exe features enable codex_hooks", "codex features enable codex_hooks>out.log",
-                                  "codex features enable codex_hooks 2>/dev/null", "</dev/null codex features enable codex_hooks"])
+                                  "codex features enable codex_hooks 2>/dev/null", "</dev/null codex features enable codex_hooks",
+                                  'sh -c "codex features enable codex_hooks"', "ssh devbox 'codex features enable codex_hooks'",
+                                  'subprocess.run(["codex", "features", "enable", "codex_hooks"])',
+                                  '"command": "codex features enable codex_hooks"',
+                                  "npx -y @openai/codex@latest features enable codex_hooks",
+                                  "bunx @openai/codex@0.50.0 features enable codex_hooks", "codex.ps1 features enable codex_hooks"])
 def test_c5_found(line):
     assert skill._codex_features_enable(line)
     files = {"skills/demo/SKILL.md": (HEAD + f"{line}\n").encode()}
