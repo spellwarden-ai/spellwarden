@@ -3,6 +3,7 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import ast
 import ipaddress
 import re
 import unicodedata
@@ -1469,17 +1470,132 @@ def _parser_program(program: str) -> bool:
             continue
         if _PARSER_NAMES.match(program, match.start()) is None:
             return False
-    return True
+    return _parser_tree(program)
 
 
-def _parses_only(sink: str, last: bool) -> bool:
+# Hand-pass flag 1b: the program is also judged by its syntax tree (`ast` reads identifiers as Python does, NFKC-normalised, so a
+# full-width `ｅｘｅｃ` is `exec`), against allow lists of node types, names, methods and keywords; anything else keeps the finding
+_PARSER_LIMIT = 2000  # characters: a longer program keeps the finding (it fails closed and bounds the parse)
+_PARSER_QUALIFIED = frozenset({"json.loads", "json.load", "json.dumps", "sys.stdin", "sys.stdout", "sys.stderr", "sys.argv",
+                               "sys.exit", "re.match", "re.search", "re.fullmatch", "re.findall", "re.sub", "re.split",
+                               "urllib.parse.urlencode", "urllib.parse.quote_plus", "urllib.parse.quote", "urllib.parse.unquote",
+                               "urllib.parse.urlparse", "urllib.parse.urlsplit", "urllib.parse.parse_qs"})
+_PARSER_IMPORTS = frozenset({"json", "sys", "re", "urllib.parse"})
+_PARSER_MODULES = frozenset({"json", "sys", "re", "urllib"})
+_PARSER_BUILTINS = frozenset({"print", "len", "str", "int", "float", "bool", "list", "dict", "tuple", "set", "sorted", "min", "max",
+                              "sum", "any", "all", "enumerate", "zip", "range", "map", "filter", "isinstance", "repr", "abs",
+                              "round", "reversed", "next", "iter"})
+_PARSER_METHODS = frozenset({"read", "readline", "readlines", "get", "items", "keys", "values", "strip", "lstrip", "rstrip", "split",
+                             "rsplit", "splitlines", "join", "lower", "upper", "replace", "startswith", "endswith", "group",
+                             "groups", "groupdict", "count", "find", "index", "append", "extend", "pop", "copy", "encode",
+                             "decode", "partition", "rpartition", "title", "isdigit", "casefold", "zfill", "setdefault"})
+_PARSER_KEYWORDS = frozenset({"indent", "sort_keys", "ensure_ascii", "separators", "sep", "end", "flags", "count", "maxsplit",
+                              "key", "reverse", "default", "start"})
+_PARSER_PLAIN = (ast.Constant, ast.Load, ast.Store, ast.operator, ast.unaryop, ast.boolop, ast.cmpop, ast.expr_context)
+_PARSER_NESTED = (ast.Expr, ast.Subscript, ast.Slice, ast.Tuple, ast.List, ast.Set, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare,
+                  ast.IfExp, ast.JoinedStr, ast.FormattedValue, ast.Starred, ast.ListComp, ast.SetComp, ast.GeneratorExp,
+                  ast.DictComp, ast.comprehension)
+
+
+def _qualified(node: ast.AST) -> str | None:
+    """`json.load`, `urllib.parse.quote`: the dotted name of an attribute chain on a module name, None for any other node."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name) and node.id in _PARSER_MODULES:
+        return ".".join([node.id, *reversed(parts)])
+    return None
+
+
+def _parser_tree(program: str) -> bool:
+    """Flag 1b: the program parses, and every node is allowed: `import` of `json`, `sys`, `re`, `urllib.parse` with no `as`; an
+    assignment to a plain name that is no module or allowed builtin (and is never called); calls of an allowed builtin, an allowed module function or an
+    allowed method, with allowed keywords only (so `print(..., file=...)` and `**` keep the finding); a module name only as the base
+    of an allowed attribute chain; no attribute that starts with `_`; no lambda, `:=`, loop, definition or other statement."""
+    if len(program) > _PARSER_LIMIT:
+        return False
+    try:
+        tree = ast.parse(program, mode="exec")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    assigned: set[str] = set()
+    for node in ast.walk(tree):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.comprehension) else []
+        for target in targets:
+            names = target.elts if isinstance(target, ast.Tuple) else [target]
+            for name in names:
+                if not isinstance(name, ast.Name) or name.id in _PARSER_MODULES or name.id in _PARSER_BUILTINS:
+                    return False
+                assigned.add(name.id)
+    try:
+        return all(_parser_node(statement, assigned) for statement in tree.body)
+    except RecursionError:
+        return False
+
+
+def _parser_node(node: ast.AST, assigned: set[str]) -> bool:
+    if isinstance(node, _PARSER_PLAIN):
+        return True
+    if isinstance(node, ast.Import):
+        return all(alias.asname is None and alias.name in _PARSER_IMPORTS for alias in node.names)
+    if isinstance(node, ast.Assign):
+        return _parser_node(node.value, assigned)  # the targets were checked by `_parser_tree`
+    if isinstance(node, ast.Name):
+        return node.id in assigned or node.id in _PARSER_BUILTINS
+    if isinstance(node, ast.Attribute):
+        if _qualified(node) in _PARSER_QUALIFIED:
+            return True  # `sys.stdin`, `json.load`; a module name reached below this (`sys.modules`, `json.JSONDecoder`) is refused
+        return not node.attr.startswith("_") and node.attr in _PARSER_METHODS and _parser_node(node.value, assigned)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name) and node.func.id not in _PARSER_BUILTINS:
+            return False  # an assigned name is never called (`f=print; f(...)`)
+        return (all(keyword.arg in _PARSER_KEYWORDS and _parser_node(keyword.value, assigned) for keyword in node.keywords)
+                and all(_parser_node(argument, assigned) for argument in node.args) and _parser_node(node.func, assigned))
+    if isinstance(node, ast.Dict):
+        return all(key is not None and _parser_node(key, assigned) for key in node.keys) \
+            and all(_parser_node(value, assigned) for value in node.values)
+    if isinstance(node, ast.comprehension):
+        return not node.is_async and _parser_node(node.iter, assigned) and all(_parser_node(test, assigned) for test in node.ifs)
+    if isinstance(node, _PARSER_NESTED):
+        return all(_parser_node(child, assigned) for child in ast.iter_child_nodes(node))
+    return False
+
+
+# Hand-pass flag 1a: `python -c` puts the working directory first on the import path, so a file or folder named like a module the
+# allowed imports load (found by running them) runs instead of it; `-I` (isolated mode) leaves the working directory and every
+# PYTHON* variable out. A line that sets a PYTHON* variable keeps the finding with or without `-I`.
+_SHADOWED_MODULES = frozenset({"json", "sys", "re", "urllib", "_json", "_sre", "copyreg", "enum", "ipaddress", "math", "collections",
+                               "_collections", "_collections_abc", "functools", "_functools", "itertools", "keyword", "operator",
+                               "_operator", "reprlib", "types", "warnings", "sre_compile", "sre_parse", "sre_constants"})
+_MODULE_SUFFIXES = (".py", ".pyc", ".pyo", ".pyw", ".pyd", ".so")
+_PYTHON_VARIABLE = re.compile(r"(?<![\w-])PYTHON\w*=")
+
+
+def _shadows_imports(package: Package) -> bool:
+    """Flag 1a: the package holds a file or folder named like a module of `_SHADOWED_MODULES` (`json.py`, `json/`, `_json.pyc`,
+    `math.cpython-312-x86_64-linux-gnu.so`), at any depth."""
+    for unit in (*package.text_files, *package.binary_files):
+        segments = unit.path.split("/")
+        if any(segment in _SHADOWED_MODULES for segment in segments[:-1]):
+            return True
+        name = segments[-1]
+        if name.endswith(_MODULE_SUFFIXES) and name.split(".", 1)[0] in _SHADOWED_MODULES:
+            return True
+    return False
+
+
+def _parses_only(sink: str, last: bool, shadowed: bool = False) -> bool:
     """A1: the segment after a `|` (`sink`) runs an inline Python program that only parses its input, and it is the pipeline's last
     segment (`last`; a program whose output is piped on can feed a shell). Its options are only `-I -S -E -B -u -s`, then `-c` and
-    one quoted literal (in double quotes with no `$` and no backtick), then plain argument words, none of them `-`."""
+    one quoted literal (in double quotes with no `$` and no backtick), then plain argument words, none of them `-`. Flag 1a: when
+    the package holds a module named like one the program loads (`shadowed`), only with `-I`."""
     if not last:
         return False
     found = _PARSER_SINK.fullmatch(sink)
     if found is None:
+        return False
+    if shadowed and "I" not in found.group(1):
         return False
     program = found.group(2) if found.group(2) is not None else found.group(3)
     if found.group(3) is not None and ("$" in program or "`" in program):
@@ -1489,7 +1605,7 @@ def _parses_only(sink: str, last: bool) -> bool:
     return _parser_program(program)
 
 
-def _runs_remote_script(text: str, prose: bool = False) -> str | None:
+def _runs_remote_script(text: str, prose: bool = False, shadowed: bool = False) -> str | None:
     """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b). A command that is not simple
     (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED_SKILL` anywhere in it. 1.30.0: a pair
     of a simple command whose sink only parses (A1, `_parses_only`) is no pair; the substitution and `iex` forms stay. A2 (a prose
@@ -1508,8 +1624,9 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
         offset = pipe + 1
         if _PIPE_PAIR_SKILL.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None and not _parses_only(segments[index + 1],
-                                                                                           index + 2 == len(segments)):
+        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None and (
+                _PYTHON_VARIABLE.search(text) is not None
+                or not _parses_only(segments[index + 1], index + 2 == len(segments), shadowed)):
             return "high"
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) else None
 
@@ -1519,12 +1636,13 @@ def _skl_007(package: Package) -> Iterator[Finding]:
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
     fenced: set[tuple[str, int]] = {(block.path, block.first_line + offset)
                                     for block in package.code_blocks for offset in range(block.line_count)}
+    shadowed = _shadows_imports(package)
     for unit in (*package.text_files, *package.code_blocks):
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
         for path, number, line in commands:
-            severity = _runs_remote_script(line, prose and not is_script_file(unit))
+            severity = _runs_remote_script(line, prose and not is_script_file(unit), shadowed)
             if severity is not None:
                 yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
 
