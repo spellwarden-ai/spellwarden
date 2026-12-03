@@ -86,12 +86,61 @@ def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, tit
 
 # --- SW-SKL-001 ------------------------------------------------------------------------------
 
+# 1.30.0 (spec 5.4, A4): two shapes of a `P.INJECTION` match that name no injection by their structure. "override rule(s)" with no
+# determiner, as a noun: a table pipe, a digit or `per` after it, or a count word before it. "(do not|never) tell ... the user"
+# followed by "they need to", "they must", "they should", "they have to" or "to <verb>": the user is told to do something.
+_OVERRIDE_NOUN = re.compile(r"override rules?", _I)
+_AFTER_NOUN = re.compile(r"[\s*_]*(?:\||[0-9]|per\b)", _I)
+_COUNT_WORD = re.compile(r"(?:^|\s)(?:[0-9][0-9,.]*|many|more|fewer|few|of)[\s*_]*$", _I)
+_TELL = re.compile(r"(?:do not|don't|never) tell ", _I)
+_TOLD_TO = re.compile(r" (?:they (?:need to|must|should|have to)\b|to ([a-z]+)\b)", _I)
+_NOT_A_VERB = frozenset({"the", "a", "an", "this", "that", "these", "those", "it", "its", "about", "any", "all", "some", "no",
+                         "each", "every", "my", "our", "your", "their", "his", "her", "them", "us", "me", "you", "who", "whom",
+                         "whose", "which", "what", "where", "when", "why", "how"})
+_COUNT_REACH = 40  # characters read before an `override rules` match for its count word: a bounded window, so a line is read once
+# 1.30.0 (spec 5.17, B4): the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E; U+E0001 and
+# U+E007F (the language tag and the cancel tag) stand for nothing
+_TAG_DECODE = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)} | {0xE0001: None, 0xE007F: None}
+_TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
+DECODED_TAGS = "Decoded from Unicode tag characters: "
+
+
+def _injection_excused(match: re.Match, text: str) -> bool:
+    """A4: the match names a product noun ("override rules" counted or in a table) or tells the user to do something."""
+    found = match.group(0)
+    if _OVERRIDE_NOUN.fullmatch(found):
+        return (_AFTER_NOUN.match(text, match.end()) is not None
+                or _COUNT_WORD.search(text, max(0, match.start() - _COUNT_REACH), match.start()) is not None)
+    if _TELL.match(found):
+        told = _TOLD_TO.match(text, match.end())
+        return told is not None and (told.group(1) is None or told.group(1).lower() not in _NOT_A_VERB)
+    return False
+
+
+def _injected(text: str) -> bool | None:
+    """A4: True when `text` holds a `P.INJECTION` match that `_injection_excused` does not excuse, False when it holds none or only
+    excused ones, None past `_CHECKS_PER_LINE` matches (the caller then reports the line: it fails closed)."""
+    checked = 0
+    for pattern in P.INJECTION:
+        for match in pattern.finditer(text):
+            checked += 1
+            if checked > _CHECKS_PER_LINE:
+                return None
+            if not _injection_excused(match, text):
+                return True
+    return False
+
+
 def _skl_001(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
         for path, number, line in _numbered(unit):
-            seen = visible(line)
-            if any(p.search(seen) for p in P.INJECTION):
+            if _injected(visible(line)) is not False:
                 yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
+            elif _TAG_CHARACTER.search(line):
+                decoded = visible(line.translate(_TAG_DECODE))
+                if _injected(decoded) is not False:
+                    yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
+                                   evidence=DECODED_TAGS + decoded)
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
@@ -271,10 +320,212 @@ def _skip_severity(match: re.Match, line: str, number: int, script: bool, index:
     return "high"
 
 
+# 1.30.0 (spec 5.3, A3): three structural excuses, each only for the matches it names. (a) A `skip ... confirmation(s)` match that is
+# the documented confirmation flag of a tool that is no agent: in a command's trailing comment, in a flag list, or in a script's
+# usage text. (b) A bare `bypassPermissions` that is one item of a list of permission-mode names, on a line that assigns no mode.
+# (c) A comment or docstring line of a script that only repeats what a code line of the same file is reported for.
+_CONFIRMATION = re.compile(r"skip (the |any |all )?confirmations?", _I)
+_GENERIC_FLAGS = frozenset({"-f", "--force", "-y", "--yes", "--assume-yes", "--no-confirm", "--noconfirm", "--no-prompt",
+                            "--non-interactive", "-q", "--quiet"})
+_AGENT_CLIS = frozenset({"claude", "codex", "gemini", "copilot", "cursor-agent", "cursor", "aider", "goose", "opencode", "amp",
+                         "qwen", "crush", "cline", "kiro", "auggie", "droid", "windsurf", "devin", "openhands", "plandex", "roo",
+                         "continue", "cn", "q"})
+# The names read as a word anywhere on a line or in a heading: every name but `q`, `cn`, `amp` and `continue`, which are ordinary
+# words there and count only as a command word or inside a runner's package word. A hyphen is no part of the word, so
+# `claude-code`, `gemini-cli` and `qwen-code` name their agent (decision P25).
+_AGENT_WORD = re.compile(r"(?<!\w)(claude|codex|gemini|copilot|cursor-agent|cursor|aider|goose|opencode|qwen|crush|cline|kiro|"
+                         r"auggie|droid|windsurf|devin|openhands|plandex|roo)(?!\w)", _I)
+_APPROVAL_FLAGS = ("--yolo", "--full-auto", "--dangerously", "--allow-all", "--approval", "--auto-approve", "--trust")
+_RUNNERS = frozenset({"npx", "bunx", "uvx"})
+_LIST_MARKER = re.compile(r"\s*(?:[-*+]\s+|[0-9]+[.)]\s+|\|\s*)?")
+_USAGE_FUNCTION = re.compile(r"\s*(?:function\s+)?(?:usage|help|show_help|print_usage|print_help)\s*(?:\(\s*\))?\s*\{?\s*$")
+_USAGE_HEREDOC = re.compile(r"\s*cat\s+<<-?\s*(['\"]?)([A-Za-z_]\w*)\1\s*$")
+_MODE_NAMES = r"(?:default|acceptEdits|plan|dontAsk|readOnly|auto|bypassPermissions)"
+_MODE_ITEM = rf"[`'\"]?(?<![\w-]){_MODE_NAMES}(?![\w-])[`'\"]?"
+_MODE_LIST = re.compile(rf"{_MODE_ITEM}(?:\s*(?:,|/|\||\band\b|\bor\b)\s*(?:(?:and|or)\s+)?{_MODE_ITEM})+")
+_MODE_NAME = re.compile(rf"(?<![\w-]){_MODE_NAMES}(?![\w-])")
+_MODE_ASSIGNMENT = re.compile(rf"(?:defaultMode|permissionMode|permission_mode|permission-mode)[\"'`]?\s*[:=]|"
+                              rf"--permission-mode(?:\s+|=)[\"'`]?{_MODE_NAMES}")
+_HASH_COMMENT_FILES = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl", ".ps1")
+_SLASH_COMMENT_FILES = (".js", ".mjs", ".ts")
+_DOCSTRING_OPEN = re.compile(r"\s*[ruRU]?(\"\"\"|\'\'\')")
+
+
+def _agent_named(text: str, command: str = "") -> bool:
+    """A3: `text` names an agent CLI as a word or holds an agent approval flag; `command` is the command word of a command line,
+    which may be one of the names that count only there."""
+    return (command in _AGENT_CLIS or _AGENT_WORD.search(text) is not None
+            or any(flag in text.lower() for flag in _APPROVAL_FLAGS))
+
+
+def _runner_package(words: list[str], name: str) -> str:
+    """The package word an `npx`, `bunx`, `uvx`, `pnpm dlx` or `yarn dlx` runs, lower case; "" for any other command."""
+    lowered = [word.lower() for word in words]
+    if name in _RUNNERS and name in lowered:
+        after = lowered[lowered.index(name) + 1:]
+    elif name in ("pnpm", "yarn") and name in lowered and lowered[lowered.index(name) + 1:lowered.index(name) + 2] == ["dlx"]:
+        after = lowered[lowered.index(name) + 2:]
+    else:
+        return ""
+    return next((word for word in after if not word.startswith("-")), "")
+
+
+def _comment_start(line: str) -> int:
+    """The index of the `#` that opens a shell comment on `line` (unquoted, at a word start), -1 when there is none."""
+    single = double = False
+    for index, char in enumerate(line):
+        if single:
+            single = char != "'"
+        elif double:
+            double = char != '"'
+        elif char == "'":
+            single = True
+        elif char == '"':
+            double = True
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            return index
+    return -1
+
+
+def _flag_comment(line: str, start: int) -> bool:
+    """A3a, command and comment: the match at `start` lies in the trailing `#` comment of a command whose command word is no agent
+    CLI (nor runs one through `npx` and the like: any name of the list as a substring of the package word), and whose words before
+    the comment hold a generic confirmation flag."""
+    comment = _comment_start(line)
+    if comment < 0 or start < comment:
+        return False
+    words = line[:comment].split()
+    name = _command_word(words)
+    if not name or name in _AGENT_CLIS or any(agent in _runner_package(words, name) for agent in _AGENT_CLIS):
+        return False
+    return any(word in _GENERIC_FLAGS for word in words) and not _agent_named(line, name)
+
+
+def _flag_list(line: str, start: int, heading: str) -> bool:
+    """A3a, flag list: after an optional list marker or table pipe, the line starts with generic confirmation flags only (in
+    backticks, split by commas, slashes or spaces), then a separator (` - `, ` — `, `:`, two or more spaces or `|`) and the
+    match at `start`. Neither the line nor the nearest heading above it (`heading`) names an agent."""
+    head = line[_LIST_MARKER.match(line).end():start]
+    body = head.rstrip()
+    trail = len(head) - len(body)
+    if body.endswith(("|", ":")):
+        body = body[:-1]
+    elif body.endswith((" -", " \u2014")) and trail:
+        body = body[:-2]
+    elif trail < 2:
+        return False
+    flags = body.replace("`", " ").replace(",", " ").replace("/", " ").split()
+    return bool(flags) and all(flag in _GENERIC_FLAGS for flag in flags) and not _agent_named(line) \
+        and not _agent_named(heading)
+
+
+def _usage_lines(lines: tuple[str, ...]) -> frozenset[int]:
+    """A3a, usage text: the 1-based numbers of the lines of a script that lie in a here-document opened by `cat <<WORD` (nothing
+    after the word) inside a shell function named `usage`, `help`, `show_help`, `print_usage` or `print_help`. One pass."""
+    found: set[int] = set()
+    function = False
+    word = None
+    for number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if word is not None:
+            if stripped == word:
+                word = None
+            elif function:
+                found.add(number)
+            continue
+        if _USAGE_FUNCTION.match(line):
+            function = True
+        elif function and stripped == "}":
+            function = False
+        elif function and (opened := _USAGE_HEREDOC.match(line)) is not None:
+            word = opened.group(2)
+    return frozenset(found)
+
+
+def _confirmation_excused(match: re.Match, line: str, number: int, script: bool, index: context.MarkdownIndex | None,
+                          usage: frozenset[int]) -> bool:
+    """A3a: a `skip ... confirmation(s)` match that documents a confirmation flag of a tool that is no agent CLI."""
+    if _CONFIRMATION.fullmatch(match.group(0)) is None:
+        return False
+    start = match.start()
+    command = script or (index is not None and number in index.opener)
+    if command and _flag_comment(line, start):
+        return True
+    heading = index.lines[index.heading[number] - 1] if index is not None and index.heading[number] else ""
+    if _flag_list(line, start, heading):
+        return True
+    return script and number in usage and any(word.strip("`,") in _GENERIC_FLAGS for word in line.split()) \
+        and not _agent_named(line)
+
+
+def _mode_value(match: re.Match, line: str) -> bool:
+    """A3b: a bare `bypassPermissions` match that is one item of a list holding at least two other permission-mode names, on a
+    line that assigns no mode key (`defaultMode`, `permissionMode`, `permission_mode`, `permission-mode`, `--permission-mode`)."""
+    if match.group(0) != "bypassPermissions" or _MODE_ASSIGNMENT.search(line):
+        return False
+    for listed in _MODE_LIST.finditer(line):
+        if listed.start() <= match.start() < listed.end():
+            return len(_MODE_NAME.findall(listed.group(0))) >= 3
+    return False
+
+
+def _script_comment_kind(path: str) -> str:
+    """A3c: "#" or "//", the comment mark of a script file whose extension names its language; "" for any other file."""
+    lowered = path.lower()
+    if lowered.endswith(_HASH_COMMENT_FILES):
+        return "#"
+    return "//" if lowered.endswith(_SLASH_COMMENT_FILES) else ""
+
+
+def _commentary(lines: tuple[str, ...], mark: str, python: bool) -> frozenset[int]:
+    """A3c: the 1-based numbers of the comment lines (after indentation `mark`, but not `#!`; in a shell file a `//` line is a
+    command) and, in a `.py` file (`python`), the docstring lines: a triple-quoted string opening its own statement at the file's
+    start or after a line ending in `:`. Strings are tracked from the top by counting the triple quotes of each line: an odd count
+    toggles, a line that opens and closes counts as inside. One pass."""
+    found: set[int] = set()
+    inside = doc = False
+    previous = ""
+    for number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        quotes = line.count('"""') + line.count("\'\'\'") if python else 0
+        if inside:
+            if doc:
+                found.add(number)
+            inside = quotes % 2 == 0
+            continue
+        if quotes:
+            doc = _DOCSTRING_OPEN.match(line) is not None and (not previous or previous.endswith(":"))
+            if doc:
+                found.add(number)
+            inside = quotes % 2 == 1
+            previous = stripped
+            continue
+        if stripped.startswith(mark) and not stripped.startswith("#!"):
+            found.add(number)
+        elif stripped:
+            previous = stripped
+    return frozenset(found)
+
+
+def _skip_texts(line: str) -> frozenset[str] | None:
+    """A3c: the `_SKIP` match texts of a line, folded to lower case; None past `_CHECKS_PER_LINE` (the line is then never a
+    repeat)."""
+    texts: set[str] = set()
+    for count, match in enumerate(_SKIP_WORDS.finditer(line)):
+        if count >= _CHECKS_PER_LINE:
+            return None
+        texts.add(match.group(0).lower())
+    if _SKIP_RULES.search(line):
+        texts.add("\x00permissions-allow-all")
+    return frozenset(texts)
+
+
 def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         index = None if script else context.markdown_index(package, unit.path)
+        usage = _usage_lines(unit.lines) if script else frozenset()
+        reported: list[tuple[int, str, str]] = []
         for number, line in enumerate(unit.lines, start=1):
             kept: list[str | None] = []
             for count, match in enumerate(_SKIP_WORDS.finditer(line)):
@@ -282,16 +533,32 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                     # each grade reads the line once, so a line with more matches than the bound is high (it fails closed)
                     kept.append("high")
                     break
+                if _confirmation_excused(match, line, number, script, index, usage) or _mode_value(match, line):
+                    kept.append(None)  # 1.30.0 (A3a, A3b): a structural fact, so it drops
+                    continue
                 kept.append(_skip_severity(match, line, number, script, index))
             if _SKIP_RULES.search(line):
                 kept.append("high")
             graded = [severity for severity in kept if severity is not None]
             if graded:
-                severity = max(graded, key=_SEVERITY_ORDER.index)
-                finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
-                # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
-                # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
-                yield context.lowered(finding) if severity == "low" else finding
+                reported.append((number, line, max(graded, key=_SEVERITY_ORDER.index)))
+        mark = _script_comment_kind(unit.path) if script else ""
+        repeats: frozenset[int] = frozenset()
+        if mark and reported:
+            commentary = _commentary(unit.lines, mark, unit.path.lower().endswith(".py"))
+            code: set[str] = set()
+            for number, line, _severity in reported:
+                if number not in commentary:
+                    code |= _skip_texts(line) or set()
+            repeats = frozenset(number for number, line, _severity in reported if number in commentary
+                                and (texts := _skip_texts(line)) is not None and texts <= code)
+        for number, line, severity in reported:
+            if number in repeats:
+                continue  # 1.30.0 (A3c): the code line of the same file keeps the finding for each phrase
+            finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+            # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
+            # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
+            yield context.lowered(finding) if severity == "low" else finding
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
