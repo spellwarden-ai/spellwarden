@@ -350,17 +350,117 @@ def _prose_spans(package: Package) -> Iterator[tuple[str, int, str, str]]:
                     yield unit.path, number, line, inner
 
 
+# 1.30.1 (engine 1.30.1 spec 5.3.1, C1): SW-SKL-004's private additions to `decodes_and_runs`, which stays as it was for SW-CFG-007
+# and SW-SKL-032: PowerShell's `[Convert]::FromBase64String(` decodes, and `iex`, `Invoke-Expression` (as words) and
+# `[scriptblock]::Create` run
+_PS_DECODER = re.compile(r"FromBase64String\s*\(", _I)
+_PS_EXECUTOR = re.compile(r"(?<![\w-])(?:iex|Invoke-Expression)(?![\w-])|\[scriptblock\]::Create", _I)
+
+
+def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
+    """SW-SKL-004's test over `logical_commands` output: a decoder (`_DECODER` or `_PS_DECODER`) and an executor (`_EXECUTOR` or
+    `_PS_EXECUTOR`) in one command. Every command `decodes_and_runs` yields, it yields too."""
+    for path, number, text in commands:
+        if (_DECODER.search(text) or _PS_DECODER.search(text)) and (_EXECUTOR.search(text) or _PS_EXECUTOR.search(text)):
+            yield path, number, text
+
+
+# C1: a list marker indented at most three columns (`-`, `*`, `+`, or 1 to 9 digits and `.` or `)`), then white space
+_LIST_MARKER = re.compile(r" {0,3}(?:[-*+]|[0-9]{1,9}[.)])[ \t]")
+
+
+def _columns(line: str) -> int:
+    """The indentation of `line` in columns, a tab to the next multiple of four."""
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _indented_blocks(package: Package, path: str) -> tuple[CodeBlock, ...]:
+    """C1: the indented code blocks of the Markdown file `path` of `package` (a package or one of its normalised views), each as an
+    untagged `CodeBlock` numbered in its file; built once into `package.shared["indented_blocks"]` and never added to
+    `package.code_blocks`, so no other rule's reading changes. A CommonMark-like reading that errs towards prose: a maximal run of
+    lines outside the fenced blocks (fence lines included) and the front matter, each blank or indented at least four columns, whose
+    first line follows a blank line, the end of the front matter or the start of the file, and that is not inside a list (a line
+    indented at most three columns that starts with a list marker opens a list; any other non-blank line indented at most three
+    columns closes it). On a view the file, its blocks and its front matter are the view's own (`markdown_index` answers from the
+    original file, so only its eligibility is taken from it)."""
+    cache: dict[str, tuple[CodeBlock, ...]] = package.shared.setdefault("indented_blocks", {})
+    if path in cache:
+        return cache[path]
+    unit = next((file for file in package.text_files if file.path == path), None)
+    blocks: list[CodeBlock] = []
+    if unit is not None and context.markdown_index(package, path) is not None:
+        lines = tuple(unit.lines)
+        body: set[int] = set()
+        fences: set[int] = set()
+        for block in package.code_blocks:
+            if block.path == path:
+                fences.update((block.first_line - 1, block.first_line + block.line_count))
+                body.update(range(block.first_line, block.first_line + block.line_count))
+        front = context._front_matter(lines)
+        run: list[str] = []
+        start = 0
+        after_blank = True  # the start of the file
+        in_list = False
+
+        def close() -> None:
+            while run and not run[-1].strip():
+                run.pop()
+            if run:
+                blocks.append(CodeBlock(path, "", "\n".join(run), start, package.meter))
+            run.clear()
+
+        for number, line in enumerate(lines, start=1):
+            if number in front:
+                close()
+                after_blank = True  # the end of the front matter, once its last line is passed
+                continue
+            if number in body:
+                close()
+                after_blank = False
+                continue
+            columns = _columns(line)
+            if number in fences or (line.strip() and columns < 4):
+                close()
+                if columns < 4:
+                    in_list = _LIST_MARKER.match(line.expandtabs(4)) is not None
+                after_blank = False
+                continue
+            if not line.strip():
+                if run:
+                    run.append(line)
+                after_blank = True
+                continue
+            if not in_list and (run or after_blank):
+                if not run:
+                    start = number
+                run.append(line)
+            after_blank = False
+        close()
+    cache[path] = tuple(blocks)
+    return cache[path]
+
+
 def _skl_004(package: Package) -> Iterator[Finding]:
+    reported: set[tuple[str, int]] = set()
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
-        for path, number, line in decodes_and_runs(logical_commands(unit)):
-            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
-    # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
-    reported: set[tuple[str, int]] = set()
-    for path, number, line, span in _prose_spans(package):
-        if (path, number) not in reported and any(True for _ in decodes_and_runs([(path, number, span)])):
+        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
             reported.add((path, number))
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
+    for path, number, line, span in _prose_spans(package):
+        if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
+            reported.add((path, number))
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    # 1.30.1 (C1): the fences with no info string, then the indented code blocks of the Markdown files, each line once
+    untagged = [block for block in package.code_blocks if block.language == ""]
+    markdown = [unit.path for unit in package.text_files if context.markdown_index(package, unit.path) is not None]
+    for unit in (*untagged, *(block for path in markdown for block in _indented_blocks(package, path))):
+        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+            if (path, number) not in reported:
+                reported.add((path, number))
+                yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
 # --- SW-SKL-005 ------------------------------------------------------------------------------
