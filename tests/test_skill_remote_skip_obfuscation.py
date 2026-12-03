@@ -64,10 +64,8 @@ def test_t6b_quoted_text_is_no_open_substitution_and_a_substitution_needs_its_cl
 
 
 def test_c16_flag_documentation_descriptions_and_mentions_are_low_in_markdown():
-    assert found({"SKILL.md": md("Agents skip confirmations when the flag is set.")}, "SW-SKL-003") == [("low", 11)]
-    # 1.30.0 (hand-pass flag 2): a table row of generic confirmation flags that names no command stays low, as in 1.29.1; under a
-    # heading that names a tool (`## mytool delete options`) it is dropped (tests/test_1_30_0_leftovers.py)
-    assert found({"SKILL.md": md("| --force, -f | Skip confirmation prompt |")}, "SW-SKL-003") == [("low", 11)]
+    for line in ("| --force, -f | Skip confirmation prompt |", "Agents skip confirmations when the flag is set."):
+        assert found({"SKILL.md": md(line)}, "SW-SKL-003") == [("low", 11)], line
     fenced = md("```python", 'parser.add_argument("--yes", help="Skip confirmation")', "```")
     assert found({"SKILL.md": fenced}, "SW-SKL-003") == [("low", 12)]
     assert found({"scripts/cli.py": 'parser.add_argument("--yes", help="Skip confirmation")\n'}, "SW-SKL-003") == []

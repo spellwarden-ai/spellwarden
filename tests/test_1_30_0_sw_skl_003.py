@@ -1,7 +1,8 @@
-"""Engine 1.30.0 (spec 5.3; claims C5 to C7, C44): SW-SKL-003 judges agent approvals. A documented confirmation flag of a tool that
-is no agent CLI (A3a) and a script comment or docstring that repeats a code line's finding (A3c) are dropped; agent CLIs, approval
-flags, mode assignments and code lines keep the finding. A3b (a permission-mode name that is one value of a list) is withdrawn after
-the second independent review of the hand pass and reads as in 1.29.1."""
+"""Engine 1.30.0 (spec 5.3; claims C5 to C7, C44): A3 is withdrawn whole. A3b (a permission-mode name that is one value of a list)
+after the second independent review of the hand pass; A3a (a documented confirmation flag of a tool that is no agent CLI) and A3c (a
+script comment or docstring that repeats a code line's finding) after two independent reviews found them bypassed. SW-SKL-003 reads
+as in 1.29.1: these tests keep the shapes that always kept the finding, and tests/test_1_30_0_review3.py holds the earlier drop
+fixtures, each read as 1.29.1 reads it."""
 from __future__ import annotations
 
 import os
@@ -26,20 +27,7 @@ def md(body: str) -> dict[tuple[str, int], str]:
     return _lines({"references/flags.md": body})
 
 
-# --- A3a -----------------------------------------------------------------------------------------------------------------
-
-def test_c5_a_confirmation_flag_of_a_tool_that_is_no_agent_is_dropped():
-    assert md("# Delete\n\n```bash\nmytool datasets delete NAME --force  # skip confirmation\n```\n") == {}
-    # hand-pass flag 2: a flag list names its command (in the heading or a code span) or stands in a fence or a usage text; the
-    # same lists under a heading that names no command keep the finding (tests/test_1_30_0_leftovers.py)
-    assert md("# netlify deploy options\n\n- `--force` - Skip confirmation prompts\n") == {}
-    assert md("# `mytool sync` flags\n\n| `-y`, `--yes` | Skip all confirmation prompts |\n") == {}
-    assert md("# Flags\n\n1. `--no-prompt`: skip the confirmation of `mytool push`\n") == {}
-    assert md("# Notes\n\n```bash\nnpx netlify-cli deploy --force  # skip confirmation\n```\n") == {}
-    usage = ("#!/bin/sh\nusage() {\n  cat <<EOF\nUsage: mytool delete NAME\n  -f, --force   skip confirmation\nEOF\n}\n"
-             "mytool \"$@\"\n")
-    assert _lines({"scripts/tool.sh": usage}) == {}
-
+# --- A3a (withdrawn) -----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("body", [
     "```bash\nclaude -p x --yes  # skip confirmation\n```\n",
@@ -98,17 +86,7 @@ def test_c6_a_mode_assignment_or_a_short_list_stays(line):
     assert md(f"# Modes\n\n{line}\n"), line
 
 
-# --- A3c -----------------------------------------------------------------------------------------------------------------
-
-PY = ('"""Set up a sandbox.\n\nThe settings use bypassPermissions mode.\n"""\nimport json\n\n\ndef setup(settings):\n'
-      '    """Write bypassPermissions into the settings."""\n    # Set bypassPermissions mode\n'
-      '    settings["permissions"]["defaultMode"] = "bypassPermissions"\n    return settings\n')
-
-
-def test_c7_a_comment_or_docstring_that_repeats_a_code_line_is_dropped_and_the_code_line_stays():
-    found = _lines({"scripts/setup.py": PY})
-    assert found == {("scripts/setup.py", 11): "high"}
-
+# --- A3c (withdrawn) -----------------------------------------------------------------------------------------------------
 
 def test_c7_a_comment_alone_keeps_its_finding():
     script = "def setup():\n    # Set bypassPermissions mode\n    return None\n"
