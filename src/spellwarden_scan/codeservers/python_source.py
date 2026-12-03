@@ -72,6 +72,7 @@ class _Module:
         self.imported: Counter[str] = Counter()  # the bindings of a name that are imports
         self.imports = False  # a framework module is imported
         self.changed: set[str] = set()  # the names whose value the file changes in place
+        self.links: list[tuple[list[str], list[ast.expr]]] = []  # (names bound, the expressions they are bound from)
         for index, node in enumerate(ast.walk(tree)):
             if index % 4096 == 0:
                 _check(deadline)
@@ -82,6 +83,7 @@ class _Module:
             while isinstance(value, ast.Name) and value.id not in self.changed:
                 self.changed.add(value.id)
                 value = self.values.get(value.id)
+        self.suspects = self._suspects()
 
     def _count(self, names: list[str]) -> None:
         self.counts.update(names)
@@ -90,14 +92,22 @@ class _Module:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 self._count(_targets(target))
+            self.links.append(([name for target in node.targets for name in _targets(target)], [node.value]))
             if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 self.values[node.targets[0].id] = node.value
         elif isinstance(node, ast.AnnAssign):
             self._count(_targets(node.target))
+            if node.value is not None:
+                self.links.append((_targets(node.target), [node.value]))
             if isinstance(node.target, ast.Name) and node.value is not None:
                 self.values[node.target.id] = node.value
         elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension, ast.NamedExpr)):
             self._count(_targets(node.target))
+            source = node.iter if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) else node.value
+            self.links.append((_targets(node.target), [source]))
+        elif isinstance(node, ast.ClassDef):
+            self._count([node.name])
+            self.links.append(([node.name], [*node.bases, *(keyword.value for keyword in node.keywords)]))
         elif isinstance(node, ast.withitem) and node.optional_vars is not None:
             self._count(_targets(node.optional_vars))
         elif isinstance(node, ast.Delete):
@@ -145,17 +155,77 @@ class _Module:
             self.imported[bound] += 1
             self.origins.setdefault(bound, set()).add(origin)
 
-    def origin(self, node: ast.expr) -> str | None:
+    def origin(self, node: ast.expr, hops: int = 0) -> str | None:
         """The dotted path an expression names through the imports (`mcp.MCPServerStdio` with `from agents import mcp` is
-        `agents.mcp.MCPServerStdio`), when every binding of its first name is an import of one path."""
+        `agents.mcp.MCPServerStdio`), when every binding of its first name is an import of one path, or when its first name is
+        bound once to an expression that names one (`Stdio = MCPServerStdio`, `m = mcp`), followed through at most `MAX_HOPS`
+        names (r1:F4)."""
         if isinstance(node, ast.Attribute):
-            base = self.origin(node.value)
+            base = self.origin(node.value, hops)
             return None if base is None else f"{base}.{node.attr}"
         if isinstance(node, ast.Name):
             origins = self.origins.get(node.id, set())
             if len(origins) == 1 and self.imported[node.id] == self.counts[node.id]:
                 return next(iter(origins))
+            if not origins and self.counts[node.id] == 1 and node.id in self.values and hops < MAX_HOPS:
+                return self.origin(self.values[node.id], hops + 1)
         return None
+
+    def form(self, node: ast.expr) -> tuple[str, str] | None:
+        """`(framework, form)` of the declaration class an expression names, else None."""
+        return FORMS.get(self.origin(node) or "")
+
+    def _suspects(self) -> dict[str, set[str]]:
+        """The names that may stand for a declaration class without naming one statically (r1:F4): bound, by any binding, from
+        an expression that names one other than as the function of a call (`A if env else B`, `partial(A, ...)`, `[A]` looped
+        over, a subclass `class S(A)`), or from a name that may. Their forms, propagated through the names once each."""
+        direct: dict[str, set[str]] = {}
+        readers: dict[str, set[str]] = {}  # a name -> the names bound from an expression that mentions it
+        for names, sources in self.links:
+            forms: set[str] = set()
+            mentioned: set[str] = set()
+            for source in sources:
+                self._mentions(source, forms, mentioned)
+            for name in names:
+                if forms:
+                    direct.setdefault(name, set()).update(forms)
+                for other in mentioned:
+                    readers.setdefault(other, set()).add(name)
+        work = list(direct)
+        while work:
+            name = work.pop()
+            for reader in readers.get(name, ()):
+                new = direct[name] - direct.get(reader, set())
+                if new:
+                    direct.setdefault(reader, set()).update(new)
+                    work.append(reader)
+        return direct
+
+    def _mentions(self, source: ast.expr, forms: set[str], mentioned: set[str]) -> None:
+        """The declaration classes `source` names and the names it mentions, except as the function of a call (the result of
+        `MCPServerStdio(...)` is a server, not the class) and inside a lambda."""
+        stack: list[ast.AST] = [source]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.Lambda):
+                continue
+            if isinstance(node, ast.Call):
+                stack.extend(node.args)
+                stack.extend(keyword.value for keyword in node.keywords)
+                continue
+            if isinstance(node, (ast.Name, ast.Attribute)):
+                found = self.form(node)
+                if found is not None:
+                    forms.add(found[1])
+                if isinstance(node, ast.Name):
+                    mentioned.add(node.id)
+            stack.extend(ast.iter_child_nodes(node))
+
+    def possible_forms(self, callee: ast.expr) -> set[str]:
+        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none)."""
+        if isinstance(callee, ast.Name):
+            return set(self.suspects.get(callee.id, ()))
+        return set()
 
     def resolvable(self, name: str) -> bool:
         return self.counts[name] == 1 and name in self.values and name not in self.changed
@@ -364,9 +434,11 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
         for index, call in enumerate(calls):
             if index % 256 == 0:
                 _check(deadline)
-            form = FORMS.get(module.origin(call.func) or "")
+            form = module.form(call.func)
             if form is not None:
                 reader.declaration(call, *form)
+            elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over
+                reader.collector.add("", " or ".join(sorted(forms)), line_of(call.lineno), [], ["the declaration class"])
     except (SyntaxError, ValueError) as exc:
         line = getattr(exc, "lineno", None)
         detail = getattr(exc, "msg", None) or str(exc)

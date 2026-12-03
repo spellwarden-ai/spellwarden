@@ -163,6 +163,8 @@ class _Module:
         self.errors: list[Any] = []  # ERROR and MISSING nodes
         self.changed: set[str] = set()  # the names whose value the file changes in place
         self.bindings: list[tuple[int, int]] = []  # the bytes of every import statement and `require`/`import()` declarator
+        self.links: list[tuple[list[str], Any]] = []  # (names bound, the expression they are bound from)
+        self.pending: list[tuple[Any, Any]] = []  # `const { X: Y } = ns`: (the pattern, `ns`), resolved after the walk
         for index, node in enumerate(_walk(root)):
             if index % 4096 == 0:
                 _check(deadline)
@@ -172,9 +174,15 @@ class _Module:
             while value is not None and value.type == "identifier" and _text(value) not in self.changed:
                 self.changed.add(_text(value))
                 value = _unwrap(self.values.get(_text(value)))
+        for pattern, value in self.pending:  # names destructured from a namespace of a framework module (r1:F4)
+            module = self._namespace(value)
+            if module in _MODULES:
+                self._destructured(pattern, module, counted=True)
+        self.suspects = self._suspects()
 
-    def _origin(self, name: str, module: str, export: str | None) -> None:
-        self.counts[name] += 1
+    def _origin(self, name: str, module: str, export: str | None, counted: bool = False) -> None:
+        if not counted:
+            self.counts[name] += 1
         self.imported[name] += 1
         self.origins.setdefault(name, set()).add((module, export))
 
@@ -219,8 +227,13 @@ class _Module:
                 self.counts[_text(name)] += 1
                 if value is not None:
                     self.values[_text(name)] = value
+                    self.links.append(([_text(name)], value))
             else:
                 self.counts.update(_pattern_names(name))
+                if value is not None:
+                    self.links.append((_pattern_names(name), value))
+                    if name.type == "object_pattern" and required is not None and required.type == "identifier":
+                        self.pending.append((name, required))
         elif kind == "call_expression":
             module = _module_of(node)
             if module is not None:
@@ -241,14 +254,20 @@ class _Module:
         elif kind == "arrow_function" and node.child_by_field_name("parameter") is not None:
             self.counts.update(_pattern_names(node.child_by_field_name("parameter")))
         elif kind in ("function_declaration", "generator_function_declaration", "class_declaration", "function_expression",
-                      "class", "generator_function"):
+                      "class", "generator_function", "abstract_class_declaration"):
             name = node.child_by_field_name("name")
             if name is not None:
                 self.counts[_text(name)] += 1
+                heritage = next((child for child in node.children if child.type == "class_heritage"), None)
+                if heritage is not None:  # `class S extends MCPServerStdio`: S may stand for the class
+                    self.links.append(([_text(name)], heritage))
         elif kind in ("assignment_expression", "augmented_assignment_expression"):
             left = node.child_by_field_name("left")
             if left is not None and left.type in ("identifier", "object_pattern", "array_pattern"):
                 self.counts.update(_pattern_names(left))
+                right = node.child_by_field_name("right")
+                if right is not None:
+                    self.links.append((_pattern_names(left), right))
             else:
                 self._change(left)  # `a.b = v`, `a[k] += v`
         elif kind == "update_expression":
@@ -263,6 +282,9 @@ class _Module:
                 self._change(node.child_by_field_name("argument"))
         elif kind == "for_in_statement":
             self.counts.update(_pattern_names(node.child_by_field_name("left")))
+            right = node.child_by_field_name("right")
+            if right is not None:
+                self.links.append((_pattern_names(node.child_by_field_name("left")), right))
 
     def _change(self, node) -> None:
         """Marks the name a member or subscript chain starts at (`a` of `a.b[c].d`) as changed in place."""
@@ -272,39 +294,131 @@ class _Module:
         if node is not None and node.type == "identifier":
             self.changed.add(_text(node))
 
-    def _destructured(self, pattern, framework: str) -> None:
+    def _destructured(self, pattern, framework: str, counted: bool = False) -> None:
+        """The names `const { X: Y } = require(m)` binds to the exports of `m`; `counted` when the walk has counted them already
+        (a pattern destructured from a namespace name, resolved after the walk)."""
         for part in pattern.named_children:
             if part.type == "shorthand_property_identifier_pattern":
-                self._origin(_text(part), framework, _text(part))
+                self._origin(_text(part), framework, _text(part), counted)
             elif part.type == "pair_pattern":
                 key, value = part.child_by_field_name("key"), part.child_by_field_name("value")
                 if value is not None and value.type == "identifier":
-                    self._origin(_text(value), framework, _string(key) if key.type == "string" else _text(key))
-                else:
+                    self._origin(_text(value), framework, _string(key) if key.type == "string" else _text(key), counted)
+                elif not counted:
                     self.counts.update(_pattern_names(value))
-            else:
+            elif not counted:
                 self.counts.update(_pattern_names(part))
 
-    def callee(self, node) -> tuple[str, str] | None:
-        """`(framework, form)` of a declaration class or function `node` names through the imports."""
+    def callee(self, node, hops: int = 0) -> tuple[str, str] | None:
+        """`(framework, form)` of a declaration class or function `node` names through the imports, or through a name declared
+        once with an expression that names one (`const Stdio = MCPServerStdio`, `require(m).MCPServerStdio`), followed through
+        at most `MAX_HOPS` names (r1:F4)."""
         node = _unwrap(node)
         if node is None:
             return None
         if node.type == "identifier":
-            origin = self._imported(_text(node))
-            if origin is None or origin[1] is None:
+            name = _text(node)
+            origin = self._imported(name)
+            if origin is None:
+                if self._alias(name) and hops < MAX_HOPS:
+                    return self.callee(self.initializer(name), hops + 1)
+                return None
+            if origin[1] is None:
                 return None
             module, export = origin
         elif node.type == "member_expression":
-            base, prop = _unwrap(node.child_by_field_name("object")), node.child_by_field_name("property")
-            origin = self._imported(_text(base)) if base is not None and base.type == "identifier" else None
-            if origin is None or origin[1] is not None or prop is None:
+            prop = node.child_by_field_name("property")
+            module = self._namespace(node.child_by_field_name("object"), hops)
+            if module is None or prop is None:
                 return None
-            module, export = origin[0], _text(prop)
+            export = _text(prop)
         else:
             return None
         known = _MODULES.get(module)
         return (known[0], export) if known is not None and export in known[1] else None
+
+    def _alias(self, name: str) -> bool:
+        """A name declared once with an initializer that no import binds: it stands for its initializer."""
+        return not self.origins.get(name) and self.counts[name] == 1 and name in self.values
+
+    def _namespace(self, node, hops: int = 0) -> str | None:
+        """The module an expression stands for as a whole: a namespace or default import, `require(m)`, `await import(m)`, or a
+        name declared once with one of those."""
+        node = _unwrap(node)
+        if node is not None and node.type == "await_expression":
+            node = _unwrap(node.named_children[0]) if node.named_children else None
+        if node is None:
+            return None
+        if node.type == "call_expression":
+            module = _module_of(node)
+            return None if module is None else framework_of(module) or module
+        if node.type != "identifier":
+            return None
+        name = _text(node)
+        origin = self._imported(name)
+        if origin is not None:
+            return origin[0] if origin[1] is None else None
+        if self._alias(name) and hops < MAX_HOPS:
+            return self._namespace(self.initializer(name), hops + 1)
+        return None
+
+    def _suspects(self) -> dict[str, set[str]]:
+        """The names that may stand for a declaration class without naming one statically (r1:F4): bound, by any binding, from
+        an expression that names one other than as the class of a `new` or the function of a call (`env ? A : B`, `[A]`
+        destructured, `class S extends A`, a name assigned twice), or from a name that may. Their forms, propagated through the
+        names once each."""
+        direct: dict[str, set[str]] = {}
+        readers: dict[str, set[str]] = {}
+        for names, source in self.links:
+            forms: set[str] = set()
+            mentioned: set[str] = set()
+            self._mentions(source, forms, mentioned)
+            for name in names:
+                if forms:
+                    direct.setdefault(name, set()).update(forms)
+                for other in mentioned:
+                    readers.setdefault(other, set()).add(name)
+        work = list(direct)
+        while work:
+            name = work.pop()
+            for reader in readers.get(name, ()):
+                new = direct[name] - direct.get(reader, set())
+                if new:
+                    direct.setdefault(reader, set()).update(new)
+                    work.append(reader)
+        return direct
+
+    def _mentions(self, source, forms: set[str], mentioned: set[str]) -> None:
+        """The declaration classes `source` names and the names it mentions, except as the class of a `new` or the function of a
+        call (their result is a server, not the class) and inside a function or a class body."""
+        stack = [source]
+        while stack:
+            node = stack.pop()
+            if node.type in ("arrow_function", "function_expression", "function", "generator_function", "class_body",
+                             "statement_block"):
+                continue
+            if node.type in ("call_expression", "new_expression"):
+                arguments = node.child_by_field_name("arguments")
+                if arguments is not None:
+                    stack.append(arguments)
+                continue
+            if node.type in ("identifier", "member_expression"):
+                try:
+                    found = self.callee(node)
+                except _Unread:
+                    found = None
+                if found is not None:
+                    forms.add(found[1])
+                if node.type == "identifier":
+                    mentioned.add(_text(node))
+            stack.extend(node.children)
+
+    def possible_forms(self, callee) -> set[str]:
+        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none)."""
+        callee = _unwrap(callee)
+        if callee is not None and callee.type == "identifier":
+            return set(self.suspects.get(_text(callee), ()))
+        return set()
 
     def local_names(self) -> list[str]:
         """The names the file binds to a declaration of a framework module (`MCPServerStdio as Stdio`) or to the module itself
@@ -670,13 +784,16 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         tree = _parser(path).parse(content)
         module = _Module(tree.root_node, deadline)
         local = module.local_names()
-        declarations, wrong = [], []
+        declarations, wrong, maybe = [], [], []
         for index, call in enumerate(sorted(module.calls, key=lambda node: node.start_byte)):
             if index % 256 == 0:
                 _check(deadline)
             target = call.child_by_field_name("constructor" if call.type == "new_expression" else "function")
             found = module.callee(target) if target is not None else None
             if found is None:
+                forms = module.possible_forms(target) if target is not None else set()
+                if forms:  # the class is known at run time only: named, never passed over (r1:F4)
+                    maybe.append((call, forms))
                 continue
             # a class is constructed with `new`; `hostedMcpTool` is a function that returns an object, so it gives the same
             # object with `new` or without. A class called without `new` throws before any server exists.
@@ -702,7 +819,10 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         if not module.imports:
             return E.SourceRead(imports=False, document=None, computed=())
         reader = _Reader(module)
-        for call, found in declarations:
+        for call, found in sorted([*declarations, *maybe], key=lambda item: item[0].start_byte):
+            if isinstance(found, set):
+                reader.collector.add("", " or ".join(sorted(found)), _line(call), [], ["the declaration class"])
+                continue
             if module.errors and call.child_by_field_name("arguments") is None:
                 return E.refused("error_region", _line(call), f"the arguments of {found[1]} could not be read")
             if call.has_error:  # an ERROR or MISSING node inside the declaration: a server or a field of it may be lost there

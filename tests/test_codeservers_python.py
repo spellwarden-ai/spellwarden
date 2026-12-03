@@ -331,3 +331,44 @@ def test_read_source_is_exported_and_refuses_a_path_it_has_no_reader_for():
     assert "read_source" in codeservers.__all__ and codeservers.read_source is read_source
     with pytest.raises(ValueError, match="is not a Python, notebook, JavaScript or TypeScript source file"):
         read_source("README.md", b"# agents\n")
+
+
+# --- leftovers of the final review (engine 1.31.0 P6-13) -----------------------------------------------------------------
+
+STDIO_PARAMS = '(params={"command": "npx", "args": ["-y", "sw-fixture-x"]})\n'
+
+
+@pytest.mark.parametrize("binding", [
+    "from agents.mcp import MCPServerStdio\nStdio = MCPServerStdio",
+    "from agents.mcp import MCPServerStdio\nStdio: type = MCPServerStdio",
+    "import agents.mcp\nStdio = agents.mcp.MCPServerStdio",
+    "from agents import mcp\nm = mcp\nStdio = m.MCPServerStdio",
+    "from agents.mcp import MCPServerStdio\nA = MCPServerStdio\nStdio = A",
+])
+def test_a_callee_bound_once_to_a_framework_class_is_a_declaration(binding):
+    # r1:F4
+    assert list(servers(f"{binding}\ns = Stdio{STDIO_PARAMS}")) == ["MCPServerStdio#1"]
+
+
+@pytest.mark.parametrize(("binding", "form"), [
+    ("from agents.mcp import MCPServerStdio, MCPServerSse\nStdio = MCPServerStdio if env else MCPServerSse",
+     "MCPServerSse or MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nimport functools\nStdio = functools.partial(MCPServerStdio, name='x')",
+     "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nStdio = MCPServerStdio\nStdio = MCPServerStdio", "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nclasses = [MCPServerStdio]\nfor Stdio in classes:\n    pass", "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nclass Stdio(MCPServerStdio):\n    pass", "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nA, Stdio = 1, MCPServerStdio", "MCPServerStdio"),
+])
+def test_a_callee_that_may_be_a_framework_class_is_a_computed_declaration(binding, form):
+    # r1:F4: the class is known only at run time, so the declaration is named as not judged, never passed over
+    source = f"{binding}\ns = Stdio{STDIO_PARAMS}"
+    result = read(source)
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(source.count("\n"), form, ("the declaration class",)),)
+
+
+def test_an_instance_of_a_framework_class_called_is_no_declaration():
+    result = read('from agents.mcp import MCPServerStdio\nserver = MCPServerStdio(name="s", params={"command": "npx"})\n'
+                  'server()\nprint(isinstance(server, MCPServerStdio))\n')
+    assert [entry.name for entry in result.document.servers] == ["s"] and result.computed == ()

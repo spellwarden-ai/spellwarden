@@ -311,3 +311,43 @@ def test_a_class_called_without_new_in_a_file_with_an_error_region_makes_the_fil
     result = read_source("a.ts", b'import { MCPServerStdio } from "@openai/agents";\nconst x = { a: 1 b };\n\nconst y = 2;\n'
                                  b'MCPServerStdio({ command: "npx" });\n')
     assert result.error == "error_region" and result.error_line == 5
+
+
+JS_STDIO = '({ command: "npx", args: ["-y", "sw-fixture-x"] });\n'
+
+
+@pytest.mark.parametrize("binding", [
+    'import { MCPServerStdio } from "@openai/agents";\nconst Stdio = MCPServerStdio;',
+    'import { MCPServerStdio } from "@openai/agents";\nconst Stdio = MCPServerStdio as typeof MCPServerStdio;',
+    'import * as oa from "@openai/agents";\nconst Stdio = oa.MCPServerStdio;',
+    'import * as oa from "@openai/agents";\nconst { MCPServerStdio: Stdio } = oa;',
+    'import oa from "@openai/agents";\nconst ns = oa;\nconst { MCPServerStdio: Stdio } = ns;',
+    'const Stdio = require("@openai/agents").MCPServerStdio;',
+    'const { MCPServerStdio: A } = require("@openai/agents");\nconst Stdio = A;',
+])
+def test_a_js_callee_bound_once_to_a_framework_class_is_a_declaration(binding):
+    # r1:F4
+    assert list(servers(f"{binding}\nconst s = new Stdio{JS_STDIO}")) == ["MCPServerStdio#1"]
+
+
+@pytest.mark.parametrize(("binding", "form"), [
+    ('import { MCPServerStdio, MCPServerSSE } from "@openai/agents";\nconst Stdio = env ? MCPServerStdio : MCPServerSSE;',
+     "MCPServerSSE or MCPServerStdio"),
+    ('import { MCPServerStdio } from "@openai/agents";\nlet Stdio = MCPServerStdio;\nStdio = MCPServerStdio;', "MCPServerStdio"),
+    ('import "@openai/agents";\nlet Stdio;\nStdio = require("@openai/agents").MCPServerStdio;', "MCPServerStdio"),
+    ('import { MCPServerStdio } from "@openai/agents";\nclass Stdio extends MCPServerStdio {}', "MCPServerStdio"),
+    ('import { MCPServerStdio } from "@openai/agents";\nconst classes = [MCPServerStdio];\nconst [Stdio] = classes;',
+     "MCPServerStdio"),
+])
+def test_a_js_callee_that_may_be_a_framework_class_is_a_computed_declaration(binding, form):
+    # r1:F4 (and r0:F5 for `let X; X = require(...).MCPServerStdio`)
+    source = f"{binding}\nconst s = new Stdio{JS_STDIO}"
+    result = read(source)
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(source.count("\n"), form, ("the declaration class",)),)
+
+
+def test_a_js_instance_of_a_framework_class_called_is_no_declaration():
+    result = read('import { MCPServerStdio } from "@openai/agents";\nconst server = new MCPServerStdio({ name: "s", command: "npx" });\n'
+                  'server.connect();\nconst ok = server instanceof MCPServerStdio;\n')
+    assert [entry.name for entry in result.document.servers] == ["s"] and result.computed == ()
