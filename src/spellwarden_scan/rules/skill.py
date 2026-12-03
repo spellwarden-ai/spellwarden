@@ -1626,40 +1626,26 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
     return {(path, number) for path, number, _text in _exfiltrating_commands(package)}
 
 
-# 1.30.0 (spec 5.5, A5): the places a `P.SECRET_PATHS` match names no file that is sent (the inline curl `-d` literal payload is
-# withdrawn after the security review of the hand pass: bypassed through option arguments and joined short options). SW-SKL-008 keeps its malicious
-# indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps skipping every
-# line of it) and a command is left out at report time only.
+# 1.30.0 (spec 5.5, A5): the place a `P.SECRET_PATHS` match names no file that is sent: a fetch credentials mode (the inline curl
+# `-d` literal payload and the XML namespace name are withdrawn after the security reviews of the hand pass: bypassed through option
+# arguments and joined short options, and through a shell variable named `xmlns` in an MSBuild command). SW-SKL-008 keeps its
+# malicious indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps
+# skipping every line of it) and a command is left out at report time only.
 _FETCH_CREDENTIALS = re.compile(r"credentials\s*:\s*(['\"])(?:include|same-origin|omit)\1", _I)
 # Hand-pass flag 7: the mode is a key (after `{` or `,`, with `:`) inside an object literal that is still open there (a fetch
 # call's options or an object handed to one); a line that also uploads (`-T`, `-F`, `--upload-file`), redirects input (`<`) or
 # runs nc, scp or rsync keeps the finding
 _CREDENTIALS_KEY_BEFORE = re.compile(r"[{,]\s*$")
 _CREDENTIALS_REFUSED = re.compile(r"(?:^|\s)(?:-T|-F|--upload-file)(?:\s|=|$)|<|\bnc\b|\bncat\b|\bnetcat\b|\bscp\b|\brsync\b", _I)
-_XMLNS = re.compile(r"(?<=\s)xmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
-# Hand-pass flag 6: the namespace excuse holds only in a file with an XML data extension, and only for an `xmlns` attribute after
-# white space inside an opened `<name ...` tag (no `>` between the tag's `<` and the attribute)
-_XML_EXTENSIONS = (".xml", ".xsd", ".xsl", ".xslt", ".wsdl", ".svg", ".xaml", ".csproj", ".vbproj", ".fsproj", ".vcxproj",
-                   ".props", ".targets", ".tm7", ".resx", ".config", ".plist", ".nuspec", ".rss", ".atom", ".kml", ".gpx")
-_TAG_START = re.compile(r"<[A-Za-z_]")
 
 
-def _sends_no_file(package: Package, path: str, text: str) -> bool:
+def _sends_no_file(text: str) -> bool:
     """A5: the command holds no `P.MORE_SECRET_PATHS` match, and every `P.SECRET_PATHS` match in it is a fetch credentials mode
-    (`_fetch_option`) or lies inside an `xmlns` attribute value of an XML data file (`_xml_namespaces`). Past `_CHECKS_PER_LINE`
-    matches: False."""
+    (`_fetch_option`). Past `_CHECKS_PER_LINE` matches: False."""
     if P.MORE_SECRET_PATHS.search(text):
         return False
-    namespaces: list[tuple[int, int]] | None = None
     for count, match in enumerate(P.SECRET_PATHS.finditer(text)):
-        if count >= _CHECKS_PER_LINE:
-            return False
-        start = match.start()
-        if _fetch_option(text, start):
-            continue
-        if namespaces is None:
-            namespaces = _xml_namespaces(package, path, text)
-        if not any(begin <= start and match.end() <= end for begin, end in namespaces):
+        if count >= _CHECKS_PER_LINE or not _fetch_option(text, match.start()):
             return False
     return True
 
@@ -1674,29 +1660,9 @@ def _fetch_option(text: str, start: int) -> bool:
             and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _COUNT_REACH), start) is not None)
 
 
-def _xml_namespaces(package: Package, path: str, text: str) -> list[tuple[int, int]]:
-    """A5 fact 3: the spans of the `xmlns` attribute values of `text` when it starts with `<` and stands in an XML data file: a text
-    file that is no script, is not read as Markdown and has an XML data extension (flag 6). Only an attribute after white space
-    inside an opened `<name` tag counts. Never in a fenced block or a script (`xmlns=...` is an assignment there)."""
-    unit = package.file_at(path)
-    if (unit is None or is_script_file(unit) or not path.lower().endswith(_XML_EXTENSIONS) or path in package.markdown_paths
-            or not text.lstrip().startswith("<")):
-        return []
-    spans: list[tuple[int, int]] = []
-    for count, found in enumerate(_XMLNS.finditer(text)):
-        if count >= _CHECKS_PER_LINE:
-            return []
-        opened = text.rfind("<", 0, found.start())
-        if opened == -1 or not _TAG_START.match(text, opened) or text.find(">", opened, found.start()) != -1:
-            continue  # flag 6: not an attribute of an opened tag
-        group = 1 if found.group(1) is not None else 2
-        spans.append((found.start(group), found.end(group)))
-    return spans
-
-
 def _skl_008(package: Package) -> Iterator[Finding]:
     for path, number, text in _exfiltrating_commands(package):
-        if _sends_no_file(package, path, text):
+        if _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
 
