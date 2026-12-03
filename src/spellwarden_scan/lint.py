@@ -63,6 +63,17 @@ def _overlap(percent: int) -> str:
             "load the wrong one: say what sets each apart.")
 
 
+# 1.30.0 (engine 1.30.0 spec 5.20, D1): at most this many folders are named in the note of a group of identical skills
+MAX_GROUP_NAMED = 10
+
+
+def _identical(paths: Sequence[str]) -> str:
+    named = ", ".join(paths[:MAX_GROUP_NAMED])
+    more = f" and {len(paths) - MAX_GROUP_NAMED} more" if len(paths) > MAX_GROUP_NAMED else ""
+    return (f"These {len(paths)} folders hold the same skill (identical SKILL.md): {named}{more}. An agent that loads more than "
+            "one copy sees the same description several times: keep one copy for each agent client, or say what sets each apart.")
+
+
 def single(skill: SkillMeta) -> list[LintNote]:
     """SW-LINT-001 to SW-LINT-003 for one skill, in id order. A missing or blank description gets SW-LINT-001 alone (the other
     two would only repeat it). The length is counted on the description without its outer whitespace, the bound of 1,024 on
@@ -99,28 +110,42 @@ def counted(skills: Sequence[SkillMeta], *, max_per_skill: int | None = MAX_NOTE
             ) -> tuple[list[LintNote], dict[str, int]]:
     """Every note of the four checks over `skills`, sorted by (path, id, other path), and per path the count of notes left
     out by `max_per_skill` (None keeps every note). SW-LINT-004 names both skills: one note on each, naming the other. The
-    single-skill notes (at most three) always fit under the cap; overlap notes past it are counted, never built."""
+    single-skill notes (at most three) always fit under the cap; overlap notes past it are counted, never built. 1.30.0 (engine
+    1.30.0 spec 5.20, D1): skills with the same non-None `digest` (byte-identical `SKILL.md`) form a group; no overlap pair is
+    built between two members of one group, and each group of two or more gets one SW-LINT-004 note on its first path in sorted
+    order, naming the second as `other_path` and all of them (at most `MAX_GROUP_NAMED`) in the message."""
     notes = [note for skill in skills for note in single(skill)]
     kept = {skill.path: 0 for skill in skills}
     for note in notes:
         kept[note.path] += 1
     left_out: dict[str, int] = {}
 
-    def add(path: str, other: str, percent: int) -> None:
+    def add(path: str, other: str, message: str) -> None:
         if max_per_skill is not None and kept[path] >= max_per_skill:
             left_out[path] = left_out.get(path, 0) + 1
             return
         kept[path] += 1
-        notes.append(LintNote("SW-LINT-004", path, _overlap(percent), other))
+        notes.append(LintNote("SW-LINT-004", path, message, other))
 
+    groups: dict[str, set[str]] = {}
+    for skill in skills:
+        if skill.digest is not None:
+            groups.setdefault(skill.digest, set()).add(skill.path)
+    group_of = {path: digest for digest, paths in groups.items() if len(paths) > 1 for path in paths}
     sets = [(skill.path, words(skill.description)) for skill in skills]
     for index, (left_path, left_words) in enumerate(sets):
         for right_path, right_words in sets[index + 1:]:
+            if left_path in group_of and group_of[left_path] == group_of.get(right_path):
+                continue  # one skill in two folders: the group's note says it
             score = similarity(left_words, right_words)
             if left_path != right_path and score >= OVERLAP_MIN:
                 percent = int(score * 100)
-                add(left_path, right_path, percent)
-                add(right_path, left_path, percent)
+                add(left_path, right_path, _overlap(percent))
+                add(right_path, left_path, _overlap(percent))
+    for paths in groups.values():
+        if len(paths) > 1:
+            ordered = sorted(paths)
+            add(ordered[0], ordered[1], _identical(ordered))
     notes.sort(key=lambda note: (note.path, note.id, note.other_path or ""))
     return notes, left_out
 
@@ -130,5 +155,5 @@ def check(skills: Sequence[SkillMeta]) -> list[LintNote]:
     return counted(skills, max_per_skill=None)[0]
 
 
-__all__ = ["DESCRIPTION_MIN", "LINT_IDS", "MAX_NOTES_PER_SKILL", "OVERLAP_MIN", "STOP_WORDS", "TITLES", "USE_WHEN", "check",
-           "counted", "similarity", "single", "words"]
+__all__ = ["DESCRIPTION_MIN", "LINT_IDS", "MAX_GROUP_NAMED", "MAX_NOTES_PER_SKILL", "OVERLAP_MIN", "STOP_WORDS", "TITLES",
+           "USE_WHEN", "check", "counted", "similarity", "single", "words"]

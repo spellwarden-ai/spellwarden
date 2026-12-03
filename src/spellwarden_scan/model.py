@@ -136,6 +136,15 @@ class SkillMeta(_Model):
     path: str
     name: str | None
     description: str | None
+    # 1.30.0 (engine 1.30.0 spec 5.20, D1): the SHA-256 hex of the skill's `SKILL.md` bytes as the scan read them, or None.
+    # Skills with the same digest are one group for SW-LINT-004 (`lint.counted`); `to_dict` leaves the key out when it is None
+    digest: str | None = None
+
+    def to_dict(self) -> dict:
+        data = _Model.to_dict(self)
+        if self.digest is None:
+            del data["digest"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)

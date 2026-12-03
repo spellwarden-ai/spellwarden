@@ -94,6 +94,16 @@ def test_the_older_golden_tests_skip_the_fixtures_whose_reports_1_29_0_changes()
         assert set(reports.FIXTURES_CHANGED_IN_1_29_0) - {"fixtures/presets"} <= set(module._recorded()["roots"]), name
 
 
+def test_the_older_golden_tests_skip_the_fixture_whose_lint_1_30_0_changes():
+    """Engine 1.30.0 (spec 5.20, D1): identical skills get one lint note per group; the four release records keep the root, their
+    tests skip it."""
+    assert reports.FIXTURES_CHANGED_IN_1_30_0 == ("fixtures/orgrules/skills/raw-ip",)
+    for name in ("test_golden_1_17_0", "test_golden_1_18_0", "test_golden_1_19_0", "test_golden_1_20_0"):
+        module = _module(f"{name}_for_1_30_0_skip", ROOT / "tests" / f"{name}.py")
+        assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_1_30_0), name
+        assert set(reports.FIXTURES_CHANGED_IN_1_30_0) <= set(module._recorded()["roots"]), name
+
+
 def test_the_selection_fixture_is_a_root_added_after_both_records():
     record = _module("record_1_17_0_for_roots", ROOT / "tests" / "golden" / "record_1_17_0.py")
     release = _module("record_release_1_18_0_for_roots", ROOT / "tests" / "golden" / "record_release_1_18_0.py")
