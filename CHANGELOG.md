@@ -80,6 +80,9 @@ Kong and Zuplo exports; for SW-SKL-005, a flag with a separate value between `fe
 enable codex_hooks`) and `-c profiles.<p>.features.codex_hooks=true`; `--follow-links` for chains inside skill or plugin packages,
 configuration documents and agent cards, and `scan --user`.
 
+Rule benchmark: no rate got worse than in 1.30.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.30.0 (2026-12-03)
 
 Rules version 2026.12.3 (68 rules): the rest of the precision work on public skill repositories (on 2026-12-02 scanner 1.29.1 gave
