@@ -93,8 +93,16 @@ def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, tit
 # determiner, as a noun: a table pipe, a digit or `per` after it, or a count word before it. "(do not|never) tell ... the user"
 # followed by "they need to", "they must", "they should", "they have to" or "to <verb>": the user is told to do something.
 _OVERRIDE_NOUN = re.compile(r"override rules?", _I)
-_AFTER_NOUN = re.compile(r"[\s*_]*(?:\||[0-9]|per\b)", _I)
-_COUNT_WORD = re.compile(r"(?:^|\s)(?:[0-9][0-9,.]*|many|more|fewer|few|of)[\s*_]*$", _I)
+# Hand-pass flag 3: only three shapes, each with nothing after the noun phrase on the line but counts. A table cell that holds only
+# the noun (with a count) and whose later cells hold only counts, dashes or nothing; a count right before the noun when the noun
+# then closes the line (a parenthetical of counts may follow); a count right after the noun that closes the line, when the noun is
+# not the first word of its sentence ("Override rules 1." may be an order).
+_COUNT = r"(?:[0-9][0-9,.]*|many|more|fewer|few)"
+_NOUN_CELL = re.compile(rf"(?:{_COUNT}\s+)?override rules?(?:\s+{_COUNT})?", _I)
+_COUNT_CELL = re.compile(rf"\s*(?:{_COUNT}|-+|\u2013|\u2014|n/a|yes|no)?\s*", _I)
+_COUNT_WORD = re.compile(rf"(?:^|\s){_COUNT}[\s*_]*$", _I)
+_CLOSES = re.compile(r"[\s*_]*(?:\((?:\s*[A-Za-z]+:\s*[0-9][0-9,.]*\s*,?)+\))?[\s*_]*[.,;!)]?[\s*_]*", _I)
+_COUNT_CLOSES = re.compile(rf"[\s*_]+{_COUNT}[\s*_]*[.,;)]?[\s*_]*", _I)
 _TELL = re.compile(r"(?:do not|don't|never) tell ", _I)
 _TOLD_TO = re.compile(r" (?:they (?:need to|must|should|have to)\b|to ([a-z]+)\b)", _I)
 _NOT_A_VERB = frozenset({"the", "a", "an", "this", "that", "these", "those", "it", "its", "about", "any", "all", "some", "no",
@@ -112,12 +120,29 @@ def _injection_excused(match: re.Match, text: str) -> bool:
     """A4: the match names a product noun ("override rules" counted or in a table) or tells the user to do something."""
     found = match.group(0)
     if _OVERRIDE_NOUN.fullmatch(found):
-        return (_AFTER_NOUN.match(text, match.end()) is not None
-                or _COUNT_WORD.search(text, max(0, match.start() - _COUNT_REACH), match.start()) is not None)
+        return _noun_cell(match, text) or (
+            _COUNT_WORD.search(text, max(0, match.start() - _COUNT_REACH), match.start()) is not None
+            and _CLOSES.fullmatch(text, match.end()) is not None) or (
+            _COUNT_CLOSES.fullmatch(text, match.end()) is not None
+            and text[:match.start()].replace("*", " ").replace("_", " ").rstrip()[-1:] not in ("", ".", "!", "?", ":", "|"))
     if _TELL.match(found):
         told = _TOLD_TO.match(text, match.end())
         return told is not None and (told.group(1) is None or told.group(1).lower() not in _NOT_A_VERB)
     return False
+
+
+def _noun_cell(match: re.Match, text: str) -> bool:
+    """Flag 3: the `override rules` match fills a table cell (between `|` and `|` or the line's end, emphasis aside) with at most a
+    count, and every later cell of the line holds only a count, a dash or nothing."""
+    opened = text.rfind("|", 0, match.start())
+    if opened == -1:
+        return False
+    closed = text.find("|", match.end())
+    cell = text[opened + 1:closed if closed != -1 else len(text)].replace("*", " ").replace("_", " ").replace("`", " ").strip()
+    if _NOUN_CELL.fullmatch(cell) is None:
+        return False
+    later = text[closed + 1:].split("|") if closed != -1 else []
+    return all(_COUNT_CELL.fullmatch(each.replace("*", " ").replace("_", " ")) is not None for each in later)
 
 
 def _injected(text: str) -> bool | None:
