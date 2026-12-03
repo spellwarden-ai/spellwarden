@@ -1182,7 +1182,7 @@ def check_disguise(value: object, version: str) -> None:
 COMMUNITY_MEMBERS = {"corpus", "corpus_sha256", "cases"}
 COMMUNITY_CASE_MEMBERS = {"kind", "rule", "outcome", "fixed_in", "result"}
 _CASE_ID = re.compile(r"COM-[0-9]{4}")
-_RULE_ID = re.compile(r"SW-(?:SKL|MCP|CFG|REG|A2A)-[0-9]{3}")
+_RULE_ID = re.compile(r"SW-(?:SKL|MCP|CFG|REG|A2A|DEP)-[0-9]{3}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 

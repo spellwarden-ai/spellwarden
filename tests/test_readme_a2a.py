@@ -63,7 +63,8 @@ def test_the_ping_section_says_six_fields_and_the_one_yes_or_no_fact():
 def test_the_other_sections_name_the_new_things():
     assert "`SW-A2A-NNN` (A2A agent cards)" in README
     assert "| A2A agent card |" in README and "a2a:                          # agent cards" in README
-    assert "^SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}$" in README
+    assert "^SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}$" in README  # the sentence of 1.3.0, kept as history
+    assert "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$" in README  # 1.31.0
     assert "`canonical_json` (the pack hash) and `canonical_sha256` (the package hash) are not" in README
     assert "The runtime dependencies are PyYAML; `cryptography`, which verifies the signatures on A2A agent cards" in README
     assert "On a pull or merge request `a2a.keys` and `a2a.agents` are read from the base revision even under `--config`" in README

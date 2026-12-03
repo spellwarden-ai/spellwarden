@@ -105,7 +105,7 @@
             "spellwarden/v1": "5324aa085fc6b9b352707c2910b801498129354aeebee5c0951706a4b6b02acb"
           },
           "ruleId": "SW-SKL-009",
-          "ruleIndex": 56
+          "ruleIndex": 58
         }
       ],
       "tool": {
@@ -885,6 +885,61 @@
               },
               "shortDescription": {
                 "text": "MCP server given the whole home directory or the filesystem root"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "help": {
+                "markdown": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change.\n\n[How to fix SW-DEP-001](https://spellwarden.ai/docs/rules/sw-dep-001?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
+                "text": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change."
+              },
+              "helpUri": "https://spellwarden.ai/docs/rules/sw-dep-001?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+              "id": "SW-DEP-001",
+              "name": "DependencyWithAKnownVulnerability",
+              "properties": {
+                "security-severity": "8.0",
+                "tags": [
+                  "security",
+                  "ASI04",
+                  "MCP04",
+                  "SR-3",
+                  "AML.T0010.001",
+                  "AST02"
+                ]
+              },
+              "shortDescription": {
+                "text": "Dependency with a known vulnerability"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "help": {
+                "markdown": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it could reach.\n\n[How to fix SW-DEP-002](https://spellwarden.ai/docs/rules/sw-dep-002?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
+                "text": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it could reach."
+              },
+              "helpUri": "https://spellwarden.ai/docs/rules/sw-dep-002?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+              "id": "SW-DEP-002",
+              "name": "KnownMaliciousPackage",
+              "properties": {
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "ASI04",
+                  "MCP04",
+                  "SI-3",
+                  "SR-3",
+                  "AML.T0010.001",
+                  "AML.T0011.001",
+                  "AST01",
+                  "AST02"
+                ]
+              },
+              "shortDescription": {
+                "text": "Known malicious package"
               }
             },
             {

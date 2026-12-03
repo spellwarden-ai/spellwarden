@@ -9,8 +9,8 @@ import json
 import pytest
 from a2a_cards import card_bytes
 from a2a_rule_cases import CASES as A2A_CASES
-from conftest import (CONFIG_FIXTURES, PROBE_FIXTURES, SKILL_FIXTURES, config_documents, load_config_fixture, load_probe_fixture,
-                      load_probe_fixture_baseline, load_skill_fixture)
+from conftest import (CONFIG_FIXTURES, FIXTURES, PROBE_FIXTURES, SKILL_FIXTURES, config_documents, load_config_fixture,
+                      load_probe_fixture, load_probe_fixture_baseline, load_skill_fixture)
 
 from spellwarden_scan.rules import RuleSet
 
@@ -19,6 +19,8 @@ SKILL_IDS = [rule.id for rule in RULES.by_area("skill")]
 MCP_IDS = [rule.id for rule in RULES.by_area("mcp")]
 CONFIG_IDS = [rule.id for rule in RULES.by_area("config")]
 A2A_IDS = [rule.id for rule in RULES.by_area("a2a")]
+DEPENDENCY_IDS = [rule.id for rule in RULES.by_area("dependency")]
+DEPENDENCY_FIXTURES = FIXTURES / "dependencies"
 INVENTORY_FIXTURES = frozenset({"plugins-settings"})
 
 
@@ -108,6 +110,35 @@ def test_a2a_rule_has_both_cases_and_they_match(rule_id):
             assert not any(entry[0] == rule_id for entry in actual), f"{rule_id} negative case fires its own rule"
 
 
+@pytest.mark.parametrize("rule_id", DEPENDENCY_IDS)
+def test_dependency_rule_has_both_fixtures_and_they_match(rule_id):
+    """Engine 1.31.0 (claim A24): each side holds manifests, the OSV records of `records/` (fictitious ids and names) and
+    `expected.json`; the manifests read with `read_manifest` and judged offline by `evaluate_dependencies` give exactly the
+    expected findings, and the rule fires on its positive fixture only."""
+    from spellwarden_scan import osv
+    from spellwarden_scan.manifests import read_manifest
+    from spellwarden_scan.scan import evaluate_dependencies
+
+    for side in ("positive", "negative"):
+        directory = DEPENDENCY_FIXTURES / rule_id / side
+        assert (directory / "expected.json").is_file(), f"{rule_id} lacks a {side} fixture"
+        expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
+        dependencies = []
+        for path in sorted(p for p in directory.iterdir() if p.is_file() and p.name != "expected.json"):
+            read = read_manifest(path.name, path.read_bytes())
+            assert read.error is None, f"{rule_id} {side}: {path.name} {read.error}"
+            dependencies.extend(read.dependencies)
+        records: dict[tuple[str, str], list] = {}
+        for path in sorted((directory / "records").glob("*.json")):
+            record = osv.parse_record(path.read_bytes())
+            for entry in record.affected:
+                records.setdefault((entry.ecosystem, osv.normalise(entry.ecosystem, entry.name)), []).append(record)
+        result = evaluate_dependencies(dependencies, records, RULES, lookup="offline")
+        assert _normalised(result) == _expected(expected), f"{rule_id} {side}"
+        own = {entry for entry in _expected(expected) if entry[0] == rule_id}
+        assert bool(own) == (side == "positive"), f"{rule_id} {side}"
+
+
 def test_every_a2a_case_belongs_to_a_rule():
     assert set(A2A_CASES) == set(A2A_IDS)
 
@@ -121,3 +152,4 @@ def test_every_fixture_directory_belongs_to_a_rule():
     for path in (PROBE_FIXTURES / "rules").glob("*.json"):
         assert path.name.rsplit("-", 1)[0] in MCP_IDS, path.name
         json.loads(path.read_text())
+    assert {p.name for p in DEPENDENCY_FIXTURES.iterdir() if p.is_dir()} == set(DEPENDENCY_IDS)  # engine 1.31.0 (claim A24)

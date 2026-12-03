@@ -35,7 +35,8 @@ NAMES_1_24_0 = ("Deadline", "TimeLimit")
 # scan feedback fixes spec 4.2
 NAMES_1_27_0 = ("in_tests_or_fixtures",)
 # engine 1.31.0 spec 6.2: the module of the four entry points of P6-13
-NAMES_1_31_0 = ("codeservers",)
+NAMES_1_31_0 = ("codeservers", "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest",
+                "launched_packages", "osv")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",

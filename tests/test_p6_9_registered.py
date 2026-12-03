@@ -22,9 +22,9 @@ NEW = ("SW-MCP-013", "SW-CFG-015")
 
 # --- claims 1 to 3: the registry ------------------------------------------------------------------------------------------------
 
-def test_the_baseline_holds_68_rules_20_of_them_skill_rules_and_the_reserved_ids_stay_unused():
+def test_the_baseline_holds_70_rules_20_of_them_skill_rules_and_the_reserved_ids_stay_unused():
     ids = {rule.id for rule in BASELINE}
-    assert len(BASELINE) == 68 and len(BASELINE.by_area("skill")) == 20
+    assert len(BASELINE) == 70 and len(BASELINE.by_area("skill")) == 20
     assert set(NEW) <= ids and not {"SW-CFG-014", "SW-CFG-011", "SW-SKL-038"} & ids
 
 

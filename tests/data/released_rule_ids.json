@@ -138,6 +138,14 @@
       "first_released": "1.25.0",
       "title": "MCP server given the whole home directory or the filesystem root"
     },
+    "SW-DEP-001": {
+      "first_released": "1.31.0",
+      "title": "Dependency with a known vulnerability"
+    },
+    "SW-DEP-002": {
+      "first_released": "1.31.0",
+      "title": "Known malicious package"
+    },
     "SW-MCP-001": {
       "first_released": "1.0.0",
       "title": "Server lists tools without authentication"

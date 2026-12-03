@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.6.0",
+  "id": "MAL-2099-0003",
+  "modified": "2099-01-01T00:00:00Z",
+  "summary": "Malicious code in sw-fixture-evil (PyPI)",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "sw-fixture-evil"
+      },
+      "versions": [
+        "1.0.0"
+      ]
+    }
+  ]
+}

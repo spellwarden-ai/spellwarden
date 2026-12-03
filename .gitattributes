@@ -6,3 +6,4 @@ tests/fixtures/gateways/** -text
 fixtures/fix-guidance/** -text
 fixtures/community/** -text
 fixtures/frameworks/** -text
+fixtures/dependencies/** -text

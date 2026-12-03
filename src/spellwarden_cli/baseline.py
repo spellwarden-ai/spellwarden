@@ -17,7 +17,7 @@ from spellwarden_cli import commands, escape, paths, safe_yaml
 from spellwarden_cli.report import Notice, ReportFinding
 
 BASELINE_PATH = ".spellwarden/baseline.yml"
-MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-CFG-006", "SW-CFG-007"})
+MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-CFG-006", "SW-CFG-007", "SW-DEP-002"})
 MAX_SPAN_DAYS = 365
 MALICIOUS_SPAN_DAYS = 30
 REG_SPAN_DAYS = 90  # O3 spec 6.6: a third cap, for the registry gate's rules (SW-REG-001 to SW-REG-003)
@@ -30,7 +30,7 @@ PRUNE_GRACE_DAYS = 30
 REASON_MAX = 1000
 _FINGERPRINT = re.compile(r"[0-9a-fA-F]{64}")
 # The shape of a rule id, as `schemas/baseline.schema.json` states it (always used with `fullmatch`; ASCII digits only).
-RULE_ID = re.compile(r"SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}")
+RULE_ID = re.compile(r"SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TOP_KEYS = frozenset({"version", "accepted"})
 _ENTRY_KEYS = frozenset({"fingerprint", "rule", "path", "reason", "added", "expires"})

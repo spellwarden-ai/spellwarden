@@ -11,7 +11,9 @@ builds their exports (`build_export`). Since 1.14.0 `cyclonedx` writes CycloneDX
 documents (the scanner's `--format cyclonedx` and the hosted AI bill of materials). Since 1.15.0 `toolhash` computes the
 canonical listing and hashes of what a probed MCP server advertised (SW-MCP-012 and the lock file's probed pins). Since 1.31.0
 `codeservers` reads the MCP servers that agent framework code declares (LangChain and the OpenAI Agents SDK, in Python, notebooks,
-JavaScript and TypeScript) into configuration documents the `config` rules judge."""
+JavaScript and TypeScript) into configuration documents the `config` rules judge. Since 1.31.0 also `osv`, `read_manifest`,
+`launched_packages` and `evaluate_dependencies`, which judge the npm and PyPI packages a repository pins or a server launches
+against OSV records (SW-DEP-001, SW-DEP-002)."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -28,6 +30,9 @@ from spellwarden_scan import cyclonedx, frameworks, gate, identity, toolhash  # 
 from spellwarden_scan import lint  # noqa: F401 (`spellwarden_scan.lint`, the description lint: Phase 4 batch B spec 11.4, 1.17.0)
 from spellwarden_scan import analyzer  # noqa: F401 (`spellwarden_scan.analyzer`, the analyzer's interface: Phase 4 batch B spec 11.2)
 from spellwarden_scan import codeservers  # MCP servers declared in agent framework code (engine 1.31.0 spec 6.2)
+from spellwarden_scan import osv  # OSV records and their matcher (engine 1.31.0 spec 5.6)
+from spellwarden_scan.manifests import read_manifest
+from spellwarden_scan.rules.config import launched_packages
 from spellwarden_scan.archive import REPOSITORY_LIMITS, ArchiveError, ArchiveLimits, list_zip, unpack_zip
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.deadline import Deadline, TimeLimit
@@ -42,6 +47,7 @@ from spellwarden_scan.model import (
     McpServerEntry, Metadata, PluginSource, PromptArgument, PromptInfo, ProbeResult, ResourceInfo, ResourceTemplateInfo,
     SettingFlag, Severity, SignatureOutcome, SkillScanResult, ToolInfo,
 )
+from spellwarden_scan.model import Advisory, Dependency, DependencyScanResult
 from spellwarden_scan.checklist import migration_checklist
 from spellwarden_scan.curation import curation_score, is_curated, is_quarantined
 from spellwarden_scan.orgrules import PATTERN_LIMITS, OrgRuleBudget, OrgRuleError, compile_org_rule, validate_org_rule
@@ -52,7 +58,7 @@ from spellwarden_scan.packs import (
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import Rule, RuleSet
 from spellwarden_scan.rules.skill import logical_commands
-from spellwarden_scan.scan import evaluate_agent_card, scan_agent_config, scan_skill_package
+from spellwarden_scan.scan import evaluate_agent_card, evaluate_dependencies, scan_agent_config, scan_skill_package
 from spellwarden_scan.testfiles import in_tests_or_fixtures
 from spellwarden_scan.text import comment_safe, valid_block, valid_line
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -86,4 +92,6 @@ __all__ = [
     "in_tests_or_fixtures",
     # engine 1.31.0 spec 6.2: added in 1.31.0
     "codeservers",
+    # engine 1.31.0 spec 5.9: added in 1.31.0
+    "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest", "launched_packages", "osv",
 ]

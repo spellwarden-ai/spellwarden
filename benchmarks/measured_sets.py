@@ -33,7 +33,7 @@ RECORDS = BENCHMARKS / "measured_sets.json"
 README_START, README_END = "<!-- measured-sets:start -->", "<!-- measured-sets:end -->"
 
 # The rules of this item that are released only with a record that says `measured` (P6-9 spec 8.6).
-PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015")
+PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002")
 STATUSES = ("pending", "measured", "withdrawn")
 REASONS = ("g0_failed", "precision_below_bar", "not_assessable")
 WHOLE_FRAME_REASONS = ("precision_below_bar", "not_assessable")  # a set below the band is withdrawn on its split record

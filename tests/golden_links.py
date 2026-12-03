@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-_ROW_LINK = re.compile(r"\[(SW-(?:SKL|MCP|CFG|REG|A2A)-[0-9]{3})\]\(https://spellwarden\.ai/docs/rules/(sw-(?:skl|mcp|cfg|reg|a2a)-[0-9]{3})"
+_ROW_LINK = re.compile(r"\[(SW-(?:SKL|MCP|CFG|REG|A2A|DEP)-[0-9]{3})\]\(https://spellwarden\.ai/docs/rules/(sw-(?:skl|mcp|cfg|reg|a2a|dep)-[0-9]{3})"
                        r"\?utm_source=scanner&utm_medium=cli&utm_campaign=rule-docs\)")
 DASHBOARD_LINE = ("**Spellwarden dashboard:** see the findings of all your repositories in one place and turn on a live status badge "
                   "for each one. [Create an account](https://dash.spellwarden.ai/signup?utm_source=scanner&utm_medium=cli"

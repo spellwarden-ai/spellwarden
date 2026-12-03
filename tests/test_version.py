@@ -1,5 +1,6 @@
 """The current release is 1.31.0, in which a scan also reads the MCP servers declared in agent framework code and SW-CFG-013 makes
-no finding on such a server part of which is computed (rules version 2026.12.4, 68 rules); 1.30.0 made the skill rules drop more
+no finding on such a server part of which is computed, and a scan with `--osv` or `--osv-db` reports known vulnerabilities and
+malicious packages with the two new rules SW-DEP-001 and SW-DEP-002 (rules version 2026.12.4, 70 rules); 1.30.0 made the skill rules drop more
 false findings on structural facts, read five shapes they missed, a link above an instruction folder an error unless
 `--follow-links` reads it and identical skills get one lint note (rules version 2026.12.3); 1.29.1 made a finding a marker lowered
 fail every threshold at the severity it had, a negation lower only a
@@ -45,7 +46,7 @@ def test_the_versions():
     assert __version__ == "1.31.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
     assert RULES_VERSION == "2026.12.4"
-    assert len(RuleSet.baseline()) == 68
+    assert len(RuleSet.baseline()) == 70
 
 
 def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_numeric_order():

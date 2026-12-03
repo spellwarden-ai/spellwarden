@@ -38,6 +38,8 @@ EXPECTED: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "SW-CFG-012": (("AML.T0053",), ()),
     "SW-CFG-013": (("AML.T0053",), ()),
     "SW-CFG-015": (("AML.T0053",), ()),
+    "SW-DEP-001": (("AML.T0010.001",), ("AST02",)),
+    "SW-DEP-002": (("AML.T0010.001", "AML.T0011.001"), ("AST01", "AST02")),
     "SW-MCP-001": (("AML.T0084.001", "AML.T0132"), ()),
     "SW-MCP-002": ((), ()),
     "SW-MCP-003": ((), ()),

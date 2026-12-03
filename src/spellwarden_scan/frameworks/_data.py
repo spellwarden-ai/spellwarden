@@ -236,6 +236,7 @@ ATLAS_SCOPE_JSON = r"""{
  "ids": [
   "AML.T0002.002",
   "AML.T0006.003",
+  "AML.T0010.001",
   "AML.T0010.005",
   "AML.T0011",
   "AML.T0011.001",

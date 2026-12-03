@@ -188,7 +188,8 @@ def test_the_development_gate_accepts_pending_records_and_needs_a_record_for_eac
 
 
 def test_the_release_gate_refuses_a_pending_record_a_different_severity_and_a_withdrawn_rule_still_registered():
-    assert ms.release_problems(all_pending(), REGISTERED, release=True) == [
+    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical"}
+    assert ms.release_problems(all_pending(), registered, release=True) == [
         f"{rule_id}: not measured yet, so it cannot be released" for rule_id in ms.PENDING_RULES]
     ready = document(SW_SKL_038=measured(set="sw-skl-038-v1"), SW_MCP_013=measured(36, 4),
                      SW_CFG_015=measured(set="sw-cfg-015-v1"))
@@ -653,7 +654,7 @@ def test_a_measured_rule_holds_its_whole_frame_record_and_keeps_the_withdrawn_sp
     assert registered[rule_id] == record["severity"]
 
 
-def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_and_the_release_gate_passes():
+def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_and_the_release_gate_passes(capsys):
     loaded = committed()
     record = loaded["rules"]["SW-SKL-038"]
     assert record["status"] == "withdrawn" and record["reason"] == "g0_failed" and record["set"] == "sw-skl-038-v1"
@@ -661,7 +662,13 @@ def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_an
     assert "SW-SKL-038" not in loaded["superseded"] and ms.check_record("SW-SKL-038", record) == []
     assert "SW-SKL-038" not in {rule.id for rule in RuleSet.baseline()}
     assert "SW-SKL-038 was withdrawn by the count gate before release: 2 flagged units from 2 components, where 60 and 20 were needed; its id stays reserved." in ms.block(loaded)
-    assert rb.main(["check-measured", "--release"]) == 0
+    capsys.readouterr()
+    # Engine 1.31.0 (spec 5.13): SW-DEP-001 and SW-DEP-002 are pending until the release measures them on the oracle design, so
+    # the release gate refuses this checkout for them and for nothing else; the development gate passes
+    assert rb.main(["check-measured", "--release"]) == 1
+    assert capsys.readouterr().out.splitlines() == ["SW-DEP-001: not measured yet, so it cannot be released",
+                                                    "SW-DEP-002: not measured yet, so it cannot be released"]
+    assert rb.main(["check-measured"]) == 0
 
 # --- the oracle design (engine 1.31.0 spec 5.13, Q2; claim A25 in part) ------------------------------------------------------------
 
