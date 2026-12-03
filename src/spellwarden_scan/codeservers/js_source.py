@@ -301,6 +301,14 @@ class _Module:
         known = _MODULES.get(module)
         return (known[0], export) if known is not None and export in known[1] else None
 
+    def local_names(self) -> list[str]:
+        """The names the file binds to a declaration of a framework module (`MCPServerStdio as Stdio`) or to the module itself
+        (a namespace, a default import, a whole-module `require`, where `x.MCPServerStdio` is possible). A name bound to another
+        export (`Agent`, `run`) declares no server, so an error region that names it hides none (r1:F3)."""
+        return sorted(name for name, origins in self.origins.items()
+                      if any(module in _MODULES and (export is None or export in _MODULES[module][1])
+                             for module, export in origins))
+
     def _imported(self, name: str) -> tuple[str, str | None] | None:
         origins = self.origins.get(name, set())
         if len(origins) == 1 and self.imported[name] == self.counts[name]:
@@ -604,7 +612,7 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         _check(deadline)
         tree = _parser(path).parse(content)
         module = _Module(tree.root_node, deadline)
-        local = sorted(name for name, origins in module.origins.items() if any(item[0] in _MODULES for item in origins))
+        local = module.local_names()
         named = _region_names(content, module.errors, local, deadline) if module.errors else None
         if named is not None:
             return E.refused("error_region", named[0], f"a part the parser could not read names {named[1]}")

@@ -264,3 +264,19 @@ def test_the_deadline_is_read_inside_the_work_on_one_file():
     python = ("from agents.mcp import MCPServerStdio\n" + "x = 1\n" * 50_000).encode()
     assert read_source("many.py", python, deadline=Deadline(10.0, Clock(expire_after=1))).error == "time_limit"
     assert read_source("many.py", python, deadline=Deadline(10.0, Clock())).error is None
+
+
+@pytest.mark.parametrize("source", [
+    # r1:F3: valid TypeScript 4.7 the grammar does not know; the region names `Agent`, a framework export that declares no server
+    'import { Agent, MCPServerStdio } from "@openai/agents";\ninterface Handle<in out T> { agent: Agent<T> }\n'
+    'const s = new MCPServerStdio({ name: "s", command: "npx", args: ["-y", "pkg"] });\n',
+    'import { Agent as A, run } from "@openai/agents";\nexport type * from "./types"; const a = new A({ name: "x" }); run(a);\n',
+])
+def test_an_error_region_that_names_another_export_of_a_framework_module_leaves_the_file_read(source):
+    result = read_source("variance.ts", source.encode())
+    assert result.error is None, (result.error, result.error_detail)
+
+
+def test_an_error_region_that_names_a_namespace_of_a_framework_module_makes_the_file_unread():
+    result = read_source("ns.ts", b'import * as oa from "@openai/agents";\nconst s = @ oa;\n')
+    assert result.error == "error_region" and result.error_detail.endswith("names oa")
