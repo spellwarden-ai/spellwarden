@@ -33,3 +33,12 @@ def test_the_section_names_each_check_with_the_module_s_numbers():
 def test_limits_records_the_cap_with_the_count_left_out():
     text = section("### Limits")
     assert lint.MAX_NOTES_PER_SKILL == 20 and "at most 20 notes per skill" in text and "`left_out`" in text
+
+
+def test_the_section_says_how_identical_skills_are_noted():
+    """Engine 1.30.0 (spec 5.20, D1): one note for a group of identical skills, and the optional `digest` of `SkillMeta`."""
+    text = section("### Description lint")
+    for needle in ("whose `SKILL.md` bytes are identical", "one note for the group", "at most 10", "an optional fourth field `digest`",
+                   "`to_dict` leaves it out when it is None"):
+        assert needle in text, needle
+    assert lint.MAX_GROUP_NAMED == 10

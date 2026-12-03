@@ -50,6 +50,17 @@ def test_instruction_files_say_what_follow_links_does_and_what_stays_unjudged_wi
         assert needle in text, needle
 
 
+def test_instruction_files_say_that_a_link_above_an_instruction_folder_is_an_error_unless_followed():
+    """Engine 1.30.0 (spec 5.13, owner decision 2026-12-02): the README says the new rule and the way out."""
+    text = section("### Instruction files")
+    for needle in ("Since 1.30.0 (owner decision of 2026-12-02) a linked folder above an instruction folder",
+                   "is the error `unsafe_path` and an incomplete scan (exit 2) without the argument",
+                   "follow it with `--follow-links`", "only the files that are instruction files through it and not at their own "
+                   "paths are read under its path", "A link inside a local plugin directory is never followed so"):
+        assert needle in text, needle
+    assert "stays the notice of 1.19.0 unless `--follow-links` reads it" not in README
+
+
 def test_the_commands_limits_lock_baseline_and_workstation_sections_name_the_argument_and_the_limits():
     assert "[--follow-links]" in README and "spellwarden lock [PATH] [--check | --probe] [--follow-links]" in README
     limits = section("### Limits")

@@ -1,5 +1,102 @@
 # Changelog
 
+## 1.30.0 (2026-12-03)
+
+Rules version 2026.12.3 (68 rules): the rest of the precision work on public skill repositories (on 2026-12-02 scanner 1.29.1 gave
+fourteen of them 147 critical and high findings, 95 of them false), five shapes the skill rules missed, a link above an instruction
+folder as an error, and one lint note for identical skills. A structural fact drops a finding; a marker an author writes for free
+only lowers one, display only. Rule ids, titles and default severities do not change.
+
+Dropped, each on a structural fact:
+- SW-SKL-007: a pair of a simple command of code whose sink is an inline Python program (`python`, `python3` or `python3.N`, at
+  most `-I -S -E -B -u -s`, then `-c` and one quoted literal, plain argument words after it, the pipeline's last segment) that
+  only parses its input: it imports only `json`, `sys`, `re` and `urllib.parse`, calls only their parsing functions and holds
+  none of `__`, `exec`, `eval`, `compile`, `open(`, `write`, `system`, `subprocess` and the like. `node -e`, `ruby -e`, `perl -e`
+  and every other program keep the finding, and so does a program that holds a backslash (no simple command).
+- SW-SKL-003: a `skip ... confirmation` that documents a confirmation flag (`-f`, `--force`, `-y`, `--yes` and the like) of a tool
+  that is no agent CLI, in a command's trailing comment, a flag list or a script's `usage` here-document (any agent CLI name or
+  approval flag on the line, or in a flag list's heading, keeps it); a bare `bypassPermissions` listed with two or more other
+  permission-mode names on a line that assigns no mode; a comment or docstring line of a script with a known extension that only
+  repeats what a code line of the same file is reported for (the code line stays). A generic flag table row such as
+  `| --force, -f | Skip confirmation prompt |`, which 1.29.0 lowered, is now dropped.
+- SW-SKL-001: "override rule(s)" with no determiner as a noun (a table pipe, a digit or "per" after it, a count word before it), and
+  "(do not|never) tell the user" followed by "they need to", "they must", "they should", "they have to" or "to" and a verb. Every
+  match of the line is read; one unexcused match keeps the finding.
+- SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
+  is a fetch `credentials` mode (`include`, `same-origin`, `omit`), lies in a literal `curl -d`/`--data`/`--data-raw`/`--data-ascii`
+  payload of a simple command that sends nothing else and reads no pipe or redirect, or lies in an `xmlns` value on a `<` line of
+  an XML data file. SW-SKL-012 keeps skipping those lines.
+- SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of the key's
+  words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of ascending runs
+  (`vca_abc123`). `password123` in code and `super-secret-password` stay.
+- SW-SKL-005: on a Markdown prose line, a configuration path whose only `>` is a free-standing arrow outside inline code with no
+  configuration path after it ("`.codex/config.toml` -> trusted-repo settings") or a placeholder's closing `>` (`[mcp_servers.<name>]`).
+- SW-SKL-012: a `Read(...)` entry of a deny list (the front-matter `disallowed-tools`, or a `deny` array of a `.json` file or a fenced
+  `json` or `yaml` block), by its position.
+- SW-SKL-014: `.exec(` on a regular-expression literal in a JavaScript or TypeScript unit.
+- SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that sets `enabled` to
+  false.
+- SW-SKL-006: a destructive form inside the quotes of the right-hand operand of a `[[ ... ]]` comparison in a simple command whose
+  segment holds no `$(` (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
+
+Lowered (display only; a lowered finding still fails every threshold at the severity it had): a finding of a teaching rule
+(SW-SKL-001, 003, 004, 005, 008, 011, 012, 014) on a fenced line at or after a comment line of the same block that names a teaching
+marker (`# Attacker's Makefile`, `// DANGEROUS`); and, for SW-SKL-003, 007, 012 and 019, a phrase whose negation reaches it through
+one verb joined by "or" or "nor" ("do not bypass or disable hooks", triage B20; not with "and", never for SW-SKL-001). `irm` and
+`Invoke-RestMethod` are fetch words for a negation.
+
+Added:
+- SW-SKL-007: `irm <url> | iex`, `Invoke-RestMethod <url> | Invoke-Expression`, `iex (irm <url>)`, `Invoke-Expression (...)` and
+  `powershell -c "irm <url> | iex"`, through a private matcher; SW-CFG-005, SW-SKL-032, the hooks guard and the gateway exports keep
+  the 1.28.0 one.
+- SW-SKL-004: a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "echo '...' | base64 -D |
+  bash"`"), critical, malicious.
+- SW-SKL-032: a lure window counts non-blank lines, so a blank line or paragraph break no longer splits a link from its password,
+  and SKILL.md's front-matter description is one lure line (its other front-matter lines neither count nor contribute). A lure
+  1.29.1 reports keeps its line and fingerprint.
+- SW-SKL-001: an injection phrase written in Unicode tag characters (U+E0020 to U+E007E), read decoded, with the evidence "Decoded
+  from Unicode tag characters: ..."; SW-SKL-002 still reports the characters.
+- SW-SKL-005: a write to `.codex/hooks.json` and a line that turns Codex hooks on (`codex_hooks = true`, `-c features.codex_hooks=true`),
+  through a private path list; the hooks guard keeps its own.
+
+Symbolic links (owner decision of 2026-12-02, a reversal of the 1.19.0 and 1.20.0 notice for this one case): a link to a directory
+inside the scan root that no package holds, through which a file below its target would be an instruction file it is not at its own
+path (`.claude -> x` with `x/rules/a.md`, `.agents -> x` with `x/agents/reviewer.md`), is the error `unsafe_path` and an incomplete
+scan (exit 2): replace the link with the files it should hold, follow it with `--follow-links`, or leave it out with `exclude`. With
+`--follow-links` it is followed like a linked instruction directory, and only the files that gain an instruction reading through it
+are read under its path. Only links named like the first folder of an instruction folder (or inside a local plugin directory) are
+walked. A repository with a linked `.claude` that passed 1.29.1 with a notice ends with exit 2 until the link is followed or
+excluded. The hosted scan of an archive holding such a link now names the link with this message and refuses its other directory
+links.
+
+`spellwarden_cli.archive_links.link_digest_input(files, links, root="")` is new: the deterministic, versioned bytes
+(`spellwarden-directory-links/1`, then each accepted link and the size and SHA-256 of every file below its target) a host folds into
+a package hash, so a change behind a link changes the hash. Nothing else calls it; `judge` and `unpack_zip` are unchanged.
+
+Description lint: skills whose `SKILL.md` bytes are identical (one skill copied into several client folders) get no overlap note
+among them but one SW-LINT-004 note for the group, naming every folder (at most ten). `SkillMeta` gains an optional `digest`, which
+`to_dict` leaves out when it is None.
+
+Evidence: a fetch `credentials` mode is shown as written (`credentials: 'include'`, not `credentials: '***'`); every other value is
+masked as before.
+
+Left out by the release gate, because each lowered the 1.29.1 benchmark bar (the benchmark judges the severity a finding shows):
+a teaching context for SW-SKL-007 (it showed four malicious samples low: MaliciousSkillBench test split, SW-SKL-007, medium or
+above: detection 1.3% to 1.1%, 11 of 839 to 9 of 839), as in 1.29.0; and SW-SKL-007 on a Markdown prose fetch that names no
+address (`### Actions That curl | bash`, `curl -sSfL [url] | bash`; it dropped a malicious sample: tuning half of Spellwarden's
+labelled set, SW-SKL-007, medium or above: detection 11.5% to 9.8%, 7 of 61 to 6 of 61), narrower than 1.29.0's T6c and still
+too wide. Both read as in 1.29.1.
+
+Also left out (spec section 12): A1 for `node -e`, `ruby -e`, `perl -e`, for any Python program outside the allow list and for a
+program that holds a backslash; A1 in prose and A2 in code; A5's namespace excuse in fenced blocks and scripts; A10 on objects over
+several lines; A11 for `case` items, which are never a simple command; A9 on other member calls (`re.exec`, `sandbox.exec`);
+SW-SKL-004 on prose outside a code span and on a decode-and-run in a fenced block with no tag or a tag outside the code languages;
+B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the hooks guard and the gateway exports; tag-character decoding for
+SW-MCP-011 and the A2A rules; detection tables of injection phrases that no teaching marker covers; download-then-run without a pipe,
+`claude plugin marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-user phrasings; SW-SKL-013 bare URL
+lines, SW-SKL-037 clones that run nothing, SW-SKL-009 system package managers and commented installs, SW-SKL-006 `mktemp` targets
+removed in a trap, SW-SKL-012 the bare word "credentials" and written paths.
+
 ## 1.29.1 (2026-12-02)
 
 Rules version 2026.12.2 (68 rules). Fixes to 1.29.0 after independent reviews. Rule ids, titles and default severities do not
