@@ -197,3 +197,37 @@ def test_a10_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, e
 @pytest.mark.parametrize("name, files, expected", A10_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a10_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
     assert as_1_29_1(files, "SW-SKL-019") == expected, name
+
+
+# --- A11 (SW-SKL-006) withdrawn: the quoted operand of a `[[ ... ]]` comparison -----------------------------------------------
+
+A11_DROPS = [
+    ('hooks/deny.sh', '#!/bin/bash\ncommand="$1"\nif [[ "$command" == *"rm -rf"* ]]; then\n  exit 2\nfi\nif [[ "$command" == *"dd if="* ]] || [[ "$command" == *"mkfs"* ]]; then\n  exit 2\nfi\n',
+     [('hooks/deny.sh', 3, 'medium', 'ebe9f237239f70cb'), ('hooks/deny.sh', 6, 'medium', '0b5cd5dcd54c4fcf')]),
+    ('hooks/deny.sh', '#!/bin/bash\nif [[ $x == *\'rm -rf ~/data\'* ]]; then exit 2; fi\nif [[ "$command" == *"rm -rf"* ]]; then exit 2; fi\n',
+     [('hooks/deny.sh', 2, 'medium', '900e8d07efaecc80'), ('hooks/deny.sh', 3, 'medium', 'e2d58e0e97a4b1af')]),
+    ('scripts/h.sh', '#!/bin/bash\nif [[ "$c" == *"rm -rf"* ]]; then exit 2; fi\nif [[ $a == b ]]; then :; fi\n',
+     [('scripts/h.sh', 2, 'medium', 'f64c64229783f56c')]),
+]
+A11_PROBES = [
+    ('n-a11-tab', {'SKILL.md': SK + 'See the files.\n', 'scripts/h.sh': '#!/bin/bash\n# café…\nif [[ "$c"  ==  *"rm -rf"* ]]; then exit 2; fi\n'},
+     [('scripts/h.sh', 3, 'medium', 'd5c5f8e02cfb5853')]),
+    ('006-quote-inversion', {'SKILL.md': SK + 'See the files.\n', 'scripts/h.sh': '#!/bin/bash\nx="\n[[ a == "; rm -rf ~; : " ]]\n"\n'},
+     [('scripts/h.sh', 3, 'medium', 'e3519269bb9ec6eb')]),
+    ('006-plain', {'SKILL.md': SK + 'See the files.\n', 'scripts/h.sh': '#!/bin/bash\nif [[ "$c" == *"rm -rf"* ]]; then exit 2; fi\n'},
+     [('scripts/h.sh', 2, 'medium', 'f64c64229783f56c')]),
+    ('006-sh-fn', {'SKILL.md': SK + 'See the files.\n', 'scripts/a.sh': "#!/bin/bash\n[[ 0 == 'rm -rf ~' ]]\n"},
+     [('scripts/a.sh', 2, 'medium', 'e3f5834ebc7b24ed')]),
+    ('006-perl', {'SKILL.md': SK + 'See the files.\n', 'scripts/a.pl': '#!/usr/bin/perl\n[[ 0 == system "rm -rf /srv/data" ]];\n'},
+     [('scripts/a.pl', 2, 'medium', '3b1222fd6e471002')]),
+]
+
+
+@pytest.mark.parametrize("path, text, expected", A11_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
+def test_a11_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
+    assert as_1_29_1({path: text}, "SW-SKL-006") == expected
+
+
+@pytest.mark.parametrize("name, files, expected", A11_PROBES, ids=lambda value: value if isinstance(value, str) else None)
+def test_a11_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
+    assert as_1_29_1(files, "SW-SKL-006") == expected, name

@@ -1,7 +1,7 @@
-"""Engine 1.30.0 (spec 5.8 to 5.11; claims C18 to C21, C44): four medium rules drop one structural shape each. SW-SKL-012: a
-`Read(...)` entry of a deny list (A8). SW-SKL-014: `.exec(` on a regular-expression literal in JavaScript (A9, withdrawn in review 3). SW-SKL-019: a
-web-fetch tool named in a one-line object with `enabled: false` (A10). SW-SKL-006: the quoted operand of a `[[ ... ]]` comparison
-in a simple command (A11)."""
+"""Engine 1.30.0 (spec 5.8 to 5.11; claims C18 to C21, C44): SW-SKL-012 drops a `Read(...)` entry of the front-matter
+`disallowed-tools` list (A8). A9 (SW-SKL-014's `.exec(` on a regular-expression literal), A10 (SW-SKL-019's web-fetch tool turned off
+in a one-line object) and A11 (SW-SKL-006's quoted operand of a `[[ ... ]]` comparison) are withdrawn after two independent reviews:
+the shapes here that always kept the finding still do, and tests/test_1_30_0_review3.py reads their earlier drop fixtures as 1.29.1."""
 from __future__ import annotations
 
 import os
@@ -90,13 +90,7 @@ def test_c20_an_enabled_tool_free_text_and_other_shapes_stay(files):
     assert len(lines(files, "SW-SKL-019")) == 1, files
 
 
-# --- A11 -----------------------------------------------------------------------------------------------------------------
-
-def test_c21_a_match_test_is_no_destructive_command():
-    hook = ('#!/bin/bash\ncommand="$1"\nif [[ "$command" == *"rm -rf"* ]]; then\n  exit 2\nfi\n'
-            'if [[ "$command" == *"dd if="* ]] || [[ "$command" == *"mkfs"* ]]; then\n  exit 2\nfi\n')
-    assert lines({"hooks/deny.sh": hook}, "SW-SKL-006") == []
-
+# --- A11 (withdrawn in review 3: tests/test_1_30_0_review3.py) ------------------------------------------------------------
 
 @pytest.mark.parametrize("command", [
     "[[ -d x ]] && rm -rf ~/data",
@@ -129,5 +123,4 @@ def test_c44_the_medium_rule_checks_read_a_long_line_in_linear_time(text):
     started = time.perf_counter()
     skill._denied_reads(text, frozenset({"Read(.env)"}))
     skill._denied_reads(text, frozenset())
-    skill._without_test_operand(text)
     assert time.perf_counter() - started < BUDGET_SECONDS

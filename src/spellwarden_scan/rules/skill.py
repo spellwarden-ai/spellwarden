@@ -953,64 +953,17 @@ def _command_segments(text: str) -> list[str]:
     return parts
 
 
-# 1.30.0 (spec 5.11, A11): the comparison operators of a `[[ ... ]]` test and the shell keywords a test can follow
-_TEST_OPERATOR = re.compile(r"\s(?:==|=|!=|=~)\s")
-_TEST_KEYWORDS = frozenset(("if", "elif", "while", "until", "!"))
-
-
-def _quoted_mask(text: str) -> list[bool]:
-    """For each character of `text`, whether it lies inside single or double quotes (a quote character itself does not); the
-    callers read only simple commands (no backslash, balanced quotes)."""
-    mask: list[bool] = []
-    quote = ""
-    for char in text:
-        if quote:
-            mask.append(char != quote)
-            quote = "" if char == quote else quote
-        else:
-            mask.append(False)
-            quote = char if char in "'\"" else ""
-    return mask
-
-
-def _without_test_operand(segment: str) -> str:
-    """A11: `segment` with the quoted text of the right-hand operand of its `[[ ... ]]` comparison blanked out, when the `[[` is the
-    segment's first word once `if`, `elif`, `while`, `until` and `!` are passed, its unquoted `]]` follows, and the segment holds no
-    `$(` (a substitution in the operand runs). A destructive form there is a pattern the test compares, not a command. Any other
-    segment is returned as it is. Review of the hand pass: a segment with a backtick, `<(` or `>(` is returned as it is too, and so
-    is one whose operand holds a double-quoted text with a `$` (only single-quoted text and double-quoted text with no `$` or
-    backtick is blanked)."""
-    if any(mark in segment for mark in ("$(", "`", "<(", ">(")):
-        return segment
-    position = 0
-    for word in re.finditer(r"\S+", segment):
-        if word.group() in _TEST_KEYWORDS:
-            continue
-        if word.group() != "[[":
-            return segment
-        position = word.end()
-        break
-    else:
-        return segment
-    unquoted = _unquoted(segment)
-    close = unquoted.find("]]", position)
-    operator = _TEST_OPERATOR.search(unquoted, position, close) if close != -1 else None
-    if operator is None:
-        return segment
-    mask = _quoted_mask(segment)
-    if any(segment[at] == "$" and mask[at] for at in range(operator.end(), close)):
-        return segment  # a double-quoted `$` expands (single quotes hold no `$` the shell reads, but fail closed on either)
-    return "".join(" " if operator.end() <= at < close and mask[at] else char for at, char in enumerate(segment))
+# 1.30.0: A11 (the quoted operand of a `[[ ... ]]` comparison as no command) is withdrawn after two independent reviews of the
+# hand pass: bypassed by a quote that a multi-line string inverts (`x="` on the line above) and by `[[ ]]` in a script of another
+# language (`[[ 0 == system "rm -rf /srv/data" ]];` in Perl). SW-SKL-006 reads as 1.29.1 did.
 
 
 def _segment_destructive(segment: str) -> bool:
     """Whether one command segment still holds a destructive form once T10b and T10f excuse theirs. A `trap` is judged on its quoted
-    body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`). 1.30.0 (A11): the quoted operand of a `[[ ... ]]` comparison is
-    no command (`_without_test_operand`)."""
+    body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
     trap = _TRAP.match(segment)
     if trap is not None:
         return _command_destructive(trap.group(2)) or _DESTRUCTIVE.search(segment, trap.end()) is not None
-    segment = _without_test_operand(segment)
     if not _DESTRUCTIVE.search(segment):
         return False
     residual = _FORCE_SAFE.sub("", segment)
@@ -1079,24 +1032,6 @@ def _matched(pattern, text: str) -> list[tuple[int, str]]:
     return keys
 
 
-def _blanked_destructive(line: str) -> list[tuple[int, str]]:
-    """Review 2, F-b: the `construct` keys of the `_DESTRUCTIVE` matches of a simple command that A11 blanked: in a segment whose
-    `_DESTRUCTIVE` match is gone once `_without_test_operand` blanks its operand. Empty when no segment is so (nothing to record)."""
-    if not _simple_command(line):
-        return []
-    keys: list[tuple[int, str]] = []
-    cursor = 0
-    for segment in _command_segments(line):
-        at = line.find(segment, cursor)
-        if at == -1:
-            return []  # the segment is not the line's text as written: record nothing (it fails closed)
-        cursor = at + len(segment)
-        if _DESTRUCTIVE.search(segment) and not _DESTRUCTIVE.search(_without_test_operand(segment)):
-            keys += [(offset + len("".join(line[:at].split())), text)
-                     for offset, text in _matched(_DESTRUCTIVE, segment)]
-    return [] if BOUND in keys else keys
-
-
 def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
@@ -1110,11 +1045,7 @@ def _skl_006(package: Package) -> Iterator[Finding]:
             if any(_CONFIRMED.search(text) for text in window):
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
-                excuse(package, "SW-SKL-006", path, number, _blanked_destructive(line))  # 1.30.0 (A11)
                 continue
-            if (not _FORK_BOMB.search(line) and isinstance(package, View)
-                    and carried(package, "SW-SKL-006", path, number, _matched(_DESTRUCTIVE, line))):
-                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
 

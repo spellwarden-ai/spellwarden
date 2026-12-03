@@ -264,19 +264,19 @@ def test_flag_12_an_expression_a_second_enabled_or_a_prefixed_key_keeps_the_find
         assert skl_019(line), line
 
 
-# --- review flags after the hand pass: A11's [[ ]] operand and A3b's listed mode name ----------------------------------------------
+# --- review flags after the hand pass: A11's [[ ]] operand (withdrawn in review 3) and A3b's listed mode name (withdrawn) --------
 
 def skl_006(lines: list[str]) -> list[int]:
     return [f.location.line for f in found({"hooks/deny.sh": "#!/bin/bash\n" + "\n".join(lines) + "\n"}, "SW-SKL-006")]
 
 
-def test_a11_review_a_substitution_or_a_double_quoted_dollar_in_the_operand_keeps_the_finding():
+def test_a11_withdrawn_in_review_3_every_operand_reads_as_in_1_29_1():
     assert skl_006(['if [[ $x == *"`rm -rf ~`"* ]]; then exit 2; fi',
                     'if [[ $x == *"rm -rf ~/data"* ]] && cat <(rm -rf ~/data); then exit 2; fi',
                     'if [[ $x == *"rm -rf $HOME"* ]]; then exit 2; fi',
                     "if [[ $x == *'rm -rf ~/data'* ]] >(true); then exit 2; fi"]) == [2, 3, 4, 5]
     assert skl_006(["if [[ $x == *'rm -rf ~/data'* ]]; then exit 2; fi",
-                    'if [[ "$command" == *"rm -rf"* ]]; then exit 2; fi']) == []
+                    'if [[ "$command" == *"rm -rf"* ]]; then exit 2; fi']) == [2, 3]
 
 
 def test_a3b_review_2_w3_a_listed_mode_name_is_reported_everywhere_as_in_1_29_1():

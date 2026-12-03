@@ -19,9 +19,6 @@ Dropped, each on a structural fact:
 - SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, on a line of SKILL.md's front-matter
   `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at commas
   and white space); a front matter that does not parse, or that writes the key twice, excuses nothing.
-- SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
-  `[[ ... ]]` comparison in a simple command whose segment holds no `$(`, backtick, `<(` or `>(`
-  (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
 A normalised reading adds no finding back at a line one of these excuses dropped only when every construct that makes the rule fire
 there in the normalised reading is one the excuse dropped (the same match, white space aside) and no step but the folding of runs of
 spaces changes any line of the file; a different match, or a file another step changes, keeps the normalised reading.
@@ -83,8 +80,7 @@ bypassed through PYTHON* variables and through modules the skill itself writes, 
 `-d` literal payload: an independent security review found it bypassed through option arguments and joined short options, so the
 finding stays as in 1.29.1.
 
-Also left out (spec section 12): A2 in code; A11 for `case` items, which are never a simple
-command; SW-SKL-004 on prose outside a code span and on a decode-and-run in
+Also left out (spec section 12): A2 in code; SW-SKL-004 on prose outside a code span and on a decode-and-run in
 a fenced block with no tag or a tag outside the code languages; B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the
 hooks guard and the gateway exports; B1's `iex $(irm <url>)`, `iex "$(irm <url>)"` and `& ([scriptblock]::Create((irm <url>)))`;
 B5's `codex features enable codex_hooks` and `-c profiles.<p>.features.codex_hooks=true`; C1 for a link whose target the user's
@@ -112,7 +108,9 @@ SW-SKL-014's `.exec(` on a JavaScript regular-expression literal (two independen
 a literal's opening slash after a string that ends in `/`, `const n = [":/", 1 /s.exec(process.argv[2])]`, and by a patched
 `RegExp.prototype.exec`). A10, SW-SKL-019's web-fetch tool turned off in a one-line object (two independent reviews found it
 bypassed by an object merged or spread into one that turns the tool back on, `Object.assign({ name: 'web_fetch', enabled: false },
-{ enabled: true })`, by an `enabled: true` outside the object and by an order to set the value to true).
+{ enabled: true })`, by an `enabled: true` outside the object and by an order to set the value to true). A11, SW-SKL-006's quoted operand of a `[[ ... ]]`
+comparison (two independent reviews found it bypassed by a quote that a multi-line string above inverts, `x="` then
+`[[ a == "; rm -rf ~; : " ]]`, and by `[[ ]]` in a script of another language, `[[ 0 == system "rm -rf /srv/data" ]];` in Perl).
 
 ## 1.29.1 (2026-12-02)
 
