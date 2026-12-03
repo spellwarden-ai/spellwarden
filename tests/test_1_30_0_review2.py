@@ -303,3 +303,17 @@ def test_f_h_an_object_that_may_turn_the_tool_back_on_keeps_the_finding(files):
 
 def test_f_h_a_plain_turned_off_tool_gives_nothing():
     assert found({"references/notes.md": '# Notes\n\n`{ "name": "web_fetch", "enabled": false }`\n'}, "SW-SKL-019") == []
+
+
+# --- F-i: SW-SKL-011's hyphenated placeholder holds at least one of its key's own words -------------------------------------
+
+@pytest.mark.parametrize("line", ['password = "default-user"', 'db_password = "plain-text"', 'secret = "user-input-value"',
+                                  'api_key = "some-text"'])
+def test_f_i_a_hyphenated_value_of_descriptors_only_stays_critical_in_a_script(line):
+    assert [(str(f.severity)) for f in found({"scripts/c.py": line + "\n"}, "SW-SKL-011")] == ["critical"], line
+
+
+@pytest.mark.parametrize("line", ["password: 'hardcoded-password'", 'rpc = RpcClient(shared_secret="shared-secret-value")',
+                                  'api_key = "api-key-goes-here"'])
+def test_f_i_a_hyphenated_value_with_a_key_word_and_a_descriptor_is_a_placeholder(line):
+    assert found({"scripts/c.py": line + "\n"}, "SW-SKL-011") == [], line

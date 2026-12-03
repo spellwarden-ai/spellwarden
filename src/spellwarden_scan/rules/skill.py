@@ -2024,7 +2024,9 @@ def _named_placeholder(line: str, match: re.Match, value: str) -> bool:
     if _HYPHENATED.fullmatch(value):
         words = value.split("-")
         tokens = set(P.name_tokens(key))
-        if all(word in tokens or word in _DESCRIPTORS for word in words) and any(word in _DESCRIPTORS for word in words):
+        # review 2, F-i: at least one of the key's own words too (`password = "default-user"` is no placeholder)
+        if (all(word in tokens or word in _DESCRIPTORS for word in words) and any(word in _DESCRIPTORS for word in words)
+                and any(word in tokens for word in words)):
             return True
     prefixed = _PREFIXED_BODY.fullmatch(value)
     return prefixed is not None and _ascending_runs(prefixed.group(1))

@@ -23,9 +23,10 @@ Dropped, each on a structural fact:
   is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input
   and runs no `nc`, `scp` or `rsync`. SW-SKL-012 keeps skipping those lines.
-- SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of the key's
-  words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of ascending runs
-  (`vca_abc123`). `password123` in code and `super-secret-password` stay.
+- SW-SKL-011: a value that is its key's own name in upper snake case (`api_key="PINECONE_API_KEY"`), a hyphenated value of at
+  least one of the key's words and a descriptor (`hardcoded-password`, `shared-secret-value`), and a short prefix with a body of
+  ascending runs (`vca_abc123`). `password123` in code, `super-secret-password` and a hyphenated value of descriptors only
+  (`password = "default-user"`, `db_password = "plain-text"`) stay.
 - SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, on a line of SKILL.md's front-matter
   `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at commas
   and white space); a front matter that does not parse, or that writes the key twice, excuses nothing.
