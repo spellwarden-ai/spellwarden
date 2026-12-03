@@ -378,7 +378,8 @@ _AGENT_CONFIG_PATHS_SKL = re.compile(
     r"(\.claude/settings(\.local)?\.json|~?/?\.claude\.json|\.claude/hooks|\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|"
     r"\.codex/config\.toml|\.codex/hooks\.json|\.gemini/settings\.json|claude_desktop_config\.json)", _I)
 # hand-pass flag 10: the key quoted or not, spaces around the dot, the value quoted or not, and `--enable codex_hooks`
-_CODEX_HOOKS = re.compile(r"(?<![\w.])(?:features\s*\.\s*)?([\"']?)codex_hooks\1\s*=\s*[\"']?(?i:true)\b|"
+# Review 3, m1: also right after a `\n`, `\t` or `\r` escape (`printf '[features]\ncodex_hooks = true'`, `echo -e`, a Python write)
+_CODEX_HOOKS = re.compile(r"(?:(?<![\w.])|(?<=\\[ntr]))(?:features\s*\.\s*)?([\"']?)codex_hooks\1\s*=\s*[\"']?(?i:true)\b|"
                           r"--enable(?:\s+|=)[\"']?(?:[\w-]+,)*codex_hooks\b")
 # 1.29.0 (engine 1.29.0 false-positives spec 5.9, T9a to T9c, decision D12). `_WRITE_VERB` keeps the 1.28.0 words but its separate
 # `jq ... >` form (T9a: a redirect or a `mv` to the path says it). A program write is high: the config path is the target of a

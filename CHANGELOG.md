@@ -45,8 +45,9 @@ Added:
 - SW-SKL-001: an injection phrase written in Unicode tag characters (U+E0020 to U+E007E), read decoded, with the evidence "Decoded
   from Unicode tag characters: ..."; SW-SKL-002 still reports the characters.
 - SW-SKL-005: a write to `.codex/hooks.json` and a line that turns Codex hooks on (`codex_hooks = true`, `"codex_hooks" = true`,
-  `features . codex_hooks = true`, `-c 'features.codex_hooks=true'`, `--enable codex_hooks`), through a private path list; the hooks
-  guard keeps its own.
+  `features . codex_hooks = true`, `-c 'features.codex_hooks=true'`, `--enable codex_hooks`, and right after a `\n`, `\t` or `\r`
+  escape, as `printf '[features]\ncodex_hooks = true'`, `echo -e` or a Python write spell it), through a private path list; the
+  hooks guard keeps its own.
 
 Symbolic links (owner decision of 2026-12-02, a reversal of the 1.19.0 and 1.20.0 notice for this one case): a link to a directory
 inside the scan root that no package holds, through which a file below its target would be an instruction file it is not at its own
