@@ -1605,28 +1605,82 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
 # indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps skipping every
 # line of it) and a command is left out at report time only.
 _FETCH_CREDENTIALS = re.compile(r"credentials\s*[:=]\s*(['\"])(?:include|same-origin|omit)\1", _I)
-_CURL_DATA = re.compile(r"(?:^|\s)(?:-d|--data|--data-raw|--data-ascii)(?:\s+|=)(?:'([^']*)'|\"([^\"]*)\")")
 _OTHER_SEND = re.compile(r"\bnc\b|\bncat\b|\bnetcat\b|requests\.(?:post|put)\(|axios\.(?:post|put)\(|\bwget\b|\bscp\b|\brsync\b|"
                          r"fetch\(|Invoke-RestMethod|(?:^|\s)(?:-F|--form|-T|--upload-file|--data-binary|--data-urlencode)\b", _I)
 _XMLNS = re.compile(r"\bxmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
 
 
+# Hand-pass flag 5: the payload is read by shell words, as `_simple_command` reads quotes. A data option is its own unquoted word and
+# the next word is one fully quoted literal; any other word of the command that starts with `@` (quotes aside), a joined data
+# option (`-d'...'`, `--data=...`), a file option or a short-option cluster holding one keeps the finding.
+_DATA_OPTIONS = frozenset({"-d", "--data", "--data-raw", "--data-ascii"})
+_FILE_OPTIONS = frozenset({"-T", "--upload-file", "-F", "--form", "--form-string", "--data-binary", "--data-urlencode", "-K",
+                           "--config", "--json", "-b", "--cookie", "--netrc-file", "-E", "--cert", "--key"})
+_FILE_CLUSTER = frozenset("dTFKbE")
+
+
+def _shell_words(text: str) -> list[tuple[int, int]] | None:
+    """`(start, end)` of each shell word of `text`, split at unquoted white space and at `;`, `|`, `&`, `<` and `>` (each its own
+    word); None when a quote is left open. No backslash is read (the callers read simple commands only)."""
+    words: list[tuple[int, int]] = []
+    start = -1
+    quote = ""
+    for index, char in enumerate(text):
+        if quote:
+            quote = "" if char == quote else quote
+            continue
+        if char.isspace() or char in ";|&<>":
+            if start != -1:
+                words.append((start, index))
+                start = -1
+            if not char.isspace():
+                words.append((index, index + 1))
+            continue
+        if start == -1:
+            start = index
+        if char in "'\"":
+            quote = char
+    if quote:
+        return None
+    if start != -1:
+        words.append((start, len(text)))
+    return words
+
+
 def _literal_payloads(text: str) -> list[tuple[int, int]] | None:
     """A5 fact 2: the spans of the quoted literal payloads of curl's `-d`, `--data`, `--data-raw` and `--data-ascii` in a command that
-    sends nothing else: simple (`_simple_command`), no `$(`, no other `_SEND` form, no pipe or `<` before `curl`. A payload starting
-    with `@` or holding `$`, a backtick or `<(` is none. None when the command is none of these (or past `_CHECKS_PER_LINE`)."""
+    sends nothing else: simple (`_simple_command`), no `$(`, no other `_SEND` form, no pipe or `<` before `curl`. Flag 5: read by
+    shell words (`_shell_words`): the option is its own unquoted word and the payload the next word, one fully quoted literal (in
+    double quotes with no `$` or backtick) that does not start with `@`; any other word that starts with `@`, a joined data
+    option, a file option (`_FILE_OPTIONS`) or a short-option cluster holding one keeps the finding (None). None also past
+    `_CHECKS_PER_LINE` payloads."""
     curl = text.find("curl")
     if curl < 0 or not _simple_command(text) or "$(" in text or _OTHER_SEND.search(text) or any(c in text[:curl] for c in "|<"):
         return None
+    words = _shell_words(text)
+    if words is None:
+        return None
     spans: list[tuple[int, int]] = []
-    for count, found in enumerate(_CURL_DATA.finditer(text, curl)):
-        if count >= _CHECKS_PER_LINE:
-            return None
-        group = 1 if found.group(1) is not None else 2
-        payload = found.group(group)
-        if payload.startswith("@") or "$" in payload or "`" in payload or "<(" in payload:
+    payload = -1
+    for index, (begin, end) in enumerate(words):
+        if end <= curl or index == payload:
             continue
-        spans.append((found.start(group), found.end(group)))
+        word = text[begin:end]
+        if word in _DATA_OPTIONS:
+            if index + 1 >= len(words) or len(spans) >= _CHECKS_PER_LINE:
+                return None
+            start, stop = words[index + 1]
+            literal = text[start:stop]
+            if (len(literal) < 2 or literal[0] not in "'\"" or literal[-1] != literal[0] or literal[0] in literal[1:-1]
+                    or literal[1:2] == "@" or (literal[0] == '"' and ("$" in literal or "`" in literal))):
+                return None
+            spans.append((start + 1, stop - 1))
+            payload = index + 1
+            continue
+        bare = word.replace("'", "").replace('"', "")
+        if (bare.startswith("@") or bare in _FILE_OPTIONS or any(bare.startswith(option) for option in _DATA_OPTIONS - {"-d"})
+                or (bare.startswith("-") and not bare.startswith("--") and _FILE_CLUSTER.intersection(bare[1:]))):
+            return None
     return spans
 
 
