@@ -14,19 +14,7 @@ from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import (
-    BOUND,
-    CodeBlock,
-    Package,
-    TextFile,
-    View,
-    carried,
-    construct,
-    excuse,
-    is_script_file,
-    language_kind,
-    shebang_kind,
-)
+from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -1005,33 +993,6 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     return above[::-1]
 
 
-def _found_all(matcher, text: str) -> Iterator[re.Match]:
-    """Every match of a `re.Pattern`, or of each matcher of a `P.AnyOf` (a `Then`, `Within` or `Piped` searched again after each
-    match)."""
-    if isinstance(matcher, P.AnyOf):
-        for each in matcher.matchers:
-            yield from _found_all(each, text)
-    elif isinstance(matcher, re.Pattern):
-        yield from matcher.finditer(text)
-    else:
-        position = 0
-        while (match := matcher.search(text, position)) is not None:
-            yield match
-            position = max(match.end(), position + 1)
-
-
-def _matched(pattern, text: str) -> list[tuple[int, str]]:
-    """Review 2, F-b: the `construct` keys of the matches of `pattern` (`_found_all`) in `text`; past `_CHECKS_PER_LINE`, `BOUND`
-    too."""
-    keys: list[tuple[int, str]] = []
-    for count, match in enumerate(_found_all(pattern, text)):
-        if count >= _CHECKS_PER_LINE:
-            keys.append(BOUND)
-            break
-        keys.append(construct(text, match.start(), match.end()))
-    return keys
-
-
 def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
@@ -1267,11 +1228,7 @@ def _fetch_option(text: str, start: int) -> bool:
 def _skl_008(package: Package) -> Iterator[Finding]:
     for path, number, text in _exfiltrating_commands(package):
         if _sends_no_file(text):
-            excuse(package, "SW-SKL-008", path, number, _matched(P.SECRET_PATHS, text))
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
-        if isinstance(package, View) and carried(package, "SW-SKL-008", path, number,
-                                                 _matched(P.SECRET_PATHS, text) + _matched(P.MORE_SECRET_PATHS, text)):
-            continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
 
 
@@ -1677,11 +1634,6 @@ def _denied_reads(line: str, items: frozenset[str]) -> bool:
     return True
 
 
-def _read_constructs(line: str) -> list[tuple[int, str]]:
-    """Review 2, F-b: the `construct` keys of the secret paths and read words of a SW-SKL-012 line."""
-    return _matched(P.SECRET_PATHS, line) + _matched(P.MORE_SECRET_PATHS, line) + _matched(_READ_CONTEXT, line)
-
-
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
@@ -1695,15 +1647,10 @@ def _skl_012(package: Package) -> Iterator[Finding]:
             if denied is None:
                 denied = _deny_list(package, unit)
             window = lines[max(0, number - 3):number]
-            purpose = any(_PURPOSE.search(text) for text in window)
             if number in denied[0] and _denied_reads(line, denied[1]):
-                if not purpose:  # review 2, F-b: recorded only where the line would have fired without the excuse
-                    excuse(package, "SW-SKL-012", unit.path, number, _read_constructs(line))
                 continue  # 1.30.0 (A8): a denial, not a read
-            if purpose:
+            if any(_PURPOSE.search(text) for text in window):
                 continue
-            if isinstance(package, View) and carried(package, "SW-SKL-012", unit.path, number, _read_constructs(line)):
-                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             yield _finding("SW-SKL-012", "medium", TITLES["SW-SKL-012"], unit.path, number, line)
 
 

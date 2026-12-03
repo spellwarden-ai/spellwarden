@@ -4,7 +4,7 @@ paths. Built once per scan."""
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -222,49 +222,6 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
     return blocks
 
 
-# 1.30.0 review 2, F-b (tightened after its security review): what a Part A excuse of the skill rules dropped in the text
-# as written, under `Package.shared[EXCUSED]`: per (rule id, path, line), the constructs it excused, each as `construct` keys
-# it. In the folded view a rule drops a finding at that line (`carried`) only when every construct that makes it fire there is
-# one of those and no step but the space step changes any line of the file (a superset of the lines each decision read: the
-# heading, the fence opener, the previous line, a function opener, the front matter). Any other step may reveal what the text
-# as written hides, so the view's reading stands there; the decoded view is never carried.
-EXCUSED = "excused"
-_SPACELESS = "spaceless"
-BOUND = (-1, "\x00bound")  # a construct no excuse records: a line past a rule's bound on matches never carries
-
-
-def construct(text: str, start: int, end: int) -> tuple[int, str]:
-    """The key of the match `text[start:end]` that folding runs of spaces leaves unchanged: the number of characters before it
-    that are not white space, and the match without its white space. A different match on the same line has a different key."""
-    return len("".join(text[:start].split())), "".join(text[start:end].split())
-
-
-def excuse(package: Package, rule_id: str, path: str, number: int, constructs: Iterable[tuple[int, str]]) -> None:
-    """Record, in the text as written (never in a view), the constructs a Part A excuse of `rule_id` dropped at line `number` of
-    `path` (`EXCUSED`). Nothing is recorded without a construct."""
-    keys = frozenset(constructs)
-    if keys and not isinstance(package, View):
-        package.shared.setdefault(EXCUSED, {})[(rule_id, path, number)] = keys
-
-
-def carried(package: Package, rule_id: str, path: str, number: int, constructs: Iterable[tuple[int, str]]) -> bool:
-    """In the folded view of `package`'s origin: the text as written excused at line `number` of `path` every one of `constructs`
-    (the constructs that make `rule_id` fire there in the view, at least one), and no step but the space step changes any line of
-    the file. False in the text as written, in the decoded view and for any other construct."""
-    if not isinstance(package, View) or package.decoded(path):
-        return False
-    origin = package.origin
-    keys = origin.shared.get(EXCUSED, {}).get((rule_id, path, number))
-    wanted = frozenset(constructs)
-    if keys is None or not wanted or not wanted <= keys:
-        return False
-    cache: dict[str, bool] = origin.shared.setdefault(_SPACELESS, {})
-    if path not in cache:
-        unit = origin.file_at(path)
-        cache[path] = unit is not None and all(normalise.fold(line, normalise.SPACELESS_STEPS) == line for line in unit.lines)
-    return cache[path]
-
-
 class Package:
     """The package view. Build it with `Package.build(files, root=..., executable_paths=...)`."""
 
@@ -469,10 +426,6 @@ class View(Package):
 
     def file_at(self, path: str) -> TextFile | None:
         return self.origin.file_at(path)
-
-    def decoded(self, path: str) -> bool:
-        """1.30.0 review 2: whether this view's file `path` is a decoded shadow file (payloads), not the folded file."""
-        return path in self._lines
 
     def original_line(self, path: str, line: int) -> int | None:
         """The line of the original file that line `line` of this view's file `path` stands for: the same number in the

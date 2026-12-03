@@ -231,3 +231,42 @@ def test_a11_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, e
 @pytest.mark.parametrize("name, files, expected", A11_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a11_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
     assert as_1_29_1(files, "SW-SKL-006") == expected, name
+
+
+# --- the carry mechanism removed: the remaining drop units read the normalised text with their own excuse -----------------------
+
+FETCH = "fetch('https://api.example.com/v1', { method: 'POST', credentials: 'include', body: data });"
+DENY = ("---\nname: demo-skill\ndescription: {desc}\nversion: 1.0.0\nlicense: Apache-2.0\ndisallowed-tools:\n  - Read(~/.ssh/id_rsa)\n"
+        "  - Read(.env)\n---\n\n# demo-skill\n\n{body}Read the task, then act.\n")
+ELSEWHERE = ["", "Tips &amp; tricks.\n", "Wait for it…\n", "Costs 5 EUR.\n", "Tips &amp; tricks.\nWait…\nCosts 5 EUR.\n"]
+
+
+def rule_findings(files: dict[str, str], rule_id: str) -> list:
+    return [f for f in scan_skill_package(make_package(files), RULES).findings if f.rule_id == rule_id]
+
+
+@pytest.mark.parametrize("bom", ["", "﻿"])
+@pytest.mark.parametrize("elsewhere", ELSEWHERE)
+def test_m3_a_dropped_line_stays_dropped_beside_a_bom_a_reference_an_ellipsis_or_a_no_break_space(bom, elsewhere):
+    skill_md = clean_md()
+    for files in ({"SKILL.md": skill_md, "scripts/s.js": bom + elsewhere + FETCH + "\n"},
+                  {"SKILL.md": skill_md, "references/api.md": bom + "# API\n\n```js\n" + FETCH + "\n```\n" + elsewhere},
+                  {"SKILL.md": bom + skill_md + elsewhere + "```js\n" + FETCH + "\n```\n"}):
+        assert rule_findings(files, "SW-SKL-008") == [], files  # A5
+    for desc in ("A demo skill.", "A demo skill. " + elsewhere.replace("\n", " ").strip()):
+        files = {"SKILL.md": bom + DENY.format(desc=desc, body=elsewhere)}
+        assert rule_findings(files, "SW-SKL-012") == [], files  # A8
+    files = {"SKILL.md": skill_md, "scripts/c.py": bom + elsewhere + 'password = "hardcoded-password"\n'}
+    assert rule_findings(files, "SW-SKL-011") == [], files  # A6 (SW-SKL-011 reads the text as written only)
+
+
+def test_m3_a_step_that_changes_the_excused_line_itself_is_read_normalised():
+    # the normalised line holds an `@` the text as written spells as a reference: the excuse no longer holds there
+    found = rule_findings({"SKILL.md": clean_md(), "scripts/s.js": FETCH + " // a&#64;b\n"}, "SW-SKL-008")
+    assert [(f.location.line, f.evidence.startswith(EVIDENCE_PREFIX)) for f in found] == [(1, True)]
+
+
+def test_m3_the_carry_mechanism_is_gone():
+    from spellwarden_scan import package
+
+    assert not any(hasattr(package, name) for name in ("EXCUSED", "BOUND", "construct", "excuse", "carried"))
