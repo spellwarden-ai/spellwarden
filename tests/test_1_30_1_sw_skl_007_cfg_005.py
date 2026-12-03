@@ -24,7 +24,8 @@ NEW_FORMS = (f"iex $(irm {URL})", f'iex "$(irm {URL})"', f"Invoke-Expression -Co
              f". ([scriptblock]::Create((iwr {URL}).Content))", f"[scriptblock]::Create((irm {URL})).Invoke()",
              f"iex $(curl {URL})", f"iex $(curl.exe -s {URL})", f"iex (wget.exe -qO- {URL})",
              f"Invoke-Expression -Command (curl -fsSL {URL})", f'iex "& {{$(irm {URL})}} -RunAsAdmin"',
-             f'Invoke-Expression -Command "& {{ $(Invoke-RestMethod {URL}) }}"')
+             f'Invoke-Expression -Command "& {{ $(Invoke-RestMethod {URL}) }}"', f"iex ((curl {URL}).Content)",
+             f"& ([scriptblock]::Create((curl.exe -s {URL})))", f"[scriptblock]::Create((wget {URL}).Content).Invoke()")
 FORMS_1_30_0 = (f"iex (irm {URL})", f"iex(irm {URL})", f"Invoke-Expression (Invoke-RestMethod {URL})", f"iex (iwr {URL}).Content",
                 f"irm {URL} | iex")
 # skill._PIPED as 1.28.0 wrote it (tests/test_exported_matchers_1_29_0.py holds the same digest)

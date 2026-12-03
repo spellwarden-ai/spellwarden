@@ -59,14 +59,13 @@ real.md`) is the error `unsafe_path` at the instruction file and an incomplete s
 `symlink_skipped` and the content unread. `--follow-links` reads a chain that stays inside the scan root and ends at a regular
 file within the instruction file and eight further links, under the instruction file's path; a chain that leaves the scan root,
 loops, is longer or ends at a directory or a missing name stays the error with the argument, and its message says so; one that
-ends at a file over 10 MiB is the error `unreadable`. The other links of a chain keep their own notice or error.
-A chain that ends at an instruction file the scan reads whole at its own path (`.github/copilot-instructions.md ->
-../CLAUDE.md -> AGENTS.md`) leaves nothing unread and stays the notice `symlink_skipped`, exit 0, as on 1.30.0; so does a chain
-whose next link is itself an instruction file the scan reads (`CLAUDE.md -> AGENTS.md -> docs/ai.md`, read as `AGENTS.md`) and
-one that ends inside a skill. A repository
-whose instruction file is a link to a link ends with exit 2 until the link is replaced, followed with `--follow-links` (give
-`lock`, `lock --check`, `scan --locked` and `baseline` the same argument) or left out with `exclude`. The `--follow-links` help of
-`scan`, `lock` and `baseline` says so.
+ends at a file over 10 MiB is the error `unreadable`. The other links of a chain keep their own notice or error. A chain that ends
+at an instruction file the scan reads whole at its own path (`.github/copilot-instructions.md -> ../CLAUDE.md -> AGENTS.md`)
+leaves nothing unread and stays the notice `symlink_skipped`, exit 0, as on 1.30.0; so does a chain whose next link is itself an
+instruction file the scan reads (`CLAUDE.md -> AGENTS.md -> docs/ai.md`, read as `AGENTS.md`); one that ends inside a skill stays
+the error. A repository whose instruction file is a link to a link ends with exit 2 until the link is replaced, followed with
+`--follow-links` (give `lock`, `lock --check`, `scan --locked` and `baseline` the same argument) or left out with `exclude`. The
+`--follow-links` help of `scan`, `lock` and `baseline` says so.
 
 `scripts/community_corpus.py` reads `### ` headings without a regex, with the same results: a heading line with a 65 KB run of
 spaces took about 70 seconds.

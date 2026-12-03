@@ -171,6 +171,14 @@ def test_d3_a_chain_inside_a_skill_stays_the_member_error(run_cli, tmp_path):
     assert code == 2 and error["code"] == "unsafe_path" and "instruction file that is a symbolic link" not in error["message"]
 
 
+def test_d3_a_chain_from_outside_a_skill_ending_inside_one_stays_the_error(run_cli, tmp_path):
+    """The security review of the Fable fold-in: a skill's package need not read the file as instructions."""
+    base = _tree(tmp_path / "repo", {"skills/demo/SKILL.md": SKILL, "skills/demo/notes.txt": "x\n"},
+                 {"CLAUDE.md": "docs/mid.md", "docs/mid.md": "../skills/demo/notes.txt"})
+    code, report = _scan(run_cli, base, tmp_path)
+    assert code == 2 and _error_at(report, "CLAUDE.md")["code"] == "unsafe_path"
+
+
 def test_d4_lock_records_the_chain_with_follow_links_and_exits_2_without(run_cli, tmp_path):
     base = _tree(tmp_path / "repo", *CHAIN)
     code, _, err = run_cli(["lock", str(base)])

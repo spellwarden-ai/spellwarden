@@ -1221,7 +1221,11 @@ _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) 
 # (`iex(1)>`). Each part is searched once after the previous one (`P.Then`), the `curl` form is one bounded regex: linear.
 _PS_RUN_HEAD = r"(?<![\w-])(iex|Invoke-Expression)(?![\w-])\s*(-Command\s*)?[\"']?(&\s*\{\s*)?\$?\((?!\d*\)>)"
 _PS_FETCH = r"(?<![\w-])(irm|Invoke-RestMethod|iwr|Invoke-WebRequest)(?![\w-])|DownloadString"
-_PS_CURL_RUN = re.compile(_PS_RUN_HEAD + r"\s*(curl|wget)(\.exe)?(?![\w-])", _I)
+# `curl`/`wget` first inside the parenthesis, after further opening parentheses or a call operator too (`iex ((curl URL).Content)`,
+# `[scriptblock]::Create((curl.exe -s URL))`; the security review of the Fable fold-in)
+_PS_CURL_FIRST = r"[\s(&]*(curl|wget)(\.exe)?(?![\w-])"
+_PS_CURL_RUN = P.AnyOf(re.compile(_PS_RUN_HEAD + _PS_CURL_FIRST, _I),
+                       re.compile(r"\[scriptblock\]::Create\s*\(" + _PS_CURL_FIRST, _I))
 _PS_FETCH_RUN = P.AnyOf(P.Then(_PS_RUN_HEAD, _PS_FETCH), _PS_CURL_RUN,
                         P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
 _PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
