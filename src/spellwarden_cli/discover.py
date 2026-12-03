@@ -393,8 +393,9 @@ class _Builder:
         self.link_verdicts: dict[tuple[str, ...], bool] = {}  # `_hidden_through`'s verdict per target and link name (R1)
         # 1.30.0 (engine 1.30.0 spec 5.13, C1): `_above_instruction_folder`'s verdict per target, folded last segment of the link
         # and whether the link stands at the scan root; and the links above an instruction folder that `--follow-links` follows
-        self.above_verdicts: dict[tuple[str, str, bool], bool] = {}
+        self.above_verdicts: dict[tuple[str, str, bool], str | None] = {}
         self.above_links: set[str] = set()
+        self.above_kinds: dict[str, str | None] = {}  # review 3, m5: `_gains_instructions`' verdict per plugin directory link
         # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
         # `member` does not accept such a link, and the notices are dropped for the error it gives instead
         self.reference_links: dict[str, list[Notice]] = {}
@@ -1115,10 +1116,41 @@ _ABOVE_WAY_OUT = ("not followed, so the scan is incomplete: replace the link wit
                   "`--follow-links`, or leave it out with `exclude` in .spellwarden/config.yml")
 
 
-def _above_refused(path: str, target: str) -> Notice:
+# Review 3, m5: when `--follow-links` would not read those files either, the message says why and names only the other ways out
+_ABOVE_NO_FOLLOW = ("not followed, so the scan is incomplete, and `--follow-links` would not read them either ({why}): replace "
+                    "the link with the files it should hold, or leave it out with `exclude` in .spellwarden/config.yml")
+_ABOVE_SECOND_LINK = "they are reached through a second symbolic link below the target, and a link is followed one level only"
+
+
+def _above_refused(builder: _Builder, path: str, target: str) -> Notice:
     shown = target or "(the scan root)"
+    why = _above_no_follow(builder, path, target)
+    way_out = _ABOVE_WAY_OUT if why is None else _ABOVE_NO_FOLLOW.format(why=why)
     return Notice("unsafe_path", path, f"symbolic link to {shown!r}, a directory whose files an agent would read through the "
-                                       f"link as instruction files this scan does not read there; {_ABOVE_WAY_OUT}")
+                                       f"link as instruction files this scan does not read there; {way_out}")
+
+
+def _above_no_follow(builder: _Builder, link: str, target: str) -> str | None:
+    """Review 3, m5: why `--follow-links` would not read the files the link above an instruction folder `link` gives a reading to,
+    or None when it would: its target (`target`, the end of its chain) is reached through another link, is the scan root or holds
+    the link (`directory_link` refuses each), or the files gain their reading only through a second link below the target."""
+    try:
+        first = builder._link_target(link, builder.fileset.link_target(link).decode("utf-8"))
+    except (_Escape, UnsafePath, paths.TooLarge, OSError, UnicodeDecodeError):
+        first = None
+    if first is None or first in builder.links:
+        return "its target is itself a symbolic link, and a link is followed one level only"
+    if target == "":
+        return "its target is the scan root"
+    if link.startswith(target + "/"):
+        return "its target holds the link"
+    if builder.above_verdicts.get(_above_key(link, target)) == "link" or builder.above_kinds.get(link) == "link":
+        return _ABOVE_SECOND_LINK
+    return None
+
+
+def _above_key(link: str, target: str) -> tuple[str, str, bool]:
+    return target, _fold(link).rsplit("/", 1)[-1], "/" not in link
 
 
 def _above_instruction_folder(builder: _Builder, link: str) -> str | None:
@@ -1138,34 +1170,53 @@ def _above_instruction_folder(builder: _Builder, link: str) -> str | None:
     target, refusal = _chain_end(builder, link)
     if refusal is not None or target is None or target in builder.entries or (target != "" and target not in builder.directories):
         return None
-    key = (target, _fold(link).rsplit("/", 1)[-1], "/" not in link)
+    key = _above_key(link, target)
     if not in_plugin and key in builder.above_verdicts:
-        return target if builder.above_verdicts[key] else None
+        return target if builder.above_verdicts[key] is not None else None
     verdict = _gains_instructions(builder, link, target, in_plugin)
-    if not in_plugin:
+    if in_plugin:
+        builder.above_kinds[link] = verdict
+    else:
         builder.above_verdicts[key] = verdict
-    return target if verdict else None
+    return target if verdict is not None else None
 
 
-def _gains_instructions(builder: _Builder, link: str, target: str, in_plugin: bool) -> bool:
-    """C1: whether a file below `target`, at any depth, gains through `link` an instruction reading it does not have at its own
-    path; stops at the first one."""
+def _gains_instructions(builder: _Builder, link: str, target: str, in_plugin: bool) -> str | None:
+    """C1: "file" when a file below `target`, at any depth, gains through `link` an instruction reading it does not have at
+    its own path (the walk stops at the first one), "link" when only a link below `target` does (review 3, M6: its path
+    through `link` is an instruction file or is, or lies in, an instruction folder, and its own path is neither: a second link
+    an agent follows, and `--follow-links` does not), None when nothing does. Review 3, m6: outside plugin directories a file
+    whose name takes no folder rule's reading (`instruction_files.takes_folder_reading`) is passed over, as no link above it
+    changes its reading."""
     prefix = target + "/" if target else ""
     plugins = dict.fromkeys(builder.plugin_directories, "")
     oversize = (path for path in sorted(builder.too_large) if path.startswith(prefix))
+    second = False
     for path in (*_under_range(builder, target or "."), *oversize):
         if path == link or path.startswith(link + "/"):
             continue
         through = f"{link}/{path[len(prefix):]}"
+        if path in builder.links:
+            if not second and _instruction_place(through) and not _instruction_place(path):
+                second = True
+            continue
+        if not in_plugin and not instruction_files.takes_folder_reading(path):
+            continue
         linked = instruction_files.format_of(through)
         if linked is not None and linked != instruction_files.format_of(path):
-            return True
+            return "file"
         if in_plugin:
             local = _plugin_instruction(through, plugins)
             own = _plugin_instruction(path, plugins)
             if local is not None and (own is None or own[0] != local[0]):
-                return True
-    return False
+                return "file"
+    return "link" if second else None
+
+
+def _instruction_place(path: str) -> bool:
+    """Review 3, M6: `_linked_files`' test for a link below a followed directory: at `path` it would be an instruction file, or an
+    instruction folder or a directory inside one."""
+    return instruction_files.format_of(path) is not None or instruction_files.holds_instructions(path)
 
 
 def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: str, plugin: str) -> None:
@@ -1312,7 +1363,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         elif path not in builder.followed:
             hidden = _hidden_through(builder, path)
             if hidden is None and instructions and (above := _above_instruction_folder(builder, path)) is not None:
-                hidden = _above_refused(path, above)  # 1.30.0 (C1): what an agent reads through it is unread here
+                hidden = _above_refused(builder, path, above)  # 1.30.0 (C1): what an agent reads through it is unread here
             if hidden is not None:
                 builder.errors.append(hidden)
             else:

@@ -56,9 +56,16 @@ path (`.claude -> x` with `x/rules/a.md`, `.agents -> x` with `x/agents/reviewer
 scan (exit 2): replace the link with the files it should hold, follow it with `--follow-links`, or leave it out with `exclude`. With
 `--follow-links` it is followed like a linked instruction directory, and only the files that gain an instruction reading through it
 are read under its path. Only links named like the first folder of an instruction folder (or inside a local plugin directory) are
-walked. A repository with a linked `.claude` that passed 1.29.1 with a notice ends with exit 2 until the link is followed or
-excluded. The hosted scan of an archive holding such a link now names the link with this message and refuses its other directory
-links.
+walked. A target whose files gain a reading only through a second link below it (`.claude -> x` with `x/rules -> ../y`) makes the
+link the same error, and as `--follow-links` follows one level only, the scan stays incomplete with it too (the second link is then
+the error). The message names `--follow-links` only when following the link reads the files, and otherwise says why it would not (a
+target reached through another link, the scan root, a target that holds the link, a second link below the target). A link above an
+instruction folder whose target is outside the scan root or absolute stays the notice `symlink_skipped`, with or without the
+argument. The walk passes over files whose name takes no folder rule's reading (none ends in `.md` or `.mdc`) and keeps its verdict
+per target, link name and place at the root or below it: 200 nested links named `.claude` above 20,000 other files take 4.6 s (1.29.1:
+3.0 s); above 20,000 Markdown files, which every walk reads, 19 s (1.29.1: 3.0 s). A repository with a linked `.claude` that passed
+1.29.1 with a notice ends with exit 2 until the link is followed or excluded. The hosted scan of an archive holding such a link now
+names the link with this message and refuses its other directory links.
 
 `spellwarden_cli.archive_links.link_digest_input(files, links, root="")` is new: the deterministic, versioned bytes
 (`spellwarden-directory-links/1`, then each accepted link, in order of its path and then its target, and the size and SHA-256 of

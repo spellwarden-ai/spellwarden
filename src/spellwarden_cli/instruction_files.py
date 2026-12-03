@@ -172,6 +172,13 @@ def above_instructions(path: str) -> bool:
     return not holds_instructions(path) and any(format_of(f"{path}/{probe}") not in (None, *_BY_NAME) for probe in _ABOVE_PROBES)
 
 
+def takes_folder_reading(path: str) -> bool:
+    """1.30.0 review 3, m6: whether a file at `path` could take a folder rule's reading of `format_of` at some path: its
+    folded name ends in `.md` or `.mdc`. Any other name is an instruction file by its name alone, the same at every path, or
+    not at all (the root `.cursorrules` and `.windsurfrules` are whole paths), so no link above it changes its reading."""
+    return _fold(path).rsplit("/", 1)[-1].endswith((".md", ".mdc"))
+
+
 def linked_first(path: str) -> bool:
     """Whether a linked instruction directory at `path` is in an agent folder at the root of the repository (`loaded_first` of a
     file its folder rule would name there): past `MAX_LINKED_DIRECTORIES` these are followed first."""
