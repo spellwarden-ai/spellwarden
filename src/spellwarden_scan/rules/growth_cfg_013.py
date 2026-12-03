@@ -241,6 +241,8 @@ def detect(config) -> Iterator[Finding]:
     for doc, entry in config.servers():
         if doc.kind not in ("mcp", "plugin", "settings") or _disabled(entry) or under_test_directory(doc.path):  # settings: 1.20.0
             continue
+        if "computed" in entry.options:  # 1.31.0 (spec 6.4, D36): a part not read is not a part that is absent
+            continue
         missing = _missing(entry)
         if missing is None:
             continue

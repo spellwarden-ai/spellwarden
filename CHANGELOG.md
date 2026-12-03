@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.31.0 (unreleased)
+
+Rules version 2026.12.4 (68 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
+declare (P6-13); a repository without such code gets the report of 1.30.0 apart from the version strings.
+
+### P6-13: MCP servers declared in agent framework code
+
+- SW-CFG-013 makes no finding on a server declared in framework code part of which is computed at run time: its read-only switch
+  may be in the part that was not read, and the notice `framework_declaration_computed` names that part. Its findings on
+  configuration files do not change.
+
 ## 1.30.0 (2026-12-03)
 
 Rules version 2026.12.3 (68 rules): the rest of the precision work on public skill repositories (on 2026-12-02 scanner 1.29.1 gave

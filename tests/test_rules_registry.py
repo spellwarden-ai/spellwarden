@@ -74,7 +74,7 @@ def test_make_rule_still_refuses_sw_org():
 
 
 def test_versions_are_1_29_0_and_2026_12_1():
-    assert (__version__, RULES_VERSION) == ("1.30.0", "2026.12.3")
+    assert (__version__, RULES_VERSION) == ("1.31.0", "2026.12.4")
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     assert tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"] == __version__
 
