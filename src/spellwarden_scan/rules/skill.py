@@ -420,6 +420,40 @@ def _flag_list(line: str, start: int, heading: str) -> bool:
         and not _agent_named(heading)
 
 
+_COMMAND_SPAN_WORD = re.compile(r"[a-z][a-z0-9._-]+")
+_NOT_COMMANDS = frozenset({"yes", "no", "true", "false", "on", "off", "none", "null"})
+_HEADING_TOOL = re.compile(r"\s*#{1,6}\s+([a-z][a-z0-9._-]*)(?:\s+[a-z][a-z0-9_-]*)?\s+(?:options|flags|arguments|parameters|usage)\s*:?\s*$",
+                           _I)
+_GENERIC_HEADING_WORDS = frozenset({"global", "common", "available", "general", "useful", "other", "optional", "required", "cli",
+                                    "command", "commands", "the", "all", "important", "key", "main", "extra", "additional",
+                                    "advanced", "basic", "more", "some", "flag", "flags", "option", "options", "standard",
+                                    "default", "shared", "safety", "dangerous", "destructive", "confirmation", "approval",
+                                    "permission", "permissions", "agent", "agents", "tool", "tools", "script", "scripts", "run",
+                                    "runtime", "skill", "skills", "these", "those", "my", "our", "your"})
+
+
+def _names_command(text: str) -> bool:
+    """Flag 2: an inline code span of `text` starts with a command-like word (lower case, not a flag, not yes/no/true/false) that
+    is no agent CLI, and `text` names no agent."""
+    if not text or _agent_named(text):
+        return False
+    for begin, end in _code_spans(text):
+        words = text[begin:end].strip("`").split()
+        if words and _COMMAND_SPAN_WORD.fullmatch(words[0]) and words[0] not in _NOT_COMMANDS and words[0] not in _AGENT_CLIS:
+            return True
+    return False
+
+
+def _heading_tool(heading: str) -> bool:
+    """Flag 2: the heading is `<tool> [<subcommand>] options` (or flags, arguments, parameters, usage) and the tool word is neither a
+    generic word (`Global options`, `Common flags`) nor an agent CLI."""
+    named = _HEADING_TOOL.fullmatch(heading) if heading else None
+    if named is None or _agent_named(heading):
+        return False
+    tool = named.group(1).lower()
+    return tool not in _GENERIC_HEADING_WORDS and tool not in _AGENT_CLIS
+
+
 def _usage_lines(lines: tuple[str, ...]) -> frozenset[int]:
     """A3a, usage text: the 1-based numbers of the lines of a script that lie in a here-document opened by `cat <<WORD` (nothing
     after the word) inside a shell function named `usage`, `help`, `show_help`, `print_usage` or `print_help`. One pass."""
@@ -453,7 +487,10 @@ def _confirmation_excused(match: re.Match, line: str, number: int, script: bool,
     if command and _flag_comment(line, start):
         return True
     heading = index.lines[index.heading[number] - 1] if index is not None and index.heading[number] else ""
-    if _flag_list(line, start, heading):
+    # hand-pass flag 2: a flag list is dropped only when it documents a named command that is no agent CLI (a code span on the line
+    # or in the heading, or a heading `<tool> [<subcommand>] options`), or stands in a fenced block or a script's usage text
+    if _flag_list(line, start, heading) and ((index is not None and number in index.opener) or (script and number in usage)
+                                             or _names_command(line) or _names_command(heading) or _heading_tool(heading)):
         return True
     return script and number in usage and any(word.strip("`,") in _GENERIC_FLAGS for word in line.split()) \
         and not _agent_named(line)

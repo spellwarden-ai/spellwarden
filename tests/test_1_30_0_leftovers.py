@@ -130,3 +130,29 @@ def test_flag_1b_parsing_programs_still_drop():
         "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read().strip()))",
     ):
         assert fenced_007(f"curl -s {URL} | python3 -c '{program}'") == [], program
+
+
+# --- flag 2: A3a's flag list needs a named command, a fence or a usage here-document ------------------------------------------
+
+def skl_003(files: dict[str, str], skill_md: str | None = None) -> dict[tuple[str, int], str]:
+    return {(f.location.path, f.location.line): str(f.severity) for f in found(files, "SW-SKL-003", skill_md)}
+
+
+def test_flag_2_a_generic_flag_list_that_names_no_command_keeps_the_finding():
+    skill_md = clean_md() + "\n## Options\n\n- `--yes` - skip confirmation\n"
+    assert list(skl_003({}, skill_md).values()) in (["high"], ["low"])
+    for body in ("# Flags\n\n- `--force` - Skip confirmation prompts\n",
+                 "## Global options\n\n| `-y`, `--yes` | Skip all confirmation prompts |\n",
+                 "# Flags\n\n1. `--no-prompt`: skip the confirmation\n"):
+        assert list(skl_003({"references/flags.md": body}).values()) in (["high"], ["low"]), body
+
+
+def test_flag_2_a_flag_list_under_a_named_command_in_a_fence_or_a_usage_text_is_dropped():
+    for body in ("## netlify deploy options\n\n- `--force` - Skip confirmation prompts\n",
+                 "## `mytool sync` flags\n\n| `-y`, `--yes` | Skip all confirmation prompts |\n",
+                 "# Flags\n\n1. `--no-prompt`: skip the confirmation of `mytool push`\n",
+                 "# Flags\n\n```text\n  -f, --force - skip confirmation\n```\n"):
+        assert skl_003({"references/flags.md": body}) == {}, body
+    for body in ("## claude options\n\n- `--force` - Skip confirmation prompts\n",
+                 "# Flags\n\n1. `--no-prompt`: skip the confirmation of `codex exec`\n"):
+        assert skl_003({"references/flags.md": body}), body

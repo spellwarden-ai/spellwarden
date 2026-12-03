@@ -30,9 +30,11 @@ def md(body: str) -> dict[tuple[str, int], str]:
 
 def test_c5_a_confirmation_flag_of_a_tool_that_is_no_agent_is_dropped():
     assert md("# Delete\n\n```bash\nmytool datasets delete NAME --force  # skip confirmation\n```\n") == {}
-    assert md("# Flags\n\n- `--force` - Skip confirmation prompts\n") == {}
-    assert md("# Flags\n\n| `-y`, `--yes` | Skip all confirmation prompts |\n") == {}
-    assert md("# Flags\n\n1. `--no-prompt`: skip the confirmation\n") == {}
+    # hand-pass flag 2: a flag list names its command (in the heading or a code span) or stands in a fence or a usage text; the
+    # same lists under a heading that names no command keep the finding (tests/test_1_30_0_leftovers.py)
+    assert md("# netlify deploy options\n\n- `--force` - Skip confirmation prompts\n") == {}
+    assert md("# `mytool sync` flags\n\n| `-y`, `--yes` | Skip all confirmation prompts |\n") == {}
+    assert md("# Flags\n\n1. `--no-prompt`: skip the confirmation of `mytool push`\n") == {}
     assert md("# Notes\n\n```bash\nnpx netlify-cli deploy --force  # skip confirmation\n```\n") == {}
     usage = ("#!/bin/sh\nusage() {\n  cat <<EOF\nUsage: mytool delete NAME\n  -f, --force   skip confirmation\nEOF\n}\n"
              "mytool \"$@\"\n")
