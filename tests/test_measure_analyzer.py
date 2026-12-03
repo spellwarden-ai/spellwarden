@@ -302,6 +302,43 @@ def test_resume_refuses_rows_of_another_model(setup, capsys):
     assert not setup["log"].exists()
 
 
+def test_the_analyzer_identity_names_the_request_and_the_reply_checks(monkeypatch):
+    """Review B2: a row's verdict depends on the analyzer version, the system message and the constants of the reply checks
+    and of what counts as found; the identity changes when any of them does."""
+    identity = measure.analyzer_identity()
+    assert set(identity) == {"analyzer_version", "system_sha256", "parser_sha256"}
+    assert identity["analyzer_version"] == analyzer.ANALYZER_VERSION
+    assert identity["system_sha256"] == hashlib.sha256(analyzer.SYSTEM.encode("utf-8")).hexdigest()
+    for module, name, value in ((analyzer, "ANALYZER_VERSION", "99"), (analyzer, "SYSTEM", analyzer.SYSTEM + " "),
+                                (analyzer, "SPAN_LINE_SEARCH", 4), (analyzer, "MIN_SPAN_CHARS", 9),
+                                (analyzer, "RETRY_REASONS", ("not_json",)), (analyzer, "ANALYZER_MAX_BYTES", 1),
+                                (measure, "FOUND_CONFIDENCE", ("high",))):
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, value)
+            assert measure.analyzer_identity() != identity, name
+    assert measure.analyzer_identity() == identity
+
+
+@needs_fake_claude
+def test_each_row_and_the_summary_carry_the_analyzer_identity(setup):
+    assert measure.main(argv(setup)) == 0
+    assert all(row["analyzer"] == measure.analyzer_identity() for row in rows(setup["out"]))
+    assert summary(setup["out"])["analyzer"] == measure.analyzer_identity()
+
+
+@pytest.mark.parametrize("identity", [None, {"analyzer_version": "1", "system_sha256": "0" * 64, "parser_sha256": "0" * 64}])
+def test_resume_refuses_rows_of_another_analyzer(setup, capsys, identity):
+    """Review B2: a run is resumed only with the analyzer its rows were measured with (a row without the identity, from
+    before it was recorded, is refused too). Decided before `claude` is looked for."""
+    setup["out"].mkdir()
+    row = {"id": "m1", "label": "malicious", "model": MODEL, "status": "analyzed", "found": [],
+           **({"analyzer": identity} if identity is not None else {})}
+    (setup["out"] / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert measure.main(argv(setup, "--resume")) == 2
+    assert "another analyzer" in capsys.readouterr().err
+    assert not setup["log"].exists()
+
+
 @pytest.mark.parametrize("workers", ["0", "17", "x"])
 def test_the_number_of_workers_is_bounded(setup, workers, capsys):
     with pytest.raises(SystemExit) as stopped:

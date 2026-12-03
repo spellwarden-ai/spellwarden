@@ -40,7 +40,9 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
   `rules/logic.md`), because it would add text to most harmless skills for little evidence; raising the 120,000-byte bound for
   three tuning skills over it; counting low-confidence verdicts as found (four more malicious skills, two more harmless ones).
 - `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
-  the samples asked once more and the tokens per call. `scripts/analyzer_samples.py` (new, development only) writes one set of
+  the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
+  the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
+  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with. `scripts/analyzer_samples.py` (new, development only) writes one set of
   the rule benchmark from its cache as skill directories and a manifest the measurement script reads.
 
 ## 1.30.0 (2026-12-03)

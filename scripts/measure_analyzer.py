@@ -41,10 +41,11 @@ and the script exits 3; `--resume` continues.
 A sample counts as found when the reply names an issue at medium or high confidence in any category. The script prints counts
 and rates with 95% Wilson intervals only: never a sample's text and never a model's answer. Each finished row (id, label,
 model, status, reason, the categories found, the request's size, the models and tokens summed over its calls, the number of
-calls, and `retry_reason` when there was a retry) is appended to `--out/rows.jsonl` at once. Without `--resume` the script
-refuses an `--out` that already holds `rows.jsonl`, so a half is never measured twice by accident; with it, a sample whose
-latest row is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row of
-each sample. The counts, rates, strata, the calls and tokens (`usage`) and an entry for `analyzer.MEASURED_MODELS` go to
+calls, `retry_reason` when there was a retry, and `analyzer`, the identity of the analyzer that judged it: `analyzer_identity`)
+is appended to `--out/rows.jsonl` at once. Without `--resume` the script refuses an `--out` that already holds `rows.jsonl`, so
+a half is never measured twice by accident; with it, rows of another model or another analyzer identity are refused, a sample
+whose latest row is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row
+of each sample. The counts, rates, strata, the calls and tokens (`usage`) and an entry for `analyzer.MEASURED_MODELS` go to
 `--out/summary.json` once every sample of the half has a row; a partial run prints how many are left. `--out` must be outside
 this repository, so no sample, row or answer is ever committed. A sample without an answer (no verdict, not read whole, or a
 failed call) counts as not found, for the detection rate and for the false-positive rate alike; the counts say how many there
@@ -106,6 +107,22 @@ class Reply(NamedTuple):
     served: tuple[str, ...] = ()
     input_tokens: int = 0
     output_tokens: int = 0
+
+
+def analyzer_identity() -> dict:
+    """What a row's verdict depends on besides the model and the sample (review B2): the analyzer version, the SHA-256 of the
+    system message, and the SHA-256 of the constants of the files sent, the reply checks, the retry and what counts as found.
+    Each row and the summary carry it, and `--resume` refuses rows of another identity."""
+    parser = {"ANALYZER_MAX_BYTES": analyzer.ANALYZER_MAX_BYTES, "ANALYZER_MAX_TOKENS": analyzer.ANALYZER_MAX_TOKENS,
+              "CATEGORIES": list(analyzer.CATEGORIES), "CONFIDENCE": list(analyzer.CONFIDENCE),
+              "VERDICTS": list(analyzer.VERDICTS), "REPLY_REASONS": list(analyzer.REPLY_REASONS),
+              "RETRY_REASONS": list(analyzer.RETRY_REASONS), "MAX_RETRIES": analyzer.MAX_RETRIES,
+              "MIN_SPAN_CHARS": analyzer.MIN_SPAN_CHARS, "SPAN_LINE_SLACK": analyzer.SPAN_LINE_SLACK,
+              "SPAN_LINE_SEARCH": analyzer.SPAN_LINE_SEARCH, "SCRIPT_EXTENSIONS": list(analyzer.SCRIPT_EXTENSIONS),
+              "FOUND_CONFIDENCE": list(FOUND_CONFIDENCE)}
+    return {"analyzer_version": analyzer.ANALYZER_VERSION,
+            "system_sha256": hashlib.sha256(analyzer.SYSTEM.encode("utf-8")).hexdigest(),
+            "parser_sha256": hashlib.sha256(json.dumps(parser, sort_keys=True).encode("utf-8")).hexdigest()}
 
 
 def item_key(sample: dict) -> tuple[str, str]:
@@ -270,7 +287,7 @@ def judge(sample: dict, samples_dir: Path, claude: str, model: str) -> dict:
     answered and the tokens. Raises `UsageLimitReached` when the call hit a usage limit."""
     files, executable = checked_sample(sample, samples_dir)
     row = {"id": sample["id"], "label": sample["label"], "model": model, "status": "", "reason": None, "found": [],
-           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0}
+           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0, "analyzer": analyzer_identity()}
     request = analyzer.build_request(files, root="", executable_paths=executable)
     if isinstance(request, analyzer.NotAnalyzed):
         return {**row, "status": "incomplete", "reason": request.code}
@@ -391,7 +408,8 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
     entry = {"name": model, "aliases": [], "detection_rate": rates["detection_rate"]["rate"],
              "false_positive_rate": rates["false_positive_rate"]["rate"], "held_out_size": len(items),
              "measured_on": datetime.date.today().isoformat(), "set": manifest_sha256}
-    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION, "samples": len(items),
+    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION, "analyzer": analyzer_identity(),
+            "samples": len(items),
             "counts": counts, "items_with_a_call_without_answer": sum(1 for item in items.values() if item["without_answer"]),
             "answered_by_other_model": other, "usage": usage, **rates, "strata": strata, "entry": entry}
 
@@ -449,6 +467,10 @@ def main(argv: list[str] | None = None) -> int:
     if any(row.get("model") != args.model for row in latest.values()):
         print("measure_analyzer: rows.jsonl holds rows of another model than --model; resume with the same --model, or choose "
               "another --out", file=sys.stderr)
+        return 2
+    if any(row.get("analyzer") != analyzer_identity() for row in latest.values()):  # review B2
+        print("measure_analyzer: rows.jsonl holds rows of another analyzer (version, system message or reply checks) than this "
+              "checkout's; resume with the analyzer the rows were measured with, or choose another --out", file=sys.stderr)
         return 2
     if unreadable:
         print(f"ignored {unreadable} unreadable lines of rows.jsonl")
