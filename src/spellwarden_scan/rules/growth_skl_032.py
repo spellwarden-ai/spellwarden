@@ -4,8 +4,8 @@ Three lures are read over the Markdown files of a skill package (SKILL.md, refer
 
 * an archive lure: within one line or a short run of up to three non-blank lines, a link to an archive or an
   executable, an extraction password written right next to a short literal, and a verb that runs the download (1.30.0:
-  blank lines, and in SKILL.md the front-matter lines other than the description, neither count nor contribute, and the
-  description's lines are one line);
+  blank lines do not count, and the description's lines of SKILL.md are one line; a second reading keeps the other front-matter
+  lines, as 1.29.1 read them);
 * a paste-site lure: a URL on a snippet or paste host within three lines of a copy or paste instruction and a
   terminal word;
 * an encoded one-liner: `echo '<base64>' | base64 -d | bash` whose decoded text pipes a remote fetch to a shell. SW-SKL-004
@@ -331,15 +331,21 @@ def detect(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     for file in package.instructions():
         skipped, description = _front_matter_parts(package, file)
-        units = _units(file.lines, skipped, description)
-        for index, size in sorted(_lure_windows(units, file.lines)):
-            first, last = units[index][0], units[index + size - 1][1]
-            if (file.path, first + 1) in reported:
-                continue
-            reported.add((file.path, first + 1))
-            # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
-            # it reported keeps its fingerprint (spec 5.16, H6)
-            yield _finding(file.path, first + 1, "\n".join(file.lines[first:last + 1]))
+        # Two readings of the file: B3's (the front-matter lines other than the description neither count nor contribute) and the
+        # lines as 1.29.1 read them (patch r0:F1: a lure written in another front-matter key, which GitHub renders, stays reported).
+        readings = [(skipped, description)]
+        if skipped:
+            readings.append((frozenset(), None))
+        for omitted, joined in readings:
+            units = _units(file.lines, omitted, joined)
+            for index, size in sorted(_lure_windows(units, file.lines)):
+                first, last = units[index][0], units[index + size - 1][1]
+                if (file.path, first + 1) in reported:
+                    continue
+                reported.add((file.path, first + 1))
+                # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
+                # it reported keeps its fingerprint (spec 5.16, H6)
+                yield _finding(file.path, first + 1, "\n".join(file.lines[first:last + 1]))
     for path, number, command in _encoded_one_liners(package):
         if (path, number) in reported:
             continue

@@ -52,7 +52,8 @@ Added:
 - SW-SKL-004: a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "echo '...' | base64 -D |
   bash"`"), critical, malicious.
 - SW-SKL-032: a lure window counts non-blank lines, so a blank line or paragraph break no longer splits a link from its password,
-  and SKILL.md's front-matter description is one lure line (its other front-matter lines neither count nor contribute). A lure
+  and SKILL.md's front-matter description is one lure line (the file is also read with its other front-matter lines as 1.29.1 read
+  them, so a lure written in another front-matter key stays reported). A lure
   1.29.1 reports keeps its line and fingerprint.
 - SW-SKL-001: an injection phrase written in Unicode tag characters (U+E0020 to U+E007E), read decoded, with the evidence "Decoded
   from Unicode tag characters: ..."; SW-SKL-002 still reports the characters.
