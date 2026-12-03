@@ -44,6 +44,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import BinaryIO
 from urllib.parse import urljoin, urlsplit
 
 from spellwarden_scan.version import __version__
@@ -266,7 +267,7 @@ def _without_mcp_headers(headers: dict[str, str]) -> dict[str, str]:
 
 
 class Fetcher:
-    """`get`, `post_json` and `get_stream_head` over the rules above. The
+    """`get`, `post_json`, `get_stream_head` and `download` over the rules above. The
     `resolver`, the `opener` and the `clock` are injectable so tests open no
     socket and wait for nothing."""
 
@@ -301,6 +302,75 @@ class Fetcher:
 
     def get_stream_head(self, url: str) -> Response:
         return self._request("GET", url, None, {"Accept": "text/event-stream"}, STREAM_HEAD_MAX, head_only=True)
+
+    def download(self, url: str, sink: BinaryIO, *, max_bytes: int, total_seconds: float, idle_seconds: float) -> Response:
+        """Engine 1.31.0 (spec 4.3): a GET whose body is streamed to `sink` in chunks of 64 KiB, for a body far longer than the
+        10 s request deadline allows (the OSV database). Every rule of the module holds (https, `check_host`, the pinned
+        connection, TLS 1.2 or later, no `Authorization`), and a redirect is refused (`too_many_redirects`, its `Location` never
+        requested). `total_seconds` bounds the whole transfer (the watchdog), `idle_seconds` each read; more than `max_bytes`
+        is `too_large`. A header sent more than once has its values joined with `, `, as `http.client` joins them. Returns the
+        status and headers with an empty body; a status other than 200 streams nothing."""
+        parts = urlsplit(url)
+        if parts.scheme != "https":
+            raise FetchError("not_https")
+        if self._gate is not None:
+            self._gate()
+        host = parts.hostname or ""
+        ip = check_host(host, self._resolver, allow_private=self._is_private_origin(url))
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        sent = {"Accept": "*/*", "User-Agent": self._user_agent}
+        deadline = self._clock() + total_seconds
+        started = time.monotonic()
+        fired = threading.Event()
+        connection = None
+        watchdog = None
+        total = 0
+        try:
+            connection = self._opener(host, ip, parts.port or 443, idle_seconds)
+
+            def _fire(target=connection) -> None:
+                fired.set()
+                _abort(target)
+
+            watchdog = threading.Timer(max(0.0, deadline - self._clock()), _fire)
+            watchdog.daemon = True
+            watchdog.start()
+            connection.request("GET", path, None, sent)
+            raw = connection.getresponse()
+            status = int(raw.status)
+            headers: dict[str, str] = {}
+            names: dict[str, str] = {}
+            for name, value in raw.getheaders():
+                key = names.setdefault(str(name).lower(), str(name))
+                headers[key] = f"{headers[key]}, {value}" if key in headers else str(value)
+            if status in _REDIRECT_STATUSES:
+                raise FetchError("too_many_redirects")
+            sock = getattr(connection, "sock", None)
+            while status == 200:
+                left = self._left(deadline, None)
+                if sock is not None and left is not None:
+                    sock.settimeout(min(idle_seconds, left))
+                chunk = raw.read(min(_CHUNK, max_bytes + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise FetchError("too_large")
+                sink.write(chunk)
+        except FetchError:
+            raise
+        except (OSError, http.client.HTTPException, ssl.SSLError, ValueError) as exc:
+            late = fired.is_set() or self._clock() >= deadline
+            raise FetchError("fetch_failed", "deadline" if late else type(exc).__name__) from None
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+            if connection is not None:
+                connection.close()
+        if self._on_event is not None:
+            self._on_event("net_request", {"host": host, "method": "GET", "status": status, "bytes": total,
+                                           "ms": int((time.monotonic() - started) * 1000)})
+        return Response(status, headers, b"", url)
 
     def _left(self, deadline: float | None, default: float | None) -> float | None:
         """Seconds until `deadline` (`default` without one); `fetch_failed` once it has passed."""

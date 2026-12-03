@@ -165,6 +165,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import otelcmd
 
     otelcmd.add_parser(commands)
+    from spellwarden_cli import osv_db  # 1.31.0 (engine 1.31.0 spec 5.11): `spellwarden osv download DIR`
+
+    osv_db.add_parser(commands)
     return parser
 
 
