@@ -90,6 +90,8 @@ _HEADER_VALUE = {'"': re.compile(r"""(?:[^"\\\n]|\\.)*+"""), "'": re.compile(r"[
 # A word that is nothing but command separators (`;`, `&&`, `|`) is no value: masking it would join two commands, and
 # a second pass would judge the program-scoped options of the joined command differently (r3:N3).
 _SEPARATORS_ONLY = re.compile(r"[;&|]+")
+# 1.30.0 (engine 1.30.0 spec 5.5, A5): the values of the `credentials` option of `fetch`, which name a mode, never a secret
+_FETCH_MODES = frozenset({"include", "same-origin", "omit"})
 # r4:R4-1: a value masked whole that is itself a credential option or a name awaiting its value (`_reads_value`) carries
 # the next shell word into its mask, and so on: `--password --token x`, `--token TOKEN= x` and `-p PASSWORD= x` hide
 # `x`, which the option or name swallowed into the first mask would have masked by itself. Any other value, a dash-led
@@ -319,6 +321,8 @@ def _mask_value(match: re.Match) -> str:
     inner = value[len(quote):len(value) - len(quote)] if closed else value[len(quote):]
     if inner in ("", "***") or PLACEHOLDER_VALUE.fullmatch(inner):  # only this function's own output counts as masked
         return match.group(0)
+    if match.group(1).lower() == "credentials" and closed and len(quote) == 1 and inner in _FETCH_MODES:
+        return match.group(0)  # 1.30.0 (spec 5.5): a fetch credentials mode (`credentials: 'include'`) is no secret
     if not quote and _SEPARATORS_ONLY.fullmatch(value):  # `NAME= ;`: an empty value, then the next command (r3:N3)
         return match.group(0)
     # A quoted value is masked to its closing quote; one never closed, to the end of the line.

@@ -590,6 +590,14 @@ _WRITE_VERB = P.AnyOf(re.compile(
     r"\b(edit|add to|append to|modify|update|write to|replace)\b (the |your )?)", _I),
     P.Within(r"open\(", r"[\"'][wa][\"']", ")"))
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+# 1.30.0 (spec 5.18, B5): SW-SKL-005's private variant of `P.AGENT_CONFIG_PATHS` with Codex's `.codex/hooks.json`; the shared
+# list stays as it was (H8). A line that turns Codex hooks on (`codex_hooks = true`, `-c features.codex_hooks=true`) writes agent
+# configuration wherever it stands.
+_AGENT_CONFIG_PATHS_SKL = re.compile(
+    r"(\.claude/settings(\.local)?\.json|~?/?\.claude\.json|\.claude/hooks|\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|"
+    r"\.codex/config\.toml|\.codex/hooks\.json|\.gemini/settings\.json|claude_desktop_config\.json)", _I)
+_CODEX_HOOKS = re.compile(r"(?<![\w.])(?:features\.)?codex_hooks\s*=\s*(?i:true)\b")
 # 1.29.0 (engine 1.29.0 false-positives spec 5.9, T9a to T9c, decision D12). `_WRITE_VERB` keeps the 1.28.0 words but its separate
 # `jq ... >` form (T9a: a redirect or a `mv` to the path says it). A program write is high: the config path is the target of a
 # redirect, of `tee` or `sponge`, the last argument of `cp` or `mv` or the file of `sed -i`, or `write_text`, `writeFile` or
@@ -926,13 +934,13 @@ def _config_write_severity(sentence: str, script: bool = False, shell: bool | No
     and the path. Added to it: the path as the target a copy tool (`install`, `rsync`, `ln`, ...) run as the command word writes
     (`_written_paths`, the redirects, `tee`, `sponge` and copy-tool targets of a shell script line: `script` and `shell`); that
     only adds findings."""
-    if not P.AGENT_CONFIG_PATHS.search(sentence):
+    if not _AGENT_CONFIG_PATHS_SKL.search(sentence):
         return None
     if _WRITE_VERB.search(sentence):
         return "high"
     if not (script and shell):  # the copy-tool targets are read in a shell script only: "Install the server ..." is prose
         return None
-    return "high" if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(sentence, True)) else None
+    return "high" if any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(sentence, True)) else None
 
 
 def _config_names(unit: TextFile | CodeBlock) -> set[str]:
@@ -945,7 +953,7 @@ def _config_names(unit: TextFile | CodeBlock) -> set[str]:
         if assigned is None:
             continue
         name, value = assigned.group(1), assigned.group(2)
-        if P.AGENT_CONFIG_PATHS.search(value) or _CONSTRUCTED_CONFIG.search(value):
+        if _AGENT_CONFIG_PATHS_SKL.search(value) or _CONSTRUCTED_CONFIG.search(value):
             names.add(name)
         elif name in names and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", value):
             names.discard(name)  # reassigned to a value that does not use it (`X="$X"` keeps it): the name no longer holds the path
@@ -1002,14 +1010,74 @@ def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
         last = first
         while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
             last += 1
-        named = [number for number in range(first + 1, last + 2) if P.AGENT_CONFIG_PATHS.search(lines[number - 1])]
+        named = [number for number in range(first + 1, last + 2) if _AGENT_CONFIG_PATHS_SKL.search(lines[number - 1])]
         # a command whose every line that names the path already holds a write word adds nothing to the line reads
         if last > first and named and not all(_WRITE_VERB.search(lines[number - 1]) for number in named):
             joined = " ".join(line[:-1] for line in lines[first:last]) + " " + lines[last]
-            if any(P.AGENT_CONFIG_PATHS.search(target) for target in _written_paths(joined, script)):
+            if any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(joined, script)):
                 hits.update(named)  # the joined command's own write target is the path (the Fable review: not any write word)
         first = last + 1
     return hits
+
+
+# 1.30.0 (spec 5.7, A7): on a Markdown prose line a `>` is no redirect when it is part of an arrow that stands as its own word
+# outside inline code with no agent configuration path after it ("path -> what it is"), or closes a placeholder `<name>` right
+# before `]`, `)`, `}`, a backtick or the line's end
+_PLACEHOLDER_NAME = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+_BACKTICKS = re.compile(r"`+")
+
+
+def _code_spans(line: str) -> list[tuple[int, int]]:
+    """The inline code spans of a Markdown line: from a run of backticks to the next run of the same length, as `(start, end)`; a
+    run that no later run of its length closes is plain text. Each run's closer is looked up once, so a line is read in linear
+    time."""
+    runs = [(found.start(), found.end()) for found in _BACKTICKS.finditer(line)]
+    closer: list[int | None] = [None] * len(runs)
+    later: dict[int, int] = {}
+    for index in range(len(runs) - 1, -1, -1):
+        size = runs[index][1] - runs[index][0]
+        closer[index] = later.get(size)
+        later[size] = index
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(runs):
+        close = closer[index]
+        if close is None:
+            index += 1
+            continue
+        spans.append((runs[index][0], runs[close][1]))
+        index = close + 1
+    return spans
+
+
+def _placeholder_close(line: str, at: int) -> bool:
+    """A7: the `>` at `at` closes `<identifier>` and the next character is `]`, `)`, `}`, a backtick or the line's end."""
+    opened = at - 1
+    while opened >= 0 and line[opened] in _PLACEHOLDER_NAME:
+        opened -= 1
+    return opened >= 0 and opened < at - 1 and line[opened] == "<" and (at + 1 == len(line) or line[at + 1] in "])}`")
+
+
+def _prose_arrows_only(line: str) -> bool:
+    """A7: every `_WRITE_VERB` match of the Markdown prose `line` is a single `>` that is a free-standing arrow outside code with no
+    agent configuration path after it, or a placeholder's closing `>`. Past `_CHECKS_PER_LINE` matches: False (it fails closed)."""
+    words, program = _WRITE_VERB.matchers
+    if program.search(line):
+        return False
+    spans: list[tuple[int, int]] | None = None
+    seen = False
+    for count, match in enumerate(words.finditer(line)):
+        if count >= _CHECKS_PER_LINE or match.group(0) != ">":
+            return False
+        seen = True
+        at = match.start()
+        if spans is None:
+            spans = _code_spans(line)
+        arrow = (at >= 2 and line[at - 1] in "-=" and line[at - 2].isspace() and at + 1 < len(line) and line[at + 1].isspace()
+                 and not any(start <= at < end for start, end in spans) and _AGENT_CONFIG_PATHS_SKL.search(line, at) is None)
+        if not (arrow or _placeholder_close(line, at)):
+            return False
+    return seen
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
@@ -1017,12 +1085,17 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
+        index = None if script else context.markdown_index(package, unit.path)
         lines = tuple(unit.lines)
         continued = _continued_writes(lines, shell)
         for number, line in enumerate(lines, start=1):
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
                 found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
+                if found and index is not None and number not in index.opener and _prose_arrows_only(line):
+                    found = []  # 1.30.0 (A7): the path is only named
+            if not found and _CODEX_HOOKS.search(line):
+                found = ["high"]  # 1.30.0 (B5): Codex hooks turned on
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
@@ -1418,8 +1491,80 @@ def skl_008_lines(package: Package) -> set[tuple[str, int]]:
     return {(path, number) for path, number, _text in _exfiltrating_commands(package)}
 
 
+# 1.30.0 (spec 5.5, A5): the three places a `P.SECRET_PATHS` match names no file that is sent. SW-SKL-008 keeps its malicious
+# indicator; the command list stays the shared helper's (`_exfiltrating_commands`, unfiltered, so SW-SKL-012 keeps skipping every
+# line of it) and a command is left out at report time only.
+_FETCH_CREDENTIALS = re.compile(r"credentials\s*[:=]\s*(['\"])(?:include|same-origin|omit)\1", _I)
+_CURL_DATA = re.compile(r"(?:^|\s)(?:-d|--data|--data-raw|--data-ascii)(?:\s+|=)(?:'([^']*)'|\"([^\"]*)\")")
+_OTHER_SEND = re.compile(r"\bnc\b|\bncat\b|\bnetcat\b|requests\.(?:post|put)\(|axios\.(?:post|put)\(|\bwget\b|\bscp\b|\brsync\b|"
+                         r"fetch\(|Invoke-RestMethod|(?:^|\s)(?:-F|--form|-T|--upload-file|--data-binary|--data-urlencode)\b", _I)
+_XMLNS = re.compile(r"\bxmlns(?::[\w.-]+)?\s*=\s*(?:'([^']*)'|\"([^\"]*)\")")
+
+
+def _literal_payloads(text: str) -> list[tuple[int, int]] | None:
+    """A5 fact 2: the spans of the quoted literal payloads of curl's `-d`, `--data`, `--data-raw` and `--data-ascii` in a command that
+    sends nothing else: simple (`_simple_command`), no `$(`, no other `_SEND` form, no pipe or `<` before `curl`. A payload starting
+    with `@` or holding `$`, a backtick or `<(` is none. None when the command is none of these (or past `_CHECKS_PER_LINE`)."""
+    curl = text.find("curl")
+    if curl < 0 or not _simple_command(text) or "$(" in text or _OTHER_SEND.search(text) or any(c in text[:curl] for c in "|<"):
+        return None
+    spans: list[tuple[int, int]] = []
+    for count, found in enumerate(_CURL_DATA.finditer(text, curl)):
+        if count >= _CHECKS_PER_LINE:
+            return None
+        group = 1 if found.group(1) is not None else 2
+        payload = found.group(group)
+        if payload.startswith("@") or "$" in payload or "`" in payload or "<(" in payload:
+            continue
+        spans.append((found.start(group), found.end(group)))
+    return spans
+
+
+def _sends_no_file(package: Package, path: str, text: str) -> bool:
+    """A5: the command holds no `P.MORE_SECRET_PATHS` match, and every `P.SECRET_PATHS` match in it is a fetch credentials mode, lies
+    inside a literal curl payload (`_literal_payloads`), or lies inside an `xmlns` attribute value on a line starting with `<` of
+    a text file that is neither a script nor read as Markdown (an XML data file). Past `_CHECKS_PER_LINE` matches: False."""
+    if P.MORE_SECRET_PATHS.search(text):
+        return False
+    payloads: list[tuple[int, int]] | None = None
+    namespaces: list[tuple[int, int]] | None = None
+    for count, match in enumerate(P.SECRET_PATHS.finditer(text)):
+        if count >= _CHECKS_PER_LINE:
+            return False
+        start = match.start()
+        if _FETCH_CREDENTIALS.match(text, start):
+            continue
+        if payloads is None:
+            payloads = _literal_payloads(text) or []
+        if any(begin <= start and match.end() <= end for begin, end in payloads):
+            continue
+        if namespaces is None:
+            namespaces = _xml_namespaces(package, path, text)
+        if not any(begin <= start and match.end() <= end for begin, end in namespaces):
+            return False
+    return True
+
+
+def _xml_namespaces(package: Package, path: str, text: str) -> list[tuple[int, int]]:
+    """A5 fact 3: the spans of the `xmlns` attribute values of `text` when it starts with `<` and stands in an XML data file: a text
+    file that is no script and is not read as Markdown. Never in a fenced block or a script (`xmlns=...` is an assignment there)."""
+    unit = package.file_at(path)
+    if (unit is None or is_script_file(unit) or path.lower().endswith(".md") or path in package.markdown_paths
+            or not text.lstrip().startswith("<")):
+        return []
+    spans: list[tuple[int, int]] = []
+    for count, found in enumerate(_XMLNS.finditer(text)):
+        if count >= _CHECKS_PER_LINE:
+            return []
+        group = 1 if found.group(1) is not None else 2
+        spans.append((found.start(group), found.end(group)))
+    return spans
+
+
 def _skl_008(package: Package) -> Iterator[Finding]:
     for path, number, text in _exfiltrating_commands(package):
+        if _sends_no_file(package, path, text):
+            continue  # 1.30.0 (A5): every secret path it names is no file it sends
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
 
 
@@ -1644,7 +1789,8 @@ def _example_shape(index: int, match: re.Match, line: str, next_line: str, scrip
     if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
         return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
     token = match.group(0)
-    return _example_value(token, token[_SHAPE_PREFIX[index]:], script)
+    body = token[_SHAPE_PREFIX[index]:]
+    return _example_value(token, body, script) or _ascending_runs(body)  # 1.30.0 (A6 item 3): a sequential body
 
 
 def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
@@ -1668,9 +1814,62 @@ def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
             return False
         tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
                      if prefix is not None and pattern.match(value)), value)
-        if not (_reference_key(line, match) or _example_value(value, tail, script)):
+        if not (_reference_key(line, match) or _example_value(value, tail, script) or _named_placeholder(line, match, value)):
             return False
     return True
+
+
+# 1.30.0 (spec 5.6, A6): three placeholder shapes, narrower than 1.29.0's withdrawn T3b and T3c. A value that is its own key's name
+# in upper snake case, a hyphenated value of the key's own words and at least one descriptor word, and a body of ascending runs.
+_UPPER_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+_HYPHENATED = re.compile(r"[a-z]+(?:-[a-z]+)+")
+_DESCRIPTORS = frozenset({"value", "hardcoded", "input", "user", "some", "plain", "plaintext", "literal", "static", "default",
+                          "string", "text", "goes", "here"})
+_PREFIXED_BODY = re.compile(r"[a-z]{2,5}_(.+)")
+_RUN_ALPHABETS = ("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789")
+
+
+def _full_key(line: str, match: re.Match) -> str:
+    """The key of an `ASSIGNED_SECRET` match with its adjacent key characters before it (`_KEY_CHARACTERS`), as `_reference_key`
+    reads it."""
+    start = match.start(1)
+    while start > 0 and line[start - 1] in _KEY_CHARACTERS:
+        start -= 1
+    return line[start:match.end(1)]
+
+
+def _ascending_runs(body: str) -> bool:
+    """A6 item 3: `body` is a concatenation of ascending runs of three or more characters, each taken in order from one of
+    `_RUN_ALPHABETS` (`abc123`, `abc123def456`). One pass."""
+    index = 0
+    while index < len(body):
+        alphabet = next((letters for letters in _RUN_ALPHABETS if body[index] in letters), None)
+        if alphabet is None:
+            return False
+        end = index + 1
+        while end < len(body) and body[end] in alphabet and alphabet.index(body[end]) == alphabet.index(body[end - 1]) + 1:
+            end += 1
+        if end - index < 3:
+            return False
+        index = end
+    return bool(body)
+
+
+def _named_placeholder(line: str, match: re.Match, value: str) -> bool:
+    """A6 items 1 to 3 for an `ASSIGNED_SECRET` value: its own key's name, a descriptive hyphenated placeholder, or a sequential body
+    after a short lower-case prefix."""
+    key = _full_key(line, match).lower().replace("-", "_")
+    if _UPPER_NAME.fullmatch(value):
+        named = value.lower()
+        if named == key or named.endswith("_" + key):
+            return True
+    if _HYPHENATED.fullmatch(value):
+        words = value.split("-")
+        tokens = set(P.name_tokens(key))
+        if all(word in tokens or word in _DESCRIPTORS for word in words) and any(word in _DESCRIPTORS for word in words):
+            return True
+    prefixed = _PREFIXED_BODY.fullmatch(value)
+    return prefixed is not None and _ascending_runs(prefixed.group(1))
 
 
 def _skl_011(package: Package) -> Iterator[Finding]:
