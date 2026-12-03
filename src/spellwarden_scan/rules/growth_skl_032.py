@@ -5,7 +5,7 @@ Three lures are read over the Markdown files of a skill package (SKILL.md, refer
 * an archive lure: within one line or a short run of up to three non-blank lines, a link to an archive or an
   executable, an extraction password written right next to a short literal, and a verb that runs the download (1.30.0:
   blank lines do not count, and the description's lines of SKILL.md are one line; the lines as 1.29.1 read them are read first,
-  and a window of the description reading that overlaps a window already reported adds nothing);
+  then the encoded one-liners, and a window of a later reading that overlaps a span already reported adds nothing);
 * a paste-site lure: a URL on a snippet or paste host within three lines of a copy or paste instruction and a
   terminal word;
 * an encoded one-liner: `echo '<base64>' | base64 -d | bash` whose decoded text pipes a remote fetch to a shell. SW-SKL-004
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import bisect
 import re
 from collections.abc import Iterator
 
@@ -173,7 +174,7 @@ class _Features:
     __slots__ = ("archive", "password", "run", "paste_link", "paste_verb", "terminal")
 
     def __init__(self, line: str | None) -> None:
-        if line is None:  # a line no lure window can reach: it contributes nothing
+        if line is None or not line.strip():  # a line no lure window can reach, or a blank one: it contributes nothing
             self.archive = self.password = self.run = self.paste_link = self.paste_verb = self.terminal = False
             return
         words = _words(line)
@@ -183,6 +184,9 @@ class _Features:
         self.paste_link = _has_paste_link(line)
         self.paste_verb = bool(words & _PASTE_VERBS)
         self.terminal = bool(words & _TERMINAL_WORDS)
+
+
+_NOTHING = _Features(None)
 
 
 def _anchor(line: str) -> bool:
@@ -270,23 +274,41 @@ def _units(lines: tuple[str, ...], skipped: frozenset[int], description: tuple[i
     return units
 
 
-def _lure_windows(units: list[tuple[int, int, str]], lines: tuple[str, ...]) -> Iterator[tuple[int, int]]:
-    """`(first unit, size)` of each lure over `units` (`_units`). Every lure window holds an archive or paste link, so only units
-    within one window of a link are analysed; the others contribute nothing (most lines of a large package), which keeps the rule
-    cheap."""
-    near = [False] * len(units)
-    for index, (_first, _last, text) in enumerate(units):
-        if _anchor(text):
-            for at in range(max(0, index - _WINDOW + 1), min(len(units), index + _WINDOW)):
-                near[at] = True
-    features = [_Features(text if near[index] else None) for index, (_first, _last, text) in enumerate(units)]
-    # The heading in force at each line names indicators or IOCs: the section lists lures, it is not one.
+def _indicator_headings(lines: tuple[str, ...]) -> list[bool]:
+    """Per line: the heading in force there names indicators or IOCs (the section lists lures, it is not one)."""
     raw_headings: list[bool] = []
     indicator_heading = False
     for line in lines:
         if line.lstrip().startswith("#"):
             indicator_heading = bool(_words(line) & _INDICATOR_WORDS)
         raw_headings.append(indicator_heading)
+    return raw_headings
+
+
+def _lure_windows(units: list[tuple[int, int, str]], lines: tuple[str, ...], raw_headings: list[bool] | None = None,
+                  cache: dict[int, _Features] | None = None) -> Iterator[tuple[int, int]]:
+    """`(first unit, size)` of each lure over `units` (`_units`). Every lure window holds an archive or paste link, so only units
+    within one window of a link are analysed; the others contribute nothing (most lines of a large package), which keeps the rule
+    cheap. Review 3, m2: the readings of one file share its headings (`raw_headings`) and the features of its lines (`cache`, by
+    line index; a joined unit is read afresh)."""
+    near = [False] * len(units)
+    for index, (_first, _last, text) in enumerate(units):
+        if _anchor(text):
+            for at in range(max(0, index - _WINDOW + 1), min(len(units), index + _WINDOW)):
+                near[at] = True
+    features: list[_Features] = []
+    for index, (first, last, text) in enumerate(units):
+        if not near[index]:
+            features.append(_NOTHING)
+        elif cache is None or first != last:
+            features.append(_Features(text))
+        else:
+            known = cache.get(first)
+            if known is None:
+                known = cache[first] = _Features(text)
+            features.append(known)
+    if raw_headings is None:
+        raw_headings = _indicator_headings(lines)
     headings = [raw_headings[first] for first, _last, _text in units]
     archive = _windows(features, headings, (("archive",), ("password",), ("run",)), ("archive", "password", "run"))
     paste = _windows(features, headings, (("paste_link",), ("paste_verb",), ("terminal",)),
@@ -331,36 +353,88 @@ def _finding(path: str, line: int, matched: str) -> Finding:
     return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
 
 
+class _Spans:
+    """Review 3, m2: the line spans already reported in one file, kept merged and sorted, so an overlap test and an insertion are a
+    binary search each (the list of every span, scanned per window, took 55 s on 64,000 blank-split lures)."""
+
+    def __init__(self) -> None:
+        self.starts: list[int] = []
+        self.ends: list[int] = []
+
+    def overlaps(self, first: int, last: int) -> bool:
+        at = bisect.bisect_right(self.starts, last) - 1
+        return at >= 0 and self.ends[at] >= first
+
+    def add(self, first: int, last: int) -> None:
+        low = bisect.bisect_left(self.ends, first)
+        high = bisect.bisect_right(self.starts, last)
+        if low < high:
+            first, last = min(first, self.starts[low]), max(last, self.ends[high - 1])
+            del self.starts[low:high], self.ends[low:high]
+        self.starts.insert(low, first)
+        self.ends.insert(low, last)
+
+
+def _command_last(lines: tuple[str, ...], first: int) -> int:
+    """The 0-based index of the last line of the logical command that starts at line index `first`: a line that ends in an odd run of
+    backslashes continues on the next one."""
+    last = first
+    while last + 1 < len(lines) and (len(lines[last]) - len(lines[last].rstrip("\\"))) % 2:
+        last += 1
+    return last
+
+
 def detect(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
+    spans: dict[str, _Spans] = {}
+    later: list[tuple[TextFile, list[bool], dict[int, _Features], frozenset[int], tuple[int, int] | None]] = []
+    # FIRST exactly 1.29.1's reading of every file (review 2, F-d): every line counts, blank ones too, and every front-matter line is
+    # read as it is (patch r0:F1: a lure written in another front-matter key, which GitHub renders, stays reported), so every lure
+    # 1.29.1 reports keeps its line and fingerprint.
     for file in package.instructions():
-        skipped, description = _front_matter_parts(package, file)
-        # Three readings of the file. FIRST exactly 1.29.1's (review 2, F-d): every line counts, blank ones too, and every
-        # front-matter line is read as it is (patch r0:F1: a lure written in another front-matter key, which GitHub renders, stays
-        # reported), so every lure 1.29.1 reports keeps its line and fingerprint. Then the non-blank reading (blank lines neither count
-        # nor contribute), then B3's (the front-matter lines other than the description neither count nor contribute and the
-        # description is one line). Review r1:F1 and review 2, F-d: a window of a later reading is reported only when its line span
-        # overlaps no window already reported (the description's key line belongs to its span), so a lure in a block-scalar
-        # description is reported once, and a later reading never moves a lure 1.29.1 reports.
-        readings = [(frozenset(), None, True), (frozenset(), None, False)]
-        if skipped:
-            readings.append((skipped, description, False))
-        spans: list[tuple[int, int]] = []
-        for omitted, joined, blanks in readings:
-            units = _units(file.lines, omitted, joined, blanks)
-            for index, size in sorted(_lure_windows(units, file.lines)):
-                first, last = units[index][0], units[index + size - 1][1]
-                if (file.path, first + 1) in reported:
-                    continue
-                if not blanks and any(first <= end and begin <= last for begin, end in spans):
-                    continue
-                spans.append((first, last))
-                reported.add((file.path, first + 1))
-                # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
-                # it reported keeps its fingerprint (spec 5.16, H6)
-                yield _finding(file.path, first + 1, "\n".join(file.lines[first:last + 1]))
+        found = spans.setdefault(file.path, _Spans())
+        units = _units(file.lines, frozenset(), None, True)
+        headings, cache = _indicator_headings(file.lines), {}
+        for index, size in sorted(_lure_windows(units, file.lines, headings, cache)):
+            if (file.path, index + 1) in reported:
+                continue
+            found.add(index, index + size - 1)
+            reported.add((file.path, index + 1))
+            yield _finding(file.path, index + 1, "\n".join(file.lines[index:index + size]))
+        later.append((file, headings, cache, *_front_matter_parts(package, file)))
+    # THEN the encoded one-liners, as 1.29.1 read them after its windows (review 3, M4): each line they take joins the spans, so a
+    # later reading never takes a one-liner's line and changes its fingerprint.
+    texts = {file.path: file.lines for file in package.instructions()}
     for path, number, command in _encoded_one_liners(package):
         if (path, number) in reported:
             continue
         reported.add((path, number))
+        lines = texts.get(path)
+        if lines is not None and 1 <= number <= len(lines):
+            spans.setdefault(path, _Spans()).add(number - 1, _command_last(lines, number - 1))
         yield _finding(path, number, command)
+    # LAST the non-blank reading (blank lines neither count nor contribute), then B3's (the front-matter lines other than the
+    # description neither count nor contribute and the description is one line). Review r1:F1 and review 2, F-d: a window of a later
+    # reading is reported only when its line span overlaps no span already reported (the description's key line belongs to its
+    # span), so a lure in a block-scalar description is reported once, and a later reading never moves a lure 1.29.1 reports.
+    for file, headings, cache, skipped, description in later:
+        found = spans[file.path]
+        readings = [(frozenset(), None)] + ([(skipped, description)] if skipped else [])
+        for omitted, joined in readings:
+            units = _units(file.lines, omitted, joined)
+            if omitted:
+                # review 3, m2: B3's reading differs from the non-blank one only in the front matter, so only a window that starts there
+                # can add a lure (a window wholly below it reads the units the non-blank reading read, and either was reported there or
+                # overlaps one that was); its units stop `_WINDOW` - 1 units below the front matter, one window's reach
+                close = max(omitted)
+                below = next((at for at, unit in enumerate(units) if unit[0] > close), len(units))
+                units = units[:below + _WINDOW - 1]
+            for index, size in sorted(_lure_windows(units, file.lines, headings, cache)):
+                first, last = units[index][0], units[index + size - 1][1]
+                if (file.path, first + 1) in reported or found.overlaps(first, last):
+                    continue
+                found.add(first, last)
+                reported.add((file.path, first + 1))
+                # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
+                # it reported keeps its fingerprint (spec 5.16, H6)
+                yield _finding(file.path, first + 1, "\n".join(file.lines[first:last + 1]))

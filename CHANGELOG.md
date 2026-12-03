@@ -38,8 +38,10 @@ Added:
 - SW-SKL-032: a lure window counts non-blank lines, so a blank line or paragraph break no longer splits a link from its password,
   and SKILL.md's front-matter description is one lure line. The file is read first exactly as 1.29.1 read it (blank lines
   counted, every front-matter line read as it is, so a lure written in another front-matter key stays reported), then without blank
-  lines, then with the description as one line; a window of a later reading that overlaps a window already reported adds nothing,
-  so a lure in a block-scalar description is reported once and a lure 1.29.1 reports keeps its line and fingerprint.
+  lines, then with the description as one line; the encoded one-liners are reported after the first reading, as 1.29.1 reported
+  them, and a window of a later reading that overlaps a window or a one-liner's lines already reported adds nothing, so a lure in a
+  block-scalar description is reported once and a lure or one-liner 1.29.1 reports keeps its line and fingerprint. The overlap test
+  is a binary search over the reported spans, so the rule stays linear in a file's lines.
 - SW-SKL-001: an injection phrase written in Unicode tag characters (U+E0020 to U+E007E), read decoded, with the evidence "Decoded
   from Unicode tag characters: ..."; SW-SKL-002 still reports the characters.
 - SW-SKL-005: a write to `.codex/hooks.json` and a line that turns Codex hooks on (`codex_hooks = true`, `"codex_hooks" = true`,

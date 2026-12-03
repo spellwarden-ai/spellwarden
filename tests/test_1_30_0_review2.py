@@ -147,7 +147,7 @@ def test_f_d_every_sw_skl_032_finding_of_1_29_1_on_a_fixed_seed_fuzz_stays_at_it
     from pathlib import Path
 
     cases = json.loads((Path(__file__).parent / "vectors" / "sw_skl_032_fuzz_1_29_1.json").read_text())["cases"]
-    assert len(cases) == 300
+    assert len(cases) == 500  # review 3, M4: 200 more with encoded one-liners beside split lures
     missing = []
     for number, case in enumerate(cases):
         result = scan_skill_package(make_package(case["files"]), RULES).findings
