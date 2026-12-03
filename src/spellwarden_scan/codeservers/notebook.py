@@ -5,6 +5,8 @@ cell magic (`%%`) leaves its cell out, unless it is one that runs the cell's bod
 (`%%time`, `%%capture` and the like), whose body is read. Pure."""
 from __future__ import annotations
 
+import re
+
 from spellwarden_scan._json import Arr as _JsonArr
 from spellwarden_scan._json import Obj as _JsonObj
 from spellwarden_scan._json import Refused, load_json
@@ -17,6 +19,15 @@ MAX_NOTEBOOK_BYTES = 10 * 2**20  # the file set's cap: a notebook is read whole 
 # out and the body is read, since a server declared under `%%time` is declared (plan decision P15). The body of any other cell
 # magic (`%%bash`, `%%writefile`, `%%html`) is no code of this module and is left out with its cell.
 PYTHON_CELL_MAGICS = frozenset({"%%time", "%%timeit", "%%capture", "%%prun", "%%debug"})
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")  # where Python's tokenizer ends a line, and nowhere else (security flag 5)
+
+
+def _split(text: str) -> list[str]:
+    """The lines of `text` as Python splits them (`\r\n`, `\r`, `\n`), without a last empty line after a final break."""
+    lines = _LINE_BREAK.split(text)
+    if len(lines) > 1 and lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 def _masked(line: str) -> str:
@@ -31,13 +42,13 @@ def _masked(line: str) -> str:
 
 def _cell_lines(source: object, line: int) -> list[tuple[str, int]] | None:
     """`(text, file line)` of each line of a cell's `source`: a list of strings (each item's own line) or one string (every line
-    at the string's line). None when `source` is neither."""
+    at the string's line). None when `source` is neither. Lines end where Python ends them (security flag 5)."""
     if isinstance(source, str):
-        return [(text, line) for text in source.splitlines()]
+        return [(text, line) for text in _split(source)]
     if isinstance(source, _JsonArr) and all(isinstance(item, str) for item in source):
         found: list[tuple[str, int]] = []
         for index, item in enumerate(source):
-            found.extend((text, source.lines[index]) for text in item.splitlines() or [""])
+            found.extend((text, source.lines[index]) for text in _split(item) or [""])
         return found
     return None
 

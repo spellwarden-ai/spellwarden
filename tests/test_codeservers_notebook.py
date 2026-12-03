@@ -82,3 +82,13 @@ def test_the_body_of_a_cell_magic_that_runs_python_is_read_and_of_any_other_is_n
                        ("code", ["%%bash\n", "echo 'MCPServerSse(' | wc -c\n"]))
     result = read_source("magics.ipynb", content)
     assert result.error is None and [entry.name for entry in result.document.servers] == ["timed", "quiet"]
+
+
+def test_a_cell_is_split_into_lines_where_python_splits_it():
+    # security flag 5: `str.splitlines` also splits at \x0b, \x0c, \x1c to \x1e, \x85,   and  , which Python does not
+    content = notebook(("code", "from agents.mcp import MCPServerSse\nlabel = 'a\x1cb c'\n"
+                                "s = MCPServerSse(name=\"s\", params={\"url\": \"https://s.example.com/sse\"})\r"
+                                "t = MCPServerSse(name=\"t\", params={\"url\": \"https://t.example.com/sse\"})\r\n"))
+    result = read_source("lines.ipynb", content)
+    assert result.error is None, result
+    assert [entry.name for entry in result.document.servers] == ["s", "t"]
