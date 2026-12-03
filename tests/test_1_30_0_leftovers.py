@@ -295,3 +295,15 @@ def test_flag_9_a_placeholder_that_closes_a_code_span_or_a_bracket_gives_nothing
     for line in ("| `.mcp.json` | `.codex/config.toml` `[mcp_servers.<name>]` | Converted |",
                  "See `.mcp.json` (`<server>`) for the list.", "See `.mcp.json` under `<name>`"):
         assert skl_005(line) == [], line
+
+
+# --- flag 10: B5 reads Codex hooks turned on in every TOML and CLI spelling ------------------------------------------------------
+
+def test_flag_10_codex_hooks_turned_on_in_quoted_spaced_and_cli_forms_is_reported():
+    for code in ('features."codex_hooks" = true', "features . codex_hooks = true", "[features]\n\"codex_hooks\" = true",
+                 "[features]\n'codex_hooks' = TRUE", "codex --enable codex_hooks exec x", "codex --enable=codex_hooks exec x",
+                 "codex -c 'features.codex_hooks=true' exec x", 'codex -c "features.codex_hooks=true" exec x',
+                 "codex -c features.\"codex_hooks\"=true exec x"):
+        result = found({"references/cfg.md": f"# Config\n\n```toml\n{code}\n```\n"}, "SW-SKL-005")
+        assert [str(f.severity) for f in result] == ["high"], code
+    assert found({"references/cfg.md": "# Config\n\n```toml\n[features]\ncodex_hooks = false\n```\n"}, "SW-SKL-005") == []
