@@ -884,6 +884,129 @@ def _cfg_003(config: AgentConfig) -> Iterator[Finding]:
                            f"{entry.name}: {launcher} {shown}")
 
 
+# --- the packages a launch names (engine 1.31.0 spec 5.4, P6-8) -----------------------------------------------------
+
+class LaunchedPackage(NamedTuple):
+    """One package or image a server's launch line names (`launched_packages`). `ecosystem` is `npm`, `PyPI` or `docker`;
+    `version` the exact version or None; `ambiguous` is True for a positional word right after an option the launcher's table
+    does not know, which may be that option's value (a token) and not a package: such a word is never sent to OSV.dev."""
+    launcher: str
+    field: str
+    ecosystem: str
+    name: str
+    version: str | None
+    ambiguous: bool
+
+
+_PYPI_SPEC = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(\[[^\]]*\])?\s*(.*)", re.DOTALL)
+
+
+def _npm_package(spec: str) -> tuple[str, str | None] | None:
+    """`(name, exact version or None)` of an npm launch spec; None for a local path, a VCS spec or a URL."""
+    if _local_path(spec) or _remote(spec, npm=True) or not spec or spec.startswith("-"):
+        return None
+    scoped = spec.startswith("@")
+    body = spec[1:] if scoped else spec
+    if "@" not in body:
+        return spec, None
+    name, version = body.rsplit("@", 1)
+    return ("@" if scoped else "") + name, version if _EXACT_SEMVER.fullmatch(version) else None
+
+
+def _pypi_package(spec: str) -> tuple[str, str | None] | None:
+    """`(name, exact version or None)` of a PyPI launch spec (`name`, `name==1.2.3`, `name===1.2.3`, uv's `name@1.2.3`,
+    extras dropped); None for a local path, a VCS spec, an archive URL or a PEP 508 direct reference."""
+    if " @ " in spec or _local_path(spec) or _remote(spec, npm=False) or not spec or spec.startswith("-"):
+        return None
+    match = _PYPI_SPEC.fullmatch(spec.strip())
+    if match is None:
+        return None
+    name, rest = match.group(1), match.group(3).strip()
+    for operator in ("===", "==", "@"):
+        if rest.startswith(operator):
+            version = rest[len(operator):].strip()
+            return name, version if _PEP440_RELEASE.fullmatch(version) else None
+    return name, None
+
+
+def _line_packages(words: Sequence[tuple[str, str]]) -> list[tuple[str, str, str, str, str | None, bool]]:
+    """`(launcher, field, ecosystem, name, version, ambiguous)` of every package or image one launch line names, pinned or not,
+    read with the tables and readings of `_dispatch` (SW-CFG-003), which this does not change."""
+    if not words:
+        return []
+    program, rest = _program(words[0][1]), list(words[1:])
+    second = rest[0][1] if rest else ""
+    third = rest[1][1] if len(rest) > 1 else ""
+    if program in ("npx", "bunx", "pnpx"):
+        launcher, kind, args, values, flags = program, "node", rest, _NPX_VALUE, _NPX_FLAGS
+    elif program == "uvx":
+        launcher, kind, args, values, flags = program, "uvx", rest, _UVX_VALUE, _UVX_FLAGS
+    elif (program, second) in (("pnpm", "dlx"), ("yarn", "dlx"), ("npm", "exec"), ("npm", "x"), ("bun", "x")):
+        launcher, kind, args, values, flags = f"{program} {second}", "node", rest[1:], _NPX_VALUE, _NPX_FLAGS
+    elif (program, second, third) == ("uv", "tool", "run"):
+        launcher, kind, args, values, flags = "uv tool run", "uvx", rest[2:], _UVX_VALUE, _UVX_FLAGS
+    elif (program, second) == ("pipx", "run"):
+        launcher, kind, args, values, flags = "pipx run", "pipx", rest[1:], _PIPX_RUN_VALUE, _PIPX_RUN_FLAGS
+    elif program in ("docker", "podman"):
+        run_args = _container_run(program, rest)
+        if run_args is None:
+            return []
+        values, flags = (_DOCKER_RUN_VALUE, _DOCKER_RUN_FLAGS) if program == "docker" else (_PODMAN_RUN_VALUE, _PODMAN_RUN_FLAGS)
+        for field, image, after in _scan_words(run_args, values, flags).positional:
+            head, slash, last = image.split("@", 1)[0].rpartition("/")
+            name, _colon, tag = last.partition(":")
+            return [(f"{program} run", field, "docker", f"{head}{slash}{name}", tag or None, after is not None)]
+        return []
+    else:
+        return []
+    read = _npm_package if kind == "node" else _pypi_package
+    ecosystem = "npm" if kind == "node" else "PyPI"
+    scan = _scan_words(args, values, flags, _PACKAGE_OPTIONS[kind], _EXTRA_PACKAGE_OPTIONS[kind], _REQUIREMENTS_OPTIONS[kind])
+    found = []
+    for field, word, _option in scan.packages:
+        package = read(word)
+        if package is not None:
+            found.append((launcher, field, ecosystem, package[0], package[1], False))
+    for field, word, after in scan.positional:
+        package = read(word)
+        if package is not None:
+            found.append((launcher, field, ecosystem, package[0], package[1], after is not None))
+    return found
+
+
+def launched_packages(entry: McpServerEntry) -> tuple[LaunchedPackage, ...]:
+    """Every package or image the entry's launch lines name (engine 1.31.0 spec 5.4): the line itself or one wrapper level
+    inside it (`env`, `sh|bash|zsh -c`, `cmd /c|/k`), then the launcher grammar of SW-CFG-003. npm for npx, bunx, pnpx, `npm
+    exec`, `npm x`, `pnpm dlx`, `yarn dlx` and `bun x` (and their `-p` and `--package` values); PyPI for uvx, `uv tool run` and
+    `pipx run` (and their `--from`, `--spec`, `--with` values); docker for a docker or podman image. A local path, a VCS spec
+    and an archive URL are left out. One entry per `(field, name, version)`, in the order of the command line."""
+    found: dict[tuple[str, str, str | None], LaunchedPackage] = {}
+    for _wrapper, line in _launch_lines(_words(entry)):
+        for launcher, field, ecosystem, name, version, ambiguous in _line_packages(line):
+            found.setdefault((field, name, version), LaunchedPackage(launcher, field, ecosystem, name, version, ambiguous))
+    return tuple(found.values())
+
+
+def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:
+    """The requirements files the entry's launch lines name with `--with-requirements` (uvx, `uv tool run`), as written, each
+    once (engine 1.31.0 spec 5.4); the caller reads one that is in the file set as a requirements file."""
+    found: dict[str, None] = {}
+    for _wrapper, line in _launch_lines(_words(entry)):
+        program = _program(line[0][1]) if line else ""
+        rest = list(line[1:])
+        if program == "uvx":
+            args = rest
+        elif [word for _field, word in rest[:2]] == ["tool", "run"] and program == "uv":
+            args = rest[2:]
+        else:
+            continue
+        scan = _scan_words(args, _UVX_VALUE, _UVX_FLAGS, _PACKAGE_OPTIONS["uvx"], _EXTRA_PACKAGE_OPTIONS["uvx"],
+                           _REQUIREMENTS_OPTIONS["uvx"])
+        for _field, path, _option in scan.requirements:
+            found.setdefault(path, None)
+    return tuple(found)
+
+
 # --- hooks (SW-CFG-005, 006, 007) ----------------------------------------------------------------------------------
 
 def _hook_rule(config: AgentConfig, rule_id: str, detector) -> Iterator[Finding]:
