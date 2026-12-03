@@ -18,6 +18,9 @@ DECODE_STEPS = ("base64",)
 # Every step built, in the order they apply; `STEPS` is the subset the release ships (spec 6.6), the default of
 # `scan_skill_package(normalise=True)`.
 CANDIDATE_STEPS = FOLD_STEPS + DECODE_STEPS
+# 1.30.0 review 2, F-b: every fold step but the space step; a line these leave unchanged differs in the folded view only by its
+# runs of spaces and tabs
+SPACELESS_STEPS = tuple(step for step in FOLD_STEPS if step != "spaces")
 STEPS = CANDIDATE_STEPS
 MAX_LAYERS = 3
 EVIDENCE_PREFIX = "Matched after normalising: "

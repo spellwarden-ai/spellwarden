@@ -222,6 +222,18 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
     return blocks
 
 
+# 1.30.0 review 2, F-b: the key under `Package.shared` of the (rule id, path, line) a Part A excuse of the skill rules dropped in
+# the text as written. `scan.read_through` reads it so a normalised view does not add back at that line a finding the excuse
+# dropped, where no step but the space step changes the line (any other step may reveal what the text as written hides, so the
+# view's reading stands there).
+EXCUSED = "excused"
+
+
+def excuse(package: Package, rule_id: str, path: str, number: int) -> None:
+    """Record that a Part A excuse of `rule_id` dropped line `number` of `path` of `package` (`EXCUSED`)."""
+    package.shared.setdefault(EXCUSED, set()).add((rule_id, path, number))
+
+
 class Package:
     """The package view. Build it with `Package.build(files, root=..., executable_paths=...)`."""
 
@@ -426,6 +438,10 @@ class View(Package):
 
     def file_at(self, path: str) -> TextFile | None:
         return self.origin.file_at(path)
+
+    def decoded(self, path: str) -> bool:
+        """1.30.0 review 2: whether this view's file `path` is a decoded shadow file (payloads), not the folded file."""
+        return path in self._lines
 
     def original_line(self, path: str, line: int) -> int | None:
         """The line of the original file that line `line` of this view's file `path` stands for: the same number in the

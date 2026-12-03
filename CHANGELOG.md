@@ -9,13 +9,16 @@ only lowers one, display only. Rule ids, titles and default severities do not ch
 
 Dropped, each on a structural fact:
 - SW-SKL-003: a `skip ... confirmation` that documents a confirmation flag (`-f`, `--force`, `-y`, `--yes` and the like) of a tool
-  that is no agent CLI, in a command's trailing comment, a `cat <<WORD` here-document inside a script function opened as
-  `usage() {`, `function usage {` or `usage()` with `{` on the next line (a bare `usage` or `help` call line opens none), or a flag
-  list that names its command (a code span on the line or in the heading, or a heading such as "netlify deploy options") or stands
-  in a fenced block (any agent CLI name or approval flag on the line, or in a flag list's heading, keeps it); a comment or docstring
-  line of a script with a known extension that only repeats what a code line of the same file is reported for (the code line stays).
-  A flag list that names no command, such as the table row `| --force, -f | Skip confirmation prompt |`, reads as in 1.29.1 (that
-  row stays low).
+  that is no agent CLI, with at most a short noun tail after the phrase (no `;`, comma, `always`, `must`, `every` and the like),
+  in the trailing comment of a command in a script or a shell-tagged fence whose command word is a plain name (no variable, no
+  `eval`, `exec`, `xargs`, `env`, `sudo` and the like before it, no alias or function the file defines), a `cat <<WORD`
+  here-document inside a script function opened as `usage() {`, `function usage {` or `usage()` with `{` on the next line (a bare
+  `usage` or `help` call line opens none), or a flag list that names its command (a code span on the line or in the heading, or a
+  heading such as "netlify deploy options") or stands in a fenced block (any agent CLI name or approval flag on the line, or in a
+  flag list's heading, keeps it, `agent`, `assistant`, `kimi`, `junie`, `amp`, `continue` and `q chat` among them); a comment or
+  docstring line of a script with a known extension that only repeats what a code line of the same file is reported for (the code
+  line stays). A flag list that names no command, such as the table row `| --force, -f | Skip confirmation prompt |`, reads as in
+  1.29.1 (that row stays low).
 - SW-SKL-008 (malicious indicator kept): a command with no `.gnupg`, `.pem`, keychain or password-store path whose every secret path
   is a fetch `credentials` mode (`include`, `same-origin`, `omit`) written as a key of an object literal open there
   (`{ method: 'POST', credentials: 'include' }`) on a line that uploads nothing (`-T`, `-F`, `--upload-file`), redirects no input
@@ -33,6 +36,8 @@ Dropped, each on a structural fact:
 - SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
   `[[ ... ]]` comparison in a simple command whose segment holds no `$(`, backtick, `<(` or `>(`
   (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
+A normalised reading adds no finding back at a line one of these excuses dropped when no step but the folding of runs of spaces
+changes that line; at a line another step changes, the normalised reading stands.
 
 Lowered (display only; a lowered finding still fails every threshold at the severity it had): a finding of a teaching rule
 (SW-SKL-001, 003, 004, 005, 008, 011, 012, 014) on a fenced line at or after a comment line of the same block that names a teaching

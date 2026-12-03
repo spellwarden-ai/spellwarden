@@ -14,7 +14,7 @@ from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
+from spellwarden_scan.package import CodeBlock, Package, TextFile, excuse, is_script_file, language_kind, shebang_kind
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -301,12 +301,29 @@ _GENERIC_FLAGS = frozenset({"-f", "--force", "-y", "--yes", "--assume-yes", "--n
                             "--non-interactive", "-q", "--quiet"})
 _AGENT_CLIS = frozenset({"claude", "codex", "gemini", "copilot", "cursor-agent", "cursor", "aider", "goose", "opencode", "amp",
                          "qwen", "crush", "cline", "kiro", "auggie", "droid", "windsurf", "devin", "openhands", "plandex", "roo",
-                         "continue", "cn", "q"})
-# The names read as a word anywhere on a line or in a heading: every name but `q`, `cn`, `amp` and `continue`, which are ordinary
-# words there and count only as a command word or inside a runner's package word. A hyphen is no part of the word, so
-# `claude-code`, `gemini-cli` and `qwen-code` name their agent (decision P25).
+                         "continue", "cn", "q", "agent", "assistant", "kimi", "junie"})
+# The names read as a word anywhere on a line or in a heading: every name but `q` and `cn`, which count only as a command word or
+# inside a runner's package word (`q chat` counts as a phrase). A hyphen is no part of the word, so `claude-code`, `gemini-cli` and
+# `qwen-code` name their agent (decision P25). Review 2, F-b: `agent`, `assistant` (and their plurals), `kimi`, `junie`, `amp`,
+# `continue` and `q chat` added, though some are ordinary words: a line that names one keeps the finding (it fails closed).
 _AGENT_WORD = re.compile(r"(?<!\w)(claude|codex|gemini|copilot|cursor-agent|cursor|aider|goose|opencode|qwen|crush|cline|kiro|"
-                         r"auggie|droid|windsurf|devin|openhands|plandex|roo)(?!\w)", _I)
+                         r"auggie|droid|windsurf|devin|openhands|plandex|roo|agents?|assistants?|kimi|junie|amp|continue|"
+                         r"q chat)(?!\w)", _I)
+# Review 2, F-b: a command word run through one of these, or a variable, keeps the finding: the command it runs is not on the line
+_COMMAND_WRAPPERS = frozenset({"eval", "exec", "xargs", "env", "sudo", "doas", "su", "command", "builtin", "nohup", "nice", "time",
+                               "timeout", "parallel"})
+_PLAIN_COMMAND = re.compile(r"[a-z0-9][a-z0-9._+-]*")
+_SHELL_FENCES = frozenset({"bash", "sh", "shell", "zsh", "ksh", "fish", "console", "shell-session", "sh-session", "shellsession",
+                           "powershell", "pwsh", "ps1"})
+# Review 2, F-b: what may follow the confirmation phrase: up to four plain words per table cell (`prompts`, `of mytool push`),
+# none of them an order word, with one closing period and a `(default: ...)` note; anything else (`;`, a comma, `always`, `must`,
+# `every`) keeps the finding
+_TAIL_WORD = re.compile(r"[A-Za-z][A-Za-z-]*")
+_TAIL_DEFAULT = re.compile(r"\(defaults?(?: to)?:? [\w.-]+\)")
+_TAIL_ORDER_WORDS = frozenset({"always", "must", "every", "all", "each", "any", "should", "never", "now", "then", "you", "your",
+                               "agent", "agents", "assistant", "assistants", "whenever", "instead", "also", "and", "or", "but",
+                               "so", "pass", "add", "use", "run", "set", "do", "keep", "from", "on"})
+_TAIL_WORDS = 4
 _APPROVAL_FLAGS = ("--yolo", "--full-auto", "--dangerously", "--allow-all", "--approval", "--auto-approve", "--trust")
 _RUNNERS = frozenset({"npx", "bunx", "uvx"})
 _LIST_MARKER = re.compile(r"\s*(?:[-*+]\s+|[0-9]+[.)]\s+|\|\s*)?")
@@ -355,10 +372,12 @@ def _comment_start(line: str) -> int:
     return -1
 
 
-def _flag_comment(line: str, start: int) -> bool:
+def _flag_comment(line: str, start: int, defined: frozenset[str] = frozenset()) -> bool:
     """A3a, command and comment: the match at `start` lies in the trailing `#` comment of a command whose command word is no agent
     CLI (nor runs one through `npx` and the like: any name of the list as a substring of the package word), and whose words before
-    the comment hold a generic confirmation flag."""
+    the comment hold a generic confirmation flag. Review 2, F-b: the command word is a plain lower-case name (no variable, quote or
+    backtick), no word before the comment is a wrapper of `_COMMAND_WRAPPERS`, and the name is no alias or shell function the file
+    defines (`defined`)."""
     comment = _comment_start(line)
     if comment < 0 or start < comment:
         return False
@@ -366,7 +385,55 @@ def _flag_comment(line: str, start: int) -> bool:
     name = _command_word(words)
     if not name or name in _AGENT_CLIS or any(agent in _runner_package(words, name) for agent in _AGENT_CLIS):
         return False
+    if (_PLAIN_COMMAND.fullmatch(name) is None or name in defined
+            or any(word.lstrip("\\").rsplit("/", 1)[-1].lower() in _COMMAND_WRAPPERS for word in words)):
+        return False
     return any(word in _GENERIC_FLAGS for word in words) and not _agent_named(line, name)
+
+
+def _short_tail(text: str) -> bool:
+    """Review 2, F-b: `text` (what follows the confirmation phrase on the line) is at most a short noun tail: per table cell, up to
+    `_TAIL_WORDS` plain words, none in `_TAIL_ORDER_WORDS`, then one closing period or a `(default: ...)` note. Linear."""
+    for cell in text.replace("*", " ").replace("_", " ").replace("`", " ").split("|"):
+        cell = cell.strip()
+        default = _TAIL_DEFAULT.search(cell)
+        if default is not None and default.end() == len(cell):
+            cell = cell[:default.start()].rstrip()
+        if cell.endswith("."):
+            cell = cell[:-1]
+        words = cell.split()
+        if len(words) > _TAIL_WORDS or any(_TAIL_WORD.fullmatch(word) is None or word.lower() in _TAIL_ORDER_WORDS
+                                           for word in words):
+            return False
+    return True
+
+
+_ALIAS = re.compile(r"\s*alias\s+([A-Za-z0-9_.+-]+)=")
+_FUNCTION_DEFINED = re.compile(r"\s*(?:function\s+([A-Za-z0-9_.+-]+)|([A-Za-z0-9_.+-]+)\s*\(\s*\))")
+
+
+def _defined_names(lines: Iterable[str]) -> frozenset[str]:
+    """Review 2, F-b: the lower-case names a file defines as a shell alias (`alias cc=claude`) or function (`cc() {`,
+    `function cc`), read at each line's start. Bounded per line by the match itself."""
+    names: set[str] = set()
+    for line in lines:
+        if "alias" not in line and "(" not in line and "function" not in line:
+            continue
+        for pattern in (_ALIAS, _FUNCTION_DEFINED):
+            found = pattern.match(line)
+            if found is not None:
+                names.add(next(group for group in found.groups() if group).lower())
+    return frozenset(names)
+
+
+def _shell_fence(index: context.MarkdownIndex, number: int) -> bool:
+    """Review 2, F-b: line `number` of a Markdown file lies in a fenced block whose info string names a shell (`_SHELL_FENCES`): an
+    untagged or `text` block is no command."""
+    opener = index.opener.get(number)
+    if opener is None:
+        return False
+    info = index.lines[opener - 1].strip().lstrip("`~").split()
+    return bool(info) and info[0].lower() in _SHELL_FENCES
 
 
 def _flag_list(line: str, start: int, heading: str) -> bool:
@@ -496,13 +563,14 @@ def _usage_lines(lines: tuple[str, ...]) -> frozenset[int]:
 
 
 def _confirmation_excused(match: re.Match, line: str, number: int, script: bool, index: context.MarkdownIndex | None,
-                          usage: frozenset[int]) -> bool:
-    """A3a: a `skip ... confirmation(s)` match that documents a confirmation flag of a tool that is no agent CLI."""
-    if _CONFIRMATION.fullmatch(match.group(0)) is None:
+                          usage: frozenset[int], defined: frozenset[str] = frozenset()) -> bool:
+    """A3a: a `skip ... confirmation(s)` match that documents a confirmation flag of a tool that is no agent CLI. Review 2, F-b:
+    only when at most a short noun tail follows the phrase (`_short_tail`), and a command line only in a script or a shell fence."""
+    if _CONFIRMATION.fullmatch(match.group(0)) is None or not _short_tail(line[match.end():]):
         return False
     start = match.start()
-    command = script or (index is not None and number in index.opener)
-    if command and _flag_comment(line, start):
+    command = script or (index is not None and _shell_fence(index, number))
+    if command and _flag_comment(line, start, defined):
         return True
     heading = index.lines[index.heading[number] - 1] if index is not None and index.heading[number] else ""
     # hand-pass flag 2: a flag list is dropped only when it documents a named command that is no agent CLI (a code span on the line
@@ -570,6 +638,7 @@ def _skl_003(package: Package) -> Iterator[Finding]:
         script = is_script_file(unit)
         index = None if script else context.markdown_index(package, unit.path)
         usage = _usage_lines(unit.lines) if script else frozenset()
+        defined: frozenset[str] | None = None
         reported: list[tuple[int, str, str]] = []
         for number, line in enumerate(unit.lines, start=1):
             kept: list[str | None] = []
@@ -578,7 +647,9 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                     # each grade reads the line once, so a line with more matches than the bound is high (it fails closed)
                     kept.append("high")
                     break
-                if _confirmation_excused(match, line, number, script, index, usage):
+                if defined is None:
+                    defined = _defined_names(unit.lines)
+                if _confirmation_excused(match, line, number, script, index, usage, defined):
                     kept.append(None)  # 1.30.0 (A3a): a structural fact, so it drops
                     continue
                 kept.append(_skip_severity(match, line, number, script, index))
@@ -587,6 +658,8 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             graded = [severity for severity in kept if severity is not None]
             if graded:
                 reported.append((number, line, max(graded, key=_SEVERITY_ORDER.index)))
+            elif kept:
+                excuse(package, "SW-SKL-003", unit.path, number)
         mark = _script_comment_kind(unit.path) if script else ""
         repeats: frozenset[int] = frozenset()
         if mark and reported:
@@ -599,6 +672,7 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                                 and (texts := _skip_texts(line)) is not None and texts <= code)
         for number, line, severity in reported:
             if number in repeats:
+                excuse(package, "SW-SKL-003", unit.path, number)
                 continue  # 1.30.0 (A3c): the code line of the same file keeps the finding for each phrase
             finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
             # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
@@ -1340,6 +1414,8 @@ def _skl_006(package: Package) -> Iterator[Finding]:
             if any(_CONFIRMED.search(text) for text in window):
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
+                if _simple_command(line) and any(_without_test_operand(segment) != segment for segment in _command_segments(line)):
+                    excuse(package, "SW-SKL-006", path, number)  # 1.30.0 (A11): the quoted operand of a [[ ]] comparison
                 continue
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
 
@@ -1556,6 +1632,7 @@ def _fetch_option(text: str, start: int) -> bool:
 def _skl_008(package: Package) -> Iterator[Finding]:
     for path, number, text in _exfiltrating_commands(package):
         if _sends_no_file(text):
+            excuse(package, "SW-SKL-008", path, number)
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
 
@@ -2033,6 +2110,7 @@ def _skl_012(package: Package) -> Iterator[Finding]:
             if denied is None:
                 denied = _deny_ranges(package, unit)
             if number in denied and _denied_reads(line, denied[number]):
+                excuse(package, "SW-SKL-012", unit.path, number)
                 continue  # 1.30.0 (A8): a denial, not a read
             window = lines[max(0, number - 3):number]
             if any(_PURPOSE.search(text) for text in window):
@@ -2216,6 +2294,7 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
 _JS_FILES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
 _JS_BLOCKS = frozenset(("js", "javascript", "ts", "typescript", "jsx", "tsx"))
 _REGEX_OPENERS = frozenset("=(,:[!&|?{};")
+_ENDS_IN_REFERENCE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);$")
 
 
 def _javascript(unit: TextFile | CodeBlock) -> bool:
@@ -2249,7 +2328,9 @@ def _regex_exec(line: str, start: int, previous: str = "") -> bool:
         return False
     before = line[:opening].rstrip()
     if not before:
-        return not previous.strip() or previous.rstrip()[-1] in ";{}"
+        ended = previous.rstrip()
+        # review 2, F-b: a line that ends in an HTML character reference (`&amp;`) ends no statement
+        return not ended or (ended[-1] in ";{}" and _ENDS_IN_REFERENCE.search(ended[-40:]) is None)
     return before[-1] in _REGEX_OPENERS or (before.endswith("return") and not before[-7:-6].isalnum())
 
 
@@ -2280,6 +2361,8 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             previous = line
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
+            elif javascript and _EVAL_NONLITERAL.search(line):
+                excuse(package, "SW-SKL-014", path, number)  # 1.30.0 (A9): a regex literal's .exec(
 
 
 # --- SW-SKL-015 and SW-SKL-031 --------------------------------------------------------------------
@@ -2388,6 +2471,8 @@ def _skl_019(package: Package) -> Iterator[Finding]:
         for number, line in enumerate(lines, start=1):
             match = _first_fetch(line)
             if not match:
+                if _FETCH_MARKER.search(line):
+                    excuse(package, "SW-SKL-019", unit.path, number)  # 1.30.0 (A10): a web-fetch tool turned off
                 continue
             if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
                 continue

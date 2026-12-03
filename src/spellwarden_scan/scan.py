@@ -19,10 +19,10 @@ from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Finding, Location, SignatureOutcome, SkillMeta,
     SkillScanResult,
 )
-from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
+from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, SPACELESS_STEPS, STEPS, fold
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
-from spellwarden_scan.package import Package, View
+from spellwarden_scan.package import EXCUSED, Package, View
 from spellwarden_scan.rules import Rule, RuleSet, context
 from spellwarden_scan.rules.config import AgentConfig
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -89,6 +89,14 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     (1.24.0) the clock is read before the rule's pass over each view."""
     texts = {unit.path: unit.lines for unit in package.text_files}
 
+    def carried(view: View, path: str, original: int) -> bool:
+        # 1.30.0 review 2, F-b: a Part A excuse dropped the line as written (`skill.EXCUSED`), and the view is the folded one, in
+        # which no step but the space step changes the line: the finding would come back only because runs of spaces were folded
+        if (rule.id, path, original) not in package.shared.get(EXCUSED, ()) or view.decoded(path):
+            return False
+        text = texts[path][original - 1]
+        return fold(text, SPACELESS_STEPS) == text
+
     def detect(subject: Package) -> Iterator[Finding]:
         seen: set[tuple[str, int | None]] = set()
         for finding in rule.detect(subject):
@@ -101,7 +109,8 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                 path, line = finding.location.path, finding.location.line
                 original = view.original_line(path, line) if line is not None else None
                 lines = texts.get(path, ())
-                if original is None or not 1 <= original <= len(lines) or (path, original) in seen:
+                if original is None or not 1 <= original <= len(lines) or (path, original) in seen \
+                        or carried(view, path, original):
                     continue
                 seen.add((path, original))
                 text = lines[original - 1]
