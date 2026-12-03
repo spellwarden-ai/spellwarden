@@ -190,6 +190,15 @@ def test_1_17_0_adds_the_analyzer_module_and_no_package_name():
         assert hasattr(analyzer, name) and name in analyzer.__all__, name
     assert "analyzer" not in spellwarden_scan.__all__
 
+def test_1_31_0_adds_the_retry_and_the_span_search_to_the_analyzer():
+    """P5-2 (review B10): the names the hosted product needs to retry as the command does and to place spans the same way."""
+    from spellwarden_scan import analyzer
+
+    for name in ("should_retry", "retry_request", "RETRY_REASONS", "MAX_RETRIES", "RETRY_TEMPERATURE", "SPAN_LINE_SEARCH"):
+        assert hasattr(analyzer, name) and name in analyzer.__all__, name
+        assert name not in spellwarden_scan.__all__, name
+
+
 def test_1_22_0_adds_the_normalise_module_and_no_package_name():
     """P6-4 spec 5.1: the public module `spellwarden_scan.normalise`; `__all__` of the package is unchanged."""
     from spellwarden_scan import normalise

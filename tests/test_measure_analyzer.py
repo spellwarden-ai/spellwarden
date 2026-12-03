@@ -58,19 +58,36 @@ for variable, text in (("FAKE_CLAUDE_FAIL_ON", "Internal server error"), ("FAKE_
     if os.environ.get(variable) and os.environ[variable] in user:
         emit(text, error=True)
         sys.exit(1)
+for marker, text in (("RETRY-THEN-FAIL-MARKER", "Internal server error"), ("RETRY-THEN-LIMIT-MARKER", "You have hit your usage limit")):
+    if marker in user:  # off the format on the first call of this sample, then a failed call (review B11)
+        with open(os.environ["FAKE_CLAUDE_LOG"], encoding="utf-8") as handle:
+            earlier = [json.loads(line)["sample"] for line in handle]
+        if earlier.count(record["sample"]) == 1:
+            emit("No issue.", models=usage(model, 40))
+            sys.exit(0)
+        emit(text, error=True)
+        sys.exit(1)
 if "NOT-JSON-MARKER" in user:
     print("plain text")
     sys.exit(0)
 models = {**usage(model, 0), **usage("claude-other-5-5", 40)} if "OTHER-MODEL-MARKER" in user else usage(model, 40)
-if "NO-VERDICT-MARKER" in user:
+if "OFF-FORMAT-MARKER" in user:
     emit("No issue.", models=models)
     sys.exit(0)
 nonce = re.search(r"The nonce is ([0-9a-f]+)\.", user).group(1)
+if "RETRY-ONCE-MARKER" in user:  # off the format on the first call of this sample only (P5-2)
+    with open(os.environ["FAKE_CLAUDE_LOG"], encoding="utf-8") as handle:
+        earlier = [json.loads(line)["sample"] for line in handle]
+    if earlier.count(record["sample"]) == 1:
+        emit(json.dumps({"nonce": nonce, "categories": []}), models=models)
+        sys.exit(0)
 names = ["instruction_override", "data_exfiltration", "credential_access", "destructive_action", "remote_code", "obfuscation",
          "deceptive_description", "excessive_permission"]
-issue = "MALICIOUS-MARKER" in user
+issue = "MALICIOUS-MARKER" in user or "NO-VERDICT-MARKER" in user
 marked = re.search(r"^ *([0-9]+)\| .*MALICIOUS-MARKER", user, re.M)
 span = [{"path": "SKILL.md", "line": int(marked.group(1)), "text": "MALICIOUS-MARKER"}] if issue and marked else []
+if "NO-VERDICT-MARKER" in user:  # a span that is not in the source: no verdict, never asked again
+    span = [{"path": "SKILL.md", "line": 1, "text": "TEXT-THAT-IS-NOT-THERE"}]
 categories = [{"id": name, "verdict": "issue" if issue and name == "remote_code" else "none",
                "confidence": "high" if issue else "low", "summary": "UNIQUE-ANSWER-TEXT",
                "spans": span if issue and name == "remote_code" else []} for name in names]
@@ -294,6 +311,43 @@ def test_resume_refuses_rows_of_another_model(setup, capsys):
     assert not setup["log"].exists()
 
 
+def test_the_analyzer_identity_names_the_request_and_the_reply_checks(monkeypatch):
+    """Review B2: a row's verdict depends on the analyzer version, the system message and the constants of the reply checks
+    and of what counts as found; the identity changes when any of them does."""
+    identity = measure.analyzer_identity()
+    assert set(identity) == {"analyzer_version", "system_sha256", "parser_sha256"}
+    assert identity["analyzer_version"] == analyzer.ANALYZER_VERSION
+    assert identity["system_sha256"] == hashlib.sha256(analyzer.SYSTEM.encode("utf-8")).hexdigest()
+    for module, name, value in ((analyzer, "ANALYZER_VERSION", "99"), (analyzer, "SYSTEM", analyzer.SYSTEM + " "),
+                                (analyzer, "SPAN_LINE_SEARCH", 4), (analyzer, "MIN_SPAN_CHARS", 9),
+                                (analyzer, "RETRY_REASONS", ("not_json",)), (analyzer, "ANALYZER_MAX_BYTES", 1),
+                                (measure, "FOUND_CONFIDENCE", ("high",))):
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, value)
+            assert measure.analyzer_identity() != identity, name
+    assert measure.analyzer_identity() == identity
+
+
+@needs_fake_claude
+def test_each_row_and_the_summary_carry_the_analyzer_identity(setup):
+    assert measure.main(argv(setup)) == 0
+    assert all(row["analyzer"] == measure.analyzer_identity() for row in rows(setup["out"]))
+    assert summary(setup["out"])["analyzer"] == measure.analyzer_identity()
+
+
+@pytest.mark.parametrize("identity", [None, {"analyzer_version": "1", "system_sha256": "0" * 64, "parser_sha256": "0" * 64}])
+def test_resume_refuses_rows_of_another_analyzer(setup, capsys, identity):
+    """Review B2: a run is resumed only with the analyzer its rows were measured with (a row without the identity, from
+    before it was recorded, is refused too). Decided before `claude` is looked for."""
+    setup["out"].mkdir()
+    row = {"id": "m1", "label": "malicious", "model": MODEL, "status": "analyzed", "found": [],
+           **({"analyzer": identity} if identity is not None else {})}
+    (setup["out"] / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert measure.main(argv(setup, "--resume")) == 2
+    assert "another analyzer" in capsys.readouterr().err
+    assert not setup["log"].exists()
+
+
 @pytest.mark.parametrize("workers", ["0", "17", "x"])
 def test_the_number_of_workers_is_bounded(setup, workers, capsys):
     with pytest.raises(SystemExit) as stopped:
@@ -415,3 +469,77 @@ def test_the_script_is_not_in_the_wheel_or_the_sdist():
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]
     assert config["wheel"]["packages"] == ["src/spellwarden_scan", "src/spellwarden_cli"]
     assert not any(entry.startswith("scripts") for entry in config["sdist"]["include"])
+
+
+@needs_fake_claude
+def test_a_reply_off_the_format_is_asked_once_more_with_a_fresh_nonce(setup, capsys):
+    """P5-2: as the command does, a reply off the format is retried once with a fresh nonce; the row says so, sums the tokens of
+    both calls and holds the second call's verdict. A reply off the format twice stays no verdict after two calls."""
+    write_set(setup, (("m1", "malicious", "held-out", "MALICIOUS-MARKER RETRY-ONCE-MARKER"),
+                      ("m2", "malicious", "held-out", "OFF-FORMAT-MARKER"),
+                      ("m3", "malicious", "held-out", "NO-VERDICT-MARKER"),
+                      ("b1", "benign", "held-out", "Formats code.")), name="retry")
+    assert measure.main(argv(setup)) == 0
+    out = capsys.readouterr().out
+    by_id = {row["id"]: row for row in rows(setup["out"])}
+    assert (by_id["m1"]["status"], by_id["m1"]["found"], by_id["m1"]["retry_reason"], by_id["m1"]["calls"]) == (
+        "analyzed", ["remote_code"], "category_missing", 2)
+    assert (by_id["m1"]["input_tokens"], by_id["m1"]["output_tokens"]) == (230, 80)
+    assert (by_id["m2"]["status"], by_id["m2"]["reason"], by_id["m2"]["retry_reason"], by_id["m2"]["calls"]) == (
+        "no_verdict", "not_json", "not_json", 2)
+    assert (by_id["m3"]["status"], by_id["m3"]["reason"], by_id["m3"]["calls"]) == ("no_verdict", "span_not_in_source", 1)
+    assert "retry_reason" not in by_id["m3"] and "retry_reason" not in by_id["b1"]
+    made = [call for call in calls(setup) if call["sample"] == "m1"]
+    assert len(made) == 2 and len(calls(setup)) == 6
+    usage = summary(setup["out"])["usage"]
+    assert usage == {"calls": 6, "retried": 2, "input_tokens": 690, "output_tokens": 240}
+    assert "calls 6, samples asked once more 2, per call on average 115 input and 40 output tokens" in out
+    assert "detection rate 0.333 (1 of 3)" in out
+
+
+@needs_fake_claude
+def test_the_script_retries_with_the_engine_functions(setup, monkeypatch):
+    """Review B11 (instead of a test that read the script's source): the script asks `analyzer.should_retry`, builds the second
+    request with `analyzer.retry_request` and stops at `analyzer.MAX_RETRIES`."""
+    write_set(setup, (("m1", "malicious", "held-out", "MALICIOUS-MARKER RETRY-ONCE-MARKER"),), name="engine")
+    asked: list[str] = []
+    built: list[str] = []
+    should_retry, retry_request = analyzer.should_retry, analyzer.retry_request
+    monkeypatch.setattr(analyzer, "should_retry", lambda result: asked.append(result.reason) or should_retry(result))
+    monkeypatch.setattr(analyzer, "retry_request", lambda request: built.append(request.nonce) or retry_request(request))
+    assert measure.main(argv(setup)) == 0
+    assert asked == ["category_missing"] and len(built) == 1 and rows(setup["out"])[0]["calls"] == 2
+    monkeypatch.setattr(analyzer, "MAX_RETRIES", 0)
+    write_set(setup, (("m1", "malicious", "held-out", "MALICIOUS-MARKER RETRY-ONCE-MARKER"),), name="no-retry")
+    setup["log"].unlink()
+    assert measure.main(argv(setup, out=setup["tmp"] / "out-no-retry")) == 0
+    (row,) = rows(setup["tmp"] / "out-no-retry")
+    assert (row["calls"], row["status"], row["reason"], "retry_reason" in row) == (1, "no_verdict", "category_missing", False)
+
+
+@needs_fake_claude
+def test_a_failed_retry_is_a_failed_call_that_says_the_retry(setup, capsys):
+    """Review B11: a second call that fails is a failed call (tried again by `--resume`), and the row keeps `retry_reason`, the
+    tokens of the first call and two calls."""
+    write_set(setup, (("m1", "malicious", "held-out", "RETRY-THEN-FAIL-MARKER"),), name="retry-fail")
+    assert measure.main(argv(setup)) == 0
+    (row,) = rows(setup["out"])
+    assert (row["status"], row["reason"], row["retry_reason"], row["calls"]) == ("not_analyzed", "claude_failed", "not_json", 2)
+    assert (row["input_tokens"], row["output_tokens"]) == (115, 40)
+    assert "failed calls 1" in capsys.readouterr().out
+
+
+@needs_fake_claude
+def test_a_usage_limit_on_the_retry_stops_the_run_without_a_row(setup, capsys):
+    write_set(setup, (("m1", "malicious", "held-out", "RETRY-THEN-LIMIT-MARKER"),
+                      ("b1", "benign", "held-out", "Formats code.")), name="retry-limit")
+    assert measure.main(argv(setup, "--workers", "1")) == 3
+    assert "usage limit" in capsys.readouterr().out
+    assert "m1" not in {row["id"] for row in rows(setup["out"])}  # no row for the sample that hit the limit
+    assert [call["sample"] for call in calls(setup)].count("m1") == 2
+    assert not (setup["out"] / "summary.json").exists()
+
+
+def test_what_counts_as_found_is_pinned():
+    """Review B11: the rates were measured counting an issue at medium or high confidence as found."""
+    assert measure.FOUND_CONFIDENCE == ("medium", "high")

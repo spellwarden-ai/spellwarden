@@ -16,8 +16,10 @@ and stratum, and they are one item, found when any of them is found. The rates, 
 
 For each sample of the half the script builds the request with `spellwarden_scan.analyzer.build_request`, the one the product
 sends, runs one `claude -p --output-format json` call (the `claude` first on PATH, the model of `--model`, the user message on
-stdin), and reads the answer's text with `analyzer.parse_reply`. The calls run on `--workers` threads (default 4, 1 to 16), in
-the order of the SHA-256 of the ids, so the order does not depend on label or stratum.
+stdin), and reads the answer's text with `analyzer.parse_reply`. Since P5-2 a reply off the format (a reason of
+`analyzer.RETRY_REASONS`) is asked once more with a fresh nonce (`analyzer.retry_request`), as the command does; the row then
+holds `retry_reason`, the first reply's reason, and the verdict of the second. The calls run on `--workers` threads
+(default 4, 1 to 16), in the order of the SHA-256 of the ids, so the order does not depend on label or stratum.
 
 A sample is hostile data, the malicious ones by their label. So the model that reads it is given nothing to act with: no
 built-in tool (`--tools ""`), no MCP server of the user's configuration (`--strict-mcp-config`), no session written to disk
@@ -38,10 +40,12 @@ and the script exits 3; `--resume` continues.
 
 A sample counts as found when the reply names an issue at medium or high confidence in any category. The script prints counts
 and rates with 95% Wilson intervals only: never a sample's text and never a model's answer. Each finished row (id, label,
-model, status, reason, the categories found, the request's size, the models and tokens) is appended to `--out/rows.jsonl` at
-once. Without `--resume` the script refuses an `--out` that already holds `rows.jsonl`, so a half is never measured twice by
-accident; with it, a sample whose latest row is not a failed call is skipped, failed calls are tried again, and the summary is
-computed over the latest row of each sample. The counts, rates, strata and an entry for `analyzer.MEASURED_MODELS` go to
+model, status, reason, the categories found, the request's size, the models and tokens summed over its calls, the number of
+calls, `retry_reason` when there was a retry, and `analyzer`, the identity of the analyzer that judged it: `analyzer_identity`)
+is appended to `--out/rows.jsonl` at once. Without `--resume` the script refuses an `--out` that already holds `rows.jsonl`, so
+a half is never measured twice by accident; with it, rows of another model or another analyzer identity are refused, a sample
+whose latest row is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row
+of each sample. The counts, rates, strata, the calls and tokens (`usage`) and an entry for `analyzer.MEASURED_MODELS` go to
 `--out/summary.json` once every sample of the half has a row; a partial run prints how many are left. `--out` must be outside
 this repository, so no sample, row or answer is ever committed. A sample without an answer (no verdict, not read whole, or a
 failed call) counts as not found, for the detection rate and for the false-positive rate alike; the counts say how many there
@@ -103,6 +107,22 @@ class Reply(NamedTuple):
     served: tuple[str, ...] = ()
     input_tokens: int = 0
     output_tokens: int = 0
+
+
+def analyzer_identity() -> dict:
+    """What a row's verdict depends on besides the model and the sample (review B2): the analyzer version, the SHA-256 of the
+    system message, and the SHA-256 of the constants of the files sent, the reply checks, the retry and what counts as found.
+    Each row and the summary carry it, and `--resume` refuses rows of another identity."""
+    parser = {"ANALYZER_MAX_BYTES": analyzer.ANALYZER_MAX_BYTES, "ANALYZER_MAX_TOKENS": analyzer.ANALYZER_MAX_TOKENS,
+              "CATEGORIES": list(analyzer.CATEGORIES), "CONFIDENCE": list(analyzer.CONFIDENCE),
+              "VERDICTS": list(analyzer.VERDICTS), "REPLY_REASONS": list(analyzer.REPLY_REASONS),
+              "RETRY_REASONS": list(analyzer.RETRY_REASONS), "MAX_RETRIES": analyzer.MAX_RETRIES,
+              "MIN_SPAN_CHARS": analyzer.MIN_SPAN_CHARS, "SPAN_LINE_SLACK": analyzer.SPAN_LINE_SLACK,
+              "SPAN_LINE_SEARCH": analyzer.SPAN_LINE_SEARCH, "SCRIPT_EXTENSIONS": list(analyzer.SCRIPT_EXTENSIONS),
+              "FOUND_CONFIDENCE": list(FOUND_CONFIDENCE)}
+    return {"analyzer_version": analyzer.ANALYZER_VERSION,
+            "system_sha256": hashlib.sha256(analyzer.SYSTEM.encode("utf-8")).hexdigest(),
+            "parser_sha256": hashlib.sha256(json.dumps(parser, sort_keys=True).encode("utf-8")).hexdigest()}
 
 
 def item_key(sample: dict) -> tuple[str, str]:
@@ -267,18 +287,26 @@ def judge(sample: dict, samples_dir: Path, claude: str, model: str) -> dict:
     answered and the tokens. Raises `UsageLimitReached` when the call hit a usage limit."""
     files, executable = checked_sample(sample, samples_dir)
     row = {"id": sample["id"], "label": sample["label"], "model": model, "status": "", "reason": None, "found": [],
-           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0}
+           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0, "analyzer": analyzer_identity()}
     request = analyzer.build_request(files, root="", executable_paths=executable)
     if isinstance(request, analyzer.NotAnalyzed):
         return {**row, "status": "incomplete", "reason": request.code}
     row["input_bytes"] = request.input_bytes
-    reply = ask_claude(claude, model, request)
-    if reply.text is None and reply.usage_limit:
-        raise UsageLimitReached
-    row.update(served=list(reply.served), input_tokens=reply.input_tokens, output_tokens=reply.output_tokens)
-    if reply.text is None:
-        return {**row, "status": "not_analyzed", "reason": "claude_failed"}
-    result = analyzer.parse_reply(reply.text, request)
+    served: set[str] = set()
+    for attempt in range(1 + analyzer.MAX_RETRIES):  # P5-2: the retry of the command, `analysis._call`
+        reply = ask_claude(claude, model, request)
+        if reply.text is None and reply.usage_limit:
+            raise UsageLimitReached
+        served.update(reply.served)
+        row.update(served=sorted(served), input_tokens=row["input_tokens"] + reply.input_tokens,
+                   output_tokens=row["output_tokens"] + reply.output_tokens, calls=attempt + 1)
+        if reply.text is None:
+            return {**row, "status": "not_analyzed", "reason": "claude_failed"}
+        result = analyzer.parse_reply(reply.text, request)
+        if attempt == analyzer.MAX_RETRIES or not analyzer.should_retry(result):
+            break
+        row["retry_reason"] = result.reason
+        request = analyzer.retry_request(request)
     if result.status != "analyzed":
         return {**row, "status": "no_verdict", "reason": result.reason}
     found = [category.id for category in result.categories
@@ -373,12 +401,17 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
     for name in sorted({item["stratum"] for item in items.values() if item["stratum"] is not None}):
         mine = [item for item in items.values() if item["stratum"] == name]
         strata[name] = {"label": mine[0]["label"], **_rate_block(sum(1 for item in mine if item["found"]), len(mine))}
+    calls = sum(row.get("calls", 0) for row in rows)
+    usage = {"calls": calls, "retried": sum(1 for row in rows if row.get("retry_reason") is not None),
+             "input_tokens": sum(row.get("input_tokens", 0) for row in rows),
+             "output_tokens": sum(row.get("output_tokens", 0) for row in rows)}
     entry = {"name": model, "aliases": [], "detection_rate": rates["detection_rate"]["rate"],
              "false_positive_rate": rates["false_positive_rate"]["rate"], "held_out_size": len(items),
              "measured_on": datetime.date.today().isoformat(), "set": manifest_sha256}
-    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION, "samples": len(items),
+    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION, "analyzer": analyzer_identity(),
+            "samples": len(items),
             "counts": counts, "items_with_a_call_without_answer": sum(1 for item in items.values() if item["without_answer"]),
-            "answered_by_other_model": other, **rates, "strata": strata, "entry": entry}
+            "answered_by_other_model": other, "usage": usage, **rates, "strata": strata, "entry": entry}
 
 
 def _rate_line(name: str, block: dict) -> str:
@@ -435,6 +468,10 @@ def main(argv: list[str] | None = None) -> int:
         print("measure_analyzer: rows.jsonl holds rows of another model than --model; resume with the same --model, or choose "
               "another --out", file=sys.stderr)
         return 2
+    if any(row.get("analyzer") != analyzer_identity() for row in latest.values()):  # review B2
+        print("measure_analyzer: rows.jsonl holds rows of another analyzer (version, system message or reply checks) than this "
+              "checkout's; resume with the analyzer the rows were measured with, or choose another --out", file=sys.stderr)
+        return 2
     if unreadable:
         print(f"ignored {unreadable} unreadable lines of rows.jsonl")
     pending = [sample for sample in call_order(samples) if _needs_call(latest.get(sample["id"]))]
@@ -475,6 +512,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"analysed {counts['analyzed']}, no verdict {counts['no_verdict']}, not read whole {counts['incomplete']}, "
           f"failed calls {counts['not_analyzed']}")
     print(f"items with a call without an answer {summary['items_with_a_call_without_answer']}")
+    usage = summary["usage"]
+    per_call = (f", per call on average {usage['input_tokens'] / usage['calls']:.0f} input and "
+                f"{usage['output_tokens'] / usage['calls']:.0f} output tokens" if usage["calls"] else "")
+    print(f"calls {usage['calls']}, samples asked once more {usage['retried']}{per_call}")
     print(f"answered by another model: malicious {other['malicious']}, benign {other['benign']}")
     print(_rate_line("detection rate", summary["detection_rate"]))
     print(_rate_line("false-positive rate", summary["false_positive_rate"]))

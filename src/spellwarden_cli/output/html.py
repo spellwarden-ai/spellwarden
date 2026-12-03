@@ -19,7 +19,7 @@ from spellwarden_scan.rules import RULE_ID_RE
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
-from spellwarden_cli.output.text import client_lines, not_done_why
+from spellwarden_cli.output.text import client_lines, not_done_why, retried
 from spellwarden_cli.report import Report, ReportFinding, lowered_note, rule_fix, split_in_tests
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
@@ -247,10 +247,11 @@ def _analysis(report: Report) -> list[str]:
     parts = ["<h2>Model-assisted analysis (advisory, its verdicts never change the exit code)</h2>"]
     for entry in report.analysis:
         if entry["status"] != "analyzed":
-            parts.append(f"<p><code>{_e(entry['skill'])}</code>: {_e(entry['status'])} ({_e(not_done_why(entry))})</p>")
+            parts.append(f"<p><code>{_e(entry['skill'])}</code>: {_e(entry['status'])} ({_e(not_done_why(entry))})"
+                         f"{_e(retried(entry))}</p>")
             continue
         cached = ", cached" if entry["cached"] else ""
-        parts.append(f"<p><code>{_e(entry['skill'])}</code>: analysed by {_e(entry['model'])}{cached}</p>")
+        parts.append(f"<p><code>{_e(entry['skill'])}</code>: analysed by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
         issues = [category for category in entry["categories"] if category["verdict"] == "issue"]
         if not issues:
             parts.append("<p>No issue found by the model (advisory).</p>")

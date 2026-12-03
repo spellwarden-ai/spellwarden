@@ -6,9 +6,11 @@ rules over each skill in memory and prints the table. Rules only: no model is ca
 
 Run it from the repository root with the Python that has the scanner installed (`uv run --locked` in a checkout, or a
 virtual environment with `spellwarden==X.Y.Z` and `benchmarks/requirements.txt`). Python puts this file's directory first on
-`sys.path`, so `import spellwarden_scan` is the installed scanner. No sample is printed, logged or written to disk as a file:
-the cache holds the source objects as fetched (compressed archives, hash-named files) outside the repository, and every
-message names ids, paths, URLs and hashes only. `benchmarks/README.md` says what is measured and how."""
+`sys.path`, so `import spellwarden_scan` is the installed scanner. This command prints, logs or writes no sample to disk as a
+file: the cache holds the source objects as fetched (compressed archives, hash-named files) outside the repository, and every
+message names ids, paths, URLs and hashes only. (The development script `scripts/analyzer_samples.py` uses `rebuild` to
+write one set as skill directories outside the repository for the analyzer's measurement; this command never does.)
+`benchmarks/README.md` says what is measured and how."""
 from __future__ import annotations
 
 import argparse
@@ -606,7 +608,8 @@ PYARROW_FIX = "pip install --require-hashes -r benchmarks/requirements.txt"
 
 class Objects:
     """The verified source objects a run reads, each opened once: the members of a tar.gz source that the manifest lists, the
-    rows of a parquet source, and url files from the cache. Nothing is extracted to disk."""
+    rows of a parquet source, and url files from the cache. Nothing is extracted to disk here; only the development script
+    `scripts/analyzer_samples.py` writes what `rebuild` returns, outside the repository (benchmarks/README.md)."""
 
     def __init__(self, manifest: Manifest, cache: Cache) -> None:
         self._manifest = manifest

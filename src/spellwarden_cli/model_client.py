@@ -1,5 +1,7 @@
 """The model client of `spellwarden scan --analyze` (Phase 4 batch B spec 11.3): one OpenAI-compatible chat completion per
-skill, sent to the endpoint the user names, with the user's key. Spellwarden's own service is never involved.
+skill, and since P5-2 a second one when the first reply broke the format (`analysis.py` decides; the retry passes
+`analyzer.RETRY_TEMPERATURE`, the first call goes at temperature 0), sent to the endpoint the user names, with the user's key.
+Spellwarden's own service is never involved.
 
 Rules for the endpoint (spec 11.3, D26): `https` for any host; `http` only for a loopback address (127.0.0.0/8, ::1 or
 `localhost`); no user name, password, query or fragment in the URL. The host is resolved and the connection pinned to the
@@ -140,7 +142,8 @@ def _open(host: str, ip: str, port: int, timeout: float, *, tls: bool):
 
 @dataclass
 class ModelClient:
-    """`complete(system, user, max_tokens)` posts one chat completion and returns the answer's text, or raises `ModelError`.
+    """`complete(system, user, max_tokens, temperature=0)` posts one chat completion and returns the answer's text, or raises
+    `ModelError`; the analyzer's retry passes `analyzer.RETRY_TEMPERATURE` (review B1).
     `resolver`, `opener` and `clock` are the seams of the tests; the defaults are the real ones."""
     endpoint: str
     model: str
@@ -151,7 +154,7 @@ class ModelClient:
     read_timeout: float = READ_TIMEOUT_SECONDS
     connect_timeout: float = CONNECT_TIMEOUT_SECONDS
 
-    def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float = 0) -> str:
         if endpoint_problem(self.endpoint) is not None:
             raise ModelError("endpoint_invalid")
         url = completions_url(self.endpoint)
@@ -166,7 +169,7 @@ class ModelClient:
                 raise ModelError("endpoint_refused" if error.code == "private_address" else "endpoint_unreachable") from None
         else:
             ip = "127.0.0.1" if host == "localhost" else host
-        body = json.dumps({"model": self.model, "max_tokens": max_tokens, "temperature": 0,
+        body = json.dumps({"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
                            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}).encode()
         headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT}
         if self.key is not None and self.key.value:

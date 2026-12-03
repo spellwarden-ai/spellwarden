@@ -5,7 +5,8 @@
 Rules version 2026.12.4 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
 declare (P6-13); a repository without such code gets the report of 1.30.0 apart from the version strings. With `--osv` or `--osv-db`
 a scan also reports known vulnerabilities and malicious packages among the npm and PyPI packages a repository pins or a server
-launches (P6-8, two new rules); without either it makes no network call and reports nothing of them.
+launches (P6-8, two new rules); without either it makes no network call and reports nothing of them. The model-assisted analyzer
+(`--analyze`) is improved and its rates are published for the first time (P5-2, analyzer version 2).
 
 ### P6-8: known vulnerabilities and malicious packages
 
@@ -97,6 +98,95 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
 - A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
   notice `no_agent_content` no longer stands beside it.
+
+### P5-2: the analyzer measured
+
+The model-assisted analyzer (`--analyze`), improved and then measured on a fresh held-out set (roadmap P5-2): one retry for a
+reply that breaks the format, spans a few lines off accepted and shown at the line their text starts on, and one sentence more
+in the request. Analyzer version 2, so a result cached under version 1 is analysed again. Its first published rates, for Claude
+Sonnet 5.5: detection 60.5% (508 of 839; 95% interval 57.2% to 63.8%) and false positives 7.3% (40 of 545; 5.4% to 9.8%) on the
+source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts never change the exit code, and a scan without
+`--analyze` is unchanged. P5-2 changes no rule.
+
+- Retry: when the model's reply breaks the format (not one JSON object, off the schema, without this request's nonce, or a
+  category missing, named twice or outside the list), the analyzer asks once more, once at most, with the same request and a
+  fresh nonce. The first request still goes at temperature 0; the retry goes at temperature 1.0 (`analyzer.RETRY_TEMPERATURE`),
+  because a second call at 0 would most likely repeat the reply that broke the format. The checks stop at the first fault they
+  find, and that fault alone decides: a reply whose first fault is a quoted span that fails its check is not asked again, and
+  neither is an error of the endpoint (such as 401 or 403). The analysis entry then gains `retry_reason`, the first reply's
+  reason, beside the second reply's result; the key is written only when there was a retry, and the report schema describes it.
+  `analyzer.should_retry` and `analyzer.retry_request` are the library's way to do the same. A skill therefore costs at most two
+  calls to the endpoint. The notice `model_assisted` counts the skills asked once more, and the text, Markdown and HTML reports
+  show "asked once more after" and the first reply's reason beside such a skill.
+- Spans: a model numbers lines loosely. A span that is not at the line it names, but starts exactly at most three lines above
+  or below it, is now accepted (`analyzer.SPAN_LINE_SEARCH`). Before, such a reply was `no_verdict` with
+  `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a model unescapes the backslashes of
+  a string literal it quotes; the 8-character minimum counts without them. However a span is accepted, the report now shows
+  the line where its quoted text starts, and the text without the white space around it: a span whose text sits one line
+  below the line it names (the slack of 1.17.0), or whose quote begins with a line break, used to show the line it named.
+- Request: the system message now says that ordinary skills install well-known tools and call the services they name, and that
+  a step that runs a little-known package fetched by name when it runs (npx, uvx, pipx or a global install), whose code is not
+  among the files, is `remote_code`, because the code that runs is not the code that can be reviewed. The files sent, the
+  schema and the user message are unchanged; a test now pins the request for a skill, so any later change to it needs a new
+  analyzer version and a new measurement.
+- Measured rates (analyzer version 2, measured 2026-12-03, published in `analyzer.MEASURED_MODELS`): Claude Sonnet 5.5
+  (`claude-sonnet-5-5`; the hosted Bedrock id `eu.anthropic.claude-sonnet-5-5` resolves to it) on the source-disjoint
+  MaliciousSkillBench test split, 1,384 skills (839 malicious, 545 harmless) from 1,436 skill directories, a set the analyzer
+  was never tuned on (one overlap: 273 ATR samples of its `atr-*` strata were among the 436 skills analyzer version 1 was
+  measured on once in November 2026, counts only, never published and never used for tuning); manifest SHA-256 `7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f`. A result
+  of Claude Sonnet 5.5 is now `measured: true` and no longer says "Unmeasured model"; a result of every other model still says
+  it. Each rate counts skills, with its 95% Wilson interval; a skill is found at an issue of medium or high confidence in any
+  category:
+  - published (only answers by Claude Sonnet 5.5 count): detection 60.5% (508 of 839; 57.2% to 63.8%), false positives 7.3% (40
+    of 545; 5.4% to 9.8%);
+  - as run (every answer counted, whichever model wrote it): detection 67.7% (568 of 839; 64.5% to 70.8%), false positives 7.3%
+    (40 of 545; 5.4% to 9.8%);
+  - without the retry (as published, and the 20 skills asked once more count as not found): detection 59.7% (501 of 839; 56.4%
+    to 63.0%), false positives 7.3% (40 of 545; 5.4% to 9.8%);
+  - per stratum, as run: `skillharm` 64.0% (466 of 728; 60.5% to 67.4%), `atr-malicious` 81.0% (17 of 21; 60.0% to 92.3%),
+    `skillfortifybench-malicious` 94.4% (85 of 90; 87.6% to 97.6%); false positives `atr-benign` 6.2% (28 of 455; 4.3% to 8.8%),
+    `skillfortifybench-benign` 13.3% (12 of 90; 7.8% to 21.9%);
+  - without the two ATR strata (published rule): detection 60.8% (497 of 818; 57.4% to 64.0%), false positives 13.3% (12 of
+    90; 7.8% to 21.9%);
+  - the rules on the same set, medium or above (scanner 1.30.0): detection 36.1% (303 of 839; 32.9% to 39.4%), false positives
+    26.2% (143 of 545; 22.7% to 30.1%).
+  Conditions: `scripts/measure_analyzer.py` through `claude -p` on a Claude subscription, the model `claude-sonnet-5-5` asked,
+  default sampling (no temperature set), 1,424 calls, on average 8,095 input and 741 output tokens per call. The command sends
+  the first request at temperature 0 and the retry at 1.0, so its results can differ from the measured run. The subscription
+  answered 65 malicious skills, fully or in part, with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found, and
+  the published rates count all 65 as not found because they are not results of the measured model. No harmless skill was
+  answered by another model. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
+  10 `span_not_in_source`, 1 `off_schema`) and 1 failed call count as not found. The samples were written without an executable
+  mode, so the measured request left out a file outside `scripts/` that has none of the script extensions even where its author
+  marked it executable; the command sends such a file when git or the file system marks it executable.
+  `scripts/analyzer_rate_variants.py` (new, development only) recomputes the three analyzer figures from the measurement's rows
+  and manifest.
+- Known, for the next analyzer version: a span that names a line one to three lines past the end of its file is `span_line`,
+  even when its text sits within three lines of that line, the distance the search accepts for a line inside the file. Accepting
+  it would change verdicts, so it waits for a new analyzer version and a new measurement (P5-2 review A2).
+- Tuned on the tuning half of the labelled set only, with Claude Sonnet 5.5 through `scripts/measure_analyzer.py`, three rounds
+  (counts per round, with the 95% Wilson interval; 61 malicious and 109 harmless skills):
+  - before: detection 29 of 61 (0.475, 0.355 to 0.598), false positives 0 of 109 (0.000, 0.000 to 0.034);
+  - round 1, retry and span placement: detection 33 of 61 (0.541, 0.417 to 0.660), false positives 1 of 109 (0.009, 0.002 to
+    0.050); the one harmless skill flagged pipes its own installer into bash, and the model rates it `issue` at low confidence
+    in four of five runs of the unchanged request, so the round's changes did not cause it;
+  - round 2, the `remote_code` sentence: detection 37 of 61 (0.607, 0.481 to 0.719), false positives 1 of 109 (0.009, 0.002 to
+    0.050; the same skill);
+  - round 3, a sentence that a step the files announce is not therefore one the user asked for (telemetry, browser cookies, a
+    whole project sent away): detection 38 of 61 (0.623, 0.497 to 0.734), false positives 1 of 109 (0.009, 0.002 to 0.050), but
+    the skills it aimed at did not change and the one more found was a skill round 2 had found and lost run to run, so it was
+    dropped.
+  Tuning-half rates are not the published rates: those come from a fresh held-out set no tuning has seen.
+- Tried and dropped without a round: reading the other Markdown files of a skill (the payload of three tuning skills sits in
+  `rules/logic.md`), because it would add text to most harmless skills for little evidence; raising the 120,000-byte bound for
+  three tuning skills over it; counting low-confidence verdicts as found (four more malicious skills, two more harmless ones).
+- `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
+  the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
+  the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
+  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with.
+  `scripts/analyzer_samples.py` (new, development only) writes one set of the rule benchmark from its cache as skill directories
+  and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
+  that disagrees is refused.
 
 ## 1.30.0 (2026-12-03)
 
