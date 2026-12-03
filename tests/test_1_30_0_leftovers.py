@@ -311,7 +311,7 @@ def test_a11_review_a_substitution_or_a_double_quoted_dollar_in_the_operand_keep
                     'if [[ "$command" == *"rm -rf"* ]]; then exit 2; fi']) == []
 
 
-def test_a3b_review_a_listed_mode_name_is_dropped_only_on_a_markdown_prose_line_with_no_bracket_assignment_or_call():
+def test_a3b_review_2_w3_a_listed_mode_name_is_reported_everywhere_as_in_1_29_1():
     def skl_003_lines(files: dict[str, str]) -> list[tuple[str, int]]:
         return [(f.location.path, f.location.line) for f in found(files, "SW-SKL-003")]
     fenced = "# Modes\n\n```python\nmodes = [\"default\", \"plan\", \"bypassPermissions\"]\n```\n"
@@ -321,4 +321,6 @@ def test_a3b_review_a_listed_mode_name_is_dropped_only_on_a_markdown_prose_line_
     for line in ("Use [default, plan, bypassPermissions] here.", "mode = default, plan, bypassPermissions",
                  "set_mode(default, plan, bypassPermissions)"):
         assert skl_003_lines({"references/m.md": f"# Modes\n\n{line}\n"}) == [("references/m.md", 3)], line
-    assert skl_003_lines({"references/m.md": "# Modes\n\nThe mode is one of default / acceptEdits / bypassPermissions.\n"}) == []
+    # review 2, W3: A3b is withdrawn, so a listed mode name on a Markdown prose line is reported as in 1.29.1
+    assert skl_003_lines({"references/m.md": "# Modes\n\nThe mode is one of default / acceptEdits / bypassPermissions.\n"}) == [
+        ("references/m.md", 3)]
