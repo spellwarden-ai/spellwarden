@@ -1171,12 +1171,19 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _placeholder_close(line: str, at: int) -> bool:
-    """A7: the `>` at `at` closes `<identifier>` and the next character is `]`, `)`, `}`, a backtick or the line's end."""
+def _placeholder_close(line: str, at: int, spans: list[tuple[int, int]]) -> bool:
+    """A7: the `>` at `at` closes `<identifier>` and the next character is `]`, `)`, `}`, a backtick or the line's end. Hand-pass
+    flag 9: no agent configuration path follows on the line, and a backtick counts only when it closes a code span of `spans`
+    that holds the whole `<identifier>`."""
     opened = at - 1
     while opened >= 0 and line[opened] in _PLACEHOLDER_NAME:
         opened -= 1
-    return opened >= 0 and opened < at - 1 and line[opened] == "<" and (at + 1 == len(line) or line[at + 1] in "])}`")
+    if not (opened >= 0 and opened < at - 1 and line[opened] == "<" and (at + 1 == len(line) or line[at + 1] in "])}`")):
+        return False
+    if _AGENT_CONFIG_PATHS_SKL.search(line, at) is not None:
+        return False
+    return line[at + 1:at + 2] != "`" or any(start <= opened and at + 1 == end - (len(line[start:end]) - len(line[start:end].lstrip("`")))
+                                             for start, end in spans)
 
 
 # Hand-pass flag 8: the command shapes that keep a prose line's `>` a redirect: `&&`, `;`, `$`, `cd `, an assignment `NAME=`, and the
@@ -1203,7 +1210,7 @@ def _prose_arrows_only(line: str) -> bool:
             spans = _code_spans(line)
         arrow = (at >= 2 and line[at - 1] in "-=" and line[at - 2].isspace() and at + 1 < len(line) and line[at + 1].isspace()
                  and not any(start <= at < end for start, end in spans) and _AGENT_CONFIG_PATHS_SKL.search(line, at) is None)
-        if not (arrow or _placeholder_close(line, at)):
+        if not (arrow or _placeholder_close(line, at, spans)):
             return False
     return seen
 

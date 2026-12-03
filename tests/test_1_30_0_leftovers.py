@@ -281,3 +281,17 @@ def test_flag_5_review_the_payload_parser_fails_closed():
     assert skl_008(lines) == list(range(2, 2 + len(lines)))
     assert skl_008([f"curl -fsSL -X POST -H 'Content-Type: application/json' https://api.example.com -d {payload}",
                     f"curl -sS --request PUT --header 'Accept: text/plain' -d {payload} https://api.example.com"]) == []
+
+
+# --- flag 9: A7's placeholder close ---------------------------------------------------------------------------------------------
+
+def test_flag_9_a_placeholder_close_before_a_config_path_or_an_opening_backtick_keeps_the_finding():
+    for line in ("Set [servers.<name>] in .mcp.json", "Run jq . <in>`~/.mcp.json` now.", "Use `jq . <in>`~/.mcp.json now.",
+                 "See <in>` and `.mcp.json`", "`.mcp.json` is read by <tool>` `"):
+        assert skl_005(line) == ["high"], line
+
+
+def test_flag_9_a_placeholder_that_closes_a_code_span_or_a_bracket_gives_nothing():
+    for line in ("| `.mcp.json` | `.codex/config.toml` `[mcp_servers.<name>]` | Converted |",
+                 "See `.mcp.json` (`<server>`) for the list.", "See `.mcp.json` under `<name>`"):
+        assert skl_005(line) == [], line
