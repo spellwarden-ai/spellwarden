@@ -30,6 +30,10 @@ pipx run spellwarden scan .          # or: pip install spellwarden, then spellwa
 
 Python 3.11 or newer. The runtime dependencies are PyYAML and `cryptography`, which verifies the signatures on A2A agent cards.
 
+## Report a miss or a false alarm
+
+If a rule reported content that is not a problem, or reported nothing on content it should read, open an issue with [one of the three forms](https://github.com/spellwarden-ai/spellwarden/issues/new/choose): false positive, missed detection or new rule proposal. Each asks for the scanner and rules versions (`spellwarden version` prints both) and the smallest sample that is safe to publish. A working way past a rule goes to [private reporting](https://github.com/spellwarden-ai/spellwarden/security/advisories/new) or to security@spellwarden.ai, not to an issue ([SECURITY.md](SECURITY.md)). You get a first answer within five working days, whichever way the report comes in: an acceptance, a request for more, or a written reason. An accepted report becomes a test in [`fixtures/community/`](fixtures/community/README.md), and a rule that is wrong changes in a release. Reports are unpaid, and a reporter is named only if they ask to be. [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern) has the details, and [the guide](https://spellwarden.ai/docs/report-a-miss?utm_source=github&utm_medium=readme&utm_campaign=report-a-miss) shows how to make a sample safe to publish.
+
 ## Scanning a skill package
 
 ```python
