@@ -78,8 +78,9 @@ excluded. The hosted scan of an archive holding such a link now names the link w
 links.
 
 `spellwarden_cli.archive_links.link_digest_input(files, links, root="")` is new: the deterministic, versioned bytes
-(`spellwarden-directory-links/1`, then each accepted link and the size and SHA-256 of every file below its target) a host folds into
-a package hash, so a change behind a link changes the hash. Nothing else calls it; `judge` and `unpack_zip` are unchanged.
+(`spellwarden-directory-links/1`, then each accepted link, in order of its path and then its target, and the size and SHA-256 of
+every file below its target) a host folds into a package hash, so a change behind a link changes the hash; the lines carry the
+paths as given, `root` included, so a host passes the same `root` it scans with. Nothing else calls it; `judge` and `unpack_zip` are unchanged.
 
 Description lint: skills whose `SKILL.md` bytes are identical (one skill copied into several client folders) get no overlap note
 among them but one SW-LINT-004 note for the group, naming every folder (at most ten), kept before any overlap note counts against

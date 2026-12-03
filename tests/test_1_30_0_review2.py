@@ -337,3 +337,23 @@ def test_f_j_the_group_note_is_kept_when_overlap_notes_fill_the_per_skill_cap():
     assert [(note.path, note.other_path) for note in group] == [("a/deploy", "b/deploy")]
     assert len([note for note in notes if note.path == "a/deploy"]) == lint.MAX_NOTES_PER_SKILL
     assert left_out["a/deploy"] == 6  # 25 overlap notes, 19 kept beside the group note
+
+
+# --- F-k: link_digest_input sorts by (link path, target path), so a link path given twice is deterministic ----------------------
+
+def test_f_k_a_duplicate_link_path_gives_the_same_bytes_in_any_order():
+    from spellwarden_cli.archive_links import link_digest_input
+
+    files = {"skills/a/SKILL.md": b"a", "tools/b.md": b"b"}
+    pairs = [(".agents/skills", "tools"), (".agents/skills", "skills")]
+    assert link_digest_input(files, pairs) == link_digest_input(files, pairs[::-1])
+    lines = link_digest_input(files, pairs).decode().splitlines()
+    assert [line for line in lines if line.startswith("link")] == ["link\t.agents/skills\tskills\t1", "link\t.agents/skills\ttools\t1"]
+
+
+def test_f_k_the_lines_carry_the_paths_as_given_with_root():
+    from spellwarden_cli.archive_links import link_digest_input
+
+    files = {"pkg/skills/a.md": b"a"}
+    assert "link\tpkg/.agents/skills\tpkg/skills\t1" in link_digest_input(files, [("pkg/.agents/skills", "pkg/skills")],
+                                                                          root="pkg").decode()
