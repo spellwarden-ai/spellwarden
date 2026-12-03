@@ -2,12 +2,16 @@
 source here is written for the test; package names are fictitious (`sw-fixture-*`) and hosts reserved (`example.com`)."""
 from __future__ import annotations
 
+import os
+import time
+
 import pytest
 
 from spellwarden_scan import RuleSet, scan_agent_config
 from spellwarden_scan.codeservers import ComputedDeclaration, read_source
 
 RULES = RuleSet.baseline()
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 
 
 def read(source: str, path: str = "agent.py"):
@@ -391,3 +395,20 @@ def test_a_callee_with_the_name_of_a_framework_class_and_an_unclear_origin_is_a_
     result = read(source)
     assert result.document is None
     assert result.computed == (ComputedDeclaration(source.count("\n"), "MCPServerStdio", ("the declaration class",)),)
+
+
+def test_a_value_that_expands_through_names_past_the_budget_is_unread_in_bounded_time():
+    # security flag 1: ten names of ten names of ... (eight levels) expand to 10^9 items through once-bound names
+    source = ("from agents.mcp import MCPServerStdio\na0 = [" + ", ".join(['"x"'] * 10) + "]\n"
+              + "".join(f"a{i} = [" + ", ".join([f"a{i - 1}"] * 10) + "]\n" for i in range(1, 8))
+              + 's = MCPServerStdio(params={"command": "npx", "args": a7})\n')
+    started = time.perf_counter()
+    result = read_source("wide.py", source.encode())
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
+    assert result.error == "too_deep" and "expand" in result.error_detail
+
+
+def test_a_name_used_many_times_is_read_once_and_keeps_its_value_everywhere():
+    source = ('from langchain_mcp_adapters.client import MultiServerMCPClient\nURL = "http://api.example.com/mcp"\n'
+              "client = MultiServerMCPClient({" + ", ".join(f'"s{i}": {{"url": URL}}' for i in range(150)) + "})\n")
+    assert {entry.url for entry in read(source).document.servers} == {"http://api.example.com/mcp"}

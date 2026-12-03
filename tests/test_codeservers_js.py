@@ -388,3 +388,14 @@ def test_an_object_mutator_written_with_escapes_is_seen():
 def test_an_error_region_that_names_a_declaration_with_escapes_makes_the_file_unread():
     result = read_source("a.ts", b'import { MCPServerStdio } from "@openai/agents";\nconst s = @ new MCPServer\\u0053tdio({ command: "npx" });\n')
     assert result.error == "error_region" and result.error_line == 2
+
+
+def test_a_js_value_that_expands_through_names_past_the_budget_is_unread_in_bounded_time():
+    # security flag 1
+    source = ('import { MCPServerStdio } from "@openai/agents";\nconst a0 = [' + ", ".join(['"x"'] * 10) + "];\n"
+              + "".join(f"const a{i} = [" + ", ".join([f"a{i - 1}"] * 10) + "];\n" for i in range(1, 8))
+              + 'const s = new MCPServerStdio({ command: "npx", args: a7 });\n')
+    started = time.perf_counter()
+    result = read_source("wide.ts", source.encode())
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
+    assert result.error == "too_deep" and "expand" in result.error_detail

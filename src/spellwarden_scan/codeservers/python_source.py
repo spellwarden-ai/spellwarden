@@ -16,6 +16,7 @@ from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3); past it the value is computed
+MAX_VALUE_ITEMS = 1_000_000  # items the values of one file expand to through names; past it the file is unread (security flag 1)
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The declaration classes by the dotted path they are imported from: (framework, form)
 FORMS: dict[str, tuple[str, str]] = {
@@ -37,6 +38,11 @@ _FASTMCP_TRANSPORTS = {"stdio": "stdio", "http": "http", "streamable-http": "htt
 # an item assignment or by `del` holds another value when the declaration runs, so it is computed (plan decision P14)
 _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "update", "setdefault",
                        "popitem", "__setitem__", "__delitem__"})
+
+
+class _TooLarge(Exception):
+    """The values of one file expand through once-bound names to more than `MAX_VALUE_ITEMS` items (`a = [x, x]`, `b = [a, a]`,
+    ...): what the declarations are given was not read, so the file is unread (security flag 1)."""
 
 
 class _Expired(Exception):
@@ -74,6 +80,8 @@ class _Module:
         self.imports = False  # a framework module is imported
         self.changed: set[str] = set()  # the names whose value the file changes in place
         self.links: list[tuple[list[str], list[ast.expr]]] = []  # (names bound, the expressions they are bound from)
+        self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
+        self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
         for index, node in enumerate(ast.walk(tree)):
             if index % 4096 == 0:
                 _check(deadline)
@@ -255,6 +263,12 @@ class _Module:
         return node
 
     def value(self, node: ast.expr, hops: int = 0) -> Any:
+        """The value an expression stands for (spec 6.3). A name's value is read once for each number of names followed and
+        reused (the values are never changed after they are read), and every item counts, a reused value with all its items,
+        so a value that expands to more than `MAX_VALUE_ITEMS` items through names raises `_TooLarge` in bounded time."""
+        self.spent += 1
+        if self.spent > MAX_VALUE_ITEMS:
+            raise _TooLarge
         if isinstance(node, ast.Constant):
             literal = node.value
             return literal if literal is None or isinstance(literal, (str, bool, int, float)) else COMPUTED
@@ -271,12 +285,25 @@ class _Module:
             return mapping
         if isinstance(node, ast.Name):
             if self.resolvable(node.id) and hops < MAX_HOPS:
-                return self.value(self.values[node.id], hops + 1)
+                return self._named(node.id, hops + 1)
             return COMPUTED
         if isinstance(node, ast.JoinedStr):
             return self._fstring(node, hops)
         read = self._environment(node, hops)
         return COMPUTED if read is None else read
+
+    def _named(self, name: str, hops: int) -> Any:
+        key = (name, hops)
+        if key in self.memo:
+            value, items = self.memo[key]
+            self.spent += items
+            if self.spent > MAX_VALUE_ITEMS:
+                raise _TooLarge
+            return value
+        before = self.spent
+        value = self.value(self.values[name], hops)
+        self.memo[key] = (value, self.spent - before)
+        return value
 
     def _fstring(self, node: ast.JoinedStr, hops: int) -> Any:
         """An f-string of literal text and environment reads is a string with `${NAME}` for each read; any other part makes it
@@ -465,4 +492,6 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
         return E.refused("too_deep", None, "nested too deeply for the parser")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
+    except _TooLarge:
+        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
     return reader.collector.result(path, content, imports=True)

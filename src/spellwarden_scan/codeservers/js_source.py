@@ -17,6 +17,7 @@ from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
 MAX_DEPTH = 64  # nesting of a literal read; deeper is computed
+MAX_VALUE_ITEMS = 1_000_000  # items the values of one file expand to through names; past it the file is unread (security flag 1)
 DECLARATION_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE",
                      "hostedMcpTool")
 # module -> (framework, the declarations it exports); `@openai/agents` re-exports `@openai/agents-core`
@@ -38,6 +39,10 @@ _LANGUAGES: dict[str, Any] = {}
 _IDENTIFIERS = frozenset({"identifier", "property_identifier", "shorthand_property_identifier",
                           "shorthand_property_identifier_pattern", "type_identifier", "private_property_identifier"})
 _IDENTIFIER_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})")
+
+
+class _TooLarge(Exception):
+    """The values of one file expand through once-declared names past `MAX_VALUE_ITEMS` items: unread (security flag 1)."""
 
 
 class _Expired(Exception):
@@ -181,6 +186,8 @@ class _Module:
         self.bindings: list[tuple[int, int]] = []  # the bytes of every import statement and `require`/`import()` declarator
         self.links: list[tuple[list[str], Any]] = []  # (names bound, the expression they are bound from)
         self.pending: list[tuple[Any, Any]] = []  # `const { X: Y } = ns`: (the pattern, `ns`), resolved after the walk
+        self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
+        self.memo: dict[tuple[str, int, int], tuple[Any, int]] = {}  # (name, hops, depth) -> its value and its items
         for index, node in enumerate(_walk(root)):
             if index % 4096 == 0:
                 _check(deadline)
@@ -487,6 +494,12 @@ class _Module:
         return node
 
     def value(self, node, hops: int = 0, depth: int = 0) -> Any:
+        """The value an expression stands for (spec 6.3). A name's value is read once for each number of names followed and
+        depth, and reused; every item counts, a reused value with all its items, so a value that expands to more than
+        `MAX_VALUE_ITEMS` items through names is `_TooLarge` in bounded time (security flag 1)."""
+        self.spent += 1
+        if self.spent > MAX_VALUE_ITEMS:
+            raise _TooLarge
         node = _unwrap(node)
         if node is None or depth > MAX_DEPTH:
             return COMPUTED
@@ -511,10 +524,23 @@ class _Module:
             if name == "undefined":
                 return None
             if self.resolvable(name) and hops < MAX_HOPS:
-                return self.value(self.initializer(name), hops + 1, depth)
+                return self._named(name, hops + 1, depth)
             return COMPUTED
         read = self._environment(node)
         return COMPUTED if read is None else read
+
+    def _named(self, name: str, hops: int, depth: int) -> Any:
+        key = (name, hops, depth)
+        if key in self.memo:
+            value, items = self.memo[key]
+            self.spent += items
+            if self.spent > MAX_VALUE_ITEMS:
+                raise _TooLarge
+            return value
+        before = self.spent
+        value = self.value(self.initializer(name), hops, depth)
+        self.memo[key] = (value, self.spent - before)
+        return value
 
     def _object(self, node, hops: int, depth: int) -> Any:
         mapping = Obj(_line(node))
@@ -535,7 +561,7 @@ class _Module:
                 mapping.lines[name] = _line(key)
             elif part.type == "shorthand_property_identifier":
                 name = _text(part)
-                mapping[name] = (self.value(self.initializer(name), hops + 1, depth + 1)
+                mapping[name] = (self._named(name, hops + 1, depth + 1)
                                  if self.resolvable(name) and hops < MAX_HOPS else COMPUTED)
                 mapping.lines[name] = _line(part)
             elif part.type == "method_definition":
@@ -883,4 +909,6 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         return E.refused("too_deep", None, "nested too deeply for the reader")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
+    except _TooLarge:
+        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
     return reader.collector.result(path, content, imports=True)
