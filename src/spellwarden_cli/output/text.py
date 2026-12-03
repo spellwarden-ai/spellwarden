@@ -10,6 +10,7 @@ from collections import Counter
 from spellwarden_cli import clients, instruction_files, presets
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, split_in_tests
 
@@ -227,6 +228,10 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
                 lines.append(f"    {terminal(scopes[item])}")
             if f.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.5): the setting lines, text to copy
                 lines.append(f"    write in {terminal(f.fix_lines.where)}: {terminal(f.fix_lines.text)}")
+            words = advisory_words(f)
+            if words is not None:  # 1.31.0 (spec 8.4): the record, the package and version, the fixed version
+                url = advisory_url(f)
+                lines.append(f"    {terminal(f.advisory.id)} {terminal(words)}" + (f" ({url})" if url else ""))
         lines.append("")
     return lines
 
@@ -273,6 +278,9 @@ def render(report: Report) -> str:
         lines.append("")
     lines.extend(lint_lines(report))
     lines.extend(analysis_lines(report))
+    dependency_line = lookup_line(report)
+    if dependency_line is not None:  # 1.31.0 (spec 8.4)
+        lines.append(terminal(dependency_line))
     for notice in report.notices:
         lines.append(f"notice {notice.code} {terminal(notice.path)}: {terminal(notice.message)}")
     for error in report.errors:

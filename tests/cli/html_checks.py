@@ -1,7 +1,7 @@
 """What every test of the HTML report (1.18.0) checks: the document is inert (`inert_problems`: no script, no event attribute, no
 external asset, no form, no frame, no image, one style in the head without `url(`, the Content-Security-Policy meta, links only to
-`#` anchors and the tagged rule pages, attributes only the scanner's own), and it holds every finding, notice and error the JSON
-report holds (`missing_from_html`)."""
+`#` anchors, the tagged rule pages and, since 1.31.0, the osv.dev record of an advisory whose id is an OSV id, attributes only the
+scanner's own), and it holds every finding, notice and error the JSON report holds (`missing_from_html`)."""
 from __future__ import annotations
 
 import re
@@ -10,8 +10,10 @@ from html.parser import HTMLParser
 from spellwarden_cli import escape
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
-RULE_LINK = re.compile(r"https://spellwarden\.ai/docs/rules/sw-(skl|mcp|cfg|reg|a2a)-[0-9]{3}"
+RULE_LINK = re.compile(r"https://spellwarden\.ai/docs/rules/sw-(skl|mcp|cfg|reg|a2a|dep)-[0-9]{3}"
                        r"\?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs")
+# 1.31.0 (engine 1.31.0 spec 8.4, plan decision PA21): the osv.dev record of a SW-DEP finding, for an id of the shape `osv.ID_RE`
+ADVISORY_LINK = re.compile(r"https://osv\.dev/vulnerability/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 ALLOWED_TAGS = frozenset({"html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "h3", "p", "span", "a", "code",
                           "pre", "table", "tr", "th", "td", "ul", "li", "section", "article", "br",
                           # 1.28.0 (spec 5.4): the collapsed findings in tests and fixtures; no script needed
@@ -77,7 +79,8 @@ def inert_problems(text: str) -> list[str]:
                 problems.append(f"event attribute {name} on {tag}")
             elif name not in ALLOWED_ATTRIBUTES:
                 problems.append(f"attribute {name} on {tag}")
-            elif name == "href" and not value.startswith("#") and RULE_LINK.fullmatch(value) is None:
+            elif (name == "href" and not value.startswith("#") and RULE_LINK.fullmatch(value) is None
+                  and ADVISORY_LINK.fullmatch(value) is None):
                 problems.append(f"link to {value!r}")
             elif name == "class" and re.fullmatch(r"[a-z0-9 -]+", value) is None:
                 problems.append(f"class {value!r}")
