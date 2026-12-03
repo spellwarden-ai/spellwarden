@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from spellwarden_scan.codeservers import _entries
 from spellwarden_scan.codeservers._entries import MAX_ENTRIES, ComputedDeclaration, SourceRead
+from spellwarden_scan.codeservers.js_source import read_js
 from spellwarden_scan.codeservers.notebook import read_notebook
 from spellwarden_scan.codeservers.projects import (
-    JS_MANIFESTS, PYTHON_MANIFESTS, framework_module_named, is_candidate, is_manifest, may_import_framework, project_frameworks,
+    JS_MANIFESTS, JS_SUFFIXES, PYTHON_MANIFESTS, framework_module_named, is_candidate, is_manifest, may_import_framework,
+    project_frameworks,
 )
 from spellwarden_scan.codeservers.python_source import read_python
 
@@ -32,6 +34,8 @@ def read_source(path: str, content: bytes) -> SourceRead:
         return read_python(path, content, text)
     if lower.endswith(".ipynb"):
         return read_notebook(path, content)
+    if lower.endswith(JS_SUFFIXES):
+        return read_js(path, content)
     raise ValueError(f"{path!r} is not a Python, notebook, JavaScript or TypeScript source file")
 
 

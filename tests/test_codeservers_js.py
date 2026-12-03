@@ -1,0 +1,223 @@
+"""Engine 1.31.0 (spec 6.2 to 6.4; claims B3, B5, B7, B8 and B9 at the engine): MCP servers declared in JavaScript and
+TypeScript, parsed with tree-sitter. Every source is written for the test; packages are fictitious, hosts reserved."""
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from spellwarden_scan import RuleSet, scan_agent_config
+from spellwarden_scan.codeservers import ComputedDeclaration, read_source
+
+RULES = RuleSet.baseline()
+
+
+def read(source: str, path: str = "agent.ts"):
+    result = read_source(path, source.encode("utf-8"))
+    assert result.error is None, (result.error, result.error_line, result.error_detail)
+    return result
+
+
+def servers(source: str, path: str = "agent.ts") -> dict:
+    result = read(source, path)
+    return {entry.name: entry for entry in (result.document.servers if result.document else ())}
+
+
+def findings(source: str, path: str = "agent.ts") -> set[tuple[str, int]]:
+    result = read(source, path)
+    return {(f.rule_id, f.location.line) for f in scan_agent_config([result.document], RULES).findings} if result.document else set()
+
+
+FLAT = '''import { MultiServerMCPClient } from "@langchain/mcp-adapters";
+
+const client = new MultiServerMCPClient({
+  weather: { transport: "http", url: "http://api.example.com/mcp" },
+  math: { transport: "stdio", command: "npx", args: ["-y", "sw-fixture-math"] },
+  legacy: { transport: "sse", url: "https://legacy.example.com/sse" },
+  throwOnLoadError: true,
+});
+'''
+
+
+def test_a_flat_map_reads_the_properties_that_are_servers():
+    found = servers(FLAT, "client.js")
+    assert {name: (entry.line, entry.transport) for name, entry in found.items()} == {
+        "weather": (4, "http"), "math": (5, "stdio"), "legacy": (6, "sse")}
+    assert findings(FLAT, "client.js") == {("SW-CFG-001", 4), ("SW-CFG-003", 5)}
+
+
+ADAPTER = '''import { MCPAdapter } from "@langchain/mcp-adapters";
+
+const servers = {
+  docs: { url: "http://docs.example.com/mcp", headers: { "X-Team": "a" } },
+  files: { command: "npx", args: ["-y", "sw-fixture-files"] } as const,
+} satisfies Record<string, object>;
+
+export const adapter = new MCPAdapter({ servers });
+export const legacy = new MCPAdapter({ mcpServers: { notes: { url: "https://notes.example.com/mcp" } } });
+'''
+
+
+def test_mcp_adapter_reads_servers_by_shorthand_through_satisfies_and_as_and_the_legacy_key():
+    found = servers(ADAPTER)
+    assert {name: (entry.line, entry.transport) for name, entry in found.items()} == {
+        "docs": (4, "http"), "files": (5, "stdio"), "notes": (9, "http")}
+    assert found["docs"].headers == {"X-Team": "a"}
+
+
+def test_a_dynamic_import_with_top_level_await_in_an_mjs_file():
+    found = servers('const { MCPAdapter } = await import("@langchain/mcp-adapters");\n'
+                    'const a = new MCPAdapter({ servers: { t: { url: "http://t.example.com/mcp" } } });\n', "top.mjs")
+    assert found["t"].line == 2 and found["t"].url == "http://t.example.com/mcp"
+
+
+OPENAI = '''import { MCPServerStdio, MCPServerStreamableHttp, hostedMcpTool } from "@openai/agents";
+import * as A from "@openai/agents";
+import agentsDefault from "@openai/agents";
+const { MCPServerStdio: CoreStdio } = require("@openai/agents-core");
+
+export const local = new MCPServerStdio({ name: "local", fullCommand: "npx -y sw-fixture-server" });
+export const remote = new MCPServerStreamableHttp({ name: "remote", url: "http://api.example.com/mcp",
+  requestInit: { headers: { Authorization: `Bearer ${process.env.SW_TOKEN!}` } } });
+export const docs = hostedMcpTool({ serverLabel: "docs", serverUrl: "https://docs.example.com/mcp", authorization: "sw-fixture-not-a-real-token" });
+export const cal = hostedMcpTool({ serverLabel: "cal", connectorId: "connector_googlecalendar", authorization: process.env["SW_CAL"] });
+export const sse = new A.MCPServerSSE({ url: "https://events.example.com/sse" });
+export const tools = new agentsDefault.MCPServerStdio({ command: "uvx", args: ["sw-fixture-tools==1.0.0"] });
+export const core = new CoreStdio({ command: "npx", args: ["-y", "sw-fixture-core"], env: { MODE: "fast" } });
+'''
+
+
+def test_openai_agents_forms_with_full_command_request_init_headers_and_every_import_form():
+    found = servers(OPENAI)
+    assert {name: (entry.line, entry.transport) for name, entry in found.items()} == {
+        "local": (6, "stdio"), "remote": (7, "http"), "docs": (9, "http"), "cal": (10, "unknown"), "MCPServerSSE#1": (11, "sse"),
+        "MCPServerStdio#1": (12, "stdio"), "MCPServerStdio#2": (13, "stdio")}
+    assert (found["local"].command, found["local"].args) == ("npx", ("-y", "sw-fixture-server"))
+    assert found["remote"].headers == {"Authorization": "Bearer ${SW_TOKEN}"}
+    assert found["cal"].headers == {"authorization": "${SW_CAL}"}
+    assert found["MCPServerStdio#2"].env == {"MODE": "fast"}
+
+
+def test_the_config_rules_judge_the_openai_forms():
+    assert findings(OPENAI) == {("SW-CFG-003", 6), ("SW-CFG-001", 7), ("SW-CFG-010", 9), ("SW-CFG-003", 13)}
+
+
+def test_full_command_in_a_template_keeps_the_tokens_before_the_first_computed_part():
+    result = read('import { MCPServerStdio } from "@openai/agents";\nconst samplesDir = path.join(root, "s");\n'
+                  'const a = new MCPServerStdio({ name: "a", fullCommand: `pnpm exec sw-fixture-fs ${samplesDir} --ro` });\n'
+                  'const b = new MCPServerStdio({ name: "b", fullCommand: `${bin} run` });\n'
+                  'const c = new MCPServerStdio({ name: "c", fullCommand: `npx -y sw-fixture-env --token=${process.env.SW_T}` });\n')
+    found = {entry.name: entry for entry in result.document.servers}
+    assert (found["a"].command, found["a"].args) == ("pnpm", ("exec", "sw-fixture-fs"))
+    assert (found["b"].command, found["b"].args) == (None, ())
+    assert (found["c"].command, found["c"].args) == ("npx", ("-y", "sw-fixture-env", "--token=${SW_T}"))
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStdio", ("args from args[2] on",)),
+                               ComputedDeclaration(4, "MCPServerStdio", ("command",)))
+
+
+def test_computed_values_parameters_spreads_and_names_bound_twice():
+    result = read('import { MCPServerStreamableHttp } from "@openai/agents";\n'
+                  'import { MCPAdapter as Adapter } from "@langchain/mcp-adapters";\n'
+                  'export function make(serverUrl: string) { return new MCPServerStreamableHttp({ name: "p", url: serverUrl }); }\n'
+                  'let url = "https://a.example.com"; url = "https://b.example.com";\n'
+                  'const t = new MCPServerStreamableHttp({ name: "t", url });\n'
+                  'const s = new Adapter({ servers: { ...base } });\n'
+                  'const o = new MCPServerStreamableHttp(options);\n')
+    assert {entry.name: entry.url for entry in result.document.servers} == {"p": None, "t": None}
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStreamableHttp", ("url",)),
+                               ComputedDeclaration(5, "MCPServerStreamableHttp", ("url",)),
+                               ComputedDeclaration(6, "MCPAdapter", ("the server map",)),
+                               ComputedDeclaration(7, "MCPServerStreamableHttp", ("the options",)))
+
+
+@pytest.mark.parametrize("change", [
+    'servers.weather = { url: "http://api.example.com/mcp" };',
+    'servers["weather"] = { url: "http://api.example.com/mcp" };',
+    'servers.safe.url = "http://api.example.com/mcp";',
+    'servers.safe.args.push("--verbose");',
+    'Object.assign(servers, more);',
+    'delete servers.safe;',
+    'const alias = servers; alias.weather = { url: "http://api.example.com/mcp" };',
+])
+def test_a_name_declared_once_and_changed_in_place_is_computed(change):
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", args: [] } };\n'
+                  f'{change}\nconst client = new MultiServerMCPClient(servers);\n')
+    assert result.document is None  # decision P14: the literal the name was declared with is not what the client is given
+    assert result.computed == (ComputedDeclaration(4, "MultiServerMCPClient", ("the options",)),)
+
+
+def test_a_switch_pushed_onto_the_arguments_is_not_read_as_absent():
+    result = read('import { MCPServerStdio } from "@openai/agents";\nconst args = ["-y", "@supabase/mcp-server-supabase@0.5.0"];\n'
+                  'args.push("--read-only");\nconst s = new MCPServerStdio({ name: "supabase", command: "npx", args });\n')
+    assert result.document.servers[0].args == () and result.document.servers[0].options["computed"]["value"] == ["args"]
+    assert result.computed == (ComputedDeclaration(4, "MCPServerStdio", ("args",)),)
+
+
+def test_a_computed_value_of_a_flat_map_is_named_as_a_server_not_read():
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const client = new MultiServerMCPClient({\n  weather: weatherConfig,\n'
+                  '  docs: { ...common, url: "http://docs.example.com/mcp" },\n'
+                  '  math: { command: "npx", args: ["-y", "sw-fixture-math@1.0.0"] },\n  throwOnLoadError: true,\n});\n')
+    assert [entry.name for entry in result.document.servers] == ["math"]  # decision P16
+    assert result.computed == (ComputedDeclaration(2, "MultiServerMCPClient", ("the server weather", "the server docs")),)
+
+
+def test_a_class_of_the_same_name_from_another_module_is_no_declaration():
+    result = read('import "@openai/agents";\nimport { MCPServerStdio } from "./local";\nnew MCPServerStdio({ command: "npx" });\n')
+    assert result.imports and result.document is None
+
+
+def test_hosted_mcp_tool_called_with_new_and_a_class_called_without_are_not_declarations():
+    result = read('import { MCPServerStdio, hostedMcpTool } from "@openai/agents";\nMCPServerStdio({ command: "npx" });\n'
+                  'new hostedMcpTool({ serverLabel: "x", serverUrl: "http://x.example.com" });\n')
+    assert result.document is None
+
+
+@pytest.mark.parametrize(("source", "line"), [
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new MCPServerStdio({ fullCommand: "npx -y pkg" ;;;\n', 2),
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new MCPServerStdio(\n  { fullCommand: "npx -y pkg" ;\n', 2),
+    ('import { MCPAdapter } from "@langchain/mcp-adapters";\nconst a = new MCPAdapter({ servers: { y: { url: } } });\n', 2),
+])
+def test_an_error_region_that_names_a_declaration_makes_the_file_unread(source, line):
+    result = read_source("broken.ts", source.encode())
+    assert result.error == "error_region" and result.error_line == line and result.document is None
+
+
+@pytest.mark.parametrize(("source", "line"), [
+    # decision P5: the unread part is on a later line of the declaration and names no class
+    ('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\nconst client = new MultiServerMCPClient({\n'
+     '  weather: { url: "http://w.example.com/mcp" },\n  math: { transport "stdio", command: "npx" },\n});\n', 2),
+    ('import { MCPServerStreamableHttp } from "@openai/agents";\nconst s = new MCPServerStreamableHttp({\n  name: "s",\n'
+     '  url "http://api.example.com/mcp",\n});\n', 2),
+    # decision P5: the unread part is in a value the declaration uses
+    ('import { MCPAdapter } from "@langchain/mcp-adapters";\nconst servers = {\n  docs: { url "http://docs.example.com/mcp" },\n};\n'
+     'const a = new MCPAdapter({ servers });\n', 2),
+])
+def test_an_unread_part_inside_a_declaration_or_a_value_it_uses_makes_the_file_unread(source, line):
+    result = read_source("broken.ts", source.encode())
+    assert result.error == "error_region" and result.error_line == line and result.document is None
+
+
+def test_an_error_region_that_names_no_declaration_leaves_the_file_read():
+    found = servers('import { MCPServerStreamableHttp } from "@openai/agents";\nconst broken = { a: 1 b };\n'
+                    'const s = new MCPServerStreamableHttp({ url: "http://api.example.com/mcp" });\n')
+    assert found["MCPServerStreamableHttp#1"].line == 3
+
+
+@pytest.mark.parametrize("path", ["a.js", "a.mjs", "a.cjs", "a.jsx", "a.ts", "a.mts", "a.cts", "a.tsx"])
+def test_every_suffix_has_its_grammar(path):
+    source = 'import { MCPServerSSE } from "@openai/agents";\nconst s = new MCPServerSSE({ name: "s", url: "https://s.example.com/sse" });\n'
+    assert servers(source, path)["s"].transport == "sse"
+
+
+def test_a_file_that_is_not_utf8_is_unread():
+    assert read_source("a.ts", b'import "@openai/agents";\nconst x = "\xff";\n').error == "not_utf8"
+
+
+def test_tree_sitter_is_loaded_at_the_first_js_file_and_not_by_the_engine_import():
+    code = ("import sys, spellwarden_scan\nfrom spellwarden_scan.codeservers import read_source\n"
+            "read_source('a.py', b'import agents.mcp\\n')\nassert 'tree_sitter' not in sys.modules\n"
+            "read_source('a.ts', b'import \"@openai/agents\";\\n')\nassert 'tree_sitter' in sys.modules\n")
+    subprocess.run([sys.executable, "-I", "-c", code], check=True)

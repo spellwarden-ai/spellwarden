@@ -1,0 +1,580 @@
+"""MCP servers declared in JavaScript and TypeScript source (engine 1.31.0, spec 6.2 to 6.4), parsed with tree-sitter, which is
+imported here at the first JS/TS file and nowhere else (spec 4.2). tree-sitter recovers from syntax errors: a file whose error
+regions name no declaration class and lie in no declaration is read (such a region cannot hide a declaration or a part of one);
+a region that names a class, or lies inside a declaration or a value one uses, makes the file unread. Pure: the parser reads the
+bytes it is given."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from typing import Any
+
+from spellwarden_scan.codeservers import _entries as E
+from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+
+MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
+MAX_DEPTH = 64  # nesting of a literal read; deeper is computed
+DECLARATION_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE",
+                     "hostedMcpTool")
+# module -> (framework, the declarations it exports); `@openai/agents` re-exports `@openai/agents-core`
+_MODULES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "@langchain/mcp-adapters": ("@langchain/mcp-adapters", ("MultiServerMCPClient", "MCPAdapter")),
+    "@openai/agents": ("@openai/agents", ("MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE", "hostedMcpTool")),
+    "@openai/agents-core": ("@openai/agents", ("MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE", "hostedMcpTool")),
+}
+_TRANSPORTS = {"stdio": "stdio", "http": "http", "sse": "sse"}  # `@langchain/mcp-adapters` 2.x accepts these three only
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+_WRAPPERS = ("parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression")
+# What changes a value in place (plan decision P14): the Array methods that do, and the functions that change the object given as
+# their first argument. A name declared once and changed so, by a property assignment or by `delete`, is computed.
+_MUTATORS = frozenset({"push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"})
+_OBJECT_MUTATORS = frozenset({"Object.assign", "Object.defineProperty", "Object.defineProperties", "Object.setPrototypeOf",
+                              "Reflect.set", "Reflect.defineProperty", "Reflect.deleteProperty", "Reflect.setPrototypeOf"})
+_LANGUAGES: dict[str, Any] = {}
+
+
+class _Unread(Exception):
+    """A value that a declaration uses holds a part the parser could not read; `line` is where the value starts."""
+
+    def __init__(self, line: int) -> None:
+        super().__init__(line)
+        self.line = line
+
+
+def _parser(path: str):
+    import tree_sitter  # here, not at the top: `import spellwarden_scan` never loads the C extension (spec 4.2)
+
+    suffix = path.rsplit(".", 1)[-1].lower()
+    kind = "typescript" if suffix in ("ts", "mts", "cts") else "tsx" if suffix == "tsx" else "javascript"
+    if kind not in _LANGUAGES:
+        if kind == "javascript":
+            import tree_sitter_javascript
+
+            _LANGUAGES[kind] = tree_sitter.Language(tree_sitter_javascript.language())
+        else:
+            import tree_sitter_typescript
+
+            grammar = tree_sitter_typescript.language_typescript if kind == "typescript" else tree_sitter_typescript.language_tsx
+            _LANGUAGES[kind] = tree_sitter.Language(grammar())
+    return tree_sitter.Parser(_LANGUAGES[kind])
+
+
+def framework_of(module: str) -> str | None:
+    """The framework module `module` names, itself or a subpath of it (`@openai/agents/realtime`), else None."""
+    for name in _MODULES:
+        if module == name or module.startswith(name + "/"):
+            return name
+    return None
+
+
+def _line(node) -> int:
+    return node.start_point[0] + 1
+
+
+def _text(node) -> str:
+    return node.text.decode("utf-8", "replace")
+
+
+def _unescape(sequence: str) -> str:
+    body = sequence[1:]
+    if body[:1] in _ESCAPES and len(body) == 1:
+        return _ESCAPES[body]
+    if body.startswith("u{") and body.endswith("}"):
+        return _codepoint(body[2:-1])
+    if body[:1] in ("u", "x") and len(body) > 1:
+        return _codepoint(body[1:])
+    if body.startswith(("\n", "\r", " ", " ")):
+        return ""  # a line continuation
+    return body
+
+
+def _codepoint(digits: str) -> str:
+    try:
+        return chr(int(digits, 16))
+    except (ValueError, OverflowError):
+        return ""
+
+
+def _unwrap(node):
+    while node is not None and node.type in (*_WRAPPERS, "type_assertion"):
+        named = node.named_children
+        if not named:
+            return None
+        node = named[-1] if node.type == "type_assertion" else named[0]
+    return node
+
+
+def _string(node) -> str:
+    parts: list[str] = []
+    for child in node.children:
+        if child.type == "string_fragment":
+            parts.append(_text(child))
+        elif child.type == "escape_sequence":
+            parts.append(_unescape(_text(child)))
+        elif child.type == "html_character_reference":
+            parts.append(_text(child))
+    return "".join(parts)
+
+
+def _module_of(call) -> str | None:
+    """The module a `require("m")` or `import("m")` call names, when it is one literal string."""
+    function = call.child_by_field_name("function")
+    arguments = call.child_by_field_name("arguments")
+    if function is None or arguments is None or not (function.type == "import" or _text(function) == "require"):
+        return None
+    named = arguments.named_children
+    return _string(named[0]) if len(named) == 1 and named[0].type == "string" else None
+
+
+def _walk(root):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.children))
+
+
+def _pattern_names(node) -> list[str]:
+    """The names a destructuring pattern, a parameter list or an assignment target binds (a superset: a default value's names
+    count too, which only leaves a name unresolved)."""
+    if node is None:
+        return []
+    if node.type in ("identifier", "shorthand_property_identifier_pattern"):
+        return [_text(node)]
+    return [_text(child) for child in _walk(node) if child.type in ("identifier", "shorthand_property_identifier_pattern")]
+
+
+class _Module:
+    def __init__(self, root) -> None:
+        self.counts: Counter[str] = Counter()
+        self.values: dict[str, Any] = {}  # name -> the initializer of its one `const`/`let`/`var` declaration
+        self.origins: dict[str, set[tuple[str, str | None]]] = {}  # name -> {(module, export or None for the module)}
+        self.imported: Counter[str] = Counter()
+        self.imports = False
+        self.calls: list[Any] = []  # `new X(...)` and `f(...)`, in file order
+        self.errors: list[Any] = []  # ERROR and MISSING nodes
+        self.changed: set[str] = set()  # the names whose value the file changes in place
+        for node in _walk(root):
+            self._visit(node)
+        for name in sorted(self.changed):  # a change through another name of the same value (`const b = a`, then `b.k = v`)
+            value = _unwrap(self.values.get(name))
+            while value is not None and value.type == "identifier" and _text(value) not in self.changed:
+                self.changed.add(_text(value))
+                value = _unwrap(self.values.get(_text(value)))
+
+    def _origin(self, name: str, module: str, export: str | None) -> None:
+        self.counts[name] += 1
+        self.imported[name] += 1
+        self.origins.setdefault(name, set()).add((module, export))
+
+    def _visit(self, node) -> None:
+        kind = node.type
+        if kind == "ERROR" or node.is_missing:
+            self.errors.append(node)
+        if kind == "import_statement":
+            source = node.child_by_field_name("source")
+            module = _string(source) if source is not None else ""
+            framework = framework_of(module)
+            self.imports = self.imports or framework is not None
+            for clause in (child for child in node.children if child.type == "import_clause"):
+                for part in clause.children:
+                    if part.type == "identifier":
+                        self._origin(_text(part), framework or module, None)
+                    elif part.type == "namespace_import":
+                        for name in part.named_children:
+                            self._origin(_text(name), framework or module, None)
+                    elif part.type == "named_imports":
+                        for spec in part.named_children:
+                            if spec.type != "import_specifier":
+                                continue
+                            name, alias = spec.child_by_field_name("name"), spec.child_by_field_name("alias")
+                            export = _string(name) if name.type == "string" else _text(name)
+                            self._origin(_text(alias or name), framework or module, export)
+        elif kind == "variable_declarator":
+            name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+            required = _unwrap(value)
+            if required is not None and required.type == "await_expression":
+                required = _unwrap(required.named_children[0]) if required.named_children else None
+            module = _module_of(required) if required is not None and required.type == "call_expression" else None
+            if module is not None:
+                framework = framework_of(module) or module
+                if name.type == "identifier":
+                    self._origin(_text(name), framework, None)
+                elif name.type == "object_pattern":
+                    self._destructured(name, framework)
+            elif name.type == "identifier":
+                self.counts[_text(name)] += 1
+                if value is not None:
+                    self.values[_text(name)] = value
+            else:
+                self.counts.update(_pattern_names(name))
+        elif kind == "call_expression":
+            module = _module_of(node)
+            if module is not None:
+                self.imports = self.imports or framework_of(module) is not None
+            else:
+                self.calls.append(node)
+                function, arguments = _unwrap(node.child_by_field_name("function")), node.child_by_field_name("arguments")
+                if function is not None and function.type == "member_expression":
+                    method = function.child_by_field_name("property")
+                    if method is not None and _text(method) in _MUTATORS:
+                        self._change(function.child_by_field_name("object"))
+                    elif _text(function) in _OBJECT_MUTATORS and arguments is not None and arguments.named_children:
+                        self._change(arguments.named_children[0])
+        elif kind == "new_expression":
+            self.calls.append(node)
+        elif kind in ("formal_parameters", "catch_clause"):
+            self.counts.update(_pattern_names(node.child_by_field_name("parameter") if kind == "catch_clause" else node))
+        elif kind == "arrow_function" and node.child_by_field_name("parameter") is not None:
+            self.counts.update(_pattern_names(node.child_by_field_name("parameter")))
+        elif kind in ("function_declaration", "generator_function_declaration", "class_declaration", "function_expression",
+                      "class", "generator_function"):
+            name = node.child_by_field_name("name")
+            if name is not None:
+                self.counts[_text(name)] += 1
+        elif kind in ("assignment_expression", "augmented_assignment_expression"):
+            left = node.child_by_field_name("left")
+            if left is not None and left.type in ("identifier", "object_pattern", "array_pattern"):
+                self.counts.update(_pattern_names(left))
+            else:
+                self._change(left)  # `a.b = v`, `a[k] += v`
+        elif kind == "update_expression":
+            argument = node.child_by_field_name("argument")
+            if argument is not None and argument.type == "identifier":
+                self.counts[_text(argument)] += 1
+            else:
+                self._change(argument)  # `a.n++`
+        elif kind == "unary_expression":
+            operator = node.child_by_field_name("operator")
+            if operator is not None and _text(operator) == "delete":
+                self._change(node.child_by_field_name("argument"))
+        elif kind == "for_in_statement":
+            self.counts.update(_pattern_names(node.child_by_field_name("left")))
+
+    def _change(self, node) -> None:
+        """Marks the name a member or subscript chain starts at (`a` of `a.b[c].d`) as changed in place."""
+        node = _unwrap(node)
+        while node is not None and node.type in ("member_expression", "subscript_expression"):
+            node = _unwrap(node.child_by_field_name("object"))
+        if node is not None and node.type == "identifier":
+            self.changed.add(_text(node))
+
+    def _destructured(self, pattern, framework: str) -> None:
+        for part in pattern.named_children:
+            if part.type == "shorthand_property_identifier_pattern":
+                self._origin(_text(part), framework, _text(part))
+            elif part.type == "pair_pattern":
+                key, value = part.child_by_field_name("key"), part.child_by_field_name("value")
+                if value is not None and value.type == "identifier":
+                    self._origin(_text(value), framework, _string(key) if key.type == "string" else _text(key))
+                else:
+                    self.counts.update(_pattern_names(value))
+            else:
+                self.counts.update(_pattern_names(part))
+
+    def callee(self, node) -> tuple[str, str] | None:
+        """`(framework, form)` of a declaration class or function `node` names through the imports."""
+        node = _unwrap(node)
+        if node is None:
+            return None
+        if node.type == "identifier":
+            origin = self._imported(_text(node))
+            if origin is None or origin[1] is None:
+                return None
+            module, export = origin
+        elif node.type == "member_expression":
+            base, prop = _unwrap(node.child_by_field_name("object")), node.child_by_field_name("property")
+            origin = self._imported(_text(base)) if base is not None and base.type == "identifier" else None
+            if origin is None or origin[1] is not None or prop is None:
+                return None
+            module, export = origin[0], _text(prop)
+        else:
+            return None
+        known = _MODULES.get(module)
+        return (known[0], export) if known is not None and export in known[1] else None
+
+    def _imported(self, name: str) -> tuple[str, str | None] | None:
+        origins = self.origins.get(name, set())
+        if len(origins) == 1 and self.imported[name] == self.counts[name]:
+            return next(iter(origins))
+        return None
+
+    def resolvable(self, name: str) -> bool:
+        return self.counts[name] == 1 and name in self.values and name not in self.changed
+
+    def initializer(self, name: str):
+        """The initializer of a name `resolvable` accepts. One that holds an ERROR or MISSING node was read in part only, so the
+        declaration that uses it cannot be judged and the file is unread (`_Unread`, plan decision P5)."""
+        node = self.values[name]
+        if node.has_error:
+            raise _Unread(_line(node))
+        return node
+
+    def target(self, node, hops: int = 0):
+        node = _unwrap(node)
+        while node is not None and node.type == "identifier" and self.resolvable(_text(node)) and hops < MAX_HOPS:
+            node, hops = _unwrap(self.initializer(_text(node))), hops + 1
+        return node
+
+    def value(self, node, hops: int = 0, depth: int = 0) -> Any:
+        node = _unwrap(node)
+        if node is None or depth > MAX_DEPTH:
+            return COMPUTED
+        kind = node.type
+        if kind == "string":
+            return _string(node)
+        if kind == "number":
+            return _number(_text(node))
+        if kind in ("true", "false"):
+            return kind == "true"
+        if kind in ("null", "undefined"):
+            return None
+        if kind == "template_string":
+            return self._template(node, hops)
+        if kind == "array":
+            return Arr([COMPUTED if item.type == "spread_element" else self.value(item, hops, depth + 1)
+                        for item in node.named_children if item.type != "comment"], _line(node))
+        if kind == "object":
+            return self._object(node, hops, depth)
+        if kind == "identifier":
+            name = _text(node)
+            if name == "undefined":
+                return None
+            if self.resolvable(name) and hops < MAX_HOPS:
+                return self.value(self.initializer(name), hops + 1, depth)
+            return COMPUTED
+        read = self._environment(node)
+        return COMPUTED if read is None else read
+
+    def _object(self, node, hops: int, depth: int) -> Any:
+        mapping = Obj(_line(node))
+        for part in node.named_children:
+            if part.type == "comment":
+                continue
+            if part.type == "pair":
+                key = part.child_by_field_name("key")
+                if key.type == "property_identifier":
+                    name = _text(key)
+                elif key.type == "string":
+                    name = _string(key)
+                elif key.type == "number":
+                    name = _text(key)
+                else:
+                    return COMPUTED  # a computed key
+                mapping[name] = self.value(part.child_by_field_name("value"), hops, depth + 1)
+                mapping.lines[name] = _line(key)
+            elif part.type == "shorthand_property_identifier":
+                name = _text(part)
+                mapping[name] = (self.value(self.initializer(name), hops + 1, depth + 1)
+                                 if self.resolvable(name) and hops < MAX_HOPS else COMPUTED)
+                mapping.lines[name] = _line(part)
+            elif part.type == "method_definition":
+                name_node = part.child_by_field_name("name")
+                mapping[_text(name_node)] = COMPUTED
+                mapping.lines[_text(name_node)] = _line(part)
+            else:
+                return COMPUTED  # a spread (`...base`) or anything else
+        return mapping
+
+    def _template(self, node, hops: int) -> Any:
+        """A template literal of literal text and environment reads is a string with `${NAME}` for each read; any other part
+        makes it computed."""
+        parts: list[str] = []
+        read = False
+        for child in node.children:
+            if child.type == "string_fragment":
+                parts.append(_text(child))
+            elif child.type == "escape_sequence":
+                parts.append(_unescape(_text(child)))
+            elif child.type == "template_substitution":
+                inner = child.named_children[0] if child.named_children else None
+                value = self.value(inner, hops) if inner is not None else COMPUTED
+                if not isinstance(value, EnvText):
+                    return COMPUTED
+                parts.append(str(value))
+                read = True
+        return EnvText("".join(parts)) if read else "".join(parts)
+
+    def _environment(self, node) -> Any:
+        """`process.env.X` and `process.env["X"]` (a `!` is unwrapped before): `${X}`; None when `node` is no environment read.
+        A `process` the file binds itself is not the environment."""
+        if node.type == "member_expression":
+            base, prop = node.child_by_field_name("object"), node.child_by_field_name("property")
+            key = _text(prop) if prop is not None else None
+        elif node.type == "subscript_expression":
+            base, index = node.child_by_field_name("object"), _unwrap(node.child_by_field_name("index"))
+            key = _string(index) if index is not None and index.type == "string" else None
+        else:
+            return None
+        base = _unwrap(base)
+        if base is None or base.type != "member_expression" or self.counts["process"]:
+            return None
+        owner, field = _unwrap(base.child_by_field_name("object")), base.child_by_field_name("property")
+        if owner is None or owner.type != "identifier" or _text(owner) != "process" or field is None or _text(field) != "env":
+            return None
+        return EnvText(f"${{{key}}}") if key is not None and _ENV_NAME.fullmatch(key) else COMPUTED
+
+
+def _number(text: str) -> Any:
+    try:
+        return int(text.replace("_", ""), 0)
+    except ValueError:
+        try:
+            return float(text.replace("_", ""))
+        except ValueError:
+            return COMPUTED
+
+
+class _Reader:
+    def __init__(self, module: _Module) -> None:
+        self.module = module
+        self.collector = E.Collector()
+
+    def declaration(self, call, framework: str, form: str) -> None:
+        line = _line(call)
+        arguments = call.child_by_field_name("arguments")
+        named = [item for item in arguments.named_children if item.type != "comment"] if arguments is not None else []
+        if not named:
+            return
+        if named[0].type == "spread_element":
+            self.collector.add(framework, form, line, [], ["the options"])
+            return
+        options = self.module.value(named[0])
+        if options is COMPUTED:
+            self.collector.add(framework, form, line, [], ["the options"])
+            return
+        if not isinstance(options, Obj):
+            return
+        if form in ("MultiServerMCPClient", "MCPAdapter"):
+            self._adapter(framework, form, line, options)
+        elif form == "hostedMcpTool":
+            self.collector.add(framework, form, line,
+                               [E.hosted(E.label(options.get("serverLabel")), line, options, url_key="serverUrl")])
+        elif form == "MCPServerStdio":
+            self._stdio(framework, form, line, options, self.module.target(named[0]))
+        else:
+            init = options.get("requestInit")
+            headers = COMPUTED if init is COMPUTED else init.get("headers") if isinstance(init, Obj) else None
+            transport = "sse" if form == "MCPServerSSE" else "http"
+            self.collector.add(framework, form, line,
+                               [E.remote(E.label(options.get("name")), line, options, transport, headers)])
+
+    def _adapter(self, framework: str, form: str, line: int, options: Obj) -> None:
+        """`config.servers`, else `config.mcpServers`, else the object as a flat map whose server values are objects with
+        `command`, `url`, `transport` or `type` (the three shapes `@langchain/mcp-adapters` 2.x accepts)."""
+        if "servers" in options or "mcpServers" in options:
+            servers = options["servers"] if "servers" in options else options["mcpServers"]
+        else:
+            servers = Obj(options.line)
+            for name, value in options.items():
+                # a computed value may be a server (the client's own options are literals or sit beside `mcpServers`): it is
+                # named as not read, never passed over
+                if value is COMPUTED or (isinstance(value, Obj)
+                                         and any(key in value for key in ("command", "url", "transport", "type"))):
+                    servers[name] = value
+                    servers.lines[name] = options.lines[name]
+        if servers is COMPUTED:
+            self.collector.add(framework, form, line, [], ["the server map"])
+            return
+        if not isinstance(servers, Obj):
+            return
+        found, left_out = [], []
+        for name, conn in servers.items():
+            if conn is COMPUTED:
+                left_out.append(f"the server {name}")
+            elif isinstance(conn, Obj):
+                found.append(E.connection(name, servers.lines[name], conn, keys=("transport", "type"), table=_TRANSPORTS))
+        self.collector.add(framework, form, line, found, left_out)
+
+    def _stdio(self, framework: str, form: str, line: int, options: Obj, node) -> None:
+        name = E.label(options.get("name"))
+        if "fullCommand" not in options:
+            self.collector.add(framework, form, line, [E.stdio(name, line, options)])
+            return
+        computed: list[str] = []
+        tokens = self._full_command(node)
+        if tokens is None:
+            computed.append("fullCommand")
+            tokens = []
+        kept: list[str] = []
+        for index, (token, touched) in enumerate(tokens):
+            if touched:
+                computed.append("command" if index == 0 else f"args from args[{index - 1}] on")
+                break
+            kept.append(token)
+        server = E.Server(name=name, line=line, transport="stdio", command=kept[0] if kept and kept[0] else None,
+                          args=tuple(kept[1:]), env=E.strings(options.get("env"), "env", computed), entry=options,
+                          computed=computed)
+        self.collector.add(framework, form, line, [server])
+
+    def _full_command(self, node) -> list[tuple[str, bool]] | None:
+        """The tokens of `fullCommand`, split on single spaces as the SDK splits them (`.split(' ')`), each with whether a
+        computed part touches it; None when the value is neither a string nor a template literal."""
+        node = self.module.target(node)
+        if node is None or node.type != "object":
+            return None
+        value_node = None
+        for part in node.named_children:
+            if part.type == "pair" and _text(part.child_by_field_name("key")).strip("'\"") == "fullCommand":
+                value_node = self.module.target(part.child_by_field_name("value"))
+        if value_node is None:
+            return None
+        if value_node.type == "string":
+            return [(token, False) for token in _string(value_node).split(" ")]
+        if value_node.type != "template_string":
+            return None
+        tokens: list[tuple[str, bool]] = [("", False)]
+        for child in value_node.children:
+            if child.type in ("string_fragment", "escape_sequence"):
+                text = _text(child) if child.type == "string_fragment" else _unescape(_text(child))
+            elif child.type == "template_substitution":
+                inner = child.named_children[0] if child.named_children else None
+                value = self.module.value(inner) if inner is not None else COMPUTED
+                if not isinstance(value, EnvText):
+                    tokens[-1] = (tokens[-1][0], True)
+                    continue
+                text = str(value)
+            else:
+                continue
+            pieces = text.split(" ")
+            tokens[-1] = (tokens[-1][0] + pieces[0], tokens[-1][1])
+            tokens.extend((piece, False) for piece in pieces[1:])
+        return tokens
+
+
+def read_js(path: str, content: bytes) -> E.SourceRead:
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError:
+        return E.refused("not_utf8")
+    try:
+        tree = _parser(path).parse(content)
+        module = _Module(tree.root_node)
+        for error in module.errors:
+            region = error if not error.is_missing else (error.parent or error)
+            # the region's text from the start of its first line: a declaration whose arguments the parser could not read ends
+            # just before the region (`new MCPServerStdio({ a: "x" ;` leaves `new MCPServerStdio` outside it)
+            start = content.rfind(b"\n", 0, region.start_byte) + 1
+            text = content[start:region.end_byte].decode("utf-8", "replace")
+            named = next((name for name in DECLARATION_NAMES if name in text), None)
+            if named is not None:
+                return E.refused("error_region", _line(region), f"a part the parser could not read names {named}")
+        if not module.imports:
+            return E.SourceRead(imports=False, document=None, computed=())
+        reader = _Reader(module)
+        for call in sorted(module.calls, key=lambda node: node.start_byte):
+            target = call.child_by_field_name("constructor" if call.type == "new_expression" else "function")
+            found = module.callee(target) if target is not None else None
+            if found is None or (call.type == "new_expression") == (found[1] == "hostedMcpTool"):
+                continue  # a class is called with `new`, `hostedMcpTool` without
+            if module.errors and call.child_by_field_name("arguments") is None:
+                return E.refused("error_region", _line(call), f"the arguments of {found[1]} could not be read")
+            if call.has_error:  # an ERROR or MISSING node inside the declaration: a server or a field of it may be lost there
+                return E.refused("error_region", _line(call), f"a part of this {found[1]} declaration could not be read")
+            reader.declaration(call, *found)
+    except _Unread as unread:
+        return E.refused("error_region", unread.line, "a value that a declaration uses holds a part the parser could not read")
+    except RecursionError:
+        return E.refused("too_deep", None, "nested too deeply for the reader")
+    return reader.collector.result(path, content, imports=True)
