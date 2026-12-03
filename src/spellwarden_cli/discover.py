@@ -106,6 +106,9 @@ class SkillPackage:
     # 1.13.0 (Phase 3 batch 1 spec 10.2): the instruction files this skill owns, scan-root paths, which its scan reads as
     # Markdown whatever their suffix (a `.mdc`, `.cursorrules` or `.windsurfrules` file); empty with `instructions: false`
     markdown: frozenset[str] = frozenset()
+    # 1.30.1 (engine 1.30.1 spec 5.1.4): for each accepted directory link of `links`, the directory of the file set it names,
+    # both scan-root paths (`_Resolution.directory`); `skill_identity.skill_hashes` folds them into the identity
+    directories: dict[str, str] = field(default_factory=dict, hash=False)
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""
@@ -1707,6 +1710,13 @@ def _directory_links(builder: _Builder, directory: str, inside: Callable[[str], 
             if path in builder.directory_links and inside(path)}
 
 
+def _link_directories(builder: _Builder, directory: str, inside: Callable[[str], bool]) -> dict[str, str]:
+    """1.30.1 (engine 1.30.1 spec 5.1.4): the keys of `_directory_links` with the directory each names (`_Resolution.directory`,
+    a scan-root path), as discovery resolved it."""
+    return {path: builder.directory_links[path].directory or "" for path in _under_range(builder, directory)
+            if path in builder.directory_links and inside(path)}
+
+
 def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str) -> bool:
     """A package over the `ArchiveLimits` totals (spec 6.5) is the item error `package_too_large`, judged from
     the listing's sizes before any member is read."""
@@ -1750,6 +1760,7 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPacka
         variant = next((p for p in members if posixpath.dirname(p) == directory and _is_loaded_variant(p)), None)
         packages.append(SkillPackage(directory, name, files, frozenset(p for p in members if entries[p].executable), plugin,
                                      links=_directory_links(builder, directory, inside),
+                                     directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
                                      targets=frozenset(builder.targets[p] for p in members if p in builder.targets)))
     return packages

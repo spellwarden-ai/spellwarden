@@ -31,7 +31,7 @@ from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
 from spellwarden_scan.evidence import mask_credentials
 
-from spellwarden_cli import api, ci, discover, escape, paths
+from spellwarden_cli import api, ci, discover, escape, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, to_json_dict
@@ -494,16 +494,22 @@ def _skill_candidates(found: Discovery, options: ScanOptions, read: Callable[[st
         if fileset is not None:
             offending |= {path for path in fileset.skipped_dirs if _under(path, skill.path, skill.nested)}
             offending |= {path for path in fileset.deselected if _under(path, skill.path, skill.nested)}
-        offending |= set(skill.links)  # member links that could not be followed
         offending |= {path for path in (attributed or ()) if path in skill.files}
         offending |= set(fallback)
         candidate = _Candidate("skill", skill.path, None, skill.name, skill.path, links=bool(skill.targets), skill=skill)
+        if not offending:
+            # 1.30.1 (engine 1.30.1 spec 5.1.6): the identity the hosted registry holds, each accepted directory link folded in;
+            # a link it cannot hash or would leave uncovered makes the skill unhashable, named by that link
+            try:
+                candidate.identity = skill_identity.skill_hashes(found, skill).package_sha256
+            except ident.LinkRefused as refused:
+                offending = {refused.link}
+            if candidate.identity is None and not offending:  # an unhashable package already has `offending`: never here
+                offending = set(package.unhashable[:1]) or {skill.path}
         if offending:
             candidate.reason = "unhashable"
             candidate.binding = gates.unhashable_binding(package.files, offending)
             candidate.label = f"{skill.name} ({sorted(offending)[0]})"
-        else:
-            candidate.identity = ident.package_sha256(package.files)
         candidates.append(candidate)
     return sorted(candidates, key=lambda candidate: candidate.path)
 

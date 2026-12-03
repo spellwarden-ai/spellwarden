@@ -11,6 +11,8 @@ import types
 import pytest
 from conftest import write_tree
 
+from spellwarden_scan.identity import package_hashes
+
 from spellwarden_cli import analysis, connected
 from spellwarden_cli.discover import discover
 from spellwarden_cli.files import list_files
@@ -65,7 +67,7 @@ def test_c24_links_to_the_skills_of_a_root_plugin_are_notices_and_the_lock_hashe
     assert run_cli(["lock", str(repo), "--check"])[0] == 3  # pointing the link elsewhere makes the lock stale
 
 
-def test_c24_a_link_to_a_skills_own_directory_is_a_notice_unhashable_to_the_gate_and_unread_to_the_analyzer(make_repo, tmp_path):
+def test_c24_a_link_to_a_skills_own_directory_is_a_notice_folded_into_the_identity_and_unread_to_the_analyzer(make_repo, tmp_path):
     repo = make_repo(tmp_path / "repo", {"skills/a/SKILL.md": SKILL, "skills/a/reference/notes.md": "Notes.\n"})
     _symlink("./reference", repo / "skills" / "a" / "more")
     _symlink("./reference", repo / "skills" / "a" / "run.sh")
@@ -73,7 +75,10 @@ def test_c24_a_link_to_a_skills_own_directory_is_a_notice_unhashable_to_the_gate
     assert found.errors == () and found.skills[0].links == {"skills/a/more": b"./reference", "skills/a/run.sh": b"./reference"}
     options = types.SimpleNamespace(root=str(repo), env={})
     (candidate,) = connected._skill_candidates(found, options, None)
-    assert candidate.reason == "unhashable" and candidate.label == "a (skills/a/more)"
+    # 1.30.1 (engine 1.30.1 spec 5.1.6): the gate identifies the skill by the hosted registry's folded identity (1.29.0 to 1.30.0:
+    # `unhashable`, naming `skills/a/more`)
+    links = [("skills/a/more", "skills/a/reference"), ("skills/a/run.sh", "skills/a/reference")]
+    assert candidate.reason is None and candidate.identity == package_hashes(found.skills[0].files, "skills/a", (), links).package_sha256
     assert analysis._unread(found, found.skills[0]) == ("run.sh", "link")
 
 
