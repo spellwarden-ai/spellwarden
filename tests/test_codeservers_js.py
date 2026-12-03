@@ -368,3 +368,23 @@ def test_a_js_callee_with_the_name_of_a_framework_class_and_an_unclear_origin_is
     assert result.document is None
     line = source.count("\n") - (1 if "function h" in source else 0)
     assert result.computed == (ComputedDeclaration(line, "MCPServerStdio", ("the declaration class",)),)
+
+
+def test_identifiers_and_module_names_written_with_escapes_are_read_as_their_letters():
+    # r1:F5: `MCPServer\u0053tdio` is the identifier `MCPServerStdio`, and `"@openai/\u0061gents"` the module `@openai/agents`
+    found = servers('import { MCPServer\\u0053tdio as S\\u{74}dio } from "@openai/\\u0061gents";\n'
+                    'const a = new Stdio({ name: "a", command: "npx" });\nconst b = new MCPServer\\u0053tdio({ name: "b", command: "npx" });\n')
+    assert list(found) == ["a"]
+    found = servers('import { MCPServerStdio } from "@openai/agents";\nconst b = new MCPServer\\u{53}tdio({ name: "b", command: "npx" });\n')
+    assert list(found) == ["b"]
+
+
+def test_an_object_mutator_written_with_escapes_is_seen():
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\nconst servers = { a: { url: "https://a.example.com" } };\n'
+                  'Obj\\u0065ct.assign(servers, more);\nconst c = new MultiServerMCPClient(servers);\n')
+    assert result.document is None and result.computed == (ComputedDeclaration(4, "MultiServerMCPClient", ("the options",)),)
+
+
+def test_an_error_region_that_names_a_declaration_with_escapes_makes_the_file_unread():
+    result = read_source("a.ts", b'import { MCPServerStdio } from "@openai/agents";\nconst s = @ new MCPServer\\u0053tdio({ command: "npx" });\n')
+    assert result.error == "error_region" and result.error_line == 2

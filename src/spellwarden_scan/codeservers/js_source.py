@@ -35,6 +35,9 @@ _MUTATORS = frozenset({"push", "pop", "shift", "unshift", "splice", "sort", "rev
 _OBJECT_MUTATORS = frozenset({"Object.assign", "Object.defineProperty", "Object.defineProperties", "Object.setPrototypeOf",
                               "Reflect.set", "Reflect.defineProperty", "Reflect.deleteProperty", "Reflect.setPrototypeOf"})
 _LANGUAGES: dict[str, Any] = {}
+_IDENTIFIERS = frozenset({"identifier", "property_identifier", "shorthand_property_identifier",
+                          "shorthand_property_identifier_pattern", "type_identifier", "private_property_identifier"})
+_IDENTIFIER_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})")
 
 
 class _Expired(Exception):
@@ -80,7 +83,20 @@ def _line(node) -> int:
 
 
 def _text(node) -> str:
-    return node.text.decode("utf-8", "replace")
+    """A node's text; an identifier's with its escapes undone (`MCPServer\\u0053tdio` is `MCPServerStdio`, r1:F5)."""
+    text = node.text.decode("utf-8", "replace")
+    if "\\" in text and node.type in _IDENTIFIERS:
+        return _IDENTIFIER_ESCAPE.sub(lambda match: _codepoint(match.group(1) or match.group(2)), text)
+    return text
+
+
+def _dotted(node) -> str:
+    """`Object.assign` of a member chain, each name with its escapes undone."""
+    node = _unwrap(node)
+    if node is not None and node.type == "member_expression":
+        prop = node.child_by_field_name("property")
+        return f"{_dotted(node.child_by_field_name('object'))}.{_text(prop) if prop is not None else ''}"
+    return _text(node) if node is not None else ""
 
 
 def _unescape(sequence: str) -> str:
@@ -245,7 +261,7 @@ class _Module:
                     method = function.child_by_field_name("property")
                     if method is not None and _text(method) in _MUTATORS:
                         self._change(function.child_by_field_name("object"))
-                    elif _text(function) in _OBJECT_MUTATORS and arguments is not None and arguments.named_children:
+                    elif _dotted(function) in _OBJECT_MUTATORS and arguments is not None and arguments.named_children:
                         self._change(arguments.named_children[0])
         elif kind == "new_expression":
             self.calls.append(node)
@@ -669,7 +685,8 @@ class _Reader:
             return None
         value_node = None
         for part in node.named_children:
-            if part.type == "pair" and _text(part.child_by_field_name("key")).strip("'\"") == "fullCommand":
+            key = part.child_by_field_name("key") if part.type == "pair" else None
+            if key is not None and (_string(key) if key.type == "string" else _text(key)) == "fullCommand":
                 value_node = self.module.target(part.child_by_field_name("value"))
         if value_node is None:
             return None
@@ -725,10 +742,19 @@ def _region_names(content: bytes, errors, local: list[str], deadline: Deadline |
     for index, (first, last) in enumerate(_error_rows(errors)):
         if index % 256 == 0:
             _check(deadline)
-        match = pattern.search(content, starts[first], _line_end(content, starts, last))
+        end = _line_end(content, starts, last)
+        match = pattern.search(content, starts[first], end)
+        if match is None and b"\\u" in content[starts[first]:end]:  # a name written with escapes (r1:F5)
+            match = pattern.search(_unescaped(content[starts[first]:end]))
         if match is not None:
             return first + 1, match.group(0).decode("utf-8", "replace")
     return None
+
+
+def _unescaped(span: bytes) -> bytes:
+    """A span of source with the escapes of its identifiers undone."""
+    text = span.decode("utf-8", "replace")
+    return _IDENTIFIER_ESCAPE.sub(lambda match: _codepoint(match.group(1) or match.group(2)), text).encode("utf-8", "replace")
 
 
 def _line_end(content: bytes, starts: list[int], row: int) -> int:
@@ -753,7 +779,11 @@ def _neighbour_names(content: bytes, root, errors, local: list[str], accounted: 
         return not content[starts[row]:_line_end(content, starts, row)].strip()
 
     def named(row: int) -> str | None:
-        for match in pattern.finditer(content, starts[row], _line_end(content, starts, row)):
+        end = _line_end(content, starts, row)
+        if b"\\u" in content[starts[row]:end] and (match := pattern.search(_unescaped(content[starts[row]:end]))):
+            if pattern.search(content, starts[row], end) is None:  # only spelled with escapes: not placed in the tree, counted
+                return match.group(0).decode("utf-8", "replace")
+        for match in pattern.finditer(content, starts[row], end):
             at = bisect.bisect_right(begins, match.start()) - 1
             if at >= 0 and accounted[at][1] >= match.end():
                 continue
