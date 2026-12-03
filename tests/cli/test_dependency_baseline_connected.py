@@ -49,6 +49,19 @@ def test_add_all_with_the_database_accepts_sw_dep_findings_and_prune_without_it_
     assert [line.split()[0] for line in out.splitlines()] == ["active", "active"]
 
 
+def test_an_incomplete_lookup_keeps_and_lists_an_sw_dep_entry_as_lookup(make_repo, run_cli, tmp_path, database):
+    # The database holds npm only; the PyPI package was not looked up, so the entry for it cannot be judged (F1).
+    repo = make_repo(tmp_path / "repo", {"requirements.txt": "sw-fixture-py==1.0\n"})
+    code, _out, err = run_cli(["baseline", "add", str(repo), "--fingerprint", "ab" * 32, "--rule", "SW-DEP-001",
+                               "--finding-path", "requirements.txt", "--reason", "Accepted from the CI report.",
+                               "--as-of", "2026-12-03"])
+    assert (code, err) == (0, "")
+    code, out, _err = run_cli(["baseline", "list", str(repo), "--as-of", "2026-12-03", "--osv-db", database])
+    assert code == 0 and [line.split()[0] for line in out.splitlines()] == ["lookup"]
+    code, out, _err = run_cli(["baseline", "prune", str(repo), "--as-of", "2026-12-03", "--osv-db", database])
+    assert code == 0 and out == "Removed 0 entries from .spellwarden/baseline.yml.\n" and len(entries(repo)) == 1
+
+
 def test_the_baseline_commands_never_look_up_online(make_repo, run_cli, tmp_path, monkeypatch):
     def refuse(*_args, **_kwargs):
         raise AssertionError("a baseline command looked dependencies up online")

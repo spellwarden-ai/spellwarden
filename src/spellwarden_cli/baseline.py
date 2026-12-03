@@ -397,6 +397,11 @@ def cmd_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def _lookup_complete(report) -> bool:
+    """True when the scan's dependency lookup covered every package, so a SW-DEP entry that matches no finding is judged."""
+    return bool(report.dependencies and report.dependencies["complete"])
+
+
 def cmd_prune(args: argparse.Namespace) -> int:
     try:
         root, as_of, existing = _prepare(args, rewrite=True)
@@ -408,8 +413,8 @@ def cmd_prune(args: argparse.Namespace) -> int:
         current = {item.finding.fingerprint for item in report.findings}
         cutoff = as_of - timedelta(days=PRUNE_GRACE_DAYS)
         # A registry or organisation entry cannot match anything in an offline scan: it stays until it has expired. So does a
-        # SW-DEP entry when this scan ran no dependency lookup (1.31.0: no --osv-db).
-        unjudged = report.dependencies is None
+        # SW-DEP entry unless the dependency lookup was complete (1.31.0: no --osv-db, or a lookup that left packages out).
+        unjudged = not _lookup_complete(report)
         kept = [entry for entry in existing.entries
                 if (entry.fingerprint in current or is_connected_rule(entry.rule) or (unjudged and is_lookup_rule(entry.rule)))
                 and entry.expires >= cutoff]
@@ -431,7 +436,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         return commands.fail(str(exc))
     current = {item.finding.fingerprint: item.finding for item in report.findings}
     for entry in sorted(existing.entries, key=lambda e: (e.expires, e.fingerprint)):
-        state = entry_state(entry, as_of=as_of, current=current, looked_up=report.dependencies is not None)
+        state = entry_state(entry, as_of=as_of, current=current, looked_up=_lookup_complete(report))
         print(f"{state:<9} {entry.expires.isoformat()}  {entry.fingerprint[:12]}  {escape.terminal(entry.rule or '-')}  "
               f"{escape.terminal(entry.path or '-')}  {escape.terminal(entry.reason)}")
     for notice in existing.invalid:
