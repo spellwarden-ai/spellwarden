@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import re
+import warnings
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any
@@ -336,7 +337,10 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
     the error `syntax` or `too_deep` (spec 6.2)."""
     line_of = (lambda line: lines[line - 1] if 0 < line <= len(lines) else line) if lines is not None else (lambda line: line)
     try:
-        tree = ast.parse(text, filename=path)
+        with warnings.catch_warnings():
+            # The parser warns about an invalid escape and prints the raw source line; the reader reports a read, not the file.
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text, filename=path)
         module = _Module(tree)
         if not module.imports:
             return E.SourceRead(imports=False, document=None, computed=())

@@ -298,6 +298,24 @@ def test_a_file_that_does_not_parse_is_unread_and_never_a_crash(source, error):
         assert result.error_line == 2 and result.error_detail
 
 
+def test_an_invalid_escape_in_a_file_is_neither_a_warning_nor_an_error_under_any_warning_filter():
+    """`ast.parse` warns (SyntaxWarning from Python 3.12, DeprecationWarning before) about `"\\d"`; the warning prints the raw source line
+    to stderr and under `-W error` turns a readable file into the error `syntax`. The reader parses with warnings off."""
+    import warnings
+
+    source = ('from agents.mcp import MCPServerSse\n'
+              'import re\n'
+              'PAT = re.compile("\\d+")  # \x1b[31mRED\x1b[0m\n'
+              's = MCPServerSse(name="s", params={"url": "https://s.example.com"})\n')
+    assert '"\\d+"' in source
+    for action in ("error", "always"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter(action)
+            result = read_source("agent.py", source.encode())
+        assert result.error is None and result.document.servers[0].name == "s"
+        assert not caught
+
+
 def test_a_file_that_is_not_utf8_is_unread():
     assert read_source("agent.py", b"import agents.mcp\nx = '\xff'\n").error == "not_utf8"
 
