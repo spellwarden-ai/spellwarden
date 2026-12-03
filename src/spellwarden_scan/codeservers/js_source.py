@@ -30,19 +30,40 @@ _TRANSPORTS = {"stdio": "stdio", "http": "http", "sse": "sse"}  # `@langchain/mc
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 _WRAPPERS = ("parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression")
-# What changes a value in place (plan decision P14): the Array methods that do, and the functions that change the object given as
-# their first argument. A name declared once and changed so, by a property assignment or by `delete`, is computed.
-_MUTATORS = frozenset({"push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"})
-_OBJECT_MUTATORS = frozenset({"Object.assign", "Object.defineProperty", "Object.defineProperties", "Object.setPrototypeOf",
-                              "Reflect.set", "Reflect.defineProperty", "Reflect.deleteProperty", "Reflect.setPrototypeOf"})
-# What a value may be passed to without being changed (security flag 2): any other call may change an object or an array it is
-# given, so a name declared once with one and passed to it is computed
+MAX_USE_DEPTH = 100  # expressions a use of a name is followed out through; past it the use may change the value
+# A name declared once with an object or an array holds its literal only when the file provably never changes it (plan decision
+# P14, security flags 2 and 7): every use of the name, and of each name a part of it is bound to (`const b = a.k`, `const { k } =
+# a`, `for (const c of Object.values(a))`), must only read it. A use reads when it ends in a test, a comparison, a template, an
+# expression statement, an export, a declaration or one of the readers below; a property assigned or deleted, a method not
+# listed, a value returned, stored in an object or handed to any other call may change it. A string or a number cannot change.
+# Methods that change no array or string (their result may hold a part of the value)
+_ACCESSORS = frozenset({
+    "at", "concat", "endsWith", "entries", "includes", "indexOf", "join", "keys", "lastIndexOf", "slice",
+    "startsWith", "toString", "values", "charAt", "charCodeAt", "codePointAt", "localeCompare", "match", "normalize", "padEnd",
+    "padStart", "repeat", "replace", "replaceAll", "search", "split", "substring", "toLowerCase", "toUpperCase", "trim",
+    "trimEnd", "trimStart", "toLocaleLowerCase", "toLocaleUpperCase", "hasOwnProperty"})
+# Array methods that hand each item to an inline callback, whose parameters then hold a part of the value; those that return
+# items (the rest return a boolean, a number or nothing)
+_CALLBACK_METHODS = frozenset({"forEach", "map", "filter", "some", "every", "find", "findIndex", "findLast", "findLastIndex",
+                               "flatMap"})
+_CALLBACK_PARTS = frozenset({"map", "filter", "find", "findLast", "flatMap"})
+_FUNCTIONS = ("arrow_function", "function_expression", "function")
+# Readers by dotted name, honoured only while the file does not bind the name the chain starts at (`console`, `JSON`, ...):
+# those that return none of the value, and those that return a part of it
 _READING_FUNCTIONS = frozenset({
     "console.log", "console.info", "console.warn", "console.error", "console.debug", "console.dir", "console.table",
-    "JSON.stringify", "String", "Number", "Boolean", "Array.isArray", "Array.from", "Object.keys", "Object.values",
-    "Object.entries", "structuredClone", "parseInt", "parseFloat", "encodeURIComponent", "isNaN"})
-_READING_METHODS = frozenset({"join", "includes", "indexOf", "startsWith", "endsWith", "concat", "slice", "toString", "get",
-                              "has", "debug", "info", "warn", "error", "log"})
+    "JSON.stringify", "String", "Number", "Boolean", "Array.isArray", "Object.keys", "structuredClone", "parseInt",
+    "parseFloat", "encodeURIComponent", "isNaN"})
+_PASSING_FUNCTIONS = frozenset({"Object.values", "Object.entries", "Array.from"})
+# Methods that read their arguments on a string or an array literal (`concat` of an array returns its items)
+_LITERAL_READERS = frozenset({"includes", "indexOf", "lastIndexOf", "join", "startsWith", "endsWith", "concat"})
+# Names and properties that run text as code (security flag 7): with one in the file no name is known to hold its literal
+_CODE_NAMES = frozenset({"eval", "Function"})
+_BINDING_PARENTS = frozenset({
+    "formal_parameters", "required_parameter", "optional_parameter", "rest_pattern", "object_pattern", "array_pattern",
+    "pair_pattern", "import_specifier", "import_clause", "namespace_import", "catch_clause", "function_declaration",
+    "generator_function_declaration", "class_declaration", "abstract_class_declaration", "function_expression",
+    "generator_function", "class", "update_expression"})
 _LANGUAGES: dict[str, Any] = {}
 _IDENTIFIERS = frozenset({"identifier", "property_identifier", "shorthand_property_identifier",
                           "shorthand_property_identifier_pattern", "type_identifier", "private_property_identifier"})
@@ -163,25 +184,6 @@ def _module_of(call) -> str | None:
     return _string(named[0]) if len(named) == 1 and named[0].type == "string" else None
 
 
-def _roots(node) -> list[str]:
-    """The names a value passed to a call hands over: itself, the name a member or subscript chain starts at, and the same
-    inside an array or object literal (a shorthand property included)."""
-    node = _unwrap(node)
-    if node is None:
-        return []
-    while node is not None and node.type in ("member_expression", "subscript_expression"):
-        node = _unwrap(node.child_by_field_name("object"))
-    if node is None:
-        return []
-    if node.type in ("identifier", "shorthand_property_identifier"):
-        return [_text(node)]
-    if node.type in ("array", "object", "spread_element"):
-        return [name for child in node.named_children for name in _roots(child)]
-    if node.type == "pair":
-        return _roots(node.child_by_field_name("value"))
-    return []
-
-
 def _walk(root):
     stack = [root]
     while stack:
@@ -209,13 +211,15 @@ class _Module:
         self.imports = False
         self.calls: list[Any] = []  # `new X(...)` and `f(...)`, in file order
         self.errors: list[Any] = []  # ERROR and MISSING nodes
-        self.changed: set[str] = set()  # the names whose value the file changes in place
+        self.changed: set[str] = set()  # the names whose value the file may change in place
+        self.uses: list[Any] = []  # every identifier and shorthand property, a use or a binding
+        self._exports_only: bool | None = None  # the file only assigns to `module.exports` and `exports.NAME`
         self.bindings: list[tuple[int, int]] = []  # the bytes of every import statement and `require`/`import()` declarator
         self.links: list[tuple[list[str], Any]] = []  # (names bound, the expression they are bound from)
         self.pending: list[tuple[Any, Any]] = []  # `const { X: Y } = ns`: (the pattern, `ns`), resolved after the walk
         self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
         self.memo: dict[tuple[str, int, int], tuple[Any, int]] = {}  # (name, hops, depth) -> its value and its items
-        self.dynamic = False  # the file calls `eval` or holds a `with` statement: no name is known to hold its literal
+        self.dynamic = False  # the file names `eval` or `Function` or holds a `with`: no name is known to hold its literal
         for index, node in enumerate(_walk(root)):
             if index % 4096 == 0:
                 _check(deadline)
@@ -225,17 +229,9 @@ class _Module:
             if module in _MODULES:
                 self._destructured(pattern, module, counted=True)
         self.suspects = self._suspects()
-        for call in self.calls:
-            self._passed(call)
-        for name in sorted(self.changed):  # a change through another name of the same value or a part of it (`const b = a`
-            value = _unwrap(self.values.get(name))  # or `const b = a.k`, then `b.x = v`; security flag 2)
-            while value is not None and value.type in ("identifier", "member_expression", "subscript_expression"):
-                while value is not None and value.type in ("member_expression", "subscript_expression"):
-                    value = _unwrap(value.child_by_field_name("object"))
-                if value is None or value.type != "identifier" or _text(value) in self.changed:
-                    break
-                self.changed.add(_text(value))
-                value = _unwrap(self.values.get(_text(value)))
+        self.dynamic = self.dynamic or any(self._runs_text(call) for call in self.calls) or any(
+            _text(node) in _CODE_NAMES and not self.counts[_text(node)] and not self._binding(node) for node in self.uses)
+        self._find_changes(deadline)
 
     def _origin(self, name: str, module: str, export: str | None, counted: bool = False) -> None:
         if not counted:
@@ -297,13 +293,6 @@ class _Module:
                 self.imports = self.imports or framework_of(module) is not None
             else:
                 self.calls.append(node)
-                function, arguments = _unwrap(node.child_by_field_name("function")), node.child_by_field_name("arguments")
-                if function is not None and function.type == "member_expression":
-                    method = function.child_by_field_name("property")
-                    if method is not None and _text(method) in _MUTATORS:
-                        self._change(function.child_by_field_name("object"))
-                    elif _dotted(function) in _OBJECT_MUTATORS and arguments is not None and arguments.named_children:
-                        self._change(arguments.named_children[0])
         elif kind == "new_expression":
             self.calls.append(node)
         elif kind in ("formal_parameters", "catch_clause"):
@@ -325,18 +314,17 @@ class _Module:
                 right = node.child_by_field_name("right")
                 if right is not None:
                     self.links.append((_pattern_names(left), right))
-            else:
-                self._change(left)  # `a.b = v`, `a[k] += v`
         elif kind == "update_expression":
             argument = node.child_by_field_name("argument")
             if argument is not None and argument.type == "identifier":
                 self.counts[_text(argument)] += 1
-            else:
-                self._change(argument)  # `a.n++`
-        elif kind == "unary_expression":
-            operator = node.child_by_field_name("operator")
-            if operator is not None and _text(operator) == "delete":
-                self._change(node.child_by_field_name("argument"))
+        elif kind in ("identifier", "shorthand_property_identifier"):
+            self.uses.append(node)  # `eval` or `Function` among them is judged after the walk: the file may bind its own
+        elif kind == "property_identifier" and _text(node) in _CODE_NAMES and node.parent is not None and \
+                node.parent.type == "member_expression":
+            self.dynamic = True  # `globalThis.eval`, `window.Function`
+        elif kind == "subscript_expression" and self._code_subscript(node):
+            self.dynamic = True  # `window["eval"]`, `globalThis[name]`
         elif kind == "with_statement":
             self.dynamic = True
         elif kind == "for_in_statement":
@@ -345,36 +333,297 @@ class _Module:
             if right is not None:
                 self.links.append((_pattern_names(node.child_by_field_name("left")), right))
 
-    def _passed(self, call) -> None:
-        """A value passed to a call that may change it is changed (security flag 2): any call but a declaration and the readers
-        above. A direct `eval` makes every name computed."""
-        function = _unwrap(call.child_by_field_name("constructor" if call.type == "new_expression" else "function"))
+    @staticmethod
+    def _code_subscript(node) -> bool:
+        """`x["eval"]` or `x["Function"]`, and the global object read by a computed key (`globalThis[name]`); a global object the
+        file binds itself is caught too, which only leaves names unresolved."""
+        index = _unwrap(node.child_by_field_name("index"))
+        if index is not None and index.type == "string" and _string(index) in _CODE_NAMES:
+            return True
+        base = _unwrap(node.child_by_field_name("object"))
+        return base is not None and base.type == "identifier" and _text(base) in ("globalThis", "window", "self", "global") \
+            and not (index is not None and index.type in ("string", "number"))
+
+    def _runs_text(self, call) -> bool:
+        """`setTimeout` or `setInterval` given a string, which a browser runs as code."""
+        function = _unwrap(call.child_by_field_name("function"))
         arguments = call.child_by_field_name("arguments")
-        if function is None or arguments is None:
-            return
-        if function.type == "identifier" and _text(function) == "eval" and not self.counts["eval"]:
-            self.dynamic = True
-        if _dotted(function) in _READING_FUNCTIONS:
-            return
-        if function.type == "member_expression":
-            method = function.child_by_field_name("property")
-            if method is not None and _text(method) in _READING_METHODS:
-                return
+        if call.type != "call_expression" or function is None or function.type != "identifier" or arguments is None:
+            return False
+        name = _text(function)
+        first = next((item for item in arguments.named_children if item.type != "comment"), None)
+        return name in ("setTimeout", "setInterval") and not self.counts[name] and first is not None and \
+            _unwrap(first) is not None and _unwrap(first).type in ("string", "template_string")
+
+    def _find_changes(self, deadline: Deadline | None) -> None:
+        """The names whose value the file may change (security flags 2 and 7): a name with a use that may change it, bound to a
+        name holding the value or a part of it that may be changed, or declared with a literal whose own code runs on a read
+        (`this` in a getter, `toJSON` or `toString`). `eval` and `Function` are the builtins only while the file binds neither."""
+        unsafe: set[str] = set()
+        held: dict[str, set[str]] = {}
+        for index, node in enumerate(self.uses):
+            if index % 4096 == 0:
+                _check(deadline)
+            if self._binding(node):
+                continue
+            reads, holders = self._use(node)
+            name = _text(node)
+            if not reads:
+                unsafe.add(name)
+            for holder in holders:
+                held.setdefault(holder, set()).add(name)
+        for name, value in self.values.items():
+            literal = _unwrap(value)
+            if literal is not None and literal.type in ("object", "array") and \
+                    any(part.type in ("this", "super") for part in _walk(literal)):
+                unsafe.add(name)
+        work = list(unsafe)
+        while work:
+            for source in held.get(work.pop(), ()):
+                if source not in unsafe:
+                    unsafe.add(source)
+                    work.append(source)
+        self.changed = {name for name in unsafe if not self._immutable(name)}
+
+    def _immutable(self, name: str) -> bool:
+        """A string, number, boolean, null, template or environment read: no use can change it."""
+        value = _unwrap(self.values.get(name))
+        if value is None:
+            return False
+        return value.type in ("string", "number", "true", "false", "null", "template_string") or \
+            self._environment(value) is not None
+
+    def _binding(self, node) -> bool:
+        """`node` binds its name (a declaration, a parameter, a pattern, an import, an assignment's target) rather than use it."""
+        parent = node.parent
+        if parent is None or node.type != "identifier":
+            return False
+        kind = parent.type
+        if kind in _BINDING_PARENTS:
+            return True
+        field = {"variable_declarator": "name", "assignment_expression": "left", "augmented_assignment_expression": "left",
+                 "for_in_statement": "left", "assignment_pattern": "left", "arrow_function": "parameter"}.get(kind)
+        return field is not None and parent.child_by_field_name(field) == node
+
+    def _use(self, node) -> tuple[bool, list[str]]:
+        """`(reads, holders)` for one use of a name: whether it provably only reads the value, followed out through the
+        expressions that hold the value or a part of it (a property, an accessor's result, an array or object literal, a
+        spread), and the names it is bound to on the way, whose own uses decide in turn."""
+        holders: list[str] = []
+        name = _text(node)
+        for _ in range(MAX_USE_DEPTH):
+            parent = node.parent
+            if parent is None:
+                return True, holders
+            kind = parent.type
+            if kind in (*_WRAPPERS, "type_assertion", "array", "object", "spread_element", "sequence_expression"):
+                pass
+            elif kind in ("member_expression", "subscript_expression"):
+                if parent.child_by_field_name("object") != node:
+                    return False, holders  # the value used as a key
+                outer = parent.parent
+                while outer is not None and outer.type in _WRAPPERS:
+                    outer = outer.parent
+                called = outer is not None and outer.type == "call_expression" and \
+                    _unwrap(outer.child_by_field_name("function")) == parent
+                if called:
+                    prop = parent.child_by_field_name("property")
+                    method = _text(prop) if kind == "member_expression" and prop is not None else None
+                    if method in _CALLBACK_METHODS:
+                        callback = self._callback(outer)
+                        if callback is None:
+                            return False, holders  # a callback not written inline, or a `this` argument
+                        holders.extend(callback)
+                        if method not in _CALLBACK_PARTS:
+                            return True, holders
+                    elif method not in _ACCESSORS:
+                        return False, holders  # a method that may change it
+                    parent = outer
+                elif outer is not None and self._target(outer, parent):
+                    return False, holders  # a property assigned, deleted or counted up
+            elif kind == "pair":
+                if parent.child_by_field_name("value") != node:
+                    return False, holders
+            elif kind == "ternary_expression":
+                if parent.child_by_field_name("condition") == node:
+                    return True, holders
+            elif kind == "binary_expression":
+                operator = parent.child_by_field_name("operator")
+                text = _text(operator) if operator is not None else ""
+                if text not in ("&&", "||", "??"):
+                    if text == "instanceof":
+                        right = _unwrap(parent.child_by_field_name("right"))
+                        builtin = right is not None and right.type == "identifier" and not self.counts[_text(right)]
+                        return parent.child_by_field_name("left") == node and builtin, holders
+                    return True, holders  # a comparison or arithmetic: a primitive, through the literal's own methods only
+            elif kind == "unary_expression":
+                operator = parent.child_by_field_name("operator")
+                return operator is None or _text(operator) != "delete", holders
+            elif kind in ("template_substitution", "expression_statement", "type_query", "export_statement",
+                          "export_specifier"):
+                return True, holders
+            elif kind in ("if_statement", "while_statement", "do_statement", "for_statement"):
+                return parent.child_by_field_name("condition") == node, holders
+            elif kind in ("variable_declarator", "assignment_expression", "augmented_assignment_expression",
+                          "for_in_statement"):
+                if parent.child_by_field_name("value" if kind == "variable_declarator" else "right") != node:
+                    return False, holders
+                target = parent.child_by_field_name("name" if kind == "variable_declarator" else "left")
+                if kind == "augmented_assignment_expression":
+                    operator = parent.child_by_field_name("operator")
+                    if operator is None or _text(operator) not in ("||=", "&&=", "??="):
+                        return True, holders  # `s += value`: a primitive
+                if target is not None and self._exports(target):
+                    return True, holders  # `module.exports = ...`: handed to other modules, as `export` is
+                if target is None or target.type not in ("identifier", "object_pattern", "array_pattern"):
+                    return False, holders  # stored in another object
+                holders.extend(_pattern_names(target))
+                return True, holders
+            elif kind in ("arrow_function", "return_statement"):
+                function = parent if kind == "arrow_function" else self._enclosing_function(parent)
+                if kind == "arrow_function" and parent.child_by_field_name("body") != node:
+                    return False, holders  # a default value
+                call = self._callback_call(function)
+                if call is None or name not in (self._callback(call) or ()):
+                    return False, holders  # returned to a caller, or a value other than the item the method gave
+                method = _text(_unwrap(call.child_by_field_name("function")).child_by_field_name("property"))
+                if method not in _CALLBACK_PARTS:
+                    return True, holders  # `some`, `every`, `forEach`, `findIndex`: a test of what the callback returns
+                parent = call
+            elif kind == "arguments":
+                call = parent.parent
+                if call is None or call.type not in ("call_expression", "new_expression"):
+                    return False, holders
+                verdict = self._call(call, parent)
+                if verdict != "part":
+                    return verdict == "reads", holders
+                parent = call
+            else:
+                return False, holders  # called, constructed, returned, yielded, awaited, thrown, a default, a field ...
+            node = parent
+        return False, holders
+
+    @staticmethod
+    def _callback(call) -> list[str] | None:
+        """The parameter names of the one inline function `call` is given (`items.map((item, index, all) => ...)`), else None."""
+        arguments = call.child_by_field_name("arguments")
+        given = [item for item in arguments.named_children if item.type != "comment"] if arguments is not None else []
+        function = _unwrap(given[0]) if len(given) == 1 else None
+        if function is None or function.type not in _FUNCTIONS:
+            return None
+        parameters = function.child_by_field_name("parameters") or function.child_by_field_name("parameter")
+        return _pattern_names(parameters) if parameters is not None else []
+
+    @staticmethod
+    def _enclosing_function(node):
+        while node is not None and node.type not in (*_FUNCTIONS, "function_declaration", "generator_function_declaration",
+                                                     "method_definition", "generator_function", "program"):
+            node = node.parent
+        return node
+
+    @staticmethod
+    def _callback_call(function):
+        """The call `function` is the one inline callback of (`items.map(function)`, a method of `_CALLBACK_METHODS`), else None:
+        what a callback returns goes to the method, what any other function returns goes to its caller."""
+        if function is None or function.type not in _FUNCTIONS:
+            return None
+        outer = function.parent
+        while outer is not None and outer.type in _WRAPPERS:
+            outer = outer.parent
+        call = outer.parent if outer is not None and outer.type == "arguments" else None
+        if call is None or call.type != "call_expression" or _Module._callback(call) is None:
+            return None
+        member = _unwrap(call.child_by_field_name("function"))
+        prop = member.child_by_field_name("property") if member is not None and member.type == "member_expression" else None
+        return call if prop is not None and _text(prop) in _CALLBACK_METHODS else None
+
+    def _exports(self, target) -> bool:
+        """`target` is `module.exports`, `module.exports.NAME` or `exports.NAME`, and the file only ever assigns to those: then
+        the value is handed to other modules, which this reader does not follow, as with `export`. A file that reads them back
+        (`module.exports.servers.url = ...`) may change the value through them in the file itself."""
+        if self._exports_only is None:
+            self._exports_only = all(self._export_target(node) is not None for node in self.uses
+                                     if _text(node) in ("module", "exports") and not self.counts[_text(node)])
+        return self._exports_only and self._export_target(target, assigned=False) is not None
+
+    def _export_target(self, node, assigned: bool = True):
+        """The member `module.exports`, `module.exports.NAME` or `exports.NAME` that `node` starts (or is, with `assigned`
+        False) when it is the target of an assignment, else None."""
+        node = _unwrap(node)
+        if node is not None and node.type == "identifier":
+            if not assigned:
+                return None
+            chain = node.parent
+            if _text(node) == "module":
+                prop = chain.child_by_field_name("property") if chain.type == "member_expression" else None
+                if prop is None or _text(prop) != "exports":
+                    return None
+                if chain.parent is not None and chain.parent.type == "member_expression" and \
+                        chain.parent.child_by_field_name("object") == chain:
+                    chain = chain.parent
+            elif chain.type != "member_expression" or chain.child_by_field_name("object") != node:
+                return None
+            outer = chain.parent
+            return chain if outer is not None and outer.type == "assignment_expression" and \
+                outer.child_by_field_name("left") == chain else None
+        if node is None or node.type != "member_expression":
+            return None
+        inner = _unwrap(node.child_by_field_name("object"))
+        while inner is not None and inner.type == "member_expression":
+            inner = _unwrap(inner.child_by_field_name("object"))
+        if inner is None or inner.type != "identifier" or _text(inner) not in ("module", "exports") or self.counts[_text(inner)]:
+            return None
+        return self._export_target(inner)
+
+    @staticmethod
+    def _target(outer, member) -> bool:
+        kind = outer.type
+        if kind in ("assignment_expression", "augmented_assignment_expression"):
+            return outer.child_by_field_name("left") == member
+        if kind == "update_expression":
+            return True
+        if kind == "unary_expression":
+            operator = outer.child_by_field_name("operator")
+            return operator is not None and _text(operator) == "delete"
+        return kind in ("object_pattern", "array_pattern", "pair_pattern", "for_in_statement") and \
+            outer.child_by_field_name("right") != member
+
+    def _call(self, call, arguments) -> str:
+        """What a call does with a value among its `arguments`: "reads" (a declaration, a reader), "part" (it returns the value
+        or a part of it) or "may change"."""
+        function = _unwrap(call.child_by_field_name("constructor" if call.type == "new_expression" else "function"))
+        if function is None:
+            return "may change"
         try:
             if self.callee(function) is not None or self.possible_forms(function):
-                return
+                return "reads"
         except _Unread:
-            pass
-        for argument in arguments.named_children:
-            self.changed.update(_roots(argument))
-
-    def _change(self, node) -> None:
-        """Marks the name a member or subscript chain starts at (`a` of `a.b[c].d`) as changed in place."""
-        node = _unwrap(node)
-        while node is not None and node.type in ("member_expression", "subscript_expression"):
-            node = _unwrap(node.child_by_field_name("object"))
-        if node is not None and node.type == "identifier":
-            self.changed.add(_text(node))
+            return "may change"
+        given = [item for item in arguments.named_children if item.type != "comment"]
+        dotted = _dotted(function)
+        root = function
+        while root is not None and root.type == "member_expression":
+            root = _unwrap(root.child_by_field_name("object"))
+        if root is not None and root.type == "identifier" and not self.counts[_text(root)]:
+            if dotted == "JSON.stringify" and len(given) > 1 and _unwrap(given[1]) is not None and \
+                    _unwrap(given[1]).type not in ("null", "undefined", "array", "number", "string"):
+                return "may change"  # a replacer function is given every part
+            if dotted in _READING_FUNCTIONS:
+                return "reads"
+            if dotted in _PASSING_FUNCTIONS and len(given) == 1:
+                return "part"
+        if function.type == "member_expression":
+            prop, receiver = function.child_by_field_name("property"), _unwrap(function.child_by_field_name("object"))
+            if prop is not None and _text(prop) in _LITERAL_READERS and receiver is not None:
+                literal = receiver.type
+                if literal == "identifier" and self.counts[_text(receiver)] == 1:
+                    value = _unwrap(self.values.get(_text(receiver)))
+                    literal = value.type if value is not None and value.type in ("string", "template_string") else literal
+                if literal in ("string", "template_string"):
+                    return "reads"
+                if receiver.type == "array":
+                    return "part" if _text(prop) == "concat" else "reads"
+        return "may change"
 
     def _destructured(self, pattern, framework: str, counted: bool = False) -> None:
         """The names `const { X: Y } = require(m)` binds to the exports of `m`; `counted` when the walk has counted them already

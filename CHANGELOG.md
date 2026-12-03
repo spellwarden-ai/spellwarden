@@ -89,7 +89,14 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   passed to any other call may change it; a string or an environment read keeps its value wherever it is passed. A file that
   reaches its names by their text or its namespace (`globals()`, `locals()`, `vars()`, `exec`, `eval`, `__import__`, the
   `builtins` module, `sys.modules`, `__main__`, a frame's or a function's globals, `getattr` with a computed name) holds no
-  name read as written (in JavaScript, `eval` or a `with` statement).
+  name read as written. In JavaScript and TypeScript, `console`, `JSON`, `Object` and `String` are readers only while the file
+  does not bind those names, `join`, `includes` and the like read on a string or array literal only (`logger.info(value)`,
+  `helper.includes(value)` may change it), an inline callback of `forEach`, `map`, `filter` and the like reads when its
+  parameters only read, `JSON.stringify` with a replacer function may change what it is given, a literal with a getter or
+  method that uses `this` may change on any read, and a file that names `eval` or `Function` anywhere (`globalThis.eval`,
+  `const run = eval`, `window["eval"]`, `new Function(...)`), passes a string to `setTimeout` or `setInterval`, or holds a
+  `with` statement holds no name read as written. `export`, and `module.exports` in a file that only assigns to it, hand a
+  value to other modules, which this reader does not follow, as before.
 - A JavaScript or TypeScript file is unread (`unreadable`) when a part tree-sitter could not read splits a declaration: the
   nearest line before and after the part is judged too, outside imports, declarations read whole, comments, strings and types,
   and a class called without `new` in such a file is unread rather than passed over. A part that names only another export of a

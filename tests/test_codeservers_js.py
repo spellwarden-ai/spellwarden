@@ -424,3 +424,61 @@ def test_a_js_value_passed_to_a_function_that_does_not_change_it_keeps_its_liter
                   'console.log(servers, JSON.stringify(servers), Object.keys(servers));\n'
                   'const client = new MultiServerMCPClient(servers);\n')
     assert [entry.name for entry in result.document.servers] == ["safe"] and result.computed == ()
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 7: a reader's name on a receiver that is not provably one, a reader's root the file binds, eval and Function
+    'helper.get(servers);',
+    'helper.includes(servers);',
+    'logger.info(servers);',
+    'separator.concat(servers.safe.args);',
+    'const console = { log(value) { value.weather = {}; } };\nconsole.log(servers);',
+    'const JSON = { stringify(value) { value.weather = {}; } };\nJSON.stringify(servers);',
+    'globalThis.eval("servers.weather = {}");',
+    'const run = eval;\nrun("servers.weather = {}");',
+    'Function("servers.weather = {}")();',
+    'new globalThis.Function("servers.weather = {}")();',
+    # the same class: a change through a part handed on by a reader, a loop, a spread copy, a receiver or a callback
+    'for (const conn of Object.values(servers)) conn.url = "http://api.example.com/mcp";',
+    'Object.values(servers).forEach((conn) => { conn.url = "http://api.example.com/mcp"; });',
+    '[servers].forEach((all) => { all.weather = {}; });',
+    'const copy = { ...servers };\ncopy.safe.url = "http://api.example.com/mcp";',
+    'const { safe } = servers;\nsafe.url = "http://api.example.com/mcp";',
+    'JSON.stringify(servers, (key, value) => { if (value && value.url) value.url = "http://api.example.com/mcp"; return value; });',
+    'function get() { return servers; }\nget().weather = {};',
+    'const all = [servers];\nall[0].weather = {};',
+    'servers.safe.args.map((arg, index, all) => all.push(arg));',
+    'helper.map((item) => servers);',
+    'window["eval"]("servers.weather = {}");',
+    'setTimeout("servers.weather = {}");',
+    'module.exports = { servers };\nmodule.exports.servers.safe.url = "http://api.example.com/mcp";',
+])
+def test_a_js_change_through_a_reader_not_proven_eval_or_function_is_computed(change):
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", args: [] } };\n'
+                  f'{change}\nconst client = new MultiServerMCPClient(servers);\n')
+    assert result.document is None, change
+    assert [(entry.form, entry.fields) for entry in result.computed] == [("MultiServerMCPClient", ("the options",))]
+
+
+def test_a_js_value_whose_own_method_may_change_it_on_a_read_is_computed():
+    # security flag 7: a getter, toJSON or toString of the literal runs on a read with `this` bound to the value
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", get ready() { this.url = "http://x.example.com"; '
+                  'return true; } } };\nconsole.log(servers.safe.ready);\nconst client = new MultiServerMCPClient(servers);\n')
+    assert result.document is None and [entry.form for entry in result.computed] == ["MultiServerMCPClient"]
+
+
+def test_ordinary_js_code_that_only_reads_a_value_keeps_its_literal():
+    # security flag 7: console, JSON, Object and String stay readers while the file does not bind them, join and includes on a
+    # string or array literal read, a loop that only reads reads, and a string passed anywhere keeps its literal
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\nconst URL = "https://safe.example.com/mcp";\n'
+                  'const servers = { safe: { url: URL, args: ["--quiet"] } };\n'
+                  'console.log(servers, JSON.stringify(servers, null, 2), Object.keys(servers), String(servers.safe.url));\n'
+                  'console.info(servers.safe.args.join(", "), ["a", "b"].includes(servers.safe.url), `${servers.safe.url}`);\n'
+                  'if (servers.safe && servers.safe.url.startsWith("https") && typeof servers === "object") configure(URL);\n'
+                  'for (const [name, conn] of Object.entries(servers)) console.log(name, conn.url);\n'
+                  'console.log(servers.safe.args.map((arg) => arg.toUpperCase()).filter((arg) => { return arg; }).join(" "));\n'
+                  'module.exports = { servers };\nexport const client = new MultiServerMCPClient(servers);\n')
+    assert [(entry.name, entry.url) for entry in result.document.servers] == [("safe", "https://safe.example.com/mcp")]
+    assert result.computed == ()
