@@ -50,8 +50,8 @@ one verb joined by "or" or "nor" ("do not bypass or disable hooks", triage B20; 
 
 Added:
 - SW-SKL-007: `irm <url> | iex`, `Invoke-RestMethod <url> | Invoke-Expression`, `iex (irm <url>)`, `Invoke-Expression (...)` and
-  `powershell -c "irm <url> | iex"`, through a private matcher; SW-CFG-005, SW-SKL-032, the hooks guard and the gateway exports keep
-  the 1.28.0 one.
+  `powershell -c "irm <url> | iex"`, each name read as a word (`confirm` and `firmware` hold no `irm`), through a private matcher;
+  SW-CFG-005, SW-SKL-032, the hooks guard and the gateway exports keep the 1.28.0 one.
 - SW-SKL-004: a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "echo '...' | base64 -D |
   bash"`"), critical, malicious.
 - SW-SKL-032: a lure window counts non-blank lines, so a blank line or paragraph break no longer splits a link from its password,
