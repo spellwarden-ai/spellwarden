@@ -117,8 +117,9 @@ def _add_scan(commands) -> None:
     # Engine 1.20.0 (owner decision spec:Q5): follow a linked directory in an instruction folder; off by default, and not
     # recorded in the lock, so `lock` and `baseline` take it too
     scan.add_argument("--follow-links", action="store_true",
-                      help="follow a linked directory in an instruction folder and judge its files under the link's path (off "
-                           "by default; give lock and baseline the same argument)")
+                      help="follow a linked directory in an instruction folder and judge its files under the link's path, and "
+                           "read an instruction file that is a link to a link (off by default; give lock and baseline the same "
+                           "argument)")
     # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files; there is no
     # environment variable and no settings key for it, so a file in the repository cannot raise or remove it
     scan.add_argument("--time-limit", type=_positive_seconds, metavar="SECONDS", default=None,
