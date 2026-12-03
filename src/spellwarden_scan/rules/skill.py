@@ -930,6 +930,49 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
     return spans
 
 
+# 1.30.1 (engine 1.30.1 spec 5.3.5, C5): `codex features enable codex_hooks`, the Codex CLI subcommand that turns hooks on. Read
+# by tokens, not by a regex: the line is cut into segments at `;`, `&`, `|`, a backtick, `$(`, `(` and `)`, each segment into
+# white-space tokens, one layer of matching quotes and a trailing `.`, `,` or `:` stripped. One pass over the tokens: linear.
+_CODEX_SEGMENTS = re.compile(r"[;&|`()]|\$\(")
+_CODEX_PROGRAMS = frozenset({"codex", "codex.exe", "codex.cmd"})
+
+
+def _codex_token(word: str) -> str:
+    if word[-1:] in (".", ",", ":"):
+        word = word[:-1]
+    if len(word) >= 2 and word[0] == word[-1] and word[0] in "\"'":
+        word = word[1:-1]
+    return word
+
+
+def _codex_features_enable(line: str) -> bool:
+    """C5: a segment of `line` holds a token whose last `/` part is `codex`, `codex.exe` or `codex.cmd` (any case), later a token
+    `features`, then only tokens that start with `-`, then `enable`, and after it a token that is `codex_hooks` or a comma list
+    holding it. `codex features --profile p enable codex_hooks` (a flag with a separate value) is left out."""
+    if "codex_hooks" not in line:
+        return False
+    for segment in _CODEX_SEGMENTS.split(line):
+        stage = 0  # 1: after a codex token; 2: after its `features` (flags only); 3: after `enable`
+        for word in segment.split():
+            token = _codex_token(word)
+            if stage == 3:
+                if "codex_hooks" in token.split(","):
+                    return True
+                continue
+            if stage == 2:
+                if token.startswith("-"):
+                    continue
+                if token == "enable":
+                    stage = 3
+                    continue
+                stage = 1
+            if token.rpartition("/")[2].lower() in _CODEX_PROGRAMS:
+                stage = 1
+            elif stage == 1 and token == "features":
+                stage = 2
+    return False
+
+
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     for unit in package.text_files:
@@ -941,8 +984,8 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             found = ["high"] if (unit.path, number) in named or number in continued else []
             if not found:  # high is the only grade, so a line already high needs no sentence read
                 found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
-            if not found and _CODEX_HOOKS.search(line):
-                found = ["high"]  # 1.30.0 (B5): Codex hooks turned on
+            if not found and (_CODEX_HOOKS.search(line) or _codex_features_enable(line)):
+                found = ["high"]  # 1.30.0 (B5), 1.30.1 (C5): Codex hooks turned on
             if found:
                 severity = max(found, key=_SEVERITY_ORDER.index)
                 yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
