@@ -33,8 +33,9 @@ Dropped, each on a structural fact:
   line, a body that neither starts nor ends with `*`, opened after an operator, `(`, `[`, `,`, `:`, `{`, `;` or `return` (never
   after `}`, `)` or `]`, where a `/` divides) on the same line; never at a line's start (the previous line's `;` or `{` may stand
   in a comment, `const n = 4 // ok;`).
-- SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that names `enabled` once
-  and sets it to the literal false (followed by `,` or `}`).
+- SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that holds `enabl` once
+  (any case), sets `enabled` (no word character, `.`, `-` or `_` before it) to the literal false (followed by `,` or `}`) and holds
+  no `/*`, `//`, `...` or backslash.
 - SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
   `[[ ... ]]` comparison in a simple command whose segment holds no `$(`, backtick, `<(` or `>(`
   (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).

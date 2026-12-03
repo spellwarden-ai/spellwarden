@@ -2472,8 +2472,10 @@ def _allowlist_declared(package: Package) -> bool:
 # `enabled` to false is turned off. Hand-pass flag 12: one `enabled` in the object, no word character, `-` or `_` before it, and the
 # literal false followed by `,` or `}` (an expression keeps the finding)
 _TOOL_NAME_KEY = re.compile(r"""[\s,{]["']?(?:name|type)["']?\s*[:=]\s*$""")
-_TURNED_OFF = re.compile(r"""(?<![\w-])["']?enabled["']?\s*[:=]\s*(?:false|False)\s*[,}]""")
-_ENABLED_KEY = re.compile(r"enabled")  # hand-pass flag 12: the object names `enabled` exactly once
+_TURNED_OFF = re.compile(r"""(?<![\w.-])["']?enabled["']?\s*[:=]\s*(?:false|False)\s*[,}]""")
+# Review 2, F-h: an object that holds a comment, a spread, an escape or a second `enabl` (any case: `enable\u0064`, `reEnable`)
+# may turn the tool back on, so it keeps the finding; a dotted key (`"x.enabled"`) is no `enabled` key
+_TURNED_OFF_REFUSED = ("/*", "//", "...", "\\")
 
 
 def _tool_turned_off(line: str, match: re.Match) -> bool:
@@ -2490,7 +2492,8 @@ def _tool_turned_off(line: str, match: re.Match) -> bool:
         return False
     return (_TOOL_NAME_KEY.search(line, opened, start - 1) is not None
             and _TURNED_OFF.search(line, opened, closed + 1) is not None
-            and len(_ENABLED_KEY.findall(line, opened, closed)) == 1)
+            and line[opened:closed].lower().count("enabl") == 1
+            and not any(mark in line[opened:closed + 1] for mark in _TURNED_OFF_REFUSED))
 
 
 def _fetches(line: str) -> tuple[re.Match | None, list[tuple[int, str]], list[tuple[int, str]]]:

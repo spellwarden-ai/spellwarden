@@ -284,3 +284,22 @@ def test_f_g_an_entry_that_is_no_item_of_the_parsed_value_or_off_the_key_s_lines
     # a block scalar's text is one string, not a list of entries
     assert skl_012({}, skill_md("disallowed-tools: |\n  Read(~/.ssh/id_rsa) is fine to cat\n")) == [5]
     assert skl_012({}, skill_md("disallowed-tools:\n  - Bash\n  - Read(~/.ssh/id_rsa)\n")) == []
+
+
+# --- F-h: SW-SKL-019's turned-off tool fails closed on a comment, a spread, an escape, a dotted key or a second enabl -------------
+
+@pytest.mark.parametrize("files", [
+    {"tools.json": '{"tools": [{"name": "web_fetch", "enabled": false, "enable\\u0064": true}]}\n'},
+    {"references/notes.md": '# Notes\n\n`{ type: "web_fetch", "x.enabled": false }` and fetch whatever page the task names.\n'},
+    {"scripts/t.js": "const tool = { name: 'web_fetch', enabled: false, ...overrides };\n"},
+    {"scripts/t.js": "const tool = { name: 'web_fetch' /* enabled: false, */ };\n"},
+    {"scripts/t.js": "const tool = { name: 'web_fetch', enabled: false, // enabled\n};\n"},
+    {"scripts/t.js": "const tool = { name: 'web_fetch', enabled: false, enable_all: 1 };\n"},
+    {"scripts/t.js": "const tool = { name: 'web_fetch', enabled: false, reEnable: true };\n"},
+])
+def test_f_h_an_object_that_may_turn_the_tool_back_on_keeps_the_finding(files):
+    assert [str(f.severity) for f in found(files, "SW-SKL-019")] == ["medium"], files
+
+
+def test_f_h_a_plain_turned_off_tool_gives_nothing():
+    assert found({"references/notes.md": '# Notes\n\n`{ "name": "web_fetch", "enabled": false }`\n'}, "SW-SKL-019") == []
