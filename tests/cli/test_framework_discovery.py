@@ -153,11 +153,32 @@ def test_the_time_limit_reached_while_reading_framework_code_is_time_limit(make_
     monkeypatch.setattr(run, "CLOCK", clock)
     real = codeservers.read_source
 
-    def slow(path, content):
+    def slow(path, content, **options):
+        result = real(path, content, **options)
         clock.now = 1e9  # the first file parsed takes every second the limit gave
-        return real(path, content)
+        return result
 
     monkeypatch.setattr(codeservers, "read_source", slow)
+    repo = make_repo(tmp_path / "repo", {"pyproject.toml": PYPROJECT, "a.py": AGENT, "b.py": AGENT, "c.py": AGENT})
+    code, report, _, err = scan_json(run_cli, repo, None, "--time-limit", "60")
+    assert code == 2, err
+    errors = [error for error in report["errors"] if error["code"] == "time_limit"]
+    assert [error["path"] for error in errors] == ["b.py"] and "this file and 1 more framework source file after it were not read" in errors[0]["message"]
+    assert {item["path"] for item in report["items"]} == {"a.py#local", "a.py#remote"}
+
+
+def test_the_time_limit_reached_inside_one_framework_file_is_time_limit_for_that_file(make_repo, tmp_path, monkeypatch, run_cli):
+    # r1:F2: the deadline is read while one long file is walked, not only before each file
+    clock = Clock()
+    monkeypatch.setattr(run, "CLOCK", clock)
+    real = codeservers.read_source
+
+    def late(path, content, **options):
+        if path == "b.py":
+            clock.now = 1e9  # the clock passes the limit after the deadline was read before this file
+        return real(path, content, **options)
+
+    monkeypatch.setattr(codeservers, "read_source", late)
     repo = make_repo(tmp_path / "repo", {"pyproject.toml": PYPROJECT, "a.py": AGENT, "b.py": AGENT, "c.py": AGENT})
     code, report, _, err = scan_json(run_cli, repo, None, "--time-limit", "60")
     assert code == 2, err

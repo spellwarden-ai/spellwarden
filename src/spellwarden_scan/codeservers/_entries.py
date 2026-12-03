@@ -31,8 +31,9 @@ class SourceRead(_Model):
     """What `read_source` found in one source file (spec 6.2). `imports`: the syntax tree imports a framework module. `document`:
     the synthetic configuration document of the declarations, None when `imports` is False, when no declaration gave an entry,
     or on `error`. `computed`: one per declaration with a computed value. `error`: `not_utf8`, `syntax`, `not_notebook`,
-    `too_deep` or `error_region`, with the file line (`error_line`) and the parser's own message (`error_detail`, at most 200
-    characters) when known; on an error nothing else is set."""
+    `too_deep`, `error_region` or `time_limit` (the scan's deadline passed while the file was read), with the file line
+    (`error_line`) and the parser's own message (`error_detail`, at most 200 characters) when known; on an error nothing else
+    is set."""
     imports: bool
     document: ConfigDocument | None
     computed: tuple[ComputedDeclaration, ...]

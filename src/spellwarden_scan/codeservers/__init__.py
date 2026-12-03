@@ -17,25 +17,27 @@ from spellwarden_scan.codeservers.projects import (
     project_frameworks,
 )
 from spellwarden_scan.codeservers.python_source import read_python
+from spellwarden_scan.deadline import Deadline
 
 FRAMEWORKS = ("langchain-mcp-adapters", "langchain", "openai-agents", "@langchain/mcp-adapters", "@openai/agents")
 
 
-def read_source(path: str, content: bytes) -> SourceRead:
+def read_source(path: str, content: bytes, *, deadline: Deadline | None = None) -> SourceRead:
     """The MCP servers one candidate source file declares (spec 6.2 to 6.4): Python (`.py`) with `ast`, a notebook (`.ipynb`)
     through its code cells, JavaScript and TypeScript with tree-sitter. Never raises for any content; a `path` whose suffix is
-    none of these is the caller's error, a `ValueError`."""
+    none of these is the caller's error, a `ValueError`. `deadline` is the scan's time limit, read before the parse and while
+    the tree is walked (a parse itself is not stopped half way): when it passes, the file is the error `time_limit`."""
     lower = path.lower()
     if lower.endswith(".py"):
         try:
             text = content.decode("utf-8-sig")
         except UnicodeDecodeError:
             return _entries.refused("not_utf8")
-        return read_python(path, content, text)
+        return read_python(path, content, text, deadline=deadline)
     if lower.endswith(".ipynb"):
-        return read_notebook(path, content)
+        return read_notebook(path, content, deadline)
     if lower.endswith(JS_SUFFIXES):
-        return read_js(path, content)
+        return read_js(path, content, deadline)
     raise ValueError(f"{path!r} is not a Python, notebook, JavaScript or TypeScript source file")
 
 

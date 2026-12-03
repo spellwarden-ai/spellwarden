@@ -140,7 +140,10 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
         module = codeservers.framework_module_named(path, content)
         if module is None:
             continue
-        result = codeservers.read_source(path, content)
+        result = codeservers.read_source(path, content, deadline=deadline)
+        if result.error == "time_limit":  # the deadline passed while this file was read (r1:F2)
+            errors.append(Notice("time_limit", path, _TIME.format(left=_this_and(left))))
+            break
         if result.error is not None:
             errors.append(Notice("unreadable", path, unread_message(module, result)))
             continue

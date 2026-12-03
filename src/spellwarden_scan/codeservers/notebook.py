@@ -10,6 +10,7 @@ from spellwarden_scan._json import Obj as _JsonObj
 from spellwarden_scan._json import Refused, load_json
 from spellwarden_scan.codeservers import _entries as E
 from spellwarden_scan.codeservers.python_source import read_python
+from spellwarden_scan.deadline import Deadline
 
 MAX_NOTEBOOK_BYTES = 10 * 2**20  # the file set's cap: a notebook is read whole or not at all
 # The cell magics of IPython itself that run the cell's body as Python in the notebook's own namespace: the magic line is left
@@ -41,7 +42,7 @@ def _cell_lines(source: object, line: int) -> list[tuple[str, int]] | None:
     return None
 
 
-def read_notebook(path: str, content: bytes) -> E.SourceRead:
+def read_notebook(path: str, content: bytes, deadline: Deadline | None = None) -> E.SourceRead:
     try:
         document = load_json(content, strict=True, max_bytes=MAX_NOTEBOOK_BYTES)
     except Refused as refused:
@@ -64,4 +65,4 @@ def read_notebook(path: str, content: bytes) -> E.SourceRead:
         for text, line in cell_lines:
             texts.append(_masked(text))
             lines.append(line)
-    return read_python(path, content, "\n".join(texts) + "\n", lines)
+    return read_python(path, content, "\n".join(texts) + "\n", lines, deadline)

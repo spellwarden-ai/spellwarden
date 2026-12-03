@@ -11,6 +11,7 @@ from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
 from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
 MAX_DEPTH = 64  # nesting of a literal read; deeper is computed
@@ -32,6 +33,10 @@ _MUTATORS = frozenset({"push", "pop", "shift", "unshift", "splice", "sort", "rev
 _OBJECT_MUTATORS = frozenset({"Object.assign", "Object.defineProperty", "Object.defineProperties", "Object.setPrototypeOf",
                               "Reflect.set", "Reflect.defineProperty", "Reflect.deleteProperty", "Reflect.setPrototypeOf"})
 _LANGUAGES: dict[str, Any] = {}
+
+
+class _Expired(Exception):
+    """The scan's deadline passed while one file was read (r1:F2): the file is unread, never half judged."""
 
 
 class _Unread(Exception):
@@ -146,7 +151,7 @@ def _pattern_names(node) -> list[str]:
 
 
 class _Module:
-    def __init__(self, root) -> None:
+    def __init__(self, root, deadline: Deadline | None = None) -> None:
         self.counts: Counter[str] = Counter()
         self.values: dict[str, Any] = {}  # name -> the initializer of its one `const`/`let`/`var` declaration
         self.origins: dict[str, set[tuple[str, str | None]]] = {}  # name -> {(module, export or None for the module)}
@@ -155,7 +160,9 @@ class _Module:
         self.calls: list[Any] = []  # `new X(...)` and `f(...)`, in file order
         self.errors: list[Any] = []  # ERROR and MISSING nodes
         self.changed: set[str] = set()  # the names whose value the file changes in place
-        for node in _walk(root):
+        for index, node in enumerate(_walk(root)):
+            if index % 4096 == 0:
+                _check(deadline)
             self._visit(node)
         for name in sorted(self.changed):  # a change through another name of the same value (`const b = a`, then `b.k = v`)
             value = _unwrap(self.values.get(name))
@@ -543,31 +550,70 @@ class _Reader:
         return tokens
 
 
-def read_js(path: str, content: bytes) -> E.SourceRead:
+def _error_rows(errors) -> list[tuple[int, int]]:
+    """The 0-based line spans of the error regions (a MISSING node's region is its parent), sorted and merged."""
+    spans = sorted({(region.start_point[0], region.end_point[0])
+                    for region in (error if not error.is_missing else (error.parent or error) for error in errors)})
+    merged: list[list[int]] = []
+    for first, last in spans:
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], last)
+        else:
+            merged.append([first, last])
+    return [(first, last) for first, last in merged]
+
+
+def _region_names(content: bytes, errors, local: list[str], deadline: Deadline | None) -> tuple[int, str] | None:
+    """`(line, name)` of the first error region whose lines name a declaration class or a local name of a framework import, else
+    None. Every region is judged on its whole lines: a declaration whose arguments the parser could not read ends just before the
+    region (`new MCPServerStdio({ a: "x" ;` leaves `new MCPServerStdio` outside it), and a name the file imports from a framework
+    module under another name (`as Stdio`, a namespace, a destructured name) is as good as the class name. The spans of the
+    regions are merged first and each merged span is searched once with one pattern, so the time is linear in the file's size
+    however many regions it holds (r1:F2)."""
+    starts = [0, *(match.end() for match in re.finditer(rb"\n", content))]
+    pattern = _names_pattern(local)
+    for index, (first, last) in enumerate(_error_rows(errors)):
+        if index % 256 == 0:
+            _check(deadline)
+        end = starts[last + 1] if last + 1 < len(starts) else len(content)
+        match = pattern.search(content, starts[first], end)
+        if match is not None:
+            return first + 1, match.group(0).decode("utf-8", "replace")
+    return None
+
+
+def _names_pattern(local: list[str]) -> re.Pattern[bytes]:
+    """One pattern for the declaration names (anywhere, a superset) and the local names (as whole identifiers)."""
+    names = b"|".join(re.escape(name.encode()) for name in DECLARATION_NAMES)
+    if local:
+        names += rb"|(?<![\w$])(?:" + b"|".join(re.escape(name.encode("utf-8")) for name in local) + rb")(?![\w$])"
+    return re.compile(names)
+
+
+def _check(deadline: Deadline | None) -> None:
+    if deadline is not None and deadline.expired():
+        raise _Expired
+
+
+def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.SourceRead:
     try:
         content.decode("utf-8")
     except UnicodeDecodeError:
         return E.refused("not_utf8")
     try:
+        _check(deadline)
         tree = _parser(path).parse(content)
-        module = _Module(tree.root_node)
+        module = _Module(tree.root_node, deadline)
         local = sorted(name for name, origins in module.origins.items() if any(item[0] in _MODULES for item in origins))
-        for error in module.errors:
-            region = error if not error.is_missing else (error.parent or error)
-            # the region's lines whole: a declaration whose arguments the parser could not read ends just before the region
-            # (`new MCPServerStdio({ a: "x" ;` leaves `new MCPServerStdio` outside it), and a name the file imports from a
-            # framework module under another name (`as Stdio`, a namespace, a destructured name) is as good as the class name
-            start = content.rfind(b"\n", 0, region.start_byte) + 1
-            end = content.find(b"\n", region.end_byte)
-            text = content[start:len(content) if end < 0 else end].decode("utf-8", "replace")
-            named = next((name for name in DECLARATION_NAMES if name in text), None) or next(
-                (name for name in local if re.search(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])", text)), None)
-            if named is not None:
-                return E.refused("error_region", _line(region), f"a part the parser could not read names {named}")
+        named = _region_names(content, module.errors, local, deadline) if module.errors else None
+        if named is not None:
+            return E.refused("error_region", named[0], f"a part the parser could not read names {named[1]}")
         if not module.imports:
             return E.SourceRead(imports=False, document=None, computed=())
         reader = _Reader(module)
-        for call in sorted(module.calls, key=lambda node: node.start_byte):
+        for index, call in enumerate(sorted(module.calls, key=lambda node: node.start_byte)):
+            if index % 256 == 0:
+                _check(deadline)
             target = call.child_by_field_name("constructor" if call.type == "new_expression" else "function")
             found = module.callee(target) if target is not None else None
             if found is None or (call.type == "new_expression") == (found[1] == "hostedMcpTool"):
@@ -581,4 +627,6 @@ def read_js(path: str, content: bytes) -> E.SourceRead:
         return E.refused("error_region", unread.line, "a value that a declaration uses holds a part the parser could not read")
     except RecursionError:
         return E.refused("too_deep", None, "nested too deeply for the reader")
+    except _Expired:
+        return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
     return reader.collector.result(path, content, imports=True)

@@ -2,13 +2,17 @@
 TypeScript, parsed with tree-sitter. Every source is written for the test; packages are fictitious, hosts reserved."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import time
 
 import pytest
+from deadline_clock import Clock
 
 from spellwarden_scan import RuleSet, scan_agent_config
 from spellwarden_scan.codeservers import ComputedDeclaration, read_source
+from spellwarden_scan.deadline import Deadline
 
 RULES = RuleSet.baseline()
 
@@ -235,3 +239,28 @@ def test_tree_sitter_is_loaded_at_the_first_js_file_and_not_by_the_engine_import
             "read_source('a.py', b'import agents.mcp\\n')\nassert 'tree_sitter' not in sys.modules\n"
             "read_source('a.ts', b'import \"@openai/agents\";\\n')\nassert 'tree_sitter' in sys.modules\n")
     subprocess.run([sys.executable, "-I", "-c", code], check=True)
+
+
+# --- leftovers of the final review (engine 1.31.0 P6-13) -----------------------------------------------------------------
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+
+
+def test_many_error_regions_on_one_line_are_judged_in_linear_time():
+    # r1:F2: each region was judged on its whole line, so 20,000 regions on one line took 16.6 s
+    source = ('import { MCPServerStdio } from "@openai/agents";\nlet b = 1; ' + "x # " * 20_000 + "\n").encode()
+    started = time.perf_counter()
+    result = read_source("many.ts", source)
+    assert result.error is None and result.document is None
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
+
+
+def test_the_deadline_is_read_inside_the_work_on_one_file():
+    # r1:F2: a long file is no longer judged to its end once the scan's time limit has passed
+    clock = Clock(expire_after=3)
+    source = ('import { MCPServerStdio } from "@openai/agents";\nlet b = 1; ' + "x # " * 20_000 + "\n").encode()
+    result = read_source("many.ts", source, deadline=Deadline(10.0, clock))
+    assert result.error == "time_limit" and result.document is None
+    python = ("from agents.mcp import MCPServerStdio\n" + "x = 1\n" * 50_000).encode()
+    assert read_source("many.py", python, deadline=Deadline(10.0, Clock(expire_after=1))).error == "time_limit"
+    assert read_source("many.py", python, deadline=Deadline(10.0, Clock())).error is None

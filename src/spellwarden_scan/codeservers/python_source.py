@@ -13,6 +13,7 @@ from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
 from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3); past it the value is computed
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -37,6 +38,15 @@ _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "
                        "popitem", "__setitem__", "__delitem__"})
 
 
+class _Expired(Exception):
+    """The scan's deadline passed while one file was read (r1:F2): the file is unread, never half judged."""
+
+
+def _check(deadline: Deadline | None) -> None:
+    if deadline is not None and deadline.expired():
+        raise _Expired
+
+
 def framework_module(module: str) -> bool:
     return any(module == name or module.startswith(name + ".") for name in FRAMEWORK_MODULES)
 
@@ -55,14 +65,16 @@ def _targets(node: ast.AST) -> list[str]:
 class _Module:
     """One parsed module: its bindings, its imports and the reading of its values."""
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, deadline: Deadline | None = None) -> None:
         self.counts: Counter[str] = Counter()  # every binding of a name, anywhere in the file
         self.values: dict[str, ast.expr] = {}  # the value of a name bound by `NAME = expr` or `NAME: T = expr`
         self.origins: dict[str, set[str]] = {}  # the dotted paths an import binds a name to
         self.imported: Counter[str] = Counter()  # the bindings of a name that are imports
         self.imports = False  # a framework module is imported
         self.changed: set[str] = set()  # the names whose value the file changes in place
-        for node in ast.walk(tree):
+        for index, node in enumerate(ast.walk(tree)):
+            if index % 4096 == 0:
+                _check(deadline)
             self._bind(node)
             self._change(node)
         for name in sorted(self.changed):  # a change through another name of the same value (`b = a`, then `b[k] = v`)
@@ -331,23 +343,27 @@ class _Reader:
                           table=_FASTMCP_TRANSPORTS, auth=True)
 
 
-def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | None = None) -> E.SourceRead:
+def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | None = None,
+                deadline: Deadline | None = None) -> E.SourceRead:
     """The declarations of one Python module. `text` is its source (for a notebook, the joined code cells), `lines` maps each
     line of `text` to the file's line (None: the same line). A source that does not parse, or a tree too deep for the reader, is
     the error `syntax` or `too_deep` (spec 6.2)."""
     line_of = (lambda line: lines[line - 1] if 0 < line <= len(lines) else line) if lines is not None else (lambda line: line)
     try:
+        _check(deadline)
         with warnings.catch_warnings():
             # The parser warns about an invalid escape and prints the raw source line; the reader reports a read, not the file.
             warnings.simplefilter("ignore")
             tree = ast.parse(text, filename=path)
-        module = _Module(tree)
+        module = _Module(tree, deadline)
         if not module.imports:
             return E.SourceRead(imports=False, document=None, computed=())
         reader = _Reader(module, line_of)
         calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)),
                        key=lambda node: (node.lineno, node.col_offset))
-        for call in calls:
+        for index, call in enumerate(calls):
+            if index % 256 == 0:
+                _check(deadline)
             form = FORMS.get(module.origin(call.func) or "")
             if form is not None:
                 reader.declaration(call, *form)
@@ -357,4 +373,6 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
         return E.refused("syntax", line_of(line) if isinstance(line, int) else None, detail)
     except (RecursionError, MemoryError):
         return E.refused("too_deep", None, "nested too deeply for the parser")
+    except _Expired:
+        return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
     return reader.collector.result(path, content, imports=True)
