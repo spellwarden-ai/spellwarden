@@ -605,5 +605,38 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
     return found.result()
 
 
+# --- workspaces ---------------------------------------------------------------------------------------------------------
+
+WORKSPACE_FILES = ("package.json", "pnpm-workspace.yaml")
+
+
+def workspace_globs(path: str, content: bytes) -> tuple[str, ...] | None:
+    """The member patterns a workspace root declares, as written (`!` negations kept): `workspaces` of a `package.json` (a list,
+    or the `packages` list of the object form; npm, Yarn) or `packages` of a `pnpm-workspace.yaml`. None when the file declares
+    none or cannot be read (never raises): its members are then not covered by the lock beside it (1.31.0 review r1:F2)."""
+    name = posixpath.basename(path)
+    try:
+        if content.startswith(b"\xef\xbb\xbf"):
+            content = content[3:]
+        if name == "package.json":
+            document = _json(content)
+            declared = document.get("workspaces") if isinstance(document, dict) else None
+            if isinstance(declared, dict):
+                declared = declared.get("packages")
+        elif name == "pnpm-workspace.yaml":
+            root = _compose(_utf8(content))
+            declared = next((value for key, value, _line in _pairs(root) if key == "packages"), None)
+            if not isinstance(declared, yaml.SequenceNode):
+                return None
+            declared = [node.value if isinstance(node, yaml.ScalarNode) else None for node in declared.value]
+        else:
+            return None
+    except (_Refusal, RecursionError):
+        return None
+    if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
+        return None
+    return tuple(declared)
+
+
 __all__ = ["ERRORS", "FORMAT_WORDS", "LOCK_NAMES", "MAX_DEPTH", "MAX_ENTRIES", "manifest_format", "pinned_version",
-           "read_manifest"]
+           "read_manifest", "WORKSPACE_FILES", "workspace_globs"]

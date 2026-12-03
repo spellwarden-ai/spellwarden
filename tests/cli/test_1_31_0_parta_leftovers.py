@@ -66,3 +66,61 @@ def test_a_reader_fault_is_the_error_unreadable_and_exit_2(tmp_path, run_cli, da
     (error,) = report["errors"]
     assert code == 2 and error["code"] == "unreadable" and error["path"] == "pnpm-lock.yaml"
     assert "the scanner's reader failed on it" in error["message"] and report["dependencies"]["complete"] is False
+
+
+# --- r1:F2: workspace members ----------------------------------------------------------------------------------------------------
+
+NPM_LOCK = json.dumps({"lockfileVersion": 3, "packages": {"": {"workspaces": ["packages/*", "apps/**"]},
+                                                          "node_modules/sw-fixture-left": {"version": "1.2.1"}}}) + "\n"
+
+
+def lockless(tree: dict[str, str]) -> tuple[str, ...]:
+    from spellwarden_cli import manifest_files
+
+    contents = {path: text.encode() for path, text in tree.items()}
+    return manifest_files.collect(list(contents), contents.get, ()).lockless
+
+
+def test_an_npm_workspace_member_is_covered_by_the_lock_at_the_workspace_root():
+    tree = {"package.json": '{"name": "root", "workspaces": ["packages/*", "apps/**", "!apps/legacy"]}',
+            "package-lock.json": NPM_LOCK, "packages/a/package.json": "{}", "apps/web/site/package.json": "{}",
+            "packages/a/deep/package.json": "{}", "apps/legacy/package.json": "{}", "examples/demo/package.json": "{}"}
+    assert lockless(tree) == ("apps/legacy/package.json", "examples/demo/package.json", "packages/a/deep/package.json")
+
+
+def test_yarn_workspaces_in_the_object_form_are_covered_by_yarn_lock():
+    tree = {"package.json": '{"workspaces": {"packages": ["./libs/*/"]}}', "yarn.lock": "", "libs/x/package.json": "{}"}
+    assert lockless(tree) == ()
+
+
+def test_a_pnpm_workspace_member_is_covered_by_pnpm_lock_and_pnpm_workspace_yaml():
+    tree = {"pnpm-workspace.yaml": "packages:\n  - 'packages/*'\n  - '!packages/private'\n", "pnpm-lock.yaml": "",
+            "package.json": "{}", "packages/a/package.json": "{}", "packages/private/package.json": "{}"}
+    assert lockless(tree) == ("packages/private/package.json",)
+
+
+@pytest.mark.parametrize("tree", [
+    {"package.json": '{"workspaces": ["packages/*"]}', "packages/a/package.json": "{}"},  # no lock at the root
+    {"package.json": '{"workspaces": ["packages/*"]}', "pnpm-lock.yaml": "", "packages/a/package.json": "{}"},  # pnpm ignores it
+    {"pnpm-workspace.yaml": "packages: ['packages/*']\n", "package-lock.json": NPM_LOCK, "packages/a/package.json": "{}"},
+    {"package.json": "{not json", "package-lock.json": NPM_LOCK, "packages/a/package.json": "{}"},  # unreadable: never covered
+    {"package.json": '{"workspaces": "packages/*"}', "package-lock.json": NPM_LOCK, "packages/a/package.json": "{}"},
+])
+def test_a_member_without_a_matching_workspace_and_lock_stays_without_a_lock(tree):
+    assert "packages/a/package.json" in lockless(tree)
+
+
+def test_a_scanned_npm_workspace_reads_as_a_complete_lookup(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"package.json": '{"workspaces": ["packages/*"]}', "package-lock.json": NPM_LOCK,
+                                          "packages/a/package.json": "{}", "packages/b/package.json": "{}"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert not_looked_up(report) == [] and report["dependencies"]["complete"] is True
+
+
+def test_an_oversize_workspace_file_covers_nothing_and_is_not_read():
+    from spellwarden_cli import manifest_files
+
+    contents = {"package-lock.json": NPM_LOCK.encode(), "packages/a/package.json": b"{}"}
+    reads: list[str] = []
+    result = manifest_files.collect(list(contents), lambda path: reads.append(path) or contents.get(path), ["package.json"])
+    assert result.lockless == ("packages/a/package.json",) and "package.json" not in reads

@@ -210,3 +210,16 @@ def test_flag_4_compose_is_no_longer_called(monkeypatch):
     monkeypatch.setattr(yaml, "compose", lambda *_a, **_k: pytest.fail("yaml.compose builds the tree before the depth check"))
     text = "lockfileVersion: '9.0'\npackages:\n  sw-fixture-left@1.2.0:\n    resolution: {integrity: x}\n"
     assert deps(read_manifest("pnpm-lock.yaml", text.encode())) == [("sw-fixture-left", "1.2.0", 3)]
+
+
+# --- r1:F2: the workspace patterns a root declares ----------------------------------------------------------------------------
+
+def test_workspace_globs_reads_both_forms_and_never_raises():
+    assert manifests.workspace_globs("package.json", b'{"workspaces": ["a/*", "!a/x"]}') == ("a/*", "!a/x")
+    assert manifests.workspace_globs("w/package.json", b'{"workspaces": {"packages": ["libs/**"]}}') == ("libs/**",)
+    assert manifests.workspace_globs("pnpm-workspace.yaml", b"packages:\n  - 'p/*'\n") == ("p/*",)
+    for path, content in [("package.json", b"{}"), ("package.json", b"[1]"), ("package.json", b'{"workspaces": [1]}'),
+                          ("package.json", b"\xff"), ("pnpm-workspace.yaml", b"packages: &a ['p/*']\nx: *a\n"),
+                          ("pnpm-workspace.yaml", b"packages: [[x]]\n"), ("pnpm-workspace.yaml", b"[" * 100 + b"]" * 100),
+                          ("yarn.lock", b"")]:
+        assert manifests.workspace_globs(path, content) is None

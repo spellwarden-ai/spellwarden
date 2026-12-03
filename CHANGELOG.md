@@ -27,7 +27,10 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   `[tool.pdm.dev-dependencies]`) and no `poetry.lock` beside it: the notice `osv_not_looked_up` names the tables, which are not
   read, and the lookup is incomplete. A workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry
   `workspace:` resolution, a uv.lock `[manifest]` member) are the project's code and are not looked up; a link or editable source
-  outside them counts as not looked up.
+  outside them counts as not looked up. A workspace member's `package.json` is covered by the lock at the workspace root when
+  that root's `workspaces` (package.json, for `package-lock.json`, `npm-shrinkwrap.json` and `yarn.lock`) or `packages`
+  (pnpm-workspace.yaml, for `pnpm-lock.yaml`) names its directory; any other `package.json` without a lock beside it is the
+  notice `osv_not_looked_up` and an incomplete lookup.
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
 - Limits: a manifest that does not parse (or that a reader fails on) is the error `unreadable`; more than 1,000 manifests,
