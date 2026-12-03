@@ -4,6 +4,7 @@ its framework. Pure."""
 from __future__ import annotations
 
 import re
+import unicodedata
 
 PYTHON_MANIFESTS = ("pyproject.toml", "Pipfile", "uv.lock", "poetry.lock", "Pipfile.lock")
 JS_MANIFESTS = ("package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
@@ -26,6 +27,12 @@ _IMPORT_WORD = re.compile(rb"\b(?:from|import)\b")
 _NOTEBOOK_IMPORT_WORD = re.compile(rb"(?:from|import)\b")
 _PYTHON_MODULE = re.compile(rb"\b(langchain_mcp_adapters|langchain|agents)\b")
 _NOTEBOOK_CONTINUED = re.compile(rb'\\\\\\n"\s*,\s*"')  # a `source` item that ends in a backslash, up to the next item
+# What the pre-filter undoes before a second search (r1:F5): JSON's `\uXXXX` (a surrogate pair is one letter) in a notebook, and
+# a JS/TS string's escapes (`\u0061`, `\u{61}`, `\x61`, `\/`, a line continuation), which spell a module as well as its letters
+_JSON_ESCAPE = re.compile(r"\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})")
+_JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))")
+_JS_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r": "", "\r\n": "",
+              "\u2028": "", "\u2029": ""}
 _JS_IMPORT = re.compile(rb"""(['"])(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^'"\n]*)?\1"""
                         rb"""|`(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^`$\n]*)?`""")
 
@@ -84,18 +91,73 @@ def _python_module_named(text: bytes, word: re.Pattern[bytes]) -> str | None:
     return None
 
 
+def _codepoint(digits: str) -> str:
+    value = int(digits, 16)
+    return chr(value) if value < 0x110000 else "\ufffd"
+
+
+def _json_unescaped(text: str) -> str:
+    def letter(match: re.Match[str]) -> str:
+        if match.group(3) is not None:
+            return _codepoint(match.group(3))
+        return chr(0x10000 + ((int(match.group(1), 16) - 0xD800) << 10) + int(match.group(2), 16) - 0xDC00)
+
+    return _JSON_ESCAPE.sub(letter, text)
+
+
+def _js_unescaped(text: str) -> str:
+    def letter(match: re.Match[str]) -> str:
+        digits = match.group(1) or match.group(2) or match.group(3)
+        if digits is not None:
+            return _codepoint(digits)
+        return _JS_SIMPLE.get(match.group(4), match.group(4))
+
+    return _JS_ESCAPE.sub(letter, text)
+
+
+def _normalised(content: bytes, *, json_escapes: bool = False) -> bytes | None:
+    """The text as Python reads its identifiers (NFKC, so `𝐚gents` is `agents`), after a notebook's JSON escapes; None when that
+    is the text itself (ASCII with no escape), so nothing needs a second search (r1:F5)."""
+    escaped = json_escapes and b"\\u" in content
+    if content.isascii() and not escaped:
+        return None
+    text = content.decode("utf-8", "replace")
+    if escaped:
+        text = _json_unescaped(text)
+    return unicodedata.normalize("NFKC", text).encode("utf-8", "replace")
+
+
+def _python_named(content: bytes) -> str | None:
+    return _python_module_named(content.replace(b"\\\r\n", b" ").replace(b"\\\n", b" "), _IMPORT_WORD)
+
+
+def _notebook_named(content: bytes) -> str | None:
+    return _python_module_named(_NOTEBOOK_CONTINUED.sub(b" ", content), _NOTEBOOK_IMPORT_WORD)
+
+
+def _js_named(content: bytes) -> str | None:
+    match = _JS_IMPORT.search(content)
+    return None if match is None else (match.group(2) or match.group(3)).decode()
+
+
 def framework_module_named(path: str, content: bytes) -> str | None:
     """The framework module a candidate's text names in a possible import (the pre-filter of spec 6.1), None when it names none:
-    then the file is not parsed."""
+    then the file is not parsed. The text is searched as it is and, when it holds a letter outside ASCII or an escape, once more
+    as the parser reads it (r1:F5): Python's identifiers NFKC-normalised, a notebook's JSON escapes undone, a JS/TS string's
+    escapes undone. Each search is linear in the file's size."""
     lower = path.lower()
     if lower.endswith(".ipynb"):
-        return _python_module_named(_NOTEBOOK_CONTINUED.sub(b" ", content), _NOTEBOOK_IMPORT_WORD)
+        named = _notebook_named(content)
+        second = None if named is not None else _normalised(content, json_escapes=True)
+        return named if second is None else _notebook_named(second)
     if lower.endswith(PYTHON_SUFFIXES):
-        return _python_module_named(content.replace(b"\\\r\n", b" ").replace(b"\\\n", b" "), _IMPORT_WORD)
-    match = _JS_IMPORT.search(content)
-    if match is None:
-        return None
-    return (match.group(2) or match.group(3)).decode()
+        named = _python_named(content)
+        second = None if named is not None else _normalised(content)
+        return named if second is None else _python_named(second)
+    named = _js_named(content)
+    if named is not None or b"\\" not in content:
+        return named
+    return _js_named(_js_unescaped(content.decode("utf-8", "replace")).encode("utf-8", "replace"))
 
 
 def may_import_framework(path: str, content: bytes) -> bool:

@@ -211,3 +211,31 @@ def test_a_declaration_names_at_most_20_fields_and_counts_the_rest():
     (declaration,) = collector.computed
     assert len(declaration.fields) == 20
     assert declaration.fields[:19] == tuple(f"env.K{index}" for index in range(19)) and declaration.fields[19] == "6 more fields"
+
+
+@pytest.mark.parametrize(("path", "text", "module"), [
+    # r1:F5: Python reads identifiers NFKC-normalised (`from 𝐚gents.mcp` imports `agents.mcp`); keywords stay ASCII
+    ("a.py", "from \U0001d41agents.mcp import MCPServerStdio\n", "agents"),
+    ("a.py", "import \uff41gents.mcp as m\n", "agents"),
+    ("a.py", "from langchain_mcp_\uff41dapters.client import MultiServerMCPClient\n", "langchain_mcp_adapters"),
+    # the same in a notebook, written raw or as JSON escapes (`\u0061`, a surrogate pair)
+    ("n.ipynb", '{"cells": [{"source": ["from \U0001d41agents.mcp import MCPServerStdio\\n"]}]}', "agents"),
+    ("n.ipynb", '{"cells": [{"source": ["from \\u0061gents.mcp import MCPServerStdio\\n"]}]}', "agents"),
+    ("n.ipynb", '{"cells": [{"source": ["from \\ud835\\udc1agents.mcp import MCPServerStdio\\n"]}]}', "agents"),
+    ("n.ipynb", '{"cells": [{"source": ["\\u0066rom agents.mcp import MCPServerStdio\\n"]}]}', "agents"),
+    # a JS/TS module specifier is a string, whose escapes spell the module as well as its letters
+    ("a.ts", 'import { MCPServerStdio } from "@openai/\\u0061gents";\n', "@openai/agents"),
+    ("a.js", "const a = require('@openai\\/agents');\n", "@openai/agents"),
+    ("a.mjs", 'import { MCPAdapter } from "\\x40langchain/mcp-adapters";\n', "@langchain/mcp-adapters"),
+    ("a.ts", 'import x from "@openai/\\u{61}gents-core";\n', "@openai/agents-core"),
+])
+def test_the_pre_filter_passes_a_module_spelled_with_compatibility_letters_or_escapes(path, text, module):
+    assert codeservers.framework_module_named(path, text.encode()) == module
+
+
+def test_the_pre_filter_with_non_ascii_text_stays_linear():
+    line = "import x; \u00e9 ".encode() * 40_000
+    started = time.perf_counter()
+    assert codeservers.framework_module_named("a.py", line) is None
+    assert codeservers.framework_module_named("n.ipynb", line.replace("\u00e9".encode(), b"\\u00e9")) is None
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR

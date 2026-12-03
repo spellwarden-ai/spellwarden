@@ -34,11 +34,13 @@ _TRUNCATED = (f"declares more than {codeservers.MAX_ENTRIES} MCP servers; the fi
 @dataclass(frozen=True)
 class FrameworkCode:
     """What `read_framework_code` found: the framework project directories (`""` for the scan root), one synthetic document per
-    source file that declares a server, and the notices and errors."""
+    source file that declares a server, and the notices and errors. `agent_content`: a source file imports a framework or could
+    not be read (r1:F6), so the scan found agent content even when no declaration gave a server."""
     projects: tuple[str, ...] = ()
     documents: tuple[ConfigDocument, ...] = ()
     notices: tuple[Notice, ...] = ()
     errors: tuple[Notice, ...] = ()
+    agent_content: bool = False
 
 
 def framework_projects(paths: Iterable[str], read: Callable[[str], bytes | None]) -> tuple[str, ...]:
@@ -122,6 +124,7 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
     notices: list[Notice] = []
     errors: list[Notice] = []
     size = 0
+    importing = False
     for index, path in enumerate(candidates):
         left = len(candidates) - index - 1
         if deadline is not None and deadline.expired():
@@ -140,7 +143,11 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
         module = codeservers.framework_module_named(path, content)
         if module is None:
             continue
-        result = codeservers.read_source(path, content)
+        result = codeservers.read_source(path, content, deadline=deadline)
+        importing = importing or result.imports
+        if result.error == "time_limit":  # the deadline passed while this file was read (r1:F2)
+            errors.append(Notice("time_limit", path, _TIME.format(left=_this_and(left))))
+            break
         if result.error is not None:
             errors.append(Notice("unreadable", path, unread_message(module, result)))
             continue
@@ -149,7 +156,8 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
             if result.document.truncated:
                 errors.append(Notice("truncated", path, _TRUNCATED))
         notices.extend(computed_notices(path, result.computed))
-    return FrameworkCode(projects, tuple(documents), tuple(notices), tuple(errors))
+    return FrameworkCode(projects, tuple(documents), tuple(notices), tuple(errors),
+                         agent_content=importing or bool(documents or notices or errors))
 
 
 __all__ = ["MAX_BYTES", "MAX_COMPUTED_NOTICES", "MAX_FILES", "FrameworkCode", "computed_notices", "framework_projects",

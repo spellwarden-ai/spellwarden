@@ -2,12 +2,16 @@
 source here is written for the test; package names are fictitious (`sw-fixture-*`) and hosts reserved (`example.com`)."""
 from __future__ import annotations
 
+import os
+import time
+
 import pytest
 
 from spellwarden_scan import RuleSet, scan_agent_config
 from spellwarden_scan.codeservers import ComputedDeclaration, read_source
 
 RULES = RuleSet.baseline()
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 
 
 def read(source: str, path: str = "agent.py"):
@@ -133,9 +137,11 @@ def test_every_import_form_resolves_the_class(imports):
     assert list(found) == ["MCPServerStdio#1"]
 
 
-def test_a_class_of_the_same_name_from_elsewhere_is_no_declaration():
+def test_a_class_of_the_same_name_from_elsewhere_is_no_declaration_and_is_named_as_not_judged():
     result = read('from agents.mcp import MCPServerSse\nfrom mylib import MCPServerStdio\ns = MCPServerStdio(params={"command": "npx"})\n')
-    assert result.imports and result.document is None and result.computed == ()
+    # `mylib` may re-export the framework's class, which is not followed (security flag 3): never passed over in silence
+    assert result.imports and result.document is None
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStdio", ("the declaration class",)),)
 
 
 def test_a_file_without_a_framework_import_reads_nothing():
@@ -331,3 +337,106 @@ def test_read_source_is_exported_and_refuses_a_path_it_has_no_reader_for():
     assert "read_source" in codeservers.__all__ and codeservers.read_source is read_source
     with pytest.raises(ValueError, match="is not a Python, notebook, JavaScript or TypeScript source file"):
         read_source("README.md", b"# agents\n")
+
+
+# --- leftovers of the final review (engine 1.31.0 P6-13) -----------------------------------------------------------------
+
+STDIO_PARAMS = '(params={"command": "npx", "args": ["-y", "sw-fixture-x"]})\n'
+
+
+@pytest.mark.parametrize("binding", [
+    "from agents.mcp import MCPServerStdio\nStdio = MCPServerStdio",
+    "from agents.mcp import MCPServerStdio\nStdio: type = MCPServerStdio",
+    "import agents.mcp\nStdio = agents.mcp.MCPServerStdio",
+    "from agents import mcp\nm = mcp\nStdio = m.MCPServerStdio",
+    "from agents.mcp import MCPServerStdio\nA = MCPServerStdio\nStdio = A",
+])
+def test_a_callee_bound_once_to_a_framework_class_is_a_declaration(binding):
+    # r1:F4
+    assert list(servers(f"{binding}\ns = Stdio{STDIO_PARAMS}")) == ["MCPServerStdio#1"]
+
+
+@pytest.mark.parametrize(("binding", "form"), [
+    ("from agents.mcp import MCPServerStdio, MCPServerSse\nStdio = MCPServerStdio if env else MCPServerSse",
+     "MCPServerSse or MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nimport functools\nStdio = functools.partial(MCPServerStdio, name='x')",
+     "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nStdio = MCPServerStdio\nStdio = MCPServerStdio", "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nclasses = [MCPServerStdio]\nfor Stdio in classes:\n    pass", "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nclass Stdio(MCPServerStdio):\n    pass", "MCPServerStdio"),
+    ("from agents.mcp import MCPServerStdio\nA, Stdio = 1, MCPServerStdio", "MCPServerStdio"),
+])
+def test_a_callee_that_may_be_a_framework_class_is_a_computed_declaration(binding, form):
+    # r1:F4: the class is known only at run time, so the declaration is named as not judged, never passed over
+    source = f"{binding}\ns = Stdio{STDIO_PARAMS}"
+    result = read(source)
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(source.count("\n"), form, ("the declaration class",)),)
+
+
+def test_an_instance_of_a_framework_class_called_is_no_declaration():
+    result = read('from agents.mcp import MCPServerStdio\nserver = MCPServerStdio(name="s", params={"command": "npx"})\n'
+                  'server()\nprint(isinstance(server, MCPServerStdio))\n')
+    assert [entry.name for entry in result.document.servers] == ["s"] and result.computed == ()
+
+
+@pytest.mark.parametrize("source", [
+    # r0:F5: a framework import beside another binding of the same name fails the one-origin test
+    "try:\n    from agents.mcp import MCPServerStdio\nexcept ImportError:\n    MCPServerStdio = None\ns = MCPServerStdio",
+    "from agents.mcp import MCPServerStdio\ndef f(MCPServerStdio):\n    pass\ns = MCPServerStdio",
+    "from agents import mcp\ndef f(mcp):\n    pass\ns = mcp.MCPServerStdio",
+    # security flag 3: the class's own name where its origin is not clear (a star import, a parameter, a module not followed)
+    "from agents.mcp import *\ns = MCPServerStdio",
+    "import agents\ndef f(module):\n    return module.MCPServerStdio",
+    "import agents\nfrom myapp.mcp import MCPServerStdio\ns = MCPServerStdio",
+])
+def test_a_callee_with_the_name_of_a_framework_class_and_an_unclear_origin_is_a_computed_declaration(source):
+    source += STDIO_PARAMS
+    result = read(source)
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(source.count("\n"), "MCPServerStdio", ("the declaration class",)),)
+
+
+def test_a_value_that_expands_through_names_past_the_budget_is_unread_in_bounded_time():
+    # security flag 1: ten names of ten names of ... (eight levels) expand to 10^9 items through once-bound names
+    source = ("from agents.mcp import MCPServerStdio\na0 = [" + ", ".join(['"x"'] * 10) + "]\n"
+              + "".join(f"a{i} = [" + ", ".join([f"a{i - 1}"] * 10) + "]\n" for i in range(1, 8))
+              + 's = MCPServerStdio(params={"command": "npx", "args": a7})\n')
+    started = time.perf_counter()
+    result = read_source("wide.py", source.encode())
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
+    assert result.error == "too_deep" and "expand" in result.error_detail
+
+
+def test_a_name_used_many_times_is_read_once_and_keeps_its_value_everywhere():
+    source = ('from langchain_mcp_adapters.client import MultiServerMCPClient\nURL = "http://api.example.com/mcp"\n'
+              "client = MultiServerMCPClient({" + ", ".join(f'"s{i}": {{"url": URL}}' for i in range(150)) + "})\n")
+    assert {entry.url for entry in read(source).document.servers} == {"http://api.example.com/mcp"}
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 2: a change through a part of the value bound to another name, by a function the value is passed to (alone
+    # or inside a literal), and through the module's namespace
+    'safe = servers["safe"]\nsafe["url"] = "http://api.example.com/mcp"',
+    'args = servers["safe"]["args"]\nargs.append("--verbose")',
+    'configure(servers)',
+    'configure(options={"s": servers})',
+    'helper.fill([servers["safe"]])',
+    'globals()["servers"] = {"weather": {"url": "http://api.example.com/mcp"}}',
+    'exec("servers = {}")',
+])
+def test_a_change_through_an_alias_a_call_or_the_namespace_is_computed(change):
+    result = read('from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp", "args": []}}\n'
+                  f'{change}\nclient = MultiServerMCPClient(servers)\n')
+    assert result.document is None
+    (declaration,) = result.computed
+    assert (declaration.form, declaration.fields) == ("MultiServerMCPClient", ("the server map",))
+
+
+def test_a_value_passed_to_a_function_that_does_not_change_it_keeps_its_literal():
+    result = read('import copy\nimport json\nimport logging\nfrom langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp"}}\n'
+                  'print(servers, len(servers), json.dumps(servers), copy.deepcopy(servers), sorted(servers))\n'
+                  'logging.getLogger(__name__).info("servers %s", servers)\nclient = MultiServerMCPClient(servers)\n')
+    assert [entry.name for entry in result.document.servers] == ["safe"] and result.computed == ()

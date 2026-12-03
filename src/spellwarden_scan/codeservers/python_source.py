@@ -13,8 +13,10 @@ from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
 from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3); past it the value is computed
+MAX_VALUE_ITEMS = 1_000_000  # items the values of one file expand to through names; past it the file is unread (security flag 1)
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The declaration classes by the dotted path they are imported from: (framework, form)
 FORMS: dict[str, tuple[str, str]] = {
@@ -26,6 +28,7 @@ FORMS: dict[str, tuple[str, str]] = {
     "agents.HostedMCPTool": ("openai-agents", "HostedMCPTool"),
     "agents.tool.HostedMCPTool": ("openai-agents", "HostedMCPTool"),
 }
+FORM_NAMES = frozenset(form for _framework, form in FORMS.values())
 FRAMEWORK_MODULES = ("langchain_mcp_adapters", "langchain.mcp", "agents")
 # `MultiServerMCPClient`'s `transport` values (langchain-mcp-adapters 0.3.2 `create_session`), and FastMCP's (`MCPAdapter`)
 _ADAPTER_TRANSPORTS = {"stdio": "stdio", "sse": "sse", "streamable_http": "http", "streamable-http": "http", "http": "http",
@@ -35,6 +38,52 @@ _FASTMCP_TRANSPORTS = {"stdio": "stdio", "http": "http", "streamable-http": "htt
 # an item assignment or by `del` holds another value when the declaration runs, so it is computed (plan decision P14)
 _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "update", "setdefault",
                        "popitem", "__setitem__", "__delitem__"})
+
+
+class _TooLarge(Exception):
+    """The values of one file expand through once-bound names to more than `MAX_VALUE_ITEMS` items (`a = [x, x]`, `b = [a, a]`,
+    ...): what the declarations are given was not read, so the file is unread (security flag 1)."""
+
+
+class _Expired(Exception):
+    """The scan's deadline passed while one file was read (r1:F2): the file is unread, never half judged."""
+
+
+def _check(deadline: Deadline | None) -> None:
+    if deadline is not None and deadline.expired():
+        raise _Expired
+
+
+# What a value may be passed to without being changed (security flag 2): any other call may change a list or a dict it is given,
+# so a name bound once to one and passed to it is computed. The builtins below (when the file does not bind the name), these
+# functions by origin, and the methods by name (a logger's, `str.join`, `str.format`, `dict.get`) only read what they are given.
+_READING_BUILTINS = frozenset({
+    "print", "len", "str", "repr", "bool", "int", "float", "list", "tuple", "dict", "set", "frozenset", "sorted", "reversed",
+    "enumerate", "zip", "iter", "type", "id", "hash", "any", "all", "min", "max", "sum", "format", "getattr", "hasattr",
+    "callable", "isinstance", "issubclass", "range", "ascii"})
+_READING_FUNCTIONS = frozenset({"json.dumps", "json.dump", "copy.copy", "copy.deepcopy", "os.getenv", "os.environ.get",
+                                "pathlib.Path", "pprint.pprint", "pprint.pformat", "shlex.join", "shlex.quote"})
+_READING_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "critical", "exception", "log", "join", "format",
+                              "get", "startswith", "endswith", "count", "index"})
+# Calls that read or rebind the module's names by their text: with one in the file, no name is known to hold its literal
+_NAMESPACE_CALLS = frozenset({"globals", "locals", "exec", "eval"})
+
+
+def _roots(node: ast.expr) -> list[str]:
+    """The names a value passed to a call hands over: itself, the name a subscript or attribute chain starts at, and the same
+    inside a list, tuple, set or dict literal."""
+    if isinstance(node, (ast.Subscript, ast.Attribute)):
+        while isinstance(node, (ast.Subscript, ast.Attribute)):
+            node = node.value
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Starred):
+        return _roots(node.value)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [name for item in node.elts for name in _roots(item)]
+    if isinstance(node, ast.Dict):
+        return [name for item in node.values for name in _roots(item)]
+    return []
 
 
 def framework_module(module: str) -> bool:
@@ -55,19 +104,35 @@ def _targets(node: ast.AST) -> list[str]:
 class _Module:
     """One parsed module: its bindings, its imports and the reading of its values."""
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, deadline: Deadline | None = None) -> None:
         self.counts: Counter[str] = Counter()  # every binding of a name, anywhere in the file
         self.values: dict[str, ast.expr] = {}  # the value of a name bound by `NAME = expr` or `NAME: T = expr`
         self.origins: dict[str, set[str]] = {}  # the dotted paths an import binds a name to
         self.imported: Counter[str] = Counter()  # the bindings of a name that are imports
         self.imports = False  # a framework module is imported
         self.changed: set[str] = set()  # the names whose value the file changes in place
-        for node in ast.walk(tree):
+        self.links: list[tuple[list[str], list[ast.expr]]] = []  # (names bound, the expressions they are bound from)
+        self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
+        self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
+        self.dynamic = False  # the file reads or rebinds its names by their text (`globals()`, `exec`): no name resolves
+        calls: list[ast.Call] = []
+        for index, node in enumerate(ast.walk(tree)):
+            if index % 4096 == 0:
+                _check(deadline)
             self._bind(node)
             self._change(node)
-        for name in sorted(self.changed):  # a change through another name of the same value (`b = a`, then `b[k] = v`)
-            value = self.values.get(name)
-            while isinstance(value, ast.Name) and value.id not in self.changed:
+            if isinstance(node, ast.Call):
+                calls.append(node)
+        self.suspects = self._suspects()
+        for call in calls:
+            self._passed(call)
+        for name in sorted(self.changed):  # a change through another name of the same value or a part of it (`b = a` or
+            value = self.values.get(name)  # `b = a["k"]`, then `b[k] = v`; security flag 2)
+            while isinstance(value, (ast.Name, ast.Subscript, ast.Attribute)):
+                while isinstance(value, (ast.Subscript, ast.Attribute)):
+                    value = value.value
+                if not isinstance(value, ast.Name) or value.id in self.changed:
+                    break
                 self.changed.add(value.id)
                 value = self.values.get(value.id)
 
@@ -78,14 +143,22 @@ class _Module:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 self._count(_targets(target))
+            self.links.append(([name for target in node.targets for name in _targets(target)], [node.value]))
             if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 self.values[node.targets[0].id] = node.value
         elif isinstance(node, ast.AnnAssign):
             self._count(_targets(node.target))
+            if node.value is not None:
+                self.links.append((_targets(node.target), [node.value]))
             if isinstance(node.target, ast.Name) and node.value is not None:
                 self.values[node.target.id] = node.value
         elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension, ast.NamedExpr)):
             self._count(_targets(node.target))
+            source = node.iter if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) else node.value
+            self.links.append((_targets(node.target), [source]))
+        elif isinstance(node, ast.ClassDef):
+            self._count([node.name])
+            self.links.append(([node.name], [*node.bases, *(keyword.value for keyword in node.keywords)]))
         elif isinstance(node, ast.withitem) and node.optional_vars is not None:
             self._count(_targets(node.optional_vars))
         elif isinstance(node, ast.Delete):
@@ -116,13 +189,32 @@ class _Module:
         if isinstance(base, ast.Name):
             self.changed.add(base.id)
 
+    def _passed(self, call: ast.Call) -> None:
+        """A value passed to a call that may change it is changed (security flag 2): any call but a declaration and the readers
+        above. A call of `globals()`, `locals()`, `vars()`, `exec` or `eval` makes every name computed."""
+        func = call.func
+        if isinstance(func, ast.Name) and self.counts[func.id] == 0:
+            if func.id in _NAMESPACE_CALLS or (func.id == "vars" and not call.args):
+                self.dynamic = True
+            if func.id in _READING_BUILTINS:
+                return
+        if isinstance(func, ast.Attribute) and func.attr in _READING_METHODS:
+            return
+        if self.origin(func) in _READING_FUNCTIONS or self.form(func) is not None or self.possible_forms(func):
+            return
+        for argument in [*call.args, *(keyword.value for keyword in call.keywords)]:
+            self.changed.update(_roots(argument))
+
     def _import(self, node: ast.Import | ast.ImportFrom) -> None:
         for alias in node.names:
             if isinstance(node, ast.Import):
                 bound = alias.asname or alias.name.split(".")[0]
                 origin = alias.name if alias.asname else alias.name.split(".")[0]
                 module = alias.name
-            elif node.level or node.module is None or alias.name == "*":
+            elif node.level or node.module is None:
+                continue
+            elif alias.name == "*":  # binds names not listed here: a class's own name is then a callee of unclear origin
+                self.imports = self.imports or framework_module(node.module)
                 continue
             else:
                 bound = alias.asname or alias.name
@@ -133,20 +225,94 @@ class _Module:
             self.imported[bound] += 1
             self.origins.setdefault(bound, set()).add(origin)
 
-    def origin(self, node: ast.expr) -> str | None:
+    def origin(self, node: ast.expr, hops: int = 0) -> str | None:
         """The dotted path an expression names through the imports (`mcp.MCPServerStdio` with `from agents import mcp` is
-        `agents.mcp.MCPServerStdio`), when every binding of its first name is an import of one path."""
+        `agents.mcp.MCPServerStdio`), when every binding of its first name is an import of one path, or when its first name is
+        bound once to an expression that names one (`Stdio = MCPServerStdio`, `m = mcp`), followed through at most `MAX_HOPS`
+        names (r1:F4)."""
         if isinstance(node, ast.Attribute):
-            base = self.origin(node.value)
+            base = self.origin(node.value, hops)
             return None if base is None else f"{base}.{node.attr}"
         if isinstance(node, ast.Name):
             origins = self.origins.get(node.id, set())
             if len(origins) == 1 and self.imported[node.id] == self.counts[node.id]:
                 return next(iter(origins))
+            if not origins and self.counts[node.id] == 1 and node.id in self.values and hops < MAX_HOPS:
+                return self.origin(self.values[node.id], hops + 1)
         return None
 
+    def form(self, node: ast.expr) -> tuple[str, str] | None:
+        """`(framework, form)` of the declaration class an expression names, else None."""
+        return FORMS.get(self.origin(node) or "")
+
+    def _suspects(self) -> dict[str, set[str]]:
+        """The names that may stand for a declaration class without naming one statically (r1:F4): bound, by any binding, from
+        an expression that names one other than as the function of a call (`A if env else B`, `partial(A, ...)`, `[A]` looped
+        over, a subclass `class S(A)`), or from a name that may. Their forms, propagated through the names once each."""
+        direct: dict[str, set[str]] = {}
+        readers: dict[str, set[str]] = {}  # a name -> the names bound from an expression that mentions it
+        for names, sources in self.links:
+            forms: set[str] = set()
+            mentioned: set[str] = set()
+            for source in sources:
+                self._mentions(source, forms, mentioned)
+            for name in names:
+                if forms:
+                    direct.setdefault(name, set()).update(forms)
+                for other in mentioned:
+                    readers.setdefault(other, set()).add(name)
+        work = list(direct)
+        while work:
+            name = work.pop()
+            for reader in readers.get(name, ()):
+                new = direct[name] - direct.get(reader, set())
+                if new:
+                    direct.setdefault(reader, set()).update(new)
+                    work.append(reader)
+        return direct
+
+    def _mentions(self, source: ast.expr, forms: set[str], mentioned: set[str]) -> None:
+        """The declaration classes `source` names and the names it mentions, except as the function of a call (the result of
+        `MCPServerStdio(...)` is a server, not the class) and inside a lambda."""
+        stack: list[ast.AST] = [source]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.Lambda):
+                continue
+            if isinstance(node, ast.Call):
+                stack.extend(node.args)
+                stack.extend(keyword.value for keyword in node.keywords)
+                continue
+            if isinstance(node, (ast.Name, ast.Attribute)):
+                found = self.form(node)
+                if found is not None:
+                    forms.add(found[1])
+                if isinstance(node, ast.Name):
+                    mentioned.add(node.id)
+            stack.extend(ast.iter_child_nodes(node))
+
+    def possible_forms(self, callee: ast.expr) -> set[str]:
+        """The declaration classes a callee that names none statically may stand for (empty when it may stand for none): a name
+        that may (r1:F4), an import of one beside another binding of the same name (`try:` an import, `except:` a fallback;
+        r0:F5), and a callee with a class's own name whose origin is not clear (a star import, a parameter, a project module
+        not followed; security flag 3)."""
+        forms = set(self.suspects.get(callee.id, ())) if isinstance(callee, ast.Name) else set()
+        forms.update(FORMS[path][1] for path in self._possible_origins(callee) if path in FORMS)
+        tail = callee.id if isinstance(callee, ast.Name) else callee.attr if isinstance(callee, ast.Attribute) else None
+        if tail in FORM_NAMES:
+            forms.add(tail)
+        return forms
+
+    def _possible_origins(self, node: ast.expr) -> set[str]:
+        """Every dotted path an expression may name through any import of its first name."""
+        if isinstance(node, ast.Attribute):
+            return {f"{base}.{node.attr}" for base in self._possible_origins(node.value)}
+        if isinstance(node, ast.Name):
+            return set(self.origins.get(node.id, ()))
+        return set()
+
     def resolvable(self, name: str) -> bool:
-        return self.counts[name] == 1 and name in self.values and name not in self.changed
+        return self.counts[name] == 1 and name in self.values and name not in self.changed and not self.dynamic
 
     def target(self, node: ast.expr, hops: int = 0) -> ast.expr:
         """The expression a once-assigned name stands for, followed through at most `MAX_HOPS` names."""
@@ -155,6 +321,12 @@ class _Module:
         return node
 
     def value(self, node: ast.expr, hops: int = 0) -> Any:
+        """The value an expression stands for (spec 6.3). A name's value is read once for each number of names followed and
+        reused (the values are never changed after they are read), and every item counts, a reused value with all its items,
+        so a value that expands to more than `MAX_VALUE_ITEMS` items through names raises `_TooLarge` in bounded time."""
+        self.spent += 1
+        if self.spent > MAX_VALUE_ITEMS:
+            raise _TooLarge
         if isinstance(node, ast.Constant):
             literal = node.value
             return literal if literal is None or isinstance(literal, (str, bool, int, float)) else COMPUTED
@@ -171,12 +343,25 @@ class _Module:
             return mapping
         if isinstance(node, ast.Name):
             if self.resolvable(node.id) and hops < MAX_HOPS:
-                return self.value(self.values[node.id], hops + 1)
+                return self._named(node.id, hops + 1)
             return COMPUTED
         if isinstance(node, ast.JoinedStr):
             return self._fstring(node, hops)
         read = self._environment(node, hops)
         return COMPUTED if read is None else read
+
+    def _named(self, name: str, hops: int) -> Any:
+        key = (name, hops)
+        if key in self.memo:
+            value, items = self.memo[key]
+            self.spent += items
+            if self.spent > MAX_VALUE_ITEMS:
+                raise _TooLarge
+            return value
+        before = self.spent
+        value = self.value(self.values[name], hops)
+        self.memo[key] = (value, self.spent - before)
+        return value
 
     def _fstring(self, node: ast.JoinedStr, hops: int) -> Any:
         """An f-string of literal text and environment reads is a string with `${NAME}` for each read; any other part makes it
@@ -331,30 +516,40 @@ class _Reader:
                           table=_FASTMCP_TRANSPORTS, auth=True)
 
 
-def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | None = None) -> E.SourceRead:
+def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | None = None,
+                deadline: Deadline | None = None) -> E.SourceRead:
     """The declarations of one Python module. `text` is its source (for a notebook, the joined code cells), `lines` maps each
     line of `text` to the file's line (None: the same line). A source that does not parse, or a tree too deep for the reader, is
     the error `syntax` or `too_deep` (spec 6.2)."""
     line_of = (lambda line: lines[line - 1] if 0 < line <= len(lines) else line) if lines is not None else (lambda line: line)
     try:
+        _check(deadline)
         with warnings.catch_warnings():
             # The parser warns about an invalid escape and prints the raw source line; the reader reports a read, not the file.
             warnings.simplefilter("ignore")
             tree = ast.parse(text, filename=path)
-        module = _Module(tree)
+        module = _Module(tree, deadline)
         if not module.imports:
             return E.SourceRead(imports=False, document=None, computed=())
         reader = _Reader(module, line_of)
         calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)),
                        key=lambda node: (node.lineno, node.col_offset))
-        for call in calls:
-            form = FORMS.get(module.origin(call.func) or "")
+        for index, call in enumerate(calls):
+            if index % 256 == 0:
+                _check(deadline)
+            form = module.form(call.func)
             if form is not None:
                 reader.declaration(call, *form)
+            elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over
+                reader.collector.add("", " or ".join(sorted(forms)), line_of(call.lineno), [], ["the declaration class"])
     except (SyntaxError, ValueError) as exc:
         line = getattr(exc, "lineno", None)
         detail = getattr(exc, "msg", None) or str(exc)
         return E.refused("syntax", line_of(line) if isinstance(line, int) else None, detail)
     except (RecursionError, MemoryError):
         return E.refused("too_deep", None, "nested too deeply for the parser")
+    except _Expired:
+        return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
+    except _TooLarge:
+        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
     return reader.collector.result(path, content, imports=True)

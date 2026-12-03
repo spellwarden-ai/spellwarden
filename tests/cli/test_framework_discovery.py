@@ -153,11 +153,32 @@ def test_the_time_limit_reached_while_reading_framework_code_is_time_limit(make_
     monkeypatch.setattr(run, "CLOCK", clock)
     real = codeservers.read_source
 
-    def slow(path, content):
+    def slow(path, content, **options):
+        result = real(path, content, **options)
         clock.now = 1e9  # the first file parsed takes every second the limit gave
-        return real(path, content)
+        return result
 
     monkeypatch.setattr(codeservers, "read_source", slow)
+    repo = make_repo(tmp_path / "repo", {"pyproject.toml": PYPROJECT, "a.py": AGENT, "b.py": AGENT, "c.py": AGENT})
+    code, report, _, err = scan_json(run_cli, repo, None, "--time-limit", "60")
+    assert code == 2, err
+    errors = [error for error in report["errors"] if error["code"] == "time_limit"]
+    assert [error["path"] for error in errors] == ["b.py"] and "this file and 1 more framework source file after it were not read" in errors[0]["message"]
+    assert {item["path"] for item in report["items"]} == {"a.py#local", "a.py#remote"}
+
+
+def test_the_time_limit_reached_inside_one_framework_file_is_time_limit_for_that_file(make_repo, tmp_path, monkeypatch, run_cli):
+    # r1:F2: the deadline is read while one long file is walked, not only before each file
+    clock = Clock()
+    monkeypatch.setattr(run, "CLOCK", clock)
+    real = codeservers.read_source
+
+    def late(path, content, **options):
+        if path == "b.py":
+            clock.now = 1e9  # the clock passes the limit after the deadline was read before this file
+        return real(path, content, **options)
+
+    monkeypatch.setattr(codeservers, "read_source", late)
     repo = make_repo(tmp_path / "repo", {"pyproject.toml": PYPROJECT, "a.py": AGENT, "b.py": AGENT, "c.py": AGENT})
     code, report, _, err = scan_json(run_cli, repo, None, "--time-limit", "60")
     assert code == 2, err
@@ -189,3 +210,19 @@ def test_a_report_with_the_new_codes_validates_against_the_report_schema(make_re
     assert {entry["code"] for entry in report["notices"]} >= {"framework_declaration_computed"}
     schema = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
     jsonschema.validators.validator_for(schema)(schema).validate(report)
+
+
+@pytest.mark.parametrize("source", [
+    # r1:F6: a computed declaration only, an import of a framework with no declaration, and a file that does not parse
+    "from agents.mcp import MCPServerSse\ndef f(params):\n    return MCPServerSse(params=params)\n",
+    "from agents.mcp import MCPServerSse\n",
+    BROKEN,
+])
+def test_framework_code_that_was_read_or_refused_is_agent_content(make_repo, tmp_path, source):
+    result = found(make_repo, tmp_path, {"pyproject.toml": PYPROJECT, "agent.py": source})
+    assert codes(result.notices, "no_agent_content") == []
+
+
+def test_a_framework_project_whose_files_import_no_framework_has_no_agent_content(make_repo, tmp_path):
+    result = found(make_repo, tmp_path, {"pyproject.toml": PYPROJECT, "agent.py": "import os\n"})
+    assert codes(result.notices, "no_agent_content") == [""]

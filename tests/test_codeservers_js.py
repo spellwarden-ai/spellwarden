@@ -2,13 +2,17 @@
 TypeScript, parsed with tree-sitter. Every source is written for the test; packages are fictitious, hosts reserved."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import time
 
 import pytest
+from deadline_clock import Clock
 
 from spellwarden_scan import RuleSet, scan_agent_config
 from spellwarden_scan.codeservers import ComputedDeclaration, read_source
+from spellwarden_scan.deadline import Deadline
 
 RULES = RuleSet.baseline()
 
@@ -164,15 +168,10 @@ def test_a_computed_value_of_a_flat_map_is_named_as_a_server_not_read():
     assert result.computed == (ComputedDeclaration(2, "MultiServerMCPClient", ("the server weather", "the server docs")),)
 
 
-def test_a_class_of_the_same_name_from_another_module_is_no_declaration():
+def test_a_class_of_the_same_name_from_another_module_is_no_declaration_and_is_named_as_not_judged():
     result = read('import "@openai/agents";\nimport { MCPServerStdio } from "./local";\nnew MCPServerStdio({ command: "npx" });\n')
     assert result.imports and result.document is None
-
-
-def test_hosted_mcp_tool_called_with_new_and_a_class_called_without_are_not_declarations():
-    result = read('import { MCPServerStdio, hostedMcpTool } from "@openai/agents";\nMCPServerStdio({ command: "npx" });\n'
-                  'new hostedMcpTool({ serverLabel: "x", serverUrl: "http://x.example.com" });\n')
-    assert result.document is None
+    assert result.computed == (ComputedDeclaration(3, "MCPServerStdio", ("the declaration class",)),)
 
 
 @pytest.mark.parametrize(("source", "line"), [
@@ -215,9 +214,9 @@ def test_an_unread_part_inside_a_declaration_or_a_value_it_uses_makes_the_file_u
 
 
 def test_an_error_region_that_names_no_declaration_leaves_the_file_read():
-    found = servers('import { MCPServerStreamableHttp } from "@openai/agents";\nconst broken = { a: 1 b };\n'
+    found = servers('import { MCPServerStreamableHttp } from "@openai/agents";\nconst broken = { a: 1 b };\nconst other = 2;\n'
                     'const s = new MCPServerStreamableHttp({ url: "http://api.example.com/mcp" });\n')
-    assert found["MCPServerStreamableHttp#1"].line == 3
+    assert found["MCPServerStreamableHttp#1"].line == 4
 
 
 @pytest.mark.parametrize("path", ["a.js", "a.mjs", "a.cjs", "a.jsx", "a.ts", "a.mts", "a.cts", "a.tsx"])
@@ -235,3 +234,193 @@ def test_tree_sitter_is_loaded_at_the_first_js_file_and_not_by_the_engine_import
             "read_source('a.py', b'import agents.mcp\\n')\nassert 'tree_sitter' not in sys.modules\n"
             "read_source('a.ts', b'import \"@openai/agents\";\\n')\nassert 'tree_sitter' in sys.modules\n")
     subprocess.run([sys.executable, "-I", "-c", code], check=True)
+
+
+# --- leftovers of the final review (engine 1.31.0 P6-13) -----------------------------------------------------------------
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+
+
+def test_many_error_regions_on_one_line_are_judged_in_linear_time():
+    # r1:F2: each region was judged on its whole line, so 20,000 regions on one line took 16.6 s
+    source = ('import { MCPServerStdio } from "@openai/agents";\nlet b = 1; ' + "x # " * 20_000 + "\n").encode()
+    started = time.perf_counter()
+    result = read_source("many.ts", source)
+    assert result.error is None and result.document is None
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
+
+
+def test_the_deadline_is_read_inside_the_work_on_one_file():
+    # r1:F2: a long file is no longer judged to its end once the scan's time limit has passed
+    clock = Clock(expire_after=3)
+    source = ('import { MCPServerStdio } from "@openai/agents";\nlet b = 1; ' + "x # " * 20_000 + "\n").encode()
+    result = read_source("many.ts", source, deadline=Deadline(10.0, clock))
+    assert result.error == "time_limit" and result.document is None
+    python = ("from agents.mcp import MCPServerStdio\n" + "x = 1\n" * 50_000).encode()
+    assert read_source("many.py", python, deadline=Deadline(10.0, Clock(expire_after=1))).error == "time_limit"
+    assert read_source("many.py", python, deadline=Deadline(10.0, Clock())).error is None
+
+
+@pytest.mark.parametrize("source", [
+    # r1:F3: valid TypeScript 4.7 the grammar does not know; the region names `Agent`, a framework export that declares no server
+    'import { Agent, MCPServerStdio } from "@openai/agents";\ninterface Handle<in out T> { agent: Agent<T> }\n'
+    'const s = new MCPServerStdio({ name: "s", command: "npx", args: ["-y", "pkg"] });\n',
+    'import { Agent as A, run } from "@openai/agents";\nexport type * from "./types"; const a = new A({ name: "x" }); run(a);\n',
+])
+def test_an_error_region_that_names_another_export_of_a_framework_module_leaves_the_file_read(source):
+    result = read_source("variance.ts", source.encode())
+    assert result.error is None, (result.error, result.error_detail)
+
+
+def test_an_error_region_that_names_a_namespace_of_a_framework_module_makes_the_file_unread():
+    result = read_source("ns.ts", b'import * as oa from "@openai/agents";\nconst s = @ oa;\n')
+    assert result.error == "error_region" and result.error_detail.endswith("names oa")
+
+
+@pytest.mark.parametrize(("source", "line"), [
+    # r1:F1: an error region splits `new` from the class, which is left as a call without `new`
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new\n<<<<<<< HEAD\nMCPServerStdio({ command: "npx", args: ["-y","pkg"] });\n'
+     '=======\nconst t = 1;\n>>>>>>> b\n', 3),
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new\n#\nMCPServerStdio({ command: "npx", args: ["-y","pkg"] });\n', 3),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst s = new\n#\nStdio({ command: "npx", args: ["-y","pkg"] });\n', 3),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst s = new\n\n#\n\nStdio({ command: "npx", args: ["-y","pkg"] });\n', 4),
+    # the name on the line after a region, outside any declaration the reader read
+    ('import { MCPServerStdio } from "@openai/agents";\nconst s = new #\nMCPServerStdio\n;({ command: "npx" });\n', 2),
+    ('import { MCPServerStdio as Stdio } from "@openai/agents";\nconst k = Stdio\n#\n;({ command: "npx" });\n', 3),
+])
+def test_a_declaration_split_by_an_error_region_makes_the_file_unread(source, line):
+    result = read_source("split.ts", source.encode())
+    assert result.error == "error_region" and result.error_line == line and result.document is None, result
+
+
+def test_a_region_beside_an_import_a_comment_a_type_or_a_declaration_read_whole_leaves_the_file_read():
+    found = servers('import { MCPServerStdio } from "@openai/agents";\nconst broken = { a: 1 b };\n'
+                    'const s = new MCPServerStdio({ name: "s", command: "npx", args: ["-y", "pkg"] });\n'
+                    'const also = { c: 1 d };\n// MCPServerStdio\nconst more = { e: 1 f };\nlet t: MCPServerStdio | undefined;\n')
+    assert found["s"].line == 3
+
+
+def test_hosted_mcp_tool_called_with_new_is_a_declaration_and_a_class_called_without_is_not():
+    # `hostedMcpTool` is a function that returns an object, so `new hostedMcpTool(...)` returns that object; a class called
+    # without `new` throws before any server exists
+    result = read('import { MCPServerStdio, hostedMcpTool } from "@openai/agents";\nMCPServerStdio({ command: "npx" });\n'
+                  'new hostedMcpTool({ serverLabel: "x", serverUrl: "http://x.example.com" });\n')
+    assert [(entry.name, entry.line) for entry in result.document.servers] == [("x", 3)]
+
+
+def test_a_class_called_without_new_in_a_file_with_an_error_region_makes_the_file_unread():
+    result = read_source("a.ts", b'import { MCPServerStdio } from "@openai/agents";\nconst x = { a: 1 b };\n\nconst y = 2;\n'
+                                 b'MCPServerStdio({ command: "npx" });\n')
+    assert result.error == "error_region" and result.error_line == 5
+
+
+JS_STDIO = '({ command: "npx", args: ["-y", "sw-fixture-x"] });\n'
+
+
+@pytest.mark.parametrize("binding", [
+    'import { MCPServerStdio } from "@openai/agents";\nconst Stdio = MCPServerStdio;',
+    'import { MCPServerStdio } from "@openai/agents";\nconst Stdio = MCPServerStdio as typeof MCPServerStdio;',
+    'import * as oa from "@openai/agents";\nconst Stdio = oa.MCPServerStdio;',
+    'import * as oa from "@openai/agents";\nconst { MCPServerStdio: Stdio } = oa;',
+    'import oa from "@openai/agents";\nconst ns = oa;\nconst { MCPServerStdio: Stdio } = ns;',
+    'const Stdio = require("@openai/agents").MCPServerStdio;',
+    'const { MCPServerStdio: A } = require("@openai/agents");\nconst Stdio = A;',
+])
+def test_a_js_callee_bound_once_to_a_framework_class_is_a_declaration(binding):
+    # r1:F4
+    assert list(servers(f"{binding}\nconst s = new Stdio{JS_STDIO}")) == ["MCPServerStdio#1"]
+
+
+@pytest.mark.parametrize(("binding", "form"), [
+    ('import { MCPServerStdio, MCPServerSSE } from "@openai/agents";\nconst Stdio = env ? MCPServerStdio : MCPServerSSE;',
+     "MCPServerSSE or MCPServerStdio"),
+    ('import { MCPServerStdio } from "@openai/agents";\nlet Stdio = MCPServerStdio;\nStdio = MCPServerStdio;', "MCPServerStdio"),
+    ('import "@openai/agents";\nlet Stdio;\nStdio = require("@openai/agents").MCPServerStdio;', "MCPServerStdio"),
+    ('import { MCPServerStdio } from "@openai/agents";\nclass Stdio extends MCPServerStdio {}', "MCPServerStdio"),
+    ('import { MCPServerStdio } from "@openai/agents";\nconst classes = [MCPServerStdio];\nconst [Stdio] = classes;',
+     "MCPServerStdio"),
+])
+def test_a_js_callee_that_may_be_a_framework_class_is_a_computed_declaration(binding, form):
+    # r1:F4 (and r0:F5 for `let X; X = require(...).MCPServerStdio`)
+    source = f"{binding}\nconst s = new Stdio{JS_STDIO}"
+    result = read(source)
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(source.count("\n"), form, ("the declaration class",)),)
+
+
+def test_a_js_instance_of_a_framework_class_called_is_no_declaration():
+    result = read('import { MCPServerStdio } from "@openai/agents";\nconst server = new MCPServerStdio({ name: "s", command: "npx" });\n'
+                  'server.connect();\nconst ok = server instanceof MCPServerStdio;\n')
+    assert [entry.name for entry in result.document.servers] == ["s"] and result.computed == ()
+
+
+@pytest.mark.parametrize("source", [
+    # r0:F5: a framework import beside another binding of the same name fails the one-origin test
+    'import { MCPServerStdio } from "@openai/agents";\nfunction f() { let MCPServerStdio = 1; }\nconst s = new MCPServerStdio',
+    'import * as oa from "@openai/agents";\nfunction g(oa) {}\nconst s = new oa.MCPServerStdio',
+    # security flag 3: the class's own name where its origin is not clear (a module not followed, a parameter)
+    'import "@openai/agents";\nimport { MCPServerStdio } from "./local";\nconst s = new MCPServerStdio',
+    'import "@openai/agents";\nfunction h(mod) {\n  return new mod.MCPServerStdio',
+])
+def test_a_js_callee_with_the_name_of_a_framework_class_and_an_unclear_origin_is_a_computed_declaration(source):
+    source += JS_STDIO + ("}\n" if "function h" in source else "")
+    result = read(source)
+    assert result.document is None
+    line = source.count("\n") - (1 if "function h" in source else 0)
+    assert result.computed == (ComputedDeclaration(line, "MCPServerStdio", ("the declaration class",)),)
+
+
+def test_identifiers_and_module_names_written_with_escapes_are_read_as_their_letters():
+    # r1:F5: `MCPServer\u0053tdio` is the identifier `MCPServerStdio`, and `"@openai/\u0061gents"` the module `@openai/agents`
+    found = servers('import { MCPServer\\u0053tdio as S\\u{74}dio } from "@openai/\\u0061gents";\n'
+                    'const a = new Stdio({ name: "a", command: "npx" });\nconst b = new MCPServer\\u0053tdio({ name: "b", command: "npx" });\n')
+    assert list(found) == ["a"]
+    found = servers('import { MCPServerStdio } from "@openai/agents";\nconst b = new MCPServer\\u{53}tdio({ name: "b", command: "npx" });\n')
+    assert list(found) == ["b"]
+
+
+def test_an_object_mutator_written_with_escapes_is_seen():
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\nconst servers = { a: { url: "https://a.example.com" } };\n'
+                  'Obj\\u0065ct.assign(servers, more);\nconst c = new MultiServerMCPClient(servers);\n')
+    assert result.document is None and result.computed == (ComputedDeclaration(4, "MultiServerMCPClient", ("the options",)),)
+
+
+def test_an_error_region_that_names_a_declaration_with_escapes_makes_the_file_unread():
+    result = read_source("a.ts", b'import { MCPServerStdio } from "@openai/agents";\nconst s = @ new MCPServer\\u0053tdio({ command: "npx" });\n')
+    assert result.error == "error_region" and result.error_line == 2
+
+
+def test_a_js_value_that_expands_through_names_past_the_budget_is_unread_in_bounded_time():
+    # security flag 1
+    source = ('import { MCPServerStdio } from "@openai/agents";\nconst a0 = [' + ", ".join(['"x"'] * 10) + "];\n"
+              + "".join(f"const a{i} = [" + ", ".join([f"a{i - 1}"] * 10) + "];\n" for i in range(1, 8))
+              + 'const s = new MCPServerStdio({ command: "npx", args: a7 });\n')
+    started = time.perf_counter()
+    result = read_source("wide.ts", source.encode())
+    assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
+    assert result.error == "too_deep" and "expand" in result.error_detail
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 2
+    'const safe = servers.safe; safe.url = "http://api.example.com/mcp";',
+    'const args = servers["safe"].args; args.push("--verbose");',
+    'configure(servers);',
+    'configure({ servers });',
+    'helper.fill([servers.safe]);',
+    'eval("servers.weather = {}");',
+])
+def test_a_js_change_through_an_alias_a_call_or_eval_is_computed(change):
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", args: [] } };\n'
+                  f'{change}\nconst client = new MultiServerMCPClient(servers);\n')
+    assert result.document is None
+    assert result.computed == (ComputedDeclaration(4, "MultiServerMCPClient", ("the options",)),)
+
+
+def test_a_js_value_passed_to_a_function_that_does_not_change_it_keeps_its_literal():
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp" } };\n'
+                  'console.log(servers, JSON.stringify(servers), Object.keys(servers));\n'
+                  'const client = new MultiServerMCPClient(servers);\n')
+    assert [entry.name for entry in result.document.servers] == ["safe"] and result.computed == ()
