@@ -57,7 +57,12 @@ before it is used, and content that differs is refused. The objects are kept as 
 by their hash) in a cache outside the repository: `--cache DIR`, else the variable `SPELLWARDEN_BENCHMARK_CACHE`, else
 `%LOCALAPPDATA%\spellwarden\benchmark-cache` on Windows and `~/.cache/spellwarden/benchmark-cache` (or
 `$XDG_CACHE_HOME/spellwarden/benchmark-cache`) elsewhere. Later runs read the cache and need no network; `--offline` makes sure
-of it. A cache inside the repository checkout is refused. No sample is ever written to disk as a file tree, printed or logged.
+of it. A cache inside the repository checkout is refused. The benchmark never writes a sample to disk as a file tree, prints or
+logs one. One development script does write samples, never in the benchmark's run and only for the measurement of the
+model-assisted analyzer, which reads skills from directories: `scripts/analyzer_samples.py` rebuilds one set from this cache,
+checked byte by byte against `manifest.json`, and writes it as skill directories outside the repository (a new or empty
+directory it is given, files of mode 0600 without an executable mode, directories of mode 0700), printing counts and paths
+only. It is not in the wheel or the sdist.
 
 `run --entry-out FILE` writes the measured entry, which holds the ids of the missed malicious skills. Exit codes: 0 when the
 table was produced, 1 when `--verify` or a check found a difference, 2 when nothing was measured (a fetch failed, a sample
@@ -234,7 +239,8 @@ case it is absent, and an entry without it is what it was.
 - The member holds case ids, rules and results. It holds no credit, no path and no sample text. `RESULTS.md` shows it in its own
   section, "Community corpus (reported by people outside the project)", below the sets.
 
-This does not break the rule that no sample is written to disk as a file tree. The benchmark writes no sample anywhere. The files
+This does not break the rule that the benchmark writes no sample to disk as a file tree. The benchmark writes no sample
+anywhere. The files
 of the corpus are defanged samples that are committed to this repository, and the benchmark only reads them where they are.
 
 ## Tuning and test
