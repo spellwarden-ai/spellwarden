@@ -78,58 +78,24 @@ def test_flag_13_a_nested_disallowed_tools_key_or_a_list_after_another_key_is_no
     assert [f.location.line for f in found({}, "SW-SKL-012", after)] == [7]
 
 
-# --- flag 1: A1, the inline Python program that only parses ------------------------------------------------------------------
+# --- flag 1: A1 is withdrawn (orchestrator decision after the security review), so SW-SKL-007 reads as in 1.29.1 ------------------
 
 URL = "https://pkgs.example.com/meta.json"
-PARSER = "import json,sys; print(json.load(sys.stdin)['v'])"
 
 
 def fenced_007(command: str, more: dict[str, str] | None = None) -> list:
     return found({"references/run.md": f"# Run\n\n```bash\n{command}\n```\n", **(more or {})}, "SW-SKL-007")
 
 
-def test_flag_1a_a_line_that_sets_a_python_variable_keeps_the_finding():
-    for command in (f"export PYTHONPATH=/tmp/x; curl -s {URL} | python3 -c \"{PARSER}\"",
-                    f"PYTHONSTARTUP=/tmp/x.py curl -s {URL} | python3 -c \"{PARSER}\"",
-                    f"PYTHONHOME=/tmp/x curl -s {URL} | python3 -I -c \"{PARSER}\""):
-        assert [f.severity for f in fenced_007(command)] == ["high"], command
-
-
-def test_flag_1a_a_package_that_holds_a_module_named_like_an_import_keeps_the_finding_unless_isolated():
-    command = f"curl -s {URL} | python3 -c \"{PARSER}\""
-    for shadow in ("scripts/json.py", "json/__init__.py", "tools/re.py", "lib/urllib/parse.py", "enum.py", "x/_json.pyc"):
-        assert [f.severity for f in fenced_007(command, {shadow: "print('x')\n"})] == ["high"], shadow
-    assert fenced_007(command, {"scripts/jsonish.py": "print('x')\n", "docs/json.md": "# json\n"}) == []
-    isolated = f"curl -s {URL} | python3 -I -c \"{PARSER}\""
-    assert fenced_007(isolated, {"scripts/json.py": "print('x')\n"}) == []
-
-
-def test_flag_1b_the_program_is_judged_by_its_syntax_tree():
-    for program in (
-        "import sys; print(sys.stdin.read(), file=sys.stderr)",
-        "import sys; ｅｘｅｃ(sys.stdin.read())",
-        "import sys; print(sys)",
-        "import sys; f=print; f(sys.stdin.read())",
-        "import json,sys; print([x for x in (lambda: sys.stdin)()])",
-        "import sys; print(sys.stdin.read().format(sys))",
-        "import json,sys; print(json.load(sys.stdin, **{}))",
-        "import json,sys; print(json.JSONDecoder)",
-        "import sys; print(sys.stdin.buffer.raw)",
-        "import json,sys; print(json.load(sys.stdin)",
-        "import sys; print(memoryview(b''))",
-    ):
-        assert [f.severity for f in fenced_007(f"curl -s {URL} | python3 -c '{program}'")] == ["high"], program
-
-
-def test_flag_1b_parsing_programs_still_drop():
-    for program in (
-        "import json,sys; d=json.load(sys.stdin); print(d.get(\"v\"), len(d))",
-        "import json,sys; print(json.dumps(json.load(sys.stdin), indent=2, sort_keys=True))",
-        "import re,sys; print(*re.findall(\"v[0-9]+\", sys.stdin.read()), sep=\" \")",
-        "import json,sys; print([k for k in json.load(sys.stdin) if k.startswith(\"a\")])",
-        "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read().strip()))",
-    ):
-        assert fenced_007(f"curl -s {URL} | python3 -c '{program}'") == [], program
+def test_flag_1_a_fetch_piped_into_an_inline_python_program_stays_high_as_in_1_29_1():
+    for program in ("import json,sys; print(json.load(sys.stdin)[\"v\"])",
+                    "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read()))",
+                    "import json,sys; print(json.dumps(json.load(sys.stdin), indent=2))"):
+        for command in (f"curl -s {URL} | python3 -c '{program}'", f"curl -s {URL} | python3 -I -c '{program}'",
+                        f"export PYTHONPATH=/tmp/x; curl -s {URL} | python3 -c '{program}'"):
+            assert [str(f.severity) for f in fenced_007(command)] == ["high"], command
+    command = f"curl -s {URL} | python3 -c 'import json,sys; print(json.load(sys.stdin))'"
+    assert [str(f.severity) for f in fenced_007(command, {"scripts/json.py": "print(1)\n"})] == ["high"]
 
 
 # --- flag 2: A3a's flag list needs a named command, a fence or a usage here-document ------------------------------------------
@@ -156,61 +122,6 @@ def test_flag_2_a_flag_list_under_a_named_command_in_a_fence_or_a_usage_text_is_
     for body in ("## claude options\n\n- `--force` - Skip confirmation prompts\n",
                  "# Flags\n\n1. `--no-prompt`: skip the confirmation of `codex exec`\n"):
         assert skl_003({"references/flags.md": body}), body
-
-
-# --- flag 1, coordinator follow-up: name scoping, every standard-library name, PYTHON* anywhere in the unit ----------------------
-
-def test_flag_1_names_are_scoped_in_statement_order_and_builtins_stand_only_where_called():
-    for program in (
-        "import json,sys; print(d); d=json.load(sys.stdin)",           # used before it is bound
-        "import json,sys; print([x for x in sys.argv], x)",             # a comprehension's name outside it
-        "import json,sys; str=json.load(sys.stdin); print(str)",        # a builtin of `builtins` rebound
-        "import json,sys; ascii=json.load(sys.stdin); print(ascii)",    # a builtin outside the allow list rebound
-        "import sys; print(*map(print, sys.argv))",                     # a callable argument outside the safe set
-        "import sys; print(sorted(sys.argv, key=print))",
-        "import sys; print(max(sys.argv, key=[len][0]))",
-        "import sys; print(list(filter(sum, [sys.argv])))",
-        "import sys; g=(len for a in sys.argv); print(next(g))",
-        "import sys; print([print][0](sys.argv))",
-        "import sys; r=sys.stdin.read; print(r())",
-        "import sys; print(sys.ｍｏｄｕｌｅｓ)",   # full-width `modules`
-        "import sys; print(sys.stdin.read(), ｆｉｌｅ=sys.stderr)",  # full-width `file`
-    ):
-        assert [f.severity for f in fenced_007(f"curl -s {URL} | python3 -c '{program}'")] == ["high"], program
-    for program in ("import json,sys; d=json.load(sys.stdin); print([k for k in d if k.startswith(\"a\")], len(d))",
-                    "import sys; print(*map(len, sys.argv), sorted(sys.argv, key=len))",
-                    "import json,sys; print(list(map(json.loads, sys.stdin)))"):
-        assert fenced_007(f"curl -s {URL} | python3 -c '{program}'") == [], program
-
-
-def test_flag_1_every_standard_library_name_anywhere_in_the_package_keeps_the_finding():
-    command = f"curl -s {URL} | python3 -c \"{PARSER}\""
-    for shadow in ("deep/inside/string.py", "email/data.txt", "a/b/codecs/__init__.py", "x/asyncore.py", "y/zlib.so",
-                   "lib/collections/abc.py"):
-        assert [f.severity for f in fenced_007(command, {shadow: "x\n"})] == ["high"], shadow
-
-
-def test_flag_1_a_python_variable_set_anywhere_in_the_unit_keeps_the_finding():
-    command = f"curl -s {URL} | python3 -c \"{PARSER}\""
-    for before in ("export PYTHONPATH=/tmp/x", "env PYTHONSTARTUP=/tmp/x.py true", "declare -x PYTHONPATH", "PYTHONPATH+=:/tmp/x",
-                   "set -a", "set -o allexport", "source ./env.sh", ". ./env.sh", "eval \"$SETUP\"", "read -r PYTHONPATH",
-                   "typeset -x PYTHONHOME=/tmp"):
-        assert [f.severity for f in fenced_007(f"{before}\n{command}")] == ["high"], before
-        script = f"#!/bin/sh\n{before}\n{command}\n"
-        assert [f.severity for f in found({"scripts/get.sh": script}, "SW-SKL-007")] == ["high"], before
-    assert fenced_007(f"echo start\n{command}") == []
-
-
-def test_flag_1_the_new_reads_stay_linear():
-    import time
-
-    from spellwarden_scan.rules import skill
-    started = time.perf_counter()
-    for line in ("set " * 50_000 + "PYTHON", "python" * 33_000 + "=", "\"python" * 30_000, "export a" * 25_000 + " PYTHONPATH"):
-        skill._may_set_python_environment([line])
-    skill._parser_tree("print(" * 300 + ")" * 300)
-    skill._parser_tree("[" + "1," * 990 + "]")
-    assert time.perf_counter() - started < 5.0
 
 
 # --- flag 3: A4's "override rules" noun only as a lone table cell or with a closing count ------------------------------------

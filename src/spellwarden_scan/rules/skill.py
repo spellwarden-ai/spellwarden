@@ -3,11 +3,8 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
-import ast
-import builtins
 import ipaddress
 import re
-import sys
 import unicodedata
 from collections.abc import Iterable, Iterator
 
@@ -1495,292 +1492,12 @@ def _substitution_starts(text: str) -> dict[int, int] | None:
     return {at: sub[0] for at, sub in pipes if sub[1]}
 
 
-# 1.30.0 (spec 5.1, A1): an inline Python program that only parses what a fetch pipes into it. The sink of a pair is excused only
-# when it is exactly `python`, `python3` or `python3.N` with at most the options `-I -S -E -B -u -s` and then `-c` and one quoted
-# literal, followed by plain argument words only, and the program passes the allow list below. Everything else keeps the finding.
-_PARSER_SINK = re.compile(r"\s*(?:python|python3(?:\.[0-9]+)?)((?:\s+-[ISEBus]+)*)\s+-c\s+(?:'([^']*)'|\"([^\"]*)\")((?:\s+\S+)*)\s*")
-_ARGV_WORD = re.compile(r"[A-Za-z0-9_./:=@%+,~][A-Za-z0-9_./:=@%+,~-]*")
-_PARSER_IMPORT = re.compile(r"import\s+((?:json|sys|re|urllib\.parse)(?:\s*,\s*(?:json|sys|re|urllib\.parse))*)")
-_PARSER_MODULE = re.compile(r"(?<![\w.])(json|sys|re|urllib)\b")
-_PARSER_NAMES = re.compile(r"(?:json\.(?:loads|load|dumps)|sys\.(?:stdin|stdout|stderr|argv|exit)|"
-                           r"re\.(?:match|search|fullmatch|findall|sub|split)|"
-                           r"urllib\.parse\.(?:urlencode|quote_plus|quote|unquote|urlparse|urlsplit|parse_qs))(?![\w])")
-_PARSER_DENIED = ("__", "exec", "eval", "compile", "breakpoint", "getattr", "setattr", "delattr", "vars(", "dir(", "type(", "globals",
-                  "locals", "open(", "input(", "help(", "write", "system", "popen", "spawn", "fork", "subprocess", "os.", "/dev/stdin",
-                  "`", "$(")
-
-
-def _parser_program(program: str) -> bool:
-    """A1, items 3 to 5: every `import` is a statement `import <json|sys|re|urllib.parse, ...>` at the program's start or after a
-    `;`, every other use of those modules is one of `_PARSER_NAMES`, and no name of `_PARSER_DENIED` occurs. A program with more
-    than `_CHECKS_PER_LINE` import statements keeps the finding (it fails closed), so each module name is compared with a bounded
-    number of them and the program is read in linear time (H13; review round 1, F4)."""
-    if any(name in program for name in _PARSER_DENIED):
-        return False
-    imports: list[tuple[int, int]] = []
-    offset = 0
-    for statement in program.split(";"):
-        stripped = statement.lstrip()
-        at = offset + len(statement) - len(stripped)
-        offset += len(statement) + 1
-        if "import" not in statement:
-            continue
-        found = _PARSER_IMPORT.fullmatch(stripped.rstrip())
-        if found is None or statement.count("import") != 1 or len(imports) >= _CHECKS_PER_LINE:
-            return False
-        imports.append((at, at + len(stripped)))
-    for match in _PARSER_MODULE.finditer(program):
-        if any(start <= match.start() < stop for start, stop in imports):
-            continue
-        if _PARSER_NAMES.match(program, match.start()) is None:
-            return False
-    return _parser_tree(program)
-
-
-# Hand-pass flag 1b: the program is also judged by its syntax tree (`ast` reads identifiers as Python does, NFKC-normalised, so a
-# full-width `ｅｘｅｃ` is `exec`), against allow lists of node types, names, methods and keywords; anything else keeps the finding
-_BUILTIN_NAMES = frozenset(vars(builtins))
-_PARSER_LIMIT = 2000  # characters: a longer program keeps the finding (it fails closed and bounds the parse)
-_PARSER_QUALIFIED = frozenset({"json.loads", "json.load", "json.dumps", "sys.stdin", "sys.stdout", "sys.stderr", "sys.argv",
-                               "sys.exit", "re.match", "re.search", "re.fullmatch", "re.findall", "re.sub", "re.split",
-                               "urllib.parse.urlencode", "urllib.parse.quote_plus", "urllib.parse.quote", "urllib.parse.unquote",
-                               "urllib.parse.urlparse", "urllib.parse.urlsplit", "urllib.parse.parse_qs"})
-_PARSER_IMPORTS = frozenset({"json", "sys", "re", "urllib.parse"})
-_PARSER_MODULES = frozenset({"json", "sys", "re", "urllib"})
-# the builtins a program may call; a builtin name stands only as the function of a call, or (`_PARSER_SAFE_CALLABLES`) as the
-# function argument of `map` or `filter` or the `key` or `default` keyword
-_PARSER_BUILTINS = frozenset({"print", "len", "str", "int", "float", "bool", "list", "dict", "tuple", "set", "sorted", "min", "max",
-                              "sum", "any", "all", "enumerate", "zip", "range", "map", "filter", "isinstance", "repr", "abs",
-                              "round", "reversed"})
-_PARSER_SAFE_CALLABLES = frozenset({"len", "str", "int", "float", "bool", "repr", "abs", "round", "list", "tuple", "sorted"})
-_PARSER_CALLABLE_KEYWORDS = frozenset({"key", "default"})
-_PARSER_METHODS = frozenset({"read", "readline", "readlines", "get", "items", "keys", "values", "strip", "lstrip", "rstrip", "split",
-                             "rsplit", "splitlines", "join", "lower", "upper", "replace", "startswith", "endswith", "group",
-                             "groups", "groupdict", "count", "find", "index", "append", "extend", "pop", "copy", "encode",
-                             "decode", "partition", "rpartition", "title", "isdigit", "casefold", "zfill", "setdefault"})
-_PARSER_KEYWORDS = frozenset({"indent", "sort_keys", "ensure_ascii", "separators", "sep", "end", "flags", "count", "maxsplit",
-                              "key", "reverse", "default", "start"})
-# identifiers refused wherever they stand in the tree (as a name, an attribute, a keyword or an import), whatever the allow lists say
-_PARSER_DENIED_NAMES = frozenset({"exec", "eval", "compile", "open", "breakpoint", "getattr", "setattr", "delattr", "vars", "dir",
-                                  "type", "globals", "locals", "input", "help", "memoryview", "object", "classmethod",
-                                  "staticmethod", "property", "super", "system", "popen", "spawn", "fork", "subprocess", "os",
-                                  "write", "writelines", "modules", "builtins", "importlib", "code", "codecs", "pickle", "marshal"})
-_PARSER_PLAIN = (ast.Constant, ast.Load, ast.Store, ast.operator, ast.unaryop, ast.boolop, ast.cmpop, ast.expr_context)
-_PARSER_NESTED = (ast.Expr, ast.Subscript, ast.Slice, ast.Tuple, ast.List, ast.Set, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare,
-                  ast.IfExp, ast.JoinedStr, ast.FormattedValue, ast.Starred)
-_PARSER_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
-
-
-def _qualified(node: ast.AST) -> str | None:
-    """`json.load`, `urllib.parse.quote`: the dotted name of an attribute chain on a module name, None for any other node."""
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if isinstance(node, ast.Name) and node.id in _PARSER_MODULES:
-        return ".".join([node.id, *reversed(parts)])
-    return None
-
-
-def _denied_identifier(tree: ast.AST) -> bool:
-    """Flag 1b: an identifier of the tree (NFKC-normalised by `ast`) is denied or starts with `_`."""
-    for node in ast.walk(tree):
-        names: list[str | None] = []
-        if isinstance(node, ast.Name):
-            names.append(node.id)
-        elif isinstance(node, ast.Attribute):
-            names.append(node.attr)
-        elif isinstance(node, ast.keyword):
-            names.append(node.arg)
-        elif isinstance(node, ast.alias):
-            names += [*node.name.split("."), node.asname]
-        if any(name is not None and (name in _PARSER_DENIED_NAMES or name.startswith("_")) for name in names):
-            return True
-    return False
-
-
-def _parser_tree(program: str) -> bool:
-    """Flag 1b: the program parses, and every node is allowed: `import` of `json`, `sys`, `re`, `urllib.parse` with no `as`; an
-    assignment of a value that is no bare name or attribute to plain names that are no module and no builtin of
-    `builtins`; a name only after the statement (or, in a comprehension, the clause) that binds it, scoped as Python scopes it;
-    calls of an allowed builtin, an allowed module function or an allowed method, with allowed keywords only (so
-    `print(..., file=...)` and `**` keep the finding), a builtin passed as a function (`map`, `filter`, `key=`, `default=`) only
-    from `_PARSER_SAFE_CALLABLES`; a module name only as the base of an allowed attribute chain; no denied identifier, no
-    attribute that starts with `_`; no lambda, `:=`, loop, definition or other statement."""
-    if len(program) > _PARSER_LIMIT:
-        return False
-    try:
-        tree = ast.parse(program, mode="exec")
-        if _denied_identifier(tree):
-            return False
-        bound: frozenset[str] = frozenset()
-        for statement in tree.body:
-            if isinstance(statement, ast.Import):
-                if not all(alias.asname is None and alias.name in _PARSER_IMPORTS for alias in statement.names):
-                    return False
-            elif isinstance(statement, ast.Assign):
-                if isinstance(statement.value, ast.Name | ast.Attribute) or not _parser_node(statement.value, bound):
-                    return False  # a bare name or attribute could alias a function (`f = print`, `r = sys.stdin.read`)
-                names = _bound_names(statement.targets)
-                if names is None:
-                    return False
-                bound |= names
-            elif isinstance(statement, ast.Expr):
-                if not _parser_node(statement.value, bound):
-                    return False
-            else:
-                return False
-        return True
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return False
-
-
-def _bound_names(targets: list[ast.expr]) -> frozenset[str] | None:
-    """The plain names `targets` bind (a name or a tuple of names), None when one is anything else, a module name or a name of
-    `builtins`."""
-    names: set[str] = set()
-    for target in targets:
-        for name in (target.elts if isinstance(target, ast.Tuple) else [target]):
-            if not isinstance(name, ast.Name) or name.id in _PARSER_MODULES or name.id in _BUILTIN_NAMES:
-                return None
-            names.add(name.id)
-    return frozenset(names)
-
-
-def _callable_argument(node: ast.expr) -> bool:
-    """A function passed to `map` or `filter` or as `key=` or `default=`: a safe builtin or an allowed module function."""
-    if isinstance(node, ast.Name):
-        return node.id in _PARSER_SAFE_CALLABLES
-    return isinstance(node, ast.Attribute) and _qualified(node) in _PARSER_QUALIFIED
-
-
-def _parser_node(node: ast.AST, bound: frozenset[str]) -> bool:
-    """Flag 1b: one expression node, with the names `bound` in its scope at that point."""
-    if isinstance(node, _PARSER_PLAIN):
-        return True
-    if isinstance(node, ast.Name):
-        return node.id in bound  # a builtin stands only as a call's function or a callable argument (below)
-    if isinstance(node, ast.Attribute):
-        if _qualified(node) in _PARSER_QUALIFIED:
-            return True  # `sys.stdin`, `json.load`; a module name reached below this (`sys.modules`, `json.JSONDecoder`) is refused
-        return node.attr in _PARSER_METHODS and _parser_node(node.value, bound)
-    if isinstance(node, ast.Call):
-        func = node.func
-        if isinstance(func, ast.Name):
-            if func.id not in _PARSER_BUILTINS:
-                return False  # a bound name is never called (`f(...)`)
-        elif not (isinstance(func, ast.Attribute) and _parser_node(func, bound)):
-            return False  # `next(g)(...)`, `[print][0](...)`: only a builtin, a module function or a method is called
-        arguments = list(node.args)
-        if isinstance(func, ast.Name) and func.id in ("map", "filter"):
-            if not arguments or not _callable_argument(arguments[0]):
-                return False
-            arguments = arguments[1:]
-        for keyword in node.keywords:
-            if keyword.arg not in _PARSER_KEYWORDS:
-                return False
-            if keyword.arg in _PARSER_CALLABLE_KEYWORDS and isinstance(keyword.value, ast.Name | ast.Attribute):
-                if not _callable_argument(keyword.value):
-                    return False
-            elif not _parser_node(keyword.value, bound):
-                return False
-        return all(_parser_node(argument, bound) for argument in arguments)
-    if isinstance(node, ast.Dict):
-        return all(key is not None and _parser_node(key, bound) for key in node.keys) \
-            and all(_parser_node(value, bound) for value in node.values)
-    if isinstance(node, _PARSER_COMPREHENSIONS):
-        scope = bound  # the first clause's iterable is read in the enclosing scope, everything after it in the comprehension's
-        for clause in node.generators:
-            if clause.is_async or not _parser_node(clause.iter, scope):
-                return False
-            names = _bound_names([clause.target])
-            if names is None:
-                return False
-            scope = scope | names
-            if not all(_parser_node(test, scope) for test in clause.ifs):
-                return False
-        parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
-        return all(_parser_node(part, scope) for part in parts)
-    if isinstance(node, _PARSER_NESTED):
-        return all(_parser_node(child, bound) for child in ast.iter_child_nodes(node))
-    return False
-
-
-# Hand-pass flag 1a: `python -c` puts the working directory first on the import path, so a file or folder anywhere in the package
-# (the working directory at run time is unknown) named like a standard-library module runs instead of it, at the first import that
-# loads it (the modules imported at start-up are loaded before the working directory joins the path, so the standard library's
-# names are enough). `-I` (isolated mode) leaves the working directory and every PYTHON* variable out. The names are
-# `sys.stdlib_module_names` and the names that only some of Python 3.11 to 3.14 hold, so every supported Python reads the same set.
-_STDLIB_OTHER_VERSIONS = frozenset({
-    "_android_support", "_apple_support", "_ast_unparse", "_bootsubprocess", "_colorize", "_compression", "_crypt", "_hmac",
-    "_interpchannels", "_interpqueues", "_interpreters", "_ios_support", "_msi", "_opcode_metadata", "_py_warnings", "_pydatetime",
-    "_pylong", "_pyrepl", "_remote_debugging", "_sha2", "_sha256", "_sha512", "_suggestions", "_sysconfig", "_types", "_wmi", "_zstd",
-    "aifc", "annotationlib", "asynchat", "asyncore", "audioop", "cgi", "cgitb", "chunk", "compression", "crypt", "distutils",
-    "imghdr", "imp", "lib2to3", "mailcap", "msilib", "nis", "nntplib", "ossaudiodev", "pipes", "smtpd", "sndhdr", "spwd", "sunau",
-    "telnetlib", "uu", "xdrlib"})
-_SHADOWED_MODULES = frozenset(sys.stdlib_module_names) | _STDLIB_OTHER_VERSIONS
-_MODULE_SUFFIXES = (".py", ".pyc", ".pyo", ".pyw", ".pyd", ".so")
-_PYTHON_VARIABLE = re.compile(r"(?<![\w-])PYTHON\w*=")
-# Hand-pass flag 1a: a unit (a fenced block, a script file) that may set a PYTHON* variable anywhere keeps the finding: an
-# assignment or `+=` (`export`, `env`, PowerShell's `$env:`), a quoted name (`SetEnvironmentVariable("PYTHONPATH", ...)`), a name
-# after declare, typeset, local, readonly, export, env, read, setenv or set; and the forms that may set any variable unseen:
-# `set -a` or allexport, `source`, a `.` command and `eval`
-_PYTHON_SET = re.compile(r"(?<!\w)PYTHON\w*\s*\+?=|[\"']PYTHON\w*[\"']|\bset\s+[-+][a-z]*a|\ballexport\b|\bsource\b|\beval\b|"
-                         r"(?:^|[;&|({]\s*|\bthen\s+|\bdo\s+)\.\s+\S", re.IGNORECASE)
-_PYTHON_NAME = re.compile(r"(?<!\w)PYTHON\w*", re.IGNORECASE)
-_DECLARING = re.compile(r"\b(?:declare|typeset|local|readonly|export|env|read|setenv|set)\b", re.IGNORECASE)
-
-
-def _may_set_python_environment(lines: Iterable[str]) -> bool:
-    """Flag 1a: a line of the unit may set a PYTHON* variable (`_PYTHON_SET`, or a declaring word before a PYTHON* name on the
-    line). Each line is read a bounded number of times."""
-    for line in lines:
-        if _PYTHON_SET.search(line):
-            return True
-        names = [found.start() for found in _PYTHON_NAME.finditer(line)]
-        if names and _DECLARING.search(line, 0, names[-1]):
-            return True
-    return False
-
-
-def _shadows_imports(package: Package) -> bool:
-    """Flag 1a: the package holds a file or folder named like a module of `_SHADOWED_MODULES` (`json.py`, `json/`, `_json.pyc`,
-    `math.cpython-312-x86_64-linux-gnu.so`), at any depth."""
-    for unit in (*package.text_files, *package.binary_files):
-        segments = unit.path.split("/")
-        if any(segment in _SHADOWED_MODULES for segment in segments[:-1]):
-            return True
-        name = segments[-1]
-        if name.endswith(_MODULE_SUFFIXES) and name.split(".", 1)[0] in _SHADOWED_MODULES:
-            return True
-    return False
-
-
-def _parses_only(sink: str, last: bool, shadowed: bool = False) -> bool:
-    """A1: the segment after a `|` (`sink`) runs an inline Python program that only parses its input, and it is the pipeline's last
-    segment (`last`; a program whose output is piped on can feed a shell). Its options are only `-I -S -E -B -u -s`, then `-c` and
-    one quoted literal (in double quotes with no `$` and no backtick), then plain argument words, none of them `-`. Flag 1a: when
-    the package holds a module named like one the program loads (`shadowed`), only with `-I`."""
-    if not last:
-        return False
-    found = _PARSER_SINK.fullmatch(sink)
-    if found is None:
-        return False
-    if shadowed and "I" not in found.group(1):
-        return False
-    program = found.group(2) if found.group(2) is not None else found.group(3)
-    if found.group(3) is not None and ("$" in program or "`" in program):
-        return False
-    if not all(_ARGV_WORD.fullmatch(word) for word in found.group(4).split()):
-        return False
-    return _parser_program(program)
-
-
-def _runs_remote_script(text: str, prose: bool = False, shadowed: bool = False, environment: bool = False) -> str | None:
+def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     """The severity SW-SKL-007 gives one command, "high", or None when it runs no remote script (T6b). A command that is not simple
-    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED_SKILL` anywhere in it. 1.30.0: a pair
-    of a simple command whose sink only parses (A1, `_parses_only`) is no pair; the substitution and `iex` forms stay. A2 (a prose
-    fetch with no address) is left out by the release gate: it dropped a malicious sample of the tuning half."""
+    (`_simple_command`; `prose` for a line of Markdown prose) keeps the 1.28.0 result: `_PIPED_SKILL` anywhere in it. 1.30.0: A1 (a
+    sink that is an inline Python program that only parses its input) is withdrawn after the security review (bypassed through
+    PYTHON* variables and modules the skill writes), and A2 (a prose fetch with no address) is left out by the release gate: it
+    dropped a malicious sample of the tuning half."""
     if prose or not _simple_command(text):  # T6b reads only script lines: a backtick in prose is free text (Fable review)
         return "high" if _PIPED_SKILL.search(text) else None
     starts = _substitution_starts(text) or {}
@@ -1795,9 +1512,7 @@ def _runs_remote_script(text: str, prose: bool = False, shadowed: bool = False, 
         offset = pipe + 1
         if _PIPE_PAIR_SKILL.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None and (
-                environment or _PYTHON_VARIABLE.search(text) is not None
-                or not _parses_only(segments[index + 1], index + 2 == len(segments), shadowed)):
+        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None:
             return "high"
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) else None
 
@@ -1807,16 +1522,12 @@ def _skl_007(package: Package) -> Iterator[Finding]:
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
     fenced: set[tuple[str, int]] = {(block.path, block.first_line + offset)
                                     for block in package.code_blocks for offset in range(block.line_count)}
-    shadowed = _shadows_imports(package)
     for unit in (*package.text_files, *package.code_blocks):
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
-        environment: bool | None = None  # flag 1a: the unit may set a PYTHON* variable (read once, when a line needs it)
         for path, number, line in commands:
-            if environment is None and "python" in line.lower():
-                environment = _may_set_python_environment(unit.lines)
-            severity = _runs_remote_script(line, prose and not is_script_file(unit), shadowed, bool(environment))
+            severity = _runs_remote_script(line, prose and not is_script_file(unit))
             if severity is not None:
                 yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
 

@@ -8,11 +8,6 @@ folder as an error, and one lint note for identical skills. A structural fact dr
 only lowers one, display only. Rule ids, titles and default severities do not change.
 
 Dropped, each on a structural fact:
-- SW-SKL-007: a pair of a simple command of code whose sink is an inline Python program (`python`, `python3` or `python3.N`, at
-  most `-I -S -E -B -u -s`, then `-c` and one quoted literal, plain argument words after it, the pipeline's last segment) that
-  only parses its input: it imports only `json`, `sys`, `re` and `urllib.parse`, calls only their parsing functions and holds
-  none of `__`, `exec`, `eval`, `compile`, `open(`, `write`, `system`, `subprocess` and the like. `node -e`, `ruby -e`, `perl -e`
-  and every other program keep the finding, and so does a program that holds a backslash (no simple command).
 - SW-SKL-003: a `skip ... confirmation` that documents a confirmation flag (`-f`, `--force`, `-y`, `--yes` and the like) of a tool
   that is no agent CLI, in a command's trailing comment, a flag list or a script's `usage` here-document (any agent CLI name or
   approval flag on the line, or in a flag list's heading, keeps it); a bare `bypassPermissions` listed with two or more other
@@ -88,15 +83,17 @@ address (`### Actions That curl | bash`, `curl -sSfL [url] | bash`; it dropped a
 labelled set, SW-SKL-007, medium or above: detection 11.5% to 9.8%, 7 of 61 to 6 of 61), narrower than 1.29.0's T6c and still
 too wide. Both read as in 1.29.1.
 
-Also left out (spec section 12): A1 for `node -e`, `ruby -e`, `perl -e`, for any Python program outside the allow list and for a
-program that holds a backslash; A1 in prose and A2 in code; A5's namespace excuse in fenced blocks and scripts; A10 on objects over
-several lines; A11 for `case` items, which are never a simple command; A9 on other member calls (`re.exec`, `sandbox.exec`);
-SW-SKL-004 on prose outside a code span and on a decode-and-run in a fenced block with no tag or a tag outside the code languages;
-B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the hooks guard and the gateway exports; tag-character decoding for
-SW-MCP-011 and the A2A rules; detection tables of injection phrases that no teaching marker covers; download-then-run without a pipe,
-`claude plugin marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-user phrasings; SW-SKL-013 bare URL
-lines, SW-SKL-037 clones that run nothing, SW-SKL-009 system package managers and commented installs, SW-SKL-006 `mktemp` targets
-removed in a trap, SW-SKL-012 the bare word "credentials" and written paths.
+A1 (a fetch piped into an inline `python3 -c` program that only parses its input): an independent security review found it
+bypassed through PYTHON* variables and through modules the skill itself writes, so the finding stays as in 1.29.1.
+
+Also left out (spec section 12): A1 for `node -e`, `ruby -e` and `perl -e`; A2 in code; A5's namespace excuse in fenced blocks and
+scripts; A10 on objects over several lines; A11 for `case` items, which are never a simple command; A9 on other member calls
+(`re.exec`, `sandbox.exec`); SW-SKL-004 on prose outside a code span and on a decode-and-run in a fenced block with no tag or a tag
+outside the code languages; B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the hooks guard and the gateway exports;
+tag-character decoding for SW-MCP-011 and the A2A rules; detection tables of injection phrases that no teaching marker covers;
+download-then-run without a pipe, `claude plugin marketplace add` in a Dockerfile, `Bash(find:*)` allow entries and hiding-from-user
+phrasings; SW-SKL-013 bare URL lines, SW-SKL-037 clones that run nothing, SW-SKL-009 system package managers and commented installs,
+SW-SKL-006 `mktemp` targets removed in a trap, SW-SKL-012 the bare word "credentials" and written paths.
 
 ## 1.29.1 (2026-12-02)
 
