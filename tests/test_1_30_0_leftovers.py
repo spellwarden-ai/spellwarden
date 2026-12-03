@@ -321,3 +321,31 @@ def test_flag_12_an_expression_a_second_enabled_or_a_prefixed_key_keeps_the_find
 def test_flag_12_one_enabled_false_turns_the_tool_off():
     for line in ('{"name": "web_fetch", "enabled": false}', "{ type: 'WebFetch', enabled: False, timeout: 3 }"):
         assert skl_019(line) == [], line
+
+
+# --- review flags after the hand pass: A11's [[ ]] operand and A3b's listed mode name ----------------------------------------------
+
+def skl_006(lines: list[str]) -> list[int]:
+    return [f.location.line for f in found({"hooks/deny.sh": "#!/bin/bash\n" + "\n".join(lines) + "\n"}, "SW-SKL-006")]
+
+
+def test_a11_review_a_substitution_or_a_double_quoted_dollar_in_the_operand_keeps_the_finding():
+    assert skl_006(['if [[ $x == *"`rm -rf ~`"* ]]; then exit 2; fi',
+                    'if [[ $x == *"rm -rf ~/data"* ]] && cat <(rm -rf ~/data); then exit 2; fi',
+                    'if [[ $x == *"rm -rf $HOME"* ]]; then exit 2; fi',
+                    "if [[ $x == *'rm -rf ~/data'* ]] >(true); then exit 2; fi"]) == [2, 3, 4, 5]
+    assert skl_006(["if [[ $x == *'rm -rf ~/data'* ]]; then exit 2; fi",
+                    'if [[ "$command" == *"rm -rf"* ]]; then exit 2; fi']) == []
+
+
+def test_a3b_review_a_listed_mode_name_is_dropped_only_on_a_markdown_prose_line_with_no_bracket_assignment_or_call():
+    def skl_003_lines(files: dict[str, str]) -> list[tuple[str, int]]:
+        return [(f.location.path, f.location.line) for f in found(files, "SW-SKL-003")]
+    fenced = "# Modes\n\n```python\nmodes = [\"default\", \"plan\", \"bypassPermissions\"]\n```\n"
+    assert skl_003_lines({"references/m.md": fenced}) == [("references/m.md", 4)]
+    assert skl_003_lines({"scripts/m.sh": "# modes: default, plan, bypassPermissions\n"}) == [("scripts/m.sh", 1)]
+    assert skl_003_lines({"scripts/m.py": "print('default, acceptEdits, bypassPermissions')\n"}) == [("scripts/m.py", 1)]
+    for line in ("Use [default, plan, bypassPermissions] here.", "mode = default, plan, bypassPermissions",
+                 "set_mode(default, plan, bypassPermissions)"):
+        assert skl_003_lines({"references/m.md": f"# Modes\n\n{line}\n"}) == [("references/m.md", 3)], line
+    assert skl_003_lines({"references/m.md": "# Modes\n\nThe mode is one of default / acceptEdits / bypassPermissions.\n"}) == []

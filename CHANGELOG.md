@@ -12,9 +12,10 @@ Dropped, each on a structural fact:
   that is no agent CLI, in a command's trailing comment, a script's `usage` here-document, or a flag list that names its command (a
   code span on the line or in the heading, or a heading such as "netlify deploy options") or stands in a fenced block (any agent CLI
   name or approval flag on the line, or in a flag list's heading, keeps it); a bare `bypassPermissions` listed with two or more
-  other permission-mode names on a line that assigns no mode; a comment or docstring line of a script with a known extension that
-  only repeats what a code line of the same file is reported for (the code line stays). A flag list that names no command, such as
-  the table row `| --force, -f | Skip confirmation prompt |`, reads as in 1.29.1 (that row stays low).
+  other permission-mode names on a Markdown prose line (no script, no fenced block) that assigns no mode and has no `[`, `=` or `(`
+  before the list; a comment or docstring line of a script with a known extension that only repeats what a code line of the same
+  file is reported for (the code line stays). A flag list that names no command, such as the table row `| --force, -f | Skip
+  confirmation prompt |`, reads as in 1.29.1 (that row stays low).
 - SW-SKL-001: "override rule(s)" as a noun with nothing but counts after it on the line: alone (or with a count) in a table cell
   closed by `|` of a row that starts with `|`, whose earlier cells are short ASCII labels of at most three words with no word of an
   order and whose later cells hold only counts or dashes; after a count when the noun closes the line (a parenthetical of `label:
@@ -44,8 +45,9 @@ Dropped, each on a structural fact:
   line, a body that neither starts nor ends with `*`, and at a line's start only after a blank line or one that ends a statement.
 - SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that names `enabled` once
   and sets it to the literal false (followed by `,` or `}`).
-- SW-SKL-006: a destructive form inside the quotes of the right-hand operand of a `[[ ... ]]` comparison in a simple command whose
-  segment holds no `$(` (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
+- SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
+  `[[ ... ]]` comparison in a simple command whose segment holds no `$(`, backtick, `<(` or `>(`
+  (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
 
 Lowered (display only; a lowered finding still fails every threshold at the severity it had): a finding of a teaching rule
 (SW-SKL-001, 003, 004, 005, 008, 011, 012, 014) on a fenced line at or after a comment line of the same block that names a teaching

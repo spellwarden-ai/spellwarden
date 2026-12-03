@@ -557,13 +557,17 @@ def _confirmation_excused(match: re.Match, line: str, number: int, script: bool,
         and not _agent_named(line)
 
 
-def _mode_value(match: re.Match, line: str) -> bool:
+def _mode_value(match: re.Match, line: str, prose: bool) -> bool:
     """A3b: a bare `bypassPermissions` match that is one item of a list holding at least two other permission-mode names, on a
-    line that assigns no mode key (`defaultMode`, `permissionMode`, `permission_mode`, `permission-mode`, `--permission-mode`)."""
-    if match.group(0) != "bypassPermissions" or _MODE_ASSIGNMENT.search(line):
+    line that assigns no mode key (`defaultMode`, `permissionMode`, `permission_mode`, `permission-mode`, `--permission-mode`).
+    Review of the hand pass: only on a Markdown prose line (`prose`: no script file, no fenced block), and not when a `[`, `=` or
+    `(` stands before the list (a bracketed list, an assignment or a call's arguments)."""
+    if not prose or match.group(0) != "bypassPermissions" or _MODE_ASSIGNMENT.search(line):
         return False
     for listed in _MODE_LIST.finditer(line):
         if listed.start() <= match.start() < listed.end():
+            if any(mark in line[:listed.start()] for mark in "[=("):
+                return False
             return len(_MODE_NAME.findall(listed.group(0))) >= 3
     return False
 
@@ -632,7 +636,8 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                     # each grade reads the line once, so a line with more matches than the bound is high (it fails closed)
                     kept.append("high")
                     break
-                if _confirmation_excused(match, line, number, script, index, usage) or _mode_value(match, line):
+                if _confirmation_excused(match, line, number, script, index, usage) or _mode_value(
+                        match, line, not script and index is not None and number not in index.opener):
                     kept.append(None)  # 1.30.0 (A3a, A3b): a structural fact, so it drops
                     continue
                 kept.append(_skip_severity(match, line, number, script, index))
@@ -1354,8 +1359,10 @@ def _without_test_operand(segment: str) -> str:
     """A11: `segment` with the quoted text of the right-hand operand of its `[[ ... ]]` comparison blanked out, when the `[[` is the
     segment's first word once `if`, `elif`, `while`, `until` and `!` are passed, its unquoted `]]` follows, and the segment holds no
     `$(` (a substitution in the operand runs). A destructive form there is a pattern the test compares, not a command. Any other
-    segment is returned as it is."""
-    if "$(" in segment:
+    segment is returned as it is. Review of the hand pass: a segment with a backtick, `<(` or `>(` is returned as it is too, and so
+    is one whose operand holds a double-quoted text with a `$` (only single-quoted text and double-quoted text with no `$` or
+    backtick is blanked)."""
+    if any(mark in segment for mark in ("$(", "`", "<(", ">(")):
         return segment
     position = 0
     for word in re.finditer(r"\S+", segment):
@@ -1373,6 +1380,8 @@ def _without_test_operand(segment: str) -> str:
     if operator is None:
         return segment
     mask = _quoted_mask(segment)
+    if any(segment[at] == "$" and mask[at] for at in range(operator.end(), close)):
+        return segment  # a double-quoted `$` expands (single quotes hold no `$` the shell reads, but fail closed on either)
     return "".join(" " if operator.end() <= at < close and mask[at] else char for at, char in enumerate(segment))
 
 
