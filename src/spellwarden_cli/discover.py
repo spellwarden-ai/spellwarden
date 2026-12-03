@@ -1480,12 +1480,15 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
                                      f"scanner reads at most {limit} per scan root, so the scan is incomplete; leave directories "
                                      "out with `exclude` in .spellwarden/config.yml"))
     found: list[InstructionFile] = []
+    # 1.30.1 (final review r0:F1): the regular instruction files this scan reads whole; a chain that ends at one of them leaves
+    # nothing unread, so `_instruction_chain` keeps the notice of 1.19.0 for it instead of the error
+    scanned = frozenset(path for path in chosen[:limit] if candidates[path][2] == path and path in builder.entries)
     for path in sorted(chosen[:limit]):
         format, plugin, source = candidates[path]
         if source == path:
             first = _chain_start(builder, path)
             if first is not None:
-                if not _instruction_chain(builder, path, first, follow_links):
+                if not _instruction_chain(builder, path, first, follow_links, scanned):
                     continue
             elif not _follow_quietly(builder, path):
                 continue
@@ -1523,20 +1526,29 @@ _CHAIN_NO_FOLLOW = ("not followed, so the scan is incomplete, and `--follow-link
                     "with the file it should hold, or leave it out with `exclude` in .spellwarden/config.yml")
 
 
-def _instruction_chain(builder: _Builder, path: str, first: str, follow_links: bool) -> bool:
+def _instruction_chain(builder: _Builder, path: str, first: str, follow_links: bool,
+                       scanned: frozenset[str] = frozenset()) -> bool:
     """1.30.1 (engine 1.30.1 spec 5.4): the instruction-file candidate `path` is a link to the link `first`. An agent loads what
     the chain ends at, so by the limits rule a chain the scan does not read is an error that makes the scan incomplete (exit 2),
     never the notice `symlink_skipped`. `_chain_end` gives the end (the candidate and at most eight further links). A regular file
     of the file set is read under the candidate's path (`adopt`) when `follow_links` is on, else the error `unsafe_path` names
     `--follow-links`; a file over 10 MiB is the error `unreadable`; any other end (outside the scan root or absolute, unresolved,
     a directory, not a file of the set) is `unsafe_path` without that way out. The candidate is marked followed either way, so it
-    gives no notice and no second error; the other links of the chain keep their own handling. Returns whether `path` is read."""
+    gives no notice and no second error; the other links of the chain keep their own handling. A chain without `follow_links`
+    that ends at an instruction file of `scanned` (one this scan reads whole under its own path, such as `copilot-instructions.md
+    -> CLAUDE.md -> AGENTS.md`) leaves nothing unread: it is the notice `symlink_skipped`, as on 1.30.0, not the error (final
+    review r0:F1). Returns whether `path` is read."""
     end, refusal = _chain_end(builder, path)
     builder.followed.add(path)
     head = f"instruction file that is a symbolic link to {first!r}, itself a symbolic link"
     if end is not None and end in builder.entries:
         if follow_links:
             return builder.adopt(path, end)
+        if end in scanned:
+            builder.notices.append(Notice("symlink_skipped", path, f"{head} (a chain of links ending at {end!r}, which this scan "
+                                                                   "reads as an instruction file); not read again under this "
+                                                                   "name"))
+            return False
         builder.errors.append(Notice("unsafe_path", path, f"{head} (a chain of links ending at {end!r}); "
                                                           + _CHAIN_FOLLOW.format(end=end)))
         return False
