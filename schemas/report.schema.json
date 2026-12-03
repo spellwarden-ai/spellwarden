@@ -62,7 +62,7 @@
                             "span_unknown_path", "span_line", "span_not_in_source", "span_too_short", "endpoint_error"]},
         "retry_reason": {"enum": ["not_json", "off_schema", "nonce_missing", "category_missing", "category_unknown",
                                   "category_duplicate"],
-                         "description": "Since the release after 1.30.0 (P5-2), present only when the first reply was off the format and the analyzer asked once more with a fresh nonce: the first reply's reason. status, reason and categories are the second call's."},
+                         "description": "Since 1.31.0 (P5-2), present only when the first reply was off the format and the analyzer asked once more with a fresh nonce: the first reply's reason. status, reason and categories are the second call's."},
         "limit": {"type": "object", "required": ["code"],
                   "properties": {"code": {"enum": ["too_large", "not_text"]}, "bytes": {"type": "integer", "minimum": 0},
                                  "max": {"type": "integer", "minimum": 1}, "path": {"type": "string"}}},

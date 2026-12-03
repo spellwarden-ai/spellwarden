@@ -53,7 +53,7 @@ def test_no_rate_is_published_while_no_model_is_measured():
     text = section("### Model-assisted analyzer: `--analyze`")
     assert "filled before the release" not in README and "\nMeasured rates:" not in text
     bullet = text[text.index("- **Measured rates.**"):].split("\n", 1)[0]
-    assert "None are published for analyzer version 1 yet" in bullet and "published with a later release" in bullet
+    assert "None are published for analyzer version 2 yet" in bullet and "published with a later release" in bullet
     assert not re.search(r"\d\s*%|\d+ of \d+", bullet)
 
 

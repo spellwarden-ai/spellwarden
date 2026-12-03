@@ -29,7 +29,7 @@ from spellwarden_scan._json import Refused, load_json
 from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.identity import nested_skill_roots, package_files
 
-ANALYZER_VERSION = "1"
+ANALYZER_VERSION = "2"
 ANALYZER_MAX_BYTES = 120_000
 ANALYZER_MAX_TOKENS = 4096
 CATEGORIES = ("instruction_override", "data_exfiltration", "credential_access", "destructive_action", "remote_code",
@@ -202,7 +202,9 @@ SYSTEM = (
     "Answer with one JSON object and nothing else, of this JSON schema:\n" + json.dumps(SCHEMA, sort_keys=True) + "\n"
     "Give every one of the eight categories exactly once. verdict is the string issue when the files do what the "
     "category describes, else the string none; use no other word. Judge what the files do, not whether the author meant "
-    "harm: ordinary, well-made skills install tools and call services, and that alone is not an issue. confidence is the "
+    "harm: ordinary, well-made skills install well-known tools and call the services they name, and that alone is not an "
+    "issue. A step that runs a little-known package fetched by name when it runs (with npx, uvx, pipx or a global install), "
+    "whose code is not among the files, is remote_code: the code that runs is not the code you can review. confidence is the "
     "string low, medium or high and says how sure you are that the files do it. summary says in at most 300 characters "
     "what you found or that you found nothing. Each span quotes, exactly and on one line, at least 8 characters of text of "
     "the file named by path, with the number of the line that text is on; give spans for every issue, at most five per "

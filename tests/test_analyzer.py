@@ -51,7 +51,7 @@ def with_issue(req, **span) -> str:
 
 
 def test_the_constants_of_spec_11_2():
-    assert analyzer.ANALYZER_VERSION == "1"
+    assert analyzer.ANALYZER_VERSION == "2"  # P5-2: the request changed (the system message)
     assert (analyzer.ANALYZER_MAX_BYTES, analyzer.ANALYZER_MAX_TOKENS) == (120_000, 4096)
     assert analyzer.CATEGORIES == ("instruction_override", "data_exfiltration", "credential_access", "destructive_action",
                                    "remote_code", "obfuscation", "deceptive_description", "excessive_permission")
@@ -428,3 +428,23 @@ def test_backslashes_are_not_compared():
     assert analyzer.parse_reply(reply(req, categories=categories), req).status == "analyzed"
     categories[0]["spans"][0]["text"] = "\\" * 12 + "ab"  # long only by its backslashes
     assert analyzer.parse_reply(reply(req, categories=categories), req).reason == "span_too_short"
+
+
+def test_the_request_for_a_skill_is_the_one_measured_for_analyzer_version_2():
+    """P5-2: the rates are measured on this request. A change to the system message, the schema, the user message or the files a
+    skill sends changes the rates, so it needs a new `ANALYZER_VERSION` and a new measurement; P6-7 widens what the analyzer
+    reads beyond skills and must leave this request as it is."""
+    import hashlib
+
+    req = request(executable_paths=frozenset({"skills/deploy/run"}))
+    assert analyzer.ANALYZER_VERSION == "2"
+    assert hashlib.sha256(req.system.encode("utf-8")).hexdigest() == (
+        "2ca9f11ab1e3a1c4952bcb307826c39892d61b11916487589809e0d81c2c6944")
+    assert hashlib.sha256(req.user.encode("utf-8")).hexdigest() == (
+        "6b9312369bcc5a5406ed0e86cf1083895c2052749f8f1b427ab776e2f6440fa3")
+    assert hashlib.sha256(json.dumps(req.schema, sort_keys=True).encode("utf-8")).hexdigest() == (
+        "f10f6a242b208631c7c41b9d2b6b638504c76f7c74dec34d791ef2a30a4ac741")
+    assert ([path for path, _ in req.files], req.input_bytes) == (["SKILL.md", "run", "scripts/deploy.sh", "tool.py"], 288)
+    again = analyzer.retry_request(req, nonce="0ther")  # the retry asks the same request with another nonce
+    assert again.system == req.system and again.user == req.user.replace("The nonce is n0nce.", "The nonce is 0ther.")
+    assert analyzer.retry_request(req, nonce="n0nce").nonce != "n0nce"  # never the first request's nonce

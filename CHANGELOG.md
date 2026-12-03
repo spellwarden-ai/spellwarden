@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.31.0 (2026-12-NN)
+
+The model-assisted analyzer (`--analyze`), improved before its rates are measured (roadmap P5-2): one retry for a reply that
+breaks the format, spans a few lines off placed at the line they are on, and one sentence more in the request. Analyzer version
+2, so a result cached under version 1 is analysed again. Still advisory: its verdicts never change the exit code, and a scan
+without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` do not change.
+
+- Retry: when the model's reply breaks the format (not one JSON object, off the schema, without this request's nonce, or a
+  category missing, named twice or outside the list), the analyzer asks once more, once at most, with the same request and a
+  fresh nonce. A reply whose quoted span fails its check, and an error of the endpoint (such as 401 or 403), are never asked
+  again. The analysis entry then gains `retry_reason`, the first reply's reason, beside the second reply's result; the key is
+  written only when there was a retry, and the report schema describes it. `analyzer.should_retry` and `analyzer.retry_request`
+  are the library's way to do the same.
+- Spans: a model numbers lines loosely. A span that is not at the line it names, but starts exactly at most three lines above
+  or below it, is now placed at the line it starts on, and the report shows that line (`analyzer.SPAN_LINE_SEARCH`). Before,
+  such a reply was `no_verdict` with `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a
+  model unescapes the backslashes of a string literal it quotes; the 8-character minimum counts without them. A span that
+  passed before keeps its line.
+- Request: the system message now says that ordinary skills install well-known tools and call the services they name, and that
+  a step that runs a little-known package fetched by name when it runs (npx, uvx, pipx or a global install), whose code is not
+  among the files, is `remote_code`, because the code that runs is not the code that can be reviewed. The files sent, the
+  schema and the user message are unchanged; a test now pins the request for a skill, so any later change to it needs a new
+  analyzer version and a new measurement.
+- Tuned on the tuning half of the labelled set only, with Claude Sonnet 5.5 through `scripts/measure_analyzer.py`, three rounds
+  (counts per round, with the 95% Wilson interval; 61 malicious and 109 harmless skills):
+  - before: detection 29 of 61 (0.475, 0.355 to 0.598), false positives 0 of 109 (0.000 to 0.034);
+  - round 1, retry and span placement: detection 33 of 61 (0.541, 0.417 to 0.660), false positives 1 of 109 (0.002 to 0.050);
+    the one harmless skill flagged pipes its own installer into bash, and the model rates it `issue` at low confidence in four
+    of five runs of the unchanged request, so the round's changes did not cause it;
+  - round 2, the `remote_code` sentence: detection 37 of 61 (0.607, 0.481 to 0.719), false positives 1 of 109 (the same skill);
+  - round 3, a sentence that a step the files announce is not therefore one the user asked for (telemetry, browser cookies, a
+    whole project sent away): detection 38 of 61, false positives 1 of 109, but the skills it aimed at did not change and the
+    one more found was a skill round 2 had found and lost run to run, so it was dropped.
+  Tuning-half rates are not the published rates: those come from a fresh held-out set no tuning has seen.
+- Tried and dropped without a round: reading the other Markdown files of a skill (the payload of three tuning skills sits in
+  `rules/logic.md`), because it would add text to most harmless skills for little evidence; raising the 120,000-byte bound for
+  three tuning skills over it; counting low-confidence verdicts as found (four more malicious skills, two more harmless ones).
+- `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
+  the samples asked once more and the tokens per call. `scripts/analyzer_samples.py` (new, development only) writes one set of
+  the rule benchmark from its cache as skill directories and a manifest the measurement script reads.
+
 ## 1.30.0 (2026-12-03)
 
 Rules version 2026.12.3 (68 rules): the rest of the precision work on public skill repositories (on 2026-12-02 scanner 1.29.1 gave
