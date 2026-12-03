@@ -1197,7 +1197,8 @@ def _gains_instructions(builder: _Builder, link: str, target: str, in_plugin: bo
             continue
         through = f"{link}/{path[len(prefix):]}"
         if path in builder.links:
-            if not second and _instruction_place(through) and not _instruction_place(path):
+            if not second and (_instruction_place(through) and not _instruction_place(path)
+                               or in_plugin and _plugin_place(through, plugins) not in (None, _plugin_place(path, plugins))):
                 second = True
             continue
         if not in_plugin and not instruction_files.takes_folder_reading(path):
@@ -1211,6 +1212,13 @@ def _gains_instructions(builder: _Builder, link: str, target: str, in_plugin: bo
             if local is not None and (own is None or own[0] != local[0]):
                 return "file"
     return "link" if second else None
+
+
+def _plugin_place(path: str, plugins: Mapping[str, str]) -> str | None:
+    """Review 3 (security review of M6): the plugin instruction format a link below a followed directory would give inside a local
+    plugin directory (`_plugin_instruction`): at `path` itself, or at a file below it as a directory, None when neither."""
+    found = _plugin_instruction(path, plugins) or _plugin_instruction(f"{path}/x.md", plugins)
+    return found[0] if found is not None else None
 
 
 def _instruction_place(path: str) -> bool:

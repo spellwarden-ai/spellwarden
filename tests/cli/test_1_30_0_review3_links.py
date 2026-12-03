@@ -114,3 +114,21 @@ def test_m6_the_walk_passes_over_names_no_folder_rule_reads_and_is_kept_per_targ
     assert not [path for path in errors if path.endswith(".claude")]
     assert walks == ["big"]  # sixty links to one target with the same name, none at the root: one walk
     assert not [path for path in calls if path.endswith(".txt")]  # the walk read no reading of a .txt file
+
+
+MARKET = '{"name": "acme", "plugins": [{"name": "p", "source": "./plugins/p"}]}'
+
+
+def test_m6_security_a_second_link_that_reaches_a_plugin_agents_folder_counts_inside_a_plugin(make_repo, tmp_path):
+    # `plugins/p/agents -> ../../t`, and `t/sub -> ../x`: through both links `plugins/p/agents/sub/a.md` is an agent of plugin p
+    files = {".claude-plugin/marketplace.json": MARKET, "plugins/p/.claude-plugin/plugin.json": '{"name": "p"}', "x/a.md": BAD,
+             "t/keep.txt": "x\n"}
+    repo = _repo(make_repo, tmp_path, files, {"plugins/p/agents": "../../t", "t/sub": "../x"})
+    assert _errors(repo)["plugins/p/agents"][0] == "unsafe_path"  # the 1.29.1 member rule refuses it first, an error either way
+    # the walk itself, as it runs for a link inside a plugin directory: the second link counts by the plugin's own reading
+    from types import SimpleNamespace
+
+    builder = SimpleNamespace(plugin_directories={"plugins/p": "p"}, too_large=set(), links={"t/sub"},
+                              universe=sorted(["t/keep.txt", "t/sub", "x/a.md"]))
+    assert discover_module._gains_instructions(builder, "plugins/p/agents", "t", True) == "link"
+    assert discover_module._gains_instructions(builder, "plugins/p/docs", "t", True) is None
