@@ -47,15 +47,43 @@ def test_the_section_states_the_flags_the_key_and_the_rules():
     assert not re.search("[\u2013\u2014!]", text)
 
 
-def test_no_rate_is_published_while_no_model_is_measured():
-    """Spec 11.6: this release carries no measured model, so the README publishes no rate and says what every result says."""
-    from spellwarden_scan import analyzer
-    assert analyzer.MEASURED_MODELS == {}
+def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditions():
+    """P5-2: the bullet gives the headline of `analyzer.MEASURED_MODELS` (only answers by the measured model count) with its
+    counts and intervals; the table beside it gives the two other figures, the rules on the same set and the conditions."""
+    (key, entry), = analyzer.MEASURED_MODELS.items()
+    assert key == "claude-sonnet-5-5" and entry["held_out_size"] == 1384
     text = section("### Model-assisted analyzer: `--analyze`")
-    assert "filled before the release" not in README and "\nMeasured rates:" not in text
+    flat = " ".join(text.split())
     bullet = text[text.index("- **Measured rates.**"):].split("\n", 1)[0]
-    assert "None are published for analyzer version 2 yet" in bullet and "published with a later release" in bullet
-    assert not re.search(r"\d\s*%|\d+ of \d+", bullet)
+    assert f"detection {100 * entry['detection_rate']:.1f}% (508 of 839; 95% interval 57.2% to 63.8%)" in bullet
+    assert f"false positives {100 * entry['false_positive_rate']:.1f}% (40 of 545; 5.4% to 9.8%)" in bullet
+    for needle in ("Analyzer version 2 was measured on 2026-12-03 on Claude Sonnet 5.5", "`eu.anthropic.claude-sonnet-5-5`",
+                   "source-disjoint MaliciousSkillBench test split, a set no tuning had seen", '"Unmeasured model"',
+                   "`measured: true`"):
+        assert needle in bullet, needle
+    rows = {line.split(" | ")[0].lstrip("| "): line for line in text.splitlines() if line.startswith("| ") and "%" in line}
+    assert len(rows) == 4
+    assert "60.5% (508 of 839; 57.2% to 63.8%) | 7.3% (40 of 545; 5.4% to 9.8%)" in rows[
+        "Claude Sonnet 5.5 only: answers by another model count as not found (the published rates)"]
+    assert "67.7% (568 of 839; 64.5% to 70.8%)" in rows["As run: every answer counted, whichever model wrote it"]
+    assert "59.7% (501 of 839; 56.4% to 63.0%)" in rows[
+        "Without the retry: as the published rates, and a skill asked once more counts as not found"]
+    rules = rows["The rules on the same set, medium or above ([table above](#measured-rates), scanner 1.30.0)"]
+    assert "36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%)" in rules
+    benchmark = README[README.index("<!-- benchmark:start -->"):README.index("<!-- benchmark:end -->")]
+    assert ("| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | "
+            "26.2% (143 of 545; 22.7% to 30.1%) | 0 |") in benchmark  # the comparison is the rule benchmark's own row
+    for needle in (entry["set"], "default sampling (no temperature set)", "on a Claude subscription",
+                   "with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found",
+                   "the published rates count those 65 as not found", "No harmless skill was answered by another model",
+                   "20 skills were asked once more", "32 malicious skills over the 120,000-byte bound", "1 call failed",
+                   "first request at temperature 0 and its retry at temperature 1.0",
+                   "the measured request left out a file outside `scripts/` that has none of the script extensions",
+                   "Per stratum, as run",
+                   "`scripts/analyzer_rate_variants.py --manifest FILE --rows FILE --model claude-sonnet-5-5`"):
+        assert needle in flat, needle
+    assert "None are published" not in text and "published with a later release" not in text
+    assert not re.search("[\u2013\u2014!]", text)
 
 
 def test_limits_records_the_analyzer_s_bounds_and_spec_q4():
@@ -123,7 +151,7 @@ def test_the_section_says_what_the_nonce_does_the_span_rule_and_how_rates_will_b
                    "it does not stop a skill that tells the model to repeat it",
                    "the result is advisory, never a finding, and that the rules judge the same skill beside it",
                    "gives a category the verdict `issue` without a span or `none` with spans (`off_schema`, since 1.19.0)",
-                   "will be measured on fresh held-out skills and published with a later release"):
+                   "on the 1,384 skills of the source-disjoint MaliciousSkillBench test split, a set no tuning had seen"):
         assert needle in text, needle
     assert "held-out half" not in README
     assert "its `limit` names that file in `path`" in " ".join(section("### Limits").split())

@@ -273,23 +273,43 @@ def test_rules_found_per_category():
     assert found["instruction_override"] is True and not any(value for key, value in found.items() if key != "instruction_override")
 
 
-def test_is_measured_reads_an_injected_entry(monkeypatch):
-    assert analyzer.MEASURED_MODELS == {}
+MSB_TEST_SET = "7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f"
+
+
+def test_claude_sonnet_5_5_is_the_measured_model_and_every_other_model_is_unmeasured():
+    """P5-2: the rates measured on 2026-12-03 for analyzer version 2 on the MaliciousSkillBench test split (1,384 skills), the
+    headline counting only answers by Claude Sonnet 5.5. The hosted Bedrock id and the plain name resolve to it; every other
+    model keeps the label "Unmeasured model"."""
+    assert analyzer.MEASURED_MODELS == {"claude-sonnet-5-5": {
+        "name": "Claude Sonnet 5.5", "aliases": [], "detection_rate": 508 / 839, "false_positive_rate": 40 / 545,
+        "held_out_size": 1384, "measured_on": "2026-12-03", "set": MSB_TEST_SET}}
+    assert all(tuple(entry) == analyzer.MEASURED_ENTRY_KEYS for entry in analyzer.MEASURED_MODELS.values())
+    assert analyzer.ANALYZER_VERSION == "2"  # the rates hold for this version only
+    for name in ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"):
+        assert analyzer.is_measured(name) == "claude-sonnet-5-5", name
+        assert analyzer.measured_label(name) is None, name
+    for name in ("claude-sonnet-5", "claude-opus-5-5", "gpt-x", "eu.anthropic.claude-haiku-4-5", "Claude-Sonnet-5-5",
+                 "us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5-preview"):
+        assert analyzer.is_measured(name) is None, name
+        assert analyzer.measured_label(name) == ("Unmeasured model: the published detection rates were measured on Claude "
+                                                 f"Sonnet 5.5, not on {name}.")
+
+
+def test_is_measured_reads_aliases_and_says_when_nothing_is_measured(monkeypatch):
+    monkeypatch.setattr(analyzer, "MEASURED_MODELS", {})
     assert analyzer.is_measured("claude-sonnet-5-5") is None
     assert "no detection rates are published" in analyzer.measured_label("gpt-x")
     entry = {"name": "Claude Sonnet 5.5", "aliases": ["claude-sonnet-5.5", "anthropic/claude-sonnet-5.5",
                                                       "anthropic.claude-sonnet-5-5"],
              "detection_rate": 0.9, "false_positive_rate": 0.05, "held_out_size": 100, "measured_on": "2026-11-20",
              "set": "0" * 64}
-    monkeypatch.setitem(analyzer.MEASURED_MODELS, "claude-sonnet-5-5", entry)
+    monkeypatch.setattr(analyzer, "MEASURED_MODELS", {"claude-sonnet-5-5": entry})
     for name in ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5", "claude-sonnet-5.5", "anthropic/claude-sonnet-5.5",
                  "anthropic.claude-sonnet-5-5"):
         assert analyzer.is_measured(name) == "claude-sonnet-5-5", name
         assert analyzer.measured_label(name) is None
     for name in ("claude-opus-5-5", "gpt-x", "eu.anthropic.claude-haiku-4-5", "Claude-Sonnet-5-5"):
         assert analyzer.is_measured(name) is None, name
-    assert analyzer.measured_label("gpt-x") == ("Unmeasured model: the published detection rates were measured on Claude Sonnet "
-                                                "5.5, not on gpt-x.")
 
 
 def test_the_report_schema_describes_an_analysis_entry():

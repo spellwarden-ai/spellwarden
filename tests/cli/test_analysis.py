@@ -442,3 +442,20 @@ def test_text_markdown_and_html_show_each_skill_asked_once_more():
         rendered = FORMATS[name](report).replace("\\_", "_")  # Markdown escapes the underscore of a reason
         assert rendered.count("asked once more") == 2, name
         assert "asked once more after not_json" in rendered and "asked once more after off_schema" in rendered, name
+
+
+def test_a_result_of_the_measured_model_is_marked_measured_and_carries_no_label():
+    """P5-2: with `MEASURED_MODELS` filled, a result of Claude Sonnet 5.5 (by its name or the Bedrock id) says `measured` and
+    `measured_on`, and the notice drops "Unmeasured model"; any other model keeps it."""
+    for model in ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"):
+        notices: list = []
+        (entry,) = analysis.analyse(found(skill("skills/a", {"SKILL.md": SKILL})), [],
+                                    analysis.AnalyzeOptions(endpoint="http://127.0.0.1:9/v1", model=model, key=Secret(KEY)),
+                                    notices, [], client_factory=lambda _o: Scripted(good))
+        assert (entry["measured"], entry["measured_on"]) == (True, "Claude Sonnet 5.5"), model
+        assert "Unmeasured model" not in notices[-1].message, model
+    (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Scripted(good))
+    assert (entry["measured"], entry["measured_on"]) == (False, None)
+    assert "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5, not on test-model." in (
+        notices[-1].message)
+

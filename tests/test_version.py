@@ -302,7 +302,14 @@ def test_the_changelog_has_the_1_31_0_entry_above_1_30_0():
     entry = " ".join(raw.split())
     for needle in ("Analyzer version 2", "`analyzer.should_retry`", "`analyzer.retry_request`", "`analyzer.SPAN_LINE_SEARCH`",
                    "`analyzer.RETRY_TEMPERATURE`", "`retry_reason`", "once at most", "costs at most two calls to the endpoint",
-                   "The rules, their versions and `RULES_VERSION` do not change"):
+                   "The rules, their versions and `RULES_VERSION` do not change",
+                   # P5-2: the measured rates, the two other figures, the rules on the same set and the conditions
+                   "detection 60.5% (508 of 839; 57.2% to 63.8%), false positives 7.3% (40 of 545; 5.4% to 9.8%)",
+                   "detection 67.7% (568 of 839; 64.5% to 70.8%)", "detection 59.7% (501 of 839; 56.4% to 63.0%)",
+                   "detection 36.1% (303 of 839; 32.9% to 39.4%), false positives 26.2% (143 of 545; 22.7% to 30.1%)",
+                   "default sampling (no temperature set)", "with Claude Sonnet 5 instead of Claude Sonnet 5.5",
+                   "7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f", "Known, for the next analyzer version",
+                   "`scripts/analyzer_rate_variants.py`"):
         assert needle.lower() in entry.lower(), needle
     for character in ("\u2014", "\u2013", "!"):
         assert character not in raw

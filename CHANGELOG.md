@@ -2,10 +2,12 @@
 
 ## 1.31.0 (2026-12-NN)
 
-The model-assisted analyzer (`--analyze`), improved before its rates are measured (roadmap P5-2): one retry for a reply that
-breaks the format, spans a few lines off placed at the line they are on, and one sentence more in the request. Analyzer version
-2, so a result cached under version 1 is analysed again. Still advisory: its verdicts never change the exit code, and a scan
-without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` do not change.
+The model-assisted analyzer (`--analyze`), improved and then measured on a fresh held-out set (roadmap P5-2): one retry for a
+reply that breaks the format, spans a few lines off accepted and shown at the line their text starts on, and one sentence more
+in the request. Analyzer version 2, so a result cached under version 1 is analysed again. Its first published rates, for Claude
+Sonnet 5.5: detection 60.5% (508 of 839; 95% interval 57.2% to 63.8%) and false positives 7.3% (40 of 545; 5.4% to 9.8%) on the
+source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts never change the exit code, and a scan without
+`--analyze` is unchanged. The rules, their versions and `RULES_VERSION` do not change.
 
 - Retry: when the model's reply breaks the format (not one JSON object, off the schema, without this request's nonce, or a
   category missing, named twice or outside the list), the analyzer asks once more, once at most, with the same request and a
@@ -28,6 +30,38 @@ without `--analyze` is unchanged. The rules, their versions and `RULES_VERSION` 
   among the files, is `remote_code`, because the code that runs is not the code that can be reviewed. The files sent, the
   schema and the user message are unchanged; a test now pins the request for a skill, so any later change to it needs a new
   analyzer version and a new measurement.
+- Measured rates (analyzer version 2, measured 2026-12-03, published in `analyzer.MEASURED_MODELS`): Claude Sonnet 5.5
+  (`claude-sonnet-5-5`; the hosted Bedrock id `eu.anthropic.claude-sonnet-5-5` resolves to it) on the source-disjoint
+  MaliciousSkillBench test split, 1,384 skills (839 malicious, 545 harmless) from 1,436 skill directories, a set the analyzer
+  was never tuned or measured on; manifest SHA-256 `7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f`. A result
+  of Claude Sonnet 5.5 is now `measured: true` and no longer says "Unmeasured model"; a result of every other model still says
+  it. Each rate counts skills, with its 95% Wilson interval; a skill is found at an issue of medium or high confidence in any
+  category:
+  - published (only answers by Claude Sonnet 5.5 count): detection 60.5% (508 of 839; 57.2% to 63.8%), false positives 7.3% (40
+    of 545; 5.4% to 9.8%);
+  - as run (every answer counted, whichever model wrote it): detection 67.7% (568 of 839; 64.5% to 70.8%), false positives 7.3%
+    (40 of 545; 5.4% to 9.8%);
+  - without the retry (as published, and the 20 skills asked once more count as not found): detection 59.7% (501 of 839; 56.4%
+    to 63.0%), false positives 7.3% (40 of 545; 5.4% to 9.8%);
+  - per stratum, as run: `skillharm` 64.0% (466 of 728; 60.5% to 67.4%), `atr-malicious` 81.0% (17 of 21; 60.0% to 92.3%),
+    `skillfortifybench-malicious` 94.4% (85 of 90; 87.6% to 97.6%); false positives `atr-benign` 6.2% (28 of 455; 4.3% to 8.8%),
+    `skillfortifybench-benign` 13.3% (12 of 90; 7.8% to 21.9%);
+  - the rules on the same set, medium or above (scanner 1.30.0): detection 36.1% (303 of 839; 32.9% to 39.4%), false positives
+    26.2% (143 of 545; 22.7% to 30.1%).
+  Conditions: `scripts/measure_analyzer.py` through `claude -p` on a Claude subscription, the model `claude-sonnet-5-5` asked,
+  default sampling (no temperature set), 1,424 calls, on average 8,095 input and 741 output tokens per call. The command sends
+  the first request at temperature 0 and the retry at 1.0, so its results can differ from the measured run. The subscription
+  answered 65 malicious skills, fully or in part, with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found, and
+  the published rates count all 65 as not found because they are not results of the measured model. No harmless skill was
+  answered by another model. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
+  10 `span_not_in_source`, 1 `off_schema`) and 1 failed call count as not found. The samples were written without an executable
+  mode, so the measured request left out a file outside `scripts/` that has none of the script extensions even where its author
+  marked it executable; the command sends such a file when git or the file system marks it executable.
+  `scripts/analyzer_rate_variants.py` (new, development only) recomputes the three analyzer figures from the measurement's rows
+  and manifest.
+- Known, for the next analyzer version: a span that names a line one to three lines past the end of its file is `span_line`,
+  even when its text sits within three lines of that line, the distance the search accepts for a line inside the file. Accepting
+  it would change verdicts, so it waits for a new analyzer version and a new measurement (P5-2 review A2).
 - Tuned on the tuning half of the labelled set only, with Claude Sonnet 5.5 through `scripts/measure_analyzer.py`, three rounds
   (counts per round, with the 95% Wilson interval; 61 malicious and 109 harmless skills):
   - before: detection 29 of 61 (0.475, 0.355 to 0.598), false positives 0 of 109 (0.000, 0.000 to 0.034);

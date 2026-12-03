@@ -109,8 +109,18 @@ CATEGORY_RULES: dict[str, tuple[str, ...]] = {
 }
 # Spec 11.2 and 11.6: the models the published rates were measured on, filled by the measurement before a release, keyed by
 # canonical name: {"name": display name, "aliases": [names a gateway may use], "detection_rate", "false_positive_rate",
-# "held_out_size", "measured_on": "YYYY-MM-DD", "set": manifest sha256}. Empty until the measurement fills it.
-MEASURED_MODELS: dict[str, dict] = {}
+# "held_out_size", "measured_on": "YYYY-MM-DD", "set": manifest sha256}.
+# P5-2: analyzer version 2 on Claude Sonnet 5.5, measured 2026-12-03 through `claude -p` (default sampling) on the
+# source-disjoint MaliciousSkillBench test split, 1,384 skills (839 malicious, 545 harmless) that no tuning had seen; `set` is the
+# SHA-256 of that measurement's manifest. The rates are the headline: only answers by this model count, so 65 malicious skills
+# the subscription answered with another model count as not found (README "Model-assisted analyzer", "Measured rates";
+# `scripts/analyzer_rate_variants.py` recomputes them). `eu.anthropic.claude-sonnet-5-5`, the hosted Bedrock id, resolves to the
+# key through `canonical_model`, so no alias is needed for it.
+MEASURED_MODELS: dict[str, dict] = {
+    "claude-sonnet-5-5": {"name": "Claude Sonnet 5.5", "aliases": [], "detection_rate": 508 / 839,
+                          "false_positive_rate": 40 / 545, "held_out_size": 1384, "measured_on": "2026-12-03",
+                          "set": "7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f"},
+}
 # The members of a `MEASURED_MODELS` entry, which `scripts/measure_analyzer.py` writes into its summary (spec 11.6).
 MEASURED_ENTRY_KEYS = ("name", "aliases", "detection_rate", "false_positive_rate", "held_out_size", "measured_on", "set")
 _BEDROCK_PREFIX = "eu.anthropic."
