@@ -317,3 +317,23 @@ def test_f_i_a_hyphenated_value_of_descriptors_only_stays_critical_in_a_script(l
                                   'api_key = "api-key-goes-here"'])
 def test_f_i_a_hyphenated_value_with_a_key_word_and_a_descriptor_is_a_placeholder(line):
     assert found({"scripts/c.py": line + "\n"}, "SW-SKL-011") == [], line
+
+
+# --- F-j: the lint's group note goes first, so the per-skill cap never leaves it only counted --------------------------------
+
+def test_f_j_the_group_note_is_kept_when_overlap_notes_fill_the_per_skill_cap():
+    import hashlib
+
+    from spellwarden_scan import lint
+    from spellwarden_scan.model import SkillMeta
+
+    same = 'Deploys the web service to staging. Use when asked to "deploy web".'
+    digest = hashlib.sha256(b"one skill").hexdigest()
+    copies = [SkillMeta(path, "deploy", same, digest) for path in ("a/deploy", "b/deploy")]
+    near = [SkillMeta(f"z/deploy-{index:02d}", f"deploy-{index:02d}", same.replace("staging", f"staging {index}"),
+                      hashlib.sha256(str(index).encode()).hexdigest()) for index in range(lint.MAX_NOTES_PER_SKILL + 5)]
+    notes, left_out = lint.counted([*copies, *near])
+    group = [note for note in notes if "identical SKILL.md" in note.message]
+    assert [(note.path, note.other_path) for note in group] == [("a/deploy", "b/deploy")]
+    assert len([note for note in notes if note.path == "a/deploy"]) == lint.MAX_NOTES_PER_SKILL
+    assert left_out["a/deploy"] == 6  # 25 overlap notes, 19 kept beside the group note

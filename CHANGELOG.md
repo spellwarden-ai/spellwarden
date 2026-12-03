@@ -82,8 +82,8 @@ links.
 a package hash, so a change behind a link changes the hash. Nothing else calls it; `judge` and `unpack_zip` are unchanged.
 
 Description lint: skills whose `SKILL.md` bytes are identical (one skill copied into several client folders) get no overlap note
-among them but one SW-LINT-004 note for the group, naming every folder (at most ten). `SkillMeta` gains an optional `digest`, which
-`to_dict` leaves out when it is None.
+among them but one SW-LINT-004 note for the group, naming every folder (at most ten), kept before any overlap note counts against
+the per-skill cap. `SkillMeta` gains an optional `digest`, which `to_dict` leaves out when it is None.
 
 Evidence: a fetch `credentials` mode is shown as written (`credentials: 'include'`, not `credentials: '***'`); every other value is
 masked as before.

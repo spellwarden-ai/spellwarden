@@ -113,7 +113,8 @@ def counted(skills: Sequence[SkillMeta], *, max_per_skill: int | None = MAX_NOTE
     single-skill notes (at most three) always fit under the cap; overlap notes past it are counted, never built. 1.30.0 (engine
     1.30.0 spec 5.20, D1): skills with the same non-None `digest` (byte-identical `SKILL.md`) form a group; no overlap pair is
     built between two members of one group, and each group of two or more gets one SW-LINT-004 note on its first path in sorted
-    order, naming the second as `other_path` and all of them (at most `MAX_GROUP_NAMED`) in the message."""
+    order, naming the second as `other_path` and all of them (at most `MAX_GROUP_NAMED`) in the message; it is added before any
+    overlap note, so the cap counts overlap notes out first."""
     notes = [note for skill in skills for note in single(skill)]
     kept = {skill.path: 0 for skill in skills}
     for note in notes:
@@ -132,6 +133,12 @@ def counted(skills: Sequence[SkillMeta], *, max_per_skill: int | None = MAX_NOTE
         if skill.digest is not None:
             groups.setdefault(skill.digest, set()).add(skill.path)
     group_of = {path: digest for digest, paths in groups.items() if len(paths) > 1 for path in paths}
+    # 1.30.0 review 2, F-j: the group notes go first, right after the single-skill notes (at most three, under any cap of four or
+    # more), so the per-skill cap never leaves a group note only counted in `left_out`
+    for paths in groups.values():
+        if len(paths) > 1:
+            ordered = sorted(paths)
+            add(ordered[0], ordered[1], _identical(ordered))
     sets = [(skill.path, words(skill.description)) for skill in skills]
     for index, (left_path, left_words) in enumerate(sets):
         for right_path, right_words in sets[index + 1:]:
@@ -142,10 +149,6 @@ def counted(skills: Sequence[SkillMeta], *, max_per_skill: int | None = MAX_NOTE
                 percent = int(score * 100)
                 add(left_path, right_path, _overlap(percent))
                 add(right_path, left_path, _overlap(percent))
-    for paths in groups.values():
-        if len(paths) > 1:
-            ordered = sorted(paths)
-            add(ordered[0], ordered[1], _identical(ordered))
     notes.sort(key=lambda note: (note.path, note.id, note.other_path or ""))
     return notes, left_out
 
