@@ -2029,68 +2029,18 @@ def _allowlist_declared(package: Package) -> bool:
 # options are too many to read safely and the fetch markers name no wget. SW-SKL-019 reads as 1.28.0 did.
 
 
-# 1.30.0 (spec 5.10, A10): a web-fetch tool named as the quoted value of a `name` or `type` key in a one-line object that also sets
-# `enabled` to false is turned off. Hand-pass flag 12: one `enabled` in the object, no word character, `-` or `_` before it, and the
-# literal false followed by `,` or `}` (an expression keeps the finding)
-_TOOL_NAME_KEY = re.compile(r"""[\s,{]["']?(?:name|type)["']?\s*[:=]\s*$""")
-_TURNED_OFF = re.compile(r"""(?<![\w.-])["']?enabled["']?\s*[:=]\s*(?:false|False)\s*[,}]""")
-# Review 2, F-h: an object that holds a comment, a spread, an escape or a second `enabl` (any case: `enable\u0064`, `reEnable`)
-# may turn the tool back on, so it keeps the finding; a dotted key (`"x.enabled"`) is no `enabled` key
-_TURNED_OFF_REFUSED = ("/*", "//", "...", "\\")
-
-
-def _tool_turned_off(line: str, match: re.Match) -> bool:
-    """A10: `match` (`web_fetch` or `WebFetch`) is the whole quoted value of a `name` or `type` key inside the `{ ... }` around it on
-    the line (the nearest `{` before, the first `}` after, no other brace between), and that object sets `enabled` to false."""
-    start, end = match.start(), match.end()
-    if match.group(0) not in ("web_fetch", "WebFetch") or start == 0 or end >= len(line):
-        return False
-    quote = line[start - 1]
-    if quote not in "\"'" or line[end] != quote:
-        return False
-    opened, closed = line.rfind("{", 0, start), line.find("}", end)
-    if opened == -1 or closed == -1 or line.find("}", opened, start) != -1 or line.find("{", end, closed) != -1:
-        return False
-    return (_TOOL_NAME_KEY.search(line, opened, start - 1) is not None
-            and _TURNED_OFF.search(line, opened, closed + 1) is not None
-            and line[opened:closed].lower().count("enabl") == 1
-            and not any(mark in line[opened:closed + 1] for mark in _TURNED_OFF_REFUSED))
-
-
-def _fetches(line: str) -> tuple[re.Match | None, list[tuple[int, str]], list[tuple[int, str]]]:
-    """`(first, firing, skipped)`: the first `_FETCH_MARKER` match of the line that `_tool_turned_off` does not excuse (past
-    `_CHECKS_PER_LINE`, the next one), and the `construct` keys of every such match and of every match it excused."""
-    first: re.Match | None = None
-    firing: list[tuple[int, str]] = []
-    skipped: list[tuple[int, str]] = []
-    for count, match in enumerate(_FETCH_MARKER.finditer(line)):
-        if count >= _CHECKS_PER_LINE:
-            first = first or match
-            firing.append(BOUND)
-            break
-        key = construct(line, match.start(), match.end())
-        if _tool_turned_off(line, match):
-            skipped.append(key)
-            continue
-        first = first or match
-        firing.append(key)
-    return first, firing, skipped
-
-
+# 1.30.0: A10 (a web-fetch tool turned off in a one-line object) is withdrawn after two independent reviews of the hand pass:
+# bypassed by an object merged or spread into one that turns the tool back on, by a key outside the object and by an order to
+# set the value to true. SW-SKL-019 reads as 1.29.1 did.
 def _skl_019(package: Package) -> Iterator[Finding]:
     if _allowlist_declared(package):
         return
     for unit in package.text_files:
         lines = unit.lines
         for number, line in enumerate(lines, start=1):
-            if not _FETCH_MARKER.search(line):
-                continue
-            match, firing, skipped = _fetches(line)
+            match = _FETCH_MARKER.search(line)
             if not match:
-                excuse(package, "SW-SKL-019", unit.path, number, skipped)  # 1.30.0 (A10): a web-fetch tool turned off
                 continue
-            if isinstance(package, View) and carried(package, "SW-SKL-019", unit.path, number, firing):
-                continue  # review 2, F-b: the folded view's reading of a construct the text as written excused
             if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
                 continue
             nearby = lines[max(0, number - 3):number + 2]

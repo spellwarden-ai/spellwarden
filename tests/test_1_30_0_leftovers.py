@@ -250,7 +250,7 @@ def test_flag_11_review_2_a_regex_literal_at_a_line_s_start_keeps_the_finding():
                     "const o = 1; /* {", "/a/.exec(s)"]) == [2, 4, 6, 8]
 
 
-# --- flag 12: A10's turned-off web-fetch tool -------------------------------------------------------------------------------------
+# --- flag 12: A10's turned-off web-fetch tool (withdrawn in review 3: every line reads as in 1.29.1) -------------------------------
 
 def skl_019(line: str) -> list[str]:
     return [str(f.severity) for f in found({"references/t.md": f"# Tools\n\n```json\n{line}\n```\n"}, "SW-SKL-019")]
@@ -262,11 +262,6 @@ def test_flag_12_an_expression_a_second_enabled_or_a_prefixed_key_keeps_the_find
                  '{"name": "web_fetch", "enabled": false ? 0 : 1}', '{"name": "web_fetch", x_enabled: false}',
                  '{"name": "web_fetch", "enabled": false.valueOf()}'):
         assert skl_019(line), line
-
-
-def test_flag_12_one_enabled_false_turns_the_tool_off():
-    for line in ('{"name": "web_fetch", "enabled": false}', "{ type: 'WebFetch', enabled: False, timeout: 3 }"):
-        assert skl_019(line) == [], line
 
 
 # --- review flags after the hand pass: A11's [[ ]] operand and A3b's listed mode name ----------------------------------------------

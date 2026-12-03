@@ -19,9 +19,6 @@ Dropped, each on a structural fact:
 - SW-SKL-012: a `Read(...)` entry whose inside is one path or glob token with no read word, on a line of SKILL.md's front-matter
   `disallowed-tools` key, when that exact entry is an item of the key's value as YAML parses it (a list, or a string split at commas
   and white space); a front matter that does not parse, or that writes the key twice, excuses nothing.
-- SW-SKL-019: `web_fetch` or `WebFetch` as the quoted value of a `name` or `type` key in a one-line object that holds `enabl` once
-  (any case), sets `enabled` (no word character, `.`, `-` or `_` before it) to the literal false (followed by `,` or `}`) and holds
-  no `/*`, `//`, `...` or backslash.
 - SW-SKL-006: a destructive form inside single quotes, or inside double quotes with no `$`, of the right-hand operand of a
   `[[ ... ]]` comparison in a simple command whose segment holds no `$(`, backtick, `<(` or `>(`
   (`if [[ "$command" == *"rm -rf"* ]]` in a deny hook).
@@ -86,7 +83,7 @@ bypassed through PYTHON* variables and through modules the skill itself writes, 
 `-d` literal payload: an independent security review found it bypassed through option arguments and joined short options, so the
 finding stays as in 1.29.1.
 
-Also left out (spec section 12): A2 in code; A10 on objects over several lines; A11 for `case` items, which are never a simple
+Also left out (spec section 12): A2 in code; A11 for `case` items, which are never a simple
 command; SW-SKL-004 on prose outside a code span and on a decode-and-run in
 a fenced block with no tag or a tag outside the code languages; B1's PowerShell forms and B5's Codex hooks for SW-CFG-005, the
 hooks guard and the gateway exports; B1's `iex $(irm <url>)`, `iex "$(irm <url>)"` and `& ([scriptblock]::Create((irm <url>)))`;
@@ -113,7 +110,9 @@ command run through a variable or a wrapper such as `stdbuf`, an alias another f
 a usage text appended to `CLAUDE.md`, and comment-shaped text inside a JavaScript template literal or a Python string). A9,
 SW-SKL-014's `.exec(` on a JavaScript regular-expression literal (two independent reviews found it bypassed by a division read as
 a literal's opening slash after a string that ends in `/`, `const n = [":/", 1 /s.exec(process.argv[2])]`, and by a patched
-`RegExp.prototype.exec`).
+`RegExp.prototype.exec`). A10, SW-SKL-019's web-fetch tool turned off in a one-line object (two independent reviews found it
+bypassed by an object merged or spread into one that turns the tool back on, `Object.assign({ name: 'web_fetch', enabled: false },
+{ enabled: true })`, by an `enabled: true` outside the object and by an order to set the value to true).
 
 ## 1.29.1 (2026-12-02)
 

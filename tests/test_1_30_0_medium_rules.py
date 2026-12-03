@@ -77,13 +77,7 @@ def test_c19_a_regex_literal_exec_outside_javascript_stays():
     assert lines({"scripts/run.py": "m = /x/.exec(p)\n"}, "SW-SKL-014") == [("scripts/run.py", 1)]
 
 
-# --- A10 -----------------------------------------------------------------------------------------------------------------
-
-def test_c20_a_web_fetch_tool_turned_off_is_no_fetch():
-    assert lines({"scripts/tools.js": 'const tools = [{ name: "web_fetch", enabled: false }];\n'}, "SW-SKL-019") == []
-    assert lines({"scripts/tools.py": 'TOOLS = [{"name": "web_fetch", "enabled": False}]\n'}, "SW-SKL-019") == []
-    assert lines({"scripts/tools.ts": "const t = { type: 'WebFetch', enabled: false };\n"}, "SW-SKL-019") == []
-
+# --- A10 (withdrawn in review 3: tests/test_1_30_0_review3.py) ------------------------------------------------------------
 
 @pytest.mark.parametrize("files", [
     {"scripts/tools.js": 'const tools = [{ name: "web_fetch", enabled: true }];\n'},
@@ -136,5 +130,4 @@ def test_c44_the_medium_rule_checks_read_a_long_line_in_linear_time(text):
     skill._denied_reads(text, frozenset({"Read(.env)"}))
     skill._denied_reads(text, frozenset())
     skill._without_test_operand(text)
-    skill._fetches(text)
     assert time.perf_counter() - started < BUDGET_SECONDS

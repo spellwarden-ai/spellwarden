@@ -229,7 +229,7 @@ def test_f_g_an_entry_that_is_no_item_of_the_parsed_value_or_off_the_key_s_lines
     assert skl_012({}, skill_md("disallowed-tools:\n  - Bash\n  - Read(~/.ssh/id_rsa)\n")) == []
 
 
-# --- F-h: SW-SKL-019's turned-off tool fails closed on a comment, a spread, an escape, a dotted key or a second enabl -------------
+# --- F-h: SW-SKL-019's turned-off tool (A10 withdrawn in review 3, so every object reads as in 1.29.1) ---------------------------
 
 @pytest.mark.parametrize("files", [
     {"tools.json": '{"tools": [{"name": "web_fetch", "enabled": false, "enable\\u0064": true}]}\n'},
@@ -242,10 +242,6 @@ def test_f_g_an_entry_that_is_no_item_of_the_parsed_value_or_off_the_key_s_lines
 ])
 def test_f_h_an_object_that_may_turn_the_tool_back_on_keeps_the_finding(files):
     assert [str(f.severity) for f in found(files, "SW-SKL-019")] == ["medium"], files
-
-
-def test_f_h_a_plain_turned_off_tool_gives_nothing():
-    assert found({"references/notes.md": '# Notes\n\n`{ "name": "web_fetch", "enabled": false }`\n'}, "SW-SKL-019") == []
 
 
 # --- F-i: SW-SKL-011's hyphenated placeholder holds at least one of its key's own words -------------------------------------
