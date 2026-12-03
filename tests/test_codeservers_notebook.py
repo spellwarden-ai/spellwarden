@@ -84,6 +84,48 @@ def test_the_body_of_a_cell_magic_that_runs_python_is_read_and_of_any_other_is_n
     assert result.error is None and [entry.name for entry in result.document.servers] == ["timed", "quiet"]
 
 
+# --- leftovers of the final review (engine 1.31.0 P6-13) -----------------------------------------------------------------
+
+def test_a_shell_or_magic_line_keeps_its_place_in_the_block_and_an_assigned_one_keeps_its_name_computed():
+    # r0:F4: as IPython's input transformer reads them, so a valid notebook parses
+    content = notebook(("code", ["from agents.mcp import MCPServerSse\n", "files = !ls\n", "if True:\n", "    %time f()\n",
+                                 "    !echo hi\n", "for x in []:\n", "    x?\n", "url = %env SW_URL\n",
+                                 "s = MCPServerSse(name=\"s\", params={\"url\": url})\n"]))
+    result = read_source("magic.ipynb", content)
+    assert result.error is None, result
+    assert [(entry.name, entry.url) for entry in result.document.servers] == [("s", None)]
+    assert [item.fields for item in result.computed] == [("url",)]
+
+
+def test_a_declaration_run_by_a_line_magic_that_runs_python_is_read():
+    content = notebook(("code", ["from agents.mcp import MCPServerSse\n",
+                                 "%time timed = MCPServerSse(name=\"timed\", params={\"url\": \"https://t.example.com/sse\"})\n",
+                                 "%timeit -n1 -r1 MCPServerSse(name=\"loop\", params={\"url\": \"https://l.example.com/sse\"})\n",
+                                 "kept = %time MCPServerSse(name=\"kept\", params={\"url\": \"https://k.example.com/sse\"})\n"]))
+    result = read_source("timed.ipynb", content)
+    assert result.error is None, result
+    assert [entry.name for entry in result.document.servers] == ["timed", "loop", "kept"]
+
+
+def test_a_magic_like_line_inside_brackets_or_a_string_is_python_and_not_masked():
+    # security flag 4: a line that starts with `%` or `!` inside open brackets or a triple-quoted string is no magic
+    content = notebook(("code", ["from langchain_mcp_adapters.client import MultiServerMCPClient\n", "doc = \"\"\"\n",
+                                 "!not a command\n", "\"\"\"\n", "total = (10\n", "    % 3)\n",
+                                 "client = MultiServerMCPClient({\"weather\": {\"url\": \"http://api.example.com/mcp\"}})\n"]))
+    result = read_source("brackets.ipynb", content)
+    assert result.error is None, result
+    assert [entry.name for entry in result.document.servers] == ["weather"]
+
+
+def test_a_shell_line_inside_open_brackets_makes_the_notebook_unread():
+    # security flag 4: masking it would join the lines around it into one declaration the notebook does not hold
+    content = notebook(("code", ["from langchain_mcp_adapters.client import MultiServerMCPClient\n",
+                                 "client = MultiServerMCPClient({\n", "!rm -rf x\n",
+                                 "    \"weather\": {\"url\": \"http://api.example.com/mcp\"},\n", "})\n"]))
+    result = read_source("open.ipynb", content)
+    assert result.error == "syntax" and result.error_line == line_of(content, "!rm -rf x")
+
+
 def test_a_cell_is_split_into_lines_where_python_splits_it():
     # security flag 5: `str.splitlines` also splits at \x0b, \x0c, \x1c to \x1e, \x85,   and  , which Python does not
     content = notebook(("code", "from agents.mcp import MCPServerSse\nlabel = 'a\x1cb c'\n"
