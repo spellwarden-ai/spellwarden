@@ -14,7 +14,7 @@ from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.deadline import Deadline, Meter
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.identity import package_files, package_sha256
+from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Finding, Location, SignatureOutcome, SkillMeta,
     SkillScanResult,
@@ -160,7 +160,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        max_per_rule: int = 100, org_rule_budget: OrgRuleBudget | None = None,
                        nested_roots: Iterable[str] = (), kind: str = "skill",
                        markdown_paths: Collection[str] = frozenset(),
-                       normalise: bool | Collection[str] = True, deadline: Deadline | None = None) -> SkillScanResult:
+                       normalise: bool | Collection[str] = True, directory_links: Sequence[tuple[str, str]] = (),
+                       deadline: Deadline | None = None) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -175,9 +176,16 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     findings, each quoting the line as written. `deadline` (1.24.0) is a `deadline.Deadline`, one for every package of a scan:
     when its clock reaches it the call raises `deadline.TimeLimit` (naming the file and the stage) and returns nothing for the
     package, the fourth exception it can raise beside the two above and `ValueError`. The clock is read before each file, view
-    and rule and once for every 64 KiB of line text read; without `deadline` nothing changes."""
+    and rule and once for every 64 KiB of line text read; without `deadline` nothing changes. `directory_links` (1.30.1, engine
+    1.30.1 spec 5.1.3) are the directory links the caller accepted (`archive_links.judge`'s, or a discovery's), `(link, target
+    directory)` in the names of `files`: with them the result's `sha256` and `package_sha256` are the hosted registry's folded
+    hashes (`identity.package_hashes`), relative to `root` and over the files under `root` only, computed before any file is
+    read; an `identity.LinkRefused` (a `ValueError`) propagates and nothing is judged. Without them (the default) both are as
+    before, byte for byte."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
+    nested_roots = tuple(nested_roots)
+    folded = package_hashes(files, root, nested_roots, directory_links) if directory_links else None
     steps = normalisation_steps(normalise)
     time_meter = Meter(deadline) if deadline is not None else None
     if time_meter is not None:
@@ -199,14 +207,19 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         time_meter.stage = "judging"
     retained, truncated = run_rules(ordered, package, max_findings=max_findings,
                                     max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
-    identified = package_files(files, root, nested_roots)
+    if folded is None:
+        identified = package_files(files, root, nested_roots)
+        sha256 = canonical_sha256(files)
+        package_hash = None if identified.unhashable else package_sha256(identified.files)
+    else:
+        sha256, package_hash = folded.sha256, folded.package_sha256
     # Phase 4 batch B spec 11.4: the single-skill notes of the description lint; an instruction file has no description to lint
     notes = (tuple(lint.single(SkillMeta(root.strip("/"), package.metadata.name, package.metadata.description)))
              if kind == "skill" else ())
     return SkillScanResult(
-        findings=tuple(retained), truncated=truncated, sha256=canonical_sha256(files), metadata=package.metadata,
+        findings=tuple(retained), truncated=truncated, sha256=sha256, metadata=package.metadata,
         files_scanned=package.files_scanned, rules_version=RULES_VERSION, scanner_version=__version__,
-        package_sha256=None if identified.unhashable else package_sha256(identified.files),
+        package_sha256=package_hash,
         org_rules_incomplete=tuple(sorted(meter.incomplete)), lint=notes,
     )
 
