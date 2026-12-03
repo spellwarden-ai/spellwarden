@@ -481,7 +481,17 @@ def _tables_not_read(document: dict) -> tuple[str, ...]:
 
 
 def _package_headers(text: str) -> list[int]:
-    return [text.count("\n", 0, match.start()) + 1 for match in re.finditer(r"^\[\[package\]\][ \t]*$", text, re.M)]
+    """The 1-based line of each `[[package]]` header, in one pass with a running newline count (security flag 1: counting from
+    the start for each header grew with the square of the file). More than `MAX_ENTRIES` headers is `too_many_entries`."""
+    lines: list[int] = []
+    line, offset = 1, 0
+    for match in re.finditer(r"^\[\[package\]\][ \t]*$", text, re.M):
+        line += text.count("\n", offset, match.start())
+        offset = match.start()
+        lines.append(line)
+        if len(lines) > MAX_ENTRIES:
+            raise _Refusal("too_many_entries")
+    return lines
 
 
 def _uv_lock(path: str, text: str) -> ManifestRead:

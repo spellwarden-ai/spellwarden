@@ -5,7 +5,12 @@ package names only."""
 from __future__ import annotations
 
 import json
+import os
+import time
 
+import pytest
+
+from spellwarden_scan import manifests
 from spellwarden_scan.manifests import read_manifest
 
 
@@ -107,3 +112,25 @@ def test_a_poetry_table_with_python_only_or_none_is_nothing_left_unread():
     result = read_manifest("pyproject.toml", text.encode())
     assert deps(result) == [("sw-fixture-left", "1.2.0", 3)] and result.not_read == ()
     assert read_manifest("pyproject.toml", b'[tool.pdm]\ndistribution = true\n').not_read == ()
+
+
+# --- security flags 1-4 ----------------------------------------------------------------------------------------------------------
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+
+
+@pytest.mark.parametrize("name, head", [("poetry.lock", ""), ("uv.lock", "version = 1\n\n")])
+def test_flag_1_a_lock_of_49000_packages_numbers_its_headers_in_linear_time(name, head):
+    """Each `[[package]]` header counted the newlines from the start of the file: 49,000 packages (3 MB) took 20 seconds here;
+    one running count takes well under one."""
+    source = "" if name == "poetry.lock" else 'source = { registry = "https://pypi.org/simple" }\n'
+    text = head + "".join(f'[[package]]\nname = "sw-fixture-p{i}"\nversion = "1.0.{i}"\n{source}\n' for i in range(49_000))
+    started = time.perf_counter()
+    result = read_manifest(name, text.encode())
+    assert time.perf_counter() - started < 3.0 * SPEED_FACTOR
+    assert len(result.dependencies) == 49_000 and result.dependencies[-1].line == text.count("\n") - 3 - bool(source)
+
+
+def test_flag_1_more_package_headers_than_the_cap_are_refused():
+    text = "".join(f'[[package]]\nname = "p{i}"\nversion = "1"\n' for i in range(manifests.MAX_ENTRIES + 1))
+    assert read_manifest("poetry.lock", text.encode()).error == "too_many_entries"
