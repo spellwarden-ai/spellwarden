@@ -21,7 +21,8 @@ named. A copy below the directory where its own ecosystem keeps vendored or buil
 the same ecosystem stands in a directory above that copy directory, which governs it; with none above, the copy is named, so
 third-party code without its root manifest and a project of your own in a directory called `vendor` or `target` are never left
 out. A symbolic link with one of these names is named the same way and never followed, wherever it
-leads. At most 50 such notices are written, then one with the count of the rest by ecosystem. The notices are free text:
+leads. At most 10 such notices are written, then one with the count of the rest by ecosystem, within 300
+characters, so the connected upload's 50 notices keep room for the others. The notices are free text:
 the report schema, the hosted contract and connected mode do not change, SW-DEP findings are unaffected, and the baseline judges
 each file as before (these files hold no SW-DEP finding).
 

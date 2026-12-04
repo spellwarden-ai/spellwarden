@@ -292,7 +292,7 @@ def _declared(every: Collection[str], too_large: Collection[str], read: Callable
     return found
 
 
-MAX_ECOSYSTEM_NOTICES = 50  # 1.31.1: `osv_not_looked_up` notices for files of unread ecosystems, then one with the count left out
+MAX_ECOSYSTEM_NOTICES = 10  # 1.31.1 (review F4): notices for files of unread ecosystems, then one with the count left out
 # 1.31.1: the ecosystems the lookup does not read: (the words a notice names, exact base names, base-name suffixes compared in
 # lower case, the directory segments that hold that ecosystem's vendored or built copies: a file below one is hidden only under
 # a file of the same ecosystem in a directory above it, which governs the copy (review F2))

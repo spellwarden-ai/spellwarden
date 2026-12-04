@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import pytest
 from conftest import git, write_tree
@@ -135,3 +136,39 @@ def test_f3_in_a_scan(tmp_path, run_cli, database):
     _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert [path for path, _message in unread(report)] == ["Directory.packages.props", "Pom.xml", "gemfile"]
     assert report["dependencies"]["complete"] is False
+
+
+# --- F4: the cap leaves room for every other notice in the connected upload ------------------------------------------------------
+
+def test_f4_ten_notices_then_one_count_that_fits_the_upload(tmp_path, run_cli, database):
+    from spellwarden_cli import connected, manifest_files
+
+    from spellwarden_cli import dependencies
+
+    assert manifest_files.MAX_ECOSYSTEM_NOTICES == 10 < connected.LIST_MAX and dependencies.MESSAGE_MAX == connected.MESSAGE_MAX
+    names = ["go.mod", "Cargo.toml", "Gemfile", "composer.json", "pom.xml", "App.csproj", "Package.swift", "pubspec.yaml", "mix.exs",
+             "deno.json", "environment.yml"]
+    files = {f"a{index:02}/go.sum": "x\n" for index in range(10)}  # the ten shown
+    files.update({f"z{index:02}/{name}": "x\n" for index, name in enumerate(names * 3)})  # the rest, of eleven ecosystems
+    root = write_tree(tmp_path / "repo", files)
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    notices = unread(report)
+    assert len(notices) == 11 and {path for path, _message in notices} - {""} == {f"a{index:02}/go.sum" for index in range(10)}
+    (count,) = [message for path, message in notices if path == ""]
+    assert len(count) <= connected.MESSAGE_MAX, count
+    assert count.startswith("33 more files of ecosystems the lookup does not read (")
+    assert count.endswith(") are not looked up; they may name packages with known vulnerabilities")
+    assert "Go modules 3" in count and report["dependencies"]["complete"] is False
+    listed = re.sub(r" of \d+ other ecosystems?", "", count[count.index("(") + 1:count.index(")")])
+    assert " other ecosystem" in count  # eleven ecosystems do not fit: the last are counted together
+    assert sum(int(word) for word in listed.replace(",", " ").split() if word.isdigit()) == 33  # every file is counted
+
+
+def test_f4_the_count_notice_of_one_ecosystem_is_plain():
+    from spellwarden_cli.dependencies import _other_ecosystems, _Collected
+
+    collected, notices = _Collected(), []
+    _other_ecosystems([(f"d{index:02}/go.mod", "Go modules") for index in range(11)], collected, notices)
+    assert collected.unread_sources == 11 and len(notices) == 11
+    assert notices[-1].message == ("1 more file of ecosystems the lookup does not read (Go modules 1) is not looked up; it may name "
+                                   "packages with known vulnerabilities")
