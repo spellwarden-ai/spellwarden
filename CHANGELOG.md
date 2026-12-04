@@ -59,6 +59,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   leniency only), so `==0.0.1.0` matches a record listing `0.0.1` (review osv M4).
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
+- Limits: the manifests a scan holds are capped at 256 MiB in all, the files `-r` names included and read one at a time; past
+  it the rest are not read (`dependencies_limit`, exit 2; review osv m6).
 - Limits: a workspace file with more than 1,000 member patterns, one longer than 1,024 characters, more than 64 KiB of patterns
   or more than 1,024 `?` in all covers no member (its
   members' `package.json` count as without a lock); the patterns are matched in linear time and `--time-limit` covers finding

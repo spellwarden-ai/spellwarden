@@ -446,3 +446,24 @@ def test_m5_an_unread_malicious_record_is_said_to_stay_critical(tmp_path, run_cl
     assert [n["message"] for n in report["notices"] if n["code"] == "osv_record_unread"] == [
         "the record MAL-2099-0010 could not be read from OSV.dev; its finding is kept at critical, as every malicious-package "
         "finding is"]
+
+
+# --- m6: a total cap on the manifest bytes a scan holds ------------------------------------------------------------------------
+
+def test_m6_manifests_past_the_total_cap_are_unread(monkeypatch):
+    monkeypatch.setattr(manifest_files, "MAX_MANIFEST_BYTES", 20)
+    files = {"a/requirements.txt": b"sw-fixture-a==1.0\n", "b/requirements.txt": b"sw-fixture-b==1.0\n",
+             "c/requirements.txt": b"sw-fixture-c==1.0\n"}
+    result = manifest_files.collect(set(files), files.get, set())
+    assert [m.path for m in result.files] == ["a/requirements.txt"] and result.unread == 2
+    assert [(e.code, e.path) for e in result.errors] == [("dependencies_limit", "b/requirements.txt")]
+    assert result.errors[0].message.startswith("the dependency manifests reach 0 MiB; 2 files not looked up")
+
+
+def test_m6_included_files_count_toward_the_cap_and_are_held_one_at_a_time(tmp_path, run_cli, database, monkeypatch):
+    monkeypatch.setattr(manifest_files, "MAX_MANIFEST_BYTES", 40)
+    root = write_tree(tmp_path / "repo", {"requirements.txt": "-r one.txt\n-r two.txt\n", "one.txt": "sw-fixture-a==1.0\n",
+                                          "two.txt": "sw-fixture-b==1.0\n"})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 2 and [(e["code"], e["path"]) for e in report["errors"]] == [("dependencies_limit", "two.txt")]
+    assert report["dependencies"]["complete"] is False

@@ -24,7 +24,7 @@ from spellwarden_scan.rules.dependency import finding_fingerprint
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
 from spellwarden_scan.scan import evaluate_dependencies
 
-from spellwarden_cli import paths
+from spellwarden_cli import manifest_files, paths
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.files import FILE_MAX
 from spellwarden_cli.report import Notice, ReportFinding
@@ -147,13 +147,14 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
     fileset = found.fileset
     listed = fileset.paths() if fileset is not None else frozenset()
     too_large = frozenset(fileset.too_large) if fileset is not None else frozenset()
-    queue: list[tuple[str, bytes, str | None]] = [(m.path, m.content, m.format) for m in found.manifests]
+    queue: list[tuple[str, bytes | None, str | None]] = [(m.path, m.content, m.format) for m in found.manifests]
+    budget = manifest_files.MAX_MANIFEST_BYTES - sum(len(m.content) for m in found.manifests)  # review osv m6
     locks_of = {m.path: m.locks for m in found.manifests if m.locks}  # review osv M5: a manifest a lock beside it covers
     held: dict[str, set[str]] = {}  # every file read -> the normalised names it holds an entry for
     pending: list[tuple[str, ManifestRead]] = []  # the covered manifests, compared with their locks once all are read
     seen = {path for path, _content, _format in queue}
     for item, named, document in launch_files:
-        _include("", named, listed, too_large, fileset, seen, queue, collected, notices, errors,
+        _include("", named, listed, too_large, seen, queue, collected, notices, errors,
                  option="--with-requirements", where=item, owner=document)
     index = 0
     while index < len(queue):
@@ -169,6 +170,24 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
                                  "with `exclude` in .spellwarden/config.yml, or raise --time-limit"))
             break
         queue[index - 1] = (path, b"", as_format)  # read once: not held for the rest of the phase
+        if content is None:  # a file named by -r or --with-requirements
+            try:
+                content = fileset.read(path) if budget >= 0 else None
+            except (OSError, paths.UnsafePath, paths.TooLarge) as error:
+                collected.partial.add(path)
+                collected.unread_sources += 1
+                errors.append(Notice("unreadable", path, f"cannot be read ({type(error).__name__}); not looked up, so the scan "
+                                     f"is incomplete: {WAY_OUT}"))
+                continue
+            budget -= len(content) if content is not None else 0
+            if content is None or budget < 0:
+                collected.partial.add(path)
+                collected.unread_sources += 1
+                errors.append(Notice("dependencies_limit", path, f"the dependency manifests a scan holds reach "
+                                     f"{manifest_files.MAX_MANIFEST_BYTES // 2**20} MiB; not looked up, so the scan is "
+                                     f"incomplete: {manifest_files.WAY_OUT}"))
+                budget = -1
+                continue
         result = read_manifest(path, content, as_format=as_format)
         kind = as_format or manifest_format(path)
         if result.error is not None:
@@ -212,7 +231,7 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
                 collected.unread_sources += 1
                 notices.append(Notice("osv_not_looked_up", path, f"{declared}: not read, so what it names is not looked up"))
         for named in result.includes:
-            _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
+            _include(path, named, listed, too_large, seen, queue, collected, notices, errors)
     for path, result in pending:
         _against_locks(path, result, locks_of[path], held, collected, notices, _item_of(path, found.skills))
 
@@ -253,7 +272,7 @@ def _against_locks(path: str, result: ManifestRead, locks: Sequence[str], held: 
                               "looked up"))
 
 
-def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], queue: list, collected: _Collected,
+def _include(base: str, named: str, listed, too_large, seen: set[str], queue: list, collected: _Collected,
              notices: list[Notice], errors: list[Notice], *, option: str = "-r", where: str | None = None,
              owner: str | None = None) -> None:
     """Queues the requirements file `named` (by `-r` in the file `base`, or by `--with-requirements` in a launch, whose notice
@@ -279,15 +298,7 @@ def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], 
     if target in seen:
         return
     seen.add(target)
-    try:
-        content = fileset.read(target)
-    except (OSError, paths.UnsafePath, paths.TooLarge) as error:
-        collected.partial.add(target)
-        collected.unread_sources += 1
-        errors.append(Notice("unreadable", target, f"cannot be read ({type(error).__name__}); not looked up, so the scan is "
-                             f"incomplete: {WAY_OUT}"))
-        return
-    queue.append((target, content, "requirements"))
+    queue.append((target, None, "requirements"))  # read when its turn comes (review osv m6: one held at a time)
 
 
 def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,

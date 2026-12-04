@@ -19,6 +19,7 @@ from spellwarden_scan.manifests import manifest_format, workspace_globs
 from spellwarden_cli.report import Notice
 
 MAX_MANIFESTS = 1000
+MAX_MANIFEST_BYTES = 256 * 2**20  # review osv m6: the manifests a scan holds in all, as framework code's 256 MiB
 VENDORED = frozenset({"node_modules", ".venv", "venv", "__pycache__"})
 WAY_OUT = "leave files out with `exclude` in .spellwarden/config.yml"
 
@@ -322,20 +323,28 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
         return ManifestCollection(oversize=oversize, lockless=tuple(lockless), declared=declared,
                                   errors=(Notice("dependencies_limit", "", message),), unread=len(chosen) + len(oversize))
     files = []
+    size = 0
     for index, path in enumerate(chosen):
         if deadline is not None and deadline.expired():
             left = len(chosen) - index
             return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + left, declared=declared,
                                       errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
         content = read(path)
+        if content is not None and size + len(content) > MAX_MANIFEST_BYTES:  # review osv m6: the rest are not read
+            left = len(chosen) - index
+            message = (f"the dependency manifests reach {MAX_MANIFEST_BYTES // 2**20} MiB; {_files(left)} not looked up, so "
+                       f"the scan is incomplete: {WAY_OUT}")
+            return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + left, declared=declared,
+                                      errors=(Notice("dependencies_limit", path, message),))
         if content is not None:
+            size += len(content)
             files.append(ManifestFile(path, content, locked[path],
                                       "package-json" if posixpath.basename(path) == "package.json" else None))
     return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + len(chosen) - len(files),
                               declared=declared)
 
 
-__all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest",
+__all__ = ["MAX_MANIFESTS", "MAX_MANIFEST_BYTES", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest",
            "manifest_named", "python_locks",
            "vendored",
            "workspace_matcher", "MAX_WORKSPACE_PATTERNS", "MAX_PATTERN_LENGTH", "MAX_PATTERN_CHARACTERS",
