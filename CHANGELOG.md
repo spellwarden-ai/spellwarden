@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.31.1 (2026-12-04)
+## 1.31.1 (2026-12-05)
 
 Rules version 2026.12.5 (70 rules), unchanged: no rule, rule id, title or default severity changes, and no finding is added or
 dropped. A patch of the dependency lookup of 1.31.0 and of the README.
