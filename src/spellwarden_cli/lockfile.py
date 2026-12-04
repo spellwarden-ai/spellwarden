@@ -15,7 +15,11 @@ a text or dropped a schema in it, as the hosted product compares; such a kind is
 probe keeps them, with the notice `probe_list_incomplete` (a change past the cut is not seen).
 
 1.16.2 (README "Limits"): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
-`lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning."""
+`lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning.
+
+1.31.0 (engine 1.31.0 spec 6.9, 6.11): `spellwarden lock --approve ITEM` (`approve.py`) starts a configured stdio server, reads
+every definition it sends and pins them as an `mcp-tools` item of format 2 (`spellwarden_scan.pins`), which `lock` and
+`lock --probe` keep like any other pin; `lock --probe` still writes format 1 for remote servers."""
 from __future__ import annotations
 
 import argparse
@@ -26,29 +30,23 @@ import sys
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 
-from spellwarden_scan import RuleSet, canonical_sha256, toolhash
+from spellwarden_scan import RuleSet, __version__, canonical_sha256, toolhash
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.model import PluginSource
 
-from spellwarden_cli import commands, discover, escape, files, paths
+from spellwarden_cli import commands, discover, escape, files, lockread
 from spellwarden_cli.baseline import BASELINE_PATH
 from spellwarden_cli.discover import Discovery
-from spellwarden_cli.report import LOCK_ITEM_KINDS, LockState, Notice, ProbeReport
+from spellwarden_cli.lockread import KINDS  # noqa: F401 (re-exported: tests/cli/test_lockfile.py reads lockfile.KINDS)
+from spellwarden_cli.lockread import LOCK_PATH, LOCK_VERSION, PIN_KIND, LockUnreadable, read_lock
+from spellwarden_cli.report import LockState, Notice, ProbeReport
 from spellwarden_cli.settings import CONFIG_PATH
 
-LOCK_PATH = ".spellwarden/lock.json"
-LOCK_VERSION = 1
-# The item kinds `compute_lock` writes; a stored lock holding any other kind is unreadable (spec 6.6, 6.13).
-KINDS = frozenset(LOCK_ITEM_KINDS)
 # The scanner's own files, by exact scan-root path. Nothing else under `.spellwarden/` is left out of a hash: a root
 # SKILL.md may run `.spellwarden/setup.sh`, and that script is skill content (r0:F5).
 OWN_FILES = frozenset({LOCK_PATH, BASELINE_PATH, CONFIG_PATH})
-PIN_KIND = "mcp-tools"
+# `lock --probe` writes pins of format 1; `lock --approve` (1.31.0) writes format 2 (`spellwarden_scan.pins`).
 PIN_FORMAT = 1
-
-
-class LockUnreadable(ValueError):
-    """The lock file exists but cannot be used (spec 6.6: exit 2)."""
 
 
 def _status(error: str | None) -> str:
@@ -126,6 +124,9 @@ def compute_lock(found: Discovery) -> dict:
     for skill in found.skills:
         items.append({"kind": "skill", "path": skill.path, "name": skill.name,
                       "sha256": _package_hash(skill.path, skill.files, skill.links, skill.own)})
+    for document in found.code_documents:  # 1.31.0 (spec 6.5, D25): each declaration's hash, no `document` item for its file
+        items.extend({"kind": "mcp-server", "path": f"{document.path}#{server.name}", "sha256": server.raw_sha256}
+                     for server in document.servers)
     for instruction in found.instruction_files:  # 1.13.0 (Phase 3 batch 1 spec 10.4): each file pinned by its name and bytes
         items.append({"kind": "instructions", "path": instruction.path, "format": instruction.format,
                       "sha256": canonical_sha256({instruction.name: instruction.content})})
@@ -137,40 +138,9 @@ def render_lock(lock: Mapping) -> bytes:
     return (json.dumps(lock, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _read(root: str, read: Callable[[str, int], bytes] | None = None) -> dict | None:
-    """The stored lock, or None when the file is absent. The file comes from the scanned revision: it is read
-    contained and bounded, and anything but a lock of version 1 is refused. `read(relative, max_bytes)` (1.19.0, the git
-    index under `scan --staged`) supplies the bytes when given, with the contract of `paths.read_contained`."""
-    try:
-        if read is not None:
-            data = read(LOCK_PATH, files.FILE_MAX)
-        else:
-            data, _mode = paths.read_contained(root, LOCK_PATH, max_bytes=files.FILE_MAX)
-    except FileNotFoundError:
-        return None
-    except (OSError, paths.UnsafePath, paths.TooLarge) as exc:
-        raise LockUnreadable(f"{LOCK_PATH} cannot be read: {exc}") from exc
-    try:
-        document = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        raise LockUnreadable(f"{LOCK_PATH} is not valid JSON") from exc
-    version = document.get("lock_version") if isinstance(document, dict) else None
-    if type(version) is not int or version != LOCK_VERSION or not isinstance(document.get("items"), list):
-        raise LockUnreadable(f"{LOCK_PATH} is not a lock file of version {LOCK_VERSION}")
-    for item in document["items"]:
-        if not isinstance(item, dict) or not isinstance(item.get("kind"), str) or not isinstance(item.get("path"), str):
-            raise LockUnreadable(f"{LOCK_PATH} holds an item without a kind and a path")
-        if item["kind"] not in KINDS:
-            raise LockUnreadable(f"{LOCK_PATH} holds an item of an unknown kind; the kinds are {', '.join(sorted(KINDS))}")
-        if item["kind"] == PIN_KIND and not _valid_pin(item):
-            raise LockUnreadable(f"{LOCK_PATH} holds an mcp-tools item that is not of format {PIN_FORMAT}")
-    return document
-
-
-def _valid_pin(item: Mapping) -> bool:
-    kinds = item.get("kinds")
-    return (type(item.get("format")) is int and item["format"] == PIN_FORMAT and isinstance(kinds, dict) and bool(kinds)
-            and all(kind in toolhash.KINDS and isinstance(value, str) for kind, value in kinds.items()))
+# Engine 1.31.0 (spec 4.5): the reader is `lockread.read_lock`, which validates every pin with `spellwarden_scan.pins`
+# (format 1 and format 2); this name stays for the callers below and the tests.
+_read = read_lock
 
 
 def _grouped(items: Iterable[Mapping]) -> dict[tuple[str, str], list[str]]:
@@ -242,11 +212,24 @@ def _not_read_reason(report: ProbeReport | None) -> str:
     return "its tools were not read (the server could not be reached or asks for credentials)"
 
 
-def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers: frozenset[str]
-                 ) -> tuple[set[tuple[str, str]], set[tuple[str, str]], list[Notice]]:
+# 1.31.0 (engine 1.31.0 spec 6.11, D28): the notice for the pin of a stdio server (written by `lock --approve`), which no run
+# probes; the existing code `tools_not_compared`, no new one.
+STDIO_NOT_COMPARED = (f"the tools pinned in {LOCK_PATH} were not compared: a stdio server is never probed; spellwarden guard "
+                      "compares these pins when the server starts")
+
+
+def stdio_servers(found: Discovery) -> frozenset[str]:
+    """The items of every stdio server entry of a judged configuration document or framework declaration (1.31.0)."""
+    return frozenset(f"{document.path}#{server.name}" for document in (*found.documents, *found.code_documents)
+                     if document.error in (None, "truncated") for server in document.servers if server.transport == "stdio")
+
+
+def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers: frozenset[str],
+                 stdio: frozenset[str] = frozenset()) -> tuple[set[tuple[str, str]], set[tuple[str, str]], list[Notice]]:
     """`scan --probe --locked` (owner O2): the pins whose server is no longer locked (removed), the pins a kind of which
     differs (changed), and a `tools_not_compared` notice for each pinned server or kind the run could not read. A server
-    that cannot be read never makes the lock stale: a remote party must not fail a build by not answering."""
+    that cannot be read never makes the lock stale: a remote party must not fail a build by not answering. The pin of a
+    stdio server (`stdio`, 1.31.0) is never compared: it gets the notice STDIO_NOT_COMPARED."""
     by_item = {report.item: report for report in probes}
     changed: set[tuple[str, str]] = set()
     removed: set[tuple[str, str]] = set()
@@ -255,6 +238,9 @@ def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers
         path = pin["path"]
         if path not in servers:
             removed.add((PIN_KIND, path))
+            continue
+        if path in stdio:
+            notices.append(Notice("tools_not_compared", path, STDIO_NOT_COMPARED))
             continue
         report = by_item.get(path)
         listing = report.listing if report is not None and report.status == "probed" else None
@@ -275,9 +261,11 @@ def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers
 
 
 def compare_lock(root: str, computed: Mapping, *, probes: Iterable[ProbeReport] | None = None,
-                 notices: list[Notice] | None = None, read: Callable[[str, int], bytes] | None = None) -> LockState:
+                 notices: list[Notice] | None = None, read: Callable[[str, int], bytes] | None = None,
+                 stdio: frozenset[str] = frozenset()) -> LockState:
     """The stored lock against `computed` (which never holds pins). The `mcp-tools` pins take part only when the run probed
-    (`probes` is not None); their notices are appended to `notices`. `read` as for `_read` (1.19.0)."""
+    (`probes` is not None); their notices are appended to `notices`. `read` as for `_read` (1.19.0). `stdio` (1.31.0): the
+    items of the stdio servers, whose pins are never compared."""
     stored = _read(root, read)
     if stored is None:
         return LockState(status="absent")
@@ -288,7 +276,7 @@ def compare_lock(root: str, computed: Mapping, *, probes: Iterable[ProbeReport] 
     changed_keys = {key for key in old.keys() & new.keys() if old[key] != new[key]}
     if probes is not None:
         servers = frozenset(path for kind, path in new if kind == "mcp-server")
-        pin_changed, pin_removed, pin_notices = compare_pins(_pins(stored), probes, servers)
+        pin_changed, pin_removed, pin_notices = compare_pins(_pins(stored), probes, servers, stdio)
         changed_keys |= pin_changed
         removed_keys |= pin_removed
         if notices is not None:
@@ -338,7 +326,7 @@ def _warn(message: str) -> None:
 def _remote_servers(found: Discovery) -> list[tuple[str, str]]:
     """`(item, url)` of every remote server entry of a judged configuration document."""
     servers: list[tuple[str, str]] = []
-    for document in found.documents:
+    for document in (*found.documents, *found.code_documents):  # 1.31.0: servers declared in framework code too
         if document.error not in (None, "truncated"):
             continue
         for server in document.servers:
@@ -410,6 +398,9 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     parser.add_argument("--follow-links", action="store_true", dest="follow_links",
                         help="Follow a linked directory in an instruction folder and an instruction file that is a link to a "
                              "link, as `scan --follow-links` does.")
+    parser.add_argument("--approve", action="append", default=[], metavar="ITEM",
+                        help="Start the configured stdio server ITEM (such as .mcp.json#orders), read what it sends and pin "
+                             "each definition for spellwarden guard; repeat for more servers. Not with --check.")
     parser.set_defaults(handler=cmd_lock)
 
 
@@ -433,7 +424,17 @@ def _incomplete(errors: Iterable[Notice], *, check: bool) -> int:
                          f"`{again}` again (README \"Limits\").")
 
 
+def _approval_failed(exc) -> int:
+    """An approval that could not complete: its reason, the server's last lines of standard error, and no lock written."""
+    code = commands.fail(f"{exc.message}; {LOCK_PATH} was not written (a lock file already there is left as it was)")
+    for line in exc.stderr:
+        print(f"spellwarden: server stderr: {escape.terminal(line)}", file=sys.stderr)
+    return code
+
+
 def cmd_lock(args: argparse.Namespace) -> int:
+    if args.check and args.approve:  # 1.31.0 (plan decision P9): an approval writes the lock, a check never does
+        return commands.fail("--approve cannot be combined with --check")
     try:
         root = commands.scan_root(args.path)
         settings = commands.settings_for(root, os.environ)
@@ -453,12 +454,29 @@ def cmd_lock(args: argparse.Namespace) -> int:
         print("\n".join(describe(state)))
         return 0 if state.status == "ok" else 3
     pins = _stored_pins(root)
+    approval = None
+    if args.approve:
+        from spellwarden_cli import approve  # here, not at the top: only --approve starts a server
+
+        try:
+            approval = approve.approve(found, args.approve, root, os.environ, release=__version__, stored=pins)
+        except approve.ApprovalError as exc:
+            return _approval_failed(exc)
+        pins.update(approval.pins)
     if args.probe:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         pins = probe_pins(found, pins, now_iso=now_iso)
     computed = with_pins(computed, pins.values())
+    data = render_lock(computed)
+    if approval is not None:
+        limit = lockread.LOCK_MAX_BYTES
+        if len(data) > limit:  # 1.31.0 review m3: a lock no command can read is never written
+            return commands.fail(f"the lock with these approvals would be {len(data):,} bytes, more than {limit:,} bytes, the "
+                                 "largest lock file the guard and the lock commands read; the approval failed and "
+                                 f"{LOCK_PATH} was not written (a lock file already there is left as it was)")
+        approval.show()
     try:
-        commands.write_in_root(root, LOCK_PATH, render_lock(computed))
+        commands.write_in_root(root, LOCK_PATH, data)
     except (commands.CommandError, OSError) as exc:
         return commands.fail(str(exc))
     print(f"Wrote {LOCK_PATH} with {len(computed['items'])} items.")

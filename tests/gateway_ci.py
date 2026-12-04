@@ -4,6 +4,7 @@ gateway export of the baseline pack, run by the gateway itself in front of the f
 
     uv run --locked python tests/gateway_ci.py toolhive DIR
     uv run --locked python tests/gateway_ci.py docker DIR [--capture OUT]
+    uv run --locked python tests/gateway_ci.py agentgateway DIR
 
 `toolhive` downloads ToolHive v0.65.0's `thv` for linux/amd64, checks it against the recorded SHA-256, runs the fixture server
 over streamable HTTP and `thv run --authz-config` on the export in front of it, then checks that `tools/list` hides
@@ -15,6 +16,16 @@ interceptors, then checks that `read_order` is answered, that `delete_order` is 
 a result holding an injection phrase is replaced. With `--capture OUT` it first runs the gateway with interceptors that only
 copy their stdin, and writes what v0.44.3 hands an interceptor to OUT (`tests/fixtures/gateways/docker-v0.44.3/` holds the
 vendored copy that tests/test_export_docker_gateway.py feeds the guard).
+
+`agentgateway` (engine 1.31.0, P6-11, spec section 9 and claim A7) downloads agentgateway v1.8.1's `agentgateway-linux-amd64` and
+checks it against the recorded SHA-256. In a scratch git repository whose `.mcp.json` starts the fixture server over stdio
+through `spellwarden guard` (the console script beside this interpreter, as `uv run --locked` installs it), it approves the
+server with `spellwarden lock --approve`, builds the agentgateway export of the baseline pack with the lock's pins, and runs three
+configurations, each the export's block under `mcp.policies` and one stdio target named `fixture`, each checked with
+`--validate-only` first: A, guarded and unchanged (`tools/list` is `read_order`; `delete_order` is refused); B, guarded and
+changed after approval (`tools/list` is empty; `delete_order` and `archive_order` are refused; a call by name to `read_order` is
+answered, the stated limit); C, unguarded and changed (`tools/list` is the changed `read_order`; `archive_order` is refused by the
+allow rule).
 
 DIR is a scratch directory (it must exist and be empty). Exit 0 when every check passes, 1 with the failed check otherwise."""
 from __future__ import annotations
@@ -33,8 +44,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from spellwarden_scan import baseline_pack, build_export
-from spellwarden_scan.exports import docker_gateway, toolhive
+import yaml
+
+from spellwarden_scan import baseline_pack, build_export, read_pins
+from spellwarden_scan.exports import agentgateway, docker_gateway, toolhive
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,6 +71,17 @@ registry:
       - name: "read_order"
       - name: "delete_order"
 """
+# agentgateway v1.8.1's Linux binary; the digest is the one its release publishes in `agentgateway-linux-amd64.sha256`, recorded
+# here and never read from the download.
+AGENTGATEWAY_URL = "https://github.com/agentgateway/agentgateway/releases/download/v1.8.1/agentgateway-linux-amd64"
+AGENTGATEWAY_SHA256 = "69ed119d794b772eaeab84e7384043a8557c3b336c7a1988284ad682549bb191"
+ITEM = ".mcp.json#fixture"
+CHANGED_READ_ORDER = "Reads one order and its payment details."
+WITHHELD_CALL = "stated limit: a call by name to a withheld tool reaches the server"
+# A hermetic git for the scratch repository: no global or system configuration (no hooks, no signing), a fixed author.
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "gateway check",
+           "GIT_AUTHOR_EMAIL": "gateway-check@example.invalid", "GIT_COMMITTER_NAME": "gateway check",
+           "GIT_COMMITTER_EMAIL": "gateway-check@example.invalid"}
 INJECTION_REPLACED = "replaced a tool result: SW-GW-004"
 BLOCKED = "blocked the tool delete_order: SW-GW-006"
 
@@ -88,8 +112,8 @@ def wait_for_port(port: int, seconds: float = 60.0) -> None:
     raise CheckFailed(f"nothing listened on port {port} within {seconds:.0f} s")
 
 
-def write_export(target: str, dest: Path) -> dict[str, bytes]:
-    files = build_export(baseline_pack(), target, built_at=BUILT)
+def write_export(target: str, dest: Path, pins=()) -> dict[str, bytes]:
+    files = build_export(baseline_pack(), target, built_at=BUILT, pins=pins)
     for path, content in files.items():
         out = dest / path
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -275,6 +299,131 @@ def run_docker(work: Path, capture: Path | None) -> None:
         subprocess.run(["docker", "rm", "-f", "spellwarden-gateway-check"], capture_output=True)
 
 
+def download(url: str, sha256: str, dest: Path, what: str) -> None:
+    with urllib.request.urlopen(url, timeout=120) as response:
+        dest.write_bytes(response.read())
+    check(hashlib.sha256(dest.read_bytes()).hexdigest() == sha256, f"{what} has the recorded SHA-256")
+
+
+def spellwarden_script() -> Path:
+    """The `spellwarden` console script beside this interpreter (`uv run --locked` installs it there)."""
+    script = Path(sys.executable).with_name("spellwarden.exe" if os.name == "nt" else "spellwarden")
+    check(script.is_file(), f"the spellwarden console script is installed beside the interpreter ({script})")
+    return script
+
+
+def guarded_args(lock: Path, *server_flags: str) -> list[str]:
+    """The arguments of `spellwarden` for the fixture server inside a guard line."""
+    return ["guard", "--item", ITEM, "--lock", str(lock), "--", sys.executable, "-I", str(SERVER), "--stdio", *server_flags]
+
+
+def agentgateway_config(policies: dict, ports: tuple[int, int, int, int], cmd: str, args: list[str]) -> dict:
+    """An agentgateway configuration, written from its documented schema: the gateway `default` on the loopback address at
+    `ports[0]`, its admin, stats and readiness servers at the other three ports (two gateways never share one), and one stdio MCP
+    target named `fixture` with `policies` as its MCP policies."""
+    port, admin, stats, readiness = ports
+    return {
+        "config": {"adminAddr": f"127.0.0.1:{admin}", "statsAddr": f"127.0.0.1:{stats}",
+                   "readinessAddr": f"127.0.0.1:{readiness}"},
+        "gateways": {"default": {"port": port, "bindAddress": "127.0.0.1"}},
+        "mcp": {"targets": [{"name": "fixture", "stdio": {"cmd": cmd, "args": list(args)}}], "policies": policies},
+    }
+
+
+def refused(status: int, message: dict | None) -> bool:
+    """A tool call that got no result: an HTTP error, or a JSON-RPC error instead of a result."""
+    return status != 200 or not isinstance(message, dict) or "result" not in message
+
+
+def approve_fixture(work: Path, script: Path) -> Path:
+    """A scratch repository whose `.mcp.json` starts the fixture server through the guard (`script`), approved; returns its
+    lock."""
+    repo = work / "repo"
+    repo.mkdir()
+    lock = repo / ".spellwarden" / "lock.json"
+    servers = {"mcpServers": {"fixture": {"command": str(script), "args": guarded_args(lock)}}}
+    (repo / ".mcp.json").write_text(json.dumps(servers, indent=2) + "\n", encoding="utf-8")
+    env = dict(os.environ, **GIT_ENV)
+    for words in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]):
+        subprocess.run(["git", *words], cwd=repo, env=env, check=True, capture_output=True, timeout=60)
+    done = subprocess.run([sys.executable, "-m", "spellwarden_cli", "lock", "--approve", ITEM, str(repo)], env=env,
+                          capture_output=True, text=True, timeout=180)
+    print(done.stdout + done.stderr)
+    check(done.returncode == 0 and f"Approved {ITEM}: 2 tools" in done.stdout, "lock --approve pins the fixture server")
+    return lock
+
+
+def serve(binary: Path, config: Path, name: str) -> subprocess.Popen:
+    done = subprocess.run([str(binary), "-f", str(config), "--validate-only"], capture_output=True, text=True, timeout=60)
+    check(done.returncode == 0, f"agentgateway --validate-only accepts configuration {name} ({done.stdout.strip()} {done.stderr.strip()})")
+    log = (config.parent / f"{config.stem}.log").open("w", encoding="utf-8")
+    return subprocess.Popen([str(binary), "-f", str(config)], stdout=log, stderr=subprocess.STDOUT)
+
+
+def drive(port: int) -> tuple[list[dict], dict[str, tuple[int, dict | None]]]:
+    """Initialize, list the tools and call each of the three tools of the fixture server through the gateway."""
+    client = StreamableClient(f"http://127.0.0.1:{port}/mcp")
+    status, _ = client.send("initialize", initialize_params())
+    check(status == 200, "agentgateway answers initialize")
+    client.send("notifications/initialized", notify=True)
+    _, listed = client.send("tools/list", {})
+    tools = ((listed or {}).get("result") or {}).get("tools", [])
+    calls = {name: client.send("tools/call", {"name": name, "arguments": {"id": "7"}})
+             for name in ("read_order", "delete_order", "archive_order")}
+    return tools, calls
+
+
+def run_configuration(binary: Path, work: Path, name: str, policies: dict, cmd: str, args: list[str]):
+    ports = (free_port(), free_port(), free_port(), free_port())
+    config = work / f"config-{name}.yaml"
+    config.write_text(yaml.safe_dump(agentgateway_config(policies, ports, cmd, args), sort_keys=False), encoding="utf-8")
+    gateway_process = serve(binary, config, name)
+    try:
+        wait_for_port(ports[0])
+        return drive(ports[0])
+    finally:
+        gateway_process.terminate()
+        try:
+            gateway_process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            gateway_process.kill()
+
+
+def run_agentgateway(work: Path) -> None:
+    binary = work / "agentgateway"
+    download(AGENTGATEWAY_URL, AGENTGATEWAY_SHA256, binary, f"agentgateway {agentgateway.GATEWAY_VERSION}")
+    binary.chmod(0o755)
+    script = spellwarden_script()
+    lock = approve_fixture(work, script)
+    pins = read_pins(lock.read_bytes())
+    (pin,) = [pin for pin in pins if pin.path == ITEM]
+    check(pin.format == 2 and [key for key, _ in pin.items["tools"]] == ["tool:delete_order", "tool:read_order"],
+          "the lock holds a format 2 pin of read_order and delete_order")
+    files = write_export("agentgateway", work / "export", pins)
+    sums = (work / "export" / agentgateway.SUMS_NAME).read_text(encoding="utf-8").splitlines()
+    check(sums == [f"{hashlib.sha256(files[path]).hexdigest()}  {path}" for path in sorted(files) if path != agentgateway.SUMS_NAME],
+          "the export's files match its SHA256SUMS")
+    policies = yaml.safe_load(files[agentgateway.POLICY_PATH])
+
+    tools, calls = run_configuration(binary, work, "a", policies, str(script), guarded_args(lock))
+    check([tool["name"] for tool in tools] == ["read_order"], f"A, guarded and unchanged: tools/list is read_order ({tools})")
+    check(first_text(calls["read_order"][1] or {}) == "Order 7: shipped.", "A: read_order is answered")
+    check(refused(*calls["delete_order"]), "A: delete_order is refused by the require rule")
+
+    tools, calls = run_configuration(binary, work, "b", policies, str(script), guarded_args(lock, "--changed"))
+    check(tools == [], f"B, guarded and changed after approval: tools/list is empty ({tools})")
+    check(refused(*calls["delete_order"]), "B: delete_order is refused")
+    check(refused(*calls["archive_order"]), "B: archive_order is refused")
+    check(first_text(calls["read_order"][1] or {}) == "Order 7: shipped.", WITHHELD_CALL)
+
+    tools, calls = run_configuration(binary, work, "c", policies, sys.executable, ["-I", str(SERVER), "--stdio", "--changed"])
+    check([(tool["name"], tool.get("description")) for tool in tools] == [("read_order", CHANGED_READ_ORDER)],
+          f"C, not guarded and changed: tools/list is the changed read_order, the limit without the guard ({tools})")
+    check(refused(*calls["archive_order"]), "C: archive_order, never approved, is refused by the allow rule")
+    check(refused(*calls["delete_order"]), "C: delete_order is refused")
+
+
+
 def write_captures(copies: Path, out: Path) -> None:
     """The six copies, named by what they hold: `before-<tool>[-inject].json` and `after-<tool>[-inject].json`."""
     out.mkdir(parents=True, exist_ok=True)
@@ -292,7 +441,8 @@ def write_captures(copies: Path, out: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) not in (3, 5) or argv[1] not in ("toolhive", "docker") or (len(argv) == 5 and argv[3] != "--capture"):
+    if (len(argv) not in (3, 5) or argv[1] not in ("toolhive", "docker", "agentgateway")
+            or (len(argv) == 5 and (argv[1] != "docker" or argv[3] != "--capture"))):
         print(__doc__, file=sys.stderr)
         return 2
     work = Path(argv[2]).resolve()
@@ -302,6 +452,8 @@ def main(argv: list[str]) -> int:
     try:
         if argv[1] == "toolhive":
             run_toolhive(work)
+        elif argv[1] == "agentgateway":
+            run_agentgateway(work)
         else:
             run_docker(work, Path(argv[4]).resolve() if len(argv) == 5 else None)
     except CheckFailed:

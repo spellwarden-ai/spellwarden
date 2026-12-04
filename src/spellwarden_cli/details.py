@@ -67,6 +67,9 @@ def item_details(found: Discovery) -> dict[str, dict]:
             details[f"{document.path}#{server.name}"] = server_facts(server, document.path)
         for plugin in document.plugins:
             details[f"{document.path}#{plugin.name}"] = {"marketplace_item": document.path, **source_facts(plugin.source)}
+    for document in found.code_documents:  # 1.31.0 (spec 6.5): a server declared in framework code, `document` its source file
+        for server in document.servers:
+            details[f"{document.path}#{server.name}"] = server_facts(server, document.path)
     for skill in found.skills:
         details[skill.path] = {"sha256": hashes[("skill", skill.path)]}
     for instruction in found.instruction_files:

@@ -1,0 +1,11 @@
+{
+  "note": "Fictitious package and record written for this fixture (spec D30); no OSV text is copied.",
+  "findings": [
+    {
+      "rule_id": "SW-DEP-001",
+      "severity": "high",
+      "path": "package-lock.json",
+      "line": 9
+    }
+  ]
+}

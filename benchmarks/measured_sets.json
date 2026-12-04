@@ -58,6 +58,20 @@
       "severity": "high",
       "status": "measured"
     },
+    "SW-DEP-001": {
+      "limits": [
+        "Not measured yet: the release measures it on the oracle design, its precision as agreement with OSV.dev's own matcher on the same day."
+      ],
+      "set": "sw-dep-001-v1",
+      "status": "pending"
+    },
+    "SW-DEP-002": {
+      "limits": [
+        "Not measured yet: the release measures it on the oracle design, its precision as agreement with OSV.dev's own matcher on the same day."
+      ],
+      "set": "sw-dep-002-v1",
+      "status": "pending"
+    },
     "SW-MCP-013": {
       "candidate_commit": "9a4bfa4b442932c97f7118809c9e2d55a1cbcdde",
       "design": "whole_frame",

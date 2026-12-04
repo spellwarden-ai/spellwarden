@@ -5,3 +5,6 @@ tests/fixtures/cyclonedx/** -text
 tests/fixtures/gateways/** -text
 fixtures/fix-guidance/** -text
 fixtures/community/** -text
+fixtures/frameworks/** -text
+fixtures/dependencies/** -text
+tests/fixtures/guard/** -text

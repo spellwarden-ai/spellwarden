@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
+from spellwarden_scan.guardline import guard_words
 from spellwarden_scan.model import ConfigDocument, Finding, HookCommand, Location, MarketplacePlugin, McpServerEntry, SettingFlag
 from spellwarden_scan.package import CodeBlock
 from spellwarden_scan.rules import Rule, make_rule
@@ -22,6 +23,9 @@ from spellwarden_scan.rules import growth_cfg_015
 from spellwarden_scan.rules.growth_cfg_013 import detect as _cfg_013
 from spellwarden_scan.rules.growth_cfg_015 import detect as _cfg_015
 from spellwarden_scan.rules.patterns import name_tokens, secret_named
+from spellwarden_scan.shellwords import SEPARATOR as _SEPARATOR
+from spellwarden_scan.shellwords import cmd_tokens as _cmd_tokens
+from spellwarden_scan.shellwords import sh_tokens as _sh_tokens
 from spellwarden_scan.rules.skill import (
     _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, runs_remote_in_hook,
     sends_file_contents,
@@ -394,6 +398,56 @@ def _scan_words(words: Sequence[tuple[str, str]], values: frozenset[str], flags:
                  [] if replaced else [(f, w, a) for (f, w), a in positional.items()])
 
 
+def _scan_readings(words: Sequence[tuple[str, str]], values: frozenset[str], flags: frozenset[str],
+                   replacing: frozenset[str] = frozenset(), extra: frozenset[str] = frozenset(),
+                   requirements: frozenset[str] = frozenset()) -> _Scan:
+    """`_scan_words` under every reading at once (1.31.0 review osv M2), for the packages a launch names (`_line_packages`)
+    and the files it names with `--with-requirements`: each unknown option may take the next word or none, independently of
+    the others, so the words the scan can reach are walked as a set of positions (linear in the line, however many unknown
+    options it holds). Every positional word some reading reaches is a candidate; once an unknown option is reached, each
+    candidate after it is marked with that option, since under some reading it may be an option's value (a token): such a word
+    is never sent to OSV.dev. SW-CFG-003 keeps `_scan_words`, whose readings this does not change."""
+    packages: dict[tuple[str, str], str] = {}
+    files: dict[tuple[str, str], str] = {}
+    positional: dict[tuple[str, str], str | None] = {}
+    named = replacing | extra | requirements
+    reached = [False] * (len(words) + 2)
+    reached[0] = True
+    unknown: tuple[int, str] | None = None  # the first unknown option any reading reaches, and its index
+
+    def candidate(index: int) -> None:
+        positional.setdefault(words[index], unknown[1] if unknown is not None and index > unknown[0] else None)
+
+    for index, (field, word) in enumerate(words):
+        if not reached[index]:
+            continue
+        if word == "--":
+            if index + 1 < len(words):
+                candidate(index + 1)
+            continue
+        if not word.startswith("-") or word == "-":
+            candidate(index)
+            continue
+        option, equals, inline = word.partition("=")
+        if option in named:
+            target = files if option in requirements else packages
+            if equals:
+                target.setdefault((field, inline), option)
+            elif index + 1 < len(words):
+                target.setdefault(words[index + 1], option)
+            reached[index + (1 if equals else 2)] = True
+            continue
+        takes = _takes_value(word, values, flags)
+        if takes is None:
+            unknown = unknown if unknown is not None else (index, word)
+            reached[index + 1] = reached[index + 2] = True
+        else:
+            reached[index + (2 if takes else 1)] = True
+    replaced = any(option in replacing for option in packages.values())
+    return _Scan([(f, w, o) for (f, w), o in packages.items()], [(f, w, o) for (f, w), o in files.items()],
+                 [] if replaced else [(f, w, a) for (f, w), a in positional.items()])
+
+
 def _container_run(program: str, rest: Sequence[tuple[str, str]]) -> list[tuple[str, str]] | None:
     """The words after `run` (or `container run`) of a docker or podman command line, global options skipped;
     None when the command is not a run."""
@@ -573,89 +627,6 @@ _SHELL_LONG_VALUE = frozenset({"--rcfile", "--init-file"})
 _SHELL_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _ENV_SHORT_VALUE = frozenset("uCSP")
 _ENV_LONG_VALUE = frozenset({"--unset", "--chdir", "--split-string"})
-_SEPARATOR = None  # a command separator in a token stream
-
-
-def _sh_tokens(text: str, *, operators: bool) -> list[str | None]:
-    """POSIX shell words of `text`: single quotes literal, double quotes with `\\` escapes of `"`, `\\`, `$` and a
-    backquote, a backslash escaping the next character; with `operators`, unquoted `;`, `&`, `|`, `(`, `)` and newline
-    end a command (`_SEPARATOR`) and an unquoted `#` at a word's start comments to the end of the line. An unclosed
-    quote runs to the end of the text. No expansion is performed. Linear in `text`."""
-    tokens: list[str | None] = []
-    word: list[str] = []
-    started = False
-    index, size = 0, len(text)
-    while index < size:
-        char = text[index]
-        if char == "'":
-            end = text.find("'", index + 1)
-            end = size if end < 0 else end
-            word.append(text[index + 1:end])
-            started, index = True, end + 1
-        elif char == '"':
-            started, index = True, index + 1
-            while index < size and text[index] != '"':
-                if text[index] == "\\" and index + 1 < size and text[index + 1] in '"\\$`\n':
-                    if text[index + 1] != "\n":
-                        word.append(text[index + 1])
-                    index += 2
-                    continue
-                word.append(text[index])
-                index += 1
-            index += 1
-        elif char == "\\":
-            if index + 1 < size and text[index + 1] != "\n":
-                word.append(text[index + 1])
-                started = True
-            index += 2
-        elif char in " \t\r\n" or (operators and char in ";&|()"):
-            if started:
-                tokens.append("".join(word))
-            word, started = [], False
-            if operators and char not in " \t\r":
-                tokens.append(_SEPARATOR)
-            index += 1
-        elif operators and char == "#" and not started:
-            end = text.find("\n", index)
-            index = size if end < 0 else end
-        else:
-            word.append(char)
-            started, index = True, index + 1
-    if started:
-        tokens.append("".join(word))
-    return tokens
-
-
-def _cmd_tokens(text: str) -> list[str | None]:
-    """`cmd.exe` words of `text`: `"` toggles quoting and is removed, `^` escapes the next character outside quotes,
-    unquoted whitespace ends a word, unquoted `&`, `|`, `(`, `)` and newline end a command. Linear in `text`."""
-    tokens: list[str | None] = []
-    word: list[str] = []
-    started = quoted = False
-    index, size = 0, len(text)
-    while index < size:
-        char = text[index]
-        if char == '"':
-            quoted, started = not quoted, True
-        elif quoted:
-            word.append(char)
-        elif char == "^" and index + 1 < size:
-            index += 1
-            word.append(text[index])
-            started = True
-        elif char in " \t\r\n&|()":
-            if started:
-                tokens.append("".join(word))
-            word, started = [], False
-            if char in "\n&|()":
-                tokens.append(_SEPARATOR)
-        else:
-            word.append(char)
-            started = True
-        index += 1
-    if started:
-        tokens.append("".join(word))
-    return tokens
 
 
 def _prefix_option(prefix: str, option: str) -> str:
@@ -831,9 +802,18 @@ def _cmd_line(rest: Sequence[tuple[str, str]]) -> tuple[str, list[tuple[str, str
 
 
 def _launch_lines(words: Sequence[tuple[str, str]]) -> list[tuple[str | None, list[tuple[str, str]]]]:
-    """`(wrapper, words)` of every launch line to dispatch: the line itself, or one level inside its wrapper."""
+    """`(wrapper, words)` of every launch line to dispatch: the line itself, or one level inside its wrapper. Since 1.31.0
+    (engine 1.31.0 spec 6.10, D27) a guard line (`spellwarden guard ... -- COMMAND`, `guardline.guard_words`) is read as the
+    command after `--`, every word keeping its field; the guard is no wrapper level, since it changes nothing about how the
+    command runs. Only an entry whose whole `command` is the guard program is a guard line (security flag 1, the recogniser of
+    `guardline`): a `command` of several words is a shell line, which a client does not start as the guard, and a guard named
+    in it is judged as written (D34), as `lock --approve` and the registry gate judge it."""
     if not words:
         return []
+    single = words[0][0] == "command" and (len(words) == 1 or words[1][0] != "command")
+    guarded = guard_words([word for _field, word in words]) if single else None
+    if guarded is not None:
+        words = list(words[guarded.offset:])
     program, rest = _program(words[0][1]), words[1:]
     if program == "env":
         return [("env", _env_command(rest))]
@@ -882,6 +862,132 @@ def _cfg_003(config: AgentConfig) -> Iterator[Finding]:
         for launcher, field, value, shown in _unpinned_launches(entry):
             yield _finding("SW-CFG-003", doc.path, entry.line, config_matched("server", entry.name, field, value),
                            f"{entry.name}: {launcher} {shown}")
+
+
+# --- the packages a launch names (engine 1.31.0 spec 5.4, P6-8) -----------------------------------------------------
+
+class LaunchedPackage(NamedTuple):
+    """One package or image a server's launch line names (`launched_packages`). `ecosystem` is `npm`, `PyPI` or `docker`;
+    `version` the exact version or None; `ambiguous` is True for a positional word some reading reaches after an option the
+    launcher's table does not know (1.31.0 review osv M2: after the first such option, every candidate), which may be an
+    option's value (a token) and not a package: such a word is never sent to OSV.dev."""
+    launcher: str
+    field: str
+    ecosystem: str
+    name: str
+    version: str | None
+    ambiguous: bool
+
+
+_PYPI_SPEC = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(\[[^\]]*\])?\s*(.*)", re.DOTALL)
+
+
+def _npm_package(spec: str) -> tuple[str, str | None] | None:
+    """`(name, exact version or None)` of an npm launch spec; None for a local path, a VCS spec or a URL."""
+    if _local_path(spec) or _remote(spec, npm=True) or not spec or spec.startswith("-"):
+        return None
+    scoped = spec.startswith("@")
+    body = spec[1:] if scoped else spec
+    if "@" not in body:
+        return spec, None
+    name, version = body.rsplit("@", 1)
+    return ("@" if scoped else "") + name, version if _EXACT_SEMVER.fullmatch(version) else None
+
+
+def _pypi_package(spec: str) -> tuple[str, str | None] | None:
+    """`(name, exact version or None)` of a PyPI launch spec (`name`, `name==1.2.3`, `name===1.2.3`, uv's `name@1.2.3`,
+    extras dropped); None for a local path, a VCS spec, an archive URL or a PEP 508 direct reference."""
+    if " @ " in spec or _local_path(spec) or _remote(spec, npm=False) or not spec or spec.startswith("-"):
+        return None
+    match = _PYPI_SPEC.fullmatch(spec.strip())
+    if match is None:
+        return None
+    name, rest = match.group(1), match.group(3).strip()
+    for operator in ("===", "==", "@"):
+        if rest.startswith(operator):
+            version = rest[len(operator):].strip()
+            return name, version if _PEP440_RELEASE.fullmatch(version) else None
+    return name, None
+
+
+def _line_packages(words: Sequence[tuple[str, str]]) -> list[tuple[str, str, str, str, str | None, bool]]:
+    """`(launcher, field, ecosystem, name, version, ambiguous)` of every package or image one launch line names, pinned or not,
+    read with the tables of `_dispatch` (SW-CFG-003) and every reading of its unknown options (`_scan_readings`; review osv
+    M2); SW-CFG-003 itself is not changed."""
+    if not words:
+        return []
+    program, rest = _program(words[0][1]), list(words[1:])
+    second = rest[0][1] if rest else ""
+    third = rest[1][1] if len(rest) > 1 else ""
+    if program in ("npx", "bunx", "pnpx"):
+        launcher, kind, args, values, flags = program, "node", rest, _NPX_VALUE, _NPX_FLAGS
+    elif program == "uvx":
+        launcher, kind, args, values, flags = program, "uvx", rest, _UVX_VALUE, _UVX_FLAGS
+    elif (program, second) in (("pnpm", "dlx"), ("yarn", "dlx"), ("npm", "exec"), ("npm", "x"), ("bun", "x")):
+        launcher, kind, args, values, flags = f"{program} {second}", "node", rest[1:], _NPX_VALUE, _NPX_FLAGS
+    elif (program, second, third) == ("uv", "tool", "run"):
+        launcher, kind, args, values, flags = "uv tool run", "uvx", rest[2:], _UVX_VALUE, _UVX_FLAGS
+    elif (program, second) == ("pipx", "run"):
+        launcher, kind, args, values, flags = "pipx run", "pipx", rest[1:], _PIPX_RUN_VALUE, _PIPX_RUN_FLAGS
+    elif program in ("docker", "podman"):
+        run_args = _container_run(program, rest)
+        if run_args is None:
+            return []
+        values, flags = (_DOCKER_RUN_VALUE, _DOCKER_RUN_FLAGS) if program == "docker" else (_PODMAN_RUN_VALUE, _PODMAN_RUN_FLAGS)
+        for field, image, after in _scan_words(run_args, values, flags).positional:
+            head, slash, last = image.split("@", 1)[0].rpartition("/")
+            name, _colon, tag = last.partition(":")
+            return [(f"{program} run", field, "docker", f"{head}{slash}{name}", tag or None, after is not None)]
+        return []
+    else:
+        return []
+    read = _npm_package if kind == "node" else _pypi_package
+    ecosystem = "npm" if kind == "node" else "PyPI"
+    scan = _scan_readings(args, values, flags, _PACKAGE_OPTIONS[kind], _EXTRA_PACKAGE_OPTIONS[kind],
+                          _REQUIREMENTS_OPTIONS[kind])
+    found = []
+    for field, word, _option in scan.packages:
+        package = read(word)
+        if package is not None:
+            found.append((launcher, field, ecosystem, package[0], package[1], False))
+    for field, word, after in scan.positional:
+        package = read(word)
+        if package is not None:
+            found.append((launcher, field, ecosystem, package[0], package[1], after is not None))
+    return found
+
+
+def launched_packages(entry: McpServerEntry) -> tuple[LaunchedPackage, ...]:
+    """Every package or image the entry's launch lines name (engine 1.31.0 spec 5.4): the line itself or one wrapper level
+    inside it (`env`, `sh|bash|zsh -c`, `cmd /c|/k`), then the launcher grammar of SW-CFG-003. npm for npx, bunx, pnpx, `npm
+    exec`, `npm x`, `pnpm dlx`, `yarn dlx` and `bun x` (and their `-p` and `--package` values); PyPI for uvx, `uv tool run` and
+    `pipx run` (and their `--from`, `--spec`, `--with` values); docker for a docker or podman image. A local path, a VCS spec
+    and an archive URL are left out. One entry per `(field, name, version)`, in the order of the command line."""
+    found: dict[tuple[str, str, str | None], LaunchedPackage] = {}
+    for _wrapper, line in _launch_lines(_words(entry)):
+        for launcher, field, ecosystem, name, version, ambiguous in _line_packages(line):
+            found.setdefault((field, name, version), LaunchedPackage(launcher, field, ecosystem, name, version, ambiguous))
+    return tuple(found.values())
+
+
+def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:
+    """The requirements files the entry's launch lines name with `--with-requirements` (uvx, `uv tool run`), as written, each
+    once (engine 1.31.0 spec 5.4); the caller reads one that is in the file set as a requirements file."""
+    found: dict[str, None] = {}
+    for _wrapper, line in _launch_lines(_words(entry)):
+        program = _program(line[0][1]) if line else ""
+        rest = list(line[1:])
+        if program == "uvx":
+            args = rest
+        elif [word for _field, word in rest[:2]] == ["tool", "run"] and program == "uv":
+            args = rest[2:]
+        else:
+            continue
+        scan = _scan_readings(args, _UVX_VALUE, _UVX_FLAGS, _PACKAGE_OPTIONS["uvx"], _EXTRA_PACKAGE_OPTIONS["uvx"],
+                              _REQUIREMENTS_OPTIONS["uvx"])
+        for _field, path, _option in scan.requirements:
+            found.setdefault(path, None)
+    return tuple(found)
 
 
 # --- hooks (SW-CFG-005, 006, 007) ----------------------------------------------------------------------------------

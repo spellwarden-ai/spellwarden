@@ -66,6 +66,15 @@ def test_one_chat_completion_with_the_bearer_key(fake):
     assert KEY not in repr(client)
 
 
+def test_the_temperature_is_0_unless_the_caller_asks_another(fake):
+    """Review B1: the analyzer's first request goes at temperature 0, as it always did; its one retry passes another."""
+    server = fake(lambda _h, _b: (200, {"Content-Type": "application/json"}, completion("the answer")))
+    client = ModelClient(server.url, "my-model")
+    client.complete("s", "u", max_tokens=4096)
+    client.complete("s", "u", max_tokens=4096, temperature=1.0)
+    assert [body["temperature"] for _path, _headers, body in server.requests] == [0, 1.0]
+
+
 def test_text_parts_are_joined_and_no_key_sends_no_authorization(fake):
     server = fake(lambda _h, _b: (200, {}, completion([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])))
     assert ModelClient(server.url, "m").complete("s", "u", max_tokens=1) == "ab"

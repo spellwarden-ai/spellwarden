@@ -11,6 +11,7 @@ from spellwarden_cli import clients, instruction_files, presets
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, split_in_tests
 
@@ -160,6 +161,13 @@ def not_done_why(entry: dict) -> str:
     return why
 
 
+def retried(entry: dict) -> str:
+    """P5-2 review B5: ", asked once more after <reason>" for an analysis whose first reply broke the format, else ""; the
+    reason is one of `analyzer.RETRY_REASONS`, never text of the reply."""
+    reason = entry.get("retry_reason")
+    return f", asked once more after {reason}" if reason else ""
+
+
 def analysis_lines(report: Report) -> list[str]:
     """Phase 4 batch B spec 11.3: under `--analyze`, each skill's analysis: the categories with an issue (confidence,
     summary, quoted spans), the categories where the rules found an issue and the model did not, the count of the rest; or
@@ -170,9 +178,10 @@ def analysis_lines(report: Report) -> list[str]:
     for entry in report.analysis:
         cached = ", cached" if entry["cached"] else ""
         if entry["status"] != "analyzed":
-            lines.append(f"  {terminal(entry['skill'])}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})")
+            lines.append(f"  {terminal(entry['skill'])}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
+                         f"{terminal(retried(entry))}")
             continue
-        lines.append(f"  {terminal(entry['skill'])}: analysed by {terminal(entry['model'])}{cached}")
+        lines.append(f"  {terminal(entry['skill'])}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
         quiet = 0
         for category in entry["categories"]:
             if category["verdict"] == "issue":
@@ -228,6 +237,10 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
                 lines.append(f"    {terminal(scopes[item])}")
             if f.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.5): the setting lines, text to copy
                 lines.append(f"    write in {terminal(f.fix_lines.where)}: {terminal(f.fix_lines.text)}")
+            words = advisory_words(f)
+            if words is not None:  # 1.31.0 (spec 8.4): the record, the package and version, the fixed version
+                url = advisory_url(f)
+                lines.append(f"    {terminal(f.advisory.id)} {terminal(words)}" + (f" ({url})" if url else ""))
         lines.append("")
     return lines
 
@@ -274,6 +287,9 @@ def render(report: Report, *, report_link: bool = False) -> str:
         lines.append("")
     lines.extend(lint_lines(report))
     lines.extend(analysis_lines(report))
+    dependency_line = lookup_line(report)
+    if dependency_line is not None:  # 1.31.0 (spec 8.4)
+        lines.append(terminal(dependency_line))
     for notice in report.notices:
         lines.append(f"notice {notice.code} {terminal(notice.path)}: {terminal(notice.message)}")
     for error in report.errors:

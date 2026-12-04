@@ -1,0 +1,11 @@
+{
+  "about": "B4, B8: openai-agents MCPServerStdio and MCPServerStreamableHttp (params= and positional, aliased imports) and HostedMCPTool with a literal authorization (SW-CFG-010) and with os.environ (no finding).",
+  "exit_code": 1,
+  "findings": [
+    ["SW-CFG-001", "agent.py", 9, "agent.py#remote"],
+    ["SW-CFG-003", "agent.py", 10, "agent.py#local"],
+    ["SW-CFG-010", "agent.py", 13, "agent.py#docs"]
+  ],
+  "computed": [],
+  "errors": []
+}

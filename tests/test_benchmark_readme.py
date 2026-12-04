@@ -121,7 +121,8 @@ def test_it_describes_the_community_corpus_as_its_own_count_and_not_a_test_set()
                    "A sample that is in a test set is not accepted into the corpus",
                    "It holds no credit, no path and no sample text",
                    '"Community corpus (reported by people outside the project)"',
-                   "This does not break the rule that no sample is written to disk as a file tree. The benchmark writes no sample anywhere.",
+                   "This does not break the rule that the benchmark writes no sample to disk as a file tree. The benchmark writes no sample "
+                   "anywhere.",
                    "defanged samples that are committed to this repository, and the benchmark only reads them where they are"):
         assert needle in section, needle
 
@@ -135,4 +136,8 @@ def test_the_readme_lists_the_corpus_under_what_it_measures_tuning_and_test_and_
             "that is in a test set is not accepted into it.") in tuning
     files = _flat(text[text.index("## Files\n"):])
     assert "`../fixtures/community/`: the community corpus. `rule_benchmark.py` reads it in memory and writes nothing to it" in files
-    assert "No sample is ever written to disk as a file tree, printed or logged." in _flat(text)
+    # P5-2 review B3: the benchmark writes no sample; the one development script that does is named, with where and how
+    assert "The benchmark never writes a sample to disk as a file tree, prints or logs one." in _flat(text)
+    for needle in ("`scripts/analyzer_samples.py`", "outside the repository", "mode 0600", "never in the benchmark's run",
+                   "only for the measurement of the model-assisted analyzer"):
+        assert needle in _flat(text), needle

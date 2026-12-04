@@ -10,10 +10,12 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from urllib.parse import urlsplit
 
-from spellwarden_scan import (
-    AuthServerMetadata, ProbeResult, PromptArgument, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo,
+from spellwarden_scan import AuthServerMetadata, ProbeResult
+from spellwarden_scan.mcp_entries import (
+    PROBE_CAPS, entry_cut, prompt_info, resource_info, schema_of, template_info, tool_cut, tool_info,
 )
 from spellwarden_scan.text import replace_lone_surrogates_in_json
 
@@ -380,89 +382,16 @@ def _rpc_result(response) -> dict | None:
     return None
 
 
-def _schema_of(value: object) -> dict | None:
-    """Phase C spec 5.6: a tool's `inputSchema` when it is a JSON object whose canonical JSON (sorted keys, no
-    whitespace, UTF-8) is at most 16 KiB; anything else is no schema. A server's lone surrogate never reaches this
-    function (`_loads` reads it as U+FFFD, so such a schema is kept and hashed); a value from another caller that cannot be
-    written as UTF-8 is no schema."""
-    if not isinstance(value, dict):
-        return None
-    try:
-        canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        size = len(canonical.encode("utf-8"))
-    except (TypeError, ValueError, RecursionError):  # UnicodeEncodeError is a ValueError
-        return None
-    return value if size <= MAX_SCHEMA_BYTES else None
-
-
-def _over(value: object, limit: int) -> bool:
-    return isinstance(value, str) and len(value) > limit
-
-
-def _tool_cut(tool: dict) -> bool:
-    """True when `_tool_of` cuts a text of `tool` or drops its input schema for size."""
-    schema = tool.get("inputSchema")
-    return (_over(tool.get("name"), 128) or _over(tool.get("description"), MAX_DESCRIPTION)
-            or (isinstance(schema, dict) and _schema_of(schema) is None))
-
-
-def _entry_cut(entry: object) -> bool:
-    """True when a builder of `_LISTINGS` cuts a text of `entry` (or drops prompt arguments past MAX_ARGUMENTS)."""
-    if not isinstance(entry, dict):
-        return False
-    if any(_over(entry.get(key), limit) for key, limit in (
-            ("name", MAX_NAME), ("title", MAX_TITLE), ("description", MAX_DESCRIPTION), ("uri", MAX_URI),
-            ("uriTemplate", MAX_URI))):
-        return True
-    arguments = entry.get("arguments")
-    if isinstance(arguments, list):
-        if len(arguments) > MAX_ARGUMENTS:
-            return True
-        return any(isinstance(argument, dict) and (_over(argument.get("name"), MAX_NAME)
-                                                   or _over(argument.get("description"), MAX_ARGUMENT_DESCRIPTION))
-                   for argument in arguments[:MAX_ARGUMENTS])
-    return False
-
-
-def _tool_of(tool: dict) -> ToolInfo:
-    description = tool.get("description") if isinstance(tool.get("description"), str) else ""
-    annotations = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
-    return ToolInfo(name=tool["name"][:128], description=description[:MAX_DESCRIPTION], annotations=annotations,
-                    input_schema=_schema_of(tool.get("inputSchema")))
-
-
-def _text(value: object, limit: int) -> str:
-    return value[:limit] if isinstance(value, str) else ""
-
-
-def _title(entry: dict) -> str | None:
-    title = entry.get("title")
-    return title[:MAX_TITLE] if isinstance(title, str) and title else None
-
-
-def _prompt_of(entry: object) -> PromptInfo | None:
-    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
-        return None
-    arguments = entry.get("arguments")
-    kept = tuple(PromptArgument(name=argument["name"][:MAX_NAME], description=_text(argument.get("description"), MAX_ARGUMENT_DESCRIPTION))
-                 for argument in (arguments[:MAX_ARGUMENTS] if isinstance(arguments, list) else ())
-                 if isinstance(argument, dict) and isinstance(argument.get("name"), str))
-    return PromptInfo(name=entry["name"][:MAX_NAME], title=_title(entry), description=_text(entry.get("description"), MAX_DESCRIPTION),
-                      arguments=kept)
-
-
-def _resource_of(entry: object) -> ResourceInfo | None:
-    if not isinstance(entry, dict) or not isinstance(entry.get("uri"), str):
-        return None
-    return ResourceInfo(uri=entry["uri"][:MAX_URI], name=_text(entry.get("name"), MAX_NAME), title=_title(entry),
-                        description=_text(entry.get("description"), MAX_DESCRIPTION))
-
-
-def _template_of(entry: object) -> ResourceTemplateInfo | None:
-    if not isinstance(entry, dict) or not isinstance(entry.get("uriTemplate"), str):
-        return None
-    return ResourceTemplateInfo(uri_template=entry["uriTemplate"][:MAX_URI], name=_text(entry.get("name"), MAX_NAME),
-                                title=_title(entry), description=_text(entry.get("description"), MAX_DESCRIPTION))
+# Engine 1.31.0 (spec 4.1): the entry builders live in `spellwarden_scan.mcp_entries`, so that `spellwarden guard` and
+# `spellwarden lock --approve` read entries as the probe does without importing this module (it imports `net`). The probe
+# reads with its own caps (`PROBE_CAPS`, the constants above); these names stay for the probe and its tests.
+_schema_of = partial(schema_of, caps=PROBE_CAPS)
+_tool_cut = partial(tool_cut, caps=PROBE_CAPS)
+_entry_cut = partial(entry_cut, caps=PROBE_CAPS)
+_tool_of = partial(tool_info, caps=PROBE_CAPS)
+_prompt_of = partial(prompt_info, caps=PROBE_CAPS)
+_resource_of = partial(resource_info, caps=PROBE_CAPS)
+_template_of = partial(template_info, caps=PROBE_CAPS)
 
 
 # (capability the server must declare, method, key of the answer, `ProbeResult` field, its completeness field, entry builder),

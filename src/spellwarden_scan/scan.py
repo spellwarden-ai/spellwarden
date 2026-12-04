@@ -16,15 +16,19 @@ from spellwarden_scan.deadline import Deadline, Meter
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
-    SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Finding, Location, SignatureOutcome, SkillMeta,
-    SkillScanResult,
+    SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Dependency, DependencyScanResult, Finding,
+    Location, SignatureOutcome, SkillMeta, SkillScanResult,
 )
 from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
 from spellwarden_scan.package import Package, View
 from spellwarden_scan.rules import Rule, RuleSet, context
+from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
+from spellwarden_scan.osv import normalise as osv_normalise
+from spellwarden_scan.osv import unusable as osv_unusable
 from spellwarden_scan.rules.config import AgentConfig
+from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
 from spellwarden_scan.version import RULES_VERSION, __version__
 
 _retained_list = list
@@ -237,6 +241,68 @@ def scan_agent_config(documents: Sequence[ConfigDocument], rules: RuleSet, *, ma
     return ConfigScanResult(findings=tuple(retained), truncated=truncated,
                             documents=tuple(doc.path for doc in judged.documents), rules_version=RULES_VERSION,
                             scanner_version=__version__)
+
+
+DEPENDENCY_MAX_FINDINGS = 500  # engine 1.31.0 spec 7: the output cap of SW-DEP findings, both rules together
+
+
+def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[tuple[str, str], Sequence[OsvRecord]],
+                          rules: RuleSet, *, lookup: str, confirmed: Collection[tuple[str, str, str, str]] | None = None,
+                          max_findings: int = DEPENDENCY_MAX_FINDINGS) -> DependencyScanResult:
+    """Every `dependency` rule over `dependencies` (engine 1.31.0 spec 5.9). `records` maps `(ecosystem, normalised name)` to the
+    candidate records of that package. Without `confirmed` (the offline database, the hosted service's own data) a dependency
+    with a version is matched by `osv.affects`; with `confirmed`, the `(ecosystem, normalised name, version, id)` OSV.dev
+    answered (the online lookup), a dependency with a version matches exactly those ids, and `osv.affects` only supplies the
+    fixed version; an answered id whose record is not in `records` (its fetch failed) still gives a finding, rated medium
+    `unread` (spec 5.7). A dependency without a version is matched by `osv.affects_every_version` in both modes. One finding per
+    file, server, package, version and group of aliases; at most `max_findings` in all, SW-DEP-002 first, each rule's worst first.
+    `lookup` (`osv.dev` or `offline`) is copied into each advisory."""
+    answered: dict[tuple[str, str, str], set[str]] = {}
+    for ecosystem, name, version, identifier in confirmed or ():
+        answered.setdefault((ecosystem, name, version), set()).add(identifier)
+    unique: dict[tuple[str, str, str, str | None, str | None], Dependency] = {}
+    for dependency in dependencies:  # one per server too (review osv m4): two servers of a file are two findings
+        unique.setdefault((dependency.path, dependency.ecosystem, osv_normalise(dependency.ecosystem, dependency.name),
+                           dependency.version, dependency.server), dependency)
+    groups: list[Group] = []
+    unread: set[str] = set()
+    for (_path, ecosystem, name, version, _server), dependency in unique.items():
+        candidates = [record for record in records.get((ecosystem, name), ()) if not record.withdrawn]
+        ids: list[str] = []
+        read: list[OsvRecord] = []
+        fixed: dict[str, str | None] = {}
+        if version is None:
+            for record in candidates:
+                if affects_every_version(record, dependency):
+                    ids.append(record.id)
+                    read.append(record)
+        elif confirmed is None:
+            for record in candidates:
+                match = affects(record, dependency)
+                if match is not None:
+                    ids.append(record.id)
+                    read.append(record)
+                    fixed[record.id] = match.fixed
+                elif osv_unusable(record, dependency):
+                    unread.add(record.id)  # review osv m7: not evaluated, never a silent no
+        else:
+            by_id = {record.id: record for record in records.get((ecosystem, name), ())}
+            for identifier in sorted(answered.get((ecosystem, name, version), ())):
+                record = by_id.get(identifier)
+                if record is not None and record.withdrawn:
+                    continue
+                ids.append(identifier)
+                if record is not None:
+                    read.append(record)
+                    match = affects(record, dependency)
+                    fixed[identifier] = match.fixed if match is not None else None
+        if ids:
+            groups.extend(groups_of(dependency, ids, read, fixed))
+    subject = DependencySubject(tuple(groups), lookup)
+    retained, truncated = run_rules(rules.ordered_for_scan("dependency"), subject, max_findings=max_findings,
+                                    max_per_rule=max_findings)
+    return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
+                                scanner_version=__version__, unread=tuple(sorted(unread)))
 
 
 A2A_MAX_FINDINGS = 500

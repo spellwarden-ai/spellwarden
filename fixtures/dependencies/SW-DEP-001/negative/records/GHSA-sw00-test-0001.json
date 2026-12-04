@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-sw00-test-0001",
+  "modified": "2099-01-01T00:00:00Z",
+  "aliases": [
+    "CVE-2099-0001"
+  ],
+  "summary": "Fictitious flaw in sw-fixture-left",
+  "database_specific": {
+    "severity": "HIGH"
+  },
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "sw-fixture-left"
+      },
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {
+              "introduced": "1.0.0"
+            },
+            {
+              "fixed": "1.2.1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

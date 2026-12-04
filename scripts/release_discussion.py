@@ -20,7 +20,7 @@ from pathlib import Path
 REPOSITORY_URL = "https://github.com/spellwarden-ai/spellwarden"
 RULE_PAGE = "https://spellwarden.ai/docs/rules/{}?utm_source=github&utm_medium=discussion&utm_campaign=release-thread"
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-RULE_ID = re.compile(r"SW-(?:SKL|MCP|CFG|REG|A2A)-[0-9]{3}")
+RULE_ID = re.compile(r"SW-(?:SKL|MCP|CFG|REG|A2A|DEP)-[0-9]{3}")
 NO_CHANGELOG_RULES = "The CHANGELOG entry of this release says what changed."
 NO_RULE_CHANGED = "No rule changed in this release."
 NONE_NAMED = "Rules named in it: none; the CHANGELOG entry says what changed."

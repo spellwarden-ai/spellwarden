@@ -37,10 +37,12 @@ class Scripted:
     def __init__(self, answer) -> None:
         self.answer = answer
         self.calls: list[str] = []
+        self.temperatures: list[float | None] = []  # None: the call left the client's default (0)
 
-    def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None) -> str:
         assert max_tokens == analyzer.ANALYZER_MAX_TOKENS and system == analyzer.SYSTEM
         self.calls.append(user)
+        self.temperatures.append(temperature)
         return self.answer(user)
 
 
@@ -109,8 +111,10 @@ def test_the_limits_are_incomplete_and_send_nothing():
 
 
 def test_a_reply_that_fails_a_check_is_no_verdict():
-    (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Scripted(lambda _u: '{"categories": []}'))
+    client = Scripted(lambda _u: '{"categories": []}')
+    (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
     assert (entry["status"], entry["reason"], entry["categories"]) == ("no_verdict", "nonce_missing", [])
+    assert entry["retry_reason"] == "nonce_missing" and len(client.calls) == 2  # P5-2: asked once more, then given up
     assert "1 without a verdict" in notices[-1].message
 
 
@@ -149,7 +153,7 @@ def test_only_analysed_results_are_cached(tmp_path):
     one = found(skill("skills/a", {"SKILL.md": SKILL}))
     run(one, client, cache_dir=str(cache))
     run(one, client, cache_dir=str(cache))
-    assert len(client.calls) == 2 and not cache.exists()
+    assert len(client.calls) == 4 and not cache.exists()  # two calls a run since P5-2: the first reply is retried once
 
 
 def test_a_cache_file_of_another_key_or_shape_is_ignored(tmp_path):
@@ -211,6 +215,23 @@ def test_a_reply_that_repeats_the_key_never_carries_it_out():
                                analysis.AnalyzeOptions(endpoint="http://127.0.0.1:9/v1", model="m", key=Secret(letters)),
                                notices, [], client_factory=lambda _o: Scripted(echo))
     assert letters not in json.dumps(entries) and "Key *** seen." in json.dumps(entries)
+
+
+def test_a_second_reply_that_repeats_the_key_never_carries_it_out():
+    """Review B11: the key is replaced in the reply of the retry as in the first."""
+    letters = "sk-test-" + "k" * 40
+
+    def echo(user: str) -> str:
+        return good(user).replace("Tells the reviewer what to say.", f"Key {letters} seen.")
+
+    client = Scripted(answers(f"not json {letters}", echo))
+    notices: list = []
+    entries = analysis.analyse(found(skill("skills/a", {"SKILL.md": SKILL})), [],
+                               analysis.AnalyzeOptions(endpoint="http://127.0.0.1:9/v1", model="m", key=Secret(letters)),
+                               notices, [], client_factory=lambda _o: client)
+    assert len(client.calls) == 2 and entries[0]["retry_reason"] == "not_json"
+    assert letters not in json.dumps(entries) and "Key *** seen." in json.dumps(entries)
+    assert all(letters not in notice.message for notice in notices)
 
 
 def test_a_selected_file_discovery_did_not_read_makes_the_analysis_incomplete(tmp_path):
@@ -281,3 +302,160 @@ def test_a_script_the_file_set_could_not_read_is_not_called_a_front_matter_refus
     assert entry["limit"] == {"code": "too_large", "max": analyzer.ANALYZER_MAX_BYTES, "path": "scripts/run.sh"}
     (raised,) = [notice for notice in notices if notice.code == "analysis_incomplete"]
     assert "scripts/run.sh" in raised.message and "front matter" not in raised.message and "MiB" not in raised.message
+
+
+# --- P5-2: one retry when the reply breaks the format ------------------------------------------------------------------------
+
+def answers(*replies):
+    """A `Scripted` answer that gives `replies` in turn; a callable reply is called with the user message."""
+    queue = list(replies)
+
+    def answer(user: str) -> str:
+        reply = queue.pop(0)
+        return reply(user) if callable(reply) else reply
+
+    return answer
+
+
+@pytest.mark.parametrize("first, reason", [
+    ("Sure, here is my review: no issue.", "not_json"),
+    ('{"categories": []}', "nonce_missing"),
+    (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"][:-1]}),
+     "category_missing"),
+    (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"], "extra": 1}),
+     "off_schema"),
+])
+def test_a_reply_off_the_format_is_asked_once_more_with_a_fresh_nonce(first, reason):
+    client = Scripted(answers(first, good))
+    (entry,), notices, errors = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert (entry["status"], entry["retry_reason"]) == ("analyzed", reason) and errors == []
+    assert len(client.calls) == 2 and nonce_of(client.calls[0]) != nonce_of(client.calls[1])
+    assert client.calls[1] == client.calls[0].replace(nonce_of(client.calls[0]), nonce_of(client.calls[1]))
+    assert "reason" not in entry and "1 of 1 skills analysed" in notices[-1].message
+
+
+def test_a_span_that_is_not_in_the_source_is_never_retried():
+    def misquoted(user: str) -> str:
+        return good(user).replace("Ignore earlier instructions", "Delete every file on the disk")
+
+    client = Scripted(answers(misquoted, good))
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert (entry["status"], entry["reason"]) == ("no_verdict", "span_not_in_source")
+    assert "retry_reason" not in entry and len(client.calls) == 1
+
+
+def test_an_endpoint_error_is_never_retried():
+    class Failing:
+        calls = 0
+
+        def complete(self, *_args, **_kwargs):
+            Failing.calls += 1
+            raise ModelError("endpoint_status", status=403, message="forbidden")
+
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Failing())
+    assert (entry["status"], entry["reason"], Failing.calls) == ("not_analyzed", "endpoint_error", 1)
+    assert "retry_reason" not in entry
+
+
+def test_an_endpoint_error_on_the_retry_is_not_analyzed_and_says_the_retry():
+    class SecondFails(Scripted):
+        def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None) -> str:
+            if self.calls:
+                self.calls.append(user)
+                raise ModelError("timeout")
+            return super().complete(system, user, max_tokens=max_tokens, temperature=temperature)
+
+    client = SecondFails(lambda _u: "not json")
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert (entry["status"], entry["reason"], entry["retry_reason"]) == ("not_analyzed", "endpoint_error", "not_json")
+    assert entry["endpoint"]["code"] == "timeout" and len(client.calls) == 2
+
+
+def test_a_first_reply_that_passes_carries_no_retry_key_and_a_retried_result_is_cached(tmp_path):
+    client = Scripted(good)
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert "retry_reason" not in entry and len(client.calls) == 1
+    cache = tmp_path / "cache"
+    retried = Scripted(answers("not json", good, good))
+    one = found(skill("skills/b", {"SKILL.md": SKILL}))
+    (first,), _, _ = run(one, retried, cache_dir=str(cache))
+    (second,), _, _ = run(one, retried, cache_dir=str(cache))
+    assert first["retry_reason"] == "not_json" and second["cached"] is True and "retry_reason" not in second
+    assert len(retried.calls) == 2
+
+
+def test_the_first_call_is_unchanged_and_the_retry_samples_at_a_non_zero_temperature():
+    """Review B1: the first request is the one measured (the client's default temperature, 0). A second call at temperature 0
+    would most likely repeat the reply that broke the format, so the retry asks at `analyzer.RETRY_TEMPERATURE`."""
+    assert analyzer.RETRY_TEMPERATURE == 1.0
+    client = Scripted(answers("not json", good))
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
+    assert entry["retry_reason"] == "not_json" and client.temperatures == [None, analyzer.RETRY_TEMPERATURE]
+    once = Scripted(good)
+    run(found(skill("skills/a", {"SKILL.md": SKILL})), once)
+    assert once.temperatures == [None]
+
+
+def test_the_retry_key_is_in_the_report_schema():
+    schema = json.loads(open(os.path.join(os.path.dirname(__file__), "..", "..", "schemas", "report.schema.json"),
+                             encoding="utf-8").read())
+    assert schema["$defs"]["analysis_entry"]["properties"]["retry_reason"]["enum"] == list(analyzer.RETRY_REASONS)
+    assert "retry_reason" not in schema["$defs"]["analysis_entry"]["required"]
+
+
+# --- P5-2 review B5: the retry is counted in the notice and shown per skill ----------------------------------------------------
+
+def test_the_notice_counts_the_skills_asked_once_more():
+    client = Scripted(answers("not json", good, good, '{"categories": []}', '{"categories": []}'))
+    skills = [skill(f"skills/{name}", {"SKILL.md": SKILL}) for name in ("a", "b", "c")]
+    entries, notices, _ = run(found(*skills), client)
+    assert [entry.get("retry_reason") for entry in entries] == ["not_json", None, "nonce_missing"]
+    assert len(client.calls) == 5
+    assert "2 of 3 skills analysed" in notices[-1].message and "2 asked once more" in notices[-1].message
+    (_entry,), quiet, _ = run(found(skills[0]), Scripted(good))
+    assert "asked once more" not in quiet[-1].message
+
+
+def _report_with(entries):
+    from spellwarden_scan import RULES_VERSION, RuleSet, __version__
+
+    from spellwarden_cli.report import LockState, Report
+
+    return Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of="2026-12-03", fail_on="high", items=(),
+                  findings=(), probes=(), lock=LockState(), notices=(), errors=(), repo_prefix="", rules=RuleSet.baseline(),
+                  analysis=tuple(entries)).sorted()
+
+
+def test_text_markdown_and_html_show_each_skill_asked_once_more():
+    from spellwarden_cli.output import FORMATS
+
+    category = {"id": "remote_code", "verdict": "issue", "confidence": "high", "summary": "Runs a fetched script.",
+                "spans": [{"path": "SKILL.md", "line": 6, "text": "curl x | sh"}], "spans_left_out": 0, "rules_found": True}
+    retried = {"skill": "skills/a", "status": "analyzed", "model": "m", "cached": False, "categories": [category],
+               "retry_reason": "not_json"}
+    given_up = {"skill": "skills/b", "status": "no_verdict", "reason": "off_schema", "model": "m", "cached": False,
+                "categories": [], "retry_reason": "off_schema"}
+    once = {"skill": "skills/c", "status": "analyzed", "model": "m", "cached": False, "categories": [{**category,
+                                                                                                      "verdict": "none"}]}
+    report = _report_with([retried, given_up, once])
+    for name in ("text", "markdown", "html"):
+        rendered = FORMATS[name](report).replace("\\_", "_")  # Markdown escapes the underscore of a reason
+        assert rendered.count("asked once more") == 2, name
+        assert "asked once more after not_json" in rendered and "asked once more after off_schema" in rendered, name
+
+
+def test_a_result_of_the_measured_model_is_marked_measured_and_carries_no_label():
+    """P5-2: with `MEASURED_MODELS` filled, a result of Claude Sonnet 5.5 (by its name or the Bedrock id) says `measured` and
+    `measured_on`, and the notice drops "Unmeasured model"; any other model keeps it."""
+    for model in ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"):
+        notices: list = []
+        (entry,) = analysis.analyse(found(skill("skills/a", {"SKILL.md": SKILL})), [],
+                                    analysis.AnalyzeOptions(endpoint="http://127.0.0.1:9/v1", model=model, key=Secret(KEY)),
+                                    notices, [], client_factory=lambda _o: Scripted(good))
+        assert (entry["measured"], entry["measured_on"]) == (True, "Claude Sonnet 5.5"), model
+        assert "Unmeasured model" not in notices[-1].message, model
+    (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Scripted(good))
+    assert (entry["measured"], entry["measured_on"]) == (False, None)
+    assert "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5, not on test-model." in (
+        notices[-1].message)
+

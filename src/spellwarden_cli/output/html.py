@@ -1,7 +1,8 @@
 """`--format html` (1.18.0): the report as one self-contained HTML file for a person to open in a browser. It is hostile-data
 output: every string from the scanned revision or a probed server, and every string of Spellwarden's own, passes through
 `escape.html`; attributes hold only the scanner's own values (fixed class names, `finding-N` ids, and the rule page of a rule id
-that matches `RULE_ID_RE` and names a rule of the scanner); there is no script element, no event attribute, no form, no frame,
+that matches `RULE_ID_RE` and names a rule of the scanner, and since 1.31.0 the osv.dev address of an advisory id that matches
+`osv.ID_RE`); there is no script element, no event attribute, no form, no frame,
 no image and no external asset, one inline style without `url(`, and a Content-Security-Policy that forbids every fetch, so
 opening the file makes no network request. It holds every finding, notice and error the JSON report holds, in its order, without
 a cap of its own, and the same report gives the same bytes. The elements, in order: the head (charset, the
@@ -19,7 +20,8 @@ from spellwarden_scan.rules import RULE_ID_RE
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
-from spellwarden_cli.output.text import client_lines, not_done_why
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.text import client_lines, not_done_why, retried
 from spellwarden_cli.report import Report, ReportFinding, lowered_note, rule_fix, split_in_tests
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
@@ -87,6 +89,13 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
     if f.malicious_indicator:
         lines.append('<p class="malicious">Malicious indicator</p>')
     lines.append(f"<p>Location: <code>{_e(location)}</code></p>")
+    words = advisory_words(f)
+    if words is not None:  # 1.31.0 (spec 8.4): the record (its osv.dev address, an OSV id only), the package, the fixed version
+        url = advisory_url(f)
+        record = f'<a href="{escape.html(url)}">{_e(f.advisory.id)}</a>' if url else _e(f.advisory.id)
+        lines.append(f'<p class="advisory">Advisory {record}: {_e(words)}</p>')
+        if f.advisory.summary:
+            lines.append(f'<p class="advisory-summary">{_e(f.advisory.summary)}</p>')
     if f.evidence:
         lines.append(f'<pre class="evidence">{_e(f.evidence)}</pre>')
     lines.append(f'<p class="fingerprint">Fingerprint <code>{_e(f.fingerprint)}</code></p>')
@@ -240,10 +249,11 @@ def _analysis(report: Report) -> list[str]:
     parts = ["<h2>Model-assisted analysis (advisory, its verdicts never change the exit code)</h2>"]
     for entry in report.analysis:
         if entry["status"] != "analyzed":
-            parts.append(f"<p><code>{_e(entry['skill'])}</code>: {_e(entry['status'])} ({_e(not_done_why(entry))})</p>")
+            parts.append(f"<p><code>{_e(entry['skill'])}</code>: {_e(entry['status'])} ({_e(not_done_why(entry))})"
+                         f"{_e(retried(entry))}</p>")
             continue
         cached = ", cached" if entry["cached"] else ""
-        parts.append(f"<p><code>{_e(entry['skill'])}</code>: analysed by {_e(entry['model'])}{cached}</p>")
+        parts.append(f"<p><code>{_e(entry['skill'])}</code>: analysed by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
         issues = [category for category in entry["categories"] if category["verdict"] == "issue"]
         if not issues:
             parts.append("<p>No issue found by the model (advisory).</p>")
@@ -286,6 +296,9 @@ def render(report: Report, *, report_link: bool = False) -> str:
     if notice is not None:
         parts.append(f'<p class="preset">{_e(notice.message)}</p>')
     parts.append(f'<p class="outcome outcome-{outcome}">{_e(verdict)}</p>')
+    dependency_line = lookup_line(report)
+    if dependency_line is not None:  # 1.31.0 (spec 8.4)
+        parts.append(f'<p class="dependencies">{_e(dependency_line)}</p>')
     parts += ['<table class="counts">', "<tr><th>Severity</th><th>Open findings</th></tr>",
               *(f"<tr><td>{severity}</td><td>{counts[severity]}</td></tr>" for severity in SEVERITIES),
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",

@@ -97,6 +97,17 @@ def _add_scan(commands) -> None:
     private.add_argument("--probe-private", dest="probe_private", action="store_true", default=None,
                          help="allow probing private addresses on a trusted run (spec 6.8)")
     private.add_argument("--no-probe-private", dest="probe_private", action="store_false")
+    # 1.31.0 (engine 1.31.0 spec 5.1): known vulnerabilities and malicious packages; off unless one of these is given
+    osv = scan.add_mutually_exclusive_group()
+    osv.add_argument("--osv", dest="osv", action="store_true", default=None,
+                     help="look the dependencies up at OSV.dev (off by default): each package name and version is sent to "
+                          "OSV.dev, a Google service")
+    osv.add_argument("--no-osv", dest="osv", action="store_false")
+    scan.add_argument("--osv-db", metavar="DIR", default=None,
+                      help="look the dependencies up in the database `spellwarden osv download DIR` wrote, with no network "
+                           "call")
+    scan.add_argument("--osv-cache", metavar="DIR", default=None,
+                      help="with --osv: keep the records fetched in DIR and reuse them")
     scan.add_argument("--baseline", metavar="FILE", help="the baseline file, relative to the scan root")
     scan.add_argument("--config", metavar="FILE", help="a settings file instead of .spellwarden/config.yml")
     scan.add_argument("--as-of", type=_iso_date, metavar="YYYY-MM-DD", help="evaluation date (default: today, UTC)")
@@ -152,6 +163,11 @@ def build_parser() -> argparse.ArgumentParser:
                                      parser_class=argparse.ArgumentParser)
     _add_scan(commands)
     _add_version(commands)
+    # 1.31.0 (engine 1.31.0 spec 4.6): listed in the help only. `main` hands `guard ...` to `spellwarden_cli.guard.main` before
+    # parsing (the guard reads its own words with `guardline.parse_guard_args`), and the console entry point
+    # (`spellwarden_cli.entry`) does so without importing this module.
+    commands.add_parser("guard", add_help=False,
+                        help="start an MCP server over stdio and withhold the definitions the lock file does not approve")
     # Tasks 8, 9 and 10 add their sub-parsers below this line.
     from spellwarden_cli import ci  # imported here like the seams of run.py: ci imports main inside run_gitlab
 
@@ -166,6 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import otelcmd
 
     otelcmd.add_parser(commands)
+    from spellwarden_cli import osv_db  # 1.31.0 (engine 1.31.0 spec 5.11): `spellwarden osv download DIR`
+
+    osv_db.add_parser(commands)
     return parser
 
 
@@ -203,7 +222,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
         return _error_report(fail_on, as_of, "path_not_directory", args.path, "the scan path must be a directory",
                              caller), False
     flags = Flags(fail_on=args.fail_on, probe=args.probe, probe_private=args.probe_private,
-                  telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None))
+                  telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
+                  osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
     staged = None
@@ -258,7 +278,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
                               analyze=_analyze_options(args, model_key), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
-                              time_limit=getattr(args, "time_limit", None))
+                              time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -361,6 +381,8 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     analyze = _analyze_problem(args)
     if analyze is not None:
         return analyze
+    if getattr(args, "osv_cache", None) is not None and getattr(args, "osv", None) is not True:  # 1.31.0 (spec 5.1)
+        return "--osv-cache needs --osv"
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"
@@ -374,7 +396,10 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     for flag, given in (("PATH", args.path is not None), ("--locked", args.locked), ("--baseline", args.baseline is not None),
                         ("--config", args.config is not None), ("--preset", getattr(args, "preset", None) is not None),
                         ("--follow-links", getattr(args, "follow_links", False)),
-                        ("--time-limit", getattr(args, "time_limit", None) is not None)):
+                        ("--time-limit", getattr(args, "time_limit", None) is not None),
+                        ("--osv", getattr(args, "osv", None) is not None),
+                        ("--osv-db", getattr(args, "osv_db", None) is not None),
+                        ("--osv-cache", getattr(args, "osv_cache", None) is not None)):
         if given:
             return f"--user scans the home directory and cannot be used with {flag}"
     if args.inventory and args.probe:
@@ -428,9 +453,14 @@ def cmd_scan(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None, *, notices: tuple[Notice, ...] = ()) -> int:
     """`notices`: what a caller in this process says about the run before the scan, which the scan's report carries
     (1.17.0: `ci-run gitlab` and `analyzer_no_key`); never set from the command line."""
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == ["guard"]:  # 1.31.0 (spec 4.6): the guard reads its own words; argparse would refuse `--item`
+        from spellwarden_cli import guard
+
+        return guard.main(words[1:])
     parser = build_parser()
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_args(words)
     except SystemExit as exc:  # argparse exits 2 on a usage error and 0 after --help
         return exc.code if isinstance(exc.code, int) else 2
     args.notices = tuple(notices)

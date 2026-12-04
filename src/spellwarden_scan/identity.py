@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.agentconfig import has_declared_pin, url_parts
 from spellwarden_scan.canonical import canonical_sha256
+from spellwarden_scan.guardline import guard_line, hidden_guard
 from spellwarden_scan.model import PluginSource
 
 # Directories whose content a checkout may hold and a forge archive does not (or the other way round): code a skill may
@@ -527,7 +528,10 @@ def command_identity(command: str, args: Sequence[str], env: Mapping[str, str]) 
     quiet flags (every other option and positional, docker options before the image included) enters `args` as a hash,
     and so do the sorted names of the `env` keys (one `env:<names>` element). An option before the first positional that
     the launcher's table does not know leaves the launch `unresolved`; `--userconfig`, `--globalconfig`,
-    `--node-options`, `--script-shell` (and pnpm's `--config.*`) and docker's `--entrypoint` are a `launch_override`. No
+    `--node-options`, `--script-shell` (and pnpm's `--config.*`) and docker's `--entrypoint` are a `launch_override`. A guard
+    line (`guardline.guard_line`, the one recogniser of the guard program) has the identity of the command after its `--`,
+    read through exactly one level: a guard inside it, and any launch `guardline.hidden_guard` calls a guard that is no guard
+    line, is `unresolved` (security flags 1 and 5). No
     credential of a source and no value of the arguments or of `env` is ever in the identity.
 
     The closed lists are `QUIET_FLAGS` (dropped), per launcher in `_SPECS` the on/off `flags`, the `values`, the
@@ -535,6 +539,14 @@ def command_identity(command: str, args: Sequence[str], env: Mapping[str, str]) 
     and `LAUNCH_OVERRIDE_ENV` with any `npm_config_*`. The README's "Pinned command forms" table and its "Gate reason:
     launch override" list repeat them, and `tests/test_readme_connected.py` fails when either differs from these."""
     if "${" in command:
+        return CommandIdentity(None, "unresolved")
+    guarded = guard_line(command, args)
+    if guarded is not None:  # 1.31.0 (engine 1.31.0 spec 6.10): a guard line has the identity of the command it starts
+        command, args = guarded.command[0], guarded.command[1:]
+        # exactly one guard level (security flag 5): a guard inside it is unresolved, as `lock --approve` refuses it
+        if "${" in command or guard_line(command, args) is not None:
+            return CommandIdentity(None, "unresolved")
+    if hidden_guard(command, args):  # a guard the recogniser cannot read as a guard line (security flag 1)
         return CommandIdentity(None, "unresolved")
     found = _launcher_of(command, args)
     if found is None:

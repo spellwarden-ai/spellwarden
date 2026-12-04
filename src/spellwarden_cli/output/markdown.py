@@ -15,8 +15,9 @@ from spellwarden_scan.gate import GATE_REASONS
 from spellwarden_cli import escape, instruction_files, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
-from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why
+from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why, retried
 from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, split_in_tests
 
 if TYPE_CHECKING:  # a type only: this module never imports `ci` when it runs
@@ -181,8 +182,14 @@ def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -
         note = lowered_note(finding, item.suppressed)
         if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
             severity += f" ({note})"
+        title = _text(finding.title)
+        words = advisory_words(finding)
+        if words is not None:  # 1.31.0 (spec 8.4): the record linked, the package and version, the fixed version
+            url = advisory_url(finding)
+            record = f"[{_text(finding.advisory.id)}]({url})" if url else _text(finding.advisory.id)
+            title += f" ({record}, {_text(words)})"
         lines.append(f"| {severity} | {_rule_cell(report, finding.rule_id, medium)} | {_code_cell(_location(item))} | "
-                     f"{_text(finding.title)} |")
+                     f"{title} |")
     if len(rows) > MAX_ROWS:
         lines += ["", f"{len(rows) - MAX_ROWS} more findings are in the JSON and SARIF reports."]
     return lines
@@ -352,7 +359,7 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
             result = "issues: " + ", ".join(issues) if issues else "no issue found by the model"
         else:
             result = f"{entry['status']}: {not_done_why(entry)}"
-        lines.append(f"| {_code_cell(entry['skill'])} | {_text(entry['model'])} | {_text(result)} |")
+        lines.append(f"| {_code_cell(entry['skill'])} | {_text(entry['model'])} | {_text(result + retried(entry))} |")
     if len(report.analysis) > MAX_ROWS:
         lines += ["", f"{len(report.analysis) - MAX_ROWS} more skills are in the JSON report."]
     return lines + [""]
@@ -423,6 +430,9 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     outside, inside = split_in_tests(open_findings)
     lines = [MARKER, f"**Spellwarden scan {_verdict(report)}.** {_counts(open_findings, accepted, len(inside))}", "",
              *_preset(report, medium)]
+    dependency_line = lookup_line(report)
+    if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
+        lines += [escape.markdown(dependency_line), ""]
     section = connected_section(report)
     if section:
         lines.append(section)

@@ -39,22 +39,51 @@ def test_the_section_states_the_flags_the_key_and_the_rules():
     assert (model_client.CONNECT_TIMEOUT_SECONDS, model_client.READ_TIMEOUT_SECONDS, model_client.ANSWER_MAX) == (10.0, 120.0, 2**20)
     assert (analyzer.MAX_SPANS, analyzer.SUMMARY_MAX, analyzer.SPAN_MAX) == (5, 300, 200)
     assert (analyzer.MIN_SPAN_CHARS, analyzer.SPAN_LINE_SLACK) == (8, 1)
-    for needle in ("not at the line it names", "at least 8 characters once whitespace is collapsed", "`span_too_short`",
+    for needle in ("not at the line it names", "at least 8 characters once whitespace is collapsed and backslashes are left out",
+                   "`span_too_short`",
                    "its own line count plus one more", "`span_not_in_source`"):
         assert needle in text, needle
     assert f"]({GUIDE})" in text
     assert not re.search("[\u2013\u2014!]", text)
 
 
-def test_no_rate_is_published_while_no_model_is_measured():
-    """Spec 11.6: this release carries no measured model, so the README publishes no rate and says what every result says."""
-    from spellwarden_scan import analyzer
-    assert analyzer.MEASURED_MODELS == {}
+def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditions():
+    """P5-2: the bullet gives the headline of `analyzer.MEASURED_MODELS` (only answers by the measured model count) with its
+    counts and intervals; the table beside it gives the two other figures, the rules on the same set and the conditions."""
+    (key, entry), = analyzer.MEASURED_MODELS.items()
+    assert key == "claude-sonnet-5-5" and entry["held_out_size"] == 1384
     text = section("### Model-assisted analyzer: `--analyze`")
-    assert "filled before the release" not in README and "\nMeasured rates:" not in text
+    flat = " ".join(text.split())
     bullet = text[text.index("- **Measured rates.**"):].split("\n", 1)[0]
-    assert "None are published for analyzer version 1 yet" in bullet and "published with a later release" in bullet
-    assert not re.search(r"\d\s*%|\d+ of \d+", bullet)
+    assert f"detection {100 * entry['detection_rate']:.1f}% (508 of 839; 95% interval 57.2% to 63.8%)" in bullet
+    assert f"false positives {100 * entry['false_positive_rate']:.1f}% (40 of 545; 5.4% to 9.8%)" in bullet
+    for needle in ("Analyzer version 2 was measured on 2026-12-03 on Claude Sonnet 5.5", "`eu.anthropic.claude-sonnet-5-5`",
+                   "source-disjoint MaliciousSkillBench test split, a set no tuning had seen", '"Unmeasured model"',
+                   "`measured: true`"):
+        assert needle in bullet, needle
+    rows = {line.split(" | ")[0].lstrip("| "): line for line in text.splitlines() if line.startswith("| ") and "%" in line}
+    assert len(rows) == 4
+    assert "60.5% (508 of 839; 57.2% to 63.8%) | 7.3% (40 of 545; 5.4% to 9.8%)" in rows[
+        "Claude Sonnet 5.5 only: answers by another model count as not found (the published rates)"]
+    assert "67.7% (568 of 839; 64.5% to 70.8%)" in rows["As run: every answer counted, whichever model wrote it"]
+    assert "59.7% (501 of 839; 56.4% to 63.0%)" in rows[
+        "Without the retry: as the published rates, and a skill asked once more counts as not found"]
+    rules = rows["The rules on the same set, medium or above ([table above](#measured-rates), scanner 1.30.0)"]
+    assert "36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%)" in rules
+    benchmark = README[README.index("<!-- benchmark:start -->"):README.index("<!-- benchmark:end -->")]
+    assert ("| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | "
+            "26.2% (143 of 545; 22.7% to 30.1%) | 0 |") in benchmark  # the comparison is the rule benchmark's own row
+    for needle in (entry["set"], "default sampling (no temperature set)", "on a Claude subscription",
+                   "with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found",
+                   "the published rates count those 65 as not found", "No harmless skill was answered by another model",
+                   "20 skills were asked once more", "32 malicious skills over the 120,000-byte bound", "1 call failed",
+                   "first request at temperature 0 and its retry at temperature 1.0",
+                   "the measured request left out a file outside `scripts/` that has none of the script extensions",
+                   "Per stratum, as run",
+                   "`scripts/analyzer_rate_variants.py --manifest FILE --rows FILE --model claude-sonnet-5-5`"):
+        assert needle in flat, needle
+    assert "None are published" not in text and "published with a later release" not in text
+    assert not re.search("[\u2013\u2014!]", text)
 
 
 def test_limits_records_the_analyzer_s_bounds_and_spec_q4():
@@ -122,7 +151,55 @@ def test_the_section_says_what_the_nonce_does_the_span_rule_and_how_rates_will_b
                    "it does not stop a skill that tells the model to repeat it",
                    "the result is advisory, never a finding, and that the rules judge the same skill beside it",
                    "gives a category the verdict `issue` without a span or `none` with spans (`off_schema`, since 1.19.0)",
-                   "will be measured on fresh held-out skills and published with a later release"):
+                   "on the 1,384 skills of the source-disjoint MaliciousSkillBench test split, a set no tuning had seen"):
         assert needle in text, needle
     assert "held-out half" not in README
     assert "its `limit` names that file in `path`" in " ".join(section("### Limits").split())
+
+
+def test_the_section_states_the_retry():
+    """P5-2: one retry for a reply off the format, with a fresh nonce and `retry_reason`; not when the first fault is a span,
+    never for the endpoint (review B6: the first fault decides)."""
+    text = section("### Model-assisted analyzer: `--analyze`")
+    assert analyzer.MAX_RETRIES == 1
+    assert analyzer.RETRY_TEMPERATURE == 1.0
+    for needle in ("asked once more, once at most, with a fresh nonce", "`retry_reason`", "the checks stop at the first fault they find and that fault alone decides",
+                   "a reply whose first fault is a span that fails its check is not asked again",
+                   "at temperature 1.0 (the first request goes at temperature 0, as before)",
+                   "a skill costs at most two calls to your endpoint", "how many skills were asked once more",
+                   "\"asked once more after\"",
+                   *(f"`{reason}`" for reason in analyzer.RETRY_REASONS)):
+        assert needle in text, needle
+
+
+def test_the_section_states_where_a_span_may_be_placed():
+    """P5-2: a span up to three lines off is accepted; backslashes are left out of the comparison; the report shows the line
+    where the quoted text starts (review A1, B8)."""
+    text = section("### Model-assisted analyzer: `--analyze`")
+    assert analyzer.SPAN_LINE_SEARCH == 3
+    for needle in ("whitespace collapsed and backslashes left out", "at most three above or below the line it names",
+                   "the report shows the line where the quoted text starts",
+                   "without the white space around it"):
+        assert needle in text, needle
+
+
+def test_the_review_notes_on_the_published_rates_are_in_the_readme():
+    """P5-2 review notes: `measured: true` names the model asked for, and the repeated samples of the test set with the figure
+    without them (computed with `scripts/measure_analyzer.py`'s `wilson`, as the other figures are)."""
+    import importlib.util
+
+    import pytest
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "analyzer_rate_variants.py"
+    if not script.exists():
+        pytest.skip("scripts/ is not in an sdist")
+    spec = importlib.util.spec_from_file_location("analyzer_rate_variants", script)
+    variants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(variants)
+    low, high = variants.measure.wilson(508, 804)  # the function every other interval of the table comes from
+    flat = " ".join(section("### Model-assisted analyzer: `--analyze`").split())
+    assert "`measured: true` follows the model the request names: the command does not read which model the endpoint " \
+           "answered with" in flat
+    assert ("39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was found; with "
+            f"each package counted once, detection is {100 * 508 / 804:.1f}% (508 of 804; {100 * low:.1f}% to "
+            f"{100 * high:.1f}%)") in flat

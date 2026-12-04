@@ -11,7 +11,7 @@ from typing import Any
 from spellwarden_scan.frameworks import AST_IDS, ATLAS_TECHNIQUES
 from spellwarden_scan.model import SEVERITY_RANK, Finding
 
-RULE_ID_RE = re.compile(r"^SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}$")
+RULE_ID_RE = re.compile(r"^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$")
 ALLOWED_OWASP = ("ASI01", "ASI02", "ASI03", "ASI04", "ASI05", "ASI07", "ASI09", "ASI10", "MCP01", "MCP02", "MCP03", "MCP04",
                  "MCP05", "MCP06", "MCP07", "MCP08", "MCP09", "MCP10")
 ALLOWED_NIST = ("AC-3", "AC-6", "AU-2", "CM-7", "IA-5", "SC-7", "SC-8", "SI-10", "SI-3", "SI-7", "SR-3")
@@ -27,7 +27,7 @@ BASELINE_ONLY_TAGS = frozenset({"ASI02", "ASI03", "ASI05", "ASI07", "ASI09", "MC
 A2A_ONLY_TAGS = BASELINE_ONLY_TAGS
 ORG_ALLOWED_OWASP = tuple(tag for tag in ALLOWED_OWASP if tag not in BASELINE_ONLY_TAGS)
 ORG_ALLOWED_NIST = tuple(tag for tag in ALLOWED_NIST if tag not in BASELINE_ONLY_TAGS)
-AREAS = ("skill", "mcp", "config", "registry", "a2a")
+AREAS = ("skill", "mcp", "config", "registry", "a2a", "dependency")
 # 1.21.0 (P6-15 spec 4.2, 4.3): the page of a baseline rule, and the form every fix sentence keeps (F1 to F6). The first word of a
 # sentence is one of FIX_VERBS, so a new rule's sentence that does not open with an instruction fails at import and is looked at.
 RULE_PAGE = "https://spellwarden.ai/docs/rules/{}"
@@ -150,9 +150,9 @@ class RuleSet:
 
     @classmethod
     def baseline(cls) -> RuleSet:
-        from spellwarden_scan.rules import a2a, config, mcp, registry, skill
+        from spellwarden_scan.rules import a2a, config, dependency, mcp, registry, skill
 
-        rules = skill.RULES + mcp.RULES + config.RULES + registry.RULES + a2a.RULES
+        rules = skill.RULES + mcp.RULES + config.RULES + registry.RULES + a2a.RULES + dependency.RULES
         missing = [rule.id for rule in rules if not rule.fix]
         if missing:  # 1.21.0 (P6-15 spec 6.2): a baseline rule without its fix sentence cannot load
             raise ValueError(f"baseline rules without a fix sentence: {', '.join(missing)}")

@@ -1,0 +1,14 @@
+{
+  "about": "B3: @langchain/mcp-adapters MultiServerMCPClient (flat map, JavaScript), MCPAdapter (servers with satisfies, TypeScript) and a dynamic import with top-level await (.mjs).",
+  "exit_code": 1,
+  "findings": [
+    ["SW-CFG-001", "src/adapter.ts", 5, "src/adapter.ts#docs"],
+    ["SW-CFG-001", "src/client.js", 5, "src/client.js#weather"],
+    ["SW-CFG-001", "src/top.mjs", 6, "src/top.mjs#tickets"],
+    ["SW-CFG-003", "src/adapter.ts", 6, "src/adapter.ts#files"],
+    ["SW-CFG-003", "src/client.js", 6, "src/client.js#math"],
+    ["SW-CFG-003", "src/top.mjs", 7, "src/top.mjs#notes"]
+  ],
+  "computed": [],
+  "errors": []
+}

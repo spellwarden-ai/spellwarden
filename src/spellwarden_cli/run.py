@@ -4,7 +4,8 @@ the baseline and the lock, and return the sorted `Report`. The three seams
 at the end are filled by Task 8 (baseline, lock) and Task 11 (probe)."""
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import date
@@ -18,11 +19,12 @@ from spellwarden_scan import (RULES_VERSION, Finding, OrgRuleBudget, RuleSet, __
                               scan_skill_package)
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
-from spellwarden_scan.model import SkillMeta
+from spellwarden_scan.guardline import hidden_guard
+from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import TextLimit
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import details, discover, files
+from spellwarden_cli import dependencies, details, discover, files
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -70,6 +72,8 @@ class ScanOptions:
     follow_links: bool = False
     # 1.24.0 (speed and deadline spec 10.1): `--time-limit`, seconds from the start of the scan; None: no limit
     time_limit: float | None = None
+    # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
+    osv_cache: str | None = None
 
 
 def connected_config_problem(options: ScanOptions) -> Notice | None:
@@ -142,7 +146,8 @@ def scan(options: ScanOptions) -> Report:
                else files.list_files(options.root, options.settings, env=options.env))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
-                              instructions=options.settings.instructions, follow_links=options.follow_links)
+                              instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
+                              dependencies=dependencies.active(options))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
@@ -177,6 +182,9 @@ def scan(options: ScanOptions) -> Report:
             findings.extend(gate_findings)
         except connected.ConnectedFail as failed:  # the check could not be made: exit 2, no SW-REG findings
             errors.append(Notice(failed.code, "", failed.message))
+    # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
+    # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
+    dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline)
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -199,12 +207,17 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        analysis=analysed)
+        analysis=analysed, dependencies=dependency_phase.block, dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:
         # O3 spec 6.7: after the exit code is decided and before any output is written, so every output carries the
         # outcome. The upload is a notice; the exit code is what `report` already says.
-        outcome = connected.upload(state, report, context, options)
+        # 1.31.0 (spec 5.12): SW-DEP findings stay on the machine; the notice that says so is in the body (review osv m5), so
+        # the dashboard shows why a run they failed failed, and in the report when the upload went through
+        held_back = connected.dependency_notice(report)
+        sent = report if held_back is None else dataclasses.replace(report, notices=(*report.notices, held_back)).sorted()
+        outcome = connected.upload(state, sent, context, options)
+        report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
     # 1.18.0: the preset last, after the upload, so the upload carries every finding at its rule's own severity and the exit code
@@ -355,7 +368,62 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         findings.extend(ReportFinding(finding, finding.location.path) for finding in result.findings)
         if result.truncated:
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more configuration findings were not kept"))
+    # 1.31.0 (spec 6.5, D38): the servers declared in framework code, in a call of their own, so the findings, caps and order of
+    # the configuration files above do not change; a finding's item is the entry's `mcp-server` item, since a source file is none
+    code = [document for document in found.code_documents if document.error in (None, "truncated")]
+    if code:
+        result = scan_agent_config(code, rules)
+        shared = shared_line_items(code, rules)
+        findings.extend(ReportFinding(finding, code_item(code, finding, shared)) for finding in result.findings)
+        if result.truncated:
+            notices.append(Notice("findings_truncated", "", f"{result.truncated} more findings on MCP servers declared in "
+                                                            "framework code were not kept"))
+    notices.extend(guard_notices([*judged, *code]))
     return findings
+
+
+GUARD_NOT_READ = ("starts spellwarden guard in a form the scanner does not read through (through another program, from a shell "
+                  "or under another spelling of its name), so the command after its -- is not judged; write it as a guard "
+                  "line: the command spellwarden itself (any path), then guard --item ITEM [--lock PATH] -- COMMAND [ARG]...")
+
+
+def guard_notices(documents: Sequence[ConfigDocument]) -> list[Notice]:
+    """1.31.0 review m5: one `guard_not_read` notice per server entry that `guardline.hidden_guard` recognises. The
+    configuration rules judge such an entry as written (D34) and never read the command behind the guard, so the scan says
+    so rather than look clean."""
+    return [Notice("guard_not_read", f"{document.path}#{server.name}", GUARD_NOT_READ)
+            for document in documents for server in document.servers
+            if server.command and hidden_guard(server.command, server.args)]
+
+
+def shared_line_items(documents: Sequence[ConfigDocument], rules: RuleSet) -> dict[tuple[str, str], str]:
+    """`(rule id, fingerprint) -> item` for the findings of the servers that share a line with another server of their file
+    (`[new A({...}), new A({...})]` on one line, review F8): each such server is judged alone, and a finding's fingerprint, which
+    holds the server's name, says which of them it is. Servers alone on their line need nothing: their line names them."""
+    found: dict[tuple[str, str], str] = {}
+    for document in documents:
+        lines = Counter(server.line for server in document.servers)
+        for server in document.servers:
+            if lines[server.line] > 1:
+                alone = scan_agent_config([dataclasses.replace(document, servers=(server,))], rules)
+                for finding in alone.findings:
+                    found[(finding.rule_id, finding.fingerprint)] = f"{document.path}#{server.name}"
+    return found
+
+
+def code_item(documents: Sequence[ConfigDocument], finding: Finding,
+              shared: Mapping[tuple[str, str], str] | None = None) -> str:
+    """The `mcp-server` item `<file>#<name>` of the entry a finding on framework code stands at: the entry of its document whose
+    line is the finding's line, or, for servers that share a line, the one `shared` (`shared_line_items`) names by the finding's
+    fingerprint (spec 6.5; review F8: the first in file order took every finding of that line)."""
+    if shared and (finding.rule_id, finding.fingerprint) in shared:
+        return shared[(finding.rule_id, finding.fingerprint)]
+    for document in documents:
+        if document.path == finding.location.path:
+            for server in document.servers:
+                if server.line == finding.location.line:
+                    return f"{document.path}#{server.name}"
+    return finding.location.path
 
 
 LINT_GUIDE_URL = ("https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli"
@@ -469,7 +537,8 @@ def check_lock(options: ScanOptions, found: Discovery, errors: list[Notice], *, 
             notices.extend(lockfile.changed_pin_notices(options.root, probes, read=read))
         return LockState()
     try:
-        return lockfile.compare_lock(options.root, lockfile.compute_lock(found), probes=probes, notices=notices, read=read)
+        return lockfile.compare_lock(options.root, lockfile.compute_lock(found), probes=probes, notices=notices, read=read,
+                                     stdio=lockfile.stdio_servers(found))
     except lockfile.LockUnreadable as exc:
         errors.append(Notice("lock_unreadable", lockfile.LOCK_PATH, str(exc)))
         return LockState()

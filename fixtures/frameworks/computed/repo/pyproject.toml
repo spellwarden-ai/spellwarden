@@ -1,0 +1,4 @@
+[project]
+name = "sw-fixture-computed"
+version = "0.1.0"
+dependencies = ["openai-agents", "langchain-mcp-adapters"]

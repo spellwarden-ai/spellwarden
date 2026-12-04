@@ -478,6 +478,10 @@ jobs:
     # answer read_order and replace a result that holds an injection phrase. Linux with Docker; a check of each release, not
     # of every pull request. The interceptor input the gateway sent is kept as an artifact, from which
     # tests/fixtures/gateways/docker-v0.44.3 is refreshed.
+    # Engine 1.31.0 spec section 9 (claim A7): agentgateway v1.8.1, its binary pinned by SHA-256 in tests/gateway_ci.py, runs the
+    # agentgateway export with the fixture server approved by lock --approve and started through spellwarden guard: guarded and
+    # unchanged it keeps read_order and refuses delete_order; guarded and changed after approval it lists no tool and refuses
+    # delete_order and archive_order; unguarded and changed, the allow rule refuses archive_order. No secret is used.
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -495,6 +499,10 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/docker" "$RUNNER_TEMP/captured"
           uv run --locked python tests/gateway_ci.py docker "$RUNNER_TEMP/docker" --capture "$RUNNER_TEMP/captured/docker-v0.44.3"
+      - name: agentgateway v1.8.1 runs the agentgateway export
+        run: |
+          mkdir "$RUNNER_TEMP/agentgateway"
+          uv run --locked python tests/gateway_ci.py agentgateway "$RUNNER_TEMP/agentgateway"
       - name: Keep the interceptor input of v0.44.3
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

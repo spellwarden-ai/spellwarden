@@ -29,7 +29,7 @@ def _schema(name: str) -> dict:
     return json.loads((GOLDEN / "schemas" / f"{name}.schema.json").read_text(encoding="utf-8"))
 
 
-CURRENT_RULE_ID = "^SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}$"
+CURRENT_RULE_ID = "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$"
 
 
 def _plus_additions(schema):
@@ -171,7 +171,7 @@ def _without_finding_tags(name: str, text: str) -> str:
 
 def _normalised_sarif(text: str, *, produced: bool) -> dict:
     """The SARIF document with the descriptors of the rules added since 1.0.0 (the three registry rules, the nineteen
-    A2A rules and the five rules of 1.8.0) removed and every `ruleIndex` remapped through the reduced table; the version is put back to the recorded one."""
+    A2A rules, the five rules of 1.8.0 and those of `golden_new_rules.NEW_RULE_IDS`) removed and every `ruleIndex` remapped through the reduced table; the version is put back to the recorded one."""
     document = json.loads(text)
     driver = document["runs"][0]["tool"]["driver"]
     if produced:
@@ -180,7 +180,7 @@ def _normalised_sarif(text: str, *, produced: bool) -> dict:
         table = driver["rules"]
         assert [r["id"] for r in table] == sorted(r["id"] for r in table)
         kept = [r for r in table if r["id"] not in ADDED_IDS]
-        assert len(table) - len(kept) == 30
+        assert len(table) - len(kept) == 32
         new_index = {old: kept.index(rule) for old, rule in enumerate(table) if rule in kept}
         for result in document["runs"][0]["results"]:
             assert result["ruleIndex"] in new_index, result

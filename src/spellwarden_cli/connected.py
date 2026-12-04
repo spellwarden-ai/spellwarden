@@ -847,6 +847,21 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 # presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
 # machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it
 REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from")
+# 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
+DEPENDENCY_PREFIX = "SW-DEP-"
+
+
+def dependency_notice(report: Report) -> Notice | None:
+    """The notice `dependency_findings_not_uploaded`, when the report holds SW-DEP findings; None otherwise. Added before the
+    upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It never changes the
+    exit code."""
+    count = sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX))
+    if not count:
+        return None
+    noun = "finding" if count == 1 else "findings"
+    verb = "is" if count == 1 else "are"
+    return Notice("dependency_findings_not_uploaded", "", f"{count} known-vulnerability {noun} (SW-DEP) {verb} in this report "
+                  f"and {'was' if count == 1 else 'were'} not uploaded: the service does not accept them yet")
 
 
 _FAIL_NAMES = {rank: name for name, rank in SEVERITY_RANK.items()}
@@ -871,12 +886,15 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
     it. `report_dict` is not changed."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
-    report = {key: value for key, value in report_dict.items() if key not in ("lint", "analysis")}
+    # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern does not admit SW-DEP, so those findings and the
+    # `dependencies` block stay with the report on the machine (`dependency_notice` says how many)
+    report = {key: value for key, value in report_dict.items() if key not in ("lint", "analysis", "dependencies")}
     cut: list[str] = []
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
-    ranked = sorted(report_dict["findings"], key=_fail_rank)  # stable: report order
+    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(DEPENDENCY_PREFIX)),
+                    key=_fail_rank)  # stable: report order
     # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
     report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else value) for key, value in f.items()
                            if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]

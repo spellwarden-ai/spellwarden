@@ -1,0 +1,112 @@
+{
+  "as_of": "2026-12-03",
+  "errors": [],
+  "exit_code": 1,
+  "fail_on": "high",
+  "findings": [
+    {
+      "baseline": null,
+      "evidence": "remote: http://api.example.com/mcp",
+      "fingerprint": "db8b778be1d93d0b7998a7ae82c7337ac9cf7e798f37f46425e8d1d4be0a19fa",
+      "fix": "Change the server address to https, or put a proxy you operate in front of a server that only offers http.",
+      "item": ".mcp.json",
+      "location": {
+        "line": 16,
+        "path": ".mcp.json"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-CFG-001",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-cfg-001?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "high",
+      "suppressed": false,
+      "tags": {
+        "atlas": [],
+        "nist": [
+          "SC-7"
+        ],
+        "owasp_agentic": [],
+        "owasp_ast": [],
+        "owasp_mcp": []
+      },
+      "title": "Remote MCP server over plain HTTP"
+    },
+    {
+      "baseline": null,
+      "evidence": "loose: uvx sw-fixture-loose",
+      "fingerprint": "4398481688b4cc050f442b0a91b48dbf4b993a9e3726fd0341ea82e6adc75544",
+      "fix": "Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change.",
+      "item": ".mcp.json",
+      "location": {
+        "line": 10,
+        "path": ".mcp.json"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-CFG-003",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "medium",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0010.005"
+        ],
+        "nist": [
+          "SR-3"
+        ],
+        "owasp_agentic": [
+          "ASI04"
+        ],
+        "owasp_ast": [
+          "AST02",
+          "AST07"
+        ],
+        "owasp_mcp": [
+          "MCP04"
+        ]
+      },
+      "title": "MCP server launched from an unpinned package"
+    }
+  ],
+  "items": [
+    {
+      "kind": "mcp-config",
+      "name": ".mcp.json",
+      "path": ".mcp.json",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "left",
+      "path": ".mcp.json#left",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "loose",
+      "path": ".mcp.json#loose",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "remote",
+      "path": ".mcp.json#remote",
+      "plugin": null
+    }
+  ],
+  "lock": {
+    "added": [],
+    "changed": [],
+    "removed": [],
+    "status": "not_checked"
+  },
+  "notices": [
+    {
+      "code": "upload_paths_scan_root",
+      "message": "not inside a git repository: SARIF and Code Quality paths are relative to the scan root, and code scanning or Code Quality uploads need a scan inside a repository",
+      "path": "."
+    }
+  ],
+  "probes": [],
+  "rules_version": "2026.12.5",
+  "scanner_version": "1.31.0",
+  "schema": 1
+}

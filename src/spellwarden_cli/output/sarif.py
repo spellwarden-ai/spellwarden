@@ -59,6 +59,10 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
             clients_of: dict[str, list[str]] | None = None) -> dict:
     finding = item.finding
     text = f"{finding.title}: {finding.evidence}" if finding.evidence else finding.title
+    advisory = finding.advisory
+    if advisory is not None:  # 1.31.0 (spec 8.4): the message names the record and the fixed version
+        fixed = f"fixed in {advisory.fixed}" if advisory.fixed else "no fixed version is known"
+        text = f"{finding.title}: {advisory.id} ({advisory.package} {advisory.version or 'any version'}, {fixed})"
     physical: dict = {"artifactLocation": {"uri": _uri(report, finding.location.path)}}
     if finding.location.line:
         physical["region"] = {"startLine": finding.location.line}
@@ -88,6 +92,8 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         result.setdefault("properties", {})["in_tests"] = True
     if finding.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.8): the setting lines, text to copy; never a SARIF `fixes` object
         result.setdefault("properties", {})["fix_lines"] = finding.fix_lines.to_dict()
+    if finding.advisory is not None:  # 1.31.0 (spec 8.4)
+        result.setdefault("properties", {}).update({"advisory_id": finding.advisory.id, "fixed": finding.advisory.fixed})
     if item.suppressed:
         reason = (item.baseline or {}).get("reason", "")
         result["suppressions"] = [{"kind": "external", "justification": escape.message(reason)}]

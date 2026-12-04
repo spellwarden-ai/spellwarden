@@ -57,7 +57,12 @@ before it is used, and content that differs is refused. The objects are kept as 
 by their hash) in a cache outside the repository: `--cache DIR`, else the variable `SPELLWARDEN_BENCHMARK_CACHE`, else
 `%LOCALAPPDATA%\spellwarden\benchmark-cache` on Windows and `~/.cache/spellwarden/benchmark-cache` (or
 `$XDG_CACHE_HOME/spellwarden/benchmark-cache`) elsewhere. Later runs read the cache and need no network; `--offline` makes sure
-of it. A cache inside the repository checkout is refused. No sample is ever written to disk as a file tree, printed or logged.
+of it. A cache inside the repository checkout is refused. The benchmark never writes a sample to disk as a file tree, prints or
+logs one. One development script does write samples, never in the benchmark's run and only for the measurement of the
+model-assisted analyzer, which reads skills from directories: `scripts/analyzer_samples.py` rebuilds one set from this cache,
+checked byte by byte against `manifest.json`, and writes it as skill directories outside the repository (a new or empty
+directory it is given, files of mode 0600 without an executable mode, directories of mode 0700), printing counts and paths
+only. It is not in the wheel or the sdist.
 
 `run --entry-out FILE` writes the measured entry, which holds the ids of the missed malicious skills. Exit codes: 0 when the
 table was produced, 1 when `--verify` or a check found a difference, 2 when nothing was measured (a fetch failed, a sample
@@ -234,7 +239,8 @@ case it is absent, and an entry without it is what it was.
 - The member holds case ids, rules and results. It holds no credit, no path and no sample text. `RESULTS.md` shows it in its own
   section, "Community corpus (reported by people outside the project)", below the sets.
 
-This does not break the rule that no sample is written to disk as a file tree. The benchmark writes no sample anywhere. The files
+This does not break the rule that the benchmark writes no sample to disk as a file tree. The benchmark writes no sample
+anywhere. The files
 of the corpus are defanged samples that are committed to this repository, and the benchmark only reads them where they are.
 
 ## Tuning and test
@@ -327,6 +333,22 @@ its measured precision is published; a rule with fewer than 20 labelled units is
 check covers fewer than 30 units it is reported and does not stop the run, and the record says so. The record of a whole-frame set
 says `"design": "whole_frame"` and holds `scored`, the counts of its flagged units, where a split record holds `split`, `tuning` and
 `holdout`; a record without `design` is a split record. Its limits say that the set was scored whole.
+
+The oracle design (since 1.31.0, for the dependency rules SW-DEP-001 and SW-DEP-002, `ORACLE_RULES`). Whether an exact package
+version falls inside a record's affected ranges has a mechanical answer, so these rules are not labelled by language models. The
+frame is the dependencies of the public skill repositories of the catalog rounds that hold a lock file and the packages launched
+by the public MCP client configuration files of SW-CFG-015's set, plus, for SW-DEP-002 only, units derived from the downloaded
+malicious-package records (each record's package at one affected version and, for a record that lists versions only, one version
+it does not list). The frame is collected once, the matcher is frozen at a signed commit and never tuned on the frame, and every
+flagged unit, one `(file, ecosystem, name, version, group)`, is scored: the frozen offline matcher flags it against the database
+downloaded on the measurement day, and it is positive when OSV.dev's `querybatch` for that exact version, on the same day, returns
+an id of its group, benign otherwise. Recall is the units OSV.dev flags that the matcher reports, over the units OSV.dev flags.
+The count gate is the split design's (60 flagged units from 20 owners or namespaces) and the bar is high (0.80 and 0.65); a rule
+below either is withdrawn. The record says `"design": "oracle"`, holds `scored` and a recall that is never null, holds no
+`severity`, owner audit or planted catch, and its limits hold the sentence that its precision is agreement with OSV.dev's own
+matcher on the same day, not the correctness of the advisory data. The README row's severity cell says `per advisory` for
+SW-DEP-001 and `critical (malicious indicator)` for SW-DEP-002, and `check-measured --release` compares no severity for them.
+No model is used, so the measurement spends nothing.
 
 A rule that is measured again keeps its earlier records. `measured_sets.json` is then version 2, with the rule's current record
 under `rules` and the earlier ones under `superseded`, in the order of their sets and unchanged; the README shows a line for each.

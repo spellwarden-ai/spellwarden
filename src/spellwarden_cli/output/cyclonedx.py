@@ -121,6 +121,31 @@ def _vulnerability(report: Report, finding: ReportFinding, ref: str, target: str
                              recommendation=rule_fix(rule) if public else None)
 
 
+def _package_ref(advisory) -> str:
+    """The `bom-ref` of the package a SW-DEP finding names: its package URL, ending `@*` when no version is known (spec 8.4)."""
+    purl = cdx.package_url(advisory.ecosystem, advisory.package, advisory.version)
+    return purl if advisory.version is not None else f"{purl}@*"
+
+
+def _advisory_vulnerability(report: Report, finding: ReportFinding, ref: str, package: str) -> dict:
+    """1.31.0 (spec 8.4): a SW-DEP finding, written by `cyclonedx.advisory_vulnerability`, affecting its package component."""
+    f = finding.finding
+    status = "accepted" if finding.suppressed else "open"
+    state, response = cdx.ANALYSIS[status]
+    location = f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path
+    properties = [cdx.prop("rule_id", f.rule_id), cdx.prop("location", location), cdx.prop("origin", "rule"),
+                  cdx.prop("status", status)]
+    if finding.preset_from is not None:
+        properties.append(cdx.prop("preset_from", finding.preset_from))
+    baseline = finding.baseline or {}
+    if finding.suppressed and baseline.get("expires"):
+        properties.append(cdx.prop("expires", baseline["expires"]))
+    return cdx.advisory_vulnerability(ref=ref, advisory=f.advisory.to_dict(), severity=f.severity, title=f.title,
+                                      affects=[package], state=state, response=response,
+                                      detail=baseline.get("reason") if finding.suppressed else None,
+                                      fix=rule_fix(report.rules.get(f.rule_id)), properties=properties)
+
+
 def build(report: Report) -> dict:
     refs: dict[str, str] = {}
     components: list[dict] = []
@@ -148,11 +173,24 @@ def build(report: Report) -> dict:
                     dependencies.setdefault(refs[plugin.path], []).append(refs[item.path])
     vulnerabilities: list[dict] = []
     seen: dict[str, int] = {}
+    packages: dict[str, dict] = {}  # 1.31.0 (spec 8.4): one component per package a SW-DEP finding names
     for finding in report.findings:
         base = f"finding:{finding.finding.fingerprint}"
         seen[base] = seen.get(base, 0) + 1
         ref = base if seen[base] == 1 else f"{base}:{seen[base]}"
-        vulnerabilities.append(_vulnerability(report, finding, ref, refs.get(finding.item)))
+        advisory = finding.finding.advisory
+        if advisory is None:
+            vulnerabilities.append(_vulnerability(report, finding, ref, refs.get(finding.item)))
+            continue
+        package = _package_ref(advisory)
+        packages.setdefault(package, cdx.component(
+            ref=package, type="library", name=advisory.package, version=advisory.version,
+            purl=cdx.package_url(advisory.ecosystem, advisory.package, advisory.version)))
+        owner = refs.get(finding.item)
+        if owner is not None:
+            dependencies.setdefault(owner, []).append(package)
+        vulnerabilities.append(_advisory_vulnerability(report, finding, ref, package))
+    components.extend(packages[ref] for ref in sorted(packages))
     if report.user is not None:
         subject = cdx.component(ref=None, type="device", name="workstation")
         mode = report.user

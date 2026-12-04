@@ -13,6 +13,8 @@ from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
 from spellwarden_scan.model import LintNote
 from spellwarden_scan.testfiles import under_test_directory
 
+from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
+
 if TYPE_CHECKING:
     from spellwarden_cli.discover import Item
 
@@ -36,7 +38,12 @@ ERROR_CODES = (*DOCUMENT_ERRORS, "unsafe_path", "case_collision", "unreadable", 
                # 1.19.0: `scan --staged` outside a git repository, or the index could not be read
                "staged_unavailable",
                # 1.24.0: a scan that reached `--time-limit`; the package was not judged
-               "time_limit")
+               "time_limit",
+               # 1.31.0 (spec 8.3): the framework source files of a scan over the cap of spec section 7
+               "framework_code_limit",
+               # 1.31.0 (spec 8.3): more dependency manifests, entries or packages than a lookup reads; an --osv-db directory
+               # that holds no database of format 1
+               "dependencies_limit", "osv_db_unusable")
 # The error codes whose message says what to fix (O3 spec 6.9); the Markdown report prints them whole.
 CONNECTED_ERRORS = ERROR_CODES[ERROR_CODES.index("connected_config"):ERROR_CODES.index("registry_check_too_large") + 1]
 NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "symlink_skipped", "file_too_large",
@@ -67,13 +74,20 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.18.0: a preset other than balanced applied (`presets.apply`)
                 "preset",
                 # 1.19.0: `scan --staged` ignored SPELLWARDEN_ORG or SPELLWARDEN_API_KEY, or, in CI, `connected.required`
-                "staged_credentials_ignored", "staged_connected_required")
+                "staged_credentials_ignored", "staged_connected_required",
+                # 1.31.0 (spec 6.4, 8.3): a framework declaration with a value computed at run time
+                "framework_declaration_computed",
+                # 1.31.0 (spec 5.10 to 5.12, 8.3): the dependency lookup of --osv and --osv-db, and the SW-DEP findings the
+                # upload leaves out
+                "osv_fork_disabled", "osv_lookup_incomplete", "osv_record_unread", "osv_not_looked_up", "osv_db_age",
+                "dependency_findings_not_uploaded",
+                # 1.31.0 (review m5): an entry that starts spellwarden guard in a form the scanner does not read through
+                "guard_not_read")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")
 PROBE_SKIP_REASONS = ("unresolved", "limit", "budget", "fork", "refused")
 LOCK_STATUSES = ("ok", "stale", "absent", "not_checked")
-LOCK_ITEM_KINDS = ("document", "mcp-server", "plugin", "plugin-dir", "skill", "instructions", "mcp-tools")
 
 
 @dataclass(frozen=True)
@@ -301,6 +315,12 @@ class Report:
     # 1.18.0: the preset applied, `{"name", "source", "changed", "off"}` (`presets.apply`), for strict or low-noise only; None
     # without a preset or with balanced, and then not serialised, so such a report is byte-identical to 1.17.0's.
     preset: dict | None = None
+    # 1.31.0 (engine 1.31.0 spec 8.2): the dependency lookup, `{"lookup", "database", "files", "packages", "checked",
+    # "not_checked", "complete"}` (`database` offline only); None without `--osv` or `--osv-db`, and then not serialised
+    dependencies: dict | None = None
+    # 1.31.0 (review r1:F1): the files whose packages were all looked up, with no entry left out and no included file unread
+    # (`dependencies.Phase`); the baseline commands judge an SW-DEP entry only when it names one of them. Not serialised.
+    dependency_files_checked: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     # Per item path, the facts a CycloneDX document and the workstation upload may carry, already free of secrets
     # (`details.item_details`): hashes, transports, reduced endpoints and sources, command identities. Not serialised.
     details: dict = field(default_factory=dict, compare=False, repr=False)
@@ -384,6 +404,8 @@ def to_json_dict(report: Report) -> dict:
         document["analysis"] = [dict(entry) for entry in report.analysis]
     if report.preset is not None:
         document["preset"] = dict(report.preset)
+    if report.dependencies is not None:
+        document["dependencies"] = dict(report.dependencies)
     return document
 
 

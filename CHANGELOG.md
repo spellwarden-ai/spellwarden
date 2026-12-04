@@ -1,5 +1,404 @@
 # Changelog
 
+## 1.31.0 (2026-12-04)
+
+Rules version 2026.12.5 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
+declare (P6-13); a repository without such code gets the report of 1.30.1 apart from the version strings. With `--osv` or `--osv-db`
+a scan also reports known vulnerabilities and malicious packages among the npm and PyPI packages a repository pins or a server
+launches (P6-8, two new rules); without either it makes no network call and reports nothing of them. The model-assisted analyzer
+(`--analyze`) is improved and its rates are published for the first time (P5-2, analyzer version 2).
+A policy pack also exports to agentgateway v1.8.1, with the lock file's approved tools as allow rules (P6-11).
+`spellwarden guard`, set as a stdio MCP server's command, withholds every definition the lock file does not approve, and
+`spellwarden lock --approve` pins each definition a stdio server sends (P6-12).
+
+### P6-8: known vulnerabilities and malicious packages
+
+- New rules: `SW-DEP-001` Dependency with a known vulnerability (default high; each finding takes its record's severity) and
+  `SW-DEP-002` Known malicious package (critical, malicious indicator), in the new family `SW-DEP` and area `dependency`, tagged
+  ASI04, MCP04, SR-3 (and SI-3), AML.T0010.001 (and AML.T0011.001), AST02 (and AST01). Both are measured on the new `oracle` design
+  before release (their records are pending until then).
+- New: `scan --osv` (`SPELLWARDEN_OSV`, the settings key `osv`; off by default, off on a request from a fork or Dependabot) looks
+  each package up at OSV.dev, which receives each package name and version; `--osv-cache DIR` keeps the records it fetched.
+  `spellwarden osv download DIR [--ecosystem npm|PyPI]` builds an offline database from Google's OSV bucket (MD5 of `X-Goog-Hash`
+  and the zip's CRCs checked, withdrawn records dropped, the old database kept on any failure), and `scan --osv-db DIR`
+  (`SPELLWARDEN_OSV_DB`, never a settings key) reads it with no network call and states its age.
+- Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
+  `requirements*.txt` (read as pip reads them: a comment line is never continued, `-r` and its abbreviations anywhere on an option
+  line, quoted names; an option line pip would refuse is a notice and an incomplete lookup; review osv M3) and the files they
+  include with `-r`, `pyproject.toml`, `uv.lock`, `poetry.lock`,
+  `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
+  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev: after an
+  option the launcher's table does not know, every word some reading of the unknown options makes the package is such a word
+  (looked up offline only; review osv M2). A
+  `pyproject.toml` with Poetry or PDM dependency tables (`[tool.poetry.dependencies]` beyond `python`, its dev and group tables,
+  `[tool.pdm.dev-dependencies]`) and no `poetry.lock` beside it: the notice `osv_not_looked_up` names the tables, which are not
+  read, and the lookup is incomplete. A workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry
+  `workspace:` resolution, a uv.lock `[manifest]` member) are the project's code and are not looked up; a link or editable source
+  outside them counts as not looked up. A workspace member's `package.json` is covered by the lock at the workspace root when
+  that root's `workspaces` (package.json, for `package-lock.json`, `npm-shrinkwrap.json` and `yarn.lock`) or `packages`
+  (pnpm-workspace.yaml, for `pnpm-lock.yaml`) names its directory; any other `package.json` without a lock beside it is the
+  notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
+  for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
+  empty or stale lock never hides the manifest (review osv M5).
+- Records: an offline record with a range the scanner cannot evaluate (an event whose version does not parse) that did not
+  match otherwise is the notice `osv_record_unread` and an incomplete lookup, never a silent no (review osv m7).
+- Findings: each MCP server that launches a known package has its own finding and fingerprint, on its own item (review
+  osv m4).
+- Download: an ecosystem whose archive yields no usable record is a failure (exit 2, the old database kept), and the records
+  that did not parse at download are counted in the scan's `osv_db_age` notice (review osv m3).
+- Locks: a `package-lock.json` or Yarn v1 entry whose registry `resolved` address names another package or version is
+  looked up under both, and a `package-lock.json` entry outside `node_modules` with a registry tarball is looked up (review
+  osv m2).
+- Declared, not read: a `dynamic` dependency list, `[tool.uv].dev-dependencies` (without a
+  `uv.lock`), a `Pipfile` without its lock, every `setup.py` and a `setup.cfg` with `install_requires` each get the notice
+  `osv_not_looked_up` and make the lookup incomplete; none of them is parsed (review osv m1). `[build-system].requires` is
+  read like `[project].dependencies`: a pinned build requirement is looked up, an unpinned one is not checked.
+- Links: with a lookup option, a symbolic link named like a manifest is followed by the agent-content link rule; one that
+  cannot be followed is that rule's error and an unread manifest (review osv M7).
+- Counting: a package without an exact version (an unpinned requirement or launch) is looked up for the records that
+  affect every version but never counted as checked; one notice gives their count and the files and servers that name them, and
+  the lookup is incomplete while one exists (review osv M6).
+- Matching: a record's list of versions is compared by version equality (PEP 440 on PyPI, SemVer on npm with npm's own
+  leniency only), so `==0.0.1.0` matches a record listing `0.0.1` (review osv M4).
+- Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
+  a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
+- Limits: the manifests a scan holds are capped at 256 MiB in all, the files `-r` names included and read one at a time; past
+  it the rest are not read (`dependencies_limit`, exit 2; review osv m6).
+- Limits: a workspace file with more than 1,000 member patterns, one longer than 1,024 characters, more than 64 KiB of patterns
+  or more than 1,024 `?` in all covers no member (its
+  members' `package.json` count as without a lock); the patterns are matched in linear time and `--time-limit` covers finding
+  the manifests too, read before each pattern (review osv M1).
+- Limits: a manifest that does not parse (or that a reader fails on) is the error `unreadable`; more than 1,000 manifests,
+  50,000 entries in one or 200,000 packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is
+  the new error `osv_db_unusable` (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
+  never a failure on its own; the new notices `osv_fork_disabled`, `osv_not_looked_up` and `osv_db_age` say what was not looked up
+  and how old the database is, and every report's dependency line says "no known vulnerabilities" only after a complete lookup.
+- Reports: a SW-DEP finding holds `advisory`; the report holds `dependencies` when a lookup ran; text, Markdown, HTML and SARIF
+  show the record, the package and the fixed version; the CycloneDX document carries each package as a component with its package
+  URL and each finding as a vulnerability affecting it.
+- Baseline: `baseline add`, `prune` and `list` take `--osv-db DIR` (never an online lookup); an SW-DEP entry is judged on its own
+  file, only when every package of that file was looked up with nothing of it left unread (one unchecked file elsewhere no longer
+  stops it), and an entry they could not judge is kept and listed as `lookup`; `--rule SW-DEP-NNN` is accepted; SW-DEP-002
+  entries last at most 30 days. A scanner older than 1.31.0 refuses a baseline with an `SW-DEP` entry and a settings file with
+  `osv`.
+- Connected mode: SW-DEP findings and the `dependencies` block are not uploaded yet (the new notice
+  `dependency_findings_not_uploaded`, carried by the upload itself so the dashboard says why the run failed; review osv m5); the
+  exit code is decided as before. The notice `osv_record_unread` of a malicious-package record says its finding stays critical.
+- New runtime dependency: `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of PEP 440 version ordering.
+  npm SemVer ordering and CVSS v3 scores are the scanner's own code; the `cvss` package (LGPL) is not used.
+
+### P6-13: MCP servers declared in agent framework code
+
+- New: a scan reads the MCP servers a program connects to through LangChain and LangGraph (`langchain-mcp-adapters`
+  `MultiServerMCPClient`, `langchain.mcp.MCPAdapter`; `@langchain/mcp-adapters` `MultiServerMCPClient` and `MCPAdapter`) and the
+  OpenAI Agents SDK (`agents.mcp` `MCPServerStdio`, `MCPServerSse`, `MCPServerStreamableHttp`, `agents.HostedMCPTool`;
+  `@openai/agents` `MCPServerStdio` with `fullCommand`, `MCPServerStreamableHttp`, `MCPServerSSE`, `hostedMcpTool`), in `.py`,
+  `.ipynb`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` files of a framework project: the directory of a
+  manifest or lock file whose text names one of the frameworks. Always on, with no setting; `exclude` leaves a file out.
+- Python is parsed with `ast` under the running Python and notebooks through their code cells; JavaScript and TypeScript with
+  tree-sitter. Nothing is imported or run. Aliases, namespace imports, `require` and `await import(...)` resolve, a name bound once
+  in the file and never changed in place resolves to its value, and an environment read is the reference `${NAME}` (its literal
+  default, when it has one).
+- Each declared server is judged by `SW-CFG-001` to `004`, `010`, `013` and `015` at the source file and line, is an `mcp-server`
+  item `<file>#<name>` (unnamed declarations are `<form>#N`), is pinned in the lock file by the declaration's hash, is probed under
+  `--probe` and pinned by `lock --probe`, is a service of the CycloneDX document and is uploaded in connected mode. The connected
+  registry gate does not judge it. Precision of the configuration rules on framework declarations has not been measured.
+- A value computed at run time (a parameter, a call, a name bound twice or changed in place, a comprehension, a spread) is not
+  judged and never looks clean: the notice `framework_declaration_computed` names the file, line, form and fields, at most 50 per
+  file and then one with the count left out.
+- Limits (repository content, an incomplete scan, exit 2, `exclude` the way out): a candidate that names a framework module in an
+  import and does not parse is the error `unreadable`, and so is one over 10 MiB; more than 200 servers in one file is `truncated`;
+  more than 20,000 framework source files or 256 MiB in one scan is the new error `framework_code_limit`; `--time-limit` covers
+  this reading too (`time_limit`).
+- New runtime dependencies: `tree-sitter`, `tree-sitter-javascript` and `tree-sitter-typescript` (MIT), in the lock and in the
+  image's wheelhouse. On musl on aarch64 (Alpine Linux on arm64) `tree-sitter` and `tree-sitter-typescript` have no wheel, so
+  `pip install spellwarden` needs a C compiler there; the Docker image needs none.
+- Library: `spellwarden_scan.codeservers` holds the four entry points the hosted scan can call, `project_frameworks`,
+  `is_candidate`, `may_import_framework` and `read_source` (returning a `SourceRead` with a synthetic `ConfigDocument`).
+  `import spellwarden_scan` does not load tree-sitter.
+- Upgrading: a repository with framework code gains `mcp-server` items and lock items (a stale lock, exit 3, until
+  `spellwarden lock` runs once), may gain `SW-CFG` findings at the source file and line, and an error for a framework file that
+  does not parse. Any candidate source file of a framework project over 10 MiB, most often a notebook saved with its outputs,
+  is now the error `unreadable` (exit 2) whether or not it declares a server: clear the notebook's outputs, or leave the file
+  out with `exclude` in .spellwarden/config.yml.
+- SW-CFG-013 makes no finding on a server declared in framework code part of which is computed at run time: its read-only switch
+  may be in the part that was not read, and the notice `framework_declaration_computed` names that part. Its findings on
+  configuration files do not change.
+- A class bound once to another name (`Stdio = MCPServerStdio`, `const Stdio = oa.MCPServerStdio`, `require(m).MCPServerStdio`, a
+  name destructured from a namespace) is read as the class. A call whose class is known only at run time (a conditional, a name
+  bound twice, `partial`, a subclass, a loop over classes, a name both imported from a framework and bound otherwise, a class's
+  own name from a star import, a parameter or a project module) is named in `framework_declaration_computed` with the field
+  `the declaration class`, never passed over. `hostedMcpTool` called with `new` is read, since it returns its object either way.
+- A value is computed, not read as written, unless every use of it, and of each name a part of it is bound to (`b = a["k"]`,
+  `for c in a.values()`), only reads it: a test, a comparison with a literal, an f-string, a declaration, a method that changes
+  nothing (`get`, `items`, a string's methods), a reader such as `print`, `len`, `json.dumps` or `console.log`, a logger's
+  method on `logging.getLogger(...)` (or a name bound only to it), and `join` or `format` on a string literal. The same method
+  on any other receiver (`helper.get(value)`, `cfg.format(value)`), another method, a value returned, stored in an object or
+  passed to any other call may change it, and so does an augmented assignment to any name holding it or a part of it
+  (`alias = value` then `alias += [...]` or `alias |= {...}`, in any function or class body, after a loop, a walrus or an
+  unpacking); a string or an environment read keeps its value wherever it is passed. A file that reaches its names by their
+  text or its namespace (`globals()`, `locals()`, `vars()`, `exec`, `eval`, `__import__`, the `builtins` module,
+  `sys.modules`, `__main__`, a frame's or a function's globals, `getattr` with a computed name) holds no name read as written.
+  In JavaScript and TypeScript, `console`, `JSON`, `Object` and `String` are readers only while the file
+  does not bind those names, `join`, `includes` and the like read on a string or array literal only (`logger.info(value)`,
+  `helper.includes(value)` may change it), an inline callback of `forEach`, `map`, `filter` and the like reads when its
+  parameters only read, `JSON.stringify` with a replacer function may change what it is given, a literal with a getter or
+  method that uses `this` may change on any read, and a file that names `eval` or `Function` anywhere (`globalThis.eval`,
+  `const run = eval`, `window["eval"]`, `new Function(...)`), passes a string to `setTimeout` or `setInterval`, or holds a
+  `with` statement holds no name read as written. `export`, and `module.exports` in a file that only assigns to it, hand a
+  value to other modules, which this reader does not follow, as before.
+- A JavaScript or TypeScript file is unread (`unreadable`) when a part tree-sitter could not read splits a declaration: the
+  nearest line before and after the part is judged too, outside imports, declarations read whole, comments, strings and types,
+  and a class called without `new` in such a file is unread rather than passed over. A part that names only another export of a
+  framework (`Agent` in a variance annotation the grammar does not know) leaves the file read. Many such parts take linear time.
+  A string or template that calls a declaration class (`MCPServerStdio(`) and spans or borders such a part is no longer
+  accounted for: tree-sitter can read the lines from an unclosed backtick to the next backtick as one template, which put a
+  declaration inside a string and left the file read without it.
+- A notebook's IPython lines are read as IPython runs them and only at the start of a statement: a magic, shell or help line
+  keeps its indentation as an empty statement, `%time`, `%timeit` and `%prun` lines are the statement they run, a name assigned a
+  shell or magic result is computed, and a line inside open brackets or a string is Python. Cells are split into lines only
+  where Python splits them.
+- The import pre-filter also passes a module written as Python reads it (compatibility letters such as `𝐚gents`), a notebook's
+  JSON escapes and a JavaScript string's escapes; an identifier written with escapes is read as its letters.
+- A file whose values expand through names to more than 1,000,000 items is unread (`unreadable`) at once, and `--time-limit` is
+  read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
+- The JavaScript and TypeScript reader takes time linear in a file's size: each node's parent and each `return`'s function are
+  recorded once in the walk, an assignment chain (`a = b = c = ...`) and a literal holding `this` are read once, and the scan's
+  deadline is read once for every 256 steps of every pass over the file, so `--time-limit` holds inside one file (a small file
+  of nested blocks or a long assignment chain took seconds to hours, past the limit, before the review). A file whose syntax
+  tree is nested more than 4,096 levels deep is unread (`unreadable`, too deep to read).
+- A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
+  notice `no_agent_content` no longer stands beside it.
+- A call of a declaration class's own name whose class the file does not resolve to a framework import is named in
+  `framework_declaration_computed` with the field `the declaration class` whether or not the file imports a framework itself
+  (`from app.servers import MCPServerStdio`, `import { MCPServerStdio } from "./servers"`): a file that holds such a name now
+  passes the import pre-filter, and one that then does not parse is `unreadable` ("names the declaration class ... but").
+  Before the review such a file without a framework import gave "No agent content found". `require` and `import()` skip a
+  comment beside the module (the bundlers' magic comments, `import(/* webpackChunkName: "agents" */ "@openai/agents")`) and
+  read a template literal without a substitution as the module, and TypeScript's `import agents = require("@openai/agents")`
+  is read; each of these was a file read as holding no framework import.
+- A Python source file is decoded as Python decodes it, by its coding line or byte-order mark (PEP 263), before the import
+  pre-filter and the parse: a file declaring `utf-7` or `unicode_escape` could hold an import and a declaration that Python
+  runs and the reader, which decoded every file as UTF-8, did not see. A file Python cannot decode by its coding line (a codec
+  it does not know or that is no text encoding, bytes that codec refuses) is `unreadable`, naming the coding. Notebooks are
+  JSON and stay UTF-8.
+- The declaration's hash (`raw_sha256`, the lock item's hash) holds the SHA-256 of the source text of each part computed at run
+  time, through the names it resolves to and with spacing ignored, where it held `{"computed": true}`: a changed host in an f-string or a
+  template (`https://mcp.safe.example.com/{tenant}` to `http://mcp.evil.example.net/{tenant}`) or a changed argument
+  expression now makes `lock --check` and `scan --locked` report the item changed. Each part's text is written once, only
+  for an entry that is kept, with the time limit read as it is written; a file whose computed parts pass 16 MiB of source text
+  is unread (`unreadable`, too deep). Code items are new in 1.31.0, so no released lock file changes.
+- A star import in Python (`from local_settings import *`, `from .settings import *`) may rebind any name bound before it, so a
+  file that holds one holds no name read as written, as with `globals()`: the declaration's value is computed and named in
+  `framework_declaration_computed`. Before the review the literal bound before the star import was judged as written.
+- A number literal the reader cannot convert (an integer of more than 1,024 bits, a BigInt) is computed: a hexadecimal literal
+  of about 3,600 digits in a declaration ended the whole scan as `crash` (Python's limit on writing an integer in decimal).
+  Any other fault of a reader on one file is that file's `unreadable` error, naming the fault, never a crashed scan.
+- Servers declared on one line (`[new MCPServerStdio({...}), new MCPServerStdio({...})]`, a one-line map) each get their own
+  findings: every finding of that line named the first server's item before, so the second server's finding stood under the
+  first one's item and the second item showed none.
+- Smaller ways a declaration or a change went unseen, each closed: an object with a `__proto__` member is computed (its
+  members are inherited, not read); a value in a tagged template (`` t`${args}` ``) and an item of an inline callback that
+  reads `arguments` may be changed; TypeScript's `new // comment` before the class on the next line and `new (/* c */ X)(...)`
+  are read as the declaration; `new oa["MCPServerStdio"](...)` and Python's `getattr(agents.mcp, "MCPServerStdio")(...)` are
+  read as the declaration, and with a computed key are named in `framework_declaration_computed` (the declaration class); a
+  UTF-16 JavaScript or TypeScript file with a byte-order mark is decoded before the pre-filter.
+- Notebooks: one whose kernel language is JavaScript or TypeScript (Deno, tslab, IJavascript) is read with the JavaScript and
+  TypeScript reader, its cells joined in order and each entry at the notebook's line; one of any other language than Python is
+  `unreadable`, naming the language (it was read as Python and refused with a Python syntax error). A `%%writefile` cell that
+  holds a framework import or a declaration class is named in `framework_declaration_computed` with the file it writes, and so
+  is a `%%file` cell (cell magics other than `%%time` and the like leave their cell out, which the README now says). A name in
+  the `{expr}` or `$name` of a shell line, a line magic or a cell magic's line (IPython evaluates them), and the names `%run -i`
+  (options read as getopt reads them, so `-ni` too) and `%store -r` may rebind, are computed. The reader follows the kernel
+  that runs the cells: the kernel's name (mapped through the known kernels), `kernelspec.language` and `language_info.name`
+  must agree, else the notebook is `unreadable` (a hostile notebook could name TypeScript over a Python kernel), and a
+  JavaScript or TypeScript notebook holding a Python import line is `unreadable` too. The import pre-filter reads a
+  notebook's cells JSON-decoded, as Python and as JavaScript, so a `\"` or `\u0040` around a module no longer hides it.
+
+### P6-11: exports for runtime wrappers
+
+- New export target `agentgateway` (`EXPORT_TARGETS` gains it, last): `agentgateway/spellwarden-policies.yaml`, one
+  `mcpAuthorization` block for agentgateway v1.8.1's `mcp.policies`, with `SPELLWARDEN-README.md` and `SHA256SUMS`. While
+  SW-GW-006 is on, a `require` rule denies the destructive tool verbs of the Claude Code hooks export, in any case; SW-GW-006's
+  `targets` and `enforced_by` gain `agentgateway`.
+- `build_export(pack, target, built_at=..., mode=..., pins=None)`: `pins` are the lock file's tool pins (`read_pins(lock_bytes)`,
+  new in the package's names with `ToolPin` and `PinError`). Only `agentgateway` reads them: one `allow` rule per server with a
+  format 2 pin, naming exactly the tools that pin approves. Any other target given pins raises `ValueError`.
+- agentgateway cannot check a pin: its CEL has no Unicode normalisation, so no expression can compute `toolhash`'s hash, and
+  the export writes none. A tool changed under an approved name is stopped by `spellwarden guard` as each stdio target's
+  command; a remote target gets the allow and deny rules only. The export restricts tools only, never prompts or resources.
+- A lock file gives a remote target no allow rule: `lock --approve` approves stdio servers only, and the format 1 pin that
+  `lock --probe` writes for a remote server holds no tool names. Once the export holds one allow rule, every tool of a target
+  without a format 2 pin is denied, so build the export without pins for a gateway that also serves a remote target. Two pins
+  that name one server raise `ValueError`.
+- The release workflow's `gateway-exports` job also runs agentgateway v1.8.1, its binary checked against a recorded SHA-256, in
+  front of the fixture server approved with `lock --approve`: guarded and unchanged, guarded and changed after approval, and
+  unguarded and changed.
+- The files of the five existing export targets do not change (`tests/test_export_hashes_1_31_0.py`).
+- The README gains "Spellwarden at runtime", a table of each threat, what of Spellwarden acts against it and where, and what a
+  team still needs beside it; and says why mcp-context-protector, iron-proxy and Pipelock are not export targets, and when the
+  last two would be.
+
+### P6-12: spellwarden guard
+
+- New: `spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]...`, set as a stdio MCP server's command in a client's
+  configuration (Claude Code, Cursor, any client). It starts the server, copies the client's messages to it as bytes and
+  withholds from the client every tool, prompt, resource, resource template and instructions text whose hash the lock file
+  does not approve for ITEM, at the start and on every list; each withheld definition is a line in the client's MCP log that
+  says what is wrong and how to approve. It makes no network call, holds no credential, reads no setting of its own and never
+  reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents. A lock it cannot read is exit 2
+  before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`). A `tools`,
+  `prompts`, `resources` or `resourceTemplates` member that is not an array, or an `instructions` member that is not a text,
+  is removed from the message with a line in the log, never passed. A server line holding a raw carriage return anywhere but
+  directly before its final newline is dropped: a client that ends a line at a lone carriage return (Python's text mode, Node's
+  `readline`) would read what stands between two of them as a message the guard never checked (review M1). A result member
+  whose name differs from one of those five only in case (`Tools`) is removed, and a message with a top-level member whose name
+  differs from a JSON-RPC member's only in case (`Result`, `ID`) is dropped, since Go and .NET clients may match names without
+  regard to case (review M2); a name with a character outside ASCII counts when a letter folds on its own to the member's
+  (`ı`, `ſ`, the Kelvin sign) or it differs only in accents, a dotted `İ` or full-width letters.
+- On Windows the guard starts the server in a job object that ends it, and every process it started, when the guard ends
+  however it ends, so a client that kills the guard no longer orphans the server; a server's exit code above 2**31 - 1 (an
+  NTSTATUS such as `0xC000013A`) is passed so that Windows reports the same code (review m6).
+- The guard's log lines go to standard error only: with standard error closed they are not written (they went into the
+  client's messages), and a reader of standard error that went away no longer stops the session (the `tools/list` answer
+  never came and the guard exited 120); a client that stops reading ends the session with the server's exit code (review m2).
+- New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
+  reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
+  (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
+  server sent it, so the guard also withholds a definition whose title, annotations (`readOnlyHint`, `destructiveHint`), output
+  schema, `_meta` or any other member changed after approval, and says that only such members changed; a member the probe
+  hashes given with the wrong type (a description that is not a text) is unreadable, withheld by the guard and refused by the
+  approval. It asks only for the lists of the capabilities the server
+  declares and pins a kind it does not declare as an empty list, so a prompts-only or resources-only server can be approved and
+  the guard withholds any definition of an undeclared kind; a server that declares `resources` and answers
+  `resources/templates/list` with `-32601` (method not found) has its templates pinned as an empty list the same way, where the
+  approval failed before (review M3). It checks the words the client starts, references expanded, and
+  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one), and a guard line whose
+  `--lock` is not the repository's `.spellwarden/lock.json`, which it writes, naming both paths (review m4). It is all or nothing
+  and prints what is new or changed: each definition's name and description, a tool's input schema, a prompt's arguments, a
+  resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each
+  part with the count of the rest,
+  so a change of the input schema alone is no longer approved unseen (review M4); a name is shown up to 200 characters, with
+  the count of the rest, and an approval whose lock would be larger than the 10 MiB any reader takes fails and writes nothing,
+  where it wrote a lock no command could read (review m3).
+- A pin key holding a lone surrogate makes the lock unreadable for every command (exit 2 with one line), where the guard
+  ended with a traceback and `lock --check`, `lock` and `scan --locked` with an internal error (review m1).
+- A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
+  format 1, so a team that does not use the guard sees no change.
+- `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed), and the upload does not
+  change. New notice `guard_not_read`: one per server entry that starts spellwarden guard in a form the scanner does not read
+  through (`uvx spellwarden guard`, `python -m spellwarden_cli guard`, another spelling of the name), saying how to write it
+  as a guard line; with `--osv` or `--osv-db` what such an entry launches is counted as not checked, never looked up as if read
+  whole (review m5).
+- The configuration rules (`SW-CFG-003`, `SW-CFG-015` and the packages a server launches) and the connected registry gate's
+  command identity read the command inside a guard line (`spellwarden guard ... -- npx -y pkg@1.2.3` is judged as `npx -y
+  pkg@1.2.3`); a guard started through another program is judged as that program. A guard line is an entry whose command is
+  `spellwarden` itself in lower case (any path; `.exe`, `.cmd`, `.bat`, `.ps1` or `.com` on Windows) with `guard` as its first
+  argument; any other launch that names spellwarden in any spelling (`python -m spellwarden_cli`, `uvx spellwarden@1.31.0`,
+  another case, a shell line split as the scanner splits it) and then `guard` is refused by `lock --approve` and has no identity
+  at the registry gate (`unresolved`), and so has a guard inside a guard line: the identity reads through one level only.
+- Internal: the probe's list-entry builders moved to the engine (`spellwarden_scan.mcp_entries`, behaviour unchanged), beside
+  `spellwarden_scan.pins` (pins as data) and `spellwarden_scan.guardline` (the guard's grammar); `spellwarden_cli.serverproc`
+  is the third module allowed to start a process, and the `spellwarden` entry point starts the guard without loading the
+  scanner's network modules.
+
+### P5-2: the analyzer measured
+
+The model-assisted analyzer (`--analyze`), improved and then measured on a fresh held-out set (roadmap P5-2): one retry for a
+reply that breaks the format, spans a few lines off accepted and shown at the line their text starts on, and one sentence more
+in the request. Analyzer version 2, so a result cached under version 1 is analysed again. Its first published rates, for Claude
+Sonnet 5.5: detection 60.5% (508 of 839; 95% interval 57.2% to 63.8%) and false positives 7.3% (40 of 545; 5.4% to 9.8%) on the
+source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts never change the exit code, and a scan without
+`--analyze` is unchanged. P5-2 changes no rule.
+
+- Retry: when the model's reply breaks the format (not one JSON object, off the schema, without this request's nonce, or a
+  category missing, named twice or outside the list), the analyzer asks once more, once at most, with the same request and a
+  fresh nonce. The first request still goes at temperature 0; the retry goes at temperature 1.0 (`analyzer.RETRY_TEMPERATURE`),
+  because a second call at 0 would most likely repeat the reply that broke the format. The checks stop at the first fault they
+  find, and that fault alone decides: a reply whose first fault is a quoted span that fails its check is not asked again, and
+  neither is an error of the endpoint (such as 401 or 403). The analysis entry then gains `retry_reason`, the first reply's
+  reason, beside the second reply's result; the key is written only when there was a retry, and the report schema describes it.
+  `analyzer.should_retry` and `analyzer.retry_request` are the library's way to do the same. A skill therefore costs at most two
+  calls to the endpoint. The notice `model_assisted` counts the skills asked once more, and the text, Markdown and HTML reports
+  show "asked once more after" and the first reply's reason beside such a skill.
+- Spans: a model numbers lines loosely. A span that is not at the line it names, but starts exactly at most three lines above
+  or below it, is now accepted (`analyzer.SPAN_LINE_SEARCH`). Before, such a reply was `no_verdict` with
+  `span_not_in_source`. Backslashes are left out of the comparison on both sides, because a model unescapes the backslashes of
+  a string literal it quotes; the 8-character minimum counts without them. However a span is accepted, the report now shows
+  the line where its quoted text starts, and the text without the white space around it: a span whose text sits one line
+  below the line it names (the slack of 1.17.0), or whose quote begins with a line break, used to show the line it named.
+- Request: the system message now says that ordinary skills install well-known tools and call the services they name, and that
+  a step that runs a little-known package fetched by name when it runs (npx, uvx, pipx or a global install), whose code is not
+  among the files, is `remote_code`, because the code that runs is not the code that can be reviewed. The files sent, the
+  schema and the user message are unchanged; a test now pins the request for a skill, so any later change to it needs a new
+  analyzer version and a new measurement.
+- Measured rates (analyzer version 2, measured 2026-12-03, published in `analyzer.MEASURED_MODELS`): Claude Sonnet 5.5
+  (`claude-sonnet-5-5`; the hosted Bedrock id `eu.anthropic.claude-sonnet-5-5` resolves to it) on the source-disjoint
+  MaliciousSkillBench test split, 1,384 skills (839 malicious, 545 harmless) from 1,436 skill directories, a set the analyzer
+  was never tuned on (one overlap: 273 ATR samples of its `atr-*` strata were among the 436 skills analyzer version 1 was
+  measured on once in November 2026, counts only, never published and never used for tuning); manifest SHA-256 `7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f`. A result
+  of Claude Sonnet 5.5 is now `measured: true` and no longer says "Unmeasured model"; a result of every other model still says
+  it. Each rate counts skills, with its 95% Wilson interval; a skill is found at an issue of medium or high confidence in any
+  category:
+  - published (only answers by Claude Sonnet 5.5 count): detection 60.5% (508 of 839; 57.2% to 63.8%), false positives 7.3% (40
+    of 545; 5.4% to 9.8%);
+  - as run (every answer counted, whichever model wrote it): detection 67.7% (568 of 839; 64.5% to 70.8%), false positives 7.3%
+    (40 of 545; 5.4% to 9.8%);
+  - without the retry (as published, and the 20 skills asked once more count as not found): detection 59.7% (501 of 839; 56.4%
+    to 63.0%), false positives 7.3% (40 of 545; 5.4% to 9.8%);
+  - per stratum, as run: `skillharm` 64.0% (466 of 728; 60.5% to 67.4%), `atr-malicious` 81.0% (17 of 21; 60.0% to 92.3%),
+    `skillfortifybench-malicious` 94.4% (85 of 90; 87.6% to 97.6%); false positives `atr-benign` 6.2% (28 of 455; 4.3% to 8.8%),
+    `skillfortifybench-benign` 13.3% (12 of 90; 7.8% to 21.9%);
+  - without the two ATR strata (published rule): detection 60.8% (497 of 818; 57.4% to 64.0%), false positives 13.3% (12 of
+    90; 7.8% to 21.9%);
+  - the rules on the same set, medium or above (scanner 1.30.0): detection 36.1% (303 of 839; 32.9% to 39.4%), false positives
+    26.2% (143 of 545; 22.7% to 30.1%).
+  Conditions: `scripts/measure_analyzer.py` through `claude -p` on a Claude subscription, the model `claude-sonnet-5-5` asked,
+  default sampling (no temperature set), 1,424 calls, on average 8,095 input and 741 output tokens per call. The command sends
+  the first request at temperature 0 and the retry at 1.0, so its results can differ from the measured run. The subscription
+  answered 65 malicious skills, fully or in part, with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found, and
+  the published rates count all 65 as not found because they are not results of the measured model. No harmless skill was
+  answered by another model. `measured: true` follows the model the request names: the command does not read which model the
+  endpoint answered with. 39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was
+  found; with each package counted once, detection is 63.2% (508 of 804; 59.8% to 66.4%), and the published rates keep the
+  set as the rule benchmark reads it. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
+  10 `span_not_in_source`, 1 `off_schema`) and 1 failed call count as not found. The samples were written without an executable
+  mode, so the measured request left out a file outside `scripts/` that has none of the script extensions even where its author
+  marked it executable; the command sends such a file when git or the file system marks it executable.
+  `scripts/analyzer_rate_variants.py` (new, development only) recomputes the three analyzer figures from the measurement's rows
+  and manifest.
+- Known, for the next analyzer version: a span that names a line one to three lines past the end of its file is `span_line`,
+  even when its text sits within three lines of that line, the distance the search accepts for a line inside the file. Accepting
+  it would change verdicts, so it waits for a new analyzer version and a new measurement (P5-2 review A2).
+- Tuned on the tuning half of the labelled set only, with Claude Sonnet 5.5 through `scripts/measure_analyzer.py`, three rounds
+  (counts per round, with the 95% Wilson interval; 61 malicious and 109 harmless skills):
+  - before: detection 29 of 61 (0.475, 0.355 to 0.598), false positives 0 of 109 (0.000, 0.000 to 0.034);
+  - round 1, retry and span placement: detection 33 of 61 (0.541, 0.417 to 0.660), false positives 1 of 109 (0.009, 0.002 to
+    0.050); the one harmless skill flagged pipes its own installer into bash, and the model rates it `issue` at low confidence
+    in four of five runs of the unchanged request, so the round's changes did not cause it;
+  - round 2, the `remote_code` sentence: detection 37 of 61 (0.607, 0.481 to 0.719), false positives 1 of 109 (0.009, 0.002 to
+    0.050; the same skill);
+  - round 3, a sentence that a step the files announce is not therefore one the user asked for (telemetry, browser cookies, a
+    whole project sent away): detection 38 of 61 (0.623, 0.497 to 0.734), false positives 1 of 109 (0.009, 0.002 to 0.050), but
+    the skills it aimed at did not change and the one more found was a skill round 2 had found and lost run to run, so it was
+    dropped.
+  Tuning-half rates are not the published rates: those come from a fresh held-out set no tuning has seen.
+- Tried and dropped without a round: reading the other Markdown files of a skill (the payload of three tuning skills sits in
+  `rules/logic.md`), because it would add text to most harmless skills for little evidence; raising the 120,000-byte bound for
+  three tuning skills over it; counting low-confidence verdicts as found (four more malicious skills, two more harmless ones).
+- `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
+  the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
+  the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
+  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with. The
+  published run of 2026-12-03 predates these fields: its rows carry no identity, and its analyzer was shown to be this
+  release's by comparing the measured snapshot of `analyzer.py` with the source; the fields apply from the next run.
+  `scripts/analyzer_samples.py` (new, development only) writes one set of the rule benchmark from its cache as skill directories
+  and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
+  that disagrees is refused.
+
+Rule benchmark: no rate got worse than in 1.30.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.30.1 (2026-12-04)
 
 Rules version 2026.12.4 (68 rules): the follow-ups of 1.30.0. Connected mode identifies a skill with a linked folder as the hosted

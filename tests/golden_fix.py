@@ -22,7 +22,7 @@ TEXT_HEADING = "How to fix"
 MARKDOWN_HEADING = "**How to fix**"
 FINDING_KEYS = ("fix", "rule_url", "fix_lines")
 HTML_ELEMENTS = ('<p class="fix-sentence">', '<p class="fix-lines-where">', '<pre class="fix-lines">')
-_LOWER_LINK = re.compile(r"(https://spellwarden\.ai/docs/rules/)(sw-(?:skl|mcp|cfg|reg|a2a)-[0-9]{3})(?=\?)")
+_LOWER_LINK = re.compile(r"(https://spellwarden\.ai/docs/rules/)(sw-(?:skl|mcp|cfg|reg|a2a|dep)-[0-9]{3})(?=\?)")
 # the file name of each format, as the golden recorders write them (fixture_reports.ALL_FORMATS)
 NAMES = {"json": "report.json", "sarif": "report.sarif", "markdown": "report.md", "gitlab-codequality": "gl-code-quality-report.json",
          "text": "report.txt", "cyclonedx": "report.cdx.json", "html": "report.html"}

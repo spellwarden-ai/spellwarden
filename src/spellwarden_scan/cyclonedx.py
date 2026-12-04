@@ -13,7 +13,7 @@ import ipaddress
 import json
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import mask_credentials
@@ -165,10 +165,11 @@ def reduce_url(text: object, *, masking: str = "full") -> str | None:
 
 def component(*, ref: str | None, type: str, name: str, version: str | None = None, hashes: Sequence[str] = (),
               external: Sequence[tuple[str, str]] = (), properties: Sequence[dict] = (),
-              components: Sequence[dict] = ()) -> dict:
-    """A component. `hashes` are SHA-256 hex digests; `external` is `(type, url)` pairs (`vcs`, `distribution`, `website`)."""
+              components: Sequence[dict] = (), purl: str | None = None) -> dict:
+    """A component. `hashes` are SHA-256 hex digests; `external` is `(type, url)` pairs (`vcs`, `distribution`, `website`);
+    `purl` (1.31.0) is a package URL, written only when given, so every earlier component is unchanged."""
     return _drop_empty((
-        ("bom-ref", ref), ("type", type), ("name", name), ("version", version),
+        ("bom-ref", ref), ("type", type), ("name", name), ("version", version), ("purl", purl),
         ("hashes", [{"alg": "SHA-256", "content": digest} for digest in hashes]),
         ("externalReferences", [{"type": kind, "url": url} for kind, url in external]),
         ("properties", list(properties)), ("components", list(components)),
@@ -197,6 +198,64 @@ def vulnerability(*, ref: str, title: str, severity: str, affects: Sequence[str]
         ("bom-ref", ref), ("id", rule_id), ("source", source),
         ("ratings", [{"source": source, "severity": SEVERITY[severity], "method": "other"}]),
         ("description", title), ("recommendation", recommendation), ("created", created), ("analysis", analysis),
+        ("affects", [{"ref": target} for target in affects]), ("properties", list(properties)),
+    ))
+
+
+PURL_TYPES = {"npm": "npm", "PyPI": "pypi"}
+OSV_SOURCE = "OSV"
+OSV_RECORD_URL = "https://osv.dev/vulnerability/{}"
+_PEP503 = re.compile(r"[-_.]+")
+_UNRESERVED = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+
+
+def _quote(text: str) -> str:
+    """`text` with every character outside RFC 3986's unreserved set written as `%XX` of its UTF-8 bytes (upper-case hex), as the
+    package URL specification encodes a namespace, a name and a version (the engine imports no `urllib`: tests/test_pure.py)."""
+    return "".join(char if char in _UNRESERVED else "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))
+                   for char in text)
+
+
+def package_url(ecosystem: str, name: str, version: str | None) -> str:
+    """The package URL of an npm or PyPI package (engine 1.31.0 spec 8.4), as the package URL specification writes it: an npm
+    scope is the namespace with its `@` percent-encoded (`pkg:npm/%40scope/name@1.2.3`), a PyPI name lower case with each run
+    of `-`, `_` and `.` one `-`, every other character outside the unreserved set and the version percent-encoded. No version
+    for a package without one. A `ValueError` for another ecosystem."""
+    kind = PURL_TYPES.get(ecosystem)
+    if kind is None:
+        raise ValueError(f"no package URL type for {ecosystem!r}")
+    if kind == "pypi":
+        path = _quote(_PEP503.sub("-", name).lower())
+    elif name.startswith("@") and "/" in name:
+        scope, _, rest = name.partition("/")
+        path = f"{_quote(scope)}/{_quote(rest)}"
+    else:
+        path = _quote(name)
+    return f"pkg:{kind}/{path}" + (f"@{_quote(version)}" if version is not None else "")
+
+
+def advisory_vulnerability(*, ref: str, advisory: Mapping[str, object], severity: str, title: str, affects: Sequence[str],
+                           state: str, response: Sequence[str] = (), detail: str | None = None, fix: str | None = None,
+                           properties: Sequence[dict] = ()) -> dict:
+    """A SW-DEP finding as a CycloneDX vulnerability (engine 1.31.0 spec 8.4): `id` the advisory's id, `source` OSV with the
+    record's address, one reference per alias, a rating by CVSS v3.1 or v3.0 with its vector when the severity came from one
+    (method `other` otherwise), the summary (or `title`) as the description, and as the recommendation the fixed version when
+    one is known, else `fix` (the rule's fix sentence). `advisory` is `Advisory.to_dict()`. `vulnerability` is unchanged."""
+    source = {"name": OSV_SOURCE, "url": str(advisory["url"])}
+    vector = advisory.get("cvss_vector")
+    if advisory.get("severity_source") == "cvss_v3" and isinstance(vector, str):
+        method = "CVSSv31" if vector.startswith("CVSS:3.1/") else "CVSSv3"
+        rating = {"source": source, "severity": SEVERITY[severity], "method": method, "vector": vector}
+    else:
+        rating = {"source": source, "severity": SEVERITY[severity], "method": "other"}
+    references = [{"id": alias, "source": {"name": OSV_SOURCE, "url": OSV_RECORD_URL.format(alias)}}
+                  for alias in advisory.get("aliases") or ()]
+    fixed = advisory.get("fixed")
+    recommendation = f"Update {advisory['package']} to {fixed}." if isinstance(fixed, str) else fix
+    analysis = _drop_empty((("state", state), ("response", list(response)), ("detail", detail)))
+    return _drop_empty((
+        ("bom-ref", ref), ("id", str(advisory["id"])), ("source", source), ("references", references), ("ratings", [rating]),
+        ("description", advisory.get("summary") or title), ("recommendation", recommendation), ("analysis", analysis),
         ("affects", [{"ref": target} for target in affects]), ("properties", list(properties)),
     ))
 
@@ -232,5 +291,6 @@ def document(*, subject: dict, tool_version: str, tool_url: str, timestamp: str,
         key: value for key, value in body.items() if key not in ("$schema", "bomFormat", "specVersion")}
 
 
-__all__ = ["ANALYSIS", "PROPERTY_PREFIX", "SCHEMA_URL", "SEVERITY", "SOURCE_NAME", "SPEC_VERSION", "component", "dependency",
-           "document", "prop", "reduce_url", "service", "vulnerability"]
+__all__ = ["ANALYSIS", "OSV_RECORD_URL", "OSV_SOURCE", "PROPERTY_PREFIX", "PURL_TYPES", "SCHEMA_URL", "SEVERITY", "SOURCE_NAME",
+           "SPEC_VERSION", "advisory_vulnerability", "component", "dependency", "document", "package_url", "prop", "reduce_url",
+           "service", "vulnerability"]

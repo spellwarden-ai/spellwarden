@@ -1,0 +1,10 @@
+{
+  "about": "B6: a notebook with the import in one cell and the declarations in another, magics present; findings at the notebook's own lines.",
+  "exit_code": 1,
+  "findings": [
+    ["SW-CFG-001", "demo.ipynb", 30, "demo.ipynb#remote"],
+    ["SW-CFG-003", "demo.ipynb", 34, "demo.ipynb#local"]
+  ],
+  "computed": [],
+  "errors": []
+}

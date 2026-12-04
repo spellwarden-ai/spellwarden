@@ -134,6 +134,23 @@ def test_the_gateway_exports_job_runs_both_gateways_on_linux_after_build():
     assert len(upload) == 1 and upload[0]["if"] == "always()" and upload[0]["with"]["name"] == "gateway-captures"
 
 
+def test_the_gateway_exports_job_runs_agentgateway_after_the_two_gateways_without_a_secret():
+    # Engine 1.31.0 spec section 9 (claim A7): the third step, on the tag push only.
+    job = _release()["jobs"]["gateway-exports"]
+    names = [step.get("name", "") for step in job["steps"]]
+    step = job["steps"][names.index("agentgateway v1.8.1 runs the agentgateway export")]
+    assert names.index("agentgateway v1.8.1 runs the agentgateway export") > names.index(
+        "Docker MCP Gateway v0.44.3 runs the Docker MCP Gateway export")
+    assert step["run"] == ('mkdir "$RUNNER_TEMP/agentgateway"\n'
+                           'uv run --locked python tests/gateway_ci.py agentgateway "$RUNNER_TEMP/agentgateway"\n')
+    assert "env" not in step and "with" not in step and "uses" not in step
+    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    block = text[text.index("\n  gateway-exports:\n"):text.index("\n  publish:\n")]
+    assert "secrets." not in block
+    workflow = _release()
+    assert workflow.get("on", workflow.get(True)) == {"push": {"tags": ["v*"]}}  # PyYAML reads the key `on` as True
+
+
 def test_nothing_is_published_before_the_gateway_exports_pass():
     jobs = _release()["jobs"]
     for name in ("publish", "image"):

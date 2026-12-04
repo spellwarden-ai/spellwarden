@@ -34,6 +34,11 @@ NAMES_1_23_0 = ("REPOSITORY_LIMITS", "list_zip")
 NAMES_1_24_0 = ("Deadline", "TimeLimit")
 # scan feedback fixes spec 4.2
 NAMES_1_27_0 = ("in_tests_or_fixtures",)
+# engine 1.31.0 spec 6.2: the module of the four entry points of P6-13
+NAMES_1_31_0 = ("codeservers", "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest",
+                "launched_packages", "osv",
+                # engine 1.31.0 spec 5.1 (P6-11): the lock file's pins as data, for `build_export(..., pins=...)`
+                "ToolPin", "PinError", "read_pins")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
@@ -56,7 +61,7 @@ def test_1_1_0_adds_exactly_the_names_of_spec_5_8():
     for name in NAMES_1_1_0:
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert sorted(spellwarden_scan.__all__) == sorted(NAMES_1_0_0 + NAMES_1_1_0 + NAMES_1_2_0 + NAMES_1_3_0 + NAMES_1_13_0
-                                                      + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0)
+                                                      + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0)
     assert len(spellwarden_scan.__all__) == len(set(spellwarden_scan.__all__))
 
 
@@ -78,7 +83,8 @@ def test_1_2_0_adds_the_names_of_o3_spec_5_4():
 
 def test_build_export_is_exports_build_and_the_target_lists_are_the_spec_s():
     assert spellwarden_scan.build_export is exports.build
-    assert spellwarden_scan.EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway")
+    assert spellwarden_scan.EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway",
+                                               "agentgateway")
     assert spellwarden_scan.PLANNED_TARGETS == ("agentcore-policy", "cloudflare-egress")
     assert spellwarden_scan.EXPORT_MODES == ("project", "managed")
 
@@ -186,6 +192,15 @@ def test_1_17_0_adds_the_analyzer_module_and_no_package_name():
     for name in ANALYZER_NAMES:
         assert hasattr(analyzer, name) and name in analyzer.__all__, name
     assert "analyzer" not in spellwarden_scan.__all__
+
+def test_1_31_0_adds_the_retry_and_the_span_search_to_the_analyzer():
+    """P5-2 (review B10): the names the hosted product needs to retry as the command does and to place spans the same way."""
+    from spellwarden_scan import analyzer
+
+    for name in ("should_retry", "retry_request", "RETRY_REASONS", "MAX_RETRIES", "RETRY_TEMPERATURE", "SPAN_LINE_SEARCH"):
+        assert hasattr(analyzer, name) and name in analyzer.__all__, name
+        assert name not in spellwarden_scan.__all__, name
+
 
 def test_1_22_0_adds_the_normalise_module_and_no_package_name():
     """P6-4 spec 5.1: the public module `spellwarden_scan.normalise`; `__all__` of the package is unchanged."""
