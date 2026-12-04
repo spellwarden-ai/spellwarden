@@ -38,6 +38,9 @@ Conda or Pixi manifests now gets
 these notices and an incomplete lookup under `--osv` or `--osv-db`. The exit code is unchanged, and a scan without either option
 is unchanged apart from the version string.
 
+Rule benchmark: no rate got worse than in 1.31.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.31.0 (2026-12-04)
 
 Rules version 2026.12.5 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
