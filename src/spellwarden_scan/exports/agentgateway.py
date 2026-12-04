@@ -8,8 +8,9 @@ one `mcpAuthorization` block, to be placed under `mcp.policies` (or a route's `p
   `(?i)`, because RE2's and Rust's Unicode case folding would also match the long s (U+017F) for `s`, which `mcp_verb`
   does not.
 - one `allow` rule per server of the format 2 pins given to `build(..., pins=...)`: the agentgateway target named as the server is
-  named in the lock (the text after the pin path's last `#`) may use exactly the tools of the pin's `tool:` keys. Once a policy
-  has an `allow` rule, agentgateway refuses what no `allow` rule matches. A format 1 pin holds no names and is not exported.
+  named in the lock (the text after the pin path's last `#`; a path whose server name or folder holds `#` is refused) may use
+  exactly the tools of the pin's `tool:` keys. Once a policy has an `allow` rule, agentgateway refuses what no `allow` rule
+  matches. A format 1 pin holds no names and is not exported.
 
 Both rules start with `!has(mcp.tool) ||`, so prompts, resources and every other request pass: this export restricts tools only
 (spec decision D6). agentgateway checks no pin: its CEL has no Unicode normalisation, so no expression can compute `toolhash`'s
@@ -91,9 +92,20 @@ class Allowed:
     tools: tuple[str, ...]
 
 
+_USER_STATE = "~/.claude.json#"  # the user scope's documents are `~/.claude.json#<scope>`, so their pins hold one `#` more
+
+
 def server_name(path: str) -> str:
-    """The server's name in a pin path: the text after its last `#` (`.mcp.json#orders` is `orders`)."""
-    return path.rsplit("#", 1)[-1]
+    """The server's name in a pin path: the text after its last `#` (`.mcp.json#orders` is `orders`,
+    `~/.claude.json#~/project#orders` is `orders`). Raises ValueError naming the path when that text is empty or when the path
+    holds more `#` than its document's form (a server name or a folder with `#` in it): the name could not be told apart from
+    the path, and an allow rule for the wrong agentgateway target would be silently wrong."""
+    expected = 2 if path.startswith(_USER_STATE) else 1
+    name = path.rsplit("#", 1)[-1]
+    if path.count("#") != expected or not name:
+        raise ValueError(f"the server name of the pin {path!r} cannot be told apart from its path (a server name or a folder "
+                         "with '#' in it, or no name); rename it to export its tools to agentgateway")
+    return name
 
 
 def targets_of(pins: Sequence[ToolPin]) -> tuple[tuple[Allowed, ...], tuple[str, ...]]:

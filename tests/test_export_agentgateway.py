@@ -152,6 +152,15 @@ def test_two_pins_with_one_server_name_are_refused_naming_both_paths():
         A.targets_of([tool_pin(".mcp.json#orders", "a"), tool_pin(".cursor/mcp.json#orders", "b", fmt=1)])
 
 
+@pytest.mark.parametrize("path", [".mcp.json#team#orders", "tools#dev/.mcp.json#orders", "~/.claude.json#~/a#b#orders",
+                                  ".mcp.json#", "~/.claude.json#~/project#"])
+def test_a_pin_path_whose_server_name_is_ambiguous_or_empty_is_refused_naming_the_path(path):
+    """r0:F1: a server name that holds `#`, or a folder that does, cannot be told apart from the path; the export refuses it
+    rather than write an allow rule for the wrong agentgateway target."""
+    with pytest.raises(ValueError, match=re.escape(path)):
+        A.server_name(path)
+
+
 def test_the_server_name_is_the_text_after_the_last_hash():
     assert A.server_name(".mcp.json#orders") == "orders"
     assert A.server_name("~/.claude.json#/home/dev/project#orders") == "orders"
