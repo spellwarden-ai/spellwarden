@@ -663,11 +663,11 @@ def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_an
     assert "SW-SKL-038" not in {rule.id for rule in RuleSet.baseline()}
     assert "SW-SKL-038 was withdrawn by the count gate before release: 2 flagged units from 2 components, where 60 and 20 were needed; its id stays reserved." in ms.block(loaded)
     capsys.readouterr()
-    # Engine 1.31.0 (spec 5.13): SW-DEP-001 and SW-DEP-002 are pending until the release measures them on the oracle design, so
-    # the release gate refuses this checkout for them and for nothing else; the development gate passes
-    assert rb.main(["check-measured", "--release"]) == 1
-    assert capsys.readouterr().out.splitlines() == ["SW-DEP-001: not measured yet, so it cannot be released",
-                                                    "SW-DEP-002: not measured yet, so it cannot be released"]
+    # Engine 1.31.0 (spec 5.13): SW-DEP-001 and SW-DEP-002 are measured on the oracle design, so both gates pass this checkout
+    for rule_id in ("SW-DEP-001", "SW-DEP-002"):
+        assert loaded["rules"][rule_id]["status"] == "measured" and loaded["rules"][rule_id]["design"] == "oracle"
+    assert rb.main(["check-measured", "--release"]) == 0
+    assert capsys.readouterr().out.splitlines() == []
     assert rb.main(["check-measured"]) == 0
 
 # --- the oracle design (engine 1.31.0 spec 5.13, Q2; claim A25 in part) ------------------------------------------------------------

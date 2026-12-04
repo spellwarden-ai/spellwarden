@@ -59,18 +59,99 @@
       "status": "measured"
     },
     "SW-DEP-001": {
-      "limits": [
-        "Not measured yet: the release measures it on the oracle design, its precision as agreement with OSV.dev's own matcher on the same day."
+      "candidate_commit": "150ba80810233f9d42482dadb01f2007f19b3fe4",
+      "design": "oracle",
+      "frame": {
+        "collected": "2026-12-04",
+        "components": 277,
+        "kind": "dependency unit",
+        "units": 8806
+      },
+      "frozen_at": "2026-12-04",
+      "frozen_sha256": "dca7e19b39b2b28831442d15d7ff4e9b1190dcc7c63a29e9c3a82168acf652d7",
+      "g0": {
+        "components": 31,
+        "flagged_units": 1898,
+        "passed": true
+      },
+      "kinds": [
+        "lockfile",
+        "launch"
       ],
+      "limits": [
+        "Precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data.",
+        "It does not see a package outside a lock file, a launch without an exact version, a launch word that may be an option's value, or a docker image: none of them is in the frame."
+      ],
+      "measured_on": "2026-12-04",
+      "precision": {
+        "high": 1.0,
+        "low": 0.99798,
+        "value": 1.0
+      },
+      "recall": {
+        "high": 1.0,
+        "low": 0.99798,
+        "method": "units OSV.dev flagged that the frozen matcher reports, over the units OSV.dev flagged; 95% Wilson interval",
+        "value": 1.0
+      },
+      "scored": {
+        "ambiguous": 0,
+        "benign": 0,
+        "error": 0,
+        "flagged": 1898,
+        "positive": 1898
+      },
       "set": "sw-dep-001-v1",
-      "status": "pending"
+      "status": "measured"
     },
     "SW-DEP-002": {
-      "limits": [
-        "Not measured yet: the release measures it on the oracle design, its precision as agreement with OSV.dev's own matcher on the same day."
+      "candidate_commit": "150ba80810233f9d42482dadb01f2007f19b3fe4",
+      "design": "oracle",
+      "frame": {
+        "collected": "2026-12-04",
+        "components": 223630,
+        "kind": "dependency unit",
+        "units": 266467
+      },
+      "frozen_at": "2026-12-04",
+      "frozen_sha256": "dca7e19b39b2b28831442d15d7ff4e9b1190dcc7c63a29e9c3a82168acf652d7",
+      "g0": {
+        "components": 223353,
+        "flagged_units": 237181,
+        "passed": true
+      },
+      "kinds": [
+        "lockfile",
+        "launch",
+        "malicious-record"
       ],
+      "limits": [
+        "Precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data.",
+        "It does not see a package outside a lock file, a launch without an exact version, a launch word that may be an option's value, or a docker image: none of them is in the frame.",
+        "A unit derived from a malicious-package record counts under its package's own namespace: the scope of a scoped npm package, else the package name, and the normalised project name on PyPI.",
+        "No lock file or launch of the frame pins a malicious version, so every flagged unit is derived from a malicious-package record."
+      ],
+      "measured_on": "2026-12-04",
+      "precision": {
+        "high": 1.0,
+        "low": 0.999984,
+        "value": 1.0
+      },
+      "recall": {
+        "high": 1.0,
+        "low": 0.999984,
+        "method": "units OSV.dev flagged that the frozen matcher reports, over the units OSV.dev flagged; 95% Wilson interval",
+        "value": 1.0
+      },
+      "scored": {
+        "ambiguous": 0,
+        "benign": 0,
+        "error": 0,
+        "flagged": 237181,
+        "positive": 237181
+      },
       "set": "sw-dep-002-v1",
-      "status": "pending"
+      "status": "measured"
     },
     "SW-MCP-013": {
       "candidate_commit": "9a4bfa4b442932c97f7118809c9e2d55a1cbcdde",
