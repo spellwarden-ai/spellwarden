@@ -7,6 +7,8 @@ declare (P6-13); a repository without such code gets the report of 1.30.0 apart 
 a scan also reports known vulnerabilities and malicious packages among the npm and PyPI packages a repository pins or a server
 launches (P6-8, two new rules); without either it makes no network call and reports nothing of them. The model-assisted analyzer
 (`--analyze`) is improved and its rates are published for the first time (P5-2, analyzer version 2).
+`spellwarden guard`, set as a stdio MCP server's command, withholds every definition the lock file does not approve, and
+`spellwarden lock --approve` pins each definition a stdio server sends (P6-12).
 
 ### P6-8: known vulnerabilities and malicious packages
 
@@ -98,6 +100,30 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
 - A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
   notice `no_agent_content` no longer stands beside it.
+
+### P6-12: spellwarden guard
+
+- New: `spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]...`, set as a stdio MCP server's command in a client's
+  configuration (Claude Code, Cursor, any client). It starts the server, copies the client's messages to it as bytes and
+  withholds from the client every tool, prompt, resource, resource template and instructions text whose hash the lock file
+  does not approve for ITEM, at the start and on every list; each withheld definition is a line in the client's MCP log that
+  says what is wrong and how to approve. It makes no network call, holds no credential, reads no setting of its own and never
+  reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents. A lock it cannot read is exit 2
+  before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`).
+- New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
+  reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
+  (`kinds` plus the sorted `items` pairs they are computed from). It is all or nothing and prints what is new or changed.
+- A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
+  format 1, so a team that does not use the guard sees no change.
+- `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is
+  new, and the report and the upload do not change.
+- The configuration rules (`SW-CFG-003` and the packages a server launches) and the connected registry gate's command identity
+  read the command inside a guard line (`spellwarden guard ... -- npx -y pkg@1.2.3` is judged as `npx -y pkg@1.2.3`); a guard
+  started through another program is judged as that program.
+- Internal: the probe's list-entry builders moved to the engine (`spellwarden_scan.mcp_entries`, behaviour unchanged), beside
+  `spellwarden_scan.pins` (pins as data) and `spellwarden_scan.guardline` (the guard's grammar); `spellwarden_cli.serverproc`
+  is the third module allowed to start a process, and the `spellwarden` entry point starts the guard without loading the
+  scanner's network modules.
 
 ### P5-2: the analyzer measured
 
