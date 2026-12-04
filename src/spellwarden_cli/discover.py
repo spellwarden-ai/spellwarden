@@ -209,6 +209,8 @@ class Discovery:
     # the count of manifests of the file set that were not read (over the file cap, past the cap of manifests, a read that
     # failed): `dependencies.run_phase` then never reports the lookup as complete
     manifests_unread: int = 0
+    # review osv m1: the files that declare dependencies the scanner does not read, `(path, notice text)`
+    manifests_declared: tuple[tuple[str, str], ...] = ()
 
 
 def _lock_path() -> str:
@@ -1422,7 +1424,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
-                     manifests_unread=manifests.unread + linked_manifests)
+                     manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared)
 
 
 def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],

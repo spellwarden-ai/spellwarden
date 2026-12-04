@@ -648,7 +648,8 @@ def _locked_names(document: dict) -> list[str]:
 
 
 def _tables_not_read(document: dict) -> tuple[str, ...]:
-    """The non-empty Poetry and PDM dependency tables of a pyproject.toml (`ManifestRead.not_read`). Poetry's are resolved only
+    """The non-empty Poetry and PDM dependency tables of a pyproject.toml (`ManifestRead.not_read`), and since review osv m1
+    `[tool.uv].dev-dependencies`, `[build-system].requires` and a `dynamic` dependency list. Poetry's are resolved only
     by a `poetry.lock` beside the file (the command then reads the lock, never this file); PDM's development groups by a
     `pdm.lock`, which is not read. Either way their packages are not looked up, and the file never reads as complete."""
     tool = document.get("tool") if isinstance(document.get("tool"), dict) else {}
@@ -667,6 +668,17 @@ def _tables_not_read(document: dict) -> tuple[str, ...]:
     development = pdm.get("dev-dependencies")
     if any(development.values()) if isinstance(development, dict) else development:
         tables.append("[tool.pdm.dev-dependencies]")
+    # review osv m1: declared, installed, and not read (a uv.lock beside the file holds the development list)
+    uv = tool.get("uv") if isinstance(tool.get("uv"), dict) else {}
+    if uv.get("dev-dependencies"):
+        tables.append("[tool.uv].dev-dependencies")
+    build = document.get("build-system") if isinstance(document.get("build-system"), dict) else {}
+    if build.get("requires"):
+        tables.append("[build-system].requires")
+    project = document.get("project") if isinstance(document.get("project"), dict) else {}
+    dynamic = project.get("dynamic") if isinstance(project.get("dynamic"), list) else []
+    if "dependencies" in dynamic or "optional-dependencies" in dynamic:
+        tables.append("[project].dynamic (dependencies computed when the package is built)")
     return tuple(tables)
 
 

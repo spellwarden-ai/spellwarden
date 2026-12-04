@@ -9,6 +9,7 @@ committed `node_modules` would otherwise be read as thousands of manifests."""
 from __future__ import annotations
 
 import posixpath
+import re
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 
@@ -46,6 +47,9 @@ class ManifestCollection:
     lockless: tuple[str, ...] = ()
     errors: tuple[Notice, ...] = ()
     unread: int = 0
+    # review osv m1: the files that declare dependencies the scanner does not read, `(path, what the notice says)`: a
+    # `Pipfile` without its lock, a `setup.py`, a `setup.cfg` with `install_requires`
+    declared: tuple[tuple[str, str], ...] = ()
 
 
 def vendored(path: str) -> bool:
@@ -255,6 +259,30 @@ def _files(count: int) -> str:
     return f"{count} file" if count == 1 else f"{count} files"
 
 
+_DECLARED = {"Pipfile": "a Pipfile without a Pipfile.lock beside it: the versions pipenv installs are not known; not looked up",
+             "setup.py": "setup.py is a program the scanner neither runs nor reads: what it installs is not looked up",
+             "setup.cfg": "setup.cfg declares install_requires, which the scanner does not read; not looked up"}
+_INSTALL_REQUIRES = re.compile(rb"install_requires", re.IGNORECASE)
+
+
+def _declared(every: Collection[str], too_large: Collection[str], read: Callable[[str], bytes | None]) -> list[tuple[str, str]]:
+    """Review osv m1: the `Pipfile` files with no `Pipfile.lock` beside them, every `setup.py`, and each `setup.cfg` whose text
+    names `install_requires` (one over the file cap, or one that cannot be read, counts too), outside vendored directories."""
+    found = []
+    for path in sorted(every):
+        name = posixpath.basename(path)
+        if name not in _DECLARED or vendored(path):
+            continue
+        if name == "Pipfile" and posixpath.join(posixpath.dirname(path), "Pipfile.lock") in every:
+            continue
+        if name == "setup.cfg" and path not in too_large:
+            content = read(path)
+            if content is not None and _INSTALL_REQUIRES.search(content) is None:
+                continue
+        found.append((path, _DECLARED[name]))
+    return found
+
+
 def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_large: Collection[str], *,
             deadline: Deadline | None = None) -> ManifestCollection:
     """The manifests of the file set (`paths`, read through `read`, which returns None for a file it could not read and records
@@ -287,22 +315,24 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
             locked[path] = covered  # review osv M5: read for its direct requirements, compared with the lock's names
     chosen = sorted(locked)
     oversize = frozenset(oversize)
+    declared = tuple(_declared(every, too_large, read))
     if len(chosen) + len(oversize) > MAX_MANIFESTS:
         message = (f"{len(chosen) + len(oversize)} dependency manifests, more than the {MAX_MANIFESTS:,} a scan reads; none was "
                    f"looked up, so the scan is incomplete: {WAY_OUT}")
-        return ManifestCollection(oversize=oversize, lockless=tuple(lockless),
+        return ManifestCollection(oversize=oversize, lockless=tuple(lockless), declared=declared,
                                   errors=(Notice("dependencies_limit", "", message),), unread=len(chosen) + len(oversize))
     files = []
     for index, path in enumerate(chosen):
         if deadline is not None and deadline.expired():
             left = len(chosen) - index
-            return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + left,
+            return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + left, declared=declared,
                                       errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
         content = read(path)
         if content is not None:
             files.append(ManifestFile(path, content, locked[path],
                                       "package-json" if posixpath.basename(path) == "package.json" else None))
-    return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + len(chosen) - len(files))
+    return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + len(chosen) - len(files),
+                              declared=declared)
 
 
 __all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest",

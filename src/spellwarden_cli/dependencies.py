@@ -232,11 +232,11 @@ def _against_locks(path: str, result: ManifestRead, locks: Sequence[str], held: 
                               f"{detail}"))
     covered = tuple(table for lock in locks for name, table in _LOCK_TABLES.items() if posixpath.basename(lock) == name)
     unread = [table for table in result.not_read if not table.startswith(covered)] if covered else list(result.not_read)
-    if unread:
+    for table in unread:  # one notice each (review osv m1)
         collected.partial.add(path)
         collected.unread_sources += 1
-        notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(unread)} are not read and no lock beside "
-                              "the file holds them; not looked up"))
+        notices.append(Notice("osv_not_looked_up", path, f"{table}: not read, and no lock beside the file holds it; not "
+                              "looked up"))
 
 
 def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], queue: list, collected: _Collected,
@@ -365,6 +365,9 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
         launch_files = _launches(found, collected, notices, online=online)
         _read_manifests(found, collected, notices, errors, deadline, launch_files)
+        for path, words in found.manifests_declared:  # review osv m1: declared, not read
+            collected.unread_sources += 1
+            notices.append(Notice("osv_not_looked_up", path, words))
         for path in found.package_json_without_lock:
             collected.unread_sources += 1
             notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "

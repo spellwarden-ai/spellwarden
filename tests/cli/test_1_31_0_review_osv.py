@@ -332,3 +332,42 @@ def test_m7_a_linked_manifest_that_cannot_be_followed_is_unread(tmp_path, run_cl
     code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert code == 2 and [(e["code"], e["path"]) for e in report["errors"]] == [("unsafe_path", "requirements.txt")]
     assert report["dependencies"]["complete"] is False
+
+
+# --- m1: what is declared and not read is said, and the lookup is incomplete -------------------------------------------------
+
+def notices_of(report):
+    return sorted((n["path"], n["message"]) for n in report["notices"] if n["code"] == "osv_not_looked_up")
+
+
+def test_m1_pyproject_declarations_not_read_get_a_notice_each(tmp_path, run_cli, database):
+    pyproject = ('[build-system]\nrequires = ["sw-fixture-evilpy==0.0.1"]\n[project]\nname = "x"\ndynamic = ["dependencies"]\n'
+                 '[tool.uv]\ndev-dependencies = ["sw-fixture-evilpy==0.0.1"]\n')
+    root = write_tree(tmp_path / "repo", {"pyproject.toml": pyproject})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert notices_of(report) == [
+        ("pyproject.toml", "[build-system].requires: not read, so what it names is not looked up"),
+        ("pyproject.toml", "[project].dynamic (dependencies computed when the package is built): not read, so what it names "
+                           "is not looked up"),
+        ("pyproject.toml", "[tool.uv].dev-dependencies: not read, so what it names is not looked up")]
+    assert report["dependencies"]["complete"] is False
+
+
+def test_m1_a_uv_lock_holds_the_development_list(tmp_path, run_cli, database):
+    pyproject = '[project]\nname = "x"\n[tool.uv]\ndev-dependencies = ["sw-fixture-evilpy==0.0.1"]\n'
+    root = write_tree(tmp_path / "repo", {"pyproject.toml": pyproject, "uv.lock": UV_LOCK_EVIL})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "uv.lock")] and notices_of(report) == []
+
+
+def test_m1_pipfile_setup_py_and_setup_cfg_get_a_notice_each(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {
+        "Pipfile": '[packages]\nsw-fixture-evilpy = "==0.0.1"\n', "setup.py": "from setuptools import setup\nsetup()\n",
+        "setup.cfg": "[options]\nInstall_Requires =\n    sw-fixture-evilpy==0.0.1\n", "locked/Pipfile": "",
+        "locked/Pipfile.lock": json.dumps({"default": {}, "develop": {}}), "plain/setup.cfg": "[metadata]\nname = x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert notices_of(report) == [
+        ("Pipfile", "a Pipfile without a Pipfile.lock beside it: the versions pipenv installs are not known; not looked up"),
+        ("setup.cfg", "setup.cfg declares install_requires, which the scanner does not read; not looked up"),
+        ("setup.py", "setup.py is a program the scanner neither runs nor reads: what it installs is not looked up")]
+    assert report["dependencies"]["complete"] is False
