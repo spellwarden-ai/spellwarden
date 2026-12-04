@@ -1,0 +1,78 @@
+"""Engine 1.31.1, the review of the unread-ecosystem notices (findings F1 to F6): each case is the review's reproduction, with
+fictitious names and no network."""
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+from conftest import git, write_tree
+from fake_osv import Downloads, goog_hash, osv_zip
+from osv_records import LEFT
+
+from spellwarden_cli import osv_db
+
+WORDS = "are not looked up; the lookup reads npm and PyPI manifests only, so what this file names may have known vulnerabilities"
+
+
+def scan(run_cli, root, *args):
+    code, out, err = run_cli(["scan", str(root), "--format", "json", "--no-telemetry", "--as-of", "2026-12-03", *args])
+    return code, (json.loads(out) if out.startswith("{") else None), err
+
+
+@pytest.fixture
+def database(tmp_path, monkeypatch):
+    body = osv_zip(LEFT)
+    monkeypatch.setattr(osv_db, "FETCHER", lambda: Downloads({"npm": (200, [("X-Goog-Hash", goog_hash(body))], body)}))
+    monkeypatch.setattr(osv_db, "NOW", lambda: "2026-12-01T10:00:00Z")
+    osv_db.build(tmp_path / "db", ["npm"])
+    return tmp_path / "db"
+
+
+def unread(report):
+    return [(n["path"], n["message"]) for n in report["notices"] if n["code"] == "osv_not_looked_up"]
+
+
+# --- F1: a symbolic link named like an unread manifest is named, never followed -------------------------------------------------
+
+def _linked_tree(root):
+    write_tree(root.parent / "outside", {"go.mod": "module real\n"})
+    write_tree(root, {"README.md": "x\n", "templates/gomod.tmpl": "module real\n", "common/Cargo.toml": "[package]\n"})
+    os.symlink("../outside/go.mod", root / "go.mod")  # out of the scan root
+    os.symlink("gomod.tmpl", root / "templates" / "go.sum")  # an in-root file with another name
+    (root / "svc").mkdir()
+    os.symlink("../common/Cargo.toml", root / "svc" / "Cargo.toml")  # an in-root file of the same name
+    os.symlink("nowhere/Cargo.lock", root / "Cargo.lock")  # dangling: through a path no directory holds, also unsafe_path
+    return root
+
+
+LINKED = [("Cargo.lock", f"Rust crates {WORDS}"), ("common/Cargo.toml", f"Rust crates {WORDS}"), ("go.mod", f"Go modules {WORDS}"),
+          ("svc/Cargo.toml", f"Rust crates {WORDS}"), ("templates/go.sum", f"Go modules {WORDS}")]
+
+
+def test_f1_a_link_named_like_an_unread_manifest_is_named_in_the_walk(tmp_path, run_cli, database):
+    root = _linked_tree(tmp_path / "repo")
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert unread(report) == LINKED
+    alone = write_tree(tmp_path / "alone", {"README.md": "x\n"})
+    os.symlink("../outside/go.mod", alone / "go.mod")
+    code, report, _err = scan(run_cli, alone, "--osv-db", str(database))
+    assert code == 0 and unread(report) == [("go.mod", f"Go modules {WORDS}")] and report["dependencies"]["complete"] is False
+
+
+def test_f1_the_same_in_the_git_listing_and_with_staged(tmp_path, run_cli, database):
+    root = _linked_tree(tmp_path / "repo")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "x")
+    for args in ((), ("--staged",)):
+        _code, report, _err = scan(run_cli, root, "--osv-db", str(database), *args)
+        assert unread(report) == LINKED, args
+        assert report["dependencies"]["complete"] is False, args
+
+
+def test_f1_without_a_lookup_option_a_link_stays_symlink_skipped_only(tmp_path, run_cli):
+    root = _linked_tree(tmp_path / "repo")
+    _code, report, _err = scan(run_cli, root)
+    assert unread(report) == [] and "dependencies" not in report
+    assert ("symlink_skipped", "go.mod") in {(n["code"], n["path"]) for n in report["notices"]}

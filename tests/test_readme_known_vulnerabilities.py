@@ -94,6 +94,7 @@ def test_1_31_1_the_section_and_limits_name_the_ecosystems_the_lookup_does_not_r
                    "each such file is one notice `osv_not_looked_up` naming its ecosystem",
                    "a repository with no manifest at all still reads \"0 of 0 packages ...; no known vulnerabilities\"",
                    "The exit code does not change", "the root manifest governs those copies",
+                   "A symbolic link with one of these names is named the same way and never followed, wherever it leads",
                    "At most 50 such notices are written, then one with the count of the rest by ecosystem"):
         assert needle in text, needle
     assert "every other ecosystem, and" not in text
@@ -106,7 +107,8 @@ def test_1_31_1_the_changelog_entry_is_on_top_and_says_rules_are_unchanged():
     assert CHANGELOG.index("## 1.31.1 (2026-12-04)") < CHANGELOG.index("## 1.31.0 (2026-12-04)")
     assert CHANGELOG.count("## 1.31.1 (2026-12-04)") == 1
     for needle in ("Rules version 2026.12.5 (70 rules), unchanged", "\"go.mod: Go modules are not looked up; ...\"",
-                   "SW-CFG-015", "Upgrade note:", "The exit code is unchanged"):
+                   "SW-CFG-015", "Upgrade note:", "The exit code is unchanged",
+                   "A symbolic link with one of these names is named the same way and never followed"):
         assert needle in text, needle
     for character in ("—", "–", "!"):
         assert character not in entry_1_31_1(), character

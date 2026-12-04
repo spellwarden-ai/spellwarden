@@ -336,14 +336,16 @@ def _other_ecosystems(every: Collection[str]) -> tuple[tuple[str, str], ...]:
 
 
 def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_large: Collection[str], *,
-            deadline: Deadline | None = None) -> ManifestCollection:
+            deadline: Deadline | None = None, links: Collection[str] = ()) -> ManifestCollection:
     """The manifests of the file set (`paths`, read through `read`, which returns None for a file it could not read and records
     that error itself) and of its oversize files (`too_large`). More than `MAX_MANIFESTS` is the error `dependencies_limit` and
     reads none: the scan is incomplete. `deadline` is the scan's `--time-limit` (1.31.0 review osv M1), read before each
     `package.json` is placed and each manifest read: past it, the error `time_limit`, every manifest not yet read is unread and
-    every `package.json` not yet placed counts as one without a lock."""
+    every `package.json` not yet placed counts as one without a lock. `links` (1.31.1 review F1): the symbolic links of the file
+set, never followed here; one named like a file of an ecosystem the lookup does not read is named like a regular file."""
     every = set(paths) | set(too_large)
-    others = _other_ecosystems(every)  # by name only: nothing is read, so no cap of the reads and no deadline applies
+    # by name only: nothing is read, so no cap of the reads and no deadline applies; a link too, wherever it leads (review F1)
+    others = _other_ecosystems(every | set(links))
     locked = {path: python_locks(path, every) for path in paths if is_manifest(path)}
     oversize = {path for path in too_large if is_manifest(path)}
     declared: dict[str, Callable[..., bool] | None] = {}

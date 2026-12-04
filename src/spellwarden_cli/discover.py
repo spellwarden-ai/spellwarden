@@ -1408,7 +1408,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline)
     builder.notices.extend(code.notices)
     builder.errors.extend(code.errors)
-    manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large, deadline=deadline)
+    manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large, deadline=deadline,
+                                        links=tuple(builder.links))
                  if dependencies
                  else manifest_files.ManifestCollection())
     builder.errors.extend(manifests.errors)
