@@ -4,6 +4,7 @@ the baseline and the lock, and return the sorted `Report`. The three seams
 at the end are filled by Task 8 (baseline, lock) and Task 11 (probe)."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
@@ -370,7 +371,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     code = [document for document in found.code_documents if document.error in (None, "truncated")]
     if code:
         result = scan_agent_config(code, rules)
-        findings.extend(ReportFinding(finding, code_item(code, finding)) for finding in result.findings)
+        shared = shared_line_items(code, rules)
+        findings.extend(ReportFinding(finding, code_item(code, finding, shared)) for finding in result.findings)
         if result.truncated:
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more findings on MCP servers declared in "
                                                             "framework code were not kept"))
@@ -392,9 +394,28 @@ def guard_notices(documents: Sequence[ConfigDocument]) -> list[Notice]:
             if server.command and hidden_guard(server.command, server.args)]
 
 
-def code_item(documents: Sequence[ConfigDocument], finding: Finding) -> str:
+def shared_line_items(documents: Sequence[ConfigDocument], rules: RuleSet) -> dict[tuple[str, str], str]:
+    """`(rule id, fingerprint) -> item` for the findings of the servers that share a line with another server of their file
+    (`[new A({...}), new A({...})]` on one line, review F8): each such server is judged alone, and a finding's fingerprint, which
+    holds the server's name, says which of them it is. Servers alone on their line need nothing: their line names them."""
+    found: dict[tuple[str, str], str] = {}
+    for document in documents:
+        lines = Counter(server.line for server in document.servers)
+        for server in document.servers:
+            if lines[server.line] > 1:
+                alone = scan_agent_config([dataclasses.replace(document, servers=(server,))], rules)
+                for finding in alone.findings:
+                    found[(finding.rule_id, finding.fingerprint)] = f"{document.path}#{server.name}"
+    return found
+
+
+def code_item(documents: Sequence[ConfigDocument], finding: Finding,
+              shared: Mapping[tuple[str, str], str] | None = None) -> str:
     """The `mcp-server` item `<file>#<name>` of the entry a finding on framework code stands at: the entry of its document whose
-    line is the finding's line, the first in file order when a one-line map puts two servers on one line (spec 6.5)."""
+    line is the finding's line, or, for servers that share a line, the one `shared` (`shared_line_items`) names by the finding's
+    fingerprint (spec 6.5; review F8: the first in file order took every finding of that line)."""
+    if shared and (finding.rule_id, finding.fingerprint) in shared:
+        return shared[(finding.rule_id, finding.fingerprint)]
     for document in documents:
         if document.path == finding.location.path:
             for server in document.servers:

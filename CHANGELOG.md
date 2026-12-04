@@ -85,7 +85,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   `import spellwarden_scan` does not load tree-sitter.
 - Upgrading: a repository with framework code gains `mcp-server` items and lock items (a stale lock, exit 3, until
   `spellwarden lock` runs once), may gain `SW-CFG` findings at the source file and line, and an error for a framework file that
-  does not parse.
+  does not parse. Any candidate source file of a framework project over 10 MiB, most often a notebook saved with its outputs,
+  is now the error `unreadable` (exit 2) whether or not it declares a server: clear the notebook's outputs, or leave the file
+  out with `exclude` in .spellwarden/config.yml.
 - SW-CFG-013 makes no finding on a server declared in framework code part of which is computed at run time: its read-only switch
   may be in the part that was not read, and the notice `framework_declaration_computed` names that part. Its findings on
   configuration files do not change.
@@ -116,6 +118,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   nearest line before and after the part is judged too, outside imports, declarations read whole, comments, strings and types,
   and a class called without `new` in such a file is unread rather than passed over. A part that names only another export of a
   framework (`Agent` in a variance annotation the grammar does not know) leaves the file read. Many such parts take linear time.
+  A string or template that calls a declaration class (`MCPServerStdio(`) and spans or borders such a part is no longer
+  accounted for: tree-sitter can read the lines from an unclosed backtick to the next backtick as one template, which put a
+  declaration inside a string and left the file read without it.
 - A notebook's IPython lines are read as IPython runs them and only at the start of a statement: a magic, shell or help line
   keeps its indentation as an empty statement, `%time`, `%timeit` and `%prun` lines are the statement they run, a name assigned a
   shell or magic result is computed, and a line inside open brackets or a string is Python. Cells are split into lines only
@@ -124,8 +129,58 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   JSON escapes and a JavaScript string's escapes; an identifier written with escapes is read as its letters.
 - A file whose values expand through names to more than 1,000,000 items is unread (`unreadable`) at once, and `--time-limit` is
   read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
+- The JavaScript and TypeScript reader takes time linear in a file's size: each node's parent and each `return`'s function are
+  recorded once in the walk, an assignment chain (`a = b = c = ...`) and a literal holding `this` are read once, and the scan's
+  deadline is read once for every 256 steps of every pass over the file, so `--time-limit` holds inside one file (a small file
+  of nested blocks or a long assignment chain took seconds to hours, past the limit, before the review). A file whose syntax
+  tree is nested more than 4,096 levels deep is unread (`unreadable`, too deep to read).
 - A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
   notice `no_agent_content` no longer stands beside it.
+- A call of a declaration class's own name whose class the file does not resolve to a framework import is named in
+  `framework_declaration_computed` with the field `the declaration class` whether or not the file imports a framework itself
+  (`from app.servers import MCPServerStdio`, `import { MCPServerStdio } from "./servers"`): a file that holds such a name now
+  passes the import pre-filter, and one that then does not parse is `unreadable` ("names the declaration class ... but").
+  Before the review such a file without a framework import gave "No agent content found". `require` and `import()` skip a
+  comment beside the module (the bundlers' magic comments, `import(/* webpackChunkName: "agents" */ "@openai/agents")`) and
+  read a template literal without a substitution as the module, and TypeScript's `import agents = require("@openai/agents")`
+  is read; each of these was a file read as holding no framework import.
+- A Python source file is decoded as Python decodes it, by its coding line or byte-order mark (PEP 263), before the import
+  pre-filter and the parse: a file declaring `utf-7` or `unicode_escape` could hold an import and a declaration that Python
+  runs and the reader, which decoded every file as UTF-8, did not see. A file Python cannot decode by its coding line (a codec
+  it does not know or that is no text encoding, bytes that codec refuses) is `unreadable`, naming the coding. Notebooks are
+  JSON and stay UTF-8.
+- The declaration's hash (`raw_sha256`, the lock item's hash) holds the SHA-256 of the source text of each part computed at run
+  time, through the names it resolves to and with spacing ignored, where it held `{"computed": true}`: a changed host in an f-string or a
+  template (`https://mcp.safe.example.com/{tenant}` to `http://mcp.evil.example.net/{tenant}`) or a changed argument
+  expression now makes `lock --check` and `scan --locked` report the item changed. Each part's text is written once, only
+  for an entry that is kept, with the time limit read as it is written; a file whose computed parts pass 16 MiB of source text
+  is unread (`unreadable`, too deep). Code items are new in 1.31.0, so no released lock file changes.
+- A star import in Python (`from local_settings import *`, `from .settings import *`) may rebind any name bound before it, so a
+  file that holds one holds no name read as written, as with `globals()`: the declaration's value is computed and named in
+  `framework_declaration_computed`. Before the review the literal bound before the star import was judged as written.
+- A number literal the reader cannot convert (an integer of more than 1,024 bits, a BigInt) is computed: a hexadecimal literal
+  of about 3,600 digits in a declaration ended the whole scan as `crash` (Python's limit on writing an integer in decimal).
+  Any other fault of a reader on one file is that file's `unreadable` error, naming the fault, never a crashed scan.
+- Servers declared on one line (`[new MCPServerStdio({...}), new MCPServerStdio({...})]`, a one-line map) each get their own
+  findings: every finding of that line named the first server's item before, so the second server's finding stood under the
+  first one's item and the second item showed none.
+- Smaller ways a declaration or a change went unseen, each closed: an object with a `__proto__` member is computed (its
+  members are inherited, not read); a value in a tagged template (`` t`${args}` ``) and an item of an inline callback that
+  reads `arguments` may be changed; TypeScript's `new // comment` before the class on the next line and `new (/* c */ X)(...)`
+  are read as the declaration; `new oa["MCPServerStdio"](...)` and Python's `getattr(agents.mcp, "MCPServerStdio")(...)` are
+  read as the declaration, and with a computed key are named in `framework_declaration_computed` (the declaration class); a
+  UTF-16 JavaScript or TypeScript file with a byte-order mark is decoded before the pre-filter.
+- Notebooks: one whose kernel language is JavaScript or TypeScript (Deno, tslab, IJavascript) is read with the JavaScript and
+  TypeScript reader, its cells joined in order and each entry at the notebook's line; one of any other language than Python is
+  `unreadable`, naming the language (it was read as Python and refused with a Python syntax error). A `%%writefile` cell that
+  holds a framework import or a declaration class is named in `framework_declaration_computed` with the file it writes, and so
+  is a `%%file` cell (cell magics other than `%%time` and the like leave their cell out, which the README now says). A name in
+  the `{expr}` or `$name` of a shell line, a line magic or a cell magic's line (IPython evaluates them), and the names `%run -i`
+  (options read as getopt reads them, so `-ni` too) and `%store -r` may rebind, are computed. The reader follows the kernel
+  that runs the cells: the kernel's name (mapped through the known kernels), `kernelspec.language` and `language_info.name`
+  must agree, else the notebook is `unreadable` (a hostile notebook could name TypeScript over a Python kernel), and a
+  JavaScript or TypeScript notebook holding a Python import line is `unreadable` too. The import pre-filter reads a
+  notebook's cells JSON-decoded, as Python and as JavaScript, so a `\"` or `\u0040` around a module no longer hides it.
 
 ### P6-11: exports for runtime wrappers
 
@@ -270,7 +325,10 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
   the first request at temperature 0 and the retry at 1.0, so its results can differ from the measured run. The subscription
   answered 65 malicious skills, fully or in part, with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found, and
   the published rates count all 65 as not found because they are not results of the measured model. No harmless skill was
-  answered by another model. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
+  answered by another model. `measured: true` follows the model the request names: the command does not read which model the
+  endpoint answered with. 39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was
+  found; with each package counted once, detection is 63.2% (508 of 804; 59.8% to 66.4%), and the published rates keep the
+  set as the rule benchmark reads it. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
   10 `span_not_in_source`, 1 `off_schema`) and 1 failed call count as not found. The samples were written without an executable
   mode, so the measured request left out a file outside `scripts/` that has none of the script extensions even where its author
   marked it executable; the command sends such a file when git or the file system marks it executable.
@@ -298,7 +356,9 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
 - `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
   the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
   the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
-  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with.
+  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with. The
+  published run of 2026-12-03 predates these fields: its rows carry no identity, and its analyzer was shown to be this
+  release's by comparing the measured snapshot of `analyzer.py` with the source; the fields apply from the next run.
   `scripts/analyzer_samples.py` (new, development only) writes one set of the rule benchmark from its cache as skill directories
   and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
   that disagrees is refused.

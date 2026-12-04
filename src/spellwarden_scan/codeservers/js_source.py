@@ -12,12 +12,16 @@ from collections import Counter
 from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
-from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.codeservers import _values
+from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj, SourceTexts, number
+from spellwarden_scan.codeservers.projects import js_bytes
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
 MAX_DEPTH = 64  # nesting of a literal read; deeper is computed
 MAX_VALUE_ITEMS = 1_000_000  # items the values of one file expand to through names; past it the file is unread (security flag 1)
+MAX_NESTING = 4_096  # levels of the syntax tree; deeper is unread (`too_deep`, review F1)
+CHECK_EVERY = 256  # steps of the reader's work between two reads of the scan's deadline (review F1)
 DECLARATION_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE",
                      "hostedMcpTool")
 # module -> (framework, the declarations it exports); `@openai/agents` re-exports `@openai/agents-core`
@@ -48,6 +52,8 @@ _CALLBACK_METHODS = frozenset({"forEach", "map", "filter", "some", "every", "fin
                                "flatMap"})
 _CALLBACK_PARTS = frozenset({"map", "filter", "find", "findLast", "flatMap"})
 _FUNCTIONS = ("arrow_function", "function_expression", "function")
+_SCOPES = (*_FUNCTIONS, "function_declaration", "generator_function_declaration", "method_definition", "generator_function",
+           "program")  # what a `return` returns from
 # Readers by dotted name, honoured only while the file does not bind the name the chain starts at (`console`, `JSON`, ...):
 # those that return none of the value, and those that return a part of it
 _READING_FUNCTIONS = frozenset({
@@ -71,11 +77,16 @@ _IDENTIFIER_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})"
 
 
 class _TooLarge(Exception):
-    """The values of one file expand through once-declared names past `MAX_VALUE_ITEMS` items: unread (security flag 1)."""
+    """The values of one file expand through once-declared names past `MAX_VALUE_ITEMS` items: unread (security flag 1). Also the
+    source text of its computed parts past `MAX_SOURCE_TEXT` (review F4), with that reason."""
 
 
 class _Expired(Exception):
     """The scan's deadline passed while one file was read (r1:F2): the file is unread, never half judged."""
+
+
+class _TooDeep(Exception):
+    """The syntax tree is nested more than `MAX_NESTING` levels deep: unread (review F1)."""
 
 
 class _Unread(Exception):
@@ -86,11 +97,11 @@ class _Unread(Exception):
         self.line = line
 
 
-def _parser(path: str):
+def _parser(path: str, grammar: str | None = None):
     import tree_sitter  # here, not at the top: `import spellwarden_scan` never loads the C extension (spec 4.2)
 
     suffix = path.rsplit(".", 1)[-1].lower()
-    kind = "typescript" if suffix in ("ts", "mts", "cts") else "tsx" if suffix == "tsx" else "javascript"
+    kind = grammar or ("typescript" if suffix in ("ts", "mts", "cts") else "tsx" if suffix == "tsx" else "javascript")
     if kind not in _LANGUAGES:
         if kind == "javascript":
             import tree_sitter_javascript
@@ -155,7 +166,7 @@ def _codepoint(digits: str) -> str:
 
 def _unwrap(node):
     while node is not None and node.type in (*_WRAPPERS, "type_assertion"):
-        named = node.named_children
+        named = [child for child in node.named_children if child.type != "comment"]  # `(/* c */ X)` is X (review F9)
         if not named:
             return None
         node = named[-1] if node.type == "type_assertion" else named[0]
@@ -174,14 +185,25 @@ def _string(node) -> str:
     return "".join(parts)
 
 
+def _specifier(node) -> str | None:
+    """A module written as one literal: a string, or a template literal without a substitution (review F2)."""
+    if node.type == "string":
+        return _string(node)
+    if node.type == "template_string" and not any(child.type == "template_substitution" for child in node.children):
+        return "".join(_text(child) if child.type == "string_fragment" else _unescape(_text(child))
+                       for child in node.children if child.type in ("string_fragment", "escape_sequence"))
+    return None
+
+
 def _module_of(call) -> str | None:
-    """The module a `require("m")` or `import("m")` call names, when it is one literal string."""
+    """The module a `require("m")` or `import("m")` call names, when it is one literal (comments beside it skipped: the
+    bundlers' magic comments, review F2)."""
     function = call.child_by_field_name("function")
     arguments = call.child_by_field_name("arguments")
     if function is None or arguments is None or not (function.type == "import" or _text(function) == "require"):
         return None
-    named = arguments.named_children
-    return _string(named[0]) if len(named) == 1 and named[0].type == "string" else None
+    named = [child for child in arguments.named_children if child.type != "comment"]
+    return _specifier(named[0]) if len(named) == 1 else None
 
 
 def _walk(root):
@@ -220,18 +242,91 @@ class _Module:
         self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
         self.memo: dict[tuple[str, int, int], tuple[Any, int]] = {}  # (name, hops, depth) -> its value and its items
         self.dynamic = False  # the file names `eval` or `Function` or holds a `with`: no name is known to hold its literal
-        for index, node in enumerate(_walk(root)):
-            if index % 4096 == 0:
-                _check(deadline)
+        self.deadline = deadline
+        self.texts = SourceTexts(self._joined, lambda: _TooLarge(
+            f"the source text of its computed values passes {_values.MAX_SOURCE_TEXT // 2**20} MiB"))
+        self.steps = 0  # the reader's steps so far: the deadline is read every `CHECK_EVERY` of them, in every loop (review F1)
+        # Built once in the walk, so no step climbs `node.parent`, which tree-sitter answers by descending from the root (review
+        # F1): the parent of each named node, the function each `return` returns from, and every node that holds `this` or `super`
+        self.parents: dict[Any, Any] = {}
+        self.functions: dict[Any, Any] = {}
+        self.with_this: set[Any] = set()
+        self.long_strings: list[Any] = []  # strings and templates over more than one line (review F7)
+        self.with_arguments: set[Any] = set()  # the functions (not arrows) whose body reads `arguments` (review F9)
+        self.new_calls: set[Any] = set()  # calls TypeScript split from a `new` by a comment: `new // c` / `X(...)` (review F9)
+        stack = [(root, 0, root, root)]
+        while stack:
+            node, depth, scope, own = stack.pop()  # `own`: the nearest function that binds `arguments` (not an arrow)
+            self._tick()
+            if depth > MAX_NESTING:
+                raise _TooDeep
+            kind = node.type
+            if kind in _SCOPES:
+                scope = node
+                if kind != "arrow_function":
+                    own = node
+            if kind == "identifier" and node.text == b"arguments":
+                self.with_arguments.add(own)
+            elif kind == "identifier" and node.text == b"new":
+                self._split_new(node)
+            elif kind == "return_statement":
+                self.functions[node] = scope
+            elif kind in ("this", "super"):
+                self._holds_this(node)
+            elif kind in ("string", "template_string") and node.start_point[0] != node.end_point[0]:
+                self.long_strings.append(node)
             self._visit(node)
+            children = node.children
+            for child in reversed(children):
+                if child.is_named or child.is_missing:
+                    self.parents[child] = node
+                stack.append((child, depth + 1, scope, own))
         for pattern, value in self.pending:  # names destructured from a namespace of a framework module (r1:F4)
             module = self._namespace(value)
             if module in _MODULES:
                 self._destructured(pattern, module, counted=True)
         self.suspects = self._suspects()
-        self.dynamic = self.dynamic or any(self._runs_text(call) for call in self.calls) or any(
-            _text(node) in _CODE_NAMES and not self.counts[_text(node)] and not self._binding(node) for node in self.uses)
-        self._find_changes(deadline)
+        self.dynamic = self.dynamic or any(self._tick() or self._runs_text(call) for call in self.calls) or any(
+            self._tick() or (_text(node) in _CODE_NAMES and not self.counts[_text(node)] and not self._binding(node))
+            for node in self.uses)
+        self._find_changes()
+
+    def _tick(self) -> None:
+        """One step of the reader's work; every `CHECK_EVERY` steps the scan's deadline is read (review F1)."""
+        self.steps += 1
+        if self.steps % CHECK_EVERY == 0:
+            _check(self.deadline)
+
+    def _split_new(self, name) -> None:
+        """TypeScript reads `new // comment` then `X(...)` on the next line as the name `new` ending a statement and a call; the
+        runtime reads one `new X(...)`, and `new` is no name a program can bind. The call is recorded as constructed (review
+        F9)."""
+        statement, steps = name, 0
+        while statement is not None and steps < 8 and (self.parents.get(statement) is None or
+                                                        self.parents[statement].type not in ("program", "statement_block")):
+            statement, steps = self.parents.get(statement), steps + 1
+        if statement is None or self.parents.get(statement) is None:
+            return
+        last = statement  # the statement's last token, comments and `;` left out: descended, never walked whole
+        while last is not None and last.children:
+            kept = [child for child in last.children if child.type not in ("comment", ";")]
+            last = kept[-1] if kept else None
+        if last != name:
+            return
+        following = statement.next_named_sibling
+        while following is not None and following.type == "comment":
+            following = following.next_named_sibling
+        expression = following.named_children[0] if following is not None and following.type == "expression_statement" \
+            and following.named_children else None
+        if expression is not None and expression.type == "call_expression":
+            self.new_calls.add(expression)
+
+    def _holds_this(self, node) -> None:
+        """Mark `node`'s ancestors as holding `this` or `super`, up to the first one already marked: each node once."""
+        node = self.parents.get(node)
+        while node is not None and node not in self.with_this:
+            self.with_this.add(node)
+            node = self.parents.get(node)
 
     def _origin(self, name: str, module: str, export: str | None, counted: bool = False) -> None:
         if not counted:
@@ -263,6 +358,14 @@ class _Module:
                             name, alias = spec.child_by_field_name("name"), spec.child_by_field_name("alias")
                             export = _string(name) if name.type == "string" else _text(name)
                             self._origin(_text(alias or name), framework or module, export)
+            for clause in (child for child in node.children if child.type == "import_require_clause"):
+                # TypeScript `import agents = require("@openai/agents")`: the name is the whole module (review F2)
+                source = clause.child_by_field_name("source")
+                module = _string(source) if source is not None else ""
+                framework = framework_of(module)
+                self.imports = self.imports or framework is not None
+                for name in (part for part in clause.named_children if part.type == "identifier"):
+                    self._origin(_text(name), framework or module, None)
         elif kind == "variable_declarator":
             name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
             required = _unwrap(value)
@@ -320,8 +423,8 @@ class _Module:
                 self.counts[_text(argument)] += 1
         elif kind in ("identifier", "shorthand_property_identifier"):
             self.uses.append(node)  # `eval` or `Function` among them is judged after the walk: the file may bind its own
-        elif kind == "property_identifier" and _text(node) in _CODE_NAMES and node.parent is not None and \
-                node.parent.type == "member_expression":
+        elif kind == "property_identifier" and _text(node) in _CODE_NAMES and self.parents.get(node) is not None and \
+                self.parents[node].type == "member_expression":
             self.dynamic = True  # `globalThis.eval`, `window.Function`
         elif kind == "subscript_expression" and self._code_subscript(node):
             self.dynamic = True  # `window["eval"]`, `globalThis[name]`
@@ -355,15 +458,14 @@ class _Module:
         return name in ("setTimeout", "setInterval") and not self.counts[name] and first is not None and \
             _unwrap(first) is not None and _unwrap(first).type in ("string", "template_string")
 
-    def _find_changes(self, deadline: Deadline | None) -> None:
+    def _find_changes(self) -> None:
         """The names whose value the file may change (security flags 2 and 7): a name with a use that may change it, bound to a
         name holding the value or a part of it that may be changed, or declared with a literal whose own code runs on a read
         (`this` in a getter, `toJSON` or `toString`). `eval` and `Function` are the builtins only while the file binds neither."""
         unsafe: set[str] = set()
         held: dict[str, set[str]] = {}
-        for index, node in enumerate(self.uses):
-            if index % 4096 == 0:
-                _check(deadline)
+        for node in self.uses:
+            self._tick()
             if self._binding(node):
                 continue
             reads, holders = self._use(node)
@@ -373,12 +475,13 @@ class _Module:
             for holder in holders:
                 held.setdefault(holder, set()).add(name)
         for name, value in self.values.items():
+            self._tick()
             literal = _unwrap(value)
-            if literal is not None and literal.type in ("object", "array") and \
-                    any(part.type in ("this", "super") for part in _walk(literal)):
+            if literal is not None and literal.type in ("object", "array") and literal in self.with_this:
                 unsafe.add(name)
         work = list(unsafe)
         while work:
+            self._tick()
             for source in held.get(work.pop(), ()):
                 if source not in unsafe:
                     unsafe.add(source)
@@ -395,7 +498,7 @@ class _Module:
 
     def _binding(self, node) -> bool:
         """`node` binds its name (a declaration, a parameter, a pattern, an import, an assignment's target) rather than use it."""
-        parent = node.parent
+        parent = self.parents.get(node)
         if parent is None or node.type != "identifier":
             return False
         kind = parent.type
@@ -412,7 +515,8 @@ class _Module:
         holders: list[str] = []
         name = _text(node)
         for _ in range(MAX_USE_DEPTH):
-            parent = node.parent
+            self._tick()
+            parent = self.parents.get(node)
             if parent is None:
                 return True, holders
             kind = parent.type
@@ -421,9 +525,9 @@ class _Module:
             elif kind in ("member_expression", "subscript_expression"):
                 if parent.child_by_field_name("object") != node:
                     return False, holders  # the value used as a key
-                outer = parent.parent
+                outer = self.parents.get(parent)
                 while outer is not None and outer.type in _WRAPPERS:
-                    outer = outer.parent
+                    outer = self.parents.get(outer)
                 called = outer is not None and outer.type == "call_expression" and \
                     _unwrap(outer.child_by_field_name("function")) == parent
                 if called:
@@ -459,8 +563,13 @@ class _Module:
             elif kind == "unary_expression":
                 operator = parent.child_by_field_name("operator")
                 return operator is None or _text(operator) != "delete", holders
-            elif kind in ("template_substitution", "expression_statement", "type_query", "export_statement",
-                          "export_specifier"):
+            elif kind == "template_substitution":
+                template = self.parents.get(parent)
+                call = self.parents.get(template) if template is not None else None
+                if call is not None and call.type == "call_expression" and call.child_by_field_name("arguments") == template:
+                    return False, holders  # a tagged template hands the value to its tag function (review F9)
+                return True, holders
+            elif kind in ("expression_statement", "type_query", "export_statement", "export_specifier"):
                 return True, holders
             elif kind in ("if_statement", "while_statement", "do_statement", "for_statement"):
                 return parent.child_by_field_name("condition") == node, holders
@@ -480,7 +589,7 @@ class _Module:
                 holders.extend(_pattern_names(target))
                 return True, holders
             elif kind in ("arrow_function", "return_statement"):
-                function = parent if kind == "arrow_function" else self._enclosing_function(parent)
+                function = parent if kind == "arrow_function" else self.functions.get(parent)
                 if kind == "arrow_function" and parent.child_by_field_name("body") != node:
                     return False, holders  # a default value
                 call = self._callback_call(function)
@@ -491,7 +600,7 @@ class _Module:
                     return True, holders  # `some`, `every`, `forEach`, `findIndex`: a test of what the callback returns
                 parent = call
             elif kind == "arguments":
-                call = parent.parent
+                call = self.parents.get(parent)
                 if call is None or call.type not in ("call_expression", "new_expression"):
                     return False, holders
                 verdict = self._call(call, parent)
@@ -503,35 +612,28 @@ class _Module:
             node = parent
         return False, holders
 
-    @staticmethod
-    def _callback(call) -> list[str] | None:
-        """The parameter names of the one inline function `call` is given (`items.map((item, index, all) => ...)`), else None."""
+    def _callback(self, call) -> list[str] | None:
+        """The parameter names of the one inline function `call` is given (`items.map((item, index, all) => ...)`), else None;
+        None too for a function that reads `arguments`, which holds the items whatever its parameters (review F9)."""
         arguments = call.child_by_field_name("arguments")
-        given = [item for item in arguments.named_children if item.type != "comment"] if arguments is not None else []
+        given = [item for item in arguments.named_children if item.type != "comment"] if arguments is not None and \
+            arguments.type == "arguments" else []
         function = _unwrap(given[0]) if len(given) == 1 else None
-        if function is None or function.type not in _FUNCTIONS:
+        if function is None or function.type not in _FUNCTIONS or function in self.with_arguments:
             return None
         parameters = function.child_by_field_name("parameters") or function.child_by_field_name("parameter")
         return _pattern_names(parameters) if parameters is not None else []
 
-    @staticmethod
-    def _enclosing_function(node):
-        while node is not None and node.type not in (*_FUNCTIONS, "function_declaration", "generator_function_declaration",
-                                                     "method_definition", "generator_function", "program"):
-            node = node.parent
-        return node
-
-    @staticmethod
-    def _callback_call(function):
+    def _callback_call(self, function):
         """The call `function` is the one inline callback of (`items.map(function)`, a method of `_CALLBACK_METHODS`), else None:
         what a callback returns goes to the method, what any other function returns goes to its caller."""
         if function is None or function.type not in _FUNCTIONS:
             return None
-        outer = function.parent
+        outer = self.parents.get(function)
         while outer is not None and outer.type in _WRAPPERS:
-            outer = outer.parent
-        call = outer.parent if outer is not None and outer.type == "arguments" else None
-        if call is None or call.type != "call_expression" or _Module._callback(call) is None:
+            outer = self.parents.get(outer)
+        call = self.parents.get(outer) if outer is not None and outer.type == "arguments" else None
+        if call is None or call.type != "call_expression" or self._callback(call) is None:
             return None
         member = _unwrap(call.child_by_field_name("function"))
         prop = member.child_by_field_name("property") if member is not None and member.type == "member_expression" else None
@@ -553,17 +655,19 @@ class _Module:
         if node is not None and node.type == "identifier":
             if not assigned:
                 return None
-            chain = node.parent
+            chain = self.parents.get(node)
+            if chain is None:
+                return None
             if _text(node) == "module":
                 prop = chain.child_by_field_name("property") if chain.type == "member_expression" else None
                 if prop is None or _text(prop) != "exports":
                     return None
-                if chain.parent is not None and chain.parent.type == "member_expression" and \
-                        chain.parent.child_by_field_name("object") == chain:
-                    chain = chain.parent
+                above = self.parents.get(chain)
+                if above is not None and above.type == "member_expression" and above.child_by_field_name("object") == chain:
+                    chain = above
             elif chain.type != "member_expression" or chain.child_by_field_name("object") != node:
                 return None
-            outer = chain.parent
+            outer = self.parents.get(chain)
             return chain if outer is not None and outer.type == "assignment_expression" and \
                 outer.child_by_field_name("left") == chain else None
         if node is None or node.type != "member_expression":
@@ -663,6 +767,12 @@ class _Module:
             if module is None or prop is None:
                 return None
             export = _text(prop)
+        elif node.type == "subscript_expression":  # `oa["MCPServerStdio"]` (review F9)
+            index = _unwrap(node.child_by_field_name("index"))
+            module = self._namespace(node.child_by_field_name("object"), hops)
+            export = _specifier(index) if index is not None else None
+            if module is None or export is None:
+                return None
         else:
             return None
         known = _MODULES.get(module)
@@ -701,6 +811,7 @@ class _Module:
         direct: dict[str, set[str]] = {}
         readers: dict[str, set[str]] = {}
         for names, source in self.links:
+            self._tick()
             forms: set[str] = set()
             mentioned: set[str] = set()
             self._mentions(source, forms, mentioned)
@@ -711,6 +822,7 @@ class _Module:
                     readers.setdefault(other, set()).add(name)
         work = list(direct)
         while work:
+            self._tick()
             name = work.pop()
             for reader in readers.get(name, ()):
                 new = direct[name] - direct.get(reader, set())
@@ -721,10 +833,22 @@ class _Module:
 
     def _mentions(self, source, forms: set[str], mentioned: set[str]) -> None:
         """The declaration classes `source` names and the names it mentions, except as the class of a `new` or the function of a
-        call (their result is a server, not the class) and inside a function or a class body."""
+        call (their result is a server, not the class) and inside a function or a class body. A binding inside `source` (`a = b =
+        A`, `class S extends class T extends A {}`) is a link of its own, so it is read as the names it binds and not walked
+        again: each part of the file is walked once (review F1)."""
         stack = [source]
         while stack:
             node = stack.pop()
+            self._tick()
+            if node is not source and node.type in ("assignment_expression", "augmented_assignment_expression"):
+                left = node.child_by_field_name("left")
+                if left is not None and left.type in ("identifier", "object_pattern", "array_pattern"):
+                    mentioned.update(_pattern_names(left))
+                    continue
+            if node is not source and node.type == "class" and node.child_by_field_name("name") is not None and \
+                    any(child.type == "class_heritage" for child in node.children):
+                mentioned.add(_text(node.child_by_field_name("name")))
+                continue
             if node.type in ("arrow_function", "function_expression", "function", "generator_function", "class_body",
                              "statement_block"):
                 continue
@@ -764,6 +888,18 @@ class _Module:
             if base is not None and base.type == "identifier" and tail is not None:
                 forms.update(tail for module, export in self.origins.get(_text(base), ())
                              if export is None and module in _MODULES and tail in _MODULES[module][1])
+        elif callee.type == "subscript_expression":  # `oa[kind]`: any declaration of the module (review F9)
+            index = _unwrap(callee.child_by_field_name("index"))
+            if index is not None and _specifier(index) is not None:
+                tail = _specifier(index)
+            else:
+                module = self._namespace(callee.child_by_field_name("object"))
+                base = _unwrap(callee.child_by_field_name("object"))
+                modules = {module} if module is not None else {
+                    origin for origin, export in self.origins.get(_text(base), ()) if export is None} \
+                    if base is not None and base.type == "identifier" else set()
+                forms.update(form for name in modules if name in _MODULES for form in _MODULES[name][1])
+                return forms
         else:
             return forms
         if tail in DECLARATION_NAMES:
@@ -808,6 +944,7 @@ class _Module:
         self.spent += 1
         if self.spent > MAX_VALUE_ITEMS:
             raise _TooLarge
+        self._tick()
         node = _unwrap(node)
         if node is None or depth > MAX_DEPTH:
             return COMPUTED
@@ -823,8 +960,13 @@ class _Module:
         if kind == "template_string":
             return self._template(node, hops)
         if kind == "array":
-            return Arr([COMPUTED if item.type == "spread_element" else self.value(item, hops, depth + 1)
-                        for item in node.named_children if item.type != "comment"], _line(node))
+            parts = [item for item in node.named_children if item.type != "comment"]
+            items = Arr([COMPUTED if item.type == "spread_element" else self.value(item, hops, depth + 1) for item in parts],
+                        _line(node))
+            for index, item in enumerate(parts):
+                if items[index] is COMPUTED:
+                    items.sources[index] = self.source(item)
+            return items
         if kind == "object":
             return self._object(node, hops, depth)
         if kind == "identifier":
@@ -836,6 +978,26 @@ class _Module:
             return COMPUTED
         read = self._environment(node)
         return COMPUTED if read is None else read
+
+    def source(self, node):
+        """How to get the SHA-256 of the source text of a computed expression, through the names it resolves to, as its tokens
+        joined by one space (comments left out), so spacing is no change; it enters the declaration's hash (review F4), written
+        once per node and only when the entry is hashed."""
+        def digest() -> str:
+            target = self.target(node) if node is not None and node.type == "identifier" else node
+            if node is not None and node.type == "shorthand_property_identifier" and self.resolvable(_text(node)):
+                target = self.target(self.initializer(_text(node)))
+            return self.texts.digest(target) if target is not None else ""
+
+        return digest
+
+    def _joined(self, target) -> str:
+        tokens = []
+        for leaf in _walk(target):
+            self._tick()  # the deadline is read as the text is written (review F4)
+            if not leaf.children and leaf.type != "comment":
+                tokens.append(_text(leaf))
+        return " ".join(tokens)
 
     def _named(self, name: str, hops: int, depth: int) -> Any:
         key = (name, hops, depth)
@@ -865,17 +1027,24 @@ class _Module:
                     name = _text(key)
                 else:
                     return COMPUTED  # a computed key
+                if name == "__proto__":
+                    return COMPUTED  # sets the object's prototype: its members are inherited, not read (review F9)
                 mapping[name] = self.value(part.child_by_field_name("value"), hops, depth + 1)
                 mapping.lines[name] = _line(key)
+                if mapping[name] is COMPUTED:
+                    mapping.sources[name] = self.source(part.child_by_field_name("value"))
             elif part.type == "shorthand_property_identifier":
                 name = _text(part)
                 mapping[name] = (self._named(name, hops + 1, depth + 1)
                                  if self.resolvable(name) and hops < MAX_HOPS else COMPUTED)
                 mapping.lines[name] = _line(part)
+                if mapping[name] is COMPUTED:
+                    mapping.sources[name] = self.source(part)
             elif part.type == "method_definition":
                 name_node = part.child_by_field_name("name")
                 mapping[_text(name_node)] = COMPUTED
                 mapping.lines[_text(name_node)] = _line(part)
+                mapping.sources[_text(name_node)] = self.source(part)
             else:
                 return COMPUTED  # a spread (`...base`) or anything else
         return mapping
@@ -920,12 +1089,13 @@ class _Module:
 
 
 def _number(text: str) -> Any:
+    """A number literal; one the reader cannot convert (a BigInt `1n`, an integer past `MAX_INT_BITS`) is computed (review F6)."""
     try:
-        return int(text.replace("_", ""), 0)
-    except ValueError:
+        return number(int(text.replace("_", ""), 0))
+    except (ValueError, OverflowError):
         try:
             return float(text.replace("_", ""))
-        except ValueError:
+        except (ValueError, OverflowError):
             return COMPUTED
 
 
@@ -1047,10 +1217,10 @@ class _Reader:
         return tokens
 
 
-def _error_rows(errors) -> list[tuple[int, int]]:
+def _error_rows(errors, parents: dict) -> list[tuple[int, int]]:
     """The 0-based line spans of the error regions (a MISSING node's region is its parent), sorted and merged."""
     spans = sorted({(region.start_point[0], region.end_point[0])
-                    for region in (error if not error.is_missing else (error.parent or error) for error in errors)})
+                    for region in (error if not error.is_missing else (parents.get(error) or error) for error in errors)})
     merged: list[list[int]] = []
     for first, last in spans:
         if merged and first <= merged[-1][1] + 1:
@@ -1064,7 +1234,7 @@ def _line_starts(content: bytes) -> list[int]:
     return [0, *(match.end() for match in re.finditer(rb"\n", content))]
 
 
-def _region_names(content: bytes, errors, local: list[str], deadline: Deadline | None) -> tuple[int, str] | None:
+def _region_names(content: bytes, errors, parents: dict, local: list[str], deadline: Deadline | None) -> tuple[int, str] | None:
     """`(line, name)` of the first error region whose lines name a declaration class or a local name of a framework import, else
     None. Every region is judged on its whole lines: a declaration whose arguments the parser could not read ends just before the
     region (`new MCPServerStdio({ a: "x" ;` leaves `new MCPServerStdio` outside it), and a name the file imports from a framework
@@ -1073,7 +1243,7 @@ def _region_names(content: bytes, errors, local: list[str], deadline: Deadline |
     however many regions it holds (r1:F2)."""
     starts = _line_starts(content)
     pattern = _names_pattern(local)
-    for index, (first, last) in enumerate(_error_rows(errors)):
+    for index, (first, last) in enumerate(_error_rows(errors, parents)):
         if index % 256 == 0:
             _check(deadline)
         end = _line_end(content, starts, last)
@@ -1095,7 +1265,7 @@ def _line_end(content: bytes, starts: list[int], row: int) -> int:
     return starts[row + 1] if row + 1 < len(starts) else len(content)
 
 
-def _neighbour_names(content: bytes, root, errors, local: list[str], accounted: list[tuple[int, int]],
+def _neighbour_names(content: bytes, root, errors, parents: dict, local: list[str], accounted: list[tuple[int, int]],
                      deadline: Deadline | None) -> tuple[int, str] | None:
     """`(line of the region, name)` when the nearest line that is not blank before or after an error region names a declaration
     class or a local name of a framework import outside what the reader accounts for (r1:F1): an error region can split a
@@ -1103,7 +1273,7 @@ def _neighbour_names(content: bytes, root, errors, local: list[str], accounted: 
     the reader passes over. A name in an import, in the class of a declaration read whole, in a comment, in a string or in a
     type is accounted for. Each line between two regions is looked at at most twice, so the time stays linear."""
     starts = _line_starts(content)
-    rows = _error_rows(errors)
+    rows = _error_rows(errors, parents)
     pattern = re.compile(rb"(?<![\w$])(?:" + b"|".join(re.escape(name.encode("utf-8"))
                                                         for name in (*DECLARATION_NAMES, *local)) + rb")(?![\w$])")
     accounted = sorted(accounted)
@@ -1123,7 +1293,10 @@ def _neighbour_names(content: bytes, root, errors, local: list[str], accounted: 
                 continue
             node = root.named_descendant_for_byte_range(match.start(), match.end())
             if node is not None and node.type in ("comment", "string_fragment", "type_identifier"):
-                continue
+                # a class called inside a string beside an error region: the recovery may have swallowed a declaration into
+                # the string (review F7), so only a mention without a call is accounted for
+                if not (node.type == "string_fragment" and _CALLED.match(content, match.end())):
+                    continue
             return match.group(0).decode("utf-8", "replace")
         return None
 
@@ -1144,6 +1317,35 @@ def _neighbour_names(content: bytes, root, errors, local: list[str], accounted: 
     return None
 
 
+def _string_names(content: bytes, strings, rows: list[tuple[int, int]], local: list[str],
+                  deadline: Deadline | None) -> tuple[int, str] | None:
+    """`(line, name)` when a string or template over more than one line that overlaps or borders an error region calls a
+    declaration class or a local name of a framework import (`MCPServerStdio(`): tree-sitter's recovery can read the lines
+    from an unclosed backtick to the next one as one template, so the declarations between them sit inside a string while
+    the error region lies at its end (review F7)."""
+    if not strings or not rows:
+        return None
+    pattern = re.compile(rb"(?<![\w$])(?:" + b"|".join(re.escape(name.encode("utf-8")) for name in (*DECLARATION_NAMES, *local))
+                         + rb")\s*\(")
+    firsts = [first for first, _last in rows]
+    searched = -1  # the end of the last string searched: a template inside it was searched with it, so each byte is searched once
+    for index, node in enumerate(strings):
+        if index % CHECK_EVERY == 0:
+            _check(deadline)
+        start, end = node.start_point[0], node.end_point[0]
+        at = bisect.bisect_right(firsts, end + 1) - 1  # the last region that starts at or before the row after the string
+        if node.end_byte <= searched or at < 0 or rows[at][1] < start - 1:
+            continue
+        searched = node.end_byte
+        match = pattern.search(content, node.start_byte, node.end_byte)
+        if match is not None:
+            return _line(node), match.group(0).rstrip(b"( \t\r\n").decode("utf-8", "replace")
+    return None
+
+
+_CALLED = re.compile(rb"\s*\(")
+
+
 def _names_pattern(local: list[str]) -> re.Pattern[bytes]:
     """One pattern for the declaration names (anywhere, a superset) and the local names (as whole identifiers)."""
     names = b"|".join(re.escape(name.encode()) for name in DECLARATION_NAMES)
@@ -1157,19 +1359,25 @@ def _check(deadline: Deadline | None) -> None:
         raise _Expired
 
 
-def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.SourceRead:
+def read_js(path: str, content: bytes, deadline: Deadline | None = None, *, text: bytes | None = None,
+            grammar: str | None = None) -> E.SourceRead:
+    """The declarations of one JavaScript or TypeScript file. `text` is the source to parse when it is not `content` itself
+    (a notebook's joined code cells, review F10), `grammar` (`javascript`, `typescript`) the grammar when the path's suffix
+    does not say it; the document's hash is always `content`'s."""
+    original = content
+    content = js_bytes(content) if text is None else text  # a UTF-16 file with a byte-order mark, as UTF-8 (review F9)
     try:
         content.decode("utf-8")
     except UnicodeDecodeError:
         return E.refused("not_utf8")
     try:
         _check(deadline)
-        tree = _parser(path).parse(content)
+        tree = _parser(path, grammar).parse(content)
         module = _Module(tree.root_node, deadline)
         local = module.local_names()
         declarations, wrong, maybe = [], [], []
         for index, call in enumerate(sorted(module.calls, key=lambda node: node.start_byte)):
-            if index % 256 == 0:
+            if index % CHECK_EVERY == 0:
                 _check(deadline)
             target = call.child_by_field_name("constructor" if call.type == "new_expression" else "function")
             found = module.callee(target) if target is not None else None
@@ -1180,29 +1388,36 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
                 continue
             # a class is constructed with `new`; `hostedMcpTool` is a function that returns an object, so it gives the same
             # object with `new` or without. A class called without `new` throws before any server exists.
-            if call.type != "new_expression" and found[1] != "hostedMcpTool":
+            if call.type != "new_expression" and found[1] != "hostedMcpTool" and call not in module.new_calls:
                 wrong.append((call, found[1]))
             else:
                 declarations.append((call, found))
         if module.errors:
-            named = _region_names(content, module.errors, local, deadline)
+            named = _region_names(content, module.errors, module.parents, local, deadline)
             if named is not None:
                 return E.refused("error_region", named[0], f"a part the parser could not read names {named[1]}")
             accounted = [*module.bindings, *(
                 (target.start_byte, target.end_byte) for call, _found in declarations
                 if call.child_by_field_name("arguments") is not None and not call.has_error
                 for target in [call.child_by_field_name("constructor" if call.type == "new_expression" else "function")])]
-            named = _neighbour_names(content, tree.root_node, module.errors, local, accounted, deadline)
+            named = _neighbour_names(content, tree.root_node, module.errors, module.parents, local, accounted, deadline)
             if named is not None:
                 return E.refused("error_region", named[0], f"the line beside a part the parser could not read names {named[1]}")
+            named = _string_names(content, module.long_strings, _error_rows(module.errors, module.parents), local, deadline)
+            if named is not None:
+                return E.refused("error_region", named[0], f"a string beside a part the parser could not read calls {named[1]}")
             if wrong:  # an error region may have split `new` from the class (r1:F1)
                 call, form = wrong[0]
                 return E.refused("error_region", _line(call), f"{form} is called without `new` in a file the parser could not "
                                                               "read whole")
-        if not module.imports:
+        if not module.imports and not maybe:
             return E.SourceRead(imports=False, document=None, computed=())
+        # a callee with a declaration class's own name is named in the notice even when no framework import was recognised
+        # (a module of the project, a form of import this reader does not know): never passed over in silence (review F2)
         reader = _Reader(module)
-        for call, found in sorted([*declarations, *maybe], key=lambda item: item[0].start_byte):
+        for index, (call, found) in enumerate(sorted([*declarations, *maybe], key=lambda item: item[0].start_byte)):
+            if index % CHECK_EVERY == 0:
+                _check(deadline)
             if isinstance(found, set):
                 reader.collector.add("", " or ".join(sorted(found)), _line(call), [], ["the declaration class"])
                 continue
@@ -1215,8 +1430,11 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         return E.refused("error_region", unread.line, "a value that a declaration uses holds a part the parser could not read")
     except RecursionError:
         return E.refused("too_deep", None, "nested too deeply for the reader")
+    except _TooDeep:
+        return E.refused("too_deep", None, f"nested more than {MAX_NESTING:,} levels deep")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
-    except _TooLarge:
-        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
-    return reader.collector.result(path, content, imports=True)
+    except _TooLarge as large:
+        reason = str(large) or f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items"
+        return E.refused("too_deep", None, reason)
+    return reader.collector.result(path, original, imports=module.imports)

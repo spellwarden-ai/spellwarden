@@ -3,7 +3,10 @@ from a path or a search of bytes, never from parsing: the step runs in every sca
 its framework. Pure."""
 from __future__ import annotations
 
+import io
+import json
 import re
+import tokenize
 import unicodedata
 
 PYTHON_MANIFESTS = ("pyproject.toml", "Pipfile", "uv.lock", "poetry.lock", "Pipfile.lock")
@@ -33,8 +36,73 @@ _JSON_ESCAPE = re.compile(r"\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a
 _JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))")
 _JS_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r": "", "\r\n": "",
               "\u2028": "", "\u2029": ""}
+# The declaration classes' own names (review F2): a file that holds one passes the pre-filter too, so a call of the class
+# imported through a module of the project is named in the notice, never passed over. No word boundary is asked for (a superset;
+# in a notebook the escape `\n` stands against the word).
+PYTHON_CLASS_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerSse", "MCPServerStreamableHttp",
+                      "HostedMCPTool")
+JS_CLASS_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE",
+                  "hostedMcpTool")
+CLASS_NAMES = frozenset((*PYTHON_CLASS_NAMES, *JS_CLASS_NAMES))
+_PYTHON_CLASS = re.compile(b"|".join(name.encode() for name in PYTHON_CLASS_NAMES))
+_JS_CLASS = re.compile(b"|".join(name.encode() for name in JS_CLASS_NAMES))
 _JS_IMPORT = re.compile(rb"""(['"])(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^'"\n]*)?\1"""
                         rb"""|`(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^`$\n]*)?`""")
+
+
+class SourceEncoding(Exception):
+    """A Python source file that Python itself could not decode (review F3): `code` is `not_utf8` (no coding line, or a UTF-8
+    one, and bytes that are not UTF-8) or `encoding` (a coding line naming a codec Python does not know or cannot use, or bytes
+    that codec refuses), `detail` says which."""
+
+    def __init__(self, code: str, detail: str | None = None) -> None:
+        super().__init__(code, detail)
+        self.code = code
+        self.detail = detail
+
+
+def python_text(content: bytes) -> str:
+    """The text of a Python source file as Python decodes it before it runs it (PEP 263, review F3): by its coding line or BOM
+    (`tokenize.detect_encoding`, which reads at most two lines), else as UTF-8. A file that declares `utf-7` or
+    `unicode_escape` can hold a line in its bytes that Python reads as two; the reader and the pre-filter read what Python
+    reads. Raises `SourceEncoding`."""
+    try:
+        encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
+    except SyntaxError as exc:
+        if "invalid or missing encoding declaration" in str(exc):  # no coding line, and a first line that is not UTF-8
+            raise SourceEncoding("not_utf8") from None
+        raise SourceEncoding("encoding", f"its coding line: {exc}") from None
+    try:
+        return content.decode(encoding)
+    except UnicodeDecodeError as exc:
+        if encoding in ("utf-8", "utf-8-sig"):
+            raise SourceEncoding("not_utf8") from None
+        raise SourceEncoding("encoding", f"the coding {encoding} it declares: {exc.reason} at byte {exc.start}") from None
+    except (LookupError, ValueError, TypeError) as exc:  # a codec that is no text encoding (`rot13`, `hex`)
+        raise SourceEncoding("encoding", f"the coding {encoding} it declares: {exc}") from None
+
+
+def _python_bytes(content: bytes) -> bytes:
+    """What the pre-filter searches in a Python file: the text Python reads, as UTF-8; the bytes as they are when Python could
+    not decode them (the reader then refuses the file, naming why)."""
+    try:
+        encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
+        if encoding in ("utf-8", "utf-8-sig"):
+            return content
+        return python_text(content).encode("utf-8", "surrogatepass")
+    except (SyntaxError, SourceEncoding):
+        return content
+
+
+def js_bytes(content: bytes) -> bytes:
+    """A JavaScript or TypeScript file as UTF-8: one that starts with a UTF-16 byte-order mark, which `tsc` and Node read, is
+    decoded from UTF-16 (review F9); any other is returned as it is (the reader refuses one that is not UTF-8)."""
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return content.decode("utf-16").encode("utf-8", "surrogatepass")
+        except UnicodeDecodeError:
+            return content
+    return content
 
 
 def _parts(path: str) -> tuple[list[str], str]:
@@ -140,24 +208,73 @@ def _js_named(content: bytes) -> str | None:
     return None if match is None else (match.group(2) or match.group(3)).decode()
 
 
+def _class_named(pattern: re.Pattern[bytes], *texts: bytes | None) -> str | None:
+    for text in texts:
+        match = pattern.search(text) if text is not None else None
+        if match is not None:
+            return match.group(0).decode()
+    return None
+
+
+def _notebook_sources(content: bytes) -> bytes | None:
+    """The code cells' sources of a notebook, JSON-decoded and joined, as UTF-8; None when the bytes are no JSON object with a
+    list of cells (the reader then refuses the notebook if it is a candidate at all)."""
+    try:
+        document = json.loads(content)
+    except (ValueError, RecursionError):
+        return None
+    cells = document.get("cells") if isinstance(document, dict) else None
+    if not isinstance(cells, list):
+        return None
+    parts: list[str] = []
+    for cell in cells:
+        source = cell.get("source") if isinstance(cell, dict) else None
+        if isinstance(source, str):
+            parts.append(source)
+        elif isinstance(source, list):
+            parts.extend(item for item in source if isinstance(item, str))
+        parts.append("\n")
+    return "".join(parts).encode("utf-8", "surrogatepass")
+
+
+def _source_named(text: bytes) -> str | None:
+    """The framework module or declaration class decoded source text names, searched as Python and as JavaScript."""
+    second = _normalised(text)
+    named = _python_named(text) or (_python_named(second) if second is not None else None) or _js_named(text)
+    if named is None and b"\\" in text:
+        named = _js_named(_js_unescaped(text.decode("utf-8", "replace")).encode("utf-8", "replace"))
+    return named or _class_named(_PYTHON_CLASS, text, second) or _class_named(_JS_CLASS, text, second)
+
+
 def framework_module_named(path: str, content: bytes) -> str | None:
-    """The framework module a candidate's text names in a possible import (the pre-filter of spec 6.1), None when it names none:
-    then the file is not parsed. The text is searched as it is and, when it holds a letter outside ASCII or an escape, once more
-    as the parser reads it (r1:F5): Python's identifiers NFKC-normalised, a notebook's JSON escapes undone, a JS/TS string's
-    escapes undone. Each search is linear in the file's size."""
+    """The framework module a candidate's text names in a possible import (the pre-filter of spec 6.1), else a declaration
+    class's own name the text holds (`CLASS_NAMES`, review F2), None when it holds neither: then the file is not parsed. The text
+    is searched as it is and, when it holds a letter outside ASCII or an escape, once more as the parser reads it (r1:F5):
+    Python's identifiers NFKC-normalised, a notebook's JSON escapes undone, a JS/TS string's escapes undone. Each search is
+    linear in the file's size."""
     lower = path.lower()
     if lower.endswith(".ipynb"):
         named = _notebook_named(content)
         second = None if named is not None else _normalised(content, json_escapes=True)
-        return named if second is None else _notebook_named(second)
+        named = named if second is None else _notebook_named(second)
+        # the cells' sources as the JSON reader decodes them, searched as Python and as JavaScript or TypeScript (a notebook of
+        # either kernel; JSON's escapes, `\"` around a module among them, undone; review F10)
+        cells = None if named is not None else _notebook_sources(content)
+        return named or (_source_named(cells) if cells is not None else None) or _class_named(_PYTHON_CLASS, content, second) \
+            or _class_named(_JS_CLASS, content, second)
     if lower.endswith(PYTHON_SUFFIXES):
+        content = _python_bytes(content)  # a notebook is JSON (UTF-8); a `.py` file is read in its coding (review F3)
         named = _python_named(content)
         second = None if named is not None else _normalised(content)
-        return named if second is None else _python_named(second)
+        named = named if second is None else _python_named(second)
+        return named or _class_named(_PYTHON_CLASS, content, second)
+    content = js_bytes(content)
     named = _js_named(content)
-    if named is not None or b"\\" not in content:
+    if named is not None:
         return named
-    return _js_named(_js_unescaped(content.decode("utf-8", "replace")).encode("utf-8", "replace"))
+    second = _js_unescaped(content.decode("utf-8", "replace")).encode("utf-8", "replace") if b"\\" in content else None
+    named = _js_named(second) if second is not None else None
+    return named or _class_named(_JS_CLASS, content, second)
 
 
 def may_import_framework(path: str, content: bytes) -> bool:

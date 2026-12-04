@@ -5,6 +5,7 @@ every other value is computed. Pure."""
 from __future__ import annotations
 
 import ast
+import copy
 import re
 import warnings
 from collections import Counter
@@ -12,7 +13,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
-from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.codeservers import _values
+from spellwarden_scan.codeservers._values import COMPUTED, MAX_INT_BITS, Arr, EnvText, Obj, SourceTexts, number
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3); past it the value is computed
@@ -38,7 +40,8 @@ _FASTMCP_TRANSPORTS = {"stdio": "stdio", "http": "http", "streamable-http": "htt
 
 class _TooLarge(Exception):
     """The values of one file expand through once-bound names to more than `MAX_VALUE_ITEMS` items (`a = [x, x]`, `b = [a, a]`,
-    ...): what the declarations are given was not read, so the file is unread (security flag 1)."""
+    ...): what the declarations are given was not read, so the file is unread (security flag 1). Also the source text of its
+    computed parts past `MAX_SOURCE_TEXT` (review F4), with that reason."""
 
 
 class _Expired(Exception):
@@ -136,6 +139,9 @@ class _Module:
         self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
         self.dynamic = False  # the file reads or rebinds its names by their text (`globals()`, `exec`): no name resolves
         self.augmented: set[str] = set()  # the names an augmented assignment binds: `a += b` may change a's value in place
+        self.deadline = deadline
+        self.texts = SourceTexts(self._unparsed, lambda: _TooLarge(
+            f"the source text of its computed values passes {_values.MAX_SOURCE_TEXT // 2**20} MiB"))
         uses: list[ast.Name] = []
         references: list[ast.expr] = []
         for index, node in enumerate(ast.walk(tree)):
@@ -416,10 +422,13 @@ class _Module:
                 bound = alias.asname or alias.name.split(".")[0]
                 origin = alias.name if alias.asname else alias.name.split(".")[0]
                 module = alias.name
-            elif node.level or node.module is None:
+            elif alias.name == "*":  # binds names not listed here: a class's own name is then a callee of unclear origin,
+                # and any name bound before it may be rebound (`from local_settings import *`), so no name holds its literal
+                # (review F5), as with `globals()`
+                self.dynamic = True
+                self.imports = self.imports or (not node.level and node.module is not None and framework_module(node.module))
                 continue
-            elif alias.name == "*":  # binds names not listed here: a class's own name is then a callee of unclear origin
-                self.imports = self.imports or framework_module(node.module)
+            elif node.level or node.module is None:
                 continue
             else:
                 bound = alias.asname or alias.name
@@ -444,6 +453,18 @@ class _Module:
                 return next(iter(origins))
             if not origins and self.counts[node.id] == 1 and node.id in self.values and hops < MAX_HOPS:
                 return self.origin(self.values[node.id], hops + 1)
+        attribute = self._getattr(node)
+        if attribute is not None and isinstance(attribute[1], ast.Constant) and isinstance(attribute[1].value, str):
+            base = self.origin(attribute[0], hops)  # `getattr(agents.mcp, "MCPServerStdio")` (review F9)
+            return None if base is None else f"{base}.{attribute[1].value}"
+        return None
+
+    def _getattr(self, node: ast.expr) -> tuple[ast.expr, ast.expr] | None:
+        """`(object, name)` of a call of the builtin `getattr` with two arguments, else None."""
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" and \
+                self.counts["getattr"] == 0 and len(node.args) == 2 and not node.keywords and \
+                not any(isinstance(item, ast.Starred) for item in node.args):
+            return node.args[0], node.args[1]
         return None
 
     def form(self, node: ast.expr) -> tuple[str, str] | None:
@@ -501,6 +522,10 @@ class _Module:
         that may (r1:F4), an import of one beside another binding of the same name (`try:` an import, `except:` a fallback;
         r0:F5), and a callee with a class's own name whose origin is not clear (a star import, a parameter, a project module
         not followed; security flag 3)."""
+        attribute = self._getattr(callee)
+        if attribute is not None:  # `getattr(agents.mcp, kind)`: any declaration of that module (review F9)
+            bases = {self.origin(attribute[0])} | self._possible_origins(attribute[0])
+            return {form for path, (_framework, form) in FORMS.items() if path.rsplit(".", 1)[0] in bases}
         forms = set(self.suspects.get(callee.id, ())) if isinstance(callee, ast.Name) else set()
         forms.update(FORMS[path][1] for path in self._possible_origins(callee) if path in FORMS)
         tail = callee.id if isinstance(callee, ast.Name) else callee.attr if isinstance(callee, ast.Attribute) else None
@@ -534,10 +559,16 @@ class _Module:
             raise _TooLarge
         if isinstance(node, ast.Constant):
             literal = node.value
-            return literal if literal is None or isinstance(literal, (str, bool, int, float)) else COMPUTED
+            if isinstance(literal, (int, float)) and not isinstance(literal, bool):
+                return number(literal)  # an integer past `MAX_INT_BITS` is computed (review F6)
+            return literal if literal is None or isinstance(literal, (str, bool)) else COMPUTED
         if isinstance(node, (ast.List, ast.Tuple)):
-            return Arr([COMPUTED if isinstance(item, ast.Starred) else self.value(item, hops) for item in node.elts],
-                       node.lineno)
+            items = Arr([COMPUTED if isinstance(item, ast.Starred) else self.value(item, hops) for item in node.elts],
+                        node.lineno)
+            for index, item in enumerate(node.elts):
+                if items[index] is COMPUTED:
+                    items.sources[index] = self.source(item)
+            return items
         if isinstance(node, ast.Dict):
             mapping = Obj(node.lineno)
             for key, item in zip(node.keys, node.values, strict=True):
@@ -545,6 +576,8 @@ class _Module:
                     return COMPUTED  # a `**` merge or a key that is not a literal string
                 mapping[key.value] = self.value(item, hops)
                 mapping.lines[key.value] = key.lineno
+                if mapping[key.value] is COMPUTED:
+                    mapping.sources[key.value] = self.source(item)
             return mapping
         if isinstance(node, ast.Name):
             if self.resolvable(node.id) and hops < MAX_HOPS:
@@ -554,6 +587,21 @@ class _Module:
             return self._fstring(node, hops)
         read = self._environment(node, hops)
         return COMPUTED if read is None else read
+
+    def source(self, node: ast.expr):
+        """How to get the SHA-256 of the source text of a computed expression, through the names it resolves to (`URL` bound once
+        to an f-string is the f-string), as `ast.unparse` writes it, so spacing is no change; it enters the declaration's hash
+        (review F4), written once per node and only when the entry is hashed."""
+        return lambda: self.texts.digest(self.target(node))
+
+    def _unparsed(self, target: ast.expr) -> str:
+        for index, _node in enumerate(ast.walk(target)):  # the deadline is read as the text is written (review F4)
+            if index % 256 == 0:
+                _check(self.deadline)
+        try:
+            return ast.unparse(target)
+        except ValueError:  # an integer Python will not write in decimal: written in hexadecimal, which has no digit limit
+            return ast.unparse(_HexIntegers().visit(copy.deepcopy(target)))
 
     def _named(self, name: str, hops: int) -> Any:
         key = (name, hops)
@@ -608,6 +656,13 @@ class _Module:
         if default is None:
             return EnvText(f"${{{key}}}")
         return EnvText(default) if isinstance(default, str) and not isinstance(default, EnvText) else COMPUTED
+
+
+class _HexIntegers(ast.NodeTransformer):
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:  # noqa: N802 (the visitor's own name)
+        if isinstance(node.value, int) and not isinstance(node.value, bool) and node.value.bit_length() > MAX_INT_BITS:
+            return ast.Name(id=hex(node.value))
+        return node
 
 
 def _env_key(key: Any) -> bool:
@@ -733,9 +788,16 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
             # The parser warns about an invalid escape and prints the raw source line; the reader reports a read, not the file.
             warnings.simplefilter("ignore")
             tree = ast.parse(text, filename=path)
+    except (SyntaxError, ValueError) as exc:  # the parse only: an error of the reader itself is no syntax error (review F6)
+        line = getattr(exc, "lineno", None)
+        detail = getattr(exc, "msg", None) or str(exc)
+        return E.refused("syntax", line_of(line) if isinstance(line, int) else None, detail)
+    except (RecursionError, MemoryError):
+        return E.refused("too_deep", None, "nested too deeply for the parser")
+    except _Expired:
+        return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
+    try:
         module = _Module(tree, deadline)
-        if not module.imports:
-            return E.SourceRead(imports=False, document=None, computed=())
         reader = _Reader(module, line_of)
         calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)),
                        key=lambda node: (node.lineno, node.col_offset))
@@ -745,16 +807,14 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
             form = module.form(call.func)
             if form is not None:
                 reader.declaration(call, *form)
-            elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over
+            elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over,
+                # also in a file with no framework import (`from app.servers import MCPServerStdio`, review F2)
                 reader.collector.add("", " or ".join(sorted(forms)), line_of(call.lineno), [], ["the declaration class"])
-    except (SyntaxError, ValueError) as exc:
-        line = getattr(exc, "lineno", None)
-        detail = getattr(exc, "msg", None) or str(exc)
-        return E.refused("syntax", line_of(line) if isinstance(line, int) else None, detail)
     except (RecursionError, MemoryError):
-        return E.refused("too_deep", None, "nested too deeply for the parser")
+        return E.refused("too_deep", None, "nested too deeply for the reader")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
-    except _TooLarge:
-        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
-    return reader.collector.result(path, content, imports=True)
+    except _TooLarge as large:
+        reason = str(large) or f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items"
+        return E.refused("too_deep", None, reason)
+    return reader.collector.result(path, content, imports=module.imports)

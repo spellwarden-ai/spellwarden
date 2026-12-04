@@ -30,10 +30,13 @@ class ComputedDeclaration(_Model):
 class SourceRead(_Model):
     """What `read_source` found in one source file (spec 6.2). `imports`: the syntax tree imports a framework module. `document`:
     the synthetic configuration document of the declarations, None when `imports` is False, when no declaration gave an entry,
-    or on `error`. `computed`: one per declaration with a computed value. `error`: `not_utf8`, `syntax`, `not_notebook`,
-    `too_deep`, `error_region` or `time_limit` (the scan's deadline passed while the file was read), with the file line
-    (`error_line`) and the parser's own message (`error_detail`, at most 200 characters) when known; on an error nothing else
-    is set."""
+    or on `error`. `computed`: one per declaration with a computed value, and one per call of a declaration class's own name
+    whose class the file does not resolve to a framework import, with or without one (review F2). `error`: `not_utf8`,
+    `encoding` (a Python coding line Python cannot decode the file by, review F3), `language` and `language_mismatch` (a
+    notebook of another kernel language, or whose kernel and language fields disagree, review F10), `syntax`,
+    `not_notebook`, `too_deep`, `error_region`, `time_limit` (the scan's deadline passed while the file was read) or `reader`
+    (the reader itself failed on the file, review F6, with the exception in `error_detail`), with the file line (`error_line`)
+    and the parser's own message (`error_detail`, at most 200 characters) when known; on an error nothing else is set."""
     imports: bool
     document: ConfigDocument | None
     computed: tuple[ComputedDeclaration, ...]
@@ -216,4 +219,4 @@ class Collector:
             document = ConfigDocument(path=path, kind="mcp", error="truncated" if self.truncated else None,
                                       servers=tuple(self.entries), hooks=(), settings=(), plugins=(), references=(),
                                       truncated=self.truncated, sha256=hashlib.sha256(content).hexdigest())
-        return SourceRead(imports=imports, document=document, computed=tuple(self.computed) if imports else ())
+        return SourceRead(imports=imports, document=document, computed=tuple(self.computed))
