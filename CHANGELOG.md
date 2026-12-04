@@ -16,7 +16,13 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - New rules: `SW-DEP-001` Dependency with a known vulnerability (default high; each finding takes its record's severity) and
   `SW-DEP-002` Known malicious package (critical, malicious indicator), in the new family `SW-DEP` and area `dependency`, tagged
   ASI04, MCP04, SR-3 (and SI-3), AML.T0010.001 (and AML.T0011.001), AST02 (and AST01). Both are measured on the new `oracle` design
-  before release (their records are pending until then).
+  before release: the frozen offline matcher (scanner 1.31.0) flags each unit of the frame against the OSV database downloaded on
+  the measurement day, and OSV.dev's own matcher, asked the same day for the same exact version, is the label. No model is used.
+  The precision is agreement with OSV.dev's matcher, not the correctness of the advisory data.
+  - `SW-DEP-001`, measured on 2026-12-04 over 8,806 units: the lock-file dependencies of the 21 catalog skill repositories that
+    hold a lock file, and the versioned packages launched by the 9,859 server entries of SW-CFG-015's set. It flagged 1,898 units
+    from 31 owners, and OSV.dev named a record of the same group for every one of them. Precision 100.0% (99.8% to 100.0%) on
+    1,898 units; recall 100.0% (99.8% to 100.0%) over the 1,898 units OSV.dev flagged. A finding keeps its record's severity.
 - New: `scan --osv` (`SPELLWARDEN_OSV`, the settings key `osv`; off by default, off on a request from a fork or Dependabot) looks
   each package up at OSV.dev, which receives each package name and version; `--osv-cache DIR` keeps the records it fetched.
   `spellwarden osv download DIR [--ecosystem npm|PyPI]` builds an offline database from Google's OSV bucket (MD5 of `X-Goog-Hash`

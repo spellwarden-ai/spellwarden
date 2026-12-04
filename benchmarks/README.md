@@ -339,16 +339,18 @@ version falls inside a record's affected ranges has a mechanical answer, so thes
 frame is the dependencies of the public skill repositories of the catalog rounds that hold a lock file and the packages launched
 by the public MCP client configuration files of SW-CFG-015's set, plus, for SW-DEP-002 only, units derived from the downloaded
 malicious-package records (each record's package at one affected version and, for a record that lists versions only, one version
-it does not list). The frame is collected once, the matcher is frozen at a signed commit and never tuned on the frame, and every
-flagged unit, one `(file, ecosystem, name, version, group)`, is scored: the frozen offline matcher flags it against the database
-downloaded on the measurement day, and it is positive when OSV.dev's `querybatch` for that exact version, on the same day, returns
-an id of its group, benign otherwise. Recall is the units OSV.dev flags that the matcher reports, over the units OSV.dev flags.
-The count gate is the split design's (60 flagged units from 20 owners or namespaces) and the bar is high (0.80 and 0.65); a rule
-below either is withdrawn. The record says `"design": "oracle"`, holds `scored` and a recall that is never null, holds no
-`severity`, owner audit or planted catch, and its limits hold the sentence that its precision is agreement with OSV.dev's own
-matcher on the same day, not the correctness of the advisory data. The README row's severity cell says `per advisory` for
-SW-DEP-001 and `critical (malicious indicator)` for SW-DEP-002, and `check-measured --release` compares no severity for them.
-No model is used, so the measurement spends nothing.
+it does not list). A component of the count gate is the repository owner for a `lockfile` unit, the owner of the configuration
+file for a `launch` unit, and the package's own namespace for a `malicious-record` unit (the scope of a scoped npm package, else
+the package name; the normalised project name on PyPI). The frame is collected once, the matcher is frozen at a signed commit
+and never tuned on the frame, and every flagged unit, one `(file, ecosystem, name, version, group)`, is scored: the frozen
+offline matcher flags it against the database downloaded on the measurement day, and it is positive when OSV.dev's `querybatch`
+for that exact version, on the same day, returns an id of its group, benign otherwise. Recall is the units OSV.dev flags that
+the matcher reports, over the units OSV.dev flags. The count gate is the split design's (60 flagged units from 20 owners or
+namespaces) and the bar is high (0.80 and 0.65); a rule below either is withdrawn. The record says `"design": "oracle"`, holds
+`scored` and a recall that is never null, holds no `severity`, owner audit or planted catch, and its limits hold the sentence
+that its precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data. The README
+row's severity cell says `per advisory` for SW-DEP-001 and `critical (malicious indicator)` for SW-DEP-002, and `check-measured
+--release` compares no severity for them. No model is used, so the measurement spends nothing.
 
 A rule that is measured again keeps its earlier records. `measured_sets.json` is then version 2, with the rule's current record
 under `rules` and the earlier ones under `superseded`, in the order of their sets and unchanged; the README shows a line for each.
