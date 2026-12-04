@@ -144,11 +144,12 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   runs and the reader, which decoded every file as UTF-8, did not see. A file Python cannot decode by its coding line (a codec
   it does not know or that is no text encoding, bytes that codec refuses) is `unreadable`, naming the coding. Notebooks are
   JSON and stay UTF-8.
-- The declaration's hash (`raw_sha256`, the lock item's hash) holds the source text of each part computed at run time, through
-  the names it resolves to and with spacing ignored, where it held `{"computed": true}`: a changed host in an f-string or a
+- The declaration's hash (`raw_sha256`, the lock item's hash) holds the SHA-256 of the source text of each part computed at run
+  time, through the names it resolves to and with spacing ignored, where it held `{"computed": true}`: a changed host in an f-string or a
   template (`https://mcp.safe.example.com/{tenant}` to `http://mcp.evil.example.net/{tenant}`) or a changed argument
-  expression now makes `lock --check` and `scan --locked` report the item changed. Code items are new in 1.31.0, so no
-  released lock file changes.
+  expression now makes `lock --check` and `scan --locked` report the item changed. Each part's text is written once, only
+  for an entry that is kept, with the time limit read as it is written; a file whose computed parts pass 16 MiB of source text
+  is unread (`unreadable`, too deep). Code items are new in 1.31.0, so no released lock file changes.
 - A star import in Python (`from local_settings import *`, `from .settings import *`) may rebind any name bound before it, so a
   file that holds one holds no name read as written, as with `globals()`: the declaration's value is computed and named in
   `framework_declaration_computed`. Before the review the literal bound before the star import was judged as written.

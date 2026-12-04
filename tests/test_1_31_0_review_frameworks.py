@@ -227,3 +227,25 @@ def test_f6_an_unexpected_exception_in_a_reader_is_the_file_unread_with_its_reas
                          ("a.py", 'from agents.mcp import MCPServerStdio\nMCPServerStdio(params={"command": "npx"})\n')):
         result = read_source(path, source.encode())
         assert result.error == "reader" and result.error_detail == "KeyError: 'sw-fixture'", (path, result)
+
+
+def test_f4_nested_and_repeated_computed_values_keep_the_hash_input_small_and_bounded(monkeypatch):
+    from spellwarden_scan.codeservers import _values
+
+    # each level holds a computed key after a nested value: every level is computed, and a text kept per level grew with the
+    # square of the depth; a big computed expression used by 200 declarations was written out 200 times
+    nested = "x"
+    for _ in range(60):
+        nested = "{ a: " + nested + ", [k]: 1 }"
+    js = (f"{HEAD}const big = f([{'g(1), ' * 20_000}1]);\n"
+          + "".join(f'new MCPServerStdio({{ name: "s{i}", command: "npx", env: {nested}, args: [big] }});\n' for i in range(200)))
+    result, seconds = timed("a.js", js)
+    assert result.error is None and len(result.document.servers) == 200 and seconds < 2 * BOUND, (result.error, seconds)
+    py = ("from agents.mcp import MCPServerStdio\nBIG = f([" + "g(1), " * 20_000 + "1])\n"
+          + "".join(f'MCPServerStdio(name="s{i}", params={{"command": "npx", "args": [BIG]}})\n' for i in range(200)))
+    result, seconds = timed("a.py", py)
+    assert result.error is None and len(result.document.servers) == 200 and seconds < 2 * BOUND, (result.error, seconds)
+    monkeypatch.setattr(_values, "MAX_SOURCE_TEXT", 10_000)
+    for path, source in (("a.js", js), ("a.py", py)):
+        result = read_source(path, source.encode())
+        assert result.error == "too_deep" and "computed" in result.error_detail, (path, result.error, result.error_detail)

@@ -13,7 +13,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
-from spellwarden_scan.codeservers._values import COMPUTED, MAX_INT_BITS, Arr, EnvText, Obj, number
+from spellwarden_scan.codeservers import _values
+from spellwarden_scan.codeservers._values import COMPUTED, MAX_INT_BITS, Arr, EnvText, Obj, SourceTexts, number
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3); past it the value is computed
@@ -39,7 +40,8 @@ _FASTMCP_TRANSPORTS = {"stdio": "stdio", "http": "http", "streamable-http": "htt
 
 class _TooLarge(Exception):
     """The values of one file expand through once-bound names to more than `MAX_VALUE_ITEMS` items (`a = [x, x]`, `b = [a, a]`,
-    ...): what the declarations are given was not read, so the file is unread (security flag 1)."""
+    ...): what the declarations are given was not read, so the file is unread (security flag 1). Also the source text of its
+    computed parts past `MAX_SOURCE_TEXT` (review F4), with that reason."""
 
 
 class _Expired(Exception):
@@ -137,6 +139,9 @@ class _Module:
         self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
         self.dynamic = False  # the file reads or rebinds its names by their text (`globals()`, `exec`): no name resolves
         self.augmented: set[str] = set()  # the names an augmented assignment binds: `a += b` may change a's value in place
+        self.deadline = deadline
+        self.texts = SourceTexts(self._unparsed, lambda: _TooLarge(
+            f"the source text of its computed values passes {_values.MAX_SOURCE_TEXT // 2**20} MiB"))
         uses: list[ast.Name] = []
         references: list[ast.expr] = []
         for index, node in enumerate(ast.walk(tree)):
@@ -567,10 +572,16 @@ class _Module:
         read = self._environment(node, hops)
         return COMPUTED if read is None else read
 
-    def source(self, node: ast.expr) -> str:
-        """The source text of a computed expression, through the names it resolves to (`URL` bound once to an f-string is
-        the f-string), as `ast.unparse` writes it, so spacing is no change; it enters the declaration's hash (review F4)."""
-        target = self.target(node)
+    def source(self, node: ast.expr):
+        """How to get the SHA-256 of the source text of a computed expression, through the names it resolves to (`URL` bound once
+        to an f-string is the f-string), as `ast.unparse` writes it, so spacing is no change; it enters the declaration's hash
+        (review F4), written once per node and only when the entry is hashed."""
+        return lambda: self.texts.digest(self.target(node))
+
+    def _unparsed(self, target: ast.expr) -> str:
+        for index, _node in enumerate(ast.walk(target)):  # the deadline is read as the text is written (review F4)
+            if index % 256 == 0:
+                _check(self.deadline)
         try:
             return ast.unparse(target)
         except ValueError:  # an integer Python will not write in decimal: written in hexadecimal, which has no digit limit
@@ -787,6 +798,7 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
         return E.refused("too_deep", None, "nested too deeply for the reader")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
-    except _TooLarge:
-        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
+    except _TooLarge as large:
+        reason = str(large) or f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items"
+        return E.refused("too_deep", None, reason)
     return reader.collector.result(path, content, imports=module.imports)

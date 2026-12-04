@@ -12,7 +12,8 @@ from collections import Counter
 from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
-from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj, number
+from spellwarden_scan.codeservers import _values
+from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj, SourceTexts, number
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
@@ -75,7 +76,8 @@ _IDENTIFIER_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})"
 
 
 class _TooLarge(Exception):
-    """The values of one file expand through once-declared names past `MAX_VALUE_ITEMS` items: unread (security flag 1)."""
+    """The values of one file expand through once-declared names past `MAX_VALUE_ITEMS` items: unread (security flag 1). Also the
+    source text of its computed parts past `MAX_SOURCE_TEXT` (review F4), with that reason."""
 
 
 class _Expired(Exception):
@@ -240,6 +242,8 @@ class _Module:
         self.memo: dict[tuple[str, int, int], tuple[Any, int]] = {}  # (name, hops, depth) -> its value and its items
         self.dynamic = False  # the file names `eval` or `Function` or holds a `with`: no name is known to hold its literal
         self.deadline = deadline
+        self.texts = SourceTexts(self._joined, lambda: _TooLarge(
+            f"the source text of its computed values passes {_values.MAX_SOURCE_TEXT // 2**20} MiB"))
         self.steps = 0  # the reader's steps so far: the deadline is read every `CHECK_EVERY` of them, in every loop (review F1)
         # Built once in the walk, so no step climbs `node.parent`, which tree-sitter answers by descending from the root (review
         # F1): the parent of each named node, the function each `return` returns from, and every node that holds `this` or `super`
@@ -915,15 +919,25 @@ class _Module:
         read = self._environment(node)
         return COMPUTED if read is None else read
 
-    def source(self, node) -> str:
-        """The source text of a computed expression, through the names it resolves to, as its tokens joined by one space (comments
-        left out), so spacing is no change; it enters the declaration's hash (review F4)."""
-        target = self.target(node) if node is not None and node.type == "identifier" else node
-        if node is not None and node.type == "shorthand_property_identifier" and self.resolvable(_text(node)):
-            target = self.target(self.initializer(_text(node)))
-        if target is None:
-            return ""
-        return " ".join(_text(leaf) for leaf in _walk(target) if not leaf.children and leaf.type != "comment")
+    def source(self, node):
+        """How to get the SHA-256 of the source text of a computed expression, through the names it resolves to, as its tokens
+        joined by one space (comments left out), so spacing is no change; it enters the declaration's hash (review F4), written
+        once per node and only when the entry is hashed."""
+        def digest() -> str:
+            target = self.target(node) if node is not None and node.type == "identifier" else node
+            if node is not None and node.type == "shorthand_property_identifier" and self.resolvable(_text(node)):
+                target = self.target(self.initializer(_text(node)))
+            return self.texts.digest(target) if target is not None else ""
+
+        return digest
+
+    def _joined(self, target) -> str:
+        tokens = []
+        for leaf in _walk(target):
+            self._tick()  # the deadline is read as the text is written (review F4)
+            if not leaf.children and leaf.type != "comment":
+                tokens.append(_text(leaf))
+        return " ".join(tokens)
 
     def _named(self, name: str, hops: int, depth: int) -> Any:
         key = (name, hops, depth)
@@ -1317,6 +1331,7 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         return E.refused("too_deep", None, f"nested more than {MAX_NESTING:,} levels deep")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
-    except _TooLarge:
-        return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
+    except _TooLarge as large:
+        reason = str(large) or f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items"
+        return E.refused("too_deep", None, reason)
     return reader.collector.result(path, content, imports=module.imports)
