@@ -88,3 +88,74 @@ def test_a_command_that_cannot_start_is_an_oserror(tmp_path):
         serverproc.start([str(tmp_path / "no-such-program")], env=None, cwd=None, capture_stderr=False)
     with pytest.raises(OSError):
         serverproc.start(["nul\x00byte"], env=None, cwd=None, capture_stderr=False)
+
+
+def test_a_windows_exit_code_above_the_signed_32_bit_range_is_passed_so_windows_reports_it_unchanged():
+    """1.31.0 review m6: Windows gives a server ended by an NTSTATUS (0xC000013A after Ctrl+C, 0xC0000005) an unsigned code
+    that `sys.exit` cannot pass as a C long there; the guard passes its signed 32-bit value, which the OS reports as the same
+    unsigned code. POSIX codes are unchanged."""
+    assert serverproc.exit_code(0xC000013A, windows=True) == 0xC000013A - 2**32
+    assert serverproc.exit_code(0xFFFFFFFF, windows=True) == -1
+    assert serverproc.exit_code(0x7FFFFFFF, windows=True) == 0x7FFFFFFF
+    assert serverproc.exit_code(3, windows=True) == 3 and serverproc.exit_code(-15, windows=False) == 143
+
+
+def test_the_job_limit_structure_has_the_size_windows_expects():
+    """The structure `start` hands to SetInformationJobObject on Windows (JOBOBJECT_EXTENDED_LIMIT_INFORMATION): 144 bytes on
+    a 64-bit build, 112 on a 32-bit one, as winnt.h lays it out; checked on every platform, built from ctypes types only."""
+    import ctypes
+
+    size = ctypes.sizeof(serverproc.ExtendedLimitInformation)
+    assert size == (144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112)
+
+
+WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects and NTSTATUS exit codes")
+
+
+def _alive(pid: int, seconds: float) -> bool:
+    """Whether the Windows process `pid` is still running after waiting up to `seconds` for it to end."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), int(seconds * 1000)) != 0  # WAIT_OBJECT_0
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+@WINDOWS_ONLY
+def test_windows_a_killed_guard_takes_its_server_with_it(tmp_path):
+    """Review m6: the guard starts the server in a job object that kills it when the job's last handle closes, so a client
+    that terminates the guard (TerminateProcess) ends a server that ignores the end of its input."""
+    import subprocess
+
+    from guard_client import PY, guard_argv
+
+    pid_file = tmp_path / "server.pid"
+    server = [PY, "-c", "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(120)", str(pid_file)]
+    guard = subprocess.Popen(guard_argv(".mcp.json#s", command=server), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, cwd=str(tmp_path))
+    deadline = time.monotonic() + 30
+    while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    pid = int(pid_file.read_text())
+    assert _alive(pid, 0)
+    guard.kill()
+    guard.wait(30)
+    assert not _alive(pid, 15)
+
+
+@WINDOWS_ONLY
+def test_windows_the_guard_exits_with_the_server_s_ntstatus_code(tmp_path):
+    import subprocess
+
+    from guard_client import PY, guard_argv
+
+    server = [PY, "-c", "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC0000005)"]
+    done = subprocess.run(guard_argv(".mcp.json#s", command=server), input=b"", capture_output=True, cwd=str(tmp_path),
+                          timeout=60)
+    assert done.returncode == 0xC0000005, done.stderr

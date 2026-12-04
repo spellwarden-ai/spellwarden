@@ -168,6 +168,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   differs from a JSON-RPC member's only in case (`Result`, `ID`) is dropped, since Go and .NET clients may match names without
   regard to case (review M2); a name with a character outside ASCII counts when a letter folds on its own to the member's
   (`ı`, `ſ`, the Kelvin sign) or it differs only in accents, a dotted `İ` or full-width letters.
+- On Windows the guard starts the server in a job object that ends it, and every process it started, when the guard ends
+  however it ends, so a client that kills the guard no longer orphans the server; a server's exit code above 2**31 - 1 (an
+  NTSTATUS such as `0xC000013A`) is passed so that Windows reports the same code (review m6).
 - The guard's log lines go to standard error only: with standard error closed they are not written (they went into the
   client's messages), and a reader of standard error that went away no longer stops the session (the `tools/list` answer
   never came and the guard exited 120); a client that stops reading ends the session with the server's exit code (review m2).
