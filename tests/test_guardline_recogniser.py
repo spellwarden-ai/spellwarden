@@ -74,6 +74,44 @@ def test_a_launch_that_does_not_name_spellwarden_is_no_hidden_guard(command, arg
     assert hidden_guard(command, args) is False
 
 
+WINDOWS_CHECKOUT = "D:\\a\\spellwarden\\spellwarden"
+WINDOWS_PY = WINDOWS_CHECKOUT + "\\.venv\\Scripts\\python.exe"
+
+
+@pytest.mark.parametrize("command, args", [
+    # The 1.31.0 Windows run: the repository is checked out under D:\a\spellwarden\spellwarden and a fixture sits in a
+    # directory named guard; each word holds a backslash, so the text rule read `spellwarden` and then `\guard\`.
+    (WINDOWS_PY, ["-I", WINDOWS_CHECKOUT + "\\tests\\fixtures\\guard\\misbehaving.py"]),
+    (WINDOWS_PY, ["-I", WINDOWS_CHECKOUT + "\\tests\\fixtures\\gateways\\server.py", "--stdio"]),
+    ("C:\\Users\\me\\spellwarden-tools\\node.exe", ["C:\\Users\\me\\guard\\server.js"]),
+    ("python", ["D:\\spellwarden repo\\guard\\server.py"]),
+    ("python", ["/home/me/spellwarden repo/tests/fixtures/guard/server.py"]),
+    ("python", ["C:\\spellwarden\\x guard\\server.py"]),
+    ("sh", ["-c", "cd '/srv/spellwarden checkout' && python guard/server.py"]),
+    ("cmd", ["/c", "\"C:\\Program Files\\spellwarden\\python.exe\" C:\\work\\guard\\server.py"]),
+])
+def test_a_path_that_holds_spellwarden_or_guard_only_as_a_directory_is_no_hidden_guard(command, args):
+    """A directory named spellwarden (a checkout, a tools folder) and a directory named guard are not the guard program and
+    not its `guard` argument: only the last path component of a shell word names a program, and `guard` counts as a whole
+    shell word."""
+    assert guard_line(command, args) is None
+    assert hidden_guard(command, args) is False
+
+
+@pytest.mark.parametrize("command, args", [
+    ("cmd", ["/c", WINDOWS_CHECKOUT + "\\spellwarden.exe guard --item i -- npx"]),
+    ("cmd", ["/c", "\"C:\\spellwarden\\bin\\spellwarden.cmd\" guard --item i -- npx"]),
+    ("sh", ["-c", "/opt/spellwarden/bin/spellwarden guard --item i -- npx"]),
+    ("sh", ["-c", "/opt/spellwarden/bin/spellwarden \\guard --item i -- npx"]),
+    ("sh", ["-c", "spellwarden\\\nguard --item i -- npx"]),
+    ("sh", ["-c", "/srv/spellwarden/x.sh; spellwarden.exe guard --item i -- npx"]),
+    (WINDOWS_PY, ["-m", "spellwarden_cli", "guard", "--item", "i", "--", "npx"]),
+])
+def test_the_guard_program_under_a_spellwarden_directory_is_still_a_hidden_guard(command, args):
+    assert guard_line(command, args) is None
+    assert hidden_guard(command, args) is True
+
+
 def _launch_words(command: str, args: list[str]) -> list[list[str]]:
     document = parse_mcp_config(".mcp.json", json.dumps({"mcpServers": {"s": {"command": command, "args": args}}}).encode())
     (entry,) = document.servers

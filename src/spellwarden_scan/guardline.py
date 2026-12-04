@@ -15,7 +15,9 @@ spellwarden in any spelling (`names_spellwarden`: any case, a Windows suffix, `s
 as `python -m` runs them, a package with a version or extras as `uvx` and `pipx run` take it) and a later word is `guard`; a
 word holding a shell line (a `sh -c` script, a `cmd /c` line, a `command` of several words) is split with the scanner's own
 splitters (`spellwarden_scan.shellwords`, quotes and backslash-newlines as the shell reads them) and its words are read the
-same way, three levels deep, and a word holding the text `spellwarden` and later the word `guard` in any spelling counts too.
+same way, three levels deep, and a word holding the text `spellwarden` and later the word `guard` in any spelling counts too
+(the text in the last path component of its shell word, `guard` a whole shell word: a directory named spellwarden or guard,
+as in a checkout path, is neither).
 Such a guard works, or fails, when a client starts it, but the scanner does not read through it, `lock --approve` refuses it
 and the registry gate gives it no identity (decision D34, amended by security flag 1): it is never read silently as an
 ordinary command, nor as a guarded one."""
@@ -38,7 +40,13 @@ _NAMES = frozenset({PROGRAM, "spellwarden_cli", "spellwarden_cli.__main__"})
 _SPEC_END = re.compile(r"[\[\]=<>~!@:;,\s]")
 _SHELL_TEXT = re.compile(r"[\s'\"\\^`]")
 _NAME_TEXT = re.compile("spellwarden", re.IGNORECASE)
-_GUARD_WORD = re.compile(r"(?<![A-Za-z0-9_.-])guard(?![A-Za-z0-9_.-])", re.IGNORECASE)
+# The text rule reads a word of a shell line as a word: a path separator (`/`, or a `\` that does not escape a line break) makes
+# what comes before it a directory, and a shell word ends at whitespace, a quote or an operator. A `spellwarden` counts only in
+# the last path component of its shell word, and `guard` only as a whole shell word (not a directory, not the end of a path), so
+# a checkout such as `D:\a\spellwarden\tests\fixtures\guard\server.py` is no guard (1.31.0 Windows).
+_SEPARATOR = re.compile(r"/|\\(?![\r\n])")
+_WORD_END = re.compile(r"[\s'\"`;&|()<>]")
+_GUARD_WORD = re.compile(r"(?<![A-Za-z0-9_./-])(?<![^\s'\"`;&|()<>]\\)guard(?![A-Za-z0-9_./-]|\\(?![\r\n]))", re.IGNORECASE)
 _SHELL_DEPTH = 3
 
 
@@ -139,6 +147,22 @@ def guard_line(command: str, args: Sequence[str]) -> GuardArgs | None:
     return guard_words([command, *args])
 
 
+def _name_end(word: str) -> int | None:
+    """Where the first `spellwarden` (any case) that sits in the last path component of its shell word ends, or None. Linear in
+    `word`: a name followed by a separator before its word ends moves the search past that separator, and the word's end is
+    looked up again only once the search has passed it."""
+    position, word_end = 0, -1
+    while (name := _NAME_TEXT.search(word, position)) is not None:
+        if word_end < name.end():
+            found = _WORD_END.search(word, name.end())
+            word_end = len(word) if found is None else found.start()
+        separator = _SEPARATOR.search(word, name.end(), word_end + 1)
+        if separator is None or separator.start() >= word_end:
+            return name.end()
+        position = separator.end()
+    return None
+
+
 def _names_then_guard(words: Iterable[str | None], depth: int) -> bool:
     named = False
     for word in words:
@@ -149,8 +173,8 @@ def _names_then_guard(words: Iterable[str | None], depth: int) -> bool:
             return True
         named = named or names_spellwarden(word)
         if depth < _SHELL_DEPTH and _SHELL_TEXT.search(word):
-            name = _NAME_TEXT.search(word)  # the first name: a `guard` after any name follows it (linear in the word)
-            if name is not None and _GUARD_WORD.search(word, name.end()):
+            name = _name_end(word)  # the first name: a `guard` after any name follows it (linear in the word)
+            if name is not None and _GUARD_WORD.search(word, name):
                 return True
             if (_names_then_guard(sh_tokens(word, operators=True), depth + 1)
                     or _names_then_guard(cmd_tokens(word), depth + 1)):
