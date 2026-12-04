@@ -34,10 +34,6 @@ FRAMEWORK_MODULES = ("langchain_mcp_adapters", "langchain.mcp", "agents")
 _ADAPTER_TRANSPORTS = {"stdio": "stdio", "sse": "sse", "streamable_http": "http", "streamable-http": "http", "http": "http",
                        "websocket": "unknown"}
 _FASTMCP_TRANSPORTS = {"stdio": "stdio", "http": "http", "streamable-http": "http", "sse": "sse"}
-# The methods that change a list or a dict in place: a name bound once to a literal list or dict and changed by one of them, by
-# an item assignment or by `del` holds another value when the declaration runs, so it is computed (plan decision P14)
-_MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "update", "setdefault",
-                       "popitem", "__setitem__", "__delitem__"})
 
 
 class _TooLarge(Exception):
@@ -54,36 +50,58 @@ def _check(deadline: Deadline | None) -> None:
         raise _Expired
 
 
-# What a value may be passed to without being changed (security flag 2): any other call may change a list or a dict it is given,
-# so a name bound once to one and passed to it is computed. The builtins below (when the file does not bind the name), these
-# functions by origin, and the methods by name (a logger's, `str.join`, `str.format`, `dict.get`) only read what they are given.
-_READING_BUILTINS = frozenset({
-    "print", "len", "str", "repr", "bool", "int", "float", "list", "tuple", "dict", "set", "frozenset", "sorted", "reversed",
-    "enumerate", "zip", "iter", "type", "id", "hash", "any", "all", "min", "max", "sum", "format", "getattr", "hasattr",
-    "callable", "isinstance", "issubclass", "range", "ascii"})
-_READING_FUNCTIONS = frozenset({"json.dumps", "json.dump", "copy.copy", "copy.deepcopy", "os.getenv", "os.environ.get",
-                                "pathlib.Path", "pprint.pprint", "pprint.pformat", "shlex.join", "shlex.quote"})
-_READING_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "critical", "exception", "log", "join", "format",
-                              "get", "startswith", "endswith", "count", "index"})
-# Calls that read or rebind the module's names by their text: with one in the file, no name is known to hold its literal
-_NAMESPACE_CALLS = frozenset({"globals", "locals", "exec", "eval"})
+MAX_USE_DEPTH = 100  # expressions a use of a name is followed out through; past it the use may change the value
+# A name bound once to a list or a dict holds its literal only when the file provably never changes it (plan decision P14,
+# security flags 2 and 6): every use of the name, and of each name a part of it is bound to (`b = a["k"]`, `for c in a.values()`),
+# must only read it. A use reads when it ends in a test, a comparison with literals, an f-string, an expression statement, a
+# declaration or one of the readers below; an item or attribute assigned or deleted, a method not listed, a value returned,
+# stored in an object or handed to any other call may change it. A string, a number or an environment read cannot be changed.
+# Methods that change no list, dict, tuple or string (their result may hold a part of the value)
+_ACCESSORS = frozenset({
+    "get", "keys", "values", "items", "copy", "count", "index", "capitalize", "casefold", "center", "encode", "endswith",
+    "expandtabs", "find", "format", "isalnum", "isalpha", "isascii", "isdecimal", "isdigit", "isidentifier", "islower",
+    "isnumeric", "isprintable", "isspace", "istitle", "isupper", "join", "ljust", "lower", "lstrip", "partition",
+    "removeprefix", "removesuffix", "replace", "rfind", "rindex", "rjust", "rpartition", "rsplit", "rstrip", "split",
+    "splitlines", "startswith", "strip", "swapcase", "title", "upper", "zfill"})
+# Builtins (when the file does not bind the name) that read what they are given and return none of it; those that return a part
+# of it (a copy, an iterator); and the functions by origin that do each
+_READING_BUILTINS = frozenset({"print", "len", "str", "repr", "bool", "int", "float", "format", "hasattr", "id", "hash", "ascii",
+                               "callable", "any", "all"})
+_PASSING_BUILTINS = frozenset({"list", "tuple", "dict", "set", "frozenset", "reversed", "enumerate", "zip", "iter"})
+_ORDERING_BUILTINS = frozenset({"sorted", "min", "max", "sum"})  # they compare or add items: readers of a dict's keys only
+_READING_FUNCTIONS = frozenset({"json.dumps", "json.dump", "copy.deepcopy", "os.getenv", "os.environ.get", "pathlib.Path",
+                                "pprint.pprint", "pprint.pformat", "shlex.join", "shlex.quote"})
+_PASSING_FUNCTIONS = frozenset({"copy.copy"})
+# A logger's methods read their arguments only on a logger the file provably holds: `logging` itself, `logging.getLogger(...)`
+# or a name bound only to it, and loguru's `logger`; `str.join` and `str.format` only on a string literal
+_LOGGER_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "critical", "exception", "log"})
+_LOGGERS = frozenset({"logging", "loguru.logger"})
+# What reads or rebinds the module's names by their text, or reaches its namespace, a frame or a module object: with one in the
+# file no name is known to hold its literal (security flags 2 and 6)
+_NAMESPACE_NAMES = frozenset({"globals", "locals", "vars", "exec", "eval", "__import__", "__builtins__"})
+_NAMESPACE_ATTRIBUTES = frozenset({"f_globals", "f_locals", "f_back", "__globals__", "__builtins__", "__traceback__",
+                                   "tb_frame", "gi_frame", "cr_frame", "ag_frame", "__getattribute__"})
+_NAMESPACE_ORIGINS = frozenset({
+    "__main__", "sys.modules", "sys._getframe", "sys.exc_info", "sys.exception", "sys.last_traceback", "sys.last_exc",
+    "inspect.currentframe", "inspect.stack", "inspect.trace", "inspect.getouterframes", "inspect.getinnerframes",
+    "inspect.getmodule", "inspect.getattr_static", "importlib.import_module", "importlib.__import__", "importlib.reload",
+    "gc.get_objects", "gc.get_referrers", "gc.get_referents", "operator.attrgetter", "traceback.walk_stack",
+    "traceback.walk_tb"})
+_ATTRIBUTE_BUILTINS = frozenset({"getattr", "setattr", "delattr"})
 
 
-def _roots(node: ast.expr) -> list[str]:
-    """The names a value passed to a call hands over: itself, the name a subscript or attribute chain starts at, and the same
-    inside a list, tuple, set or dict literal."""
-    if isinstance(node, (ast.Subscript, ast.Attribute)):
-        while isinstance(node, (ast.Subscript, ast.Attribute)):
-            node = node.value
-    if isinstance(node, ast.Name):
-        return [node.id]
-    if isinstance(node, ast.Starred):
-        return _roots(node.value)
-    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return [name for item in node.elts for name in _roots(item)]
-    if isinstance(node, ast.Dict):
-        return [name for item in node.values for name in _roots(item)]
-    return []
+def _inert(node: ast.expr) -> bool:
+    """A literal string, number or tuple of them: nothing a value meets in it can run code."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, ast.Tuple):
+        return all(_inert(item) for item in node.elts)
+    return isinstance(node, ast.JoinedStr) and all(isinstance(part, ast.Constant) for part in node.values)
+
+
+def _display(node: ast.expr) -> bool:
+    """A list, tuple, set or dict display or a constant: `+` or `|` with one builds a new value, calling no code of the other."""
+    return isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.Constant))
 
 
 def framework_module(module: str) -> bool:
@@ -110,31 +128,35 @@ class _Module:
         self.origins: dict[str, set[str]] = {}  # the dotted paths an import binds a name to
         self.imported: Counter[str] = Counter()  # the bindings of a name that are imports
         self.imports = False  # a framework module is imported
-        self.changed: set[str] = set()  # the names whose value the file changes in place
+        self.changed: set[str] = set()  # the names whose value the file may change in place
         self.links: list[tuple[list[str], list[ast.expr]]] = []  # (names bound, the expressions they are bound from)
+        self.assigned: dict[str, list[ast.expr]] = {}  # name -> the values of its `NAME = expr` and `NAME: T = expr` bindings
+        self.parents: dict[ast.AST, ast.AST] = {}
         self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
         self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
         self.dynamic = False  # the file reads or rebinds its names by their text (`globals()`, `exec`): no name resolves
-        calls: list[ast.Call] = []
+        uses: list[ast.Name] = []
+        references: list[ast.expr] = []
         for index, node in enumerate(ast.walk(tree)):
             if index % 4096 == 0:
                 _check(deadline)
             self._bind(node)
-            self._change(node)
-            if isinstance(node, ast.Call):
-                calls.append(node)
+            for child in ast.iter_child_nodes(node):
+                self.parents[child] = node
+            if isinstance(node, ast.Name):
+                references.append(node)
+                if isinstance(node.ctx, ast.Load):
+                    uses.append(node)
+            elif isinstance(node, (ast.Attribute, ast.Call)):
+                references.append(node)
         self.suspects = self._suspects()
-        for call in calls:
-            self._passed(call)
-        for name in sorted(self.changed):  # a change through another name of the same value or a part of it (`b = a` or
-            value = self.values.get(name)  # `b = a["k"]`, then `b[k] = v`; security flag 2)
-            while isinstance(value, (ast.Name, ast.Subscript, ast.Attribute)):
-                while isinstance(value, (ast.Subscript, ast.Attribute)):
-                    value = value.value
-                if not isinstance(value, ast.Name) or value.id in self.changed:
-                    break
-                self.changed.add(value.id)
-                value = self.values.get(value.id)
+        for index, node in enumerate(references):
+            if index % 4096 == 0:
+                _check(deadline)
+            if self._reaches_namespace(node):
+                self.dynamic = True
+                break
+        self._uses(uses, deadline)
 
     def _count(self, names: list[str]) -> None:
         self.counts.update(names)
@@ -146,12 +168,14 @@ class _Module:
             self.links.append(([name for target in node.targets for name in _targets(target)], [node.value]))
             if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 self.values[node.targets[0].id] = node.value
+                self.assigned.setdefault(node.targets[0].id, []).append(node.value)
         elif isinstance(node, ast.AnnAssign):
             self._count(_targets(node.target))
             if node.value is not None:
                 self.links.append((_targets(node.target), [node.value]))
             if isinstance(node.target, ast.Name) and node.value is not None:
                 self.values[node.target.id] = node.value
+                self.assigned.setdefault(node.target.id, []).append(node.value)
         elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension, ast.NamedExpr)):
             self._count(_targets(node.target))
             source = node.iter if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) else node.value
@@ -175,35 +199,210 @@ class _Module:
         elif not isinstance(node, ast.alias) and isinstance(getattr(node, "name", None), str):
             self._count([node.name])  # a def, class, except handler, match capture or type parameter
 
-    def _change(self, node: ast.AST) -> None:
-        """A name whose value is changed in place, at any depth: an item or attribute of it assigned or deleted (`X[k] = v`,
-        `X[k][j] += v`, `del X[k]`), or a list or dict method that changes it called on it (`X.append(v)`, `X[k].update(m)`)."""
-        if isinstance(node, (ast.Subscript, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            base = node.value
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _MUTATORS:
-            base = node.func.value
-        else:
-            return
-        while isinstance(base, (ast.Subscript, ast.Attribute)):
-            base = base.value
-        if isinstance(base, ast.Name):
-            self.changed.add(base.id)
+    def _reaches_namespace(self, node: ast.expr) -> bool:
+        """`node` reads or rebinds the module's names by their text or reaches its namespace (security flags 2 and 6): a name
+        of `_NAMESPACE_NAMES` the file does not bind, wherever it stands (`g = globals`), but `vars(x)`; the same through the
+        `builtins` module, or that module itself handed on (`getattr(builtins, "exec")`); a module object, a frame or a
+        function's globals (`sys.modules`, `__import__`, `importlib.import_module`, `__main__`, `f.__globals__`,
+        `sys._getframe().f_globals`); and `getattr`, `setattr` or `delattr` with a name that is not a literal or names one."""
+        parent = self.parents.get(node)
+        if isinstance(node, ast.Name) and node.id in _NAMESPACE_NAMES and self.counts[node.id] == 0:
+            return not (node.id == "vars" and isinstance(parent, ast.Call) and parent.func is node and parent.args)
+        if isinstance(node, ast.Attribute) and node.attr in _NAMESPACE_ATTRIBUTES:
+            return True
+        if isinstance(node, ast.Call):
+            func = node.func
+            if not (isinstance(func, ast.Name) and func.id in _ATTRIBUTE_BUILTINS and self.counts[func.id] == 0):
+                return False
+            if len(node.args) < 2 or node.keywords:
+                return True
+            name = node.args[1]
+            return not (isinstance(name, ast.Constant) and isinstance(name.value, str)) or \
+                name.value in _NAMESPACE_ATTRIBUTES or name.value in _NAMESPACE_NAMES
+        origin = self.origin(node)
+        if origin is None:
+            return False
+        if origin in _NAMESPACE_ORIGINS:
+            return True
+        head, _, rest = origin.partition(".")
+        if head not in ("builtins", "__builtin__"):
+            return False
+        if rest:
+            return rest.split(".")[0] in _NAMESPACE_NAMES
+        return not (isinstance(parent, ast.Attribute) and parent.value is node)  # the module handed on, not `builtins.x`
 
-    def _passed(self, call: ast.Call) -> None:
-        """A value passed to a call that may change it is changed (security flag 2): any call but a declaration and the readers
-        above. A call of `globals()`, `locals()`, `vars()`, `exec` or `eval` makes every name computed."""
+    def _uses(self, uses: list[ast.Name], deadline: Deadline | None) -> None:
+        """The names whose value the file may change (security flags 2 and 6): a name with a use that may change it, or bound
+        to a name holding the value or a part of it that may be changed. A string, number or environment read never changes."""
+        unsafe: set[str] = set()
+        held: dict[str, set[str]] = {}  # a name -> the names whose value or a part of it it is bound to
+        for index, node in enumerate(uses):
+            if index % 4096 == 0:
+                _check(deadline)
+            reads, holders = self._use(node)
+            if not reads:
+                unsafe.add(node.id)
+            for holder in holders:
+                held.setdefault(holder, set()).add(node.id)
+        work = list(unsafe)
+        while work:
+            for source in held.get(work.pop(), ()):
+                if source not in unsafe:
+                    unsafe.add(source)
+                    work.append(source)
+        self.changed = {name for name in unsafe if not self._immutable(name)}
+
+    def _immutable(self, name: str) -> bool:
+        value = self.values.get(name)
+        if isinstance(value, (ast.Constant, ast.JoinedStr)):
+            return True
+        if isinstance(value, ast.Subscript):
+            return self.origin(value.value) == "os.environ"
+        return isinstance(value, ast.Call) and self.origin(value.func) in ("os.getenv", "os.environ.get")
+
+    def _use(self, node: ast.expr) -> tuple[bool, list[str]]:
+        """`(reads, holders)` for one use of a name: whether it provably only reads the value, followed out through the
+        expressions that hold the value or a part of it (an item, an accessor's result, a list or dict display, a copy), and the
+        names it is bound to on the way (`b = a["k"]`, `for c in a.values()`), whose own uses decide in turn."""
+        holders: list[str] = []
+        for _ in range(MAX_USE_DEPTH):
+            parent = self.parents.get(node)
+            if parent is None:
+                return True, holders
+            if isinstance(parent, ast.Subscript):
+                if parent.value is not node or not isinstance(parent.ctx, ast.Load):
+                    return False, holders  # an item assigned or deleted, or the value used as a key
+            elif isinstance(parent, ast.Attribute):
+                call = self.parents.get(parent)
+                if not (parent.attr in _ACCESSORS and isinstance(parent.ctx, ast.Load) and isinstance(call, ast.Call)
+                        and call.func is parent):
+                    return False, holders  # a method that may change it, a bound method handed on, an attribute set
+                parent = call
+            elif isinstance(parent, (ast.List, ast.Tuple, ast.Set, ast.Starred, ast.BoolOp, ast.ListComp, ast.SetComp,
+                                     ast.GeneratorExp, ast.DictComp)):
+                pass
+            elif isinstance(parent, ast.Dict):
+                if not any(value is node for value in parent.values):
+                    return False, holders
+            elif isinstance(parent, ast.IfExp):
+                if parent.test is node:
+                    return True, holders
+            elif isinstance(parent, ast.NamedExpr):
+                if self._in_class(parent):
+                    return False, holders
+                holders.append(parent.target.id)
+            elif isinstance(parent, ast.BinOp):
+                other = parent.right if parent.left is node else parent.left
+                if isinstance(parent.op, ast.Mod) and parent.right is node and isinstance(other, ast.Constant) \
+                        and isinstance(other.value, str):
+                    return True, holders  # `"%s" % value`
+                if not _display(other):
+                    return False, holders
+            elif isinstance(parent, ast.Compare):
+                if all(isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops):
+                    return True, holders
+                return all(_inert(item) for item in (parent.left, *parent.comparators) if item is not node), holders
+            elif isinstance(parent, (ast.UnaryOp, ast.FormattedValue, ast.Expr, ast.Assert, ast.If, ast.While)):
+                return True, holders
+            elif isinstance(parent, ast.comprehension):
+                if parent.iter is node:
+                    return self._bound(parent.target, parent, holders), holders
+                return any(test is node for test in parent.ifs), holders
+            elif isinstance(parent, (ast.For, ast.AsyncFor)):
+                return parent.iter is node and self._bound(parent.target, parent, holders), holders
+            elif isinstance(parent, (ast.Assign, ast.AnnAssign)):
+                if parent.value is not node:
+                    return False, holders
+                targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+                return all(self._bound(target, parent, holders) for target in targets), holders
+            elif isinstance(parent, (ast.Call, ast.keyword)):
+                argument = node
+                if isinstance(parent, ast.keyword):
+                    argument, parent = parent, self.parents.get(parent)
+                    if not isinstance(parent, ast.Call):
+                        return False, holders
+                elif parent.func is node:
+                    return False, holders
+                verdict = self._call(parent, argument)
+                if verdict != "part":
+                    return verdict == "reads", holders
+            else:
+                return False, holders  # returned, yielded, awaited, a default, a context manager, a match subject ...
+            node = parent
+        return False, holders
+
+    def _in_class(self, node: ast.AST) -> bool:
+        """`node` binds in a class body, where a name is an attribute of the class, not a variable."""
+        parent = self.parents.get(node)
+        while parent is not None and not isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)):
+            if isinstance(parent, ast.ClassDef):
+                return True
+            parent = self.parents.get(parent)
+        return False
+
+    def _bound(self, target: ast.expr, binding: ast.AST, holders: list[str]) -> bool:
+        """The value or a part of it bound to `target`: names and unpacked names hold it; an item or an attribute of another
+        object, or a name in a class body, may hand it on."""
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return all(self._bound(item, binding, holders) for item in target.elts)
+        if isinstance(target, ast.Starred):
+            return self._bound(target.value, binding, holders)
+        if isinstance(target, ast.Name) and (isinstance(binding, ast.comprehension) or not self._in_class(binding)):
+            holders.append(target.id)
+            return True
+        return False
+
+    def _call(self, call: ast.Call, argument: ast.AST) -> str:
+        """What a call does with the value it is given as `argument` (a positional, starred or keyword argument): "reads" (a
+        declaration, a reader), "part" (it returns the value or a part of it) or "may change"."""
         func = call.func
+        if self.form(func) is not None or self.possible_forms(func):
+            return "reads"
         if isinstance(func, ast.Name) and self.counts[func.id] == 0:
-            if func.id in _NAMESPACE_CALLS or (func.id == "vars" and not call.args):
-                self.dynamic = True
-            if func.id in _READING_BUILTINS:
-                return
-        if isinstance(func, ast.Attribute) and func.attr in _READING_METHODS:
-            return
-        if self.origin(func) in _READING_FUNCTIONS or self.form(func) is not None or self.possible_forms(func):
-            return
-        for argument in [*call.args, *(keyword.value for keyword in call.keywords)]:
-            self.changed.update(_roots(argument))
+            name = func.id
+            if name in _READING_BUILTINS or (name == "type" and len(call.args) == 1 and not call.keywords):
+                return "reads"
+            if name == "isinstance" and len(call.args) == 2 and call.args[0] is argument and not call.keywords:
+                kinds = call.args[1].elts if isinstance(call.args[1], ast.Tuple) else [call.args[1]]
+                builtin = all(isinstance(kind, ast.Name) and self.counts[kind.id] == 0 for kind in kinds)
+                return "reads" if builtin else "may change"
+            if name in _PASSING_BUILTINS and (name != "iter" or len(call.args) == 1) and \
+                    all(keyword is argument or _inert(keyword.value) for keyword in call.keywords):
+                return "part"
+            if name in _ORDERING_BUILTINS and len(call.args) == 1 and not call.keywords and isinstance(argument, ast.Name) \
+                    and self.counts[argument.id] == 1 and isinstance(self.values.get(argument.id), ast.Dict):
+                return "reads"  # a dict's keys are literal strings
+            return "may change"
+        origin = self.origin(func)
+        if origin in _READING_FUNCTIONS and not any(keyword.arg == "cls" for keyword in call.keywords) and \
+                (origin != "copy.deepcopy" or (len(call.args) == 1 and not call.keywords)):
+            return "reads"
+        if origin in _PASSING_FUNCTIONS and len(call.args) == 1 and not call.keywords:
+            return "part"
+        if isinstance(func, ast.Attribute):
+            if func.attr in _LOGGER_METHODS and self._logger(func.value):
+                return "reads"
+            if func.attr in ("join", "format") and self._text(func.value):
+                return "reads"
+        return "may change"
+
+    def _logger(self, node: ast.expr) -> bool:
+        """`node` is provably a logger: `logging`, loguru's `logger`, `logging.getLogger(...)` or a name bound only to it."""
+        if self.origin(node) in _LOGGERS:
+            return True
+        if isinstance(node, ast.Call):
+            return self.origin(node.func) == "logging.getLogger"
+        if isinstance(node, ast.Name):
+            values = self.assigned.get(node.id, [])
+            return bool(values) and len(values) == self.counts[node.id] and \
+                all(isinstance(value, ast.Call) and self.origin(value.func) == "logging.getLogger" for value in values)
+        return False
+
+    def _text(self, node: ast.expr) -> bool:
+        """`node` is provably a string: a literal, an f-string or a name bound once to a literal string."""
+        if isinstance(node, ast.Name) and self.counts[node.id] == 1:
+            node = self.values.get(node.id, node)
+        return isinstance(node, ast.JoinedStr) or (isinstance(node, ast.Constant) and isinstance(node.value, str))
 
     def _import(self, node: ast.Import | ast.ImportFrom) -> None:
         for alias in node.names:

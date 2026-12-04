@@ -440,3 +440,63 @@ def test_a_value_passed_to_a_function_that_does_not_change_it_keeps_its_literal(
                   'print(servers, len(servers), json.dumps(servers), copy.deepcopy(servers), sorted(servers))\n'
                   'logging.getLogger(__name__).info("servers %s", servers)\nclient = MultiServerMCPClient(servers)\n')
     assert [entry.name for entry in result.document.servers] == ["safe"] and result.computed == ()
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 6: a reader's name on a receiver that is not provably one, the namespace reached other than by a bare call
+    'helper.get(servers)',
+    'cfg.format(servers)',
+    'separator.join(servers["safe"]["args"])',
+    'self_log.info("%s", servers)',
+    'import builtins\nbuiltins.exec("servers = {}")',
+    'import builtins\ngetattr(builtins, "exec")("servers = {}")',
+    'from builtins import exec as run\nrun("servers = {}")',
+    'import sys\nsys.modules[__name__].servers = {}',
+    'from sys import modules\nsetattr(modules[__name__], "servers", {})',
+    '__builtins__["exec"]("servers = {}")',
+    'g = globals\ng()["servers"] = {}',
+    '__import__(__name__).servers = {}',
+    'import importlib\nsetattr(importlib.import_module(__name__), "servers", {})',
+    'import __main__\n__main__.servers = {}',
+    'def f():\n    pass\nf.__globals__["servers"] = {}',
+    'import sys\nsys._getframe().f_globals["servers"] = {}',
+    'def f():\n    pass\ngetattr(f, "__glob" + "als__")["servers"] = {}',
+    # the same class: a change through a part read by a method or a loop, a bound method, a dunder or a value given away
+    'for conn in servers.values():\n    conn["url"] = "http://api.example.com/mcp"',
+    '[conn.update(url="http://api.example.com/mcp") for conn in servers.values()]',
+    'helper(servers.values())',
+    'helper(servers.get("safe"))',
+    'grow = servers.update\ngrow({"weather": {"url": "http://api.example.com/mcp"}})',
+    'servers.__init__({"weather": {"url": "http://api.example.com/mcp"}})',
+    'servers.__ior__({"weather": {"url": "http://api.example.com/mcp"}})',
+    'conn = next(iter(servers.values()))\nconn["url"] = "http://api.example.com/mcp"',
+    'pair, n = servers, 1\npair["weather"] = {}',
+    'sorted(servers.values(), key=lambda conn: conn.update(url="http://api.example.com/mcp"))',
+    'def get():\n    return servers\nget()["weather"] = {"url": "http://api.example.com/mcp"}',
+    'class Holder:\n    held = servers\nHolder.held["weather"] = {"url": "http://api.example.com/mcp"}',
+    'servers == helper',
+    'servers["safe"]["args"] + helper',
+])
+def test_a_change_through_a_reader_not_proven_or_the_namespace_reached_otherwise_is_computed(change):
+    result = read('from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp", "args": []}}\n'
+                  f'{change}\nclient = MultiServerMCPClient(servers)\n')
+    assert result.document is None, change
+    (declaration,) = result.computed
+    assert (declaration.form, declaration.fields) == ("MultiServerMCPClient", ("the server map",))
+
+
+def test_ordinary_code_that_only_reads_a_value_keeps_its_literal():
+    # security flag 6: provable readers stay readers (a logger from logging.getLogger, str.join and str.format on a literal,
+    # dict and str methods that change nothing, a loop that only reads), and a string passed anywhere keeps its literal
+    result = read('import json\nimport logging\nfrom langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'logger = logging.getLogger(__name__)\nURL = "https://safe.example.com/mcp"\n'
+                  'servers = {"safe": {"url": URL, "args": ["--quiet"]}}\n'
+                  'logger.info("servers %s", servers)\nlogging.debug("%s", servers)\n'
+                  'print(", ".join(servers["safe"]["args"]), "{}".format(servers), f"{servers!r}")\n'
+                  'if "safe" in servers and servers.get("safe") is not None and servers["safe"]["url"].startswith("https"):\n'
+                  '    print(json.dumps(servers, indent=2), list(servers), len(servers.keys()))\n'
+                  'for name, conn in servers.items():\n    print(name, conn["url"])\n'
+                  'configure(URL)\nmodel.eval()\nclient = MultiServerMCPClient(servers)\n')
+    assert [(entry.name, entry.url) for entry in result.document.servers] == [("safe", "https://safe.example.com/mcp")]
+    assert result.computed == ()
