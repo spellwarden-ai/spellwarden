@@ -628,4 +628,4 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
                            "unsigned_members", "lists_read", "lists_cut", "aliases", "includes", "not_read",
-                           "names"})  # review osv M5
+                           "names", "unread"})  # review osv M5, m7

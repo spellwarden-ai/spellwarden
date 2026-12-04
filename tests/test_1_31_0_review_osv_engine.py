@@ -194,3 +194,10 @@ def test_m5_names_round_trip():
 
     read = ManifestRead((), 0, 1, None, names=("sw-fixture-a", "sw-fixture-b"))
     assert ManifestRead.from_dict(read.to_dict()) == read
+
+
+def test_m7_unread_round_trips():
+    from spellwarden_scan.model import DependencyScanResult
+
+    result = DependencyScanResult((), 0, "2026.12.5", "1.31.0", unread=("GHSA-sw00-test-0009",))
+    assert DependencyScanResult.from_dict(result.to_dict()) == result
