@@ -124,3 +124,35 @@ def test_m5_a_lock_names_its_workspace_members_and_sources_that_are_not_looked_u
     pyproject = ('[project]\nname = "x"\n[tool.poetry.dependencies]\npython = "^3.11"\nsw-fixture-p = "1.0"\n'
                  '[tool.uv]\ndev-dependencies = ["sw-fixture-u>=1"]\n')
     assert set(read_manifest("pyproject.toml", pyproject.encode()).names) == {"sw-fixture-p", "sw-fixture-u"}
+
+
+# --- m2: a lock entry's resolved tarball is looked up too ------------------------------------------------------------------------
+
+def test_m2_a_resolved_tarball_that_names_another_package_is_looked_up_too():
+    import json
+
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/sw-fixture-left": {
+        "version": "9.9.9", "resolved": "https://registry.npmjs.org/sw-fixture-evil/-/sw-fixture-evil-1.0.0.tgz"},
+        "node_modules/sw-fixture-same": {"version": "1.0.0",
+                                         "resolved": "https://registry.npmjs.org/sw-fixture-same/-/sw-fixture-same-1.0.0.tgz"},
+        "node_modules/@sw/scoped": {"version": "2.0.0",
+                                    "resolved": "https://npm.example.com/api/npm/remote/@sw/other/-/other-2.0.1.tgz"},
+        "node_modules/sw-fixture-odd": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/x/-/y-1.0.0.tgz"}}}
+    result = read_manifest("package-lock.json", json.dumps(lock).encode())
+    assert [(d.name, d.version) for d in result.dependencies] == [
+        ("sw-fixture-left", "9.9.9"), ("sw-fixture-evil", "1.0.0"), ("sw-fixture-same", "1.0.0"), ("@sw/scoped", "2.0.0"),
+        ("@sw/other", "2.0.1"), ("sw-fixture-odd", "1.0.0")]  # an address whose file name fits no package: as before
+    yarn = ('sw-fixture-left@^1.0.0:\n  version "1.0.0"\n'
+            '  resolved "https://registry.yarnpkg.com/sw-fixture-evil/-/sw-fixture-evil-1.0.0.tgz#abc"\n')
+    assert [(d.name, d.version) for d in read_manifest("yarn.lock", yarn.encode()).dependencies] == [
+        ("sw-fixture-left", "1.0.0"), ("sw-fixture-evil", "1.0.0")]
+
+
+def test_m2_an_entry_outside_node_modules_with_a_registry_tarball_is_looked_up():
+    import json
+
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "packages/app": {"name": "sw-fixture-app"},
+                                              "vendor/sw-fixture-evil": {"version": "1.0.0", "resolved":
+                                                  "https://registry.npmjs.org/sw-fixture-evil/-/sw-fixture-evil-1.0.0.tgz"}}}
+    result = read_manifest("package-lock.json", json.dumps(lock).encode())
+    assert [(d.name, d.version) for d in result.dependencies] == [("sw-fixture-evil", "1.0.0")]

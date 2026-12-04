@@ -27,6 +27,7 @@ import shlex
 import tomllib
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
@@ -249,6 +250,11 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
             if key == "":
                 continue
             if "node_modules/" not in key:
+                if isinstance(entry, dict) and _registry_url(entry.get("resolved")) and isinstance(entry.get("version"), str):
+                    # review osv m2: an entry outside node_modules that names a registry tarball is installed from it
+                    _npm_entry(found, entry.get("name") if isinstance(entry.get("name"), str) else key.rsplit("/", 1)[-1],
+                               entry, packages.lines[key])
+                    continue
                 found.name(entry.get("name") if isinstance(entry, dict) else None)
                 continue  # a workspace member: the project's own code, like `packages[""]`
             if not isinstance(entry, dict):
@@ -299,6 +305,39 @@ def _npm_entry(found: _Collector, name: str, entry: dict, line: int) -> None:
         found.skip(name)
         return
     found.add(name, version, line)
+    _resolved_too(found, name, version, resolved, line)
+
+
+def _registry_url(resolved: object) -> bool:
+    return isinstance(resolved, str) and resolved.startswith(("https://", "http://"))
+
+
+def _tarball(resolved: object) -> tuple[str, str] | None:
+    """`(name, version)` of a registry tarball address, `.../<name>/-/<base>-<version>.tgz` (`<name>` may be `@scope/base`,
+    behind any path prefix of a private registry); None for any other address."""
+    if not _registry_url(resolved):
+        return None
+    try:
+        path = unquote(urlsplit(resolved).path)
+    except ValueError:
+        return None
+    left, separator, file = path.rpartition("/-/")
+    if not separator or not file.endswith(".tgz") or "/" in file:
+        return None
+    parts = left.strip("/").split("/")
+    name = "/".join(parts[-2:]) if len(parts) >= 2 and parts[-2].startswith("@") else parts[-1]
+    base = name.rsplit("/", 1)[-1]
+    if not base or not file.startswith(base + "-") or len(file) <= len(base) + 5:
+        return None
+    return name, file[len(base) + 1:-4]
+
+
+def _resolved_too(found: _Collector, name: str, version: str, resolved: object, line: int | None) -> None:
+    """Review osv m2: npm and Yarn install the tarball `resolved` names. When its registry address names another package or
+    version than the entry, that one is looked up too (both, never the entry alone: the entry may be the lie, or the address)."""
+    named = _tarball(resolved)
+    if named is not None and named != (name, version):
+        found.add(named[0], named[1], line)
 
 
 _PACKAGE_JSON_TABLES = ("dependencies", "devDependencies", "optionalDependencies")
@@ -354,6 +393,7 @@ def _yarn(path: str, text: str) -> ManifestRead:
             found.skip(name)
         else:
             found.add(name, version, line)
+            _resolved_too(found, name, version, resolved, line)
 
     for number, raw in enumerate(text.splitlines(), start=1):
         if not raw.strip() or raw.lstrip().startswith("#"):

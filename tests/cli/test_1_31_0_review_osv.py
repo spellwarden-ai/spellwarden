@@ -371,3 +371,14 @@ def test_m1_pipfile_setup_py_and_setup_cfg_get_a_notice_each(tmp_path, run_cli, 
         ("setup.cfg", "setup.cfg declares install_requires, which the scanner does not read; not looked up"),
         ("setup.py", "setup.py is a program the scanner neither runs nor reads: what it installs is not looked up")]
     assert report["dependencies"]["complete"] is False
+
+
+# --- m2: lockfile injection through `resolved` ---------------------------------------------------------------------------------
+
+def test_m2_a_lock_entry_whose_tarball_is_another_package_is_found(tmp_path, run_cli, database):
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/sw-fixture-left": {
+        "version": "9.9.9", "resolved": "https://registry.npmjs.org/sw-fixture-evil/-/sw-fixture-evil-1.0.0.tgz"}}}
+    root = write_tree(tmp_path / "repo", {"package-lock.json": json.dumps(lock, indent=2)})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "package-lock.json")]
+    assert report["dependencies"]["packages"] == 2 and report["dependencies"]["complete"]
