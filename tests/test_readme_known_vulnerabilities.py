@@ -98,8 +98,10 @@ def test_1_31_1_the_section_and_limits_name_the_ecosystems_the_lookup_does_not_r
                    "each such file is one notice `osv_not_looked_up` naming its ecosystem",
                    "a repository with no manifest at all still reads \"0 of 0 packages ...; no known vulnerabilities\"",
                    "The exit code does not change", "that manifest governs the copies and is named itself",
-                   "is not named only when a file of the same ecosystem stands in a directory above that copy directory, at any level",
-                   "With none above, the copy is named",
+                   "is not named only when a file of the same ecosystem, or of a sibling tool of the same registry",
+                   "stands in a directory above that copy directory, at any level",
+                   "With none above, the copy is named", "(`vendor` for every ecosystem above;",
+                   "`.build`, `Pods` and `Carthage` for Swift, CocoaPods and Carthage;",
                    "A symbolic link with one of these names is named the same way and never followed, wherever it leads",
                    "At most 10 such notices are written, then one with the count of the rest by ecosystem (shortened to fit 300 characters"):
         assert needle in text, needle

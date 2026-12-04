@@ -231,3 +231,28 @@ def test_f5_any_other_name_gives_no_notice(tmp_path, run_cli, database):
                                           "stack.yaml": "x\n", "cpanfile": "x\n", "renv.lock": "{}", "Project.toml": "x\n"})
     _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert unread(report) == [] and report["dependencies"]["complete"] is True
+
+
+# --- F6: vendor for every ecosystem, Pods and Carthage for Swift ---------------------------------------------------------------
+
+def test_f6_vendor_hides_every_ecosystem_s_copies_under_a_manifest_and_pods_and_carthage_swift_s(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {
+        "deno.json": "{}", "vendor/deno.land/x/deno.json": "{}",
+        "pom.xml": "x\n", "vendor/lib/pom.xml": "x\n",
+        "App.csproj": "x\n", "vendor/Lib/Lib.csproj": "x\n",
+        "pubspec.yaml": "x\n", "vendor/p/pubspec.yaml": "x\n",
+        "mix.exs": "x\n", "vendor/e/rebar.config": "x\n",
+        "environment.yml": "x\n", "vendor/env/environment.yml": "x\n",
+        "ios/Podfile": "x\n", "ios/Pods/Alamofire/Package.swift": "x\n", "ios/Pods/X/Podfile": "x\n",
+        "Cartfile": "x\n", "Carthage/Checkouts/Y/Package.swift": "x\n", "Carthage/Checkouts/Y/Cartfile": "x\n",
+        "Package.swift": "x\n", "vendor/z/Package.swift": "x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == ["App.csproj", "Cartfile", "Package.swift", "deno.json",
+                                                           "environment.yml", "ios/Podfile", "mix.exs", "pom.xml",
+                                                           "pubspec.yaml"]
+
+
+def test_f6_without_a_manifest_above_a_vendor_or_pods_copy_is_still_named(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"vendor/deno.land/x/deno.json": "{}", "ios/Pods/X/Podfile": "x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == ["ios/Pods/X/Podfile", "vendor/deno.land/x/deno.json"]

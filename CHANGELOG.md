@@ -20,8 +20,8 @@ no notice. Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod:
 lookup is incomplete, so no report says "no known vulnerabilities" while one exists; a repository with no manifest at all still
 reads "0 of 0 packages ...; no known vulnerabilities". A symbolic link with one of these names is named the same way and never
 followed, wherever it leads. A file below `node_modules`, `.venv`, `venv` or `__pycache__` is not named. A copy below the
-directory where its ecosystem keeps vendored or built copies (`vendor` for Go, PHP, Ruby and Rust, `deps` and `_build` for Elixir
-and Erlang, `target` for Rust and Maven, and the others the README lists) is not named only when a file of the same ecosystem
+directory where its ecosystem keeps vendored or built copies (`vendor` for every one of them, `deps` and `_build` for Elixir and
+Erlang, `target` for Rust and Maven, `Pods` and `Carthage` for Swift, and the others the README lists) is not named only when a file of the same ecosystem
 (or a sibling tool of the same registry) stands in a directory above that copy directory, which governs it; with none above, the
 copy is named, so third-party code without its root manifest and a project of your own in a directory called `vendor` or
 `target` are never left out. At most 10 such notices are written, then one with the count of the rest by ecosystem, within 300

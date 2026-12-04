@@ -297,7 +297,9 @@ MAX_ECOSYSTEM_NOTICES = 10  # 1.31.1 (review F4): notices for files of unread ec
 # compared in lower case (review F3), the directory segments that hold that ecosystem's vendored or built copies, and the family:
 # a file below a copy directory is hidden only under a file of the same family in a directory above it, which governs the copy
 # (review F2)). Review F5: sibling tools of one registry are one family (dep and Go modules, rebar and mix, SwiftPM, CocoaPods
-# and Carthage, Pixi and Conda). Only these names are named: any other name, and any other ecosystem, gives no notice.
+# and Carthage, Pixi and Conda). Only these names are named: any other name, and any other ecosystem, gives no notice. Review
+# F6: `vendor` is a copy directory of every ecosystem.
+_SWIFT_COPIES = ("vendor", ".build", "Pods", "Carthage")  # review F6: SwiftPM's build tree, CocoaPods' and Carthage's checkouts
 _OTHER_ECOSYSTEMS = (
     ("Go modules", ("go.mod", "go.sum", "go.work", "go.work.sum"), (), ("vendor",), "Go"),
     ("Go dep packages", ("Gopkg.toml", "Gopkg.lock"), (), ("vendor",), "Go"),
@@ -305,19 +307,20 @@ _OTHER_ECOSYSTEMS = (
     ("Ruby gems", ("Gemfile", "Gemfile.lock", "gems.rb", "gems.locked"), (".gemspec",), ("vendor", ".bundle"), "Ruby"),
     ("PHP Composer packages", ("composer.json", "composer.lock"), (), ("vendor",), "PHP"),
     ("Maven and Gradle packages", ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
-                                   "gradle.lockfile", "libs.versions.toml", "build.sbt"), (), ("target", ".gradle", ".m2"),
-     "Maven"),
+                                   "gradle.lockfile", "libs.versions.toml", "build.sbt"), (),
+     ("vendor", "target", ".gradle", ".m2"), "Maven"),
     ("NuGet packages", ("packages.config", "packages.lock.json", "Directory.Packages.props", "paket.dependencies", "paket.lock"),
-     (".csproj", ".fsproj", ".vbproj"), (), "NuGet"),
-    ("Swift packages", ("Package.swift", "Package.resolved"), (), (".build",), "Swift"),
-    ("CocoaPods packages", ("Podfile", "Podfile.lock"), (), (), "Swift"),
-    ("Carthage packages", ("Cartfile", "Cartfile.resolved"), (), (), "Swift"),
-    ("Dart and Flutter packages", ("pubspec.yaml", "pubspec.lock"), (), (".dart_tool", ".pub-cache", ".symlinks"), "Dart"),
-    ("Elixir Hex packages", ("mix.exs", "mix.lock"), (), ("deps", "_build"), "Hex"),
-    ("Erlang Hex packages", ("rebar.config", "rebar.lock"), (), ("deps", "_build"), "Hex"),
-    ("Deno packages", ("deno.json", "deno.jsonc", "deno.lock"), (), (), "Deno"),
-    ("Conda packages", ("environment.yml", "environment.yaml", "conda-lock.yml"), (), (), "Conda"),
-    ("Pixi packages", ("pixi.toml", "pixi.lock"), (), (".pixi",), "Conda"),
+     (".csproj", ".fsproj", ".vbproj"), ("vendor",), "NuGet"),
+    ("Swift packages", ("Package.swift", "Package.resolved"), (), _SWIFT_COPIES, "Swift"),
+    ("CocoaPods packages", ("Podfile", "Podfile.lock"), (), _SWIFT_COPIES, "Swift"),
+    ("Carthage packages", ("Cartfile", "Cartfile.resolved"), (), _SWIFT_COPIES, "Swift"),
+    ("Dart and Flutter packages", ("pubspec.yaml", "pubspec.lock"), (), ("vendor", ".dart_tool", ".pub-cache", ".symlinks"),
+     "Dart"),
+    ("Elixir Hex packages", ("mix.exs", "mix.lock"), (), ("vendor", "deps", "_build"), "Hex"),
+    ("Erlang Hex packages", ("rebar.config", "rebar.lock"), (), ("vendor", "deps", "_build"), "Hex"),
+    ("Deno packages", ("deno.json", "deno.jsonc", "deno.lock"), (), ("vendor",), "Deno"),
+    ("Conda packages", ("environment.yml", "environment.yaml", "conda-lock.yml"), (), ("vendor",), "Conda"),
+    ("Pixi packages", ("pixi.toml", "pixi.lock"), (), ("vendor", ".pixi"), "Conda"),
 )
 # keyed by the lower-cased name (review F3): a case-insensitive file system, and several tools, accept `Pom.xml` or `gemfile`
 _OTHER_NAMES = {name.lower(): (words, frozenset(copies), family)
