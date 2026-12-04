@@ -7,10 +7,10 @@ import time
 
 import pytest
 from conftest import write_tree
-from fake_osv import Downloads, goog_hash, osv_zip
+from fake_osv import Downloads, OsvServer, goog_hash, osv_zip
 from osv_records import record, semver
 
-from spellwarden_cli import manifest_files, osv_db
+from spellwarden_cli import manifest_files, osv_api, osv_db
 
 EVIL_NPM = record("MAL-2099-0010", "sw-fixture-evil", ranges=[semver(("introduced", "0"))], summary="Malicious code")
 EVIL_PY = record("MAL-2099-0009", "sw-fixture-evilpy", ecosystem="PyPI", versions=["0.0.1"], summary="Malicious code")
@@ -96,3 +96,57 @@ def test_m1_the_cli_scan_with_a_hostile_pattern_ends_promptly(tmp_path, run_cli,
     started = time.monotonic()
     code, report, _err = scan(run_cli, root, "--osv-db", str(database), "--time-limit", "5")
     assert time.monotonic() - started < 10 and report["dependencies"]["complete"] is False and code == 0
+
+
+# --- M2: after an unknown option, every word some reading reaches is ambiguous ------------------------------------------------
+
+def _entry(command, *args):
+    from spellwarden_scan.model import McpServerEntry
+
+    return McpServerEntry("s", 3, "stdio", None, command, tuple(args), {}, {}, "0" * 64)
+
+
+@pytest.mark.parametrize("command, args, expected", [
+    ("npx", ("--no-install", "--loglevel", "s3cr3tTokenValue", "real-pkg@1.0.0"),
+     [("s3cr3tTokenValue", None, True), ("real-pkg", "1.0.0", True)]),
+    ("uvx", ("--no-build", "--allow-insecure-host", "build01.corp.internal", "real-pkg==1.0.0"),
+     [("build01.corp.internal", None, True), ("real-pkg", "1.0.0", True)]),
+    ("npx", ("--a", "--b", "--c", "x1", "x2", "real-pkg@1.0.0"),  # x2 is reached as a word under every reading: the last
+     [("x1", None, True), ("x2", None, True)]),  # word is then its argument, never the package
+    ("npx", ("-y", "real-pkg@1.0.0", "--loglevel", "silent"), [("real-pkg", "1.0.0", False)]),  # no unknown option before it
+    ("npx", ("--loglevel", "--package", "real-pkg@1.0.0", "bin"), [("real-pkg", "1.0.0", False)]),  # an option value either way
+])
+def test_m2_every_reading_of_the_unknown_options(command, args, expected):
+    from spellwarden_scan.rules.config import launched_packages
+
+    assert [(p.name, p.version, p.ambiguous) for p in launched_packages(_entry(command, *args))] == expected
+
+
+def test_m2_a_long_line_of_unknown_options_is_read_in_linear_time():
+    from spellwarden_scan.rules.config import launched_packages
+
+    started = time.monotonic()
+    found = launched_packages(_entry("npx", *[f"--opt{i}" for i in range(20_000)], "real-pkg@1.0.0"))
+    assert time.monotonic() - started < 2.0 and ("real-pkg", True) in [(p.name, p.ambiguous) for p in found]
+
+
+MCP_TWO_OPTIONS = {"mcpServers": {"s": {"command": "npx",
+                                        "args": ["--no-install", "--loglevel", "s3cr3tTokenValue", "sw-fixture-evil"]}}}
+
+
+def test_m2_offline_the_hidden_malicious_package_is_found(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(MCP_TWO_OPTIONS, indent=2)})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", ".mcp.json")]
+
+
+def test_m2_online_no_word_after_the_unknown_options_is_sent(tmp_path, run_cli, monkeypatch):
+    server = OsvServer(EVIL_NPM)
+    monkeypatch.setattr(osv_api, "FETCHER", lambda _on_event: server)
+    root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(MCP_TWO_OPTIONS, indent=2)})
+    _code, report, _err = scan(run_cli, root, "--osv")
+    sent = json.dumps(server.requests)
+    assert "s3cr3tTokenValue" not in sent and "sw-fixture-evil" not in sent
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
+        "2 words that may be an option's value were not sent to OSV.dev"]
+    assert report["dependencies"]["complete"] is False and report["dependencies"]["not_checked"] == 2

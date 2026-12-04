@@ -51,9 +51,10 @@ def test_each_launcher(command, args, expected):
     assert short(launched_packages(entry(command, *args))) == expected
 
 
-def test_a_word_after_an_unknown_option_is_ambiguous():
+def test_every_word_after_an_unknown_option_is_ambiguous():
+    # 1.31.0 review osv M2: either word may be the option's value, so neither is sent to OSV.dev
     found = launched_packages(entry("npx", "--unknown-flag", "s3cr3tTokenValue", "sw-fixture-left@1.2.0"))
-    assert short(found) == [("npm", "sw-fixture-left", "1.2.0", False), ("npm", "s3cr3tTokenValue", None, True)]
+    assert short(found) == [("npm", "s3cr3tTokenValue", None, True), ("npm", "sw-fixture-left", "1.2.0", True)]
     assert all(isinstance(package, LaunchedPackage) and package.launcher == "npx" for package in found)
 
 

@@ -25,7 +25,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
   `requirements*.txt` and the files they include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
-  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev. A
+  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev: after an
+  option the launcher's table does not know, every word some reading of the unknown options makes the package is such a word
+  (looked up offline only; review osv M2). A
   `pyproject.toml` with Poetry or PDM dependency tables (`[tool.poetry.dependencies]` beyond `python`, its dev and group tables,
   `[tool.pdm.dev-dependencies]`) and no `poetry.lock` beside it: the notice `osv_not_looked_up` names the tables, which are not
   read, and the lookup is incomplete. A workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry
