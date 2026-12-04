@@ -252,3 +252,30 @@ def test_approving_again_names_a_definition_whose_other_members_changed():
     lines = approve.describe(ITEM, listing, stored, {"tools": [after]})
     assert "  changed tool read_order (only members the probe does not compare, such as its title or annotations):" in lines
     assert approve.describe(ITEM, listing, approved(after)[1], {"tools": [after]})[-1].startswith("  Nothing is new or changed")
+
+
+def test_a_server_without_resource_templates_is_approved_and_its_templates_pinned_empty(tmp_path, make_repo, run_cli):
+    """1.31.0 review M3: a server that declares `resources` and answers `resources/templates/list` with -32601 (the Python
+    SDK's low-level server with only a resource handler) is approved; its templates are pinned as an empty list read whole, as
+    an undeclared kind is (D36), so the guard withholds any template it sends later."""
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", MISBEHAVING, "--resources")})
+    code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0, err
+    pin = pin_in(repo)
+    assert pin["items"]["resource_templates"] == [] and pin["definitions"]["resource_templates"] == []
+    assert [key for key, _digest in pin["items"]["resources"]] == ["resource:memo://insights"]
+    assert f"Approved {ITEM}: 2 tools, 1 resource, no instructions." in out
+    from spellwarden_cli import guard
+
+    late = json.dumps({"jsonrpc": "2.0", "id": 9, "result": {"resourceTemplates": [{"uriTemplate": "memo://{x}",
+                                                                                   "name": "x"}]}}).encode() + b"\n"
+    checked = guard.check_line(late, pins.parse_pin(pin))
+    assert json.loads(checked.output)["result"]["resourceTemplates"] == [] and checked.withheld[0].reason == "new"
+
+
+def test_another_error_answer_to_resources_templates_list_still_fails_the_approval(tmp_path, make_repo, run_cli):
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", MISBEHAVING, "--resources", "--templates-error",
+                                                              "-32603")})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and "the server answered resources/templates/list with an error" in err, err
+    assert not (repo / lockfile.LOCK_PATH).exists()

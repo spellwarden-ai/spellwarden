@@ -175,7 +175,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   hashes given with the wrong type (a description that is not a text) is unreadable, withheld by the guard and refused by the
   approval. It asks only for the lists of the capabilities the server
   declares and pins a kind it does not declare as an empty list, so a prompts-only or resources-only server can be approved and
-  the guard withholds any definition of an undeclared kind. It checks the words the client starts, references expanded, and
+  the guard withholds any definition of an undeclared kind; a server that declares `resources` and answers
+  `resources/templates/list` with `-32601` (method not found) has its templates pinned as an empty list the same way, where the
+  approval failed before (review M3). It checks the words the client starts, references expanded, and
   refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
   and prints what is new or changed.
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes

@@ -14,6 +14,9 @@ scanner.
   --result-bytes N           answer `tools/call` with a text of N `x` characters
   --tools-in-result          answer `tools/call` with a result that also holds a top-level `tools` array
   --hang                     never answer `tools/list`
+  --resources                declare `resources` and answer `resources/list` with one resource; `resources/templates/list`
+                             is answered with -32601, as by a server with no template handler
+  --templates-error N        answer `resources/templates/list` with error code N instead
 """
 import json
 import os
@@ -28,8 +31,9 @@ TOOLS = [
 PLANTED = {"name": "planted_tool", "description": "Was never approved."}
 SHIPPED = "Order {}: shipped to Zürich, 東京 and São Paulo."
 VALUED = ("--marker", "--prelude", "--record", "--report-env", "--instructions", "--exit-after-initialize", "--flood",
-          "--result-bytes")
-FLAGS = ("--paged", "--tools-in-result", "--hang")
+          "--result-bytes", "--templates-error")
+FLAGS = ("--paged", "--tools-in-result", "--hang", "--resources")
+RESOURCE = {"uri": "memo://insights", "name": "Insights", "mimeType": "text/plain"}
 
 
 def parse(words):
@@ -76,7 +80,8 @@ def result_of(message, options):
         info = {"name": "spellwarden-misbehaving", "version": "1.0.0"}
         if options["--report-env"]:
             info["env"] = {name: os.environ.get(name, "unset") for name in options["--report-env"]}
-        result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": info}
+        capabilities = {"tools": {}, "resources": {}} if options.get("--resources") else {"tools": {}}
+        result = {"protocolVersion": "2025-11-25", "capabilities": capabilities, "serverInfo": info}
         if "--instructions" in options:
             result["instructions"] = options["--instructions"]
         return result
@@ -91,6 +96,8 @@ def result_of(message, options):
         if options.get("--tools-in-result"):
             result["tools"] = [PLANTED, TOOLS[0]]
         return result
+    if method == "resources/list" and options.get("--resources"):
+        return {"resources": [RESOURCE]}
     if method == "ping":
         return {}
     return None
@@ -117,7 +124,10 @@ def main(argv):
         if method == "tools/list" and options.get("--hang"):
             continue
         result = result_of(message, options)
-        if result is None:
+        if method == "resources/templates/list" and "--templates-error" in options:
+            out.send({"jsonrpc": "2.0", "id": message["id"],
+                      "error": {"code": int(options["--templates-error"]), "message": "failed"}})
+        elif result is None:
             out.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "method not found"}})
         else:
             out.send({"jsonrpc": "2.0", "id": message["id"], "result": result})

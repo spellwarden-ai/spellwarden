@@ -44,6 +44,12 @@ PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_c
 LISTINGS = (("tools", "tools/list", "tools", "tools"),
             ("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
             ("resources", "resources/templates/list", "resourceTemplates", "resource_templates"))
+# The lists asked for as a part of a declared capability, not as the capability itself (1.31.0 review M3): MCP gives
+# `resources/templates/list` no capability of its own, so a server that declares `resources` without a template handler
+# answers it with -32601 (method not found). That answer is an empty list read whole, pinned empty as D36 pins an undeclared
+# kind, so the guard withholds any template the server sends later; any other error still fails the approval.
+SUB_LISTS = frozenset({"resources/templates/list"})
+METHOD_NOT_FOUND = -32601
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
 KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource template",
@@ -63,6 +69,14 @@ class ApprovalError(Exception):
         super().__init__(message)
         self.message = message
         self.stderr = tuple(stderr)
+
+
+class _ErrorAnswer(ApprovalError):
+    """The server answered a request with an error; `code` is its integer code, or None."""
+
+    def __init__(self, message: str, code: int | None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -248,7 +262,9 @@ class _Server:
             if type(message.get("id")) is not int or message["id"] != ident:
                 continue
             if "error" in message or not isinstance(message.get("result"), dict):
-                raise ApprovalError(f"the server answered {method} with an error")
+                error = message.get("error")
+                code = error.get("code") if isinstance(error, dict) else None
+                raise _ErrorAnswer(f"the server answered {method} with an error", code if type(code) is int else None)
             return message["result"]
 
     def notify(self, method: str, params: dict) -> None:
@@ -256,13 +272,19 @@ class _Server:
 
     def list_all(self, method: str, key: str) -> list:
         """Every entry of one list, following `nextCursor` (spec 6.9 step 5): at most MAX_PAGES pages and MAX_DEFINITIONS
-        entries, a cursor never repeated; anything else fails the approval."""
+        entries, a cursor never repeated; anything else fails the approval. A list of SUB_LISTS whose first page the server
+        answers with -32601 is empty (review M3)."""
         entries: list = []
         cursor: object = None
         seen: set[str] = set()
         pages = 0
         while True:
-            result = self.request(method, {} if cursor is None else {"cursor": cursor})
+            try:
+                result = self.request(method, {} if cursor is None else {"cursor": cursor})
+            except _ErrorAnswer as answer:
+                if method in SUB_LISTS and cursor is None and answer.code == METHOD_NOT_FOUND:
+                    return []  # review M3: no such list; pinned empty, read whole
+                raise
             page = result.get(key)
             if not isinstance(page, list):
                 raise ApprovalError(f"the server's answer to {method} holds no list")
