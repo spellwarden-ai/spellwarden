@@ -150,3 +150,47 @@ def test_m2_online_no_word_after_the_unknown_options_is_sent(tmp_path, run_cli, 
     assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
         "2 words that may be an option's value were not sent to OSV.dev"]
     assert report["dependencies"]["complete"] is False and report["dependencies"]["not_checked"] == 2
+
+
+# --- M1 (security follow-up): the work on one package.json is bounded and under the deadline ----------------------------------
+
+def test_m1_long_patterns_with_many_question_marks_stay_fast():
+    # 1,000 patterns, the wildcard and character caps nearly reached, against 100 long member directories
+    patterns = ["packages/" + "*" + "?a" * 1 + "b" * 40 + "*c?" + "*" for _ in range(500)]
+    patterns += ["packages/" + "x*" * 30 + "y" for _ in range(500)]
+    assert sum(p.count("?") for p in patterns) <= manifest_files.MAX_PATTERN_WILDCARDS
+    assert sum(map(len, patterns)) <= manifest_files.MAX_PATTERN_CHARACTERS
+    files = {"package.json": json.dumps({"workspaces": patterns}).encode(), "package-lock.json": EMPTY_LOCK,
+             **{f"packages/{'ab' * 120}{i}/package.json": b"{}" for i in range(100)}}
+    started = time.monotonic()
+    result = manifest_files.collect(set(files), files.get, set())
+    assert time.monotonic() - started < 5.0 and len(result.lockless) == 100
+
+
+def test_m1_question_mark_pieces_match_as_written():
+    match = manifest_files.workspace_matcher
+    assert match(["a*?b?*c"])("axxbyc") and match(["a*?b?*c"])("azbzc") and not match(["a*?b?*c"])("abc")
+    assert match(["*??*"])("xy") and not match(["*???*"])("xy") and match(["?*?"])("ab")
+
+
+@pytest.mark.parametrize("patterns", [
+    ["packages/*", "?" * 1025],  # one pattern over the length cap
+    ["packages/*", *(["?" * 600] * 2)],  # more `?` than the wildcard cap in all
+    ["packages/*", *(["x" * 1000] * 66)],  # more characters than the cap in all
+])
+def test_m1_a_workspace_file_past_a_pattern_cap_covers_nothing(patterns):
+    files = {"package.json": json.dumps({"workspaces": patterns}).encode(), "package-lock.json": EMPTY_LOCK,
+             "packages/app/package.json": b"{}"}
+    assert manifest_files.collect(set(files), files.get, set()).lockless == ("packages/app/package.json",)
+
+
+def test_m1_the_deadline_is_read_inside_one_package_json():
+    from spellwarden_scan.deadline import Deadline
+
+    ticks = iter(range(10_000))
+    deadline = Deadline(5, clock=lambda: next(ticks))  # expires on the sixth reading, inside the first package.json's patterns
+    files = {"package.json": json.dumps({"workspaces": [f"other/p{i}" for i in range(100)]}).encode(),
+             "package-lock.json": EMPTY_LOCK, "packages/app/package.json": b"{}"}
+    result = manifest_files.collect(set(files), files.get, set(), deadline=deadline)
+    assert [e.code for e in result.errors] == ["time_limit"] and result.lockless == ("packages/app/package.json",)
+    assert next(ticks) < 20  # stopped after a few patterns, not after all 100

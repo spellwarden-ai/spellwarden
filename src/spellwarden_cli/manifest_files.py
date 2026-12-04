@@ -66,50 +66,88 @@ _WORKSPACE_LOCKS = (("package.json", ("package-lock.json", "npm-shrinkwrap.json"
 
 MAX_WORKSPACE_PATTERNS = 1000  # 1.31.0 review osv M1: more patterns than this and the workspace file covers no member
 MAX_PATTERN_LENGTH = 1024  # one pattern longer than this: the same
+MAX_PATTERN_CHARACTERS = 64 * 1024  # all patterns of one workspace file together: the same
+MAX_PATTERN_WILDCARDS = 1024  # `?` in all patterns of one workspace file together: the same
 
 
-def _find(chunk: str, text: str, start: int) -> int:
-    """The first index at or after `start` where `chunk` (literal characters and `?`, any one character) stands in `text`; -1
-    when nowhere."""
-    if "?" not in chunk:
-        return text.find(chunk, start)
-    for index in range(start, len(text) - len(chunk) + 1):
-        if all(want in ("?", have) for want, have in zip(chunk, text[index:index + len(chunk)], strict=True)):
-            return index
-    return -1
+class _Expired(Exception):
+    """The scan's deadline passed while a `package.json` was being placed (`collect` turns it into `time_limit`)."""
 
 
-def _segment(pattern: str, text: str) -> bool:
-    """Whether one path segment `text` matches one pattern segment: `*` any run of characters, `?` one character, anything
-    else itself (no bracket class). The pieces between stars are placed leftmost first, which is exact for this grammar and
-    linear in the segment (1.31.0 review osv M1: the regular expression this replaced backtracked)."""
-    chunks = pattern.split("*")
+def _check(deadline: Deadline | None) -> None:
+    if deadline is not None and deadline.expired():
+        raise _Expired
+
+
+class _Chunk:
+    """A piece of a pattern segment between two `*`: literal characters, `?` any one. A literal piece is found with `str.find`;
+    one with `?` with the Shift-And walk, one pass over the text whatever the piece holds (linear: review osv M1)."""
+    __slots__ = ("text", "size", "masks", "any", "last")
+
+    def __init__(self, text: str) -> None:
+        self.text, self.size = text, len(text)
+        self.masks: dict[str, int] = {}
+        self.any = 0
+        for bit, char in enumerate(text):
+            if char == "?":
+                self.any |= 1 << bit
+            else:
+                self.masks[char] = self.masks.get(char, 0) | 1 << bit
+        self.last = 1 << (self.size - 1) if self.size else 0
+
+    def at(self, text: str, index: int) -> bool:
+        """Whether the piece stands in `text` at `index`."""
+        if index < 0 or index + self.size > len(text):
+            return False
+        if not self.any:
+            return text.startswith(self.text, index)
+        return all(want in ("?", have) for want, have in zip(self.text, text[index:index + self.size], strict=True))
+
+    def find(self, text: str, start: int, end: int) -> int:
+        """The first index from `start` where the piece stands in `text[:end]`; -1 when nowhere."""
+        if not self.any:
+            return text.find(self.text, start, end)
+        if not self.size:
+            return start if start <= end else -1
+        state = 0
+        for index in range(start, end):
+            state = ((state << 1) | 1) & (self.masks.get(text[index], 0) | self.any)
+            if state & self.last:
+                return index - self.size + 1
+        return -1
+
+
+def _segment(chunks: tuple[_Chunk, ...], text: str) -> bool:
+    """Whether one path segment `text` matches one pattern segment, given as its pieces between stars: `*` any run of
+    characters, `?` one character, anything else itself (no bracket class). The pieces are placed leftmost first, which is exact
+    for this grammar and linear in the segment (review osv M1: the regular expression this replaced backtracked)."""
     if len(chunks) == 1:
-        return len(text) == len(pattern) and _find(pattern, text, 0) == 0
+        return chunks[0].size == len(text) and chunks[0].at(text, 0)
     head, *middle, tail = chunks
-    if len(head) + len(tail) > len(text) or _find(head, text, 0) != 0:
+    if head.size + tail.size > len(text) or not head.at(text, 0) or not tail.at(text, len(text) - tail.size):
         return False
-    if tail and _find(tail, text, len(text) - len(tail)) != len(text) - len(tail):
-        return False
-    position, end = len(head), len(text) - len(tail)
+    position, end = head.size, len(text) - tail.size
     for chunk in middle:
-        found = _find(chunk, text[:end], position)
+        found = chunk.find(text, position, end)
         if found < 0:
             return False
-        position = found + len(chunk)
+        position = found + chunk.size
     return True
 
 
-def _segments(pattern: tuple[str, ...], parts: Sequence[str]) -> bool:
-    """Whether the path `parts` matches the pattern segments, `**` any number of segments: the walk with one point to go back
-    to, linear in the path for each `**` (the same walk as a `*` in `_segment`, one level up)."""
+_ANY_SEGMENTS = None  # a `**` segment of a compiled pattern
+
+
+def _segments(pattern: tuple, parts: Sequence[str]) -> bool:
+    """Whether the path `parts` matches the compiled pattern segments, `**` any number of segments: the walk with one point to
+    go back to (the walk of a `*` in `_segment`, one level up)."""
     p = t = 0
     star, mark = -1, 0
     while t < len(parts):
-        if p < len(pattern) and pattern[p] != "**" and _segment(pattern[p], parts[t]):
+        if p < len(pattern) and pattern[p] is not _ANY_SEGMENTS and _segment(pattern[p], parts[t]):
             p += 1
             t += 1
-        elif p < len(pattern) and pattern[p] == "**":
+        elif p < len(pattern) and pattern[p] is _ANY_SEGMENTS:
             star, mark = p, t
             p += 1
         elif star >= 0:
@@ -117,55 +155,62 @@ def _segments(pattern: tuple[str, ...], parts: Sequence[str]) -> bool:
             t = mark
         else:
             return False
-    while p < len(pattern) and pattern[p] == "**":
+    while p < len(pattern) and pattern[p] is _ANY_SEGMENTS:
         p += 1
     return p == len(pattern)
 
 
-def workspace_matcher(globs: Sequence[str]) -> Callable[[str], bool]:
+def workspace_matcher(globs: Sequence[str]) -> Callable[..., bool]:
     """The member test of one workspace file's patterns, built once (1.31.0 review osv M1): a directory (relative to the
     workspace root) is a member when a pattern names it and no later `!` pattern excludes it. A pattern as npm and pnpm write
     it: `*` and `?` within one segment, `**` as a whole segment any number of segments; a leading `./` and a trailing `/` are
-    dropped."""
-    compiled: list[tuple[bool, tuple[str, ...]]] = []
+    dropped. The test takes the scan's deadline and reads it before each pattern (`_Expired`)."""
+    compiled: list[tuple[bool, tuple]] = []
     for raw in globs:
         negated = raw.startswith("!")
         text = (raw[1:] if negated else raw).strip()
         while text.startswith("./"):
             text = text[2:]
-        compiled.append((negated, tuple(text.rstrip("/").split("/"))))
+        compiled.append((negated, tuple(_ANY_SEGMENTS if segment == "**" else tuple(_Chunk(c) for c in segment.split("*"))
+                                        for segment in text.rstrip("/").split("/"))))
 
-    def member(relative: str) -> bool:
+    def member(relative: str, deadline: Deadline | None = None) -> bool:
         parts = relative.split("/")
         found = False
         for negated, pattern in compiled:
-            if found == negated and _segments(pattern, parts):  # only a pattern that could change the answer is tried
-                found = not negated
+            if found == negated:  # only a pattern that could change the answer is tried
+                _check(deadline)
+                if _segments(pattern, parts):
+                    found = not negated
         return found
 
     return member
 
 
-def _workspace(where: str, content: bytes | None) -> Callable[[str], bool] | None:
+def _workspace(where: str, content: bytes | None) -> Callable[..., bool] | None:
     """The member test of the workspace file `where`, None when it covers nothing: it cannot be read, declares no member, or
-    holds more patterns than `MAX_WORKSPACE_PATTERNS` or one longer than `MAX_PATTERN_LENGTH` (1.31.0 review osv M1)."""
+    is past a cap of its patterns (review osv M1): more than `MAX_WORKSPACE_PATTERNS`, one longer than `MAX_PATTERN_LENGTH`,
+    more than `MAX_PATTERN_CHARACTERS` in all or more than `MAX_PATTERN_WILDCARDS` `?` in all."""
     globs = workspace_globs(where, content) if content is not None else None
-    if globs is None or len(globs) > MAX_WORKSPACE_PATTERNS or any(len(glob) > MAX_PATTERN_LENGTH for glob in globs):
+    if (globs is None or len(globs) > MAX_WORKSPACE_PATTERNS or any(len(glob) > MAX_PATTERN_LENGTH for glob in globs)
+            or sum(map(len, globs)) > MAX_PATTERN_CHARACTERS or sum(glob.count("?") for glob in globs) > MAX_PATTERN_WILDCARDS):
         return None
     return workspace_matcher(globs)
 
 
 def _covered(path: str, every: Collection[str], readable: Collection[str], read: Callable[[str], bytes | None],
-             declared: dict[str, Callable[[str], bool] | None]) -> bool:
+             declared: dict[str, Callable[..., bool] | None], deadline: Deadline | None = None) -> bool:
     """Whether the `package.json` at `path` has a lock: an npm lock beside it, or an ancestor directory up to the scan root
     holding a lock whose workspace file there names this directory as a member (1.31.0 review r1:F2). The strict reading: the
     lock alone is not enough, since a directory below it that is no member (an example, a fixture) is not installed from it, and
-    a workspace file that cannot be read covers nothing. `declared` keeps each workspace file's member test, built once."""
+    a workspace file that cannot be read covers nothing. `declared` keeps each workspace file's member test, built once; the
+    deadline is read before each ancestor and each pattern (`_Expired`)."""
     directory = posixpath.dirname(path)
     if any(posixpath.join(directory, lock) in every for lock in _NPM_LOCKS):
         return True
     ancestor = directory
     while ancestor:
+        _check(deadline)
         ancestor = posixpath.dirname(ancestor)
         relative = directory[len(ancestor) + 1:] if ancestor else directory
         for workspace_file, locks in _WORKSPACE_LOCKS:
@@ -175,7 +220,7 @@ def _covered(path: str, every: Collection[str], readable: Collection[str], read:
             if where not in declared:  # one over the file cap is not read: no cover
                 declared[where] = _workspace(where, read(where) if where in readable else None)
             member = declared[where]
-            if member is not None and member(relative):
+            if member is not None and member(relative, deadline):
                 return True
     return False
 
@@ -198,17 +243,20 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
     every = set(paths) | set(too_large)
     chosen = sorted(path for path in paths if is_manifest(path, every))
     oversize = frozenset(path for path in too_large if is_manifest(path, every))
-    declared: dict[str, Callable[[str], bool] | None] = {}
+    declared: dict[str, Callable[..., bool] | None] = {}
     readable = set(paths)
     candidates = sorted(path for path in paths if posixpath.basename(path) == "package.json" and not vendored(path))
     lockless: list[str] = []
     for index, path in enumerate(candidates):
-        if deadline is not None and deadline.expired():
+        try:
+            _check(deadline)
+            covered = _covered(path, every, readable, read, declared, deadline)
+        except _Expired:
             lockless.extend(candidates[index:])
             left = len(chosen) + len(candidates) - index
             return ManifestCollection(oversize=oversize, lockless=tuple(lockless), unread=len(chosen) + len(oversize),
                                       errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
-        if not _covered(path, every, readable, read, declared):
+        if not covered:
             lockless.append(path)
     if len(chosen) + len(oversize) > MAX_MANIFESTS:
         message = (f"{len(chosen) + len(oversize)} dependency manifests, more than the {MAX_MANIFESTS:,} a scan reads; none was "
@@ -228,4 +276,5 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
 
 
 __all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest", "vendored",
-           "workspace_matcher", "MAX_WORKSPACE_PATTERNS", "MAX_PATTERN_LENGTH"]
+           "workspace_matcher", "MAX_WORKSPACE_PATTERNS", "MAX_PATTERN_LENGTH", "MAX_PATTERN_CHARACTERS",
+           "MAX_PATTERN_WILDCARDS"]
