@@ -277,3 +277,38 @@ def test_m5_a_workspace_member_is_compared_with_the_root_lock(tmp_path, run_cli,
     code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert code == 1 and dep_rules(report) == [("SW-DEP-002", "package-lock.json")]
     assert not [n for n in report["notices"] if n["code"] == "osv_not_looked_up"] and report["dependencies"]["complete"]
+
+
+# --- M6: an unpinned package is looked up, never counted as checked ------------------------------------------------------------
+
+def test_m6_an_unpinned_requirement_with_a_record_never_reads_as_no_known_vulnerabilities(tmp_path, run_cli, monkeypatch):
+    from osv_records import ecosystem
+
+    web = record("PYSEC-2099-0001", "sw-fixture-web", ecosystem="PyPI", ranges=[ecosystem(("introduced", "0"), ("fixed", "9.0"))],
+                 summary="flaw", database_severity="HIGH")
+    body = osv_zip(web)
+    monkeypatch.setattr(osv_db, "FETCHER", lambda: Downloads({"PyPI": (200, [("X-Goog-Hash", goog_hash(body))], body)}))
+    monkeypatch.setattr(osv_db, "NOW", lambda: "2026-12-01T10:00:00Z")
+    osv_db.build(tmp_path / "db", ["PyPI"])
+    root = write_tree(tmp_path / "repo", {"requirements.txt": "sw-fixture-web>=1.0\nsw-fixture-pinned==1.0\n"})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(tmp_path / "db"))
+    assert code == 0 and report["dependencies"] == {"lookup": "offline", "database": {"PyPI": "2026-12-01T10:00:00Z"},
+                                                    "files": 1, "packages": 2, "checked": 1, "not_checked": 1,
+                                                    "complete": False}
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
+        "1 package without an exact version (requirements.txt): looked up only for records that affect every version, so it "
+        "is not counted as checked"]
+    _code, text, _err = run_cli(["scan", str(root), "--no-telemetry", "--as-of", "2026-12-03", "--osv-db", str(tmp_path / "db")])
+    assert "no known vulnerabilities" not in text and "1 not looked up, see the notices" in text
+
+
+def test_m6_an_unpinned_launch_gets_the_notice_and_is_still_judged(tmp_path, run_cli, database):
+    mcp = {"mcpServers": {"s": {"command": "npx", "args": ["-y", "sw-fixture-evil"]},
+                          "t": {"command": "npx", "args": ["-y", "sw-fixture-other"]}}}
+    root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(mcp, indent=2)})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", ".mcp.json")]  # an every-version record still matches
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
+        "2 packages without an exact version (.mcp.json#s, .mcp.json#t): looked up only for records that affect every version, "
+        "so they are not counted as checked"]
+    assert report["dependencies"]["checked"] == 0 and report["dependencies"]["complete"] is False

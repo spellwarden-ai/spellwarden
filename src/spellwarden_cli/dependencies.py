@@ -178,9 +178,6 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         for dependency in result.dependencies:
             collected.add(dependency, item)
         collected.uncheckable += result.not_registry
-        if result.unpinned:
-            notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.unpinned, 'requirement')} without an exact "
-                                  "version: looked up only for records that affect every version"))
         if result.not_registry:
             notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.not_registry, 'entry', 'entries')} name no "
                                   "registry version (a path, a link, a URL or a git source); not looked up"))
@@ -223,7 +220,6 @@ def _against_locks(path: str, result: ManifestRead, locks: Sequence[str], held: 
     other = sorted({normalise(ecosystem, name) for name in result.names} - names - looked)
     for dependency in missing:
         collected.add(dependency, item)
-    unpinned = sum(1 for dependency in missing if dependency.version is None)
     if other:  # a path, URL or git source, or a table not read, that no lock holds either
         collected.partial.add(path)
         collected.uncheckable += len(other)
@@ -234,9 +230,6 @@ def _against_locks(path: str, result: ManifestRead, locks: Sequence[str], held: 
         notices.append(Notice("osv_not_looked_up", path, f"{_plural(count, 'package')} it names {'is' if count == 1 else 'are'} "
                               f"not in {', '.join(locks)}: looked up as this file names {'it' if count == 1 else 'them'}"
                               f"{detail}"))
-    if unpinned:
-        notices.append(Notice("osv_not_looked_up", path, f"{_plural(unpinned, 'requirement')} without an exact version: looked "
-                              "up only for records that affect every version"))
     covered = tuple(table for lock in locks for name, table in _LOCK_TABLES.items() if posixpath.basename(lock) == name)
     unread = [table for table in result.not_read if not table.startswith(covered)] if covered else list(result.not_read)
     if unread:
@@ -331,6 +324,23 @@ def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
     return set(_each_key(dependencies))
 
 
+MAX_NAMED = 10  # the files and items the notice of unpinned packages names, then the count of the rest
+
+
+def _unpinned_notice(collected: _Collected, unversioned: set[tuple]) -> Notice | None:
+    """Review osv M6: one notice for every package without an exact version (an unpinned requirement, a range, a launch
+    without a version), with their count and the files and server items that name them. They are looked up for the records
+    that affect every version, but never counted as checked, so the lookup is not complete while one exists."""
+    if not unversioned:
+        return None
+    where = sorted({collected.items[(d.path, d.ecosystem, normalise(d.ecosystem, d.name), None)]
+                    if d.origin in ("launch", "code") else d.path for d in collected.dependencies if d.version is None})
+    named = ", ".join(where[:MAX_NAMED]) + (f" and {len(where) - MAX_NAMED} more" if len(where) > MAX_NAMED else "")
+    count = len(unversioned)
+    return Notice("osv_not_looked_up", "", f"{_plural(count, 'package')} without an exact version ({named}): looked up only "
+                  f"for records that affect every version, so {'it is' if count == 1 else 'they are'} not counted as checked")
+
+
 def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
               errors: list[Notice], *, deadline: Deadline | None = None) -> Phase:
     """The phase of spec 5.12: the report's `dependencies` block (None when no lookup ran) and the files checked in full
@@ -360,6 +370,9 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "
                                   "looked up"))
         keys = _keys(collected.dependencies)
+        unversioned = {key for key in keys if len(key) == 2}  # review osv M6: looked up, never counted as checked
+        unpinned = _unpinned_notice(collected, unversioned)
+        notices.extend([unpinned] if unpinned is not None else [])
         if len(keys) > MAX_PACKAGES:
             errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
                                  "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
@@ -370,14 +383,15 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
             result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE,
                                            confirmed=answer.confirmed)
-            checked = keys & answer.checked
+            checked = (keys & answer.checked) - unversioned
             for identifier in sorted(answer.unread):
                 notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; its "
                                       "findings are rated medium, the documented default"))
-            if len(checked) < len(keys) or answer.shortfalls:
+            unanswered = len(keys - answer.checked)
+            if unanswered or answer.shortfalls:
                 shortfall = True
                 reasons = "; ".join(answer.shortfalls) or "the lookup did not answer them"
-                notices.append(Notice("osv_lookup_incomplete", "", f"{len(keys) - len(checked)} of {len(keys)} packages were not "
+                notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not "
                                       f"looked up at OSV.dev ({reasons}); they may have known vulnerabilities"))
             block = {"lookup": ONLINE}
         else:
@@ -385,7 +399,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             records = {}
             for key in sorted({(key[0], key[1]) for key in keys if key[0] in held}):
                 records[key] = database.records(*key)
-            checked = {key for key in keys if key[0] in held}
+            checked = {key for key in keys if key[0] in held} - unversioned
             for ecosystem in sorted({key[0] for key in keys} - held):
                 count = sum(1 for key in keys if key[0] == ecosystem)
                 notices.append(Notice("osv_not_looked_up", "", f"{_plural(count, 'package')} of {ecosystem}: the database holds "

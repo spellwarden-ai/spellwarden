@@ -11,7 +11,7 @@ caller to read.
 | `pyproject.toml` | PyPI | PEP 621 dependencies and optional dependencies, PEP 735 dependency groups |
 | `uv.lock`, `poetry.lock` | PyPI | `[[package]]` entries |
 | `Pipfile.lock` | PyPI | `default` and `develop` |
-| `package.json` (`as_format="package-json"` only) | npm | `dependencies`, `devDependencies`, `optionalDependencies` (review osv M5) |
+| `package.json` (`as_format="package-json"`, review osv M5) | npm | `dependencies`, `devDependencies`, `optionalDependencies` |
 
 JSON is read with the engine's line-recording reader (`_json.load_json`, every key's line), TOML with `tomllib`, YAML from one
 pass over the parser's events (libyaml's `CSafeLoader` when PyYAML has it), whose nodes carry the line of every key; a node

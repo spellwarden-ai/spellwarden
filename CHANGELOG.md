@@ -40,6 +40,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
   for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
   empty or stale lock never hides the manifest (review osv M5).
+- Counting: a package without an exact version (an unpinned requirement or launch) is looked up for the records that
+  affect every version but never counted as checked; one notice gives their count and the files and servers that name them, and
+  the lookup is incomplete while one exists (review osv M6).
 - Matching: a record's list of versions is compared by version equality (PEP 440 on PyPI, SemVer on npm with npm's own
   leniency only), so `==0.0.1.0` matches a record listing `0.0.1` (review osv M4).
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
