@@ -179,7 +179,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   `resources/templates/list` with `-32601` (method not found) has its templates pinned as an empty list the same way, where the
   approval failed before (review M3). It checks the words the client starts, references expanded, and
   refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
-  and prints what is new or changed.
+  and prints what is new or changed: each definition's name and description, a tool's input schema, a prompt's arguments, a
+  resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each,
+  so a change of the input schema alone is no longer approved unseen (review M4).
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.
 - `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is

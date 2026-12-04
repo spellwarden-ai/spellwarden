@@ -358,35 +358,83 @@ def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindList
     return pins.APPROVED if pins.list_verdict(previous, kind, listed.items) == pins.APPROVED else pins.NEW
 
 
-def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
+# The members of each kind's definitions that the probe hashes (`toolhash`); a definition shows the others as "other members"
+# (1.31.0 review M4).
+HASHED = {"tools": ("name", "description", "inputSchema"), "prompts": ("name", "title", "description", "arguments"),
+          "resources": ("uri", "name", "title", "description"),
+          "resource_templates": ("uriTemplate", "name", "title", "description")}
+
+
+def _compact(value: object) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except (ValueError, TypeError, RecursionError):
+        return "(nested too deep to show)"
+
+
+def _members(kind: str, entry: Mapping) -> list[str]:
+    """What the approval shows of one definition beside its name and description (review M4): a tool's input schema, a
+    prompt's title and arguments, a resource's or template's name, title and MIME type, then every member the probe does not
+    hash, each as compact JSON or text."""
+    parts: list[str] = []
+    if kind == "tools":
+        parts.append(f"input schema: {_compact(entry['inputSchema']) if 'inputSchema' in entry else '(none)'}")
+    else:
+        if kind != "prompts":
+            parts.append(f"name: {entry.get('name') or ''}")
+        if isinstance(entry.get("title"), str) and entry["title"]:
+            parts.append(f"title: {entry['title']}")
+        if kind == "prompts" and entry.get("arguments") is not None:
+            parts.append(f"arguments: {_compact(entry['arguments'])}")
+        if kind != "prompts" and "mimeType" in entry:
+            mime = entry["mimeType"]
+            parts.append(f"MIME type: {mime if isinstance(mime, str) else _compact(mime)}")
+    others = {key: value for key, value in entry.items() if key not in HASHED[kind] and not (kind != "prompts"
+                                                                                             and key == "mimeType")}
+    if others:
+        parts.append(f"other members: {_compact(others)}")
+    return parts
+
+
+def _shown(kind: str, item: toolhash.ListedItem, verdict: str, entries: Iterable[Mapping] = ()) -> list[str]:
+    """The lines of one new or changed definition: its kind and name (a resource's address), then its description (or the
+    instructions' text) and what `_members` shows of each entry that gave it, at most SHOWN_CHARS characters of the whole
+    with the count left out, every text through `escape.terminal` (review M4)."""
     label = {pins.CHANGED: "changed", pins.OTHER: "changed"}.get(verdict, "new")
     name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
     text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
     other = " (only members the probe does not compare, such as its title or annotations)" if verdict == pins.OTHER else ""
     lines = [f"  {label} {KIND_WORDS[kind]}{name}{other}:"]
-    body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
+    parts = [text] if text else []
+    if kind != "instructions":
+        for entry in entries:
+            parts.extend(_members(kind, entry))
+    whole = "\n".join(parts)
+    body = escape.terminal(whole[:SHOWN_CHARS], single_line=False)
     lines.extend(f"    {part}" for part in body.split("\n") if body)
-    if len(text) > SHOWN_CHARS:
-        lines.append(f"    ({len(text) - SHOWN_CHARS:,} more characters not shown)")
+    if len(whole) > SHOWN_CHARS:
+        lines.append(f"    ({len(whole) - SHOWN_CHARS:,} more characters not shown)")
     return lines
 
 
-def _definitions_by_item(entries: Mapping[str, list]) -> dict[tuple[str, str, str], tuple[str, ...]]:
-    """`{(kind, key, item hash): whole-definition hashes}` of the entries read, for `describe`."""
-    found: dict[tuple[str, str, str], tuple[str, ...]] = {}
+def _definitions_by_item(entries: Mapping[str, list]) -> dict[tuple[str, str, str], tuple[tuple[str, Mapping], ...]]:
+    """`{(kind, key, item hash): (whole-definition hash, entry) of each entry that gave it}` of the entries read, for
+    `describe`."""
+    found: dict[tuple[str, str, str], tuple[tuple[str, Mapping], ...]] = {}
     for kind, listed in entries.items():
         for entry in listed:
             listed_item = toolhash.listed_item(kind, _BUILDERS[kind](entry, NO_CAPS))
             index = (kind, listed_item.key, listed_item.hash)
-            found[index] = (*found.get(index, ()), toolhash.definition_hash(entry) or "")
+            found[index] = (*found.get(index, ()), (toolhash.definition_hash(entry) or "", entry))
     return found
 
 
 def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, entries: Mapping[str, list] | None = None
              ) -> list[str]:
     """The output for one approved item (spec 6.9 step 8): the count of tools and of each other kind that has definitions, then
-    every definition that is new or changed against the pin already stored (its name, then its description or text, at most
-    SHOWN_CHARS characters)."""
+    every definition that is new or changed against the pin already stored (its name, then its description or text and, since
+    review M4, its input schema, arguments, name, title or MIME type and the members the probe does not hash, at most
+    SHOWN_CHARS characters of the whole)."""
     counts = [f"{len(listed.items)} {KIND_WORDS[kind] if len(listed.items) == 1 else KIND_PLURALS[kind]}"
               for kind, listed in listing.kinds.items() if kind == "tools" or (kind != "instructions" and listed.items)]
     instructions = listing.kinds.get("instructions")
@@ -403,9 +451,11 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, e
         for entry in listed.items:
             if kind == "instructions" and not entry.fields["text"]:
                 continue
-            verdict = _against(previous, kind, listed, entry, definitions.get((kind, entry.key, entry.hash), ()))
+            given = definitions.get((kind, entry.key, entry.hash), ())
+            verdict = _against(previous, kind, listed, entry, tuple(digest for digest, _entry in given))
             if verdict != pins.APPROVED:
-                lines.extend(_shown(kind, entry, verdict))
+                distinct = {digest: source for digest, source in given}  # one block per distinct definition
+                lines.extend(_shown(kind, entry, verdict, distinct.values()))
                 shown += 1
     if shown == 0:
         lines.append("  The server sends no definitions." if not any(listed.items for kind, listed in listing.kinds.items()
