@@ -1,8 +1,9 @@
 """`spellwarden lock --approve ITEM` (engine 1.31.0 spec 6.9, decision D8): a person approves what a stdio server of the
 repository's configuration sends. The approval starts the command the configuration starts (inside a guard line, the command
 after `--`), with the approver's environment plus the entry's `env`, in the scan root, after expanding the references the
-clients expand; reads every definition as `spellwarden guard` will (uncut, the strict reader); and returns them as that item's
-format 2 pin, which `lockfile.cmd_lock` writes with the rest of the lock. Every list must be read whole within
+clients expand; reads every definition as `spellwarden guard` will (uncut, the strict reader; each list only for a capability
+the server declares, D36); and returns them as that item's format 2 pin, each definition's whole object hashed beside its probe
+hash (security flag 2), which `lockfile.cmd_lock` writes with the rest of the lock. Every list must be read whole within
 APPROVE_SECONDS, or the approval fails and no lock is written (every `--approve` of a run is all or nothing). Nothing is asked:
 naming the item is the explicit act, and the output lists what was approved."""
 from __future__ import annotations

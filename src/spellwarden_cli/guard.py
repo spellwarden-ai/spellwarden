@@ -7,9 +7,10 @@ the server as bytes (never parsed), and reads every line the server writes. What
 the guard keeps no table of the client's requests and never matches a response to a request by its `id` (spec 6.3, review
 round 1 F1). A line it cannot read is dropped, never forwarded. A message with an object `result` is checked for the
 definitions it carries (`tools`, `prompts`, `resources` and `resourceTemplates` arrays, an `instructions` text): each is hashed
-as the probe hashes it (`spellwarden_scan.toolhash`, uncut) and compared with the item's pin in the lock file; an approved
-definition passes, a changed, new or unreadable one is withheld, and a message from which nothing is withheld is written as
-the server's own bytes. Of a result the guard looks at the names and types of its top-level members only, and a tool result,
+as the probe hashes it (`spellwarden_scan.toolhash`, uncut), and as a whole object (`toolhash.definition_hash`, security flag
+2), and compared with the item's pin in the lock file; an approved definition passes, a changed, new or unreadable one is
+withheld, a member of the five of another type is removed, and a message from which nothing is withheld is written as the
+server's own bytes. Of a result the guard looks at the names and types of its top-level members only, and a tool result,
 a prompt body or a resource's contents is never stored, logged or changed (spec 6.4). It makes no network call, holds no
 credential and reads no setting or environment variable of its own (spec section 2).
 
