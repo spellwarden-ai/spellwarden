@@ -41,7 +41,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
@@ -59,6 +59,9 @@ BODY_FIELDS = ("title", "description", "input_schema", "arguments", "uri")
 UNSERIALISABLE = "(schema not serialisable)"
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 _TRAILING_BLANKS = re.compile(r"[ \t]+$", re.MULTILINE)
+# Engine 1.31.0 (spec 4.1, 4.2): the key prefix of each kind; `instructions` is the one key of its kind.
+KIND_OF_KEY_PREFIX = {"tools": "tool:", "prompts": "prompt:", "resources": "resource:",
+                      "resource_templates": "resource_template:", "instructions": "instructions"}
 
 
 def clean(value: object) -> str:
@@ -172,12 +175,17 @@ def _item(key: str, fields: dict) -> ListedItem:
     return ListedItem(key=key, hash=item_hash(fields), fields=fields)
 
 
+def pairs_hash(pairs: Iterable[Sequence[str]]) -> str:
+    """The kind hash of `[key, item hash]` pairs already sorted by (key, hash): SHA-256 hex of their JCS (engine 1.31.0 spec
+    4.2; the same value `_kind` gives the items the pairs come from)."""
+    return _sha256(jcs_canonicalize([[key, digest] for key, digest in pairs]))
+
+
 def _kind(items: Iterable[ListedItem], *, complete: bool, cut: bool = False) -> KindListing:
     """`complete`: every entry was read; `cut`: a text in it was cut or a schema dropped."""
     ordered = tuple(sorted(items, key=lambda item: (item.key, item.hash)))
-    pairs = [[item.key, item.hash] for item in ordered]
-    return KindListing(read=True, complete=complete and not cut, hash=_sha256(jcs_canonicalize(pairs)), items=ordered,
-                       entries_complete=complete if cut else None)
+    return KindListing(read=True, complete=complete and not cut, hash=pairs_hash((item.key, item.hash) for item in ordered),
+                       items=ordered, entries_complete=complete if cut else None)
 
 
 def kinds_digest(kinds: Mapping[str, str]) -> str:
@@ -259,6 +267,23 @@ def _template(template) -> ListedItem:
     return _item(f"resource_template:{fields['uri_template']}", fields)
 
 
+def listed_item(kind: str, info: object) -> ListedItem:
+    """The `ListedItem` that `listing_of` builds for one definition of `kind` (engine 1.31.0 spec 4.1): a `ToolInfo`,
+    `PromptInfo`, `ResourceInfo` or `ResourceTemplateInfo`, or for `instructions` the text (None is ""). Raises ValueError for
+    another kind."""
+    if kind == "tools":
+        return _tool(info)
+    if kind == "prompts":
+        return _prompt(info)
+    if kind == "resources":
+        return _resource(info)
+    if kind == "resource_templates":
+        return _template(info)
+    if kind == "instructions":
+        return _item("instructions", {"text": clean(info)})
+    raise ValueError(f"unknown kind {kind!r}")
+
+
 def listing_of(probe: ProbeResult) -> ToolListing | None:
     """The listing of `probe` (the module docstring says which kinds are read), or None when it read no kind."""
     kinds: dict[str, KindListing] = {}
@@ -276,7 +301,7 @@ def listing_of(probe: ProbeResult) -> ToolListing | None:
                                             complete=probe.resource_templates_complete, cut="resource_templates" in cut)
     if probe.reachable and (probe.discover is not None or probe.initialize is not None):
         # one entry, always present: instructions cut at the prober's cap are a cut text, not a missing entry (1.16.1)
-        kinds["instructions"] = _kind([_item("instructions", {"text": clean(probe.instructions)})],
+        kinds["instructions"] = _kind([listed_item("instructions", probe.instructions)],
                                       complete=True, cut=probe.instructions_truncated)
     return _listing(kinds) if kinds else None
 
@@ -465,7 +490,8 @@ def carry(current: ToolListing | None, previous: ToolListing) -> ToolListing:
 
 
 __all__ = [
-    "BODY_FIELDS", "Baseline", "CHANGES", "FORMAT", "ITEM_PREFIX", "ItemChange", "KINDS", "KindListing", "ListedItem",
-    "MAX_SCHEMA_DEPTH", "TEXT_FIELDS", "ToolDiff", "ToolListing", "UNSERIALISABLE", "adopt", "carry", "change_details",
-    "clean", "diff", "item_hash", "kinds_digest", "listing_of", "name_of", "normalise_text",
+    "BODY_FIELDS", "Baseline", "CHANGES", "FORMAT", "ITEM_PREFIX", "ItemChange", "KINDS", "KIND_OF_KEY_PREFIX", "KindListing",
+    "ListedItem", "MAX_SCHEMA_DEPTH", "TEXT_FIELDS", "ToolDiff", "ToolListing", "UNSERIALISABLE", "adopt", "carry",
+    "change_details", "clean", "diff", "item_hash", "kinds_digest", "listed_item", "listing_of", "name_of", "normalise_text",
+    "pairs_hash",
 ]
