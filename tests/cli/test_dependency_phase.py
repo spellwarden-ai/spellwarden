@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import socket
 from pathlib import Path
 
@@ -67,6 +68,11 @@ def test_without_an_option_nothing_runs_no_network_call_and_the_report_is_1_30_0
     golden = (ROOT / "tests" / "golden" / "1.31.0" / "no-lookup.json").read_text(encoding="utf-8").replace("\r\n", "\n")
     assert code == 1 and "dependencies" not in report
     assert not any(entry["code"].startswith(("osv_", "dependency")) for entry in report["notices"])
+    # The golden was recorded on Linux. On Windows 1.30.0 and 1.31.0 both add `exec_bits_unknown` (the files are untracked: no
+    # git), the platform's notice that P6-8 does not change; the rest must be the same bytes.
+    windows = [entry for entry in report["notices"] if entry["code"] == "exec_bits_unknown"]
+    assert len(windows) == (1 if os.name == "nt" else 0)
+    report["notices"] = [entry for entry in report["notices"] if entry["code"] != "exec_bits_unknown"]
     assert json.dumps(report, indent=2, sort_keys=True) + "\n" == golden
 
 
