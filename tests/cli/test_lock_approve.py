@@ -185,3 +185,41 @@ def test_every_spelling_of_a_guard_that_is_no_guard_line_is_refused_before_anyth
     code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
     assert code == 2 and "starts spellwarden guard through another program" in err, err
     assert not marker.exists() and not (repo / lockfile.LOCK_PATH).exists()
+
+
+def _marked(tmp_path) -> tuple[Path, list[str]]:
+    marker = tmp_path / "started"
+    return marker, [PY, "-I", MISBEHAVING, "--marker", str(marker)]
+
+
+@pytest.mark.parametrize("words", [
+    ["${SW_FLAG4_PROGRAM}", "guard", "--item", ITEM, "--"],
+    ["spellwarden", "${SW_FLAG4_GUARD}", "--item", ITEM, "--"],
+    ["spellwarden", "guard", "${SW_FLAG4_OPTION}", ITEM, "--"],
+    ["spellwarden", "guard", "--item", "${SW_FLAG4_ITEM}", "--"],
+    ["spellwarden", "guard", "--item", ITEM, "${SW_FLAG4_DASHES}"],
+    ["spellwarden", "guard", "--item", ITEM, "--", "${SW_FLAG4_PROGRAM}", "guard", "--item", ITEM, "--"],
+])
+def test_a_reference_that_makes_or_changes_a_guard_line_is_refused_before_anything_starts(tmp_path, make_repo, run_cli,
+                                                                                         monkeypatch, words):
+    """Security flag 4: the guard-line and nested-guard checks run on the words as the client starts them (references
+    expanded), and a reference in the program word, in `guard` or in the guard's options before `--` (but the value of
+    `--lock`) is refused, so the scanner's reading of the entry and the approval's launch never differ."""
+    for name, value in (("PROGRAM", "spellwarden"), ("GUARD", "guard"), ("OPTION", "--item"), ("ITEM", ITEM), ("DASHES", "--")):
+        monkeypatch.setenv(f"SW_FLAG4_{name}", value)
+    marker, server = _marked(tmp_path)
+    repo = repo_with(tmp_path, make_repo, {"fixture": {"command": words[0], "args": [*words[1:], *server]}})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and ".spellwarden/lock.json was not written" in err, err
+    assert "reference" in err or "inside its guard line" in err, err
+    assert not marker.exists() and not (repo / lockfile.LOCK_PATH).exists()
+
+
+def test_a_reference_in_the_value_of_lock_is_expanded_and_the_approval_completes(tmp_path, make_repo, run_cli):
+    """The Cursor form of the README (`--lock ${workspaceFolder}/.spellwarden/lock.json`) stays approvable."""
+    entry = {"command": "spellwarden", "args": ["guard", "--item", ITEM, "--lock", "${workspaceFolder}/.spellwarden/lock.json",
+                                                "--", PY, "-I", SERVER, "--stdio"]}
+    repo = repo_with(tmp_path, make_repo, {"fixture": entry})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0, err
+    assert pin_in(repo)["format"] == 2 and "warning" not in err

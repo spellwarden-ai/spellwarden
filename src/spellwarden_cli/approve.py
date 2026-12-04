@@ -117,8 +117,9 @@ def _server(found: Discovery, item: str):
 
 def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]) -> Launch:
     """What to start for `item` (spec 6.9 steps 2 to 4), or ApprovalError: not a server of the configuration (D35), a remote
-    server, an entry without a command, a framework declaration with a computed part, a guard line of another item or one the
-    guard refuses, a guard behind another program (D34), a guard inside a guard line, or a reference that cannot be expanded."""
+    server, an entry without a command, a framework declaration with a computed part, a reference that cannot be expanded, a
+    guard line of another item, one the guard refuses or one a reference makes or changes (D37), a guard behind another program
+    (D34), or a guard inside a guard line."""
     server = _server(found, item)
     if server is None:
         raise ApprovalError(f"{item} is not a server of this repository's configuration; a server of your own files, such as "
@@ -132,28 +133,38 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
         fields = ", ".join(computed.get("value") or ())
         raise ApprovalError(f"{item} is declared in framework code with a part computed at run time ({fields}); it cannot be "
                             "started as declared")
-    command, args = server.command, list(server.args)
-    line = guardline.guard_line(command, args)
+    # Security flag 4: every word is expanded first, and the guard-line and nested-guard checks read the words as the client
+    # starts them. A reference that makes or changes a guard line (in the program word, in `guard`, in the guard's options
+    # before `--`, the value of `--lock` excepted) is refused, so the scanner, which reads the words as written, and the
+    # approval never read the entry differently (decision D37).
+    raw = [server.command, *server.args]
+    argv = [expand(word, environ, root, item) for word in raw]
+    env = {**environ, **{key: expand(value, environ, root, item) for key, value in server.env.items()}}
+    line, written = guardline.guard_words(argv), guardline.guard_words(raw)
     note = None
-    if line is not None:
+    if line is not None or written is not None:
+        if line is None or written is None or line.offset != written.offset or line.item != written.item:
+            raise ApprovalError(f"{item}: a ${{...}} reference makes or changes its guard line; write spellwarden, guard, "
+                                "--item and its value and -- without references (only the value of --lock may hold one), "
+                                "then approve again")
         if line.item != item:
             raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
-        argv = list(line.command)
-    elif guardline.is_spellwarden(command) and args[:1] == ["guard"]:
-        usage = guardline.parse_guard_args(args[1:])
+        inner, written_inner = argv[line.offset:], raw[line.offset:]
+    elif guardline.is_spellwarden(argv[0]) and argv[1:2] == ["guard"]:
+        usage = guardline.parse_guard_args(argv[2:])
         reason = usage.message if isinstance(usage, guardline.GuardUsage) else "it does not parse"
         raise ApprovalError(f"the guard line of {item} cannot be read ({reason})")
-    elif guardline.hidden_guard(command, args):
+    elif guardline.hidden_guard(argv[0], argv[1:]) or guardline.hidden_guard(raw[0], raw[1:]):
         raise ApprovalError(f"{item} starts spellwarden guard through another program (python -m, uvx, a shell) or under "
                             "another spelling of its name; set spellwarden itself as the command (any path, with .exe or "
                             ".cmd on Windows) and guard as its first argument, then approve again")
     else:
-        argv, note = [command, *args], NOT_GUARDED
-    if guardline.guard_line(argv[0], argv[1:]) is not None or guardline.hidden_guard(argv[0], argv[1:]):
-        raise ApprovalError(f"{item} starts spellwarden guard inside its guard line; the approval would read what a guard "
-                            "lets through")
-    env = {**environ, **{key: expand(value, environ, root, item) for key, value in server.env.items()}}
-    return Launch(item=item, argv=tuple(expand(word, environ, root, item) for word in argv), env=env, note=note)
+        inner, written_inner, note = argv, raw, NOT_GUARDED
+    for words in (inner, written_inner):
+        if guardline.guard_words(words) is not None or guardline.hidden_guard(words[0], words[1:]):
+            raise ApprovalError(f"{item} starts spellwarden guard inside its guard line; the approval would read what a guard "
+                                "lets through")
+    return Launch(item=item, argv=tuple(inner), env=env, note=note)
 
 
 class _Server:

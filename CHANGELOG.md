@@ -137,7 +137,9 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from). It asks only for the lists of the capabilities the server
   declares and pins a kind it does not declare as an empty list, so a prompts-only or resources-only server can be approved and
-  the guard withholds any definition of an undeclared kind. It is all or nothing and prints what is new or changed.
+  the guard withholds any definition of an undeclared kind. It checks the words the client starts, references expanded, and
+  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
+  and prints what is new or changed.
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.
 - `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is
