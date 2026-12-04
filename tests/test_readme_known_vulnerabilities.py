@@ -50,7 +50,8 @@ def test_the_other_sections_name_the_lookup():
                    "[--osv | --no-osv] [--osv-db DIR] [--osv-cache DIR]", "spellwarden osv download DIR [--ecosystem npm|PyPI]...",
                    "--rule SW-REG-NNN|SW-ORG-NNN|SW-DEP-NNN", "| Dependency manifest | with `--osv` or `--osv-db` only, since 1.31.0:",
                    "an `--osv-db` directory that holds no database (since 1.31.0)",
-                   "at most 1,000 manifests a scan, 50,000 entries a manifest and 200,000 distinct packages (`dependencies_limit`)",
+                   "at most 1,000 manifests a scan, 256 MiB of manifests in all (the files `-r` names included), 50,000 entries a "
+                   "manifest and 200,000 distinct packages (`dependencies_limit`)",
                    "at most 20 `querybatch` requests, 10 pages a query, 1,000 record fetches", "at most 500 SW-DEP findings",
                    "Since 1.31.0 the key `osv` (`true` or `false`) turns the online lookup",
                    "`prune` keeps an entry that names one and `list` shows it as `lookup`",
