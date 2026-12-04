@@ -690,9 +690,9 @@ def _locked_names(document: dict) -> list[str]:
 
 def _tables_not_read(document: dict) -> tuple[str, ...]:
     """The non-empty Poetry and PDM dependency tables of a pyproject.toml (`ManifestRead.not_read`), and since review osv m1
-    `[tool.uv].dev-dependencies` and a `dynamic` dependency list (`[build-system].requires` is read as requirements). Poetry's are resolved only
-    by a `poetry.lock` beside the file (the command then reads the lock, never this file); PDM's development groups by a
-    `pdm.lock`, which is not read. Either way their packages are not looked up, and the file never reads as complete."""
+    `[tool.uv].dev-dependencies` and a `dynamic` dependency list (`[build-system].requires` is read as requirements).
+    Poetry's are resolved only by a `poetry.lock` beside the file (the command then reads the lock, never this file); PDM's
+    development groups by a `pdm.lock`, which is not read. Either way their packages are not looked up, and the file never reads as complete."""
     tool = document.get("tool") if isinstance(document.get("tool"), dict) else {}
     poetry = tool.get("poetry") if isinstance(tool.get("poetry"), dict) else {}
     pdm = tool.get("pdm") if isinstance(tool.get("pdm"), dict) else {}
