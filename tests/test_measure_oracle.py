@@ -251,7 +251,8 @@ def test_a_frame_over_the_gate_and_the_bar_gives_a_measured_record_and_apply_wri
     target.write_text((ROOT / "benchmarks" / "measured_sets.json").read_text(encoding="utf-8"), encoding="utf-8")
     assert mo.apply({"records": records}, target, "SW-DEP-001") == []
     written = json.loads(target.read_text(encoding="utf-8"))
-    assert written["rules"]["SW-DEP-001"]["status"] == "measured" and written["rules"]["SW-DEP-002"]["status"] == "pending"
+    before = json.loads((ROOT / "benchmarks" / "measured_sets.json").read_text(encoding="utf-8"))
+    assert written["rules"]["SW-DEP-001"] == records["SW-DEP-001"] and written["rules"]["SW-DEP-002"] == before["rules"]["SW-DEP-002"]
     assert mo.apply({"records": records}, target) == []
     written = json.loads(target.read_text(encoding="utf-8"))
-    assert written["rules"]["SW-DEP-002"]["status"] == "measured" and ms.check_document(written) == []
+    assert written["rules"]["SW-DEP-002"] == records["SW-DEP-002"] and ms.check_document(written) == []
