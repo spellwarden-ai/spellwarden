@@ -32,9 +32,9 @@ class SourceRead(_Model):
     the synthetic configuration document of the declarations, None when `imports` is False, when no declaration gave an entry,
     or on `error`. `computed`: one per declaration with a computed value, and one per call of a declaration class's own name
     whose class the file does not resolve to a framework import, with or without one (review F2). `error`: `not_utf8`,
-    `syntax`, `not_notebook`, `too_deep`, `error_region` or `time_limit` (the scan's deadline passed while the file was read),
-    with the file line (`error_line`) and the parser's own message (`error_detail`, at most 200 characters) when known; on an
-    error nothing else is set."""
+    `encoding` (a Python coding line Python cannot decode the file by, review F3), `syntax`, `not_notebook`, `too_deep`,
+    `error_region` or `time_limit` (the scan's deadline passed while the file was read), with the file line (`error_line`) and
+    the parser's own message (`error_detail`, at most 200 characters) when known; on an error nothing else is set."""
     imports: bool
     document: ConfigDocument | None
     computed: tuple[ComputedDeclaration, ...]

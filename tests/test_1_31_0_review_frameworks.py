@@ -2,6 +2,8 @@
 engine. Every source is written for the test; packages are fictitious, hosts reserved."""
 from __future__ import annotations
 
+import ast
+import base64
 import time
 
 from deadline_clock import Clock
@@ -118,3 +120,42 @@ def test_f2_a_declaration_class_from_a_module_not_followed_is_named_without_a_fr
         assert result.computed == (ComputedDeclaration(line, "MCPServerStdio", ("the declaration class",)),), path
     # a file that holds a class name but declares nothing reads as before
     assert read_source("b.py", b"# MCPServerStdio is configured elsewhere\nx = 1\n").computed == ()
+
+
+# --- F3: Python source is decoded as Python decodes it (PEP 263) ---------------------------------------------------------
+
+HIDDEN = 'from agents.mcp import MCPServerStdio\ns = MCPServerStdio(name="h", params={"command": "npx", "args": ["-y", "hid"]})\n'
+
+
+def utf7_shifted(text: str) -> bytes:
+    """`text` as one base64 run of UTF-7, so not one of its letters is in the bytes as written."""
+    return b"+" + base64.b64encode(text.encode("utf-16-be")).rstrip(b"=") + b"-"
+
+
+def test_f3_a_coding_line_that_hides_the_import_and_the_declaration_is_decoded_as_python_does():
+    utf7 = b"# -*- coding: utf-7 -*-\nx = 1 # " + utf7_shifted("\n" + HIDDEN) + b"\n"
+    escape = b"# coding: unicode_escape\nx = 1 # " + "".join(f"\\u{ord(c):04x}" for c in "\n" + HIDDEN).encode() + b"\n"
+    for content in (utf7, escape):
+        assert b"agents" not in content and b"MCPServerStdio" not in content
+        python_reads = ast.parse(content)  # bytes: Python decodes them by the coding line, as it does when it runs the file
+        assert any(isinstance(node, ast.ImportFrom) and node.module == "agents.mcp" for node in python_reads.body)
+        assert framework_module_named("agent.py", content) == "agents"
+        result = read_source("agent.py", content)
+        assert result.error is None and {e.name: e.args for e in result.document.servers} == {"h": ("-y", "hid")}
+
+
+def test_f3_latin_1_and_utf_8_files_still_read():
+    latin = '# coding: latin-1\nfrom agents.mcp import MCPServerStdio\ns = MCPServerStdio(name="café", params={"command": "npx"})\n'
+    for content in (latin.encode("latin-1"), latin.replace("latin-1", "utf-8").encode(), b"\xef\xbb\xbf" + HIDDEN.encode()):
+        result = read_source("agent.py", content)
+        assert result.error is None and len(result.document.servers) == 1, content
+
+
+def test_f3_a_coding_python_cannot_use_is_unreadable_naming_the_coding():
+    for content, coding in ((b"# coding: sw-no-such-codec\n" + HIDDEN.encode(), "sw-no-such-codec"),
+                            (b"# coding: ascii\n# caf\xe9\n" + HIDDEN.encode(), "ascii"),
+                            (b"# coding: rot13\n" + HIDDEN.encode(), "rot13")):
+        assert framework_module_named("agent.py", content) == "agents"
+        result = read_source("agent.py", content)
+        assert result.error == "encoding" and coding in result.error_detail, (result.error, result.error_detail)
+    assert read_source("agent.py", b"\xff" + HIDDEN.encode()).error == "not_utf8"

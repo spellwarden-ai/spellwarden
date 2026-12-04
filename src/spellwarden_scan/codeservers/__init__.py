@@ -14,7 +14,7 @@ from spellwarden_scan.codeservers.js_source import read_js
 from spellwarden_scan.codeservers.notebook import read_notebook
 from spellwarden_scan.codeservers.projects import (
     CLASS_NAMES, JS_MANIFESTS, JS_SUFFIXES, PYTHON_MANIFESTS, framework_module_named, is_candidate, is_manifest,
-    may_import_framework, project_frameworks,
+    SourceEncoding, may_import_framework, project_frameworks, python_text,
 )
 from spellwarden_scan.codeservers.python_source import read_python
 from spellwarden_scan.deadline import Deadline
@@ -30,9 +30,9 @@ def read_source(path: str, content: bytes, *, deadline: Deadline | None = None) 
     lower = path.lower()
     if lower.endswith(".py"):
         try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            return _entries.refused("not_utf8")
+            text = python_text(content)  # as Python decodes it: by its coding line (PEP 263, review F3)
+        except SourceEncoding as refused:
+            return _entries.refused(refused.code, None, refused.detail)
         return read_python(path, content, text, deadline=deadline)
     if lower.endswith(".ipynb"):
         return read_notebook(path, content, deadline)

@@ -54,3 +54,14 @@ def test_f2_a_file_that_names_only_a_declaration_class_and_does_not_parse_is_unr
     [error] = [e for e in report["errors"] if e["code"] == "unreadable"]
     assert error["path"] == "agent.py" and error["message"].startswith("names the declaration class MCPServerStdio but does "
                                                                        "not parse under Python")
+
+
+def test_f3_a_file_python_cannot_decode_by_its_coding_line_is_unreadable_naming_the_coding(make_repo, tmp_path, run_cli):
+    repo = make_repo(tmp_path / "py", {"pyproject.toml": PYPROJECT})
+    (repo / "agent.py").write_bytes(b"# coding: sw-no-such-codec\nfrom agents.mcp import MCPServerStdio\n")
+    code, report, _, err = scan_json(run_cli, repo)
+    assert code == 2, err
+    [error] = [e for e in report["errors"] if e["code"] == "unreadable"]
+    assert error["message"] == ("names agents in an import but cannot be decoded as Python decodes it (its coding line: unknown "
+                                "encoding: sw-no-such-codec); its MCP servers were not read, so the scan is incomplete: save "
+                                "it as UTF-8, or leave it out with `exclude` in .spellwarden/config.yml")

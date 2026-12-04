@@ -3,7 +3,9 @@ from a path or a search of bytes, never from parsing: the step runs in every sca
 its framework. Pure."""
 from __future__ import annotations
 
+import io
 import re
+import tokenize
 import unicodedata
 
 PYTHON_MANIFESTS = ("pyproject.toml", "Pipfile", "uv.lock", "poetry.lock", "Pipfile.lock")
@@ -45,6 +47,50 @@ _PYTHON_CLASS = re.compile(b"|".join(name.encode() for name in PYTHON_CLASS_NAME
 _JS_CLASS = re.compile(b"|".join(name.encode() for name in JS_CLASS_NAMES))
 _JS_IMPORT = re.compile(rb"""(['"])(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^'"\n]*)?\1"""
                         rb"""|`(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^`$\n]*)?`""")
+
+
+class SourceEncoding(Exception):
+    """A Python source file that Python itself could not decode (review F3): `code` is `not_utf8` (no coding line, or a UTF-8
+    one, and bytes that are not UTF-8) or `encoding` (a coding line naming a codec Python does not know or cannot use, or bytes
+    that codec refuses), `detail` says which."""
+
+    def __init__(self, code: str, detail: str | None = None) -> None:
+        super().__init__(code, detail)
+        self.code = code
+        self.detail = detail
+
+
+def python_text(content: bytes) -> str:
+    """The text of a Python source file as Python decodes it before it runs it (PEP 263, review F3): by its coding line or BOM
+    (`tokenize.detect_encoding`, which reads at most two lines), else as UTF-8. A file that declares `utf-7` or
+    `unicode_escape` can hold a line in its bytes that Python reads as two; the reader and the pre-filter read what Python
+    reads. Raises `SourceEncoding`."""
+    try:
+        encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
+    except SyntaxError as exc:
+        if "invalid or missing encoding declaration" in str(exc):  # no coding line, and a first line that is not UTF-8
+            raise SourceEncoding("not_utf8") from None
+        raise SourceEncoding("encoding", f"its coding line: {exc}") from None
+    try:
+        return content.decode(encoding)
+    except UnicodeDecodeError as exc:
+        if encoding in ("utf-8", "utf-8-sig"):
+            raise SourceEncoding("not_utf8") from None
+        raise SourceEncoding("encoding", f"the coding {encoding} it declares: {exc.reason} at byte {exc.start}") from None
+    except (LookupError, ValueError, TypeError) as exc:  # a codec that is no text encoding (`rot13`, `hex`)
+        raise SourceEncoding("encoding", f"the coding {encoding} it declares: {exc}") from None
+
+
+def _python_bytes(content: bytes) -> bytes:
+    """What the pre-filter searches in a Python file: the text Python reads, as UTF-8; the bytes as they are when Python could
+    not decode them (the reader then refuses the file, naming why)."""
+    try:
+        encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
+        if encoding in ("utf-8", "utf-8-sig"):
+            return content
+        return python_text(content).encode("utf-8", "surrogatepass")
+    except (SyntaxError, SourceEncoding):
+        return content
 
 
 def _parts(path: str) -> tuple[list[str], str]:
@@ -171,6 +217,7 @@ def framework_module_named(path: str, content: bytes) -> str | None:
         named = named if second is None else _notebook_named(second)
         return named or _class_named(_PYTHON_CLASS, content, second)
     if lower.endswith(PYTHON_SUFFIXES):
+        content = _python_bytes(content)  # a notebook is JSON (UTF-8); a `.py` file is read in its coding (review F3)
         named = _python_named(content)
         second = None if named is not None else _normalised(content)
         named = named if second is None else _python_named(second)

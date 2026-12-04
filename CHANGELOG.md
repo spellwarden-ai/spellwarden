@@ -139,6 +139,11 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   comment beside the module (the bundlers' magic comments, `import(/* webpackChunkName: "agents" */ "@openai/agents")`) and
   read a template literal without a substitution as the module, and TypeScript's `import agents = require("@openai/agents")`
   is read; each of these was a file read as holding no framework import.
+- A Python source file is decoded as Python decodes it, by its coding line or byte-order mark (PEP 263), before the import
+  pre-filter and the parse: a file declaring `utf-7` or `unicode_escape` could hold an import and a declaration that Python
+  runs and the reader, which decoded every file as UTF-8, did not see. A file Python cannot decode by its coding line (a codec
+  it does not know or that is no text encoding, bytes that codec refuses) is `unreadable`, naming the coding. Notebooks are
+  JSON and stay UTF-8.
 
 ### P6-11: exports for runtime wrappers
 

@@ -84,6 +84,9 @@ def unread_message(module: str, result: SourceRead) -> str:
     if result.error == "not_utf8":
         return (f"{lead} is not UTF-8 text; its MCP servers were not read, so the scan is incomplete: save it as UTF-8, or "
                 f"{EXCLUDE}")
+    if result.error == "encoding":
+        return (f"{lead} cannot be decoded as Python decodes it ({result.error_detail}); its MCP servers were not read, so the "
+                f"scan is incomplete: save it as UTF-8, or {EXCLUDE}")
     if result.error == "not_notebook":
         return (f"{lead} is not a notebook of nbformat 4 ({result.error_detail}{line}); its MCP servers were not read, so the "
                 f"scan is incomplete: fix the notebook, or {EXCLUDE}")
