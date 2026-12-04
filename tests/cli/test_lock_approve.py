@@ -342,15 +342,25 @@ def test_a_definition_whose_other_members_changed_shows_them():
     assert "    Reads.\\x1b[2J" in shown
 
 
-def test_the_whole_definition_shown_is_cut_at_2000_characters_with_the_count():
-    tool = {"name": "read_order", "description": "d" * 1500,
-            "inputSchema": {"type": "object", "properties": {f"p{index}": {"type": "string"} for index in range(200)}}}
+def test_each_part_shown_has_its_own_2000_characters_so_a_long_description_never_hides_the_schema():
+    """Each part (description, input schema, other members) shows its start, at most 2,000 characters, then the count of
+    the rest naming the part: a long description cannot push a poisoned schema out of view."""
+    schema = {"type": "object", "properties": {f"p{index}": {"type": "string"} for index in range(200)}}
+    tool = {"name": "read_order", "description": "d" * 5000, "inputSchema": schema, "_meta": {"note": "m" * 2500}}
     listing, _pin = _listing_and_pin("tools", [tool])
     lines = approve.describe(ITEM, listing, None, {"tools": [tool]})
-    body = lines[lines.index("  new tool read_order:") + 1:]
-    whole = "d" * 1500 + "\ninput schema: " + json.dumps(tool["inputSchema"], separators=(",", ":"))
-    assert "\n".join(line[4:] for line in body[:-1]) == whole[:approve.SHOWN_CHARS]
-    assert body[-1] == f"    ({len(whole) - approve.SHOWN_CHARS:,} more characters not shown)"
+    compact = json.dumps(schema, separators=(",", ":"))
+    others = json.dumps({"_meta": tool["_meta"]}, separators=(",", ":"))
+    assert lines[lines.index("  new tool read_order:") + 1:] == [
+        "    " + "d" * 2000, "    (3,000 more characters of the description not shown)",
+        "    input schema: " + compact[:2000], f"    ({len(compact) - 2000:,} more characters of the input schema not shown)",
+        "    other members: " + others[:2000], f"    ({len(others) - 2000:,} more characters of the other members not shown)"]
+
+
+def test_a_tool_s_mime_type_member_is_shown_among_its_other_members():
+    tool = {"name": "read_order", "description": "Reads one order.", "inputSchema": SCHEMA, "mimeType": "text/html"}
+    listing, _pin = _listing_and_pin("tools", [tool])
+    assert approve.describe(ITEM, listing, None, {"tools": [tool]})[-1] == '    other members: {"mimeType":"text/html"}'
 
 
 def test_the_first_approval_prints_the_input_schemas(tmp_path, make_repo, run_cli):

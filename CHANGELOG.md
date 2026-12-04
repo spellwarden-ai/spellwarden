@@ -181,7 +181,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   approval failed before (review M3). It checks the words the client starts, references expanded, and
   refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
   and prints what is new or changed: each definition's name and description, a tool's input schema, a prompt's arguments, a
-  resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each,
+  resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each
+  part with the count of the rest,
   so a change of the input schema alone is no longer approved unseen (review M4).
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.

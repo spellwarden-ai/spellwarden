@@ -363,6 +363,7 @@ def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindList
 HASHED = {"tools": ("name", "description", "inputSchema"), "prompts": ("name", "title", "description", "arguments"),
           "resources": ("uri", "name", "title", "description"),
           "resource_templates": ("uriTemplate", "name", "title", "description")}
+MIME_KINDS = ("resources", "resource_templates")  # the kinds whose MIME type is shown on a line of its own
 
 
 def _compact(value: object) -> str:
@@ -372,48 +373,58 @@ def _compact(value: object) -> str:
         return "(nested too deep to show)"
 
 
-def _members(kind: str, entry: Mapping) -> list[str]:
-    """What the approval shows of one definition beside its name and description (review M4): a tool's input schema, a
-    prompt's title and arguments, a resource's or template's name, title and MIME type, then every member the probe does not
-    hash, each as compact JSON or text."""
-    parts: list[str] = []
+def _members(kind: str, entry: Mapping) -> list[tuple[str, str]]:
+    """What the approval shows of one definition beside its name and description (review M4), as `(part, text)`: a tool's
+    input schema, a prompt's title and arguments, a resource's or template's name, title and MIME type, then every member the
+    probe does not hash (a tool's `mimeType` among them), each as compact JSON or text."""
+    parts: list[tuple[str, str]] = []
     if kind == "tools":
-        parts.append(f"input schema: {_compact(entry['inputSchema']) if 'inputSchema' in entry else '(none)'}")
+        parts.append(("input schema", _compact(entry["inputSchema"]) if "inputSchema" in entry else "(none)"))
     else:
         if kind != "prompts":
-            parts.append(f"name: {entry.get('name') or ''}")
+            parts.append(("name", entry.get("name") if isinstance(entry.get("name"), str) else ""))
         if isinstance(entry.get("title"), str) and entry["title"]:
-            parts.append(f"title: {entry['title']}")
+            parts.append(("title", entry["title"]))
         if kind == "prompts" and entry.get("arguments") is not None:
-            parts.append(f"arguments: {_compact(entry['arguments'])}")
-        if kind != "prompts" and "mimeType" in entry:
+            parts.append(("arguments", _compact(entry["arguments"])))
+        if kind in MIME_KINDS and "mimeType" in entry:
             mime = entry["mimeType"]
-            parts.append(f"MIME type: {mime if isinstance(mime, str) else _compact(mime)}")
-    others = {key: value for key, value in entry.items() if key not in HASHED[kind] and not (kind != "prompts"
-                                                                                             and key == "mimeType")}
+            parts.append(("MIME type", mime if isinstance(mime, str) else _compact(mime)))
+    others = {key: value for key, value in entry.items()
+              if key not in HASHED[kind] and not (kind in MIME_KINDS and key == "mimeType")}
     if others:
-        parts.append(f"other members: {_compact(others)}")
+        parts.append(("other members", _compact(others)))
     return parts
+
+
+def _part(lines: list[str], part: str, text: str, label: str | None) -> None:
+    """One part of a definition: its first SHOWN_CHARS characters through `escape.terminal`, each line indented, then the
+    count of the characters not shown, naming the part (every part has its own budget, so a long description never hides the
+    input schema after it)."""
+    body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
+    shown = body.split("\n")
+    if label is not None:
+        shown[0] = f"{label}: {shown[0]}"
+    lines.extend(f"    {line}" for line in shown)
+    if len(text) > SHOWN_CHARS:
+        lines.append(f"    ({len(text) - SHOWN_CHARS:,} more characters of the {part} not shown)")
 
 
 def _shown(kind: str, item: toolhash.ListedItem, verdict: str, entries: Iterable[Mapping] = ()) -> list[str]:
     """The lines of one new or changed definition: its kind and name (a resource's address), then its description (or the
-    instructions' text) and what `_members` shows of each entry that gave it, at most SHOWN_CHARS characters of the whole
-    with the count left out, every text through `escape.terminal` (review M4)."""
+    instructions' text) and what `_members` shows of each entry that gave it, every text through `escape.terminal`, each part
+    at most SHOWN_CHARS characters with the count of the rest (review M4)."""
     label = {pins.CHANGED: "changed", pins.OTHER: "changed"}.get(verdict, "new")
     name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
     text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
     other = " (only members the probe does not compare, such as its title or annotations)" if verdict == pins.OTHER else ""
     lines = [f"  {label} {KIND_WORDS[kind]}{name}{other}:"]
-    parts = [text] if text else []
+    if text:
+        _part(lines, "text" if kind == "instructions" else "description", text, None)
     if kind != "instructions":
         for entry in entries:
-            parts.extend(_members(kind, entry))
-    whole = "\n".join(parts)
-    body = escape.terminal(whole[:SHOWN_CHARS], single_line=False)
-    lines.extend(f"    {part}" for part in body.split("\n") if body)
-    if len(whole) > SHOWN_CHARS:
-        lines.append(f"    ({len(whole) - SHOWN_CHARS:,} more characters not shown)")
+            for part, value in _members(kind, entry):
+                _part(lines, part, value, part)
     return lines
 
 
@@ -434,7 +445,7 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, e
     """The output for one approved item (spec 6.9 step 8): the count of tools and of each other kind that has definitions, then
     every definition that is new or changed against the pin already stored (its name, then its description or text and, since
     review M4, its input schema, arguments, name, title or MIME type and the members the probe does not hash, at most
-    SHOWN_CHARS characters of the whole)."""
+    SHOWN_CHARS characters of each part)."""
     counts = [f"{len(listed.items)} {KIND_WORDS[kind] if len(listed.items) == 1 else KIND_PLURALS[kind]}"
               for kind, listed in listing.kinds.items() if kind == "tools" or (kind != "instructions" and listed.items)]
     instructions = listing.kinds.get("instructions")
