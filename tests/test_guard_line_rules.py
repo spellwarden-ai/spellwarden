@@ -1,7 +1,7 @@
 """Engine 1.31.0 spec 6.10 and claim B17: wrapping a server in `spellwarden guard` does not hide its command. SW-CFG-003 and the
 packages a server launches judge the command after `--` at its own field, the guard is no wrapper level, and the registry
-gate's command identity is that of the command the guard starts. A guard behind another program is judged as that program
-(D34). The documents are inline: the golden records hash the trees under fixtures/config (plan decision P5)."""
+gate's command identity is that of the command the guard starts, through one guard level. A guard behind another program is
+judged as that program by the configuration rules and has no identity (D34, security flags 1 and 5). The documents are inline: the golden records hash the trees under fixtures/config (plan decision P5)."""
 from __future__ import annotations
 
 import json
@@ -66,7 +66,7 @@ def test_a_guard_line_has_the_identity_of_the_command_it_starts():
     for program in ("spellwarden", "/usr/bin/spellwarden", "C:\\Tools\\spellwarden.exe", "spellwarden.cmd"):
         assert identity.command_identity(program, [*GUARD, "npx", "-y", "orders-mcp@1.4.2"], {}) == inner
     assert identity.command_identity("C:\\Tools\\Spellwarden.exe", [*GUARD, "npx", "-y", "orders-mcp@1.4.2"], {}) != inner
-    assert identity.command_identity("spellwarden", ["guard", "--", "npx"], {}).reason == "unknown_launcher"
+    assert identity.command_identity("spellwarden", ["guard", "--", "npx"], {}).reason == "unresolved"  # a hidden guard
     assert identity.command_identity("spellwarden", [*GUARD, "${CMD}"], {}).reason == "unresolved"
     assert identity.command_identity("uvx", ["spellwarden", "guard", "--item", "x", "--", "npx"], {}).identity != inner.identity
 
@@ -88,3 +88,33 @@ def test_sw_cfg_015_reads_the_bind_mount_inside_a_guard_line_at_its_own_field():
     # a guard behind another program is judged as that program: no read through it
     hidden = {"command": "uvx", "args": ["spellwarden", "guard", "--item", "x", "--", *inner]}
     assert hits(hidden) == []
+
+
+def test_the_identity_reads_through_exactly_one_guard_level():
+    """Security flag 5: a guard inside a guard line, at any depth, has no identity (`unresolved`, as `lock --approve` refuses
+    it), and no depth of nesting raises."""
+    inner = ["npx", "-y", "orders-mcp@1.4.2"]
+    nested = ["guard", "--item", "x", "--", "spellwarden", *GUARD, *inner]
+    assert identity.command_identity("spellwarden", nested, {}).reason == "unresolved"
+    deep = list(inner)
+    for _level in range(3000):
+        deep = ["spellwarden", "guard", "--item", "x", "--", *deep]
+    assert identity.command_identity(deep[0], deep[1:], {}).reason == "unresolved"
+    hidden_inside = [*GUARD, "uvx", "spellwarden==1.31.0", "guard", "--item", "x", "--", *inner]
+    assert identity.command_identity("spellwarden", hidden_inside, {}).reason == "unresolved"
+
+
+def test_a_lookalike_program_never_takes_the_identity_of_the_command_after_its_double_dash():
+    inner = identity.command_identity("npx", ["-y", "orders-mcp@1.4.2"], {})
+    for program in ("Spellwarden-evil", "spellwarden.sh", "./tools/spellwarden-guard", "SPELLWARDEN", "Spellwarden.exe"):
+        found = identity.command_identity(program, [*GUARD, "npx", "-y", "orders-mcp@1.4.2"], {})
+        assert found != inner and found.identity is None, program
+
+
+def test_a_hidden_guard_has_no_identity():
+    """Security flag 1, at the registry gate: a launch that names spellwarden and then guard but is no guard line is neither
+    read through nor identified as the program that starts it."""
+    for command, args in (("uvx", ["spellwarden==1.31.0", "guard", "--item", "x", "--", "npx", "-y", "orders-mcp@1.4.2"]),
+                          ("pipx", ["run", "--spec", "spellwarden==1.31.0", "spellwarden", "guard", "--", "npx"]),
+                          ("spellwarden", ["guard", "--", "npx"]), ("SPELLWARDEN", [*GUARD, "npx"])):
+        assert identity.command_identity(command, args, {}) == identity.CommandIdentity(None, "unresolved"), command

@@ -147,7 +147,8 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   pkg@1.2.3`); a guard started through another program is judged as that program. A guard line is an entry whose command is
   `spellwarden` itself in lower case (any path; `.exe`, `.cmd`, `.bat`, `.ps1` or `.com` on Windows) with `guard` as its first
   argument; any other launch that names spellwarden in any spelling (`python -m spellwarden_cli`, `uvx spellwarden@1.31.0`,
-  another case, a shell line split as the scanner splits it) and then `guard` is refused by `lock --approve`.
+  another case, a shell line split as the scanner splits it) and then `guard` is refused by `lock --approve` and has no identity
+  at the registry gate (`unresolved`), and so has a guard inside a guard line: the identity reads through one level only.
 - Internal: the probe's list-entry builders moved to the engine (`spellwarden_scan.mcp_entries`, behaviour unchanged), beside
   `spellwarden_scan.pins` (pins as data) and `spellwarden_scan.guardline` (the guard's grammar); `spellwarden_cli.serverproc`
   is the third module allowed to start a process, and the `spellwarden` entry point starts the guard without loading the
