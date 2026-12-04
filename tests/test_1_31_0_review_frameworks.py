@@ -6,6 +6,7 @@ import ast
 import json
 import base64
 import time
+from pathlib import Path
 
 from deadline_clock import Clock
 
@@ -13,6 +14,7 @@ from spellwarden_scan.codeservers import ComputedDeclaration, framework_module_n
 from spellwarden_scan.codeservers import js_source
 from spellwarden_scan.deadline import Deadline
 
+ROOT = Path(__file__).resolve().parents[1]
 HEAD = 'import { MCPServerStdio } from "@openai/agents";\n'
 BOUND = 2.0  # seconds; each shape below took 9 to 22 seconds before F1
 
@@ -377,3 +379,10 @@ def test_f10_ipython_lines_that_evaluate_or_rebind_names_make_them_computed():
         assert [item.fields for item in result.computed] == [("args",)], (line, result.computed)
     plain = read_source("demo.ipynb", notebook([head, ["!ls -la\n", "%run other.py\n"], tail]))
     assert [e.args for e in plain.document.servers] == [("-y", "pinned@1.0.0")]
+
+
+def test_the_changelog_upgrading_note_names_large_candidate_files():
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    upgrading = " ".join(text[text.index("- Upgrading: a repository with framework code"):].split("\n- ")[0].split())
+    assert "over 10 MiB, most often a notebook saved with its outputs, is now the error `unreadable` (exit 2)" in upgrading
+    assert "leave the file out with `exclude` in .spellwarden/config.yml" in upgrading

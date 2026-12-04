@@ -85,7 +85,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   `import spellwarden_scan` does not load tree-sitter.
 - Upgrading: a repository with framework code gains `mcp-server` items and lock items (a stale lock, exit 3, until
   `spellwarden lock` runs once), may gain `SW-CFG` findings at the source file and line, and an error for a framework file that
-  does not parse.
+  does not parse. Any candidate source file of a framework project over 10 MiB, most often a notebook saved with its outputs,
+  is now the error `unreadable` (exit 2) whether or not it declares a server: clear the notebook's outputs, or leave the file
+  out with `exclude` in .spellwarden/config.yml.
 - SW-CFG-013 makes no finding on a server declared in framework code part of which is computed at run time: its read-only switch
   may be in the part that was not read, and the notice `framework_declaration_computed` names that part. Its findings on
   configuration files do not change.
