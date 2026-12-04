@@ -311,17 +311,19 @@ _OTHER_ECOSYSTEMS = (
     ("Deno packages", ("deno.json", "deno.jsonc", "deno.lock"), (), ()),
     ("Conda packages", ("environment.yml", "environment.yaml", "conda-lock.yml"), (), ()),
 )
-_OTHER_NAMES = {name: (words, frozenset(copies)) for words, names, _suffixes, copies in _OTHER_ECOSYSTEMS for name in names}
+# keyed by the lower-cased name (review F3): a case-insensitive file system, and several tools, accept `Pom.xml` or `gemfile`
+_OTHER_NAMES = {name.lower(): (words, frozenset(copies))
+                for words, names, _suffixes, copies in _OTHER_ECOSYSTEMS for name in names}
 _OTHER_SUFFIXES = tuple((suffix, words, frozenset(copies)) for words, _names, suffixes, copies in _OTHER_ECOSYSTEMS
                         for suffix in suffixes)
 
 
 def _ecosystem_of(path: str) -> tuple[str, frozenset[str]] | None:
-    """The words and copy directories of the ecosystem whose file `path` is, by its base name; None for any other name."""
-    name = posixpath.basename(path)
-    found = _OTHER_NAMES.get(name)
+    """The words and copy directories of the ecosystem whose file `path` is, by its base name in any case; None for any other
+    name."""
+    lower = posixpath.basename(path).lower()
+    found = _OTHER_NAMES.get(lower)
     if found is None:
-        lower = name.lower()
         found = next(((words, copies) for suffix, words, copies in _OTHER_SUFFIXES
                       if lower.endswith(suffix) and len(lower) > len(suffix)), None)
     return found

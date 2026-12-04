@@ -13,7 +13,7 @@ the manifests and lock files of the ecosystems the lookup does not read are name
 `libs.versions.toml`, `build.sbt`), .NET (`*.csproj`, `*.fsproj`, `*.vbproj`, `packages.config`, `packages.lock.json`,
 `Directory.Packages.props`), Swift (`Package.swift`, `Package.resolved`), Dart and Flutter (`pubspec.yaml`, `pubspec.lock`), Elixir
 (`mix.exs`, `mix.lock`), Deno (`deno.json`, `deno.jsonc`, `deno.lock`) and Conda (`environment.yml`, `environment.yaml`,
-`conda-lock.yml`). Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod: Go modules are not looked up; ...") and
+`conda-lock.yml`), each name in any case. Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod: Go modules are not looked up; ...") and
 the lookup is incomplete, so no report says "no known vulnerabilities" while one exists; a repository with no manifest at all
 still reads "0 of 0 packages ...; no known vulnerabilities". A file below `node_modules`, `.venv`, `venv` or `__pycache__` is not
 named. A copy below the directory where its own ecosystem keeps vendored or built copies (`vendor` for Go, PHP, Ruby and Rust,

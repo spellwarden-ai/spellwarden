@@ -115,3 +115,23 @@ def test_f2_a_manifest_beside_or_below_the_copy_directory_does_not_hide_it():
                                                                        "a/vendor/z/go.mod"))
     assert [path for path, _words in found.other_ecosystems] == ["a/b/go.mod", "a/vendor/z/go.mod", "vendor/go.mod",
                                                                  "vendor/y/go.mod"]
+
+
+# --- F3: names are compared without case ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("name", "words"), [("GO.MOD", "Go modules"), ("Cargo.TOML", "Rust crates"), ("gemfile", "Ruby gems"),
+                                             ("Gemfile.Lock", "Ruby gems"), ("Pom.xml", "Maven and Gradle packages"),
+                                             ("directory.packages.props", "NuGet packages"), ("package.swift", "Swift packages"),
+                                             ("Pubspec.yaml", "Dart and Flutter packages"), ("Environment.yml", "Conda packages"),
+                                             ("x.GEMSPEC", "Ruby gems")])
+def test_f3_a_name_in_another_case_is_named(name, words):
+    from spellwarden_cli import manifest_files
+
+    assert manifest_files.other_ecosystem(f"svc/{name}") == words
+
+
+def test_f3_in_a_scan(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"Pom.xml": "<project/>", "Directory.packages.props": "<Project/>", "gemfile": "x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == ["Directory.packages.props", "Pom.xml", "gemfile"]
+    assert report["dependencies"]["complete"] is False
