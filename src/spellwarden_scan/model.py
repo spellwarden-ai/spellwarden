@@ -518,7 +518,8 @@ class ManifestRead(_Model):
     `not_read` (1.31.0 review r0:F2): the tables of a `pyproject.toml` that name dependencies the reader does not read,
     `[tool.poetry.dependencies]` (beyond `python`), `[tool.poetry.dev-dependencies]`, `[tool.poetry.group.<name>.dependencies]`
     and `[tool.pdm.dev-dependencies]`, non-empty ones only, in that order: their packages are not looked up, so the caller
-    counts the file as a source not read."""
+    counts the file as a source not read. Since review osv M3 it also names, in words, any other part of a file the reader
+    does not read: an option line of a requirements file that pip would refuse (`line 3, an option line ...`)."""
     dependencies: tuple[Dependency, ...]
     unpinned: int
     not_registry: int

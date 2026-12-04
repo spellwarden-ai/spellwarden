@@ -23,7 +23,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   and the zip's CRCs checked, withdrawn records dropped, the old database kept on any failure), and `scan --osv-db DIR`
   (`SPELLWARDEN_OSV_DB`, never a settings key) reads it with no network call and states its age.
 - Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
-  `requirements*.txt` and the files they include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
+  `requirements*.txt` (read as pip reads them: a comment line is never continued, `-r` and its abbreviations anywhere on an option
+  line, quoted names; an option line pip would refuse is a notice and an incomplete lookup; review osv M3) and the files they
+  include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
   configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev: after an
   option the launcher's table does not know, every word some reading of the unknown options makes the package is such a word

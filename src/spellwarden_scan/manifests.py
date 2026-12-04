@@ -22,6 +22,7 @@ from __future__ import annotations
 import bisect
 import posixpath
 import re
+import shlex
 import tomllib
 from collections.abc import Iterator
 from typing import Any
@@ -393,53 +394,120 @@ def _requirement(found: _Collector, text: str, line: int | None) -> None:
     found.add(requirement.name, pinned_version(requirement), line)
 
 
-_REQUIREMENT_FLAG = re.compile(r"\s(--hash|--global-option|--install-option|--config-settings|-C)(=|\s)")
-_INCLUDE = re.compile(r"(?:-r|--requirement)(?:\s*=\s*|\s+|(?=[^\s=-]))(\S+)")
 _PATH_OR_URL = re.compile(r"^(\.|/|~|[A-Za-z]:[\\/]|[a-z][a-z0-9+.-]*://|file:|git\+)")
+_COMMENT = re.compile(r"(^|\s+)#.*$")  # pip's `COMMENT_RE` (`req_file.py`): `match` is a comment line, `sub` cuts a comment
+# The options pip reads in a requirements file (`req_file.SUPPORTED_OPTIONS` and `SUPPORTED_OPTIONS_REQ`, pip 24), long name ->
+# whether it takes a value; the short names and the alias are their long names'. Review osv M3: a long name may be written as
+# any prefix that names one option only, as `optparse` reads it.
+_PIP_OPTIONS = {"--index-url": True, "--pypi-url": True, "--extra-index-url": True, "--no-index": False, "--constraint": True,
+                "--requirement": True, "--editable": True, "--find-links": True, "--no-binary": True, "--only-binary": True,
+                "--prefer-binary": False, "--require-hashes": False, "--pre": False, "--trusted-host": True,
+                "--use-feature": True, "--global-option": True, "--hash": True, "--config-settings": True}
+_PIP_SHORT = {"-i": "--index-url", "-c": "--constraint", "-r": "--requirement", "-e": "--editable", "-f": "--find-links",
+              "-C": "--config-settings"}
 
 
 def _logical_lines(text: str) -> Iterator[tuple[int, str]]:
-    """`(first line, text)` of each line of a requirements file with its `\\` continuations joined and its comment removed (a
-    `#` at the start or after white space)."""
+    """`(first line, text)` of each line of a requirements file as pip reads it (`req_file.join_lines`, `ignore_comments`;
+    review osv M3): a line ending in `\\` is joined to the next with nothing between, unless it is a comment line (only white
+    space before its `#`), which is never continued; then a `#` at the start or after white space cuts the rest."""
     pending: list[str] = []
     first = 0
     for number, raw in enumerate(text.splitlines(), start=1):
-        if not pending:
-            first = number
-        if raw.endswith("\\"):
-            pending.append(raw[:-1])
-            continue
-        pending.append(raw)
-        joined = " ".join(pending)
-        pending = []
-        cut = re.search(r"(^|\s)#", joined)
-        yield first, (joined[:cut.start()] if cut else joined).strip()
+        comment = _COMMENT.match(raw) is not None
+        if not raw.endswith("\\") or comment:
+            if pending:
+                pending.append(" " + raw if comment else raw)
+                yield first, _COMMENT.sub("", "".join(pending)).strip()
+                pending = []
+            else:
+                yield number, _COMMENT.sub("", raw).strip()
+        else:
+            if not pending:
+                first = number
+            pending.append(raw.strip("\\"))
     if pending:
-        yield first, " ".join(pending).strip()
+        yield first, _COMMENT.sub("", "".join(pending)).strip()
+
+
+def _pip_option(word: str) -> str | None:
+    """The long option `word` names (`--requirem` is `--requirement`), None when it names none or more than one."""
+    if word in _PIP_OPTIONS:
+        return word
+    named = [option for option in _PIP_OPTIONS if option.startswith(word)]
+    return named[0] if len(named) == 1 else None
+
+
+def _option_line(options: str) -> list[tuple[str, str]] | None:
+    """`(long option, value)` of each option of a requirements file's option line, read as pip reads it: split with `shlex`,
+    a long option by any prefix that names one, a value after `=` or in the next word, a short option's value attached
+    (`-rfile`) or in the next word; a word that is no option is left over, as pip leaves it. None when pip would refuse the
+    line (a quote not closed, an option it does not know or that is ambiguous, a missing value, a value given to a flag)."""
+    try:
+        words = shlex.split(options)
+    except ValueError:
+        return None
+    found: list[tuple[str, str]] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            option = _pip_option(name)
+            if option is None or (equals and not _PIP_OPTIONS[option]):
+                return None
+            if _PIP_OPTIONS[option] and not equals:
+                if index >= len(words):
+                    return None
+                value, index = words[index], index + 1
+            found.append((option, value))
+        elif word.startswith("-") and len(word) > 1:
+            option = _PIP_SHORT.get(word[:2])
+            if option is None:
+                return None
+            if len(word) > 2:
+                value = word[2:]
+            elif index < len(words):
+                value, index = words[index], index + 1
+            else:
+                return None
+            found.append((option, value))
+    return found
 
 
 def _requirements(path: str, text: str) -> ManifestRead:
+    """A requirements file as pip reads it (review osv M3): a line whose first word starts with `-` is an option line, read
+    whole (`-r` and `--requirement` wherever they stand, `-e` a source with no registry version, every other option names no
+    package); any other line is a requirement up to its first word that starts with `-` (`--hash` and the like). An option
+    line pip would refuse is not read: `not_read` names it, so the file never reads as checked."""
     found = _Collector(path, "PyPI", "manifest")
     includes: list[str] = []
+    refused: list[str] = []
     for line, logical in _logical_lines(text):
         if not logical:
             continue
-        if logical.startswith("-"):
-            include = _INCLUDE.fullmatch(logical)
-            if include is not None:
-                includes.append(include.group(1))
-            elif logical.startswith(("-e", "--editable")):
-                found.skip()
-            continue  # `-c`, `-i`, `--index-url` and every other option name no package
-        spec = logical
-        flag = _REQUIREMENT_FLAG.search(" " + spec)
-        if flag is not None:
-            spec = (" " + spec)[:flag.start()].strip()
+        words = logical.split(" ")  # pip's `break_args_options`: the requirement is the words before the first option
+        cut = next((index for index, word in enumerate(words) if word.startswith("-")), len(words))
+        if cut == 0:
+            options = _option_line(logical)
+            if options is None:
+                refused.append(f"line {line}, an option line pip would refuse or the scanner cannot read as pip does")
+                continue
+            for option, value in options:
+                if option == "--requirement":
+                    includes.append(value)
+                elif option == "--editable":
+                    found.skip()
+            continue
+        spec = " ".join(words[:cut]).strip()
         if _PATH_OR_URL.match(spec):
             found.skip()
             continue
         _requirement(found, spec, line)
-    return found.result(tuple(includes))
+    return found.result(tuple(includes), tuple(refused))
 
 
 # A string or a comment of a TOML document that `tomllib` has read: leftmost-first, so a quote inside a comment or a `#` inside a

@@ -194,3 +194,25 @@ def test_m1_the_deadline_is_read_inside_one_package_json():
     result = manifest_files.collect(set(files), files.get, set(), deadline=deadline)
     assert [e.code for e in result.errors] == ["time_limit"] and result.lockless == ("packages/app/package.json",)
     assert next(ticks) < 20  # stopped after a few patterns, not after all 100
+
+
+# --- M3: what pip installs from a requirements file is looked up ---------------------------------------------------------------
+
+@pytest.mark.parametrize("files", [
+    {"requirements.txt": "# pinned for the build \\\nsw-fixture-evilpy==0.0.1\n"},
+    {"requirements.txt": "-i https://pypi.org/simple -r hidden/evil.txt\n", "hidden/evil.txt": "sw-fixture-evilpy==0.0.1\n"},
+    {"requirements.txt": '-r "hidden/my reqs.txt"\n', "hidden/my reqs.txt": "sw-fixture-evilpy==0.0.1\n"},
+    {"requirements.txt": "--requirem=hidden/evil.txt\n", "hidden/evil.txt": "sw-fixture-evilpy==0.0.1\n"},
+])
+def test_m3_the_hidden_pin_is_found(tmp_path, run_cli, database, files):
+    code, report, _err = scan(run_cli, write_tree(tmp_path / "repo", files), "--osv-db", str(database))
+    assert code == 1 and [rule for rule, _path in dep_rules(report)] == ["SW-DEP-002"]
+
+
+def test_m3_an_option_line_pip_would_refuse_leaves_the_lookup_incomplete(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"requirements.txt": "--re hidden/evil.txt\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert report["dependencies"]["complete"] is False
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
+        "line 1, an option line pip would refuse or the scanner cannot read as pip does: not read, so what it names is not "
+        "looked up"]

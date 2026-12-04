@@ -187,6 +187,10 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         if pdm:
             notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(pdm)} are not read: the scanner "
                                   "reads neither PDM's tables nor pdm.lock; not looked up"))
+        for declared in result.not_read:  # review osv M3, m1: what else the file declares and the reader does not read
+            if not declared.startswith(("[tool.poetry", "[tool.pdm")):
+                collected.unread_sources += 1
+                notices.append(Notice("osv_not_looked_up", path, f"{declared}: not read, so what it names is not looked up"))
         for named in result.includes:
             _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
 
