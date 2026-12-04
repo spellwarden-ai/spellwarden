@@ -1,0 +1,380 @@
+"""`spellwarden lock --approve ITEM` (engine 1.31.0 spec 6.9, decision D8): a person approves what a stdio server of the
+repository's configuration sends. The approval starts the command the configuration starts (inside a guard line, the command
+after `--`), with the approver's environment plus the entry's `env`, in the scan root, after expanding the references the
+clients expand; reads every definition as `spellwarden guard` will (uncut, the strict reader); and returns them as that item's
+format 2 pin, which `lockfile.cmd_lock` writes with the rest of the lock. Every list must be read whole within
+APPROVE_SECONDS, or the approval fails and no lock is written (every `--approve` of a run is all or nothing). Nothing is asked:
+naming the item is the explicit act, and the output lists what was approved."""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from spellwarden_scan import ProbeResult, guardline, mcp_entries, pins, toolhash
+from spellwarden_scan.mcp_entries import NO_CAPS
+
+from spellwarden_cli import escape, serverproc
+
+if TYPE_CHECKING:
+    from spellwarden_cli.discover import Discovery
+
+APPROVE_SECONDS = 60.0  # every list of one server read within this time (spec section 7)
+STOP_SECONDS = 5.0
+MAX_PAGES = 100
+MAX_DEFINITIONS = 10_000
+STDERR_LINES = 20
+STDERR_CHARS = 1000
+SHOWN_CHARS = 2000
+MAX_LINE = 16 * 2**20
+CLIENT_NAME = "spellwarden-approve"
+PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_cli/probe.py); a test keeps them equal (P19)
+# (capability the server must declare, method, key of the answer, `ProbeResult` field), in the probe's order (`probe._LISTINGS`)
+LISTINGS = (("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
+            ("resources", "resources/templates/list", "resourceTemplates", "resource_templates"))
+_BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
+             "resource_templates": mcp_entries.template_info}
+KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource template",
+              "instructions": "instructions"}
+KIND_PLURALS = {"tools": "tools", "prompts": "prompts", "resources": "resources", "resource_templates": "resource templates"}
+NOT_GUARDED = ("this configuration does not start the server through spellwarden guard; the pin is written but nothing checks "
+               "it until it does")
+_REFERENCE = re.compile(r"\$\{([^}]*)\}")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_EOF = object()
+
+
+class ApprovalError(Exception):
+    """An approval that cannot complete; `message` says why, `stderr` holds the server's last lines of standard error."""
+
+    def __init__(self, message: str, stderr: Iterable[str] = ()) -> None:
+        super().__init__(message)
+        self.message = message
+        self.stderr = tuple(stderr)
+
+
+@dataclass(frozen=True)
+class Launch:
+    """What the approval starts for one item: the argument list and the environment, references expanded, and the warning to
+    print when the configuration does not start the server through the guard."""
+    item: str
+    argv: tuple[str, ...]
+    env: dict[str, str]
+    note: str | None
+
+
+def expand(text: str, environ: Mapping[str, str], root: str, item: str) -> str:
+    """`text` with the references the clients expand (spec 6.9 step 4): `${NAME}` and `${NAME:-default}` (Claude Code),
+    `${env:NAME}`, `${userHome}`, `${workspaceFolder}` (the scan root), `${workspaceFolderBasename}` and `${pathSeparator}`
+    (Cursor and VS Code). A variable that is not set and has no default, or any other `${...}`, raises ApprovalError."""
+    def value(match: re.Match) -> str:
+        body = match.group(1)
+        if body.startswith("env:") and _NAME.fullmatch(body[4:]):
+            if body[4:] in environ:
+                return environ[body[4:]]
+            raise ApprovalError(f"{item}: the variable {body[4:]} (${{{body}}}) is not set")
+        if body == "userHome":
+            return os.path.expanduser("~")
+        if body == "workspaceFolder":
+            return root
+        if body == "workspaceFolderBasename":
+            return os.path.basename(root)
+        if body == "pathSeparator":
+            return os.sep
+        name, default_mark, default = body.partition(":-")
+        if _NAME.fullmatch(name):
+            if name in environ:
+                return environ[name]
+            if default_mark:
+                return default
+            raise ApprovalError(f"{item}: the variable {name} (${{{body}}}) is not set and has no default")
+        raise ApprovalError(f"{item}: ${{{body}}} is not a reference lock --approve expands (Claude Code's ${{NAME}} and "
+                            "${NAME:-default}, Cursor's and VS Code's ${env:NAME}, ${userHome}, ${workspaceFolder}, "
+                            "${workspaceFolderBasename} and ${pathSeparator})")
+    return _REFERENCE.sub(value, text)
+
+
+def _server(found: Discovery, item: str):
+    for document in (*found.documents, *found.code_documents):
+        if document.error not in (None, "truncated"):
+            continue
+        for server in document.servers:
+            if f"{document.path}#{server.name}" == item:
+                return server
+    return None
+
+
+def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]) -> Launch:
+    """What to start for `item` (spec 6.9 steps 2 to 4), or ApprovalError: not a server of the configuration (D35), a remote
+    server, an entry without a command, a framework declaration with a computed part, a guard line of another item or one the
+    guard refuses, a guard behind another program (D34), a guard inside a guard line, or a reference that cannot be expanded."""
+    server = _server(found, item)
+    if server is None:
+        raise ApprovalError(f"{item} is not a server of this repository's configuration; a server of your own files, such as "
+                            "one added with claude mcp add without --scope project, cannot be approved")
+    if server.transport in ("http", "sse"):
+        raise ApprovalError(f"{item} is a remote server; lock --probe pins remote servers")
+    if server.transport != "stdio" or not server.command:
+        raise ApprovalError(f"{item} has no command to start")
+    computed = server.options.get("computed")
+    if computed is not None:
+        fields = ", ".join(computed.get("value") or ())
+        raise ApprovalError(f"{item} is declared in framework code with a part computed at run time ({fields}); it cannot be "
+                            "started as declared")
+    command, args = server.command, list(server.args)
+    line = guardline.guard_line(command, args)
+    note = None
+    if line is not None:
+        if line.item != item:
+            raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
+        argv = list(line.command)
+    elif guardline.is_spellwarden(command) and args[:1] == ["guard"]:
+        usage = guardline.parse_guard_args(args[1:])
+        reason = usage.message if isinstance(usage, guardline.GuardUsage) else "it does not parse"
+        raise ApprovalError(f"the guard line of {item} cannot be read ({reason})")
+    elif guardline.hidden_guard(command, args):
+        raise ApprovalError(f"{item} starts spellwarden guard through another program (python -m, uvx, a shell); set "
+                            "spellwarden itself as the command, then approve again")
+    else:
+        argv, note = [command, *args], NOT_GUARDED
+    if guardline.guard_line(argv[0], argv[1:]) is not None or guardline.hidden_guard(argv[0], argv[1:]):
+        raise ApprovalError(f"{item} starts spellwarden guard inside its guard line; the approval would read what a guard "
+                            "lets through")
+    env = {**environ, **{key: expand(value, environ, root, item) for key, value in server.env.items()}}
+    return Launch(item=item, argv=tuple(expand(word, environ, root, item) for word in argv), env=env, note=note)
+
+
+class _Server:
+    """One started server: its stdout read into a queue by one thread (the strict reader; a line it cannot read is skipped),
+    its stderr into a ring of its last lines by another."""
+
+    def __init__(self, process, *, deadline: float, clock: Callable[[], float], seconds: float) -> None:
+        self.process, self.deadline, self.clock, self.seconds = process, deadline, clock, seconds
+        self.messages: queue.Queue = queue.Queue()
+        self.stderr: deque[str] = deque(maxlen=STDERR_LINES)
+        self.next_id = 0
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        self.stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
+        self.stderr_thread.start()
+
+    def _read_stdout(self) -> None:
+        lines = serverproc.BoundedLines(self.process.stdout, MAX_LINE)
+        try:
+            while True:
+                line, problem = lines.read()
+                if problem == serverproc.EOF:
+                    break
+                if problem is not None:
+                    continue
+                value, reason = mcp_entries.read_message(line)
+                if reason is None and isinstance(value, dict):
+                    self.messages.put(value)
+        except (OSError, ValueError):
+            pass
+        self.messages.put(_EOF)
+
+    def _read_stderr(self) -> None:
+        lines = serverproc.BoundedLines(self.process.stderr, 65536)
+        try:
+            while True:
+                line, problem = lines.read()
+                if problem == serverproc.EOF:
+                    return
+                text = "(a line longer than 64 KiB)" if line is None else line.decode("utf-8", "replace").rstrip("\r\n")
+                self.stderr.append(text[:STDERR_CHARS])
+        except (OSError, ValueError):
+            return
+
+    def _send(self, message: dict) -> None:
+        """Write one message. A server that has exited, or closed its input, makes the write fail; that failure is not
+        reported here: the answer the next request waits for then ends with the server's output, and the approval fails
+        with "the server exited before it answered ..." whichever came first."""
+        data = memoryview((json.dumps(message, separators=(",", ":")) + "\n").encode("utf-8"))
+        try:
+            while data:
+                data = data[self.process.stdin.write(data):]
+        except (OSError, ValueError):
+            return
+
+    def _next(self, what: str) -> dict:
+        remaining = self.deadline - self.clock()
+        try:
+            if remaining <= 0:
+                raise queue.Empty
+            message = self.messages.get(timeout=remaining)
+        except queue.Empty:
+            raise ApprovalError(f"the server did not answer {what} within {self.seconds:g} seconds") from None
+        if message is _EOF:
+            self.messages.put(_EOF)
+            raise ApprovalError(f"the server exited before it answered {what}")
+        return message
+
+    def request(self, method: str, params: dict) -> dict:
+        """The `result` of the server's answer to one request; a request of the server's own is refused with -32601, a
+        notification and an answer to another id are skipped; an error answer or a result that is not an object fails."""
+        self.next_id += 1
+        ident = self.next_id
+        self._send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+        while True:
+            message = self._next(method)
+            if "method" in message:
+                if "id" in message:
+                    self._send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "method not found"}})
+                continue
+            if type(message.get("id")) is not int or message["id"] != ident:
+                continue
+            if "error" in message or not isinstance(message.get("result"), dict):
+                raise ApprovalError(f"the server answered {method} with an error")
+            return message["result"]
+
+    def notify(self, method: str, params: dict) -> None:
+        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def list_all(self, method: str, key: str) -> list:
+        """Every entry of one list, following `nextCursor` (spec 6.9 step 5): at most MAX_PAGES pages and MAX_DEFINITIONS
+        entries, a cursor never repeated; anything else fails the approval."""
+        entries: list = []
+        cursor: object = None
+        seen: set[str] = set()
+        pages = 0
+        while True:
+            result = self.request(method, {} if cursor is None else {"cursor": cursor})
+            page = result.get(key)
+            if not isinstance(page, list):
+                raise ApprovalError(f"the server's answer to {method} holds no list")
+            entries.extend(page)
+            pages += 1
+            if len(entries) > MAX_DEFINITIONS:
+                raise ApprovalError(f"the server's {key} are more than {MAX_DEFINITIONS:,}")
+            cursor = result.get("nextCursor")
+            if cursor is None or cursor == "":
+                return entries
+            if not isinstance(cursor, str) or cursor in seen:
+                raise ApprovalError(f"the pages of the server's {method} do not end")
+            if pages >= MAX_PAGES:
+                raise ApprovalError(f"the server's {method} has more than {MAX_PAGES} pages")
+            seen.add(cursor)
+
+
+def _read(server: _Server, release: str) -> ProbeResult:
+    initialize = server.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+                                               "clientInfo": {"name": CLIENT_NAME, "version": release}})
+    server.notify("notifications/initialized", {})
+    capabilities = initialize.get("capabilities") if isinstance(initialize.get("capabilities"), dict) else {}
+    lists = {"tools": server.list_all("tools/list", "tools")}
+    read: list[str] = []
+    for capability, method, key, field in LISTINGS:
+        if isinstance(capabilities.get(capability), dict):
+            lists[field] = server.list_all(method, key)
+            read.append(field)
+    built: dict[str, tuple] = {}
+    for field, entries in lists.items():
+        infos = tuple(_BUILDERS[field](entry, NO_CAPS) for entry in entries)
+        if any(info is None for info in infos):
+            raise ApprovalError(f"the server sent one of its {field.replace('_', ' ')} without its name or address; the guard "
+                                "would withhold it, and nothing can approve it")
+        built[field] = infos
+    instructions = initialize.get("instructions")
+    return ProbeResult(reachable=True, initialize=initialize, capabilities=capabilities,
+                       instructions=instructions if isinstance(instructions, str) else None,
+                       tools=built["tools"], tools_source="probe", tools_complete=True,
+                       prompts=built.get("prompts", ()), prompts_complete="prompts" in built,
+                       resources=built.get("resources", ()), resources_complete="resources" in built,
+                       resource_templates=built.get("resource_templates", ()),
+                       resource_templates_complete="resource_templates" in built, lists_read=tuple(read))
+
+
+def read_server(launch: Launch, root: str, *, release: str, clock: Callable[[], float] = time.monotonic) -> ProbeResult:
+    """Start the server, read everything it lists (spec 6.9 steps 5 to 7) and stop it (5 seconds' grace, then firmer). The
+    result is a `ProbeResult` with every kind read whole and uncut, so `toolhash.listing_of` hashes exactly as for the probe."""
+    seconds = APPROVE_SECONDS
+    try:
+        process = serverproc.start(launch.argv, env=launch.env, cwd=root, capture_stderr=True)
+    except OSError as exc:
+        raise ApprovalError(f"{launch.item}: the command {launch.argv[0]} could not be started: {exc}") from exc
+    server = _Server(process, deadline=clock() + seconds, clock=clock, seconds=seconds)
+    try:
+        result = _read(server, release)
+    except ApprovalError as exc:
+        serverproc.stop(process, STOP_SECONDS)
+        server.stderr_thread.join(STOP_SECONDS)
+        raise ApprovalError(f"{launch.item}: {exc.message}", server.stderr) from None
+    serverproc.stop(process, STOP_SECONDS)
+    return result
+
+
+def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindListing, item: toolhash.ListedItem) -> str:
+    if previous is None:
+        return pins.NEW
+    if previous.format == 2:
+        return pins.definition_verdict(previous, kind, item)
+    return pins.APPROVED if pins.list_verdict(previous, kind, listed.items) == pins.APPROVED else pins.NEW
+
+
+def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
+    label = "changed" if verdict == pins.CHANGED else "new"
+    name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
+    text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
+    lines = [f"  {label} {KIND_WORDS[kind]}{name}:"]
+    body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
+    lines.extend(f"    {part}" for part in body.split("\n") if body)
+    if len(text) > SHOWN_CHARS:
+        lines.append(f"    ({len(text) - SHOWN_CHARS:,} more characters not shown)")
+    return lines
+
+
+def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None) -> list[str]:
+    """The output for one approved item (spec 6.9 step 8): the count of each kind, then every definition that is new or changed
+    against the pin already stored (its name, then its description or text, at most SHOWN_CHARS characters)."""
+    counts = [f"{len(listed.items)} {KIND_PLURALS[kind]}" for kind, listed in listing.kinds.items() if kind != "instructions"]
+    instructions = listing.kinds.get("instructions")
+    has_text = instructions is not None and bool(instructions.items[0].fields["text"])
+    counts.append("instructions" if has_text else "no instructions")
+    lines = [f"Approved {escape.terminal(item)}: {', '.join(counts)}."]
+    try:
+        previous = pins.parse_pin(stored) if stored is not None else None
+    except pins.PinError:
+        previous = None
+    shown = 0
+    for kind, listed in listing.kinds.items():
+        for entry in listed.items:
+            if kind == "instructions" and not entry.fields["text"]:
+                continue
+            verdict = _against(previous, kind, listed, entry)
+            if verdict != pins.APPROVED:
+                lines.extend(_shown(kind, entry, verdict))
+                shown += 1
+    if shown == 0:
+        lines.append("  The server sends no definitions." if not any(listed.items for kind, listed in listing.kinds.items()
+                                                                       if kind != "instructions") and not has_text
+                     else "  Nothing is new or changed since the approval already in the lock file.")
+    return lines
+
+
+def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[str, str], *, release: str,
+            stored: Mapping[str, Mapping]) -> dict[str, dict]:
+    """The format 2 pins of the named items, by item; prints what was approved only after every item was read. Raises
+    ApprovalError for the first item that fails; every launch (expansions included) is resolved before any server starts."""
+    launches = [launch_of(found, item, root, environ) for item in dict.fromkeys(items)]
+    approved: dict[str, dict] = {}
+    output: list[str] = []
+    for launch in launches:
+        listing = toolhash.listing_of(read_server(launch, root, release=release))
+        try:
+            approved[launch.item] = pins.approved_pin_item(launch.item, listing)
+        except pins.PinError as exc:
+            raise ApprovalError(f"{launch.item}: {exc}") from exc
+        output.extend(describe(launch.item, listing, stored.get(launch.item)))
+    for launch in launches:
+        if launch.note is not None:
+            print(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}", file=sys.stderr)
+    print("\n".join(output))
+    return approved

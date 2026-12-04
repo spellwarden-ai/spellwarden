@@ -1,0 +1,144 @@
+"""Engine 1.31.0 spec 6.9 and claim B14: `spellwarden lock --approve ITEM` starts the configured stdio server (inside a guard
+line, the command after `--`), reads every list whole and writes each definition's hash as the item's format 2 pin, all or
+nothing; the lock commands keep the pin. The servers are the fixtures of tests/fixtures (real processes, no network)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import jsonschema
+import pytest
+from guard_client import MISBEHAVING, PY, SERVER
+
+from spellwarden_scan import pins
+from spellwarden_cli import approve, lockfile, probe
+
+SCHEMAS = Path(__file__).resolve().parents[2] / "schemas"
+ITEM = ".mcp.json#fixture"
+
+
+def guarded(*command: str, item: str = ITEM) -> dict:
+    return {"command": "spellwarden", "args": ["guard", "--item", item, "--", *command]}
+
+
+def repo_with(tmp_path, make_repo, servers: dict) -> Path:
+    return make_repo(tmp_path / "repo", {".mcp.json": json.dumps({"mcpServers": servers}, indent=2)})
+
+
+def pin_in(repo: Path) -> dict:
+    items = json.loads((repo / lockfile.LOCK_PATH).read_text(encoding="utf-8"))["items"]
+    (pin,) = [item for item in items if item["kind"] == "mcp-tools" and item["path"] == ITEM]
+    return pin
+
+
+def test_approving_the_fixture_writes_a_format_2_pin_that_lock_and_lock_check_keep(tmp_path, make_repo, run_cli):
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", SERVER, "--stdio")})
+    code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0, err
+    pin = pin_in(repo)
+    assert pin["format"] == 2 and [key for key, _digest in pin["items"]["tools"]] == ["tool:delete_order", "tool:read_order"]
+    assert pins.parse_pin(pin).format == 2
+    jsonschema.validate(json.loads((repo / lockfile.LOCK_PATH).read_text(encoding="utf-8")),
+                        json.loads((SCHEMAS / "lock.schema.json").read_text(encoding="utf-8")))
+    assert f"Approved {ITEM}: 2 tools, no instructions." in out
+    assert "  new tool read_order:\n    Reads one order.\n" in out and "  new tool delete_order:" in out
+    assert "Wrote .spellwarden/lock.json with " in out and err == ""
+    assert run_cli(["lock", str(repo)])[0] == 0 and pin_in(repo) == pin
+    code, out, _err = run_cli(["lock", "--check", str(repo)])
+    assert (code, out.strip()) == (0, f"{lockfile.LOCK_PATH} is up to date.")
+
+
+def test_approving_again_after_a_change_prints_what_changed_and_what_is_new(tmp_path, make_repo, run_cli):
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", SERVER, "--stdio")})
+    assert run_cli(["lock", "--approve", ITEM, str(repo)])[0] == 0
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"fixture": guarded(PY, "-I", SERVER, "--stdio", "--changed")}},
+                                               indent=2), encoding="utf-8")
+    code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0, err
+    assert f"Approved {ITEM}: 3 tools, no instructions." in out
+    assert "  changed tool read_order:\n    Reads one order and its payment details.\n" in out
+    assert "  new tool archive_order:" in out and "delete_order" not in out
+
+
+def test_a_server_not_started_through_the_guard_is_approved_with_a_warning(tmp_path, make_repo, run_cli):
+    repo = repo_with(tmp_path, make_repo, {"fixture": {"command": PY, "args": ["-I", SERVER, "--stdio"]}})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0 and pin_in(repo)["format"] == 2
+    assert f"spellwarden: warning: {ITEM}: {approve.NOT_GUARDED}" in err
+
+
+@pytest.mark.parametrize("servers, approved, message", [
+    ({"fixture": guarded(PY, "-I", MISBEHAVING, "--exit-after-initialize", "0")}, ITEM,
+     "the server exited before it answered tools/list"),
+    ({"fixture": guarded(PY, "-I", SERVER, "--stdio", "${SW_APPROVE_TEST_UNSET}")}, ITEM,
+     "the variable SW_APPROVE_TEST_UNSET (${SW_APPROVE_TEST_UNSET}) is not set and has no default"),
+    ({"fixture": {"type": "http", "url": "https://orders.example/mcp"}}, ITEM, "is a remote server; lock --probe pins remote servers"),
+    ({"fixture": guarded(PY, "-I", SERVER, "--stdio")}, ".mcp.json#missing", "is not a server of this repository's configuration"),
+    ({"fixture": guarded(PY, "-I", SERVER, "--stdio", item=".mcp.json#other")}, ITEM,
+     "the guard line of .mcp.json#fixture names the pin .mcp.json#other"),
+    ({"fixture": {"command": "spellwarden", "args": ["guard", "--item", ITEM, PY]}}, ITEM, "the guard line of .mcp.json#fixture "
+     "cannot be read (unknown argument: "),
+    ({"fixture": guarded("spellwarden", "guard", "--item", ITEM, "--", PY, "-I", SERVER, "--stdio")}, ITEM,
+     "starts spellwarden guard inside its guard line"),
+])
+def test_an_approval_that_cannot_complete_is_exit_2_and_writes_no_lock(tmp_path, make_repo, run_cli, servers, approved, message):
+    repo = repo_with(tmp_path, make_repo, servers)
+    code, _out, err = run_cli(["lock", "--approve", approved, str(repo)])
+    assert code == 2 and message in err, err
+    assert ".spellwarden/lock.json was not written" in err
+    assert not (repo / lockfile.LOCK_PATH).exists()
+
+
+def test_the_server_s_last_stderr_lines_are_printed_on_failure(tmp_path, make_repo, run_cli):
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", MISBEHAVING, "--exit-after-initialize", "0")})
+    _code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert "spellwarden: server stderr: misbehaving: exiting with 0" in err
+
+
+def test_a_guard_behind_another_program_is_refused_before_anything_starts(tmp_path, make_repo, run_cli):
+    marker = tmp_path / "started"
+    command = ["-m", "spellwarden_cli", "guard", "--item", ITEM, "--", PY, "-I", MISBEHAVING, "--marker", str(marker)]
+    repo = repo_with(tmp_path, make_repo, {"fixture": {"command": PY, "args": command}})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and "starts spellwarden guard through another program" in err and not marker.exists()
+
+
+def test_a_server_that_does_not_answer_in_time_fails_the_approval(tmp_path, make_repo, run_cli, monkeypatch):
+    monkeypatch.setattr(approve, "APPROVE_SECONDS", 1.0)
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", MISBEHAVING, "--hang")})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and "the server did not answer tools/list within 1 seconds" in err
+    assert not (repo / lockfile.LOCK_PATH).exists()
+
+
+def test_two_items_are_all_or_nothing(tmp_path, make_repo, run_cli):
+    servers = {"fixture": guarded(PY, "-I", SERVER, "--stdio"),
+               "broken": guarded(PY, "-I", MISBEHAVING, "--exit-after-initialize", "0", item=".mcp.json#broken")}
+    repo = repo_with(tmp_path, make_repo, servers)
+    code, out, err = run_cli(["lock", "--approve", ITEM, "--approve", ".mcp.json#broken", str(repo)])
+    assert code == 2 and ".mcp.json#broken: the server exited" in err and "Approved" not in out
+    assert not (repo / lockfile.LOCK_PATH).exists()
+
+
+def test_approve_cannot_be_combined_with_check(tmp_path, make_repo, run_cli):
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", SERVER, "--stdio")})
+    code, _out, err = run_cli(["lock", "--check", "--approve", ITEM, str(repo)])
+    assert code == 2 and "--approve cannot be combined with --check" in err
+
+
+def test_expansion_follows_the_clients_forms(tmp_path):
+    environ, root = {"HOME_DIR": "/h"}, str(tmp_path)
+    assert approve.expand("${HOME_DIR}/x", environ, root, ITEM) == "/h/x"
+    assert approve.expand("${MISSING:-fallback}", environ, root, ITEM) == "fallback"
+    assert approve.expand("${env:HOME_DIR}", environ, root, ITEM) == "/h"
+    assert (approve.expand("${workspaceFolder}|${workspaceFolderBasename}|${pathSeparator}", environ, root, ITEM)
+            == f"{root}|{tmp_path.name}|{os.sep}")
+    assert approve.expand("no reference", environ, root, ITEM) == "no reference"
+    for text in ("${input:token}", "${env:MISSING}", "${MISSING}", "${env:A:-b}"):
+        with pytest.raises(approve.ApprovalError):
+            approve.expand(text, environ, root, ITEM)
+
+
+def test_the_approval_sends_the_probe_s_protocol_version():
+    assert approve.PROTOCOL_VERSION == probe.INITIALIZE_VERSION

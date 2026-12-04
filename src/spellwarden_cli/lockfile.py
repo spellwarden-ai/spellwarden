@@ -15,7 +15,11 @@ a text or dropped a schema in it, as the hosted product compares; such a kind is
 probe keeps them, with the notice `probe_list_incomplete` (a change past the cut is not seen).
 
 1.16.2 (README "Limits"): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
-`lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning."""
+`lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning.
+
+1.31.0 (engine 1.31.0 spec 6.9, 6.11): `spellwarden lock --approve ITEM` (`approve.py`) starts a configured stdio server, reads
+every definition it sends and pins them as an `mcp-tools` item of format 2 (`spellwarden_scan.pins`), which `lock` and
+`lock --probe` keep like any other pin; `lock --probe` still writes format 1 for remote servers."""
 from __future__ import annotations
 
 import argparse
@@ -26,7 +30,7 @@ import sys
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 
-from spellwarden_scan import RuleSet, canonical_sha256, toolhash
+from spellwarden_scan import RuleSet, __version__, canonical_sha256, toolhash
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.model import PluginSource
 
@@ -375,6 +379,9 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
                       "and pin the hashes of the tool lists they send.")
     parser.add_argument("--follow-links", action="store_true", dest="follow_links",
                         help="Follow a linked directory in an instruction folder, as `scan --follow-links` does.")
+    parser.add_argument("--approve", action="append", default=[], metavar="ITEM",
+                        help="Start the configured stdio server ITEM (such as .mcp.json#orders), read what it sends and pin "
+                             "each definition for spellwarden guard; repeat for more servers. Not with --check.")
     parser.set_defaults(handler=cmd_lock)
 
 
@@ -398,7 +405,17 @@ def _incomplete(errors: Iterable[Notice], *, check: bool) -> int:
                          f"`{again}` again (README \"Limits\").")
 
 
+def _approval_failed(exc) -> int:
+    """An approval that could not complete: its reason, the server's last lines of standard error, and no lock written."""
+    code = commands.fail(f"{exc.message}; {LOCK_PATH} was not written (a lock file already there is left as it was)")
+    for line in exc.stderr:
+        print(f"spellwarden: server stderr: {escape.terminal(line)}", file=sys.stderr)
+    return code
+
+
 def cmd_lock(args: argparse.Namespace) -> int:
+    if args.check and args.approve:  # 1.31.0 (plan decision P9): an approval writes the lock, a check never does
+        return commands.fail("--approve cannot be combined with --check")
     try:
         root = commands.scan_root(args.path)
         settings = commands.settings_for(root, os.environ)
@@ -418,6 +435,13 @@ def cmd_lock(args: argparse.Namespace) -> int:
         print("\n".join(describe(state)))
         return 0 if state.status == "ok" else 3
     pins = _stored_pins(root)
+    if args.approve:
+        from spellwarden_cli import approve  # here, not at the top: only --approve starts a server
+
+        try:
+            pins.update(approve.approve(found, args.approve, root, os.environ, release=__version__, stored=pins))
+        except approve.ApprovalError as exc:
+            return _approval_failed(exc)
     if args.probe:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         pins = probe_pins(found, pins, now_iso=now_iso)
