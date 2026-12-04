@@ -1399,7 +1399,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline)
     builder.notices.extend(code.notices)
     builder.errors.extend(code.errors)
-    manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large) if dependencies
+    manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large, deadline=deadline)
+                 if dependencies
                  else manifest_files.ManifestCollection())
     builder.errors.extend(manifests.errors)
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions,

@@ -36,6 +36,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   notice `osv_not_looked_up` and an incomplete lookup.
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
+- Limits: a workspace file with more than 1,000 member patterns, or one longer than 1,024 characters, covers no member (its
+  members' `package.json` count as without a lock); the patterns are matched in linear time and `--time-limit` covers finding
+  the manifests too (review osv M1).
 - Limits: a manifest that does not parse (or that a reader fails on) is the error `unreadable`; more than 1,000 manifests,
   50,000 entries in one or 200,000 packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is
   the new error `osv_db_unusable` (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
