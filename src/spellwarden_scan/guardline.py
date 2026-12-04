@@ -34,7 +34,8 @@ PROGRAM = "spellwarden"
 WINDOWS_SUFFIXES = (".exe", ".cmd", ".bat", ".ps1", ".com")
 # The names that start the guard when followed by `guard`: the console script and the module `python -m` runs.
 _NAMES = frozenset({PROGRAM, "spellwarden_cli", "spellwarden_cli.__main__"})
-_SPEC_END = re.compile(r"[\[\]=<>~!@;,\s]")  # where a package name ends in a requirement (`name==1.0`, `name@1.0`, `name[x]`)
+# where a package or image name ends (`name==1.0`, `name@1.0`, `name[x]`, `image:tag`)
+_SPEC_END = re.compile(r"[\[\]=<>~!@:;,\s]")
 _SHELL_TEXT = re.compile(r"[\s'\"\\^`]")
 _NAME_TEXT = re.compile("spellwarden", re.IGNORECASE)
 _GUARD_WORD = re.compile(r"(?<![A-Za-z0-9_.-])guard(?![A-Za-z0-9_.-])", re.IGNORECASE)
@@ -111,15 +112,16 @@ def is_spellwarden(word: str) -> bool:
 def names_spellwarden(word: str) -> bool:
     """Whether a word names spellwarden in any spelling: `program_name` in any case is `spellwarden`, `spellwarden_cli` or
     `spellwarden_cli.__main__`, read also after a leading `-m` (`python -mspellwarden_cli`), after the `=` of a long option
-    (`--spec=spellwarden==1.31.0`) and without a version or extras (`spellwarden@1.31.0`, `spellwarden[osv]==1.31.0`)."""
+    (`--spec=spellwarden==1.31.0`) and without a version, extras or tag (`spellwarden@1.31.0`, `spellwarden[osv]==1.31.0`, an
+    image `ghcr.io/spellwarden-ai/spellwarden:1.31.0`)."""
     candidates = [word]
     if word.startswith("-m") and len(word) > 2:
         candidates.append(word[2:])
     if word.startswith("--") and "=" in word:
         candidates.append(word.partition("=")[2])
     for candidate in candidates:
-        name = _SPEC_END.split(candidate, maxsplit=1)[0]
-        if program_name(name).lower() in _NAMES or program_name(candidate).lower() in _NAMES:
+        base = program_name(candidate)
+        if base.lower() in _NAMES or program_name(_SPEC_END.split(base, maxsplit=1)[0]).lower() in _NAMES:
             return True
     return False
 

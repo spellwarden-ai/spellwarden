@@ -45,6 +45,8 @@ def test_another_case_of_the_name_followed_by_guard_is_a_hidden_guard(command):
     ("uvx", ["spellwarden==1.31.0", "guard", *REST]),
     ("uvx", ["--from", "spellwarden[osv]==1.31.0", "spellwarden", "guard", *REST]),
     ("pipx", ["run", "--spec=spellwarden==1.31.0", "spellwarden", "guard", *REST]),
+    ("docker", ["run", "-i", "--rm", "ghcr.io/spellwarden-ai/spellwarden:1.31.0", "guard", *REST]),
+    ("npx", ["-y", "@acme/spellwarden@latest", "guard", *REST]),
     ("spellwarden", ["--verbose", "guard", *REST]),
     ("spellwarden", ["guard", "--item", "i"]),
     ("spellwarden guard --item i -- npx -y pkg", []),
