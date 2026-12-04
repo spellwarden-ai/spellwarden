@@ -33,7 +33,7 @@ def test_b1_a_server_that_changes_a_tool_after_approval_has_it_withheld_on_the_n
     assert client.message() == {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
     assert client.tool_names() == ["delete_order"]
     assert client.close() == 0
-    assert f'withheld tool "read_order" of {ITEM}: it differs from the approved definition.' in client.stderr
+    assert f'withheld tool "read_order" of {ITEM}: it differs from the approved definition in its description or input schema.' in client.stderr
     assert f'withheld tool "archive_order" of {ITEM}: no definition of this name is approved.' in client.stderr
     assert f"To approve what the server sends now, run: spellwarden lock --approve {ITEM} (in {tmp_path})" in client.stderr
 

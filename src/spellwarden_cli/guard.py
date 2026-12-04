@@ -7,9 +7,10 @@ the server as bytes (never parsed), and reads every line the server writes. What
 the guard keeps no table of the client's requests and never matches a response to a request by its `id` (spec 6.3, review
 round 1 F1). A line it cannot read is dropped, never forwarded. A message with an object `result` is checked for the
 definitions it carries (`tools`, `prompts`, `resources` and `resourceTemplates` arrays, an `instructions` text): each is hashed
-as the probe hashes it (`spellwarden_scan.toolhash`, uncut) and compared with the item's pin in the lock file; an approved
-definition passes, a changed, new or unreadable one is withheld, and a message from which nothing is withheld is written as
-the server's own bytes. Of a result the guard looks at the names and types of its top-level members only, and a tool result,
+as the probe hashes it (`spellwarden_scan.toolhash`, uncut), and as a whole object (`toolhash.definition_hash`, security flag
+2), and compared with the item's pin in the lock file; an approved definition passes, a changed, new or unreadable one is
+withheld, a member of the five of another type is removed, and a message from which nothing is withheld is written as the
+server's own bytes. Of a result the guard looks at the names and types of its top-level members only, and a tool result,
 a prompt body or a resource's contents is never stored, logged or changed (spec 6.4). It makes no network call, holds no
 credential and reads no setting or environment variable of its own (spec section 2).
 
@@ -39,14 +40,17 @@ MAX_DEFINITIONS = 10_000
 ARRAYS = (("tools", "tools"), ("prompts", "prompts"), ("resources", "resources"), ("resourceTemplates", "resource_templates"))
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
-# Why a definition was withheld.
-CHANGED, NEW, UNREADABLE, LIST, TOO_MANY = "changed", "new", "unreadable", "list", "too_many"
+# Why a definition was withheld. WRONG_TYPE (security flag 3): a member that carries definitions holds another type than an
+# array (`instructions`: a string), and is not null; the member is removed.
+CHANGED, NEW, UNREADABLE, LIST, TOO_MANY, WRONG_TYPE = "changed", "new", "unreadable", "list", "too_many", "wrong_type"
+OTHER = pins.OTHER  # security flag 2: only members the probe does not hash differ from the approved definition
 
 
 @dataclass(frozen=True)
 class Withheld:
-    """One definition withheld from the client, or every definition of one array (`too_many`). `name` is the definition's name
-    or address (`toolhash.name_of` of its key); None for an unreadable one, the instructions and `too_many`."""
+    """One definition withheld from the client, every definition of one array (`too_many`), or a whole member of another type
+    (`wrong_type`). `name` is the definition's name or address (`toolhash.name_of` of its key); None for an unreadable one, the
+    instructions, `too_many` and `wrong_type`."""
     kind: str
     name: str | None
     reason: str
@@ -65,41 +69,54 @@ def _dump(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
 
 
-def _verdicts(pin: pins.ToolPin | None, kind: str, items: list[toolhash.ListedItem]) -> list[str]:
-    """One verdict per item: APPROVED, or the reason it is withheld. No pin: every item is new. A format 1 pin approves or
-    withholds the items of one message together ("approved as one list", spec 6.4), so a page of a list is withheld until the
-    server is approved again."""
+def _verdicts(pin: pins.ToolPin | None, kind: str, items: list[tuple[toolhash.ListedItem, str | None]]) -> list[str]:
+    """One verdict per `(item, definition hash)`: APPROVED, or the reason it is withheld. No pin: every item is new. A format 1
+    pin, and a format 2 pin without `definitions` (security flag 2), approves or withholds the items of one message together
+    ("approved as one list", spec 6.4), so a page of a list is withheld until the server is approved again. A format 2 pin
+    with `definitions` asks for both hashes of each definition (`pins.definition_verdict`)."""
     if pin is None:
         return [NEW] * len(items)
-    if pin.format == 1:
-        verdict = pins.list_verdict(pin, kind, items)
+    if pin.format == 1 or pin.definitions is None:
+        verdict = pins.list_verdict(pin, kind, [item for item, _definition in items])
         return [pins.APPROVED if verdict == pins.APPROVED else (LIST if verdict == pins.CHANGED else NEW)] * len(items)
-    return [pins.definition_verdict(pin, kind, item) for item in items]
+    return [pins.definition_verdict(pin, kind, item, definition) for item, definition in items]
+
+
+def _readable(kind: str, entry: object) -> tuple[toolhash.ListedItem, str] | None:
+    """The item and the whole definition's hash of one entry, or None when the guard cannot read it: no name or address, a
+    hashed member of the wrong type (`mcp_entries.well_typed`, security flag 2: never hashed as ""), or no definition hash."""
+    info = _BUILDERS[kind](entry, NO_CAPS)
+    if info is None or not mcp_entries.well_typed(kind, entry):
+        return None
+    definition = toolhash.definition_hash(entry)
+    return None if definition is None else (toolhash.listed_item(kind, info), definition)
 
 
 def _check_entries(kind: str, entries: list, pin: pins.ToolPin | None) -> tuple[list, list[Withheld]]:
     if len(entries) > MAX_DEFINITIONS:
         return [], [Withheld(kind, None, TOO_MANY)]
-    build = _BUILDERS[kind]
-    items = [None if (info := build(entry, NO_CAPS)) is None else toolhash.listed_item(kind, info) for entry in entries]
-    verdicts = iter(_verdicts(pin, kind, [item for item in items if item is not None]))
+    readings = [_readable(kind, entry) for entry in entries]
+    verdicts = iter(_verdicts(pin, kind, [reading for reading in readings if reading is not None]))
     kept: list = []
     withheld: list[Withheld] = []
-    for entry, item in zip(entries, items, strict=True):
-        if item is None:
+    for entry, reading in zip(entries, readings, strict=True):
+        if reading is None:
             withheld.append(Withheld(kind, None, UNREADABLE))
             continue
         verdict = next(verdicts)
         if verdict == pins.APPROVED:
             kept.append(entry)
         else:
-            withheld.append(Withheld(kind, toolhash.name_of(item.key), verdict))
+            withheld.append(Withheld(kind, toolhash.name_of(reading[0].key), verdict))
     return kept, withheld
 
 
 def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Withheld]]:
     """`(result, [])` when the result carries nothing the pin does not approve, else a copy of it without what is withheld
-    (a withheld `instructions` member is removed; every other member kept in its order) and the list of what was withheld."""
+    (a withheld `instructions` member is removed; every other member kept in its order) and the list of what was withheld. A
+    member of the five that holds another type than its own (an array; for `instructions` a string), and is not null, is
+    removed whole (security flag 3: it may be read as definitions by a client the guard cannot predict, so it fails closed;
+    the rest of the message, such as an `initialize` answer, still reaches the client)."""
     changed = dict(result)
     withheld: list[Withheld] = []
     for member, kind in ARRAYS:
@@ -109,12 +126,18 @@ def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Wit
             if found:
                 changed[member] = kept
                 withheld.extend(found)
+        elif entries is not None:
+            del changed[member]
+            withheld.append(Withheld(kind, None, WRONG_TYPE))
     text = result.get("instructions")
     if isinstance(text, str):
-        (verdict,) = _verdicts(pin, "instructions", [toolhash.listed_item("instructions", text)])
+        (verdict,) = _verdicts(pin, "instructions", [(toolhash.listed_item("instructions", text), None)])
         if verdict != pins.APPROVED:
             del changed["instructions"]
             withheld.append(Withheld("instructions", None, verdict))
+    elif text is not None:
+        del changed["instructions"]
+        withheld.append(Withheld("instructions", None, WRONG_TYPE))
     return (changed, withheld) if withheld else (result, [])
 
 
@@ -157,6 +180,12 @@ OVERSIZE = "longer than 16 MiB"
 PINNED, UNPINNED, NO_LOCK = "pinned", "unpinned", "no_lock"
 KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource template"}
 KIND_PLURALS = {"tools": "tools", "prompts": "prompts", "resources": "resources", "resource_templates": "resource templates"}
+# What the probe hashes of each kind, and examples of what it does not (the log line of a CHANGED and an OTHER definition).
+COMPARED = {"tools": "its description or input schema", "prompts": "its title, description or arguments",
+            "resources": "its name, title or description", "resource_templates": "its name, title or description"}
+NOT_COMPARED = {"tools": "its title, annotations, output schema or _meta", "prompts": "its icons, _meta or an argument's other "
+                "members", "resources": "its MIME type, size, annotations or _meta",
+                "resource_templates": "its MIME type, annotations or _meta"}
 HELP = (f"usage: {guardline.USAGE}\n\n"
         "Starts COMMAND, an MCP server over stdio, and passes what it sends to the client, withholding every tool, prompt,\n"
         "resource, resource template and instructions text whose hash the lock file does not approve for ITEM. It makes no\n"
@@ -247,6 +276,13 @@ class StderrReporter:
 
     def withheld(self, item: str, kind: str, name: str | None, reason: str) -> None:
         shown = escape.terminal(item)
+        if reason == WRONG_TYPE:
+            if kind == "instructions":
+                self._line(f"withheld the instructions of {shown}: they are not a text, so the guard could not read them.")
+            else:
+                self._line(f"withheld the {KIND_PLURALS[kind]} of one message of {shown}: they are not a list, so the guard "
+                           "could not read them.")
+            return
         if reason == TOO_MANY:
             self._line(f"withheld every {KIND_WORDS[kind]} of one message of {shown}: it holds more than {MAX_DEFINITIONS:,}.")
             return
@@ -261,7 +297,10 @@ class StderrReporter:
                          "definition."}[reason]
         else:
             what = f'{KIND_WORDS[kind]} "{escape.terminal((name or "")[:NAME_SHOWN])}" of {shown}'
-            why = {CHANGED: "it differs from the approved definition.", NEW: "no definition of this name is approved.",
+            why = {CHANGED: f"it differs from the approved definition in {COMPARED[kind]}.",
+                   OTHER: f"it differs from the approved definition only in members the probe does not compare, such as "
+                          f"{NOT_COMPARED[kind]}.",
+                   NEW: "no definition of this name is approved.",
                    LIST: f"this server's {KIND_PLURALS[kind]} were approved as one list, and the list differs; approving again "
                          "pins each definition."}[reason]
         self._line(f"withheld {what}: {why}{self._approve(shown)}")

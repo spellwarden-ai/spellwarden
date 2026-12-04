@@ -267,6 +267,28 @@ def _template(template) -> ListedItem:
     return _item(f"resource_template:{fields['uri_template']}", fields)
 
 
+DEFINITION_PREFIX = b"spellwarden-definition-v1\x00"
+DEFINITION_TEXT_PREFIX = b"spellwarden-definition-text-v1\x00"
+
+
+def definition_hash(entry: object) -> str | None:
+    """Engine 1.31.0 (security flag 2, decision D32 amended): the hash of one whole definition object as the server sent it,
+    every member included (a tool's title, annotations, output schema, `_meta` and any other), beside the item hash above,
+    which reads only what an agent loads as the definition. SHA-256 hex of `DEFINITION_PREFIX + JCS(entry)`; for an entry
+    that `jcs` refuses (an integer above 2**53) or that nests deeper than MAX_SCHEMA_DEPTH, of `DEFINITION_TEXT_PREFIX` and
+    its sorted-key compact JSON text, as `_schema_fields` holds such a schema. Nothing is normalised: a change of a line ending
+    or a Unicode form changes this hash. None for an entry that is not an object or cannot be serialised at all."""
+    if not isinstance(entry, dict):
+        return None
+    if not _too_deep(entry):
+        try:
+            return _sha256(DEFINITION_PREFIX + jcs_canonicalize(entry))
+        except (JcsError, RecursionError):
+            pass
+    text = _schema_text(entry)
+    return None if text == UNSERIALISABLE else _sha256(DEFINITION_TEXT_PREFIX + text.encode("utf-8"))
+
+
 def listed_item(kind: str, info: object) -> ListedItem:
     """The `ListedItem` that `listing_of` builds for one definition of `kind` (engine 1.31.0 spec 4.1): a `ToolInfo`,
     `PromptInfo`, `ResourceInfo` or `ResourceTemplateInfo`, or for `instructions` the text (None is ""). Raises ValueError for

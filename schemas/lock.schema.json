@@ -53,8 +53,13 @@
                                   "properties": {"tools": {"$ref": "#/$defs/pin_pairs"}, "prompts": {"$ref": "#/$defs/pin_pairs"},
                                                  "resources": {"$ref": "#/$defs/pin_pairs"},
                                                  "resource_templates": {"$ref": "#/$defs/pin_pairs"},
-                                                 "instructions": {"$ref": "#/$defs/pin_pairs"}}}},
-         "oneOf": [{"properties": {"format": {"const": 1}}, "not": {"required": ["items"]}},
+                                                 "instructions": {"$ref": "#/$defs/pin_pairs"}}},
+                        "definitions": {"description": "Since scanner 1.31.0 (security flag 2): for each pinned kind but instructions, the sorted [key, sha256] pairs of each whole definition as the server sent it, under the same keys as items; spellwarden guard withholds a definition when either hash differs. A format 2 item without it is compared as one list.",
+                                        "type": "object", "additionalProperties": false,
+                                        "properties": {"tools": {"$ref": "#/$defs/pin_pairs"}, "prompts": {"$ref": "#/$defs/pin_pairs"},
+                                                       "resources": {"$ref": "#/$defs/pin_pairs"},
+                                                       "resource_templates": {"$ref": "#/$defs/pin_pairs"}}}},
+         "oneOf": [{"properties": {"format": {"const": 1}}, "not": {"anyOf": [{"required": ["items"]}, {"required": ["definitions"]}]}},
                    {"properties": {"format": {"const": 2}}, "required": ["items"]}]}
       ]
     }

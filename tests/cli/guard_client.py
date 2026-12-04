@@ -54,10 +54,11 @@ def misbehaving_module():
 
 def approved_lock(path: Path, item: str, tools, *, instructions: str | None = None, fmt: int = 2) -> Path:
     """Write at `path` a lock of version 1 holding one `mcp-tools` pin of `item` that approves `tools` (MCP tool objects) and
-    `instructions`, read uncut as the guard reads them; `fmt` 1 writes the kind hashes only, as `lock --probe` does."""
+    `instructions`, read uncut as the guard reads them, with each whole definition's hash; `fmt` 1 writes the kind hashes only,
+    as `lock --probe` does."""
     probe = ProbeResult(reachable=True, initialize={}, instructions=instructions, tools_source="probe", tools_complete=True,
                         tools=tuple(mcp_entries.tool_info(tool, NO_CAPS) for tool in tools))
-    pin = pins.approved_pin_item(item, toolhash.listing_of(probe))
+    pin = pins.approved_pin_item(item, toolhash.listing_of(probe), definitions={"tools": pins.definition_pairs("tools", tools)})
     if fmt == 1:
         pin = {"kind": "mcp-tools", "path": item, "format": 1, "kinds": pin["kinds"]}
     path.parent.mkdir(parents=True, exist_ok=True)

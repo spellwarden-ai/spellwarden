@@ -40,8 +40,8 @@ def write_lock(directory: Path) -> Path:
                         tools=tuple(mcp_entries.tool_info(tool, NO_CAPS) for tool in tools))
     path = directory / ".spellwarden" / "lock.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"lock_version": 1, "items": [pins.approved_pin_item(ITEM, toolhash.listing_of(probe))]}),
-                    encoding="utf-8")
+    pin = pins.approved_pin_item(ITEM, toolhash.listing_of(probe), definitions={"tools": pins.definition_pairs("tools", tools)})
+    path.write_text(json.dumps({"lock_version": 1, "items": [pin]}), encoding="utf-8")
     return path
 
 

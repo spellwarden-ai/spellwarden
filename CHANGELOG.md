@@ -157,17 +157,31 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   does not approve for ITEM, at the start and on every list; each withheld definition is a line in the client's MCP log that
   says what is wrong and how to approve. It makes no network call, holds no credential, reads no setting of its own and never
   reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents. A lock it cannot read is exit 2
-  before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`).
+  before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`). A `tools`,
+  `prompts`, `resources` or `resourceTemplates` member that is not an array, or an `instructions` member that is not a text,
+  is removed from the message with a line in the log, never passed.
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
-  (`kinds` plus the sorted `items` pairs they are computed from). It is all or nothing and prints what is new or changed.
+  (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
+  server sent it, so the guard also withholds a definition whose title, annotations (`readOnlyHint`, `destructiveHint`), output
+  schema, `_meta` or any other member changed after approval, and says that only such members changed; a member the probe
+  hashes given with the wrong type (a description that is not a text) is unreadable, withheld by the guard and refused by the
+  approval. It asks only for the lists of the capabilities the server
+  declares and pins a kind it does not declare as an empty list, so a prompts-only or resources-only server can be approved and
+  the guard withholds any definition of an undeclared kind. It checks the words the client starts, references expanded, and
+  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
+  and prints what is new or changed.
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.
 - `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is
   new, and the report and the upload do not change.
-- The configuration rules (`SW-CFG-003` and the packages a server launches) and the connected registry gate's command identity
-  read the command inside a guard line (`spellwarden guard ... -- npx -y pkg@1.2.3` is judged as `npx -y pkg@1.2.3`); a guard
-  started through another program is judged as that program.
+- The configuration rules (`SW-CFG-003`, `SW-CFG-015` and the packages a server launches) and the connected registry gate's
+  command identity read the command inside a guard line (`spellwarden guard ... -- npx -y pkg@1.2.3` is judged as `npx -y
+  pkg@1.2.3`); a guard started through another program is judged as that program. A guard line is an entry whose command is
+  `spellwarden` itself in lower case (any path; `.exe`, `.cmd`, `.bat`, `.ps1` or `.com` on Windows) with `guard` as its first
+  argument; any other launch that names spellwarden in any spelling (`python -m spellwarden_cli`, `uvx spellwarden@1.31.0`,
+  another case, a shell line split as the scanner splits it) and then `guard` is refused by `lock --approve` and has no identity
+  at the registry gate (`unresolved`), and so has a guard inside a guard line: the identity reads through one level only.
 - Internal: the probe's list-entry builders moved to the engine (`spellwarden_scan.mcp_entries`, behaviour unchanged), beside
   `spellwarden_scan.pins` (pins as data) and `spellwarden_scan.guardline` (the guard's grammar); `spellwarden_cli.serverproc`
   is the third module allowed to start a process, and the `spellwarden` entry point starts the guard without loading the

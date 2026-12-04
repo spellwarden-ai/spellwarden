@@ -95,16 +95,25 @@ def test_parse_pin_refuses_the_format_1_items_1_30_0_refused():
 
 
 def test_definition_verdict_on_duplicates_changes_and_kinds_the_pin_does_not_hold():
-    pin = pins.parse_pin(item_of())
-    assert [pins.definition_verdict(pin, "tools", listed(tool)) for tool in TOOLS] == ["approved"] * 3
-    assert pins.definition_verdict(pin, "tools", listed({"name": "read_order", "description": "Reads and mails it."})) == "changed"
-    assert pins.definition_verdict(pin, "tools", listed({"name": "archive_order"})) == "new"
-    prompt = toolhash.listed_item("prompts", mcp_entries.prompt_info({"name": "p"}, NO_CAPS))
-    assert pins.definition_verdict(pin, "prompts", prompt) == "new"
-    empty = pins.parse_pin(item_of(tools=[]))
-    assert pins.definition_verdict(empty, "tools", listed({"name": "read_order"})) == "new"
+    pin = pins.parse_pin(pins.approved_pin_item(".mcp.json#orders", listing(), definitions=_definitions()))
+
+    def verdict(kind, entry, info):
+        return pins.definition_verdict(pin, kind, toolhash.listed_item(kind, info), toolhash.definition_hash(entry))
+
+    def tool(entry):
+        return verdict("tools", entry, mcp_entries.tool_info(entry, NO_CAPS))
+
+    assert [tool(entry) for entry in TOOLS] == ["approved"] * 3
+    assert tool({"name": "read_order", "description": "Reads and mails it."}) == "changed"
+    assert tool({"name": "archive_order"}) == "new"
+    assert verdict("prompts", {"name": "p"}, mcp_entries.prompt_info({"name": "p"}, NO_CAPS)) == "new"
+    empty = pins.parse_pin(pins.approved_pin_item("p", listing([]), definitions={"tools": ()}))
+    assert pins.definition_verdict(empty, "tools", listed({"name": "read_order"}), "a" * 64) == "new"
+    for unjudged in (pins.parse_pin(format_1()), pins.parse_pin(item_of())):
+        with pytest.raises(ValueError):
+            pins.definition_verdict(unjudged, "tools", listed({"name": "x"}), "a" * 64)
     with pytest.raises(ValueError):
-        pins.definition_verdict(pins.parse_pin(format_1()), "tools", listed({"name": "x"}))
+        pins.definition_verdict(pin, "tools", listed({"name": "x"}))
 
 
 def test_list_verdict_compares_the_kind_hash_whatever_the_order():
@@ -129,3 +138,46 @@ def test_read_pins_reads_the_pins_of_a_lock_document_and_refuses_anything_else()
 def test_approved_pin_item_refuses_a_listing_read_in_part():
     with pytest.raises(pins.PinError):
         pins.approved_pin_item(".mcp.json#orders", listing(complete=False))
+
+
+
+def _definitions(tools=TOOLS):
+    return {"tools": pins.definition_pairs("tools", tools)}
+
+
+def test_a_format_2_item_with_whole_definition_hashes_round_trips_and_its_keys_are_checked():
+    item = pins.approved_pin_item(".mcp.json#orders", listing(), definitions=_definitions())
+    assert set(item["definitions"]) == {"tools"}
+    pin = pins.parse_pin(json.loads(json.dumps(item)))
+    assert [key for key, _digest in pin.definitions["tools"]] == ["tool:delete_order", "tool:read_order", "tool:read_order"]
+    for broken in ({"tools": item["definitions"]["tools"][:2]}, {}, {**item["definitions"], "prompts": []},
+                   {"tools": list(reversed(item["definitions"]["tools"]))},
+                   {"tools": [["tool:other", "a" * 64], *item["definitions"]["tools"][1:]]},
+                   {"tools": [[key, "A" * 64] for key, _digest in item["definitions"]["tools"]]}, ["tools"]):
+        with pytest.raises(pins.PinError):
+            pins.parse_pin({**item, "definitions": broken})
+    without = {key: value for key, value in item.items() if key != "definitions"}
+    assert pins.parse_pin(without).definitions is None
+    with pytest.raises(pins.PinError):
+        pins.parse_pin({**format_1(), "definitions": {"tools": []}})
+
+
+def test_definition_pairs_refuse_what_cannot_be_read_or_hashed():
+    with pytest.raises(pins.PinError):
+        pins.definition_pairs("tools", [{"name": "x", "description": ["a"]}])
+    with pytest.raises(pins.PinError):
+        pins.definition_pairs("tools", [{"description": "no name"}])
+    big = pins.definition_pairs("tools", [{"name": "x", "inputSchema": {"maximum": 9223372036854775807}}])
+    assert big == pins.definition_pairs("tools", [{"inputSchema": {"maximum": 9223372036854775807}, "name": "x"}])
+    assert big != pins.definition_pairs("tools", [{"name": "x", "inputSchema": {"maximum": 9223372036854775806}}])
+
+
+def test_the_verdict_with_whole_definitions_tells_another_member_from_a_compared_one():
+    tools = [{"name": "read_order", "description": "Reads.", "annotations": {"readOnlyHint": True}}]
+    pin = pins.parse_pin(pins.approved_pin_item("p", listing(tools), definitions=_definitions(tools)))
+    def verdict(tool):
+        return pins.definition_verdict(pin, "tools", listed(tool), toolhash.definition_hash(tool))
+    assert verdict(tools[0]) == pins.APPROVED
+    assert verdict({**tools[0], "annotations": {"readOnlyHint": False}}) == pins.OTHER
+    assert verdict({**tools[0], "description": "Mails."}) == pins.CHANGED
+    assert verdict({"name": "archive_order"}) == pins.NEW

@@ -1,8 +1,9 @@
 """`spellwarden lock --approve ITEM` (engine 1.31.0 spec 6.9, decision D8): a person approves what a stdio server of the
 repository's configuration sends. The approval starts the command the configuration starts (inside a guard line, the command
 after `--`), with the approver's environment plus the entry's `env`, in the scan root, after expanding the references the
-clients expand; reads every definition as `spellwarden guard` will (uncut, the strict reader); and returns them as that item's
-format 2 pin, which `lockfile.cmd_lock` writes with the rest of the lock. Every list must be read whole within
+clients expand; reads every definition as `spellwarden guard` will (uncut, the strict reader; each list only for a capability
+the server declares, D36); and returns them as that item's format 2 pin, each definition's whole object hashed beside its probe
+hash (security flag 2), which `lockfile.cmd_lock` writes with the rest of the lock. Every list must be read whole within
 APPROVE_SECONDS, or the approval fails and no lock is written (every `--approve` of a run is all or nothing). Nothing is asked:
 naming the item is the explicit act, and the output lists what was approved."""
 from __future__ import annotations
@@ -37,8 +38,11 @@ SHOWN_CHARS = 2000
 MAX_LINE = 16 * 2**20
 CLIENT_NAME = "spellwarden-approve"
 PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_cli/probe.py); a test keeps them equal (P19)
-# (capability the server must declare, method, key of the answer, `ProbeResult` field), in the probe's order (`probe._LISTINGS`)
-LISTINGS = (("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
+# (capability the server must declare, method, key of the answer, `ProbeResult` field), in the probe's order (`probe._LISTINGS`,
+# `tools/list` first). A list is asked for only when its capability is declared (review finding r0:F2); a kind the server does
+# not declare is pinned as an empty list read whole, so the guard withholds every definition of it the server sends later.
+LISTINGS = (("tools", "tools/list", "tools", "tools"),
+            ("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
             ("resources", "resources/templates/list", "resourceTemplates", "resource_templates"))
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
@@ -114,8 +118,9 @@ def _server(found: Discovery, item: str):
 
 def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]) -> Launch:
     """What to start for `item` (spec 6.9 steps 2 to 4), or ApprovalError: not a server of the configuration (D35), a remote
-    server, an entry without a command, a framework declaration with a computed part, a guard line of another item or one the
-    guard refuses, a guard behind another program (D34), a guard inside a guard line, or a reference that cannot be expanded."""
+    server, an entry without a command, a framework declaration with a computed part, a reference that cannot be expanded, a
+    guard line of another item, one the guard refuses or one a reference makes or changes (D37), a guard behind another program
+    (D34), or a guard inside a guard line."""
     server = _server(found, item)
     if server is None:
         raise ApprovalError(f"{item} is not a server of this repository's configuration; a server of your own files, such as "
@@ -129,27 +134,38 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
         fields = ", ".join(computed.get("value") or ())
         raise ApprovalError(f"{item} is declared in framework code with a part computed at run time ({fields}); it cannot be "
                             "started as declared")
-    command, args = server.command, list(server.args)
-    line = guardline.guard_line(command, args)
+    # Security flag 4: every word is expanded first, and the guard-line and nested-guard checks read the words as the client
+    # starts them. A reference that makes or changes a guard line (in the program word, in `guard`, in the guard's options
+    # before `--`, the value of `--lock` excepted) is refused, so the scanner, which reads the words as written, and the
+    # approval never read the entry differently (decision D37).
+    raw = [server.command, *server.args]
+    argv = [expand(word, environ, root, item) for word in raw]
+    env = {**environ, **{key: expand(value, environ, root, item) for key, value in server.env.items()}}
+    line, written = guardline.guard_words(argv), guardline.guard_words(raw)
     note = None
-    if line is not None:
+    if line is not None or written is not None:
+        if line is None or written is None or line.offset != written.offset or line.item != written.item:
+            raise ApprovalError(f"{item}: a ${{...}} reference makes or changes its guard line; write spellwarden, guard, "
+                                "--item and its value and -- without references (only the value of --lock may hold one), "
+                                "then approve again")
         if line.item != item:
             raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
-        argv = list(line.command)
-    elif guardline.is_spellwarden(command) and args[:1] == ["guard"]:
-        usage = guardline.parse_guard_args(args[1:])
+        inner, written_inner = argv[line.offset:], raw[line.offset:]
+    elif guardline.is_spellwarden(argv[0]) and argv[1:2] == ["guard"]:
+        usage = guardline.parse_guard_args(argv[2:])
         reason = usage.message if isinstance(usage, guardline.GuardUsage) else "it does not parse"
         raise ApprovalError(f"the guard line of {item} cannot be read ({reason})")
-    elif guardline.hidden_guard(command, args):
-        raise ApprovalError(f"{item} starts spellwarden guard through another program (python -m, uvx, a shell); set "
-                            "spellwarden itself as the command, then approve again")
+    elif guardline.hidden_guard(argv[0], argv[1:]) or guardline.hidden_guard(raw[0], raw[1:]):
+        raise ApprovalError(f"{item} starts spellwarden guard through another program (python -m, uvx, a shell) or under "
+                            "another spelling of its name; set spellwarden itself as the command (any path, with .exe or "
+                            ".cmd on Windows) and guard as its first argument, then approve again")
     else:
-        argv, note = [command, *args], NOT_GUARDED
-    if guardline.guard_line(argv[0], argv[1:]) is not None or guardline.hidden_guard(argv[0], argv[1:]):
-        raise ApprovalError(f"{item} starts spellwarden guard inside its guard line; the approval would read what a guard "
-                            "lets through")
-    env = {**environ, **{key: expand(value, environ, root, item) for key, value in server.env.items()}}
-    return Launch(item=item, argv=tuple(expand(word, environ, root, item) for word in argv), env=env, note=note)
+        inner, written_inner, note = argv, raw, NOT_GUARDED
+    for words in (inner, written_inner):
+        if guardline.guard_words(words) is not None or guardline.hidden_guard(words[0], words[1:]):
+            raise ApprovalError(f"{item} starts spellwarden guard inside its guard line; the approval would read what a guard "
+                                "lets through")
+    return Launch(item=item, argv=tuple(inner), env=env, note=note)
 
 
 class _Server:
@@ -264,37 +280,34 @@ class _Server:
             seen.add(cursor)
 
 
-def _read(server: _Server, release: str) -> ProbeResult:
+def _read(server: _Server, release: str) -> tuple[ProbeResult, dict[str, list]]:
     initialize = server.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                                "clientInfo": {"name": CLIENT_NAME, "version": release}})
     server.notify("notifications/initialized", {})
     capabilities = initialize.get("capabilities") if isinstance(initialize.get("capabilities"), dict) else {}
-    lists = {"tools": server.list_all("tools/list", "tools")}
-    read: list[str] = []
-    for capability, method, key, field in LISTINGS:
-        if isinstance(capabilities.get(capability), dict):
-            lists[field] = server.list_all(method, key)
-            read.append(field)
+    lists = {field: server.list_all(method, key) if isinstance(capabilities.get(capability), dict) else []
+             for capability, method, key, field in LISTINGS}
     built: dict[str, tuple] = {}
     for field, entries in lists.items():
         infos = tuple(_BUILDERS[field](entry, NO_CAPS) for entry in entries)
-        if any(info is None for info in infos):
-            raise ApprovalError(f"the server sent one of its {field.replace('_', ' ')} without its name or address; the guard "
-                                "would withhold it, and nothing can approve it")
+        if any(info is None for info in infos) or not all(mcp_entries.well_typed(field, entry) for entry in entries):
+            raise ApprovalError(f"the server sent one of its {field.replace('_', ' ')} without its name or address, or with a "
+                                "member of the wrong type; the guard would withhold it, and nothing can approve it")
         built[field] = infos
     instructions = initialize.get("instructions")
     return ProbeResult(reachable=True, initialize=initialize, capabilities=capabilities,
                        instructions=instructions if isinstance(instructions, str) else None,
                        tools=built["tools"], tools_source="probe", tools_complete=True,
-                       prompts=built.get("prompts", ()), prompts_complete="prompts" in built,
-                       resources=built.get("resources", ()), resources_complete="resources" in built,
-                       resource_templates=built.get("resource_templates", ()),
-                       resource_templates_complete="resource_templates" in built, lists_read=tuple(read))
+                       prompts=built["prompts"], prompts_complete=True, resources=built["resources"], resources_complete=True,
+                       resource_templates=built["resource_templates"], resource_templates_complete=True,
+                       lists_read=("prompts", "resources", "resource_templates")), lists
 
 
-def read_server(launch: Launch, root: str, *, release: str, clock: Callable[[], float] = time.monotonic) -> ProbeResult:
+def read_server(launch: Launch, root: str, *, release: str,
+                clock: Callable[[], float] = time.monotonic) -> tuple[ProbeResult, dict[str, list]]:
     """Start the server, read everything it lists (spec 6.9 steps 5 to 7) and stop it (5 seconds' grace, then firmer). The
-    result is a `ProbeResult` with every kind read whole and uncut, so `toolhash.listing_of` hashes exactly as for the probe."""
+    result is a `ProbeResult` with every kind read whole and uncut, so `toolhash.listing_of` hashes exactly as for the probe,
+    and the entries of each kind as the server sent them, whose whole definitions the pin holds too (security flag 2)."""
     seconds = APPROVE_SECONDS
     try:
         process = serverproc.start(launch.argv, env=launch.env, cwd=root, capture_stderr=True)
@@ -311,19 +324,24 @@ def read_server(launch: Launch, root: str, *, release: str, clock: Callable[[], 
     return result
 
 
-def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindListing, item: toolhash.ListedItem) -> str:
+def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindListing, item: toolhash.ListedItem,
+             definitions: tuple[str, ...]) -> str:
+    """The verdict of the pin already stored on one item read now; `definitions` are the whole-definition hashes of the
+    entries that gave the item (several for a duplicate name). A stored pin without `definitions` is read as one list."""
     if previous is None:
         return pins.NEW
-    if previous.format == 2:
-        return pins.definition_verdict(previous, kind, item)
+    if previous.format == 2 and (previous.definitions is not None or kind == "instructions"):
+        verdicts = {pins.definition_verdict(previous, kind, item, definition) for definition in definitions or (None,)}
+        return next((verdict for verdict in (pins.NEW, pins.CHANGED, pins.OTHER) if verdict in verdicts), pins.APPROVED)
     return pins.APPROVED if pins.list_verdict(previous, kind, listed.items) == pins.APPROVED else pins.NEW
 
 
 def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
-    label = "changed" if verdict == pins.CHANGED else "new"
+    label = {pins.CHANGED: "changed", pins.OTHER: "changed"}.get(verdict, "new")
     name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
     text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
-    lines = [f"  {label} {KIND_WORDS[kind]}{name}:"]
+    other = " (only members the probe does not compare, such as its title or annotations)" if verdict == pins.OTHER else ""
+    lines = [f"  {label} {KIND_WORDS[kind]}{name}{other}:"]
     body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
     lines.extend(f"    {part}" for part in body.split("\n") if body)
     if len(text) > SHOWN_CHARS:
@@ -331,10 +349,24 @@ def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
     return lines
 
 
-def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None) -> list[str]:
-    """The output for one approved item (spec 6.9 step 8): the count of each kind, then every definition that is new or changed
-    against the pin already stored (its name, then its description or text, at most SHOWN_CHARS characters)."""
-    counts = [f"{len(listed.items)} {KIND_PLURALS[kind]}" for kind, listed in listing.kinds.items() if kind != "instructions"]
+def _definitions_by_item(entries: Mapping[str, list]) -> dict[tuple[str, str, str], tuple[str, ...]]:
+    """`{(kind, key, item hash): whole-definition hashes}` of the entries read, for `describe`."""
+    found: dict[tuple[str, str, str], tuple[str, ...]] = {}
+    for kind, listed in entries.items():
+        for entry in listed:
+            listed_item = toolhash.listed_item(kind, _BUILDERS[kind](entry, NO_CAPS))
+            index = (kind, listed_item.key, listed_item.hash)
+            found[index] = (*found.get(index, ()), toolhash.definition_hash(entry) or "")
+    return found
+
+
+def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, entries: Mapping[str, list] | None = None
+             ) -> list[str]:
+    """The output for one approved item (spec 6.9 step 8): the count of tools and of each other kind that has definitions, then
+    every definition that is new or changed against the pin already stored (its name, then its description or text, at most
+    SHOWN_CHARS characters)."""
+    counts = [f"{len(listed.items)} {KIND_WORDS[kind] if len(listed.items) == 1 else KIND_PLURALS[kind]}"
+              for kind, listed in listing.kinds.items() if kind == "tools" or (kind != "instructions" and listed.items)]
     instructions = listing.kinds.get("instructions")
     has_text = instructions is not None and bool(instructions.items[0].fields["text"])
     counts.append("instructions" if has_text else "no instructions")
@@ -344,11 +376,12 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None) -
     except pins.PinError:
         previous = None
     shown = 0
+    definitions = _definitions_by_item(entries or {})
     for kind, listed in listing.kinds.items():
         for entry in listed.items:
             if kind == "instructions" and not entry.fields["text"]:
                 continue
-            verdict = _against(previous, kind, listed, entry)
+            verdict = _against(previous, kind, listed, entry, definitions.get((kind, entry.key, entry.hash), ()))
             if verdict != pins.APPROVED:
                 lines.extend(_shown(kind, entry, verdict))
                 shown += 1
@@ -367,12 +400,14 @@ def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[
     approved: dict[str, dict] = {}
     output: list[str] = []
     for launch in launches:
-        listing = toolhash.listing_of(read_server(launch, root, release=release))
+        result, entries = read_server(launch, root, release=release)
+        listing = toolhash.listing_of(result)
         try:
-            approved[launch.item] = pins.approved_pin_item(launch.item, listing)
+            definitions = {kind: pins.definition_pairs(kind, listed) for kind, listed in entries.items()}
+            approved[launch.item] = pins.approved_pin_item(launch.item, listing, definitions=definitions)
         except pins.PinError as exc:
             raise ApprovalError(f"{launch.item}: {exc}") from exc
-        output.extend(describe(launch.item, listing, stored.get(launch.item)))
+        output.extend(describe(launch.item, listing, stored.get(launch.item), entries))
     for launch in launches:
         if launch.note is not None:
             print(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}", file=sys.stderr)

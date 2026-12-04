@@ -23,6 +23,9 @@ from spellwarden_scan.rules import growth_cfg_015
 from spellwarden_scan.rules.growth_cfg_013 import detect as _cfg_013
 from spellwarden_scan.rules.growth_cfg_015 import detect as _cfg_015
 from spellwarden_scan.rules.patterns import name_tokens, secret_named
+from spellwarden_scan.shellwords import SEPARATOR as _SEPARATOR
+from spellwarden_scan.shellwords import cmd_tokens as _cmd_tokens
+from spellwarden_scan.shellwords import sh_tokens as _sh_tokens
 from spellwarden_scan.rules.skill import (
     _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, runs_remote_in_hook,
     sends_file_contents,
@@ -574,89 +577,6 @@ _SHELL_LONG_VALUE = frozenset({"--rcfile", "--init-file"})
 _SHELL_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _ENV_SHORT_VALUE = frozenset("uCSP")
 _ENV_LONG_VALUE = frozenset({"--unset", "--chdir", "--split-string"})
-_SEPARATOR = None  # a command separator in a token stream
-
-
-def _sh_tokens(text: str, *, operators: bool) -> list[str | None]:
-    """POSIX shell words of `text`: single quotes literal, double quotes with `\\` escapes of `"`, `\\`, `$` and a
-    backquote, a backslash escaping the next character; with `operators`, unquoted `;`, `&`, `|`, `(`, `)` and newline
-    end a command (`_SEPARATOR`) and an unquoted `#` at a word's start comments to the end of the line. An unclosed
-    quote runs to the end of the text. No expansion is performed. Linear in `text`."""
-    tokens: list[str | None] = []
-    word: list[str] = []
-    started = False
-    index, size = 0, len(text)
-    while index < size:
-        char = text[index]
-        if char == "'":
-            end = text.find("'", index + 1)
-            end = size if end < 0 else end
-            word.append(text[index + 1:end])
-            started, index = True, end + 1
-        elif char == '"':
-            started, index = True, index + 1
-            while index < size and text[index] != '"':
-                if text[index] == "\\" and index + 1 < size and text[index + 1] in '"\\$`\n':
-                    if text[index + 1] != "\n":
-                        word.append(text[index + 1])
-                    index += 2
-                    continue
-                word.append(text[index])
-                index += 1
-            index += 1
-        elif char == "\\":
-            if index + 1 < size and text[index + 1] != "\n":
-                word.append(text[index + 1])
-                started = True
-            index += 2
-        elif char in " \t\r\n" or (operators and char in ";&|()"):
-            if started:
-                tokens.append("".join(word))
-            word, started = [], False
-            if operators and char not in " \t\r":
-                tokens.append(_SEPARATOR)
-            index += 1
-        elif operators and char == "#" and not started:
-            end = text.find("\n", index)
-            index = size if end < 0 else end
-        else:
-            word.append(char)
-            started, index = True, index + 1
-    if started:
-        tokens.append("".join(word))
-    return tokens
-
-
-def _cmd_tokens(text: str) -> list[str | None]:
-    """`cmd.exe` words of `text`: `"` toggles quoting and is removed, `^` escapes the next character outside quotes,
-    unquoted whitespace ends a word, unquoted `&`, `|`, `(`, `)` and newline end a command. Linear in `text`."""
-    tokens: list[str | None] = []
-    word: list[str] = []
-    started = quoted = False
-    index, size = 0, len(text)
-    while index < size:
-        char = text[index]
-        if char == '"':
-            quoted, started = not quoted, True
-        elif quoted:
-            word.append(char)
-        elif char == "^" and index + 1 < size:
-            index += 1
-            word.append(text[index])
-            started = True
-        elif char in " \t\r\n&|()":
-            if started:
-                tokens.append("".join(word))
-            word, started = [], False
-            if char in "\n&|()":
-                tokens.append(_SEPARATOR)
-        else:
-            word.append(char)
-            started = True
-        index += 1
-    if started:
-        tokens.append("".join(word))
-    return tokens
 
 
 def _prefix_option(prefix: str, option: str) -> str:
@@ -835,10 +755,13 @@ def _launch_lines(words: Sequence[tuple[str, str]]) -> list[tuple[str | None, li
     """`(wrapper, words)` of every launch line to dispatch: the line itself, or one level inside its wrapper. Since 1.31.0
     (engine 1.31.0 spec 6.10, D27) a guard line (`spellwarden guard ... -- COMMAND`, `guardline.guard_words`) is read as the
     command after `--`, every word keeping its field; the guard is no wrapper level, since it changes nothing about how the
-    command runs."""
+    command runs. Only an entry whose whole `command` is the guard program is a guard line (security flag 1, the recogniser of
+    `guardline`): a `command` of several words is a shell line, which a client does not start as the guard, and a guard named
+    in it is judged as written (D34), as `lock --approve` and the registry gate judge it."""
     if not words:
         return []
-    guarded = guard_words([word for _field, word in words])
+    single = words[0][0] == "command" and (len(words) == 1 or words[1][0] != "command")
+    guarded = guard_words([word for _field, word in words]) if single else None
     if guarded is not None:
         words = list(words[guarded.offset:])
     program, rest = _program(words[0][1]), words[1:]
