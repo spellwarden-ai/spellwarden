@@ -135,6 +135,7 @@ class _Module:
         self.spent = 0  # the items read so far, a name's value counted each time it is used (security flag 1)
         self.memo: dict[tuple[str, int], tuple[Any, int]] = {}  # (name, hops) -> its value and the items it expands to
         self.dynamic = False  # the file reads or rebinds its names by their text (`globals()`, `exec`): no name resolves
+        self.augmented: set[str] = set()  # the names an augmented assignment binds: `a += b` may change a's value in place
         uses: list[ast.Name] = []
         references: list[ast.expr] = []
         for index, node in enumerate(ast.walk(tree)):
@@ -178,6 +179,8 @@ class _Module:
                 self.assigned.setdefault(node.target.id, []).append(node.value)
         elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension, ast.NamedExpr)):
             self._count(_targets(node.target))
+            if isinstance(node, ast.AugAssign):
+                self.augmented.update(_targets(node.target))
             source = node.iter if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) else node.value
             self.links.append((_targets(node.target), [source]))
         elif isinstance(node, ast.ClassDef):
@@ -233,8 +236,11 @@ class _Module:
 
     def _uses(self, uses: list[ast.Name], deadline: Deadline | None) -> None:
         """The names whose value the file may change (security flags 2 and 6): a name with a use that may change it, or bound
-        to a name holding the value or a part of it that may be changed. A string, number or environment read never changes."""
-        unsafe: set[str] = set()
+        to a name holding the value or a part of it that may be changed. A string, number or environment read never changes.
+        An augmented assignment to a name (`alias += [...]`, `alias |= {...}`, in any scope or a class body) may change in place
+        the value the name holds (`list.__iadd__`, `dict.__ior__`), so it is a use that may change it (security flag 8); one to
+        an item or an attribute (`alias["k"] += ...`) is a store through the name's own use."""
+        unsafe: set[str] = set(self.augmented)
         held: dict[str, set[str]] = {}  # a name -> the names whose value or a part of it it is bound to
         for index, node in enumerate(uses):
             if index % 4096 == 0:

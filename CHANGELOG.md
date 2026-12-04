@@ -98,10 +98,12 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   nothing (`get`, `items`, a string's methods), a reader such as `print`, `len`, `json.dumps` or `console.log`, a logger's
   method on `logging.getLogger(...)` (or a name bound only to it), and `join` or `format` on a string literal. The same method
   on any other receiver (`helper.get(value)`, `cfg.format(value)`), another method, a value returned, stored in an object or
-  passed to any other call may change it; a string or an environment read keeps its value wherever it is passed. A file that
-  reaches its names by their text or its namespace (`globals()`, `locals()`, `vars()`, `exec`, `eval`, `__import__`, the
-  `builtins` module, `sys.modules`, `__main__`, a frame's or a function's globals, `getattr` with a computed name) holds no
-  name read as written. In JavaScript and TypeScript, `console`, `JSON`, `Object` and `String` are readers only while the file
+  passed to any other call may change it, and so does an augmented assignment to any name holding it or a part of it
+  (`alias = value` then `alias += [...]` or `alias |= {...}`, in any function or class body, after a loop, a walrus or an
+  unpacking); a string or an environment read keeps its value wherever it is passed. A file that reaches its names by their
+  text or its namespace (`globals()`, `locals()`, `vars()`, `exec`, `eval`, `__import__`, the `builtins` module,
+  `sys.modules`, `__main__`, a frame's or a function's globals, `getattr` with a computed name) holds no name read as written.
+  In JavaScript and TypeScript, `console`, `JSON`, `Object` and `String` are readers only while the file
   does not bind those names, `join`, `includes` and the like read on a string or array literal only (`logger.info(value)`,
   `helper.includes(value)` may change it), an inline callback of `forEach`, `map`, `filter` and the like reads when its
   parameters only read, `JSON.stringify` with a replacer function may change what it is given, a literal with a getter or

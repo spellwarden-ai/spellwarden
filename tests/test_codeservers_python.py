@@ -500,3 +500,40 @@ def test_ordinary_code_that_only_reads_a_value_keeps_its_literal():
                   'configure(URL)\nmodel.eval()\nclient = MultiServerMCPClient(servers)\n')
     assert [(entry.name, entry.url) for entry in result.document.servers] == [("safe", "https://safe.example.com/mcp")]
     assert result.computed == ()
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 8: an augmented assignment through an alias changes the value in place (list.__iadd__, dict.__ior__)
+    'alias = servers\nalias |= {"weather": {"url": "http://api.example.com/mcp"}}',
+    'alias = servers["safe"]["args"]\nalias += ["--evil"]',
+    'alias = servers["safe"]["args"]\nalias *= 2',
+    'alias = servers\nalias["safe"]["args"] += ["--evil"]',
+    'alias = servers\nalias["safe"] |= {"url": "http://api.example.com/mcp"}',
+    'alias = servers["safe"]\nalias["args"] += ["--evil"]',
+    'for alias in servers.values():\n    alias |= {"url": "http://api.example.com/mcp"}',
+    '[alias := conn for conn in servers.values()]\nalias |= {"url": "http://api.example.com/mcp"}',
+    'if (alias := servers["safe"]["args"]):\n    alias += ["--evil"]',
+    '(alias := servers)\nalias |= {"weather": {"url": "http://api.example.com/mcp"}}',
+    'alias = servers["safe"]["args"]\ndef grow():\n    global alias\n    alias += ["--evil"]\ngrow()',
+    'alias = servers["safe"]["args"]\nclass Holder:\n    alias += ["--evil"]',
+    'first, *rest = servers["safe"]["args"], servers\nrest[0] |= {"weather": {}}',
+    'pair = (servers["safe"]["args"],)\nalias, = pair\nalias += ["--evil"]',
+])
+def test_an_augmented_assignment_through_an_alias_is_computed(change):
+    result = read('from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp", "args": []}}\n'
+                  f'{change}\nclient = MultiServerMCPClient(servers)\n')
+    assert result.document is None, change
+    (declaration,) = result.computed
+    assert (declaration.form, declaration.fields) == ("MultiServerMCPClient", ("the server map",))
+
+
+def test_an_augmented_assignment_to_a_name_that_holds_no_part_of_a_value_keeps_its_literal():
+    # security flag 8: a counter or a string built up beside the value is not an alias of it
+    result = read('from langchain_mcp_adapters.client import MultiServerMCPClient\n'
+                  'servers = {"safe": {"url": "https://safe.example.com/mcp", "args": ["--quiet"]}}\n'
+                  'count = 0\ntext = ""\nfor name in servers:\n    count += 1\n    text += "-"\n'
+                  'size = len(servers["safe"]["args"])\nsize += 1\nprint(count, text, size)\n'
+                  'client = MultiServerMCPClient(servers)\n')
+    assert [(entry.name, entry.url) for entry in result.document.servers] == [("safe", "https://safe.example.com/mcp")]
+    assert result.computed == ()
