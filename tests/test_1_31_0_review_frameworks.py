@@ -189,3 +189,14 @@ def test_f4_a_changed_computed_part_changes_the_declaration_hash():
     before, after = hashes("agent.ts", js), hashes("agent.ts", changed_js)
     assert all(before[name] != after[name] for name in ("crm", "db")), (before, after)
     assert hashes("agent.ts", js.replace("pick(ref)", "pick(  ref)")) == before
+
+
+# --- F5: a star import may rebind any name of the file ---------------------------------------------------------------------
+
+def test_f5_a_star_import_makes_every_name_of_the_file_computed():
+    for star in ("from local_settings import *", "from .local_settings import *"):
+        source = ('from agents.mcp import MCPServerStdio\nPARAMS = {"command": "npx", "args": ["-y", "pinned-server@1.2.3"]}\n'
+                  f'{star}\nserver = MCPServerStdio(params=PARAMS)\ninline = MCPServerStdio(name="i", params={{"command": "uvx"}})\n')
+        result = read_source("agent.py", source.encode())
+        assert result.error is None and [entry.command for entry in result.document.servers] == ["uvx"], star
+        assert result.computed == (ComputedDeclaration(4, "MCPServerStdio", ("params",)),), star

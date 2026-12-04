@@ -416,10 +416,13 @@ class _Module:
                 bound = alias.asname or alias.name.split(".")[0]
                 origin = alias.name if alias.asname else alias.name.split(".")[0]
                 module = alias.name
-            elif node.level or node.module is None:
+            elif alias.name == "*":  # binds names not listed here: a class's own name is then a callee of unclear origin,
+                # and any name bound before it may be rebound (`from local_settings import *`), so no name holds its literal
+                # (review F5), as with `globals()`
+                self.dynamic = True
+                self.imports = self.imports or (not node.level and node.module is not None and framework_module(node.module))
                 continue
-            elif alias.name == "*":  # binds names not listed here: a class's own name is then a callee of unclear origin
-                self.imports = self.imports or framework_module(node.module)
+            elif node.level or node.module is None:
                 continue
             else:
                 bound = alias.asname or alias.name

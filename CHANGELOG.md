@@ -149,6 +149,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   template (`https://mcp.safe.example.com/{tenant}` to `http://mcp.evil.example.net/{tenant}`) or a changed argument
   expression now makes `lock --check` and `scan --locked` report the item changed. Code items are new in 1.31.0, so no
   released lock file changes.
+- A star import in Python (`from local_settings import *`, `from .settings import *`) may rebind any name bound before it, so a
+  file that holds one holds no name read as written, as with `globals()`: the declaration's value is computed and named in
+  `framework_declaration_computed`. Before the review the literal bound before the star import was judged as written.
 
 ### P6-11: exports for runtime wrappers
 
