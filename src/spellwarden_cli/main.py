@@ -162,6 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
                                      parser_class=argparse.ArgumentParser)
     _add_scan(commands)
     _add_version(commands)
+    # 1.31.0 (engine 1.31.0 spec 4.6): listed in the help only. `main` hands `guard ...` to `spellwarden_cli.guard.main` before
+    # parsing (the guard reads its own words with `guardline.parse_guard_args`), and the console entry point
+    # (`spellwarden_cli.entry`) does so without importing this module.
+    commands.add_parser("guard", add_help=False,
+                        help="start an MCP server over stdio and withhold the definitions the lock file does not approve")
     # Tasks 8, 9 and 10 add their sub-parsers below this line.
     from spellwarden_cli import ci  # imported here like the seams of run.py: ci imports main inside run_gitlab
 
@@ -437,9 +442,14 @@ def cmd_scan(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None, *, notices: tuple[Notice, ...] = ()) -> int:
     """`notices`: what a caller in this process says about the run before the scan, which the scan's report carries
     (1.17.0: `ci-run gitlab` and `analyzer_no_key`); never set from the command line."""
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == ["guard"]:  # 1.31.0 (spec 4.6): the guard reads its own words; argparse would refuse `--item`
+        from spellwarden_cli import guard
+
+        return guard.main(words[1:])
     parser = build_parser()
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_args(words)
     except SystemExit as exc:  # argparse exits 2 on a usage error and 0 after --help
         return exc.code if isinstance(exc.code, int) else 2
     args.notices = tuple(notices)

@@ -19,7 +19,7 @@ classifiers = [
 dependencies = ["PyYAML>=6.0", "cryptography>=45.0.0", "packaging>=24.0", "tree-sitter>=0.25", "tree-sitter-javascript>=0.23", "tree-sitter-typescript>=0.23"]
 
 [project.scripts]
-spellwarden = "spellwarden_cli.main:main"
+spellwarden = "spellwarden_cli.entry:main"
 
 [project.urls]
 Homepage = "https://spellwarden.ai"
