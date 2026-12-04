@@ -77,3 +77,36 @@ def test_the_new_text_is_plain():
     new = section() + entry()[:entry().index("### P6-13")]
     for character in ("\u2014", "\u2013", "!"):
         assert character not in new, character
+
+
+def entry_1_31_1() -> str:
+    start = CHANGELOG.index("## 1.31.1 (2026-12-04)")
+    return CHANGELOG[start:CHANGELOG.index("\n## 1.31.0", start)]
+
+
+def test_1_31_1_the_section_and_limits_name_the_ecosystems_the_lookup_does_not_read():
+    text = " ".join(section().split())
+    for needle in ("Since 1.31.1 the manifests and lock files of the ecosystems it does not read are named, never read",
+                   "Go (`go.mod`, `go.sum`, `go.work`, `go.work.sum`)", "Rust (`Cargo.toml`, `Cargo.lock`)", "`*.gemspec`",
+                   "PHP (`composer.json`, `composer.lock`)", "`build.gradle.kts`, `gradle.lockfile`", "`*.csproj`",
+                   "`Directory.Packages.props`", "Swift (`Package.swift`, `Package.resolved`)", "`pubspec.lock`",
+                   "Elixir (`mix.exs`, `mix.lock`)", "Deno (`deno.json`", "Conda (`environment.yml`",
+                   "each such file is one notice `osv_not_looked_up` naming its ecosystem",
+                   "a repository with no manifest at all still reads \"0 of 0 packages ...; no known vulnerabilities\"",
+                   "The exit code does not change", "the root manifest governs those copies",
+                   "At most 50 such notices are written, then one with the count of the rest by ecosystem"):
+        assert needle in text, needle
+    assert "every other ecosystem, and" not in text
+    assert ("Since 1.31.1 a manifest or lock file of an ecosystem the lookup does not read (Go, Rust, Ruby, PHP, Maven and Gradle, "
+            "NuGet, Swift, Dart, Elixir, Deno, Conda) is the notice `osv_not_looked_up` and the lookup is incomplete") in FLAT
+
+
+def test_1_31_1_the_changelog_entry_is_on_top_and_says_rules_are_unchanged():
+    text = " ".join(entry_1_31_1().split())
+    assert CHANGELOG.index("## 1.31.1 (2026-12-04)") < CHANGELOG.index("## 1.31.0 (2026-12-04)")
+    assert CHANGELOG.count("## 1.31.1 (2026-12-04)") == 1
+    for needle in ("Rules version 2026.12.5 (70 rules), unchanged", "\"go.mod: Go modules are not looked up; ...\"",
+                   "SW-CFG-015", "Upgrade note:", "The exit code is unchanged"):
+        assert needle in text, needle
+    for character in ("—", "–", "!"):
+        assert character not in entry_1_31_1(), character

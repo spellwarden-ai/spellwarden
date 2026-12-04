@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.31.1 (2026-12-04)
+
+Rules version 2026.12.5 (70 rules), unchanged: no rule, rule id, title or default severity changes, and no finding is added or
+dropped. A patch of the dependency lookup of 1.31.0 and of the README.
+
+With `--osv` or `--osv-db`, a repository whose only manifest was a `go.mod` read "0 of 0 packages in 0 files looked up ...; no
+known vulnerabilities" and `dependencies.complete: true`, although the lookup reads npm and PyPI only and never read the file. Now
+the manifests and lock files of the ecosystems the lookup does not read are named: Go (`go.mod`, `go.sum`, `go.work`,
+`go.work.sum`), Rust (`Cargo.toml`, `Cargo.lock`), Ruby (`Gemfile`, `Gemfile.lock`, `gems.rb`, `gems.locked`, `*.gemspec`), PHP
+(`composer.json`, `composer.lock`), Java, Kotlin and Scala (`pom.xml`, `build.gradle`, `build.gradle.kts`, `gradle.lockfile`,
+`libs.versions.toml`, `build.sbt`), .NET (`*.csproj`, `*.fsproj`, `*.vbproj`, `packages.config`, `packages.lock.json`,
+`Directory.Packages.props`), Swift (`Package.swift`, `Package.resolved`), Dart and Flutter (`pubspec.yaml`, `pubspec.lock`), Elixir
+(`mix.exs`, `mix.lock`), Deno (`deno.json`, `deno.jsonc`, `deno.lock`) and Conda (`environment.yml`, `environment.yaml`,
+`conda-lock.yml`). Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod: Go modules are not looked up; ...") and
+the lookup is incomplete, so no report says "no known vulnerabilities" while one exists; a repository with no manifest at all
+still reads "0 of 0 packages ...; no known vulnerabilities". A copy below the directory where its own ecosystem keeps vendored or
+built copies (`vendor` for Go, PHP, Ruby and Rust, `deps` and `_build` for Elixir, `target` for Rust and Maven, and the others the
+README lists) is not named, since the root manifest governs it, and neither is one below `node_modules`, `.venv`, `venv` or
+`__pycache__`. At most 50 such notices are written, then one with the count of the rest by ecosystem. The notices are free text:
+the report schema, the hosted contract and connected mode do not change, SW-DEP findings are unaffected, and the baseline judges
+each file as before (these files hold no SW-DEP finding).
+
+README: the "Judged by" column of the table under "What a scan reads" names SW-CFG-015 (since 1.25.0) for the MCP client
+configuration files and for the servers of Codex's and Gemini CLI's configuration, as it did for framework code; a test now keeps
+the column equal to the registry's configuration rules. "Known vulnerabilities" and "Limits" describe the ecosystems above.
+
+Upgrade note: a repository with Go, Rust, Ruby, PHP, Maven or Gradle, .NET, Swift, Dart, Elixir, Deno or Conda manifests now gets
+these notices and an incomplete lookup under `--osv` or `--osv-db`. The exit code is unchanged, and a scan without either option
+is unchanged apart from the version string.
+
 ## 1.31.0 (2026-12-04)
 
 Rules version 2026.12.5 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code

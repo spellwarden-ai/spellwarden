@@ -1,4 +1,6 @@
-"""The current release is 1.31.0, in which a scan also reads the MCP servers declared in agent framework code and SW-CFG-013 makes
+"""The current release is 1.31.1, in which a scan with `--osv` or `--osv-db` names each manifest of an ecosystem the lookup does not
+read (Go, Rust, Ruby, PHP, Maven and Gradle, NuGet, Swift, Dart, Elixir, Deno, Conda) in a notice and the lookup is incomplete, never
+"no known vulnerabilities" (rules version 2026.12.5, unchanged, 70 rules); 1.31.0 made a scan also read the MCP servers declared in agent framework code and SW-CFG-013 makes
 no finding on such a server part of which is computed, and a scan with `--osv` or `--osv-db` reports known vulnerabilities and
 malicious packages with the two new rules SW-DEP-001 and SW-DEP-002 (rules version 2026.12.5, 70 rules); 1.30.1 made connected mode
 identify a skill with a linked folder as the hosted registry does, the text, Markdown and HTML reports link the report forms, five
@@ -45,7 +47,7 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.31.0"
+    assert __version__ == "1.31.1"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
     assert RULES_VERSION == "2026.12.5"
     assert len(RuleSet.baseline()) == 70
