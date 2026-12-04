@@ -1,9 +1,11 @@
 """The current release is 1.31.0, in which a scan also reads the MCP servers declared in agent framework code and SW-CFG-013 makes
 no finding on such a server part of which is computed, and a scan with `--osv` or `--osv-db` reports known vulnerabilities and
-malicious packages with the two new rules SW-DEP-001 and SW-DEP-002 (rules version 2026.12.4, 70 rules); 1.30.0 made the skill rules drop more
-false findings on structural facts, read five shapes they missed, a link above an instruction folder an error unless
-`--follow-links` reads it and identical skills get one lint note (rules version 2026.12.3); 1.29.1 made a finding a marker lowered
-fail every threshold at the severity it had, a negation lower only a
+malicious packages with the two new rules SW-DEP-001 and SW-DEP-002 (rules version 2026.12.5, 70 rules); 1.30.1 made connected mode
+identify a skill with a linked folder as the hosted registry does, the text, Markdown and HTML reports link the report forms, five
+rules read forms they missed and an instruction file that is a link to a link an error unless `--follow-links` reads it (rules
+version 2026.12.4, 68 rules); 1.30.0 made the skill rules drop more false findings on structural facts, read five shapes they
+missed, made a link above an instruction folder an error unless `--follow-links` reads it and gave identical skills one lint note
+(rules version 2026.12.3); 1.29.1 made a finding a marker lowered fail every threshold at the severity it had, a negation lower only a
 phrase it governs and judged more symbolic links (rules version 2026.12.2); 1.29.0 made the skill rules drop
 or lower the false findings they gave vendor skill repositories (rules version 2026.12.1); 1.28.0 read an executable file whose first line starts with `#!` as a script even as Markdown
 and the command's reports group the findings in tests and fixtures (rules version 2026.11.12); 1.27.0 made SW-SKL-010 report
@@ -45,7 +47,7 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 def test_the_versions():
     assert __version__ == "1.31.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.4"
+    assert RULES_VERSION == "2026.12.5"
     assert len(RuleSet.baseline()) == 70
 
 
@@ -296,12 +298,12 @@ def test_the_changelog_has_the_1_24_0_entry_above_1_23_0():
         assert character not in raw
 
 
-def test_the_changelog_has_the_1_31_0_entry_above_1_30_0():
+def test_the_changelog_has_the_1_31_0_entry_above_1_30_1():
     """P5-2 (review B10): the analyzer's retry, span placement and request change, with the library names the hosted product
     adopts; the orchestrator sets the date and the version when the release is tagged."""
     text = (PYPROJECT.parent / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert text.index("## 1.31.0 (") < text.index("## 1.30.0 (")
-    raw = text[text.index("## 1.31.0 ("):text.index("## 1.30.0 (")]
+    assert text.index("## 1.31.0 (") < text.index("## 1.30.1 (") < text.index("## 1.30.0 (")
+    raw = text[text.index("## 1.31.0 ("):text.index("## 1.30.1 (")]
     entry = " ".join(raw.split())
     for needle in ("Analyzer version 2", "`analyzer.should_retry`", "`analyzer.retry_request`", "`analyzer.SPAN_LINE_SEARCH`",
                    "`analyzer.RETRY_TEMPERATURE`", "`retry_reason`", "once at most", "costs at most two calls to the endpoint",

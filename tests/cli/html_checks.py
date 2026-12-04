@@ -1,13 +1,15 @@
 """What every test of the HTML report (1.18.0) checks: the document is inert (`inert_problems`: no script, no event attribute, no
 external asset, no form, no frame, no image, one style in the head without `url(`, the Content-Security-Policy meta, links only to
-`#` anchors, the tagged rule pages and, since 1.31.0, the osv.dev record of an advisory whose id is an OSV id, attributes only the
-scanner's own), and it holds every finding, notice and error the JSON report holds (`missing_from_html`)."""
+`#` anchors, the tagged rule pages, since 1.30.1 the one address of the report forms (`report_link.REPORT_PAGE`, compared whole)
+and, since 1.31.0, the osv.dev record of an advisory whose id is an OSV id, attributes only the scanner's own), and it holds every
+finding, notice and error the JSON report holds (`missing_from_html`)."""
 from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
 
 from spellwarden_cli import escape
+from spellwarden_cli.output.report_link import REPORT_PAGE
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_LINK = re.compile(r"https://spellwarden\.ai/docs/rules/sw-(skl|mcp|cfg|reg|a2a|dep)-[0-9]{3}"
@@ -80,7 +82,7 @@ def inert_problems(text: str) -> list[str]:
             elif name not in ALLOWED_ATTRIBUTES:
                 problems.append(f"attribute {name} on {tag}")
             elif (name == "href" and not value.startswith("#") and RULE_LINK.fullmatch(value) is None
-                  and ADVISORY_LINK.fullmatch(value) is None):
+                  and ADVISORY_LINK.fullmatch(value) is None and value != REPORT_PAGE):
                 problems.append(f"link to {value!r}")
             elif name == "class" and re.fullmatch(r"[a-z0-9 -]+", value) is None:
                 problems.append(f"class {value!r}")

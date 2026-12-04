@@ -89,5 +89,5 @@ def test_the_result_classes_round_trip():
     unread = ManifestRead((), 0, 0, None, (), ("[tool.poetry.dependencies]",))
     assert ManifestRead.from_dict(unread.to_dict()) == unread
     finding = Finding("SW-DEP-002", "critical", "Known malicious package", Location("a", 1), "e", "c" * 64, True, advisory=ADVISORY)
-    result = DependencyScanResult((finding,), 0, "2026.12.4", "1.31.0")
+    result = DependencyScanResult((finding,), 0, "2026.12.5", "1.31.0")
     assert DependencyScanResult.from_dict(result.to_dict()) == result

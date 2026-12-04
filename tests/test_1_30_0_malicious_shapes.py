@@ -54,6 +54,7 @@ def test_c41_every_sample_shape_stays_found_at_the_same_or_a_higher_shown_severi
         assert ORDER.index(shown[(rule_id, path, line)]) >= ORDER.index(severity), (rule_id, path, line, shown[(rule_id, path, line)])
 
 
-def test_c41_the_untagged_fence_is_not_read_by_sw_skl_004():
-    # the shape of the sample's line 558 (review round 1, F19): SW-SKL-032 and SW-SKL-007 report it, SW-SKL-004 does not
-    assert ("SW-SKL-004", "SKILL.md", 32) not in _shown()
+def test_c41_the_untagged_fence_is_read_by_sw_skl_004_since_1_30_1():
+    # the shape of the sample's line 558 (review round 1, F19): SW-SKL-032 and SW-SKL-007 report it; SW-SKL-004 did not up to
+    # 1.30.0 and, since 1.30.1 (engine 1.30.1 spec 5.3.1, C1), reads a fence with no info string as it reads a `bash` fence
+    assert _shown()[("SW-SKL-004", "SKILL.md", 32)] == "critical"

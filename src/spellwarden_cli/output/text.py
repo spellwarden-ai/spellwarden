@@ -10,6 +10,7 @@ from collections import Counter
 from spellwarden_cli import clients, instruction_files, presets
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
+from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, split_in_tests
@@ -244,7 +245,7 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
     return lines
 
 
-def render(report: Report) -> str:
+def render(report: Report, *, report_link: bool = False) -> str:
     lines: list[str] = []
     if report.connected is None:
         lines.extend(connected_lines(report))  # the first line says that connected mode was not used
@@ -300,6 +301,8 @@ def render(report: Report) -> str:
                      + ("; incomplete: see the errors above" if report.errors else ""))
     else:
         lines.append(_summary(report))
+    if report_forms.shown(report, report_link):  # 1.30.1 (spec 5.2): right after the summary line
+        lines.append(f"{report_forms.REPORT_PROMPT} {report_forms.REPORT_PAGE}")
     if report.connected is not None:
         lines.extend(connected_lines(report))
     return log_lines("\n".join(lines) + "\n")

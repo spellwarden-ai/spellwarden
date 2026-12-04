@@ -113,6 +113,143 @@ def package_sha256(files: Mapping[str, bytes]) -> str:
     return canonical_sha256(files)
 
 
+# --- directory links: the folded identity of a package (1.30.1) -------------------------------------------------------
+
+# 1.30.0 (engine 1.30.0 spec 5.19, C2): the first line of `link_digest_input`, versioned so a later form can be told apart.
+# Moved here from `spellwarden_cli.archive_links` in 1.30.1 (engine 1.30.1 spec 5.1.2), unchanged; that module re-exports it.
+DIGEST_HEADER = "spellwarden-directory-links/1"
+_LINE_BREAKS = ("\t", "\n", "\r")
+_DRIVE = re.compile(r"^[A-Za-z]:")
+
+
+def is_plain_path(name: str, scope: str) -> bool:
+    """A relative path of plain segments, under `scope` when one is named (never the scope itself). Moved here from
+    `spellwarden_cli.archive_links._plain` in 1.30.1, unchanged."""
+    if not name or name.startswith("/") or "\\" in name or "\x00" in name or _DRIVE.match(name):
+        return False
+    if any(part in ("", ".", "..") for part in name.split("/")):
+        return False
+    return not scope or name.startswith(scope + "/")
+
+
+def link_digest_input(files: Mapping[str, bytes], links: Sequence[tuple[str, str]], *, root: str = "") -> bytes:
+    """1.30.0 (engine 1.30.0 spec 5.19, C2): the bytes a host folds into a package hash, so that a change behind an archive's
+    accepted directory links changes the hash. `files` and `links` are what `unpack_zip(..., directory_links=found)` returned
+    (pass the links `judge` accepted), `root` the same `root`. UTF-8 text: the line `spellwarden-directory-links/1`, then for each
+    link in code-point order of its path, then of its target path (review 2, F-k: a link path given twice is deterministic), the
+    line `link<TAB>link path<TAB>target path<TAB>n`, then for each of the `n` files of `files` below the target (any depth), in
+    code-point order of the path below the target, the line `file<TAB>path below the target<TAB>size<TAB>sha256 hex`; each line
+    ends with a line feed. A target no file lies under has `n` = 0. The lines carry the link and target paths as given, `root`
+    included (`pkg/.agents/skills`), so a host passes the same `root` it scans with and the same paths give the same bytes. A path
+    holding a tab, a line feed or a carriage return, a link or target that is not a plain relative path under `root`, and a link
+    whose target is a file of `files` are a `ValueError` naming it. Deterministic and pure: it reads nothing from disk and runs no
+    discovery. Moved here from `spellwarden_cli.archive_links` in 1.30.1 (engine 1.30.1 spec 5.1.2), unchanged; that module
+    re-exports this very function."""
+    scope = root.strip("/")
+    out = [DIGEST_HEADER + "\n"]
+    for link, target in sorted(links):
+        for name in (link, target):
+            if any(mark in name for mark in _LINE_BREAKS):
+                raise ValueError(f"path holds a tab, a line feed or a carriage return: {name!r}")
+            if not is_plain_path(name, scope):
+                raise ValueError(f"link or target outside the scan root or not a plain relative path: {name!r}")
+        if target in files:
+            raise ValueError(f"link {link!r} names a file, not a directory: {target!r}")
+        prefix = target + "/"
+        below = sorted((path[len(prefix):], content) for path, content in files.items() if path.startswith(prefix))
+        out.append(f"link\t{link}\t{target}\t{len(below)}\n")
+        for rest, content in below:
+            if any(mark in rest for mark in _LINE_BREAKS):
+                raise ValueError(f"path holds a tab, a line feed or a carriage return: {prefix + rest!r}")
+            out.append(f"file\t{rest}\t{len(content)}\t{hashlib.sha256(content).hexdigest()}\n")
+    try:
+        return "".join(out).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"a path cannot be written as UTF-8: {exc.object[exc.start:exc.end]!r}") from None
+
+
+def fold(base: str, digest_input: bytes) -> str:
+    """1.30.1 (engine 1.30.1 spec 5.1.1): a hash with the digest input of a package's directory links folded in, as the hosted
+    registry computes it: SHA-256 of `base` (64 hex digits, ASCII), a line feed and `digest_input`."""
+    return hashlib.sha256(base.encode("ascii") + b"\n" + digest_input).hexdigest()
+
+
+class LinkRefused(ValueError):
+    """1.30.1 (spec 5.1.2): a package whose directory links cannot be hashed. `link` is the link's path as the caller gave it
+    (scan-root relative); `why` is `"link_name"` (the digest cannot be written: a tab, line feed or carriage return in a name,
+    a target that is a file) or `"uncovered"` (the identity would leave the link or what it names uncovered, or the link or its
+    target is not a plain relative path under the package's root)."""
+
+    def __init__(self, link: str, why: str, message: str) -> None:
+        super().__init__(message)
+        self.link = link
+        self.why = why
+
+
+@dataclass(frozen=True, slots=True)
+class PackageHashes:
+    sha256: str  # the scan hash: `canonical_sha256` of the files under the root, relative to it, links folded in
+    package_sha256: str | None  # the identity; None when the package is unhashable (a `SKIP_DIRS` directory)
+
+
+def _folded(base: str, files: Mapping[str, bytes], links: Sequence[tuple[str, str]], prefix: str) -> str:
+    """`fold(base, link_digest_input(files, links relative to prefix))`; a `ValueError` of the digest is `LinkRefused` naming the
+    first link that fails alone, or the first link when none does."""
+    relative = [(link[len(prefix):], target[len(prefix):]) for link, target in links]
+    try:
+        return fold(base, link_digest_input(files, relative))
+    except ValueError as exc:
+        for (link, _target), pair in zip(links, relative, strict=True):
+            try:
+                link_digest_input(files, [pair])
+            except ValueError as alone:
+                raise LinkRefused(link, "link_name", f"directory link {link!r} cannot be hashed: {alone}") from None
+        raise LinkRefused(links[0][0], "link_name", f"directory link {links[0][0]!r} cannot be hashed: {exc}") from None
+
+
+def package_hashes(files: Mapping[str, bytes], root: str, nested_roots: Iterable[str],
+                   links: Sequence[tuple[str, str]]) -> PackageHashes:
+    """1.30.1 (engine 1.30.1 spec 5.1.1, 5.1.2): the scan hash and the identity of the skill package at `root` ("" for the
+    top) with the accepted directory links `links` (`(link, target directory)`, scan-root paths like the keys of `files`)
+    folded in, exactly as the hosted registry computes them, so that the connected gate and the registry agree. Names are
+    relative to the root, so the same skill at `skills/x` and at the top of an archive has the same hashes.
+
+    Scan hash: `canonical_sha256` of the files under `root`, relative to it; with links, `fold` of it and `link_digest_input`
+    of those files and every link. Identity: None when `package_files` finds the package unhashable; else `package_sha256` of
+    `package_files(...)`, and with links that are not under a nested skill root (those belong to the nested skill) `fold` of
+    it and `link_digest_input` of the identity's files and those links. A link the identity would leave uncovered
+    (`package_files` drops a file at the link's path or a file directly in its target: `.git/`, `__MACOSX/`, the lock,
+    `.DS_Store`, a `SKIP_DIRS` segment, a nested skill) refuses the package, never a hash without it. Raises `LinkRefused`:
+    `uncovered` for such a link and for a link or target that is not a plain relative path under `root` (checked first),
+    `link_name` when a digest cannot be written. With no link, the hosted no-link values. Pure."""
+    scope = root.strip("/")
+    prefix = f"{scope}/" if scope else ""
+    nested = tuple(nested_roots)
+    ordered = sorted(links)
+    for link, target in ordered:
+        for name in (link, target):
+            if not is_plain_path(name, scope):
+                raise LinkRefused(link, "uncovered", f"directory link {link!r}: {name!r} is not a plain relative path under "
+                                                     f"{scope or 'the root'}")
+    scan_files = {path[len(prefix):]: content for path, content in files.items() if path.startswith(prefix)}
+    base = canonical_sha256(scan_files)
+    sha256 = _folded(base, scan_files, ordered, prefix) if ordered else base
+    identified = package_files(files, scope, nested)
+    if identified.unhashable:
+        return PackageHashes(sha256, None)
+    base = package_sha256(identified.files)
+    inner = tuple(f"{nested_root.strip('/')}/" for nested_root in nested if nested_root.strip("/"))
+    owned = [(link, target) for link, target in ordered if not link.startswith(inner)]
+    for link, target in owned:
+        if not package_files({link: b""}, scope, nested).files or not package_files({f"{target}/x": b""}, scope, nested).files:
+            raise LinkRefused(link, "uncovered", f"directory link {link!r} sits on or points at a path the package "
+                                                 "identity leaves out (.git, __MACOSX, the lock file, .DS_Store, a dependency "
+                                                 "directory or a nested skill)")
+    if not owned:
+        return PackageHashes(sha256, base)
+    return PackageHashes(sha256, _folded(base, identified.files, owned, prefix))
+
+
 # --- remote servers ------------------------------------------------------------------------------------------------
 
 _DEFAULT_PORTS = {"https": 443, "http": 80}

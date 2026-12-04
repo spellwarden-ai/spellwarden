@@ -312,7 +312,8 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
         sub.add_argument("--as-of", type=commands.iso_date, dest="as_of", metavar="YYYY-MM-DD",
                          help="The evaluation date (default: today in UTC).")
         sub.add_argument("--follow-links", action="store_true", dest="follow_links",
-                         help="Follow a linked directory in an instruction folder, as `scan --follow-links` does.")
+                         help="Follow a linked directory in an instruction folder and an instruction file that is a link to "
+                              "a link, as `scan --follow-links` does.")
         sub.add_argument("--osv-db", metavar="DIR", dest="osv_db", default=None,
                          help="Look the dependencies up in the offline OSV database in DIR, as `scan --osv-db` does, so SW-DEP "
                               "findings can be accepted and kept; no network call.")

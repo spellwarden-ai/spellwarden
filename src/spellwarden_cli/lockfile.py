@@ -396,7 +396,8 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     mode.add_argument("--probe", action="store_true", help="Also probe the configured remote servers (public https only) "
                       "and pin the hashes of the tool lists they send.")
     parser.add_argument("--follow-links", action="store_true", dest="follow_links",
-                        help="Follow a linked directory in an instruction folder, as `scan --follow-links` does.")
+                        help="Follow a linked directory in an instruction folder and an instruction file that is a link to a "
+                             "link, as `scan --follow-links` does.")
     parser.add_argument("--approve", action="append", default=[], metavar="ITEM",
                         help="Start the configured stdio server ITEM (such as .mcp.json#orders), read what it sends and pin "
                              "each definition for spellwarden guard; repeat for more servers. Not with --check.")

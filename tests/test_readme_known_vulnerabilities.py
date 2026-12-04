@@ -20,7 +20,7 @@ def section() -> str:
 
 def entry() -> str:
     start = CHANGELOG.index("## 1.31.0 (unreleased)")
-    return CHANGELOG[start:CHANGELOG.index("\n## 1.30.0", start)]
+    return CHANGELOG[start:CHANGELOG.index("\n## 1.30.1", start)]
 
 
 def test_the_section_says_what_is_read_how_and_what_is_sent():
@@ -65,7 +65,7 @@ def test_the_changelog_has_the_p6_8_sub_section_under_the_one_heading():
     text = " ".join(entry().split())
     assert CHANGELOG.count("## 1.31.0 (unreleased)") == 1 and "### P6-8: known vulnerabilities and malicious packages" in entry()
     assert entry().index("### P6-8") < entry().index("### P6-13")
-    for needle in ("Rules version 2026.12.4 (70 rules)", "`SW-DEP-001` Dependency with a known vulnerability",
+    for needle in ("Rules version 2026.12.5 (70 rules)", "`SW-DEP-001` Dependency with a known vulnerability",
                    "`SW-DEP-002` Known malicious package", "`dependencies_limit`", "`osv_db_unusable`",
                    "`dependency_findings_not_uploaded`", "`packaging` (Apache-2.0 OR BSD-2-Clause)", "the `cvss` package (LGPL) is not used",
                    "without either it makes no network call"):

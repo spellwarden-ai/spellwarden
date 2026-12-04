@@ -131,7 +131,7 @@ def test_each_rule_has_its_preset_row_and_no_preset_moves_a_dependency_finding()
     assert rows == {"SW-DEP-001": ("high", "high"), "SW-DEP-002": ("critical", "critical")}
     bare = record("GHSA-sw00-test-0060", "sw-fixture-left", ranges=[semver(("introduced", "1.0.0"))])
     (finding,) = offline([dep("sw-fixture-left", "1.2.0")], bare).findings
-    report = Report(scanner_version="1.31.0", rules_version="2026.12.4", as_of="2026-12-03", fail_on="high", items=(),
+    report = Report(scanner_version="1.31.0", rules_version="2026.12.5", as_of="2026-12-03", fail_on="high", items=(),
                     findings=(ReportFinding(finding, "package-lock.json"),), probes=(), lock=LockState(), notices=(), errors=(),
                     repo_prefix=None, rules=RULES)
     for name in ("strict", "low-noise"):

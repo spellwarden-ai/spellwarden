@@ -2,8 +2,8 @@
 
 ## 1.31.0 (unreleased)
 
-Rules version 2026.12.4 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
-declare (P6-13); a repository without such code gets the report of 1.30.0 apart from the version strings. With `--osv` or `--osv-db`
+Rules version 2026.12.5 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
+declare (P6-13); a repository without such code gets the report of 1.30.1 apart from the version strings. With `--osv` or `--osv-db`
 a scan also reports known vulnerabilities and malicious packages among the npm and PyPI packages a repository pins or a server
 launches (P6-8, two new rules); without either it makes no network call and reports nothing of them. The model-assisted analyzer
 (`--analyze`) is improved and its rates are published for the first time (P5-2, analyzer version 2).
@@ -236,6 +236,89 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
   `scripts/analyzer_samples.py` (new, development only) writes one set of the rule benchmark from its cache as skill directories
   and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
   that disagrees is refused.
+
+## 1.30.1 (2026-12-04)
+
+Rules version 2026.12.4 (68 rules): the follow-ups of 1.30.0. Connected mode identifies a skill with a linked folder as the hosted
+registry does, the text, Markdown and HTML reports link the report forms, five rules read forms they missed, and an instruction
+file that is a link to a link is an error unless `--follow-links` reads it. This release adds findings and drops none. Rule ids,
+titles and default severities do not change.
+
+Connected mode and the engine: `spellwarden_scan.identity.package_hashes(files, root, nested_roots, links)` is new. It returns the
+scan hash and the identity of a skill package with its accepted directory links folded in, exactly as the hosted registry computes
+them: names relative to the skill's folder, `identity.fold(base, link_digest_input(...))`, a link under a nested skill root folded
+into the scan hash only. A link the identity would leave uncovered (at or to `.git`, `__MACOSX`, the lock file, `.DS_Store`, a
+dependency directory or a nested skill), a link or target that is no plain relative path under the root, and a name that cannot be
+written raise `identity.LinkRefused`, a `ValueError` with `link` and `why` (`uncovered`, `link_name`). `link_digest_input` and
+`DIGEST_HEADER` moved into `spellwarden_scan.identity`; `spellwarden_cli.archive_links` re-exports the same objects.
+`scan_skill_package(..., directory_links=...)` returns the two folded hashes; without the keyword its result is as before, byte
+for byte. The registry gate identifies a skill with an accepted directory link by the folded identity, where 1.29.0 to 1.30.0 made
+it `unhashable` (`SW-REG-003`): such a skill is now judged by the registry (admitted, or `SW-REG-001` until it is), and an
+`SW-REG-003` baseline entry for it goes unused (`baseline prune` lists it). A link the identity cannot hash keeps the skill
+`unhashable`, naming the link. Under `--analyze` an `analysis` entry's `package_sha256` is the same folded identity (`null` when
+it cannot be computed), while the analyzer cache stays keyed by the hash of the package's files, so every cached result is still
+used. A skill without such a link keeps every value byte for byte. The lock keeps its 1.29.0 form: it already hashes every file
+behind an accepted link, each a member of the package at its own path, and the link's target text, so no lock turns stale and none
+needs `spellwarden lock` again.
+
+Reports: the text, Markdown and HTML reports end their findings with one line (owner decision of 2026-12-03), `False alarm or
+miss? Report it: https://github.com/spellwarden-ai/spellwarden/issues/new/choose`: after the summary line in text, above the last
+line in Markdown (the badge offer still comes last, and the comment still leaves it out), at the end of the HTML report, whose
+only links are now the rule pages and this one address. `--no-invite` leaves it out of all three; `--quiet` does not; `scan
+--user` writes it, an inventory does not. JSON, SARIF, GitLab Code Quality, CycloneDX and the upload are unchanged. `text.render`
+and `html.render` take a keyword `report_link` and `MarkdownLinks` a field `report`, both False by default, so a library caller's
+reports are unchanged. The `--no-invite` help says so.
+
+Added, each through a matcher private to the rule (the shared matchers of the hooks guard, the gateway exports, SW-CFG-007 and
+SW-SKL-032 are unchanged):
+- SW-SKL-004: a decode-and-run in a fenced block with no info string and in an indented code block of a Markdown file (after a
+  blank line, the front matter or the start of the file, never inside a list), and PowerShell's `[Convert]::FromBase64String(...)`
+  with `iex`, `Invoke-Expression` or `[scriptblock]::Create` in every reading; critical, malicious, once per line.
+- SW-SKL-007: `iex $(irm <url>)`, `iex "$(irm <url>)"`, `Invoke-Expression -Command (irm <url>)` and a script block made from
+  fetched text (`& ([scriptblock]::Create((irm <url>)))`, `. ([scriptblock]::Create((iwr <url>).Content))`), each name read as a
+  word, and a script block run with arguments (`iex "& { $(irm <url>) } -RunAsAdmin"`); `curl`, `wget`, `curl.exe` and
+  `wget.exe` are fetch words too as the first word inside the parenthesis (`iex $(curl.exe -s <url>)`), so prose that names
+  `iex (Invoke-Expression)` and later `curl` stays quiet, as does the Elixir prompt `iex(1)>`.
+- SW-CFG-005: a hook command read with the skill rules' PowerShell forms (`powershell -c "irm <url> | iex"`, `pwsh -Command "iex
+  (irm <url>)"`, `pwsh -c "iex $(irm <url>)"`) as a plain search; every 1.30.0 finding stays. Not measured: the benchmark measures
+  the skill rules.
+- SW-MCP-011 and SW-A2A-014: an instruction written in Unicode tag characters in a tool description, a prompt, a resource, a
+  resource template or the server's instructions, and in an agent card's text, decoded by the one decoder SW-SKL-001 uses
+  (`normalise.decode_tags`) and read with the same matchers and severities; the evidence starts "Decoded from Unicode tag
+  characters: ", the fingerprint stays over the text as written, and SW-A2A-014's `hidden` finding stays. Not measured.
+- SW-SKL-005: `codex features enable codex_hooks`, with other feature names, flags before or after, quoted word by word or as a
+  whole command (`sh -c "..."`, an argument list), through `npx @openai/codex` or `@openai/codex@latest`, `codex.ps1`, a Windows
+  path to the program (`C:\tools\codex.exe`), a redirect beside a word, and continued over lines with
+  a backslash (reported once, at the command's first line).
+
+Symbolic links: an instruction file that is a symbolic link to another link of the file set (`CLAUDE.md -> docs/mid.md ->
+real.md`) is the error `unsafe_path` at the instruction file and an incomplete scan (exit 2), where 1.30.0 passed with the notice
+`symlink_skipped` and the content unread. `--follow-links` reads a chain that stays inside the scan root and ends at a regular
+file within the instruction file and eight further links, under the instruction file's path; a chain that leaves the scan root,
+loops, is longer or ends at a directory or a missing name stays the error with the argument, and its message says so; one that
+ends at a file over 10 MiB is the error `unreadable`. The other links of a chain keep their own notice or error. A chain that ends
+at an instruction file the scan reads whole at its own path (`.github/copilot-instructions.md -> ../CLAUDE.md -> AGENTS.md`)
+leaves nothing unread and stays the notice `symlink_skipped`, exit 0, as on 1.30.0; so does a chain whose next link is itself an
+instruction file the scan reads (`CLAUDE.md -> AGENTS.md -> docs/ai.md`, read as `AGENTS.md`); one that ends inside a skill stays
+the error. A repository whose instruction file is a link to a link ends with exit 2 until the link is replaced, followed with
+`--follow-links` (give `lock`, `lock --check`, `scan --locked` and `baseline` the same argument) or left out with `exclude`. The
+`--follow-links` help of `scan`, `lock` and `baseline` says so.
+
+`scripts/community_corpus.py` reads `### ` headings without a regex, with the same results: a heading line with a 65 KB run of
+spaces took about 70 seconds.
+
+Also left out: each skill's hashes on the items of the command's JSON report; for SW-SKL-004, fences tagged `text`, `console`,
+`output` or another word outside the code languages, indented content inside a list item (and below a `- - -` rule, read as a list
+marker), prose outside code spans and a PowerShell decode and `iex` on separate lines (`$b = [Convert]::FromBase64String(...)`
+then `iex $s`); for SW-SKL-007, fetched text kept in a variable or a pipeline before `iex` (`$s = irm <url>; iex $s`, `irm <url> |
+% { iex $_ }`, `iwr <url> | Select-Object -Expand Content | iex`), `iex @(irm <url>)` and `-Command:(irm <url>)`; for SW-CFG-005,
+`powershell -EncodedCommand`, and the PowerShell forms in the hooks guard and the gateway exports; tag-character decoding in the
+Kong and Zuplo exports; for SW-SKL-005, a flag with a separate value between `features` and `enable` (`codex features --profile p
+enable codex_hooks`) and `-c profiles.<p>.features.codex_hooks=true`; `--follow-links` for chains inside skill or plugin packages,
+configuration documents and agent cards, and `scan --user`.
+
+Rule benchmark: no rate got worse than in 1.30.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.30.0 (2026-12-03)
 

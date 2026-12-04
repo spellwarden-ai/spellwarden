@@ -108,6 +108,9 @@ class SkillPackage:
     # 1.13.0 (Phase 3 batch 1 spec 10.2): the instruction files this skill owns, scan-root paths, which its scan reads as
     # Markdown whatever their suffix (a `.mdc`, `.cursorrules` or `.windsurfrules` file); empty with `instructions: false`
     markdown: frozenset[str] = frozenset()
+    # 1.30.1 (engine 1.30.1 spec 5.1.4): for each accepted directory link of `links`, the directory of the file set it names,
+    # both scan-root paths (`_Resolution.directory`); `skill_identity.skill_hashes` folds them into the identity
+    directories: dict[str, str] = field(default_factory=dict, hash=False)
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""
@@ -1364,7 +1367,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     skill_directories = frozenset(skill.path for skill in skills)
     linked = (_linked_files(builder, _linked_directories(builder, skill_directories, plugin_dirs))
               if instructions and follow_links else {})
-    instruction_list = _instruction_files(builder, skill_directories, plugin_dirs, linked) if instructions else []
+    instruction_list = (_instruction_files(builder, skill_directories, plugin_dirs, linked, follow_links=follow_links)
+                        if instructions else [])
     if instructions:
         # an instruction file inside a skill is scanned by that skill, once (one owner per file), and read as Markdown there
         # as it would be on its own: otherwise a root SKILL.md would turn the Markdown rules off for every rule file
@@ -1473,7 +1477,7 @@ def _plugin_instruction(path: str, plugin_dirs: Mapping[str, str]) -> tuple[str,
 
 
 def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: Mapping[str, str],
-                       linked: Mapping[str, str] | None = None) -> list[InstructionFile]:
+                       linked: Mapping[str, str] | None = None, *, follow_links: bool = False) -> list[InstructionFile]:
     """The instruction files of the file set (Phase 3 batch 1 spec 10.2, 10.3), in path order, at most
     `instruction_files.MAX_FILES`, root places first (the error `instructions_limit` counts the rest, which are not read).
     Since 1.20.0 also the commands and agents of a local plugin directory that no format names (`_plugin_instruction`), which
@@ -1482,8 +1486,9 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
     and named by their linked path, ordered by it like every other (7.20.4).
     A symbolic link at one of these names is followed when it can be, as at the names of a configuration file; one that cannot
     be followed is the notice
-    `symlink_skipped` it was on 1.12.0, never an error. A rule file whose front matter cannot be read still scans and has the
-    notice `instructions_front_matter`."""
+    `symlink_skipped` it was on 1.12.0, never an error, except a link to another link of the file set (1.30.1, engine 1.30.1
+    spec 5.4: `_instruction_chain`), which is the error `unsafe_path` unless `follow_links` (`--follow-links`) reads the chain.
+    A rule file whose front matter cannot be read still scans and has the notice `instructions_front_matter`."""
     # Past the limit, the files an agent reads at the root of the repository come first (`instruction_files.loaded_first`),
     # then the rest shallowest first: decoys anywhere in the tree cannot push the root `AGENTS.md`, `CLAUDE.md` or a root
     # Cursor or Windsurf rule out of the scan. What is read is then handled in path order.
@@ -1507,10 +1512,20 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
                                      f"scanner reads at most {limit} per scan root, so the scan is incomplete; leave directories "
                                      "out with `exclude` in .spellwarden/config.yml"))
     found: list[InstructionFile] = []
+    # 1.30.1 (final review r0:F1, the Fable review): the instruction files this scan judges at their own path, regular files and
+    # links alike; a chain whose next link is one of them, or that ends at a regular one, leaves nothing unread
+    # (that file is judged, or is its own error), so `_instruction_chain` keeps the notice of 1.19.0 for it instead of the error
+    judged = frozenset(path for path in chosen[:limit] if candidates[path][2] == path)
+    scanned = frozenset(path for path in judged if path in builder.entries)
     for path in sorted(chosen[:limit]):
         format, plugin, source = candidates[path]
-        if source == path and not _follow_quietly(builder, path):
-            continue
+        if source == path:
+            first = _chain_start(builder, path)
+            if first is not None:
+                if not _instruction_chain(builder, path, first, follow_links, scanned, judged):
+                    continue
+            elif not _follow_quietly(builder, path):
+                continue
         content = builder.read(source)
         if content is None:
             continue
@@ -1522,6 +1537,70 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
         found.append(InstructionFile(path, posixpath.basename(path), format, front_matter, content, plugin,
                                      executable=entry is not None and entry.executable))
     return found
+
+
+def _chain_start(builder: _Builder, path: str) -> str | None:
+    """1.30.1 (engine 1.30.1 spec 5.4): the first target of the instruction-file candidate `path` when it starts a chain of links:
+    `path` is a listed link not yet followed whose text resolves (as `_resolve` resolves it) to a path inside the scan root that
+    is itself a listed link. None for every other candidate: a target that is absolute, escapes, cannot be read or is no link
+    keeps the rules of 1.19.0 (`_follow_quietly`)."""
+    if path not in builder.links or path in builder.followed:
+        return None
+    try:
+        target = builder._link_target(path, builder.fileset.link_target(path).decode("utf-8"))
+    except (_Escape, UnsafePath, paths.TooLarge, OSError, UnicodeDecodeError):
+        return None
+    return target if target in builder.links else None
+
+
+# 1.30.1 (engine 1.30.1 spec 5.4): the ways out of an instruction-file chain, with and without `--follow-links` reading it
+_CHAIN_FOLLOW = ("not followed, so the scan is incomplete: replace the link with the file it should hold or with a link straight "
+                 "to {end!r}, follow the chain with `--follow-links`, or leave it out with `exclude` in .spellwarden/config.yml")
+_CHAIN_NO_FOLLOW = ("not followed, so the scan is incomplete, and `--follow-links` would not read it either: replace the link "
+                    "with the file it should hold, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
+def _instruction_chain(builder: _Builder, path: str, first: str, follow_links: bool,
+                       scanned: frozenset[str] = frozenset(), judged: frozenset[str] = frozenset()) -> bool:
+    """1.30.1 (engine 1.30.1 spec 5.4): the instruction-file candidate `path` is a link to the link `first`. An agent loads what
+    the chain ends at, so by the limits rule a chain the scan does not read is an error that makes the scan incomplete (exit 2),
+    never the notice `symlink_skipped`. `_chain_end` gives the end (the candidate and at most eight further links). A regular file
+    of the file set is read under the candidate's path (`adopt`) when `follow_links` is on, else the error `unsafe_path` names
+    `--follow-links`; a file over 10 MiB is the error `unreadable`; any other end (outside the scan root or absolute, unresolved,
+    a directory, not a file of the set) is `unsafe_path` without that way out. The candidate is marked followed either way, so it
+    gives no notice and no second error; the other links of the chain keep their own handling. A chain without `follow_links`
+    that ends at an instruction file of `scanned` (one this scan reads whole under its own path, such as `copilot-instructions.md
+    -> CLAUDE.md -> AGENTS.md`) leaves nothing unread: it is the notice `symlink_skipped`, as on 1.30.0, not the error (final
+    review r0:F1). So is one whose first link is itself an instruction file of `judged` (`CLAUDE.md -> AGENTS.md -> docs/ai.md`:
+    `AGENTS.md` is read through its own link, or is its own error; the Fable review). A chain that ends inside a skill stays the
+    error: the skill's package need not read that file as instructions (the security review of the fold-in). Returns whether
+    `path` is read."""
+    end, refusal = _chain_end(builder, path)
+    builder.followed.add(path)
+    head = f"instruction file that is a symbolic link to {first!r}, itself a symbolic link"
+    if end is not None and end in builder.entries:
+        if follow_links:
+            return builder.adopt(path, end)
+        if end in scanned or first in judged:
+            builder.notices.append(Notice("symlink_skipped", path, f"{head} (a chain of links ending at {end!r}, which this scan "
+                                                                   "reads elsewhere); not read again under this name"))
+            return False
+        builder.errors.append(Notice("unsafe_path", path, f"{head} (a chain of links ending at {end!r}); "
+                                                          + _CHAIN_FOLLOW.format(end=end)))
+        return False
+    if end is not None and end in builder.too_large:
+        builder.errors.append(Notice("unreadable", path, f"{head}, ending at {end!r}, {_TOO_LARGE}"))
+        return False
+    if end is None:
+        why = ("a link of the chain leads outside the scan root or is absolute" if refusal is None else
+               "the chain cannot be resolved inside the scan root within eight further links: a loop, a longer chain or a link "
+               "that cannot be read")
+    elif end == "" or end in builder.directories:
+        why = f"the chain ends at {end or '(the scan root)'!r}, a directory"
+    else:
+        why = f"the chain ends at {end!r}, which is not a file of the file set"
+    builder.errors.append(Notice("unsafe_path", path, f"{head} ({why}); {_CHAIN_NO_FOLLOW}"))
+    return False
 
 
 def _linked_directories(builder: _Builder, skill_directories: frozenset[str],
@@ -1546,6 +1625,8 @@ def _linked_directories(builder: _Builder, skill_directories: frozenset[str],
             if _above_instruction_folder(builder, path) is None or _hidden_through(builder, path) is not None:
                 continue
             above.add(path)
+        elif instruction_files.format_of(path) is not None and _chain_start(builder, path) is not None:
+            continue  # 1.30.1 (spec 5.4): an instruction file that is a link to a link; `_instruction_chain` judges it
         resolution = builder.directory_link(path)
         if resolution.outside and instruction_files.format_of(path) is not None:
             continue  # a rule, command or agent file that is a link out of the scan root: the notice of spec:Q2, not a folder
@@ -1739,6 +1820,13 @@ def _directory_links(builder: _Builder, directory: str, inside: Callable[[str], 
             if path in builder.directory_links and inside(path)}
 
 
+def _link_directories(builder: _Builder, directory: str, inside: Callable[[str], bool]) -> dict[str, str]:
+    """1.30.1 (engine 1.30.1 spec 5.1.4): the keys of `_directory_links` with the directory each names (`_Resolution.directory`,
+    a scan-root path), as discovery resolved it."""
+    return {path: builder.directory_links[path].directory or "" for path in _under_range(builder, directory)
+            if path in builder.directory_links and inside(path)}
+
+
 def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str) -> bool:
     """A package over the `ArchiveLimits` totals (spec 6.5) is the item error `package_too_large`, judged from
     the listing's sizes before any member is read."""
@@ -1782,6 +1870,7 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPacka
         variant = next((p for p in members if posixpath.dirname(p) == directory and _is_loaded_variant(p)), None)
         packages.append(SkillPackage(directory, name, files, frozenset(p for p in members if entries[p].executable), plugin,
                                      links=_directory_links(builder, directory, inside),
+                                     directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
                                      targets=frozenset(builder.targets[p] for p in members if p in builder.targets)))
     return packages

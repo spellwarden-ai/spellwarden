@@ -29,7 +29,7 @@ BLOCK = {"lookup": "offline", "database": {"npm": "2026-12-01T10:00:00Z", "PyPI"
 
 
 def report(findings=(), block=BLOCK) -> Report:
-    return Report(scanner_version="1.31.0", rules_version="2026.12.4", as_of="2026-12-03", fail_on="high",
+    return Report(scanner_version="1.31.0", rules_version="2026.12.5", as_of="2026-12-03", fail_on="high",
                   items=(Item("mcp-server", ".mcp.json#s", "s"),), findings=tuple(findings), probes=(), lock=LockState(),
                   notices=(), errors=(), repo_prefix="", rules=RuleSet.baseline(), root_name="repo", dependencies=block).sorted()
 

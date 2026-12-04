@@ -106,7 +106,7 @@
     }
   ],
   "probes": [],
-  "rules_version": "2026.12.4",
+  "rules_version": "2026.12.5",
   "scanner_version": "1.31.0",
   "schema": 1
 }

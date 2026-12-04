@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from golden_report_link import without_report_link
+
 _ROW_LINK = re.compile(r"\[(SW-(?:SKL|MCP|CFG|REG|A2A|DEP)-[0-9]{3})\]\(https://spellwarden\.ai/docs/rules/(sw-(?:skl|mcp|cfg|reg|a2a|dep)-[0-9]{3})"
                        r"\?utm_source=scanner&utm_medium=cli&utm_campaign=rule-docs\)")
 DASHBOARD_LINE = ("**Spellwarden dashboard:** see the findings of all your repositories in one place and turn on a live status badge "
@@ -22,7 +24,9 @@ def _plain(match: re.Match) -> str:
 
 
 def without_links_back(name: str, text: str) -> str:
-    """`text`, the report `name` (a golden recorder's file name), as a scanner before the links back would have written it."""
+    """`text`, the report `name` (a golden recorder's file name), as a scanner before the links back would have written it (and,
+    first, without the report line of 1.30.1, `golden_report_link`)."""
+    text = without_report_link(name, text)
     if name != "report.md":
         return text
     out: list[str] = []

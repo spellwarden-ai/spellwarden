@@ -24,7 +24,7 @@ from spellwarden_scan.rules.growth_cfg_013 import detect as _cfg_013
 from spellwarden_scan.rules.growth_cfg_015 import detect as _cfg_015
 from spellwarden_scan.rules.patterns import name_tokens, secret_named
 from spellwarden_scan.rules.skill import (
-    _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, pipes_remote_to_shell,
+    _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, runs_remote_in_hook,
     sends_file_contents,
 )
 
@@ -1032,7 +1032,7 @@ def _hook_rule(config: AgentConfig, rule_id: str, detector) -> Iterator[Finding]
 
 
 def _cfg_005(config: AgentConfig) -> Iterator[Finding]:
-    return _hook_rule(config, "SW-CFG-005", pipes_remote_to_shell)
+    return _hook_rule(config, "SW-CFG-005", runs_remote_in_hook)  # 1.30.1 (C3): with the PowerShell forms of the skill rules
 
 
 def _cfg_006(config: AgentConfig) -> Iterator[Finding]:

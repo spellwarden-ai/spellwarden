@@ -459,9 +459,19 @@ def manifest_duplicates(files: dict[str, bytes], manifest_path: Path) -> list[st
 
 # --- the text of an issue form ---------------------------------------------------------------------------------------------
 
-_HEADING = re.compile(r"^### (.+?)\s*$")
 _FENCE_OPEN = re.compile(r"^(`{3,})[^`]*$")
 _NO_RESPONSE = "_No response_"
+
+
+def _heading(line: str) -> str | None:
+    """The text of a `### ` heading line, else None: what `^### (.+?)\\s*$` captured, read without a regex (1.30.1, engine
+    1.30.1 spec 5.5: the lazy group before `\\s*$` backtracked over a long run of spaces, about 70 s on a 65 KB line). The text
+    after `### ` without trailing white space (`str.rstrip` and the pattern's `\\s` both use Unicode white space), or, on a
+    heading of white space only, its first character, as the lazy group took it. A line holds no line feed here."""
+    if not line.startswith("### ") or len(line) == 4:
+        return None
+    body = line[4:]
+    return body.rstrip() or body[0]
 
 
 def _answer(lines: list[str]) -> str:
@@ -489,9 +499,9 @@ def parse_issue_body(text: str) -> dict[str, str]:
     fence: str | None = None
     for line in lines:
         if fence is None:
-            heading = _HEADING.match(line)
-            if heading:
-                current = heading.group(1)
+            heading = _heading(line)
+            if heading is not None:
+                current = heading
                 sections[current] = []
                 continue
             opened = _FENCE_OPEN.match(line)
@@ -506,8 +516,8 @@ def parse_issue_body(text: str) -> dict[str, str]:
 
 def form_headings(text: str) -> list[str]:
     """The text of every `### ` heading line of `text`, in order."""
-    return [heading.group(1) for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-            if (heading := _HEADING.match(line))]
+    return [heading for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            if (heading := _heading(line)) is not None]
 
 
 def parse_form_body(text: str, labels: list[str] | tuple[str, ...]) -> dict[str, str]:
@@ -517,8 +527,8 @@ def parse_form_body(text: str, labels: list[str] | tuple[str, ...]) -> dict[str,
     since the sample then holds a line that GitHub's rendering cannot be told apart from (it would cut the sample short), or when
     the fields are out of the form's order."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    starts = [(index, heading.group(1)) for index, line in enumerate(lines)
-              if (heading := _HEADING.match(line)) and heading.group(1) in labels]
+    starts = [(index, heading) for index, line in enumerate(lines)
+              if (heading := _heading(line)) is not None and heading in labels]
     found = [label for _index, label in starts]
     for label in labels:
         if found.count(label) > 1:

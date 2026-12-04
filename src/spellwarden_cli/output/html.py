@@ -9,7 +9,8 @@ a cap of its own, and the same report gives the same bytes. The elements, in ord
 Content-Security-Policy, viewport, title, style), the title, the meta line, the preset, the outcome, the counts table, the notices
 and errors, the clients, the findings by item (`section` and `article`, then, since 1.28.0, the findings in tests and fixtures by
 item inside one `details` element with its `summary`, which need no script and get the browser's default look), the items, the
-probes, the agents, the lock, the lint and the analysis."""
+probes, the agents, the lock, the lint, the analysis and, since 1.30.1, the report line (`report_link`), whose anchor to the
+report forms on github.com is the one link that is no rule page."""
 from __future__ import annotations
 
 from collections import Counter
@@ -18,6 +19,7 @@ from spellwarden_scan.rules import RULE_ID_RE
 
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import agents as agent_view
+from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.text import client_lines, not_done_why, retried
 from spellwarden_cli.report import Report, ReportFinding, lowered_note, rule_fix, split_in_tests
@@ -272,7 +274,15 @@ def _in_tests_row(open_findings: tuple[ReportFinding, ...]) -> list[str]:
     return [f"<tr><td>in tests and fixtures</td><td>{marked}</td></tr>"] if marked else []
 
 
-def render(report: Report) -> str:
+def _report_link(report: Report, enabled: bool) -> list[str]:
+    """1.30.1 (spec 5.2): the one paragraph that links the report forms, after the analysis; none with `--no-invite`."""
+    if not report_forms.shown(report, enabled):
+        return []
+    page = _e(report_forms.REPORT_PAGE)
+    return [f'<p class="report-it">{_e(report_forms.REPORT_PROMPT)} <a href="{page}">{page}</a></p>']
+
+
+def render(report: Report, *, report_link: bool = False) -> str:
     open_findings = report.unsuppressed()
     counts = Counter(row.finding.severity for row in open_findings)
     outcome, verdict = _verdict(report)
@@ -294,6 +304,6 @@ def render(report: Report) -> str:
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",
               *_in_tests_row(open_findings), "</table>"]
     parts += _notices(report) + _clients(report) + _findings(report) + _items(report) + _probes(report) + _agents(report)
-    parts += _lock(report) + _lint(report) + _analysis(report)
+    parts += _lock(report) + _lint(report) + _analysis(report) + _report_link(report, report_link)
     parts += ["</main>", "</body>", "</html>"]
     return escape.log_lines("\n".join(parts) + "\n")
