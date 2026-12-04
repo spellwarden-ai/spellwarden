@@ -156,3 +156,12 @@ def test_m2_an_entry_outside_node_modules_with_a_registry_tarball_is_looked_up()
                                                   "https://registry.npmjs.org/sw-fixture-evil/-/sw-fixture-evil-1.0.0.tgz"}}}
     result = read_manifest("package-lock.json", json.dumps(lock).encode())
     assert [(d.name, d.version) for d in result.dependencies] == [("sw-fixture-evil", "1.0.0")]
+
+
+def test_m2_an_escaped_scoped_address_is_read():
+    import json
+
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/@sw/left": {
+        "version": "1.0.0", "resolved": "https://registry.npmjs.org/@sw%2fevil/-/evil-1.0.0.tgz?x=1#y"}}}
+    result = read_manifest("package-lock.json", json.dumps(lock).encode())
+    assert [(d.name, d.version) for d in result.dependencies] == [("@sw/left", "1.0.0"), ("@sw/evil", "1.0.0")]

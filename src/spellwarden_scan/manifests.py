@@ -27,7 +27,6 @@ import shlex
 import tomllib
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
@@ -317,10 +316,9 @@ def _tarball(resolved: object) -> tuple[str, str] | None:
     behind any path prefix of a private registry); None for any other address."""
     if not _registry_url(resolved):
         return None
-    try:
-        path = unquote(urlsplit(resolved).path)
-    except ValueError:
-        return None
+    rest = resolved.split("://", 1)[1]
+    path = re.split(r"[?#]", rest[rest.find("/"):] if "/" in rest else "", maxsplit=1)[0]  # the engine imports no urllib
+    path = re.sub(r"%([0-9A-Fa-f]{2})", lambda escape: chr(int(escape.group(1), 16)), path)
     left, separator, file = path.rpartition("/-/")
     if not separator or not file.endswith(".tgz") or "/" in file:
         return None
