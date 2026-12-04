@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -85,3 +87,44 @@ def test_the_rug_pull_server_answers_the_original_list_then_says_it_changed_and_
 def test_the_server_refuses_mixed_modes():
     assert server.main(["server.py", "--stdio", "--changed", "--rug-pull"]) == 2
     assert server.main(["server.py", "--port", "1", "--rug-pull"]) == 2
+
+
+# --- engine 1.31.0, P6-11: the agentgateway check (spec section 9, claim A7) ---------------------------------------------------
+
+def test_the_agentgateway_binary_is_pinned_by_version_and_digest():
+    from spellwarden_scan.exports import agentgateway
+
+    assert agentgateway.GATEWAY_VERSION == "v1.8.1"
+    assert gateway_ci.AGENTGATEWAY_URL == ("https://github.com/agentgateway/agentgateway/releases/download/"
+                                           f"{agentgateway.GATEWAY_VERSION}/agentgateway-linux-amd64")
+    assert gateway_ci.AGENTGATEWAY_SHA256 == "69ed119d794b772eaeab84e7384043a8557c3b336c7a1988284ad682549bb191"
+
+
+def test_the_agentgateway_check_takes_a_directory_only(tmp_path, monkeypatch):
+    for name in ("run_toolhive", "run_docker", "run_agentgateway"):  # nothing may start a download here
+        monkeypatch.setattr(gateway_ci, name, lambda *_args, name=name: pytest.fail(f"{name} ran"), raising=False)
+    assert gateway_ci.main(["gateway_ci.py", "agentgateway", str(tmp_path), "--capture", str(tmp_path / "out")]) == 2
+    assert gateway_ci.main(["gateway_ci.py", "toolhive", str(tmp_path), "--capture", str(tmp_path / "out")]) == 2
+    (tmp_path / "left").write_text("x", encoding="utf-8")
+    assert gateway_ci.main(["gateway_ci.py", "agentgateway", str(tmp_path)]) == 2
+
+
+def test_the_guard_line_starts_the_fixture_server_with_the_item_and_the_absolute_lock(tmp_path):
+    lock = tmp_path / ".spellwarden" / "lock.json"
+    words = gateway_ci.guarded_args(lock, "--changed")
+    assert words[:6] == ["guard", "--item", ".mcp.json#fixture", "--lock", str(lock), "--"]
+    assert words[6:] == [sys.executable, "-I", str(gateway_ci.SERVER), "--stdio", "--changed"]
+
+
+def test_the_agentgateway_configuration_has_one_stdio_target_and_the_export_s_policies():
+    policies = {"mcpAuthorization": {"rules": [{"require": "true"}]}}
+    config = gateway_ci.agentgateway_config(policies, (8001, 8002, 8003, 8004), "/bin/spellwarden", ["guard", "--", "x"])
+    assert config["gateways"] == {"default": {"port": 8001, "bindAddress": "127.0.0.1"}}
+    assert config["config"] == {"adminAddr": "127.0.0.1:8002", "statsAddr": "127.0.0.1:8003", "readinessAddr": "127.0.0.1:8004"}
+    assert config["mcp"] == {"targets": [{"name": "fixture", "stdio": {"cmd": "/bin/spellwarden", "args": ["guard", "--", "x"]}}],
+                             "policies": policies}
+
+
+def test_a_call_counts_as_refused_only_without_a_result():
+    assert gateway_ci.refused(400, None) and gateway_ci.refused(200, {"jsonrpc": "2.0", "id": 3, "error": {"code": -32602}})
+    assert not gateway_ci.refused(200, {"jsonrpc": "2.0", "id": 3, "result": {"content": [], "isError": False}})
