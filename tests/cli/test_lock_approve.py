@@ -41,6 +41,7 @@ def test_approving_the_fixture_writes_a_format_2_pin_that_lock_and_lock_check_ke
     assert pins.parse_pin(pin).format == 2
     jsonschema.validate(json.loads((repo / lockfile.LOCK_PATH).read_text(encoding="utf-8")),
                         json.loads((SCHEMAS / "lock.schema.json").read_text(encoding="utf-8")))
+    out = out.replace("\r\n", "\n")  # the console writes `\r\n` on Windows
     assert f"Approved {ITEM}: 2 tools, no instructions." in out
     assert "  new tool read_order:\n    Reads one order.\n" in out and "  new tool delete_order:" in out
     assert "Wrote .spellwarden/lock.json with " in out and err == ""
@@ -56,6 +57,7 @@ def test_approving_again_after_a_change_prints_what_changed_and_what_is_new(tmp_
                                                indent=2), encoding="utf-8")
     code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
     assert code == 0, err
+    out = out.replace("\r\n", "\n")  # the console writes `\r\n` on Windows
     assert f"Approved {ITEM}: 3 tools, no instructions." in out
     assert "  changed tool read_order:\n    Reads one order and its payment details.\n" in out
     assert "  new tool archive_order:" in out and "delete_order" not in out
@@ -367,6 +369,7 @@ def test_the_first_approval_prints_the_input_schemas(tmp_path, make_repo, run_cl
     repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", MISBEHAVING)})
     code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
     assert code == 0, err
+    out = out.replace("\r\n", "\n")  # the console writes `\r\n` on Windows
     assert ('  new tool read_order:\n    Reads one order.\n    input schema: {"type":"object","properties":{"id":{"type":'
             '"string"}},"required":["id"]}\n') in out
 

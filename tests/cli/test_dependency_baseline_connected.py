@@ -38,11 +38,11 @@ def test_add_all_with_the_database_accepts_sw_dep_findings_and_prune_without_it_
     repo = make_repo(tmp_path / "repo", {"package-lock.json": LOCK})
     code, out, err = run_cli(["baseline", "add", str(repo), "--all", "--reason", "Pinned by the vendor.", "--as-of", "2026-12-03",
                               "--osv-db", database])
-    assert (code, err) == (0, "") and out == "Accepted 2 findings in .spellwarden/baseline.yml.\n"
+    assert (code, err) == (0, "") and out.splitlines() == ["Accepted 2 findings in .spellwarden/baseline.yml."]  # `\r\n`: Windows
     accepted = {entry["rule"]: entry for entry in entries(repo)}
     assert set(accepted) == {"SW-DEP-001", "SW-DEP-002"} and str(accepted["SW-DEP-002"]["expires"]) == "2027-01-02"
     code, out, _err = run_cli(["baseline", "prune", str(repo), "--as-of", "2026-12-03"])
-    assert code == 0 and out == "Removed 0 entries from .spellwarden/baseline.yml.\n" and len(entries(repo)) == 2
+    assert code == 0 and out.splitlines() == ["Removed 0 entries from .spellwarden/baseline.yml."] and len(entries(repo)) == 2
     code, out, _err = run_cli(["baseline", "list", str(repo), "--as-of", "2026-12-03"])
     assert code == 0 and [line.split()[0] for line in out.splitlines()] == ["lookup", "lookup"]
     code, out, _err = run_cli(["baseline", "list", str(repo), "--as-of", "2026-12-03", "--osv-db", database])
@@ -59,7 +59,7 @@ def test_an_incomplete_lookup_keeps_and_lists_an_sw_dep_entry_as_lookup(make_rep
     code, out, _err = run_cli(["baseline", "list", str(repo), "--as-of", "2026-12-03", "--osv-db", database])
     assert code == 0 and [line.split()[0] for line in out.splitlines()] == ["lookup"]
     code, out, _err = run_cli(["baseline", "prune", str(repo), "--as-of", "2026-12-03", "--osv-db", database])
-    assert code == 0 and out == "Removed 0 entries from .spellwarden/baseline.yml.\n" and len(entries(repo)) == 1
+    assert code == 0 and out.splitlines() == ["Removed 0 entries from .spellwarden/baseline.yml."] and len(entries(repo)) == 1
 
 
 def test_the_baseline_commands_never_look_up_online(make_repo, run_cli, tmp_path, monkeypatch):

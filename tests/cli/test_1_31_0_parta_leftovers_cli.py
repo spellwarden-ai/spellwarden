@@ -152,7 +152,7 @@ def test_a_docker_launch_beside_a_fully_checked_lock_leaves_the_lock_entry_judge
     assert states(run_cli, repo, "--osv-db", str(database)) == {"package-lock.json": "unmatched", ".mcp.json": "lookup"}
     assert states(run_cli, repo) == {"package-lock.json": "lookup", ".mcp.json": "lookup"}
     code, out, _err = run_cli(["baseline", "prune", str(repo), "--as-of", "2026-12-03", "--osv-db", str(database)])
-    assert code == 0 and out == "Removed 1 entry from .spellwarden/baseline.yml.\n"
+    assert code == 0 and out.splitlines() == ["Removed 1 entry from .spellwarden/baseline.yml."]  # `\r\n` on Windows
     assert states(run_cli, repo, "--osv-db", str(database)) == {".mcp.json": "lookup"}
 
 
