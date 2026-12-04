@@ -26,6 +26,7 @@ from spellwarden_scan.package import Package, View
 from spellwarden_scan.rules import Rule, RuleSet, context
 from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
+from spellwarden_scan.osv import unusable as osv_unusable
 from spellwarden_scan.rules.config import AgentConfig
 from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -264,6 +265,7 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
         unique.setdefault((dependency.path, dependency.ecosystem, osv_normalise(dependency.ecosystem, dependency.name),
                            dependency.version, dependency.server), dependency)
     groups: list[Group] = []
+    unread: set[str] = set()
     for (_path, ecosystem, name, version, _server), dependency in unique.items():
         candidates = [record for record in records.get((ecosystem, name), ()) if not record.withdrawn]
         ids: list[str] = []
@@ -281,6 +283,8 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
                     ids.append(record.id)
                     read.append(record)
                     fixed[record.id] = match.fixed
+                elif osv_unusable(record, dependency):
+                    unread.add(record.id)  # review osv m7: not evaluated, never a silent no
         else:
             by_id = {record.id: record for record in records.get((ecosystem, name), ())}
             for identifier in sorted(answered.get((ecosystem, name, version), ())):
@@ -298,7 +302,7 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
     retained, truncated = run_rules(rules.ordered_for_scan("dependency"), subject, max_findings=max_findings,
                                     max_per_rule=max_findings)
     return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
-                                scanner_version=__version__)
+                                scanner_version=__version__, unread=tuple(sorted(unread)))
 
 
 A2A_MAX_FINDINGS = 500

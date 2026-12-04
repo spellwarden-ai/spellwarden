@@ -40,6 +40,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
   for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
   empty or stale lock never hides the manifest (review osv M5).
+- Records: an offline record with a range the scanner cannot evaluate (an event whose version does not parse) that did not
+  match otherwise is the notice `osv_record_unread` and an incomplete lookup, never a silent no (review osv m7).
 - Findings: each MCP server that launches a known package has its own finding and fingerprint, on its own item (review
   osv m4).
 - Download: an ecosystem whose archive yields no usable record is a failure (exit 2, the old database kept), and the records

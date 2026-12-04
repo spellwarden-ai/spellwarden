@@ -232,6 +232,17 @@ def affects(record: OsvRecord, dependency: Dependency) -> Match | None:
     return Match(best[1] if best is not None else None)
 
 
+def unusable(record: OsvRecord, dependency: Dependency) -> bool:
+    """Review osv m7: whether `record` holds a range of `dependency`'s package with an event whose version does not parse, so
+    that the range cannot be evaluated for the dependency's version (which does parse). Such a record, when it did not match
+    otherwise, is a record the lookup could not read: never a silent no."""
+    if record.withdrawn or dependency.version is None or version_key(dependency.ecosystem, dependency.version) is None:
+        return False
+    return any(version_key(dependency.ecosystem, value) is None
+               for entry in _entries(record, dependency) for osv_range in entry.ranges for kind, value in osv_range.events
+               if not (kind == "introduced" and value == "0") and not (kind == "limit" and value == "*"))
+
+
 def affects_every_version(record: OsvRecord, dependency: Dependency) -> bool:
     """Whether a range of `dependency`'s package in `record` holds exactly one event, `introduced: "0"`: every version, past and
     future, is affected. A record that lists `versions` only never answers yes, nor does a withdrawn one."""
@@ -265,4 +276,4 @@ def worst(ratings: Sequence[tuple[str, str, str | None]]) -> tuple[str, str, str
 
 
 __all__ = ["DATABASE_SEVERITY", "ID_RE", "Match", "OsvAffected", "OsvRange", "OsvRecord", "OsvRefused", "RECORD_URL",
-           "SUMMARY_MAX", "affects", "affects_every_version", "normalise", "parse_record", "rate", "worst"]
+           "SUMMARY_MAX", "affects", "affects_every_version", "normalise", "parse_record", "rate", "unusable", "worst"]

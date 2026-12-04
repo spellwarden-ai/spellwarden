@@ -165,3 +165,25 @@ def test_m2_an_escaped_scoped_address_is_read():
         "version": "1.0.0", "resolved": "https://registry.npmjs.org/@sw%2fevil/-/evil-1.0.0.tgz?x=1#y"}}}
     result = read_manifest("package-lock.json", json.dumps(lock).encode())
     assert [(d.name, d.version) for d in result.dependencies] == [("@sw/left", "1.0.0"), ("@sw/evil", "1.0.0")]
+
+
+# --- m7: a range the scanner cannot evaluate is counted, never dropped -----------------------------------------------------------
+
+def test_m7_a_record_with_an_unparseable_event_is_unread():
+    from osv_records import record, semver
+
+    from spellwarden_scan.model import Dependency
+    from spellwarden_scan.osv import parse_record
+    from spellwarden_scan.rules import RuleSet
+    from spellwarden_scan.scan import evaluate_dependencies
+
+    bad = parse_record(record("GHSA-sw00-test-0009", "sw-fixture-left", ranges=[semver(("introduced", "0"), ("fixed", "1.2"))]))
+    good = parse_record(record("GHSA-sw00-test-0008", "sw-fixture-left", ranges=[semver(("introduced", "1.0.0"),
+                                                                                         ("fixed", "1.2.1"))]))
+    dependency = Dependency("npm", "sw-fixture-left", "1.0.0", "package-lock.json", 3, "lockfile")
+    result = evaluate_dependencies([dependency], {("npm", "sw-fixture-left"): [bad, good]}, RuleSet.baseline(), lookup="offline")
+    assert result.unread == ("GHSA-sw00-test-0009",) and [f.advisory.id for f in result.findings] == ["GHSA-sw00-test-0008"]
+    listed = parse_record(record("GHSA-sw00-test-0007", "sw-fixture-left", ranges=[semver(("introduced", "0"), ("fixed", "x"))],
+                                 versions=["1.0.0"]))
+    result = evaluate_dependencies([dependency], {("npm", "sw-fixture-left"): [listed]}, RuleSet.baseline(), lookup="offline")
+    assert result.unread == () and len(result.findings) == 1  # it matched through versions[]: read

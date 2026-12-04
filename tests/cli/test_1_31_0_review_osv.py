@@ -467,3 +467,20 @@ def test_m6_included_files_count_toward_the_cap_and_are_held_one_at_a_time(tmp_p
     code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert code == 2 and [(e["code"], e["path"]) for e in report["errors"]] == [("dependencies_limit", "two.txt")]
     assert report["dependencies"]["complete"] is False
+
+
+# --- m7: the lookup that could not evaluate a record is incomplete ---------------------------------------------------------------
+
+def test_m7_a_record_the_scanner_cannot_evaluate_leaves_the_lookup_incomplete(tmp_path, run_cli, monkeypatch):
+    bad = record("GHSA-sw00-test-0009", "sw-fixture-left", ranges=[semver(("introduced", "0"), ("fixed", "1.2"))])
+    body = osv_zip(bad)
+    monkeypatch.setattr(osv_db, "FETCHER", lambda: Downloads({"npm": (200, [("X-Goog-Hash", goog_hash(body))], body)}))
+    monkeypatch.setattr(osv_db, "NOW", lambda: "2026-12-01T10:00:00Z")
+    osv_db.build(tmp_path / "db", ["npm"])
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/sw-fixture-left": {"version": "1.0.0"}}}
+    root = write_tree(tmp_path / "repo", {"package-lock.json": json.dumps(lock, indent=2)})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(tmp_path / "db"))
+    assert report["dependencies"]["complete"] is False
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_record_unread"] == [
+        "the record GHSA-sw00-test-0009 holds a range whose versions the scanner cannot read, so it was not evaluated for every "
+        "package it names; they may be affected"]

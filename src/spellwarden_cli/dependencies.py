@@ -440,6 +440,11 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
                               f"{'is' if count == 1 else 'are'} not in it"
                               for ecosystem, count in sorted(database.refused.items()))
             notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}{refused}"))  # review osv m3
+            for identifier in result.unread:  # review osv m7: a range the scanner cannot evaluate is never a silent no
+                shortfall = True
+                notices.append(Notice("osv_record_unread", "", f"the record {identifier} holds a range whose versions the "
+                                      "scanner cannot read, so it was not evaluated for every package it names; they may be "
+                                      "affected"))
             block = {"lookup": OFFLINE, "database": dict(sorted(database.sources.items()))}
     except osv_db.OsvDbUnusable as error:
         errors.append(Notice("osv_db_unusable", "", str(error)))

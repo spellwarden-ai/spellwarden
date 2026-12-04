@@ -536,11 +536,14 @@ class ManifestRead(_Model):
 
 @dataclass(frozen=True, slots=True)
 class DependencyScanResult(_Model):
-    """`evaluate_dependencies`'s result (engine 1.31.0 spec 5.9): the SW-DEP findings it kept and the count the cap left out."""
+    """`evaluate_dependencies`'s result (engine 1.31.0 spec 5.9): the SW-DEP findings it kept and the count the cap left out.
+    `unread` (review osv m7): the ids of the records that could not be evaluated for a dependency (a range event whose version
+    does not parse) and did not match it otherwise, sorted: the lookup is then not complete."""
     findings: tuple[Finding, ...]
     truncated: int
     rules_version: str
     scanner_version: str
+    unread: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
