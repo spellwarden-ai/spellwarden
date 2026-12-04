@@ -30,25 +30,19 @@ from spellwarden_scan import RuleSet, canonical_sha256, toolhash
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.model import PluginSource
 
-from spellwarden_cli import commands, discover, escape, files, paths
+from spellwarden_cli import commands, discover, escape, files
 from spellwarden_cli.baseline import BASELINE_PATH
 from spellwarden_cli.discover import Discovery
-from spellwarden_cli.report import LOCK_ITEM_KINDS, LockState, Notice, ProbeReport
+from spellwarden_cli.lockread import KINDS  # noqa: F401 (re-exported: tests/cli/test_lockfile.py reads lockfile.KINDS)
+from spellwarden_cli.lockread import LOCK_PATH, LOCK_VERSION, PIN_KIND, LockUnreadable, read_lock
+from spellwarden_cli.report import LockState, Notice, ProbeReport
 from spellwarden_cli.settings import CONFIG_PATH
 
-LOCK_PATH = ".spellwarden/lock.json"
-LOCK_VERSION = 1
-# The item kinds `compute_lock` writes; a stored lock holding any other kind is unreadable (spec 6.6, 6.13).
-KINDS = frozenset(LOCK_ITEM_KINDS)
 # The scanner's own files, by exact scan-root path. Nothing else under `.spellwarden/` is left out of a hash: a root
 # SKILL.md may run `.spellwarden/setup.sh`, and that script is skill content (r0:F5).
 OWN_FILES = frozenset({LOCK_PATH, BASELINE_PATH, CONFIG_PATH})
-PIN_KIND = "mcp-tools"
+# `lock --probe` writes pins of format 1; `lock --approve` (1.31.0) writes format 2 (`spellwarden_scan.pins`).
 PIN_FORMAT = 1
-
-
-class LockUnreadable(ValueError):
-    """The lock file exists but cannot be used (spec 6.6: exit 2)."""
 
 
 def _status(error: str | None) -> str:
@@ -140,40 +134,9 @@ def render_lock(lock: Mapping) -> bytes:
     return (json.dumps(lock, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _read(root: str, read: Callable[[str, int], bytes] | None = None) -> dict | None:
-    """The stored lock, or None when the file is absent. The file comes from the scanned revision: it is read
-    contained and bounded, and anything but a lock of version 1 is refused. `read(relative, max_bytes)` (1.19.0, the git
-    index under `scan --staged`) supplies the bytes when given, with the contract of `paths.read_contained`."""
-    try:
-        if read is not None:
-            data = read(LOCK_PATH, files.FILE_MAX)
-        else:
-            data, _mode = paths.read_contained(root, LOCK_PATH, max_bytes=files.FILE_MAX)
-    except FileNotFoundError:
-        return None
-    except (OSError, paths.UnsafePath, paths.TooLarge) as exc:
-        raise LockUnreadable(f"{LOCK_PATH} cannot be read: {exc}") from exc
-    try:
-        document = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        raise LockUnreadable(f"{LOCK_PATH} is not valid JSON") from exc
-    version = document.get("lock_version") if isinstance(document, dict) else None
-    if type(version) is not int or version != LOCK_VERSION or not isinstance(document.get("items"), list):
-        raise LockUnreadable(f"{LOCK_PATH} is not a lock file of version {LOCK_VERSION}")
-    for item in document["items"]:
-        if not isinstance(item, dict) or not isinstance(item.get("kind"), str) or not isinstance(item.get("path"), str):
-            raise LockUnreadable(f"{LOCK_PATH} holds an item without a kind and a path")
-        if item["kind"] not in KINDS:
-            raise LockUnreadable(f"{LOCK_PATH} holds an item of an unknown kind; the kinds are {', '.join(sorted(KINDS))}")
-        if item["kind"] == PIN_KIND and not _valid_pin(item):
-            raise LockUnreadable(f"{LOCK_PATH} holds an mcp-tools item that is not of format {PIN_FORMAT}")
-    return document
-
-
-def _valid_pin(item: Mapping) -> bool:
-    kinds = item.get("kinds")
-    return (type(item.get("format")) is int and item["format"] == PIN_FORMAT and isinstance(kinds, dict) and bool(kinds)
-            and all(kind in toolhash.KINDS and isinstance(value, str) for kind, value in kinds.items()))
+# Engine 1.31.0 (spec 4.5): the reader is `lockread.read_lock`, which validates every pin with `spellwarden_scan.pins`
+# (format 1 and format 2); this name stays for the callers below and the tests.
+_read = read_lock
 
 
 def _grouped(items: Iterable[Mapping]) -> dict[tuple[str, str], list[str]]:

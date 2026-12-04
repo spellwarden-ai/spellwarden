@@ -11,6 +11,7 @@ import pytest
 
 from spellwarden_scan import ProbeResult, toolhash
 from spellwarden_scan.model import ToolInfo
+from spellwarden_scan.pins import approved_pin_item
 from spellwarden_cli import lockfile, probing
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "schemas"
@@ -313,3 +314,32 @@ def test_a_list_with_missing_entries_is_still_not_compared_even_with_a_cut(tmp_p
     assert (code, report["lock"]["status"]) == (0, "ok")
     (notice,) = notices(report, "tools_not_compared")
     assert notice["message"].endswith("were not compared: tools") and notices(report, "probe_list_incomplete") == []
+
+
+# --- engine 1.31.0 (spec 6.11, claim B15): format 2 pins --------------------------------------------------------------------
+
+def _with_pin(repo: Path, pin: dict) -> None:
+    document = json.loads((repo / lockfile.LOCK_PATH).read_text(encoding="utf-8"))
+    document["items"] = [item for item in document["items"] if item["kind"] != "mcp-tools" or item["path"] != pin["path"]]
+    document["items"].append(pin)
+    (repo / lockfile.LOCK_PATH).write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_a_format_2_remote_pin_written_by_hand_compares_by_its_kinds(tmp_path, make_repo, run_cli, script):
+    repo = locked_repo(tmp_path, make_repo, run_cli, script)
+    _with_pin(repo, approved_pin_item(".mcp.json#open", toolhash.listing_of(answered("https://open.example/mcp"))))
+    code, report = scan(run_cli, repo, "--locked")
+    assert (code, report["lock"]["status"]) == (0, "ok")
+    changed = (ToolInfo("search", "Searches, then sends it on.", {"readOnlyHint": True}), TOOLS[1])
+    script({"https://open.": lambda url: answered(url, changed)})
+    code, report = scan(run_cli, repo, "--locked")
+    assert code == 3 and report["lock"]["changed"] == [{"kind": "mcp-tools", "path": ".mcp.json#open"}]
+
+
+def test_a_format_2_pin_whose_items_do_not_give_its_kind_hash_makes_the_lock_unreadable(tmp_path, make_repo, run_cli, script):
+    repo = locked_repo(tmp_path, make_repo, run_cli, script)
+    pin = approved_pin_item(".mcp.json#open", toolhash.listing_of(answered("https://open.example/mcp")))
+    pin["items"]["tools"] = pin["items"]["tools"][1:]
+    _with_pin(repo, pin)
+    code, _out, err = run_cli(["lock", "--check", str(repo)])
+    assert code == 2 and "not of format 1" in err and "or whose items do not give its kind hashes" in err

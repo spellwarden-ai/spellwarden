@@ -13,6 +13,8 @@ from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
 from spellwarden_scan.model import LintNote
 from spellwarden_scan.testfiles import under_test_directory
 
+from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
+
 if TYPE_CHECKING:
     from spellwarden_cli.discover import Item
 
@@ -84,7 +86,6 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")
 PROBE_SKIP_REASONS = ("unresolved", "limit", "budget", "fork", "refused")
 LOCK_STATUSES = ("ok", "stale", "absent", "not_checked")
-LOCK_ITEM_KINDS = ("document", "mcp-server", "plugin", "plugin-dir", "skill", "instructions", "mcp-tools")
 
 
 @dataclass(frozen=True)

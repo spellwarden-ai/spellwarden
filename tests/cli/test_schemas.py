@@ -173,3 +173,27 @@ def test_the_settings_schema_pack_pattern_is_the_commands():
 
     pattern = schema("settings")["properties"]["connected"]["properties"]["pack"]["pattern"]
     assert pattern == CONNECTED_PACK_RE.pattern
+
+
+# --- engine 1.31.0 (spec section 8, claim B16): the mcp-tools item of format 2 ---------------------------------------------
+
+def _format_2_pin() -> dict:
+    from spellwarden_scan import ProbeResult, mcp_entries, pins, toolhash
+    from spellwarden_scan.mcp_entries import NO_CAPS
+
+    probe = ProbeResult(reachable=True, initialize={}, instructions="Orders only.", tools_source="probe", tools_complete=True,
+                        tools=(mcp_entries.tool_info({"name": "read_order", "description": "Reads one order."}, NO_CAPS),))
+    return pins.approved_pin_item(".mcp.json#orders", toolhash.listing_of(probe))
+
+
+def test_the_lock_schema_admits_format_2_and_refuses_it_without_items():
+    good = _format_2_pin()
+    validator("lock").validate({"lock_version": 1, "items": [good]})
+    without_items = {key: value for key, value in good.items() if key != "items"}
+    format_1_with_items = {**good, "format": 1}
+    bad_pair = json.loads(json.dumps(good))
+    bad_pair["items"]["tools"][0] = [bad_pair["items"]["tools"][0][0], "x"]
+    unknown_kind = json.loads(json.dumps(good))
+    unknown_kind["items"]["widgets"] = []
+    for document in (without_items, format_1_with_items, bad_pair, unknown_kind, {**good, "format": 3}):
+        assert list(validator("lock").iter_errors({"lock_version": 1, "items": [document]})), document
