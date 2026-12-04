@@ -312,3 +312,23 @@ def test_m6_an_unpinned_launch_gets_the_notice_and_is_still_judged(tmp_path, run
         "2 packages without an exact version (.mcp.json#s, .mcp.json#t): looked up only for records that affect every version, "
         "so they are not counted as checked"]
     assert report["dependencies"]["checked"] == 0 and report["dependencies"]["complete"] is False
+
+
+# --- M7: a manifest that is a symbolic link is followed with a lookup option ---------------------------------------------------
+
+def test_m7_a_linked_requirements_file_is_followed(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"deps/list": "sw-fixture-evilpy==0.0.1\n"})
+    (root / "requirements.txt").symlink_to("deps/list")
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "requirements.txt")]
+    assert not [n for n in report["notices"] if n["code"] == "symlink_skipped"]
+    code, report, _err = scan(run_cli, root)  # without an option the link stays the notice it was
+    assert [n["path"] for n in report["notices"] if n["code"] == "symlink_skipped"] == ["requirements.txt"]
+
+
+def test_m7_a_linked_manifest_that_cannot_be_followed_is_unread(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"README.md": "x\n"})
+    (root / "requirements.txt").symlink_to("../outside.txt")
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 2 and [(e["code"], e["path"]) for e in report["errors"]] == [("unsafe_path", "requirements.txt")]
+    assert report["dependencies"]["complete"] is False

@@ -40,6 +40,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
   for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
   empty or stale lock never hides the manifest (review osv M5).
+- Links: with a lookup option, a symbolic link named like a manifest is followed by the agent-content link rule; one that
+  cannot be followed is that rule's error and an unread manifest (review osv M7).
 - Counting: a package without an exact version (an unpinned requirement or launch) is looked up for the records that
   affect every version but never counted as checked; one notice gives their count and the files and servers that name them, and
   the lookup is incomplete while one exists (review osv M6).

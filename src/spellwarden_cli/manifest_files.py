@@ -60,6 +60,16 @@ def is_manifest(path: str) -> bool:
     return not vendored(path) and manifest_format(path) is not None
 
 
+# The other names the lookup reads or names in a notice: a workspace or npm manifest, and the Python files declared but not read
+MANIFEST_NAMES = frozenset({"package.json", "pnpm-workspace.yaml", "Pipfile", "setup.py", "setup.cfg"})
+
+
+def manifest_named(path: str) -> bool:
+    """Whether a path's name is one the dependency lookup reads or names (review osv M7: a symbolic link at such a path is
+    followed when a lookup option is in effect), outside a vendored directory."""
+    return not vendored(path) and (manifest_format(path) is not None or posixpath.basename(path) in MANIFEST_NAMES)
+
+
 def python_locks(path: str, siblings: Collection[str]) -> tuple[str, ...]:
     """The `uv.lock` and `poetry.lock` beside the `pyproject.toml` at `path` (`siblings`: every path of the file set)."""
     if posixpath.basename(path) != "pyproject.toml":
@@ -295,7 +305,8 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
     return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + len(chosen) - len(files))
 
 
-__all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest", "python_locks",
+__all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest",
+           "manifest_named", "python_locks",
            "vendored",
            "workspace_matcher", "MAX_WORKSPACE_PATTERNS", "MAX_PATTERN_LENGTH", "MAX_PATTERN_CHARACTERS",
            "MAX_PATTERN_WILDCARDS"]

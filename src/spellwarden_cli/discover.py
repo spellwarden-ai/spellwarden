@@ -1374,6 +1374,11 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         # as it would be on its own: otherwise a root SKILL.md would turn the Markdown rules off for every rule file
         skills = [replace(skill, markdown=frozenset(p for p in skill.files if instruction_files.format_of(p) is not None))
                   for skill in skills]
+    # review osv M7: with a lookup option, a link named like a dependency manifest is followed by the agent-content link rule;
+    # one that cannot be followed is that rule's error and an unread manifest, so the lookup is never complete
+    linked_manifests = sum(1 for path in sorted(builder.links)
+                           if dependencies and manifest_files.manifest_named(path) and path not in builder.followed
+                           and not builder.follow(path))
     for path in sorted(builder.links):
         if path in builder.lock_links:  # 1.16.2: as `own`, before the lock exists
             builder.notices.append(Notice("symlink_skipped", path, "symbolic link to the scanner's own file "
@@ -1417,7 +1422,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
-                     manifests_unread=manifests.unread)
+                     manifests_unread=manifests.unread + linked_manifests)
 
 
 def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],
