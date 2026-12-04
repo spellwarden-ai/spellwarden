@@ -453,6 +453,18 @@ class _Module:
                 return next(iter(origins))
             if not origins and self.counts[node.id] == 1 and node.id in self.values and hops < MAX_HOPS:
                 return self.origin(self.values[node.id], hops + 1)
+        attribute = self._getattr(node)
+        if attribute is not None and isinstance(attribute[1], ast.Constant) and isinstance(attribute[1].value, str):
+            base = self.origin(attribute[0], hops)  # `getattr(agents.mcp, "MCPServerStdio")` (review F9)
+            return None if base is None else f"{base}.{attribute[1].value}"
+        return None
+
+    def _getattr(self, node: ast.expr) -> tuple[ast.expr, ast.expr] | None:
+        """`(object, name)` of a call of the builtin `getattr` with two arguments, else None."""
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" and \
+                self.counts["getattr"] == 0 and len(node.args) == 2 and not node.keywords and \
+                not any(isinstance(item, ast.Starred) for item in node.args):
+            return node.args[0], node.args[1]
         return None
 
     def form(self, node: ast.expr) -> tuple[str, str] | None:
@@ -510,6 +522,10 @@ class _Module:
         that may (r1:F4), an import of one beside another binding of the same name (`try:` an import, `except:` a fallback;
         r0:F5), and a callee with a class's own name whose origin is not clear (a star import, a parameter, a project module
         not followed; security flag 3)."""
+        attribute = self._getattr(callee)
+        if attribute is not None:  # `getattr(agents.mcp, kind)`: any declaration of that module (review F9)
+            bases = {self.origin(attribute[0])} | self._possible_origins(attribute[0])
+            return {form for path, (_framework, form) in FORMS.items() if path.rsplit(".", 1)[0] in bases}
         forms = set(self.suspects.get(callee.id, ())) if isinstance(callee, ast.Name) else set()
         forms.update(FORMS[path][1] for path in self._possible_origins(callee) if path in FORMS)
         tail = callee.id if isinstance(callee, ast.Name) else callee.attr if isinstance(callee, ast.Attribute) else None

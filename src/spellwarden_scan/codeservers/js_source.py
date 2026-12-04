@@ -14,6 +14,7 @@ from typing import Any
 from spellwarden_scan.codeservers import _entries as E
 from spellwarden_scan.codeservers import _values
 from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj, SourceTexts, number
+from spellwarden_scan.codeservers.projects import js_bytes
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
@@ -165,7 +166,7 @@ def _codepoint(digits: str) -> str:
 
 def _unwrap(node):
     while node is not None and node.type in (*_WRAPPERS, "type_assertion"):
-        named = node.named_children
+        named = [child for child in node.named_children if child.type != "comment"]  # `(/* c */ X)` is X (review F9)
         if not named:
             return None
         node = named[-1] if node.type == "type_assertion" else named[0]
@@ -251,15 +252,23 @@ class _Module:
         self.functions: dict[Any, Any] = {}
         self.with_this: set[Any] = set()
         self.long_strings: list[Any] = []  # strings and templates over more than one line (review F7)
-        stack = [(root, 0, root)]
+        self.with_arguments: set[Any] = set()  # the functions (not arrows) whose body reads `arguments` (review F9)
+        self.new_calls: set[Any] = set()  # calls TypeScript split from a `new` by a comment: `new // c` / `X(...)` (review F9)
+        stack = [(root, 0, root, root)]
         while stack:
-            node, depth, scope = stack.pop()
+            node, depth, scope, own = stack.pop()  # `own`: the nearest function that binds `arguments` (not an arrow)
             self._tick()
             if depth > MAX_NESTING:
                 raise _TooDeep
             kind = node.type
             if kind in _SCOPES:
                 scope = node
+                if kind != "arrow_function":
+                    own = node
+            if kind == "identifier" and node.text == b"arguments":
+                self.with_arguments.add(own)
+            elif kind == "identifier" and node.text == b"new":
+                self._split_new(node)
             elif kind == "return_statement":
                 self.functions[node] = scope
             elif kind in ("this", "super"):
@@ -271,7 +280,7 @@ class _Module:
             for child in reversed(children):
                 if child.is_named or child.is_missing:
                     self.parents[child] = node
-                stack.append((child, depth + 1, scope))
+                stack.append((child, depth + 1, scope, own))
         for pattern, value in self.pending:  # names destructured from a namespace of a framework module (r1:F4)
             module = self._namespace(value)
             if module in _MODULES:
@@ -287,6 +296,30 @@ class _Module:
         self.steps += 1
         if self.steps % CHECK_EVERY == 0:
             _check(self.deadline)
+
+    def _split_new(self, name) -> None:
+        """TypeScript reads `new // comment` then `X(...)` on the next line as the name `new` ending a statement and a call; the
+        runtime reads one `new X(...)`, and `new` is no name a program can bind. The call is recorded as constructed (review
+        F9)."""
+        statement, steps = name, 0
+        while statement is not None and steps < 8 and (self.parents.get(statement) is None or
+                                                        self.parents[statement].type not in ("program", "statement_block")):
+            statement, steps = self.parents.get(statement), steps + 1
+        if statement is None or self.parents.get(statement) is None:
+            return
+        last = statement  # the statement's last token, comments and `;` left out: descended, never walked whole
+        while last is not None and last.children:
+            kept = [child for child in last.children if child.type not in ("comment", ";")]
+            last = kept[-1] if kept else None
+        if last != name:
+            return
+        following = statement.next_named_sibling
+        while following is not None and following.type == "comment":
+            following = following.next_named_sibling
+        expression = following.named_children[0] if following is not None and following.type == "expression_statement" \
+            and following.named_children else None
+        if expression is not None and expression.type == "call_expression":
+            self.new_calls.add(expression)
 
     def _holds_this(self, node) -> None:
         """Mark `node`'s ancestors as holding `this` or `super`, up to the first one already marked: each node once."""
@@ -530,8 +563,13 @@ class _Module:
             elif kind == "unary_expression":
                 operator = parent.child_by_field_name("operator")
                 return operator is None or _text(operator) != "delete", holders
-            elif kind in ("template_substitution", "expression_statement", "type_query", "export_statement",
-                          "export_specifier"):
+            elif kind == "template_substitution":
+                template = self.parents.get(parent)
+                call = self.parents.get(template) if template is not None else None
+                if call is not None and call.type == "call_expression" and call.child_by_field_name("arguments") == template:
+                    return False, holders  # a tagged template hands the value to its tag function (review F9)
+                return True, holders
+            elif kind in ("expression_statement", "type_query", "export_statement", "export_specifier"):
                 return True, holders
             elif kind in ("if_statement", "while_statement", "do_statement", "for_statement"):
                 return parent.child_by_field_name("condition") == node, holders
@@ -574,13 +612,14 @@ class _Module:
             node = parent
         return False, holders
 
-    @staticmethod
-    def _callback(call) -> list[str] | None:
-        """The parameter names of the one inline function `call` is given (`items.map((item, index, all) => ...)`), else None."""
+    def _callback(self, call) -> list[str] | None:
+        """The parameter names of the one inline function `call` is given (`items.map((item, index, all) => ...)`), else None;
+        None too for a function that reads `arguments`, which holds the items whatever its parameters (review F9)."""
         arguments = call.child_by_field_name("arguments")
-        given = [item for item in arguments.named_children if item.type != "comment"] if arguments is not None else []
+        given = [item for item in arguments.named_children if item.type != "comment"] if arguments is not None and \
+            arguments.type == "arguments" else []
         function = _unwrap(given[0]) if len(given) == 1 else None
-        if function is None or function.type not in _FUNCTIONS:
+        if function is None or function.type not in _FUNCTIONS or function in self.with_arguments:
             return None
         parameters = function.child_by_field_name("parameters") or function.child_by_field_name("parameter")
         return _pattern_names(parameters) if parameters is not None else []
@@ -594,7 +633,7 @@ class _Module:
         while outer is not None and outer.type in _WRAPPERS:
             outer = self.parents.get(outer)
         call = self.parents.get(outer) if outer is not None and outer.type == "arguments" else None
-        if call is None or call.type != "call_expression" or _Module._callback(call) is None:
+        if call is None or call.type != "call_expression" or self._callback(call) is None:
             return None
         member = _unwrap(call.child_by_field_name("function"))
         prop = member.child_by_field_name("property") if member is not None and member.type == "member_expression" else None
@@ -728,6 +767,12 @@ class _Module:
             if module is None or prop is None:
                 return None
             export = _text(prop)
+        elif node.type == "subscript_expression":  # `oa["MCPServerStdio"]` (review F9)
+            index = _unwrap(node.child_by_field_name("index"))
+            module = self._namespace(node.child_by_field_name("object"), hops)
+            export = _specifier(index) if index is not None else None
+            if module is None or export is None:
+                return None
         else:
             return None
         known = _MODULES.get(module)
@@ -843,6 +888,18 @@ class _Module:
             if base is not None and base.type == "identifier" and tail is not None:
                 forms.update(tail for module, export in self.origins.get(_text(base), ())
                              if export is None and module in _MODULES and tail in _MODULES[module][1])
+        elif callee.type == "subscript_expression":  # `oa[kind]`: any declaration of the module (review F9)
+            index = _unwrap(callee.child_by_field_name("index"))
+            if index is not None and _specifier(index) is not None:
+                tail = _specifier(index)
+            else:
+                module = self._namespace(callee.child_by_field_name("object"))
+                base = _unwrap(callee.child_by_field_name("object"))
+                modules = {module} if module is not None else {
+                    origin for origin, export in self.origins.get(_text(base), ()) if export is None} \
+                    if base is not None and base.type == "identifier" else set()
+                forms.update(form for name in modules if name in _MODULES for form in _MODULES[name][1])
+                return forms
         else:
             return forms
         if tail in DECLARATION_NAMES:
@@ -970,6 +1027,8 @@ class _Module:
                     name = _text(key)
                 else:
                     return COMPUTED  # a computed key
+                if name == "__proto__":
+                    return COMPUTED  # sets the object's prototype: its members are inherited, not read (review F9)
                 mapping[name] = self.value(part.child_by_field_name("value"), hops, depth + 1)
                 mapping.lines[name] = _line(key)
                 if mapping[name] is COMPUTED:
@@ -1301,6 +1360,8 @@ def _check(deadline: Deadline | None) -> None:
 
 
 def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.SourceRead:
+    original = content
+    content = js_bytes(content)  # a UTF-16 file with a byte-order mark, as UTF-8 (review F9)
     try:
         content.decode("utf-8")
     except UnicodeDecodeError:
@@ -1323,7 +1384,7 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
                 continue
             # a class is constructed with `new`; `hostedMcpTool` is a function that returns an object, so it gives the same
             # object with `new` or without. A class called without `new` throws before any server exists.
-            if call.type != "new_expression" and found[1] != "hostedMcpTool":
+            if call.type != "new_expression" and found[1] != "hostedMcpTool" and call not in module.new_calls:
                 wrong.append((call, found[1]))
             else:
                 declarations.append((call, found))
@@ -1372,4 +1433,4 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
     except _TooLarge as large:
         reason = str(large) or f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items"
         return E.refused("too_deep", None, reason)
-    return reader.collector.result(path, content, imports=module.imports)
+    return reader.collector.result(path, original, imports=module.imports)

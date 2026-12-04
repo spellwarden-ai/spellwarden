@@ -93,6 +93,17 @@ def _python_bytes(content: bytes) -> bytes:
         return content
 
 
+def js_bytes(content: bytes) -> bytes:
+    """A JavaScript or TypeScript file as UTF-8: one that starts with a UTF-16 byte-order mark, which `tsc` and Node read, is
+    decoded from UTF-16 (review F9); any other is returned as it is (the reader refuses one that is not UTF-8)."""
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return content.decode("utf-16").encode("utf-8", "surrogatepass")
+        except UnicodeDecodeError:
+            return content
+    return content
+
+
 def _parts(path: str) -> tuple[list[str], str]:
     parts = path.split("/")
     return parts[:-1], parts[-1]
@@ -222,6 +233,7 @@ def framework_module_named(path: str, content: bytes) -> str | None:
         second = None if named is not None else _normalised(content)
         named = named if second is None else _python_named(second)
         return named or _class_named(_PYTHON_CLASS, content, second)
+    content = js_bytes(content)
     named = _js_named(content)
     if named is not None:
         return named

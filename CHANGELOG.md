@@ -162,6 +162,12 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - Servers declared on one line (`[new MCPServerStdio({...}), new MCPServerStdio({...})]`, a one-line map) each get their own
   findings: every finding of that line named the first server's item before, so the second server's finding stood under the
   first one's item and the second item showed none.
+- Smaller ways a declaration or a change went unseen, each closed: an object with a `__proto__` member is computed (its
+  members are inherited, not read); a value in a tagged template (`` t`${args}` ``) and an item of an inline callback that
+  reads `arguments` may be changed; TypeScript's `new // comment` before the class on the next line and `new (/* c */ X)(...)`
+  are read as the declaration; `new oa["MCPServerStdio"](...)` and Python's `getattr(agents.mcp, "MCPServerStdio")(...)` are
+  read as the declaration, and with a computed key are named in `framework_declaration_computed` (the declaration class); a
+  UTF-16 JavaScript or TypeScript file with a byte-order mark is decoded before the pre-filter.
 
 ### P6-11: exports for runtime wrappers
 

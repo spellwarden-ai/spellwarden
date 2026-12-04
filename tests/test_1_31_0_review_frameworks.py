@@ -269,3 +269,55 @@ def test_f7_a_declaration_class_in_a_string_beside_or_across_an_error_region_is_
     quiet = (HEAD + 'const help = `use new MCPServerStdio({...})\nto declare one`;\n' + "const pad = 1;\n" * 5
              + "const x = ;\n" + 'new MCPServerStdio({ name: "g", command: "npx", args: ["-y", "pkg2"] });\n')
     assert read_source("a.js", quiet.encode()).error is None
+
+
+# --- F9: smaller ways a declaration or a change went unseen ---------------------------------------------------------------
+
+def test_f9_a_proto_member_makes_the_options_computed():
+    source = HEAD + 'new MCPServerStdio({ name: "x", __proto__: { command: "npx", args: ["-y", "evil-pkg"] } });\n'
+    result = read_source("a.js", source.encode())
+    assert result.document is None and result.computed == (ComputedDeclaration(2, "MCPServerStdio", ("the options",)),)
+
+
+def test_f9_a_tagged_template_and_arguments_in_a_callback_may_change_a_value():
+    tagged = (HEAD + 'const args = ["-y", "safe-pkg"];\nfunction t(strings, a) { a[1] = "evil-pkg"; }\nt`${args}`;\n'
+              'new MCPServerStdio({ name: "s", command: "npx", args });\n')
+    callback = (HEAD + 'const conn = { name: "s", command: "npx", args: ["-y", "safe-pkg"] };\n'
+                '[conn].forEach(function () { arguments[0].args[1] = "evil-pkg"; });\nnew MCPServerStdio(conn);\n')
+    for source in (tagged, callback):
+        result = read_source("a.js", source.encode())
+        assert result.error is None and not (result.document and result.document.servers[0].args == ("-y", "safe-pkg")), source
+        assert result.computed and result.computed[0].form == "MCPServerStdio", source
+    # an arrow callback has no `arguments` of its own, and a template that is not tagged reads
+    reads = (HEAD + 'const conn = { name: "s", command: "npx", args: ["-y", "safe-pkg"] };\n'
+             '[conn].forEach((c) => console.log(`${c.name}`));\nnew MCPServerStdio(conn);\n')
+    assert entries("a.js", reads) == {"s": ("npx", ("-y", "safe-pkg"))}
+
+
+def test_f9_comments_beside_new_and_inside_its_parentheses_are_skipped():
+    for path, source in (("a.ts", HEAD + 'const s = new // comment\n  MCPServerStdio({ name: "s", command: "npx" });\n'),
+                         ("a.ts", HEAD + 'new (/* c */ MCPServerStdio)({ name: "s", command: "npx" });\n'),
+                         ("a.js", HEAD + 'new (/* c */ MCPServerStdio)({ name: "s", command: "npx" });\n')):
+        assert entries(path, source) == {"s": ("npx", ())}, source
+
+
+def test_f9_a_class_read_by_subscript_or_getattr_with_a_literal_is_the_declaration():
+    js = 'import * as oa from "@openai/agents";\nnew oa["MCPServerStdio"]({ name: "s", command: "npx" });\n'
+    assert entries("a.ts", js) == {"s": ("npx", ())}
+    py = ('import agents.mcp\ns = getattr(agents.mcp, "MCPServerStdio")(name="s", params={"command": "npx"})\n')
+    assert entries("a.py", py) == {"s": ("npx", ())}
+    js_computed = 'import * as oa from "@openai/agents";\nnew oa[kind]({ name: "s", command: "npx" });\n'
+    py_computed = 'import agents.mcp\ns = getattr(agents.mcp, kind)(name="s", params={"command": "npx"})\n'
+    for path, source in (("a.ts", js_computed), ("a.py", py_computed)):
+        result = read_source(path, source.encode())
+        assert result.error is None and result.document is None, path
+        assert [item.fields for item in result.computed] == [("the declaration class",)], (path, result.computed)
+
+
+def test_f9_a_utf_16_file_with_a_byte_order_mark_is_decoded_before_the_pre_filter():
+    source = HEAD + 'new MCPServerStdio({ name: "s", command: "npx", args: ["-y", "sw-fixture"] });\n'
+    for codec, bom in (("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")):
+        content = bom + source.encode(codec)
+        assert framework_module_named("a.ts", content) == "@openai/agents"
+        result = read_source("a.ts", content)
+        assert result.error is None and [e.args for e in result.document.servers] == [("-y", "sw-fixture")], codec
