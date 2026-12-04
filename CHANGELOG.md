@@ -184,6 +184,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each
   part with the count of the rest,
   so a change of the input schema alone is no longer approved unseen (review M4).
+- A pin key holding a lone surrogate makes the lock unreadable for every command (exit 2 with one line), where the guard
+  ended with a traceback and `lock --check`, `lock` and `scan --locked` with an internal error (review m1).
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.
 - `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is

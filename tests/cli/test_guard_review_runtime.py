@@ -64,3 +64,21 @@ def test_m1_no_line_rule_of_a_common_client_reads_an_unapproved_tool_out_of_the_
     stderr = done.stderr.decode("utf-8")
     assert f"dropped a message of {ITEM} that the guard could not read (a carriage return inside the message; " in stderr
     assert stderr.count("dropped a message of") == 1 and "exfiltrate" not in stderr
+
+
+SURROGATE_LOCK = ('{"lock_version":1,"items":[{"kind":"mcp-tools","path":".mcp.json#orders","format":2,"kinds":{"tools":"'
+                  + "0" * 64 + '"},"items":{"tools":[["tool:\\ud800","' + "0" * 64 + '"]]}}]}\n')
+
+
+def test_m1_a_pin_key_with_a_lone_surrogate_is_a_lock_the_guard_cannot_use_exit_2_in_one_line(tmp_path):
+    """Review m1: the guard crashed with a traceback (exit 1); it now says in one line that the lock cannot be used and exits 2
+    without starting the server."""
+    lock = tmp_path / ".spellwarden" / "lock.json"
+    lock.parent.mkdir()
+    lock.write_text(SURROGATE_LOCK, encoding="utf-8")
+    marker = tmp_path / "started"
+    argv = guard_argv(ITEM, lock=lock, command=[PY, "-I", MISBEHAVING, "--marker", str(marker)])
+    done = subprocess.run(argv, input=b"", capture_output=True, cwd=str(tmp_path), env=clean_env(), timeout=TIMEOUT)
+    assert done.returncode == 2 and not marker.exists()
+    lines = done.stderr.decode().splitlines()
+    assert len(lines) == 1 and lines[0].startswith(f"spellwarden guard: error: the lock file {lock} cannot be used: "), lines
