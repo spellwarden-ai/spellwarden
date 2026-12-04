@@ -1,7 +1,9 @@
 """Spec 2 invariant 2 and claim C16 (O3 spec 6.11): of both packages, only `spellwarden_cli/net.py` (the probe),
 `ping.py` (the usage ping), `forge.py` (the comment), `api.py` (the connected API) and, since 1.17.0, `model_client.py` (the
 model endpoint of `--analyze`, Phase 4 batch B spec 11.3) import `socket`, `ssl`, `http` or `urllib.request`; since 1.31.0 `osv_api.py` (the online OSV lookup) and `osv_db.py` (the download of the offline database) reach the network through `net.Fetcher` only; only `files.py` and
-`ci.py` (git) import `subprocess`; nothing imports modules by name at run time to get around this."""
+`ci.py` (git) and, since 1.31.0, `serverproc.py` (the MCP server `spellwarden guard` and `lock --approve` start, engine 1.31.0
+spec 4.4) import `subprocess`, and the guard's modules reach no network module through any import (claim S5); nothing imports
+modules by name at run time to get around this."""
 from __future__ import annotations
 
 import ast
@@ -13,7 +15,12 @@ NETWORK = ("socket", "ssl", "http", "urllib.request")
 NETWORK_MODULES = {"spellwarden_cli/net.py", "spellwarden_cli/ping.py", "spellwarden_cli/forge.py", "spellwarden_cli/api.py",
                    # 1.17.0 (Phase 4 batch B spec 11.3): the model endpoint the user names for --analyze, imported only under it
                    "spellwarden_cli/model_client.py"}
-SUBPROCESS_MODULES = {"spellwarden_cli/files.py", "spellwarden_cli/ci.py"}
+SUBPROCESS_MODULES = {"spellwarden_cli/files.py", "spellwarden_cli/ci.py",
+                      # 1.31.0 (engine 1.31.0 spec 4.4): starts the MCP server of `spellwarden guard` and `lock --approve`
+                      "spellwarden_cli/serverproc.py"}
+# 1.31.0 (claim S5): the modules of a `spellwarden guard` process, whose whole `spellwarden_cli` import graph must hold no network
+# module and import no network root. Task 8 of the plan adds `guard.py`.
+GUARD_MODULES = ("spellwarden_cli/serverproc.py", "spellwarden_cli/lockread.py")
 
 
 def modules():
@@ -53,9 +60,37 @@ def test_the_network_modules_are_the_ones_that_exist_and_need_it():
             assert reaches(imported(tree), NETWORK), f"{name} is allowed the network but does not use it"
 
 
-def test_only_files_and_ci_run_subprocesses():
+def test_only_files_ci_and_serverproc_run_subprocesses():
     offenders = sorted(name for name, tree in modules() if reaches(imported(tree), ("subprocess",)) and name not in SUBPROCESS_MODULES)
     assert offenders == []
+    assert len(SUBPROCESS_MODULES) == 3
+
+
+def _local_module(name: str, trees: dict) -> str | None:
+    """The module path of a dotted `spellwarden_cli` name (a module, or a package's `__init__.py`), or None."""
+    for candidate in (name.replace(".", "/") + ".py", name.replace(".", "/") + "/__init__.py"):
+        if candidate in trees:
+            return candidate
+    return None
+
+
+def test_the_guard_modules_reach_no_network_module_through_any_import():
+    """Claim S5: from each guard module, every `spellwarden_cli` module reachable by an import anywhere in a module (top level
+    or inside a function) imports no network root, and none is a network module. The engine reaches none (tests/test_pure.py)."""
+    trees = dict(modules())
+    for start in GUARD_MODULES:
+        seen: set[str] = set()
+        pending = [start]
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            names = imported(trees[current])
+            assert not reaches(names, NETWORK), f"{current}, reached from {start}, imports the network"
+            pending.extend(path for name in names if name.startswith("spellwarden_cli")
+                           and (path := _local_module(name, trees)) is not None)
+        assert not seen & NETWORK_MODULES, f"{start} reaches {sorted(seen & NETWORK_MODULES)}"
 
 
 def test_nothing_imports_by_name_at_run_time():
