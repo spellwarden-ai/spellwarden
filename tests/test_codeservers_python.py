@@ -296,7 +296,8 @@ def test_a_declaration_inside_a_function_is_read():
     ("from agents.mcp import MCPServerStdio\ndef broken(:\n", "syntax"),
     ("import agents.mcp\nx = " + "-" * 200000 + "1\n", "too_deep"),
     ("import agents.mcp\nx = a" + ".b" * 100000 + "\n", "too_deep"),
-])
+], ids=["syntax", "200000-unary-minus", "100000-attributes"])  # short ids: pytest puts the id in PYTEST_CURRENT_TEST, which
+# Windows caps at 32767 characters (the sources themselves as ids failed setup and teardown there)
 def test_a_file_that_does_not_parse_is_unread_and_never_a_crash(source, error):
     result = read_source("agent.py", source.encode())
     assert result.error == error and result.document is None

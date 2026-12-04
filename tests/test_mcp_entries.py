@@ -98,7 +98,8 @@ def test_listed_item_is_the_item_listing_of_builds_and_pairs_hash_the_kind_hash(
     (b"[1e400]", mcp_entries.BAD_NUMBER),
     (b'\xff{"a": 1}', mcp_entries.NOT_UTF8), (b'{"a": 1', mcp_entries.NOT_JSON), (b"", mcp_entries.NOT_JSON),
     (b"[" * 200_000 + b"]" * 200_000, mcp_entries.TOO_DEEP),
-])
+], ids=lambda value: value[:40] if isinstance(value, bytes) else None)  # pytest puts the id in PYTEST_CURRENT_TEST, which
+# Windows caps at 32767 characters: the 400000-byte message as its own id failed setup and teardown there
 def test_read_message_refuses_what_a_client_might_read_otherwise(data, reason):
     assert mcp_entries.read_message(data) == (None, reason)
 
