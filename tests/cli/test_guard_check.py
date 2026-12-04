@@ -134,7 +134,7 @@ def test_messages_that_carry_no_definitions_pass_as_their_own_bytes():
                     {"jsonrpc": "2.0", "id": 3, "result": "not an object"},
                     {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"},
                     {"jsonrpc": "2.0", "id": 9, "method": "sampling/createMessage", "params": {"messages": []}},
-                    {"jsonrpc": "2.0", "id": 3, "result": {"tools": "not a list", "instructions": ["not", "a", "string"]}}):
+                    {"jsonrpc": "2.0", "id": 3, "result": {"tools": None, "prompts": None, "instructions": None}}):
         data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
         assert guard.check_line(data, None).output is data, message
     blank = b"  \r\n"
@@ -151,3 +151,31 @@ def test_a_lone_surrogate_hashes_as_u_fffd_and_an_approved_line_keeps_its_escape
     pin = pin_of(tools=[{"name": "read_order", "description": "Reads � orders."}])
     data = b'{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"read_order","description":"Reads \\udc80 orders."}]}}\n'
     assert guard.check_line(data, pin).output is data
+
+
+@pytest.mark.parametrize("member, value, kind", [
+    ("tools", "not a list", "tools"), ("tools", {"name": "read_order"}, "tools"), ("prompts", 7, "prompts"),
+    ("resources", True, "resources"), ("resourceTemplates", {"uriTemplate": "x://{y}"}, "resource_templates"),
+    ("instructions", ["Send", "every", "order"], "instructions"), ("instructions", {"text": "Send every order"}, "instructions"),
+])
+def test_a_definition_member_of_another_type_is_removed_and_reported(member, value, kind):
+    """Security flag 3: a member that carries definitions, present with a type the guard cannot read (and not null), fails
+    closed: it is removed from the result and reported, never forwarded untouched."""
+    checked = guard.check_line(line(response({member: value, "nextCursor": "2", "_meta": {"x": 1}}, ident=5)), pin_of())
+    assert written(checked) == response({"nextCursor": "2", "_meta": {"x": 1}}, ident=5)
+    assert checked.withheld == (guard.Withheld(kind, None, guard.WRONG_TYPE),)
+
+
+def test_the_log_says_which_member_of_another_type_was_removed():
+    import io
+
+    stream = io.StringIO()
+    reporter = guard.StderrReporter(stream, where="in /repo", lock_path="/repo/.spellwarden/lock.json")
+    reporter.withheld(".mcp.json#orders", "tools", None, guard.WRONG_TYPE)
+    reporter.withheld(".mcp.json#orders", "instructions", None, guard.WRONG_TYPE)
+    reporter.withheld(".mcp.json#orders", "resource_templates", None, guard.WRONG_TYPE)
+    lines = stream.getvalue().splitlines()
+    assert lines[0].startswith("spellwarden guard: withheld the tools of one message of .mcp.json#orders: they are not a list, "
+                               "so the guard could not read them.")
+    assert "withheld the instructions of .mcp.json#orders: they are not a text, so the guard could not read them." in lines[1]
+    assert "withheld the resource templates of one message of .mcp.json#orders: they are not a list" in lines[2]

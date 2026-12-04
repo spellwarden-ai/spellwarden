@@ -39,14 +39,16 @@ MAX_DEFINITIONS = 10_000
 ARRAYS = (("tools", "tools"), ("prompts", "prompts"), ("resources", "resources"), ("resourceTemplates", "resource_templates"))
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
-# Why a definition was withheld.
-CHANGED, NEW, UNREADABLE, LIST, TOO_MANY = "changed", "new", "unreadable", "list", "too_many"
+# Why a definition was withheld. WRONG_TYPE (security flag 3): a member that carries definitions holds another type than an
+# array (`instructions`: a string), and is not null; the member is removed.
+CHANGED, NEW, UNREADABLE, LIST, TOO_MANY, WRONG_TYPE = "changed", "new", "unreadable", "list", "too_many", "wrong_type"
 
 
 @dataclass(frozen=True)
 class Withheld:
-    """One definition withheld from the client, or every definition of one array (`too_many`). `name` is the definition's name
-    or address (`toolhash.name_of` of its key); None for an unreadable one, the instructions and `too_many`."""
+    """One definition withheld from the client, every definition of one array (`too_many`), or a whole member of another type
+    (`wrong_type`). `name` is the definition's name or address (`toolhash.name_of` of its key); None for an unreadable one, the
+    instructions, `too_many` and `wrong_type`."""
     kind: str
     name: str | None
     reason: str
@@ -99,7 +101,10 @@ def _check_entries(kind: str, entries: list, pin: pins.ToolPin | None) -> tuple[
 
 def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Withheld]]:
     """`(result, [])` when the result carries nothing the pin does not approve, else a copy of it without what is withheld
-    (a withheld `instructions` member is removed; every other member kept in its order) and the list of what was withheld."""
+    (a withheld `instructions` member is removed; every other member kept in its order) and the list of what was withheld. A
+    member of the five that holds another type than its own (an array; for `instructions` a string), and is not null, is
+    removed whole (security flag 3: it may be read as definitions by a client the guard cannot predict, so it fails closed;
+    the rest of the message, such as an `initialize` answer, still reaches the client)."""
     changed = dict(result)
     withheld: list[Withheld] = []
     for member, kind in ARRAYS:
@@ -109,12 +114,18 @@ def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Wit
             if found:
                 changed[member] = kept
                 withheld.extend(found)
+        elif entries is not None:
+            del changed[member]
+            withheld.append(Withheld(kind, None, WRONG_TYPE))
     text = result.get("instructions")
     if isinstance(text, str):
         (verdict,) = _verdicts(pin, "instructions", [toolhash.listed_item("instructions", text)])
         if verdict != pins.APPROVED:
             del changed["instructions"]
             withheld.append(Withheld("instructions", None, verdict))
+    elif text is not None:
+        del changed["instructions"]
+        withheld.append(Withheld("instructions", None, WRONG_TYPE))
     return (changed, withheld) if withheld else (result, [])
 
 
@@ -247,6 +258,13 @@ class StderrReporter:
 
     def withheld(self, item: str, kind: str, name: str | None, reason: str) -> None:
         shown = escape.terminal(item)
+        if reason == WRONG_TYPE:
+            if kind == "instructions":
+                self._line(f"withheld the instructions of {shown}: they are not a text, so the guard could not read them.")
+            else:
+                self._line(f"withheld the {KIND_PLURALS[kind]} of one message of {shown}: they are not a list, so the guard "
+                           "could not read them.")
+            return
         if reason == TOO_MANY:
             self._line(f"withheld every {KIND_WORDS[kind]} of one message of {shown}: it holds more than {MAX_DEFINITIONS:,}.")
             return

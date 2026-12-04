@@ -132,7 +132,9 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   does not approve for ITEM, at the start and on every list; each withheld definition is a line in the client's MCP log that
   says what is wrong and how to approve. It makes no network call, holds no credential, reads no setting of its own and never
   reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents. A lock it cannot read is exit 2
-  before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`).
+  before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`). A `tools`,
+  `prompts`, `resources` or `resourceTemplates` member that is not an array, or an `instructions` member that is not a text,
+  is removed from the message with a line in the log, never passed.
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from). It asks only for the lists of the capabilities the server
