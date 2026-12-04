@@ -50,3 +50,48 @@ def test_m3_an_option_line_pip_would_refuse_is_not_read_never_nothing(line):
     result = read_manifest("requirements.txt", f"sw-fixture-a==1.0\n{line}\n".encode())
     assert deps(result) == [("sw-fixture-a", "1.0", 1)] and result.includes == ()
     assert result.not_read == ("line 2, an option line pip would refuse or the scanner cannot read as pip does",)
+
+
+# --- M4: `versions[]` is matched by version equality ----------------------------------------------------------------------------
+
+def _record(ecosystem, versions):
+    from osv_records import record
+
+    from spellwarden_scan.osv import parse_record
+
+    return parse_record(record("MAL-2099-0009", "sw-fixture-evilpy", ecosystem=ecosystem, versions=versions))
+
+
+@pytest.mark.parametrize("version, matched", [
+    ("2.0.0", True), ("2.0", True), ("2.0.0.0", True), ("v2.0.0", True), ("02.0.0", True),  # PEP 440: pip reads each as 2.0.0
+    ("1.0rc1", True), ("1.0.rc1", True), ("1.0RC1", True), ("1.0c1", True),
+    ("2.0.1", False), ("2.0.0+local", False), ("2.0.0.post1", False), ("1.0", False),
+])
+def test_m4_pypi_versions_are_matched_by_pep_440_equality(version, matched):
+    from spellwarden_scan.model import Dependency
+    from spellwarden_scan.osv import affects
+
+    record = _record("PyPI", ["2.0.0", "1.0rc1"])
+    assert (affects(record, Dependency("PyPI", "sw-fixture-evilpy", version, "requirements.txt", 1, "manifest")) is not None
+            ) is matched
+
+
+@pytest.mark.parametrize("version, matched", [
+    ("1.0.0", True), ("v1.0.0", True), ("=1.0.0", True), ("1.0.0+build.5", True),  # npm's semver reads each as 1.0.0
+    ("01.0.0", False), ("1.0", False), ("1.0.0-0", False),  # npm refuses a leading zero; 1.0 is no SemVer version
+    ("not-a-version", True),  # no key: matched by its exact string only (spec 5.5)
+])
+def test_m4_npm_versions_are_matched_by_semver_equality_and_npm_leniency_only(version, matched):
+    from spellwarden_scan.model import Dependency
+    from spellwarden_scan.osv import affects
+
+    record = _record("npm", ["1.0.0", "not-a-version"]) if version != "not-a-version" else _record("npm", ["not-a-version"])
+    assert (affects(record, Dependency("npm", "sw-fixture-evilpy", version, "package-lock.json", 1, "lockfile")) is not None
+            ) is matched
+
+
+def test_m4_npm_keys_refuse_a_leading_zero():
+    from spellwarden_scan.versions import semver_key
+
+    assert semver_key("01.0.0") is None and semver_key("1.0.0-01") is None and semver_key("1.0.0-0a") is not None
+    assert semver_key("1.0.0") == semver_key("v1.0.0") == semver_key("=1.0.0") == semver_key("1.0.0+x")

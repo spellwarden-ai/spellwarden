@@ -38,6 +38,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   that root's `workspaces` (package.json, for `package-lock.json`, `npm-shrinkwrap.json` and `yarn.lock`) or `packages`
   (pnpm-workspace.yaml, for `pnpm-lock.yaml`) names its directory; any other `package.json` without a lock beside it is the
   notice `osv_not_looked_up` and an incomplete lookup.
+- Matching: a record's list of versions is compared by version equality (PEP 440 on PyPI, SemVer on npm with npm's own
+  leniency only), so `==0.0.1.0` matches a record listing `0.0.1` (review osv M4).
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
 - Limits: a workspace file with more than 1,000 member patterns, one longer than 1,024 characters, more than 64 KiB of patterns

@@ -2,10 +2,11 @@
 
 PyPI versions are ordered by PEP 440 with `packaging.version.Version` (PyPA's reference implementation; `1.0 == 1.0.0`, epochs,
 pre-, post- and dev-releases and local versions all compare as pip compares them). npm versions are ordered by SemVer 2.0
-precedence, written here: `MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`, numeric parts compared as integers, a pre-release below its
-release, pre-release identifiers compared left to right (numeric below alphanumeric, a longer list above an equal shorter
-prefix), build metadata ignored. A leading `v` or `=` is stripped. A version that does not parse has no key: the matcher then
-compares it by exact string against a record's `versions[]` only, never against a range."""
+precedence, written here: `MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`, numeric parts compared as integers (none with a leading
+zero, as npm refuses one), a pre-release below its release, pre-release identifiers compared left to right (numeric below
+alphanumeric, a longer list above an equal shorter prefix), build metadata ignored. A leading `v` or `=` is stripped.
+A version that does not parse has no key: the matcher then compares it by exact string against a record's `versions[]` only,
+never against a range."""
 from __future__ import annotations
 
 import re
@@ -14,7 +15,12 @@ from typing import Any
 from packaging.version import InvalidVersion, Version
 
 ECOSYSTEMS = ("npm", "PyPI")
-_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+# SemVer 2.0's grammar: no leading zero in a numeric part or a numeric pre-release identifier (review osv M4: npm's `semver`
+# refuses `01.0.0`, so it is no version here either; its only leniency kept is a leading `v` or `=`)
+_NUMBER = r"(0|[1-9]\d*)"
+_IDENTIFIER = r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+_SEMVER = re.compile(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-({_IDENTIFIER}(?:\.{_IDENTIFIER})*))?"
+                     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 _MAX_TEXT = 256  # longer than any real version; a longer string has no key
 
 

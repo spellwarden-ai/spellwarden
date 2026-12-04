@@ -216,3 +216,11 @@ def test_m3_an_option_line_pip_would_refuse_leaves_the_lookup_incomplete(tmp_pat
     assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
         "line 1, an option line pip would refuse or the scanner cannot read as pip does: not read, so what it names is not "
         "looked up"]
+
+
+# --- M4: an equal spelling of a listed version is matched -------------------------------------------------------------------------
+
+def test_m4_a_pep_440_equal_pin_of_a_listed_version_is_found(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"requirements.txt": "sw-fixture-evilpy==0.0.1.0\n"})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "requirements.txt")]
