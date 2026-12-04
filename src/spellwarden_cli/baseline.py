@@ -7,7 +7,7 @@ import argparse
 import json
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
@@ -235,9 +235,12 @@ def apply(baseline: Baseline, findings: Sequence[ReportFinding], *, as_of: date,
     return kept, notices, errors
 
 
-def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding], looked_up: bool = False) -> str:
+def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding],
+                checked_files: Collection[str] = frozenset()) -> str:
     """`invalid`, `expired`, `active`, or for an entry that matches no current finding `connected` (a rule only a connected run
-    produces), `lookup` (1.31.0: a SW-DEP rule, when the report ran no dependency lookup, `looked_up` False) or `unmatched`."""
+    produces), `lookup` (1.31.0: a SW-DEP rule whose file was not checked in full, `checked_files` being the report's
+    `dependency_files_checked`: no lookup ran, or a package of that file was not looked up, or an entry or included file of it
+    was not read; review r1:F1 judges each entry on its own file, never on the whole report) or `unmatched`."""
     finding = current.get(entry.fingerprint)
     if entry.added > as_of or (finding is not None and _problem_at(entry, finding, as_of) is not None):
         return "invalid"
@@ -246,7 +249,7 @@ def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding], lo
     if finding is None:
         if is_connected_rule(entry.rule):
             return "connected"
-        return "lookup" if is_lookup_rule(entry.rule) and not looked_up else "unmatched"
+        return "lookup" if is_lookup_rule(entry.rule) and entry.path not in checked_files else "unmatched"
     return "active"
 
 
@@ -397,9 +400,11 @@ def cmd_add(args: argparse.Namespace) -> int:
     return 0
 
 
-def _lookup_complete(report) -> bool:
-    """True when the scan's dependency lookup covered every package, so a SW-DEP entry that matches no finding is judged."""
-    return bool(report.dependencies and report.dependencies["complete"])
+def _judged(report, entry: Entry) -> bool:
+    """Whether an SW-DEP entry that matches no finding is judged: the scan looked up every package of the file it names, with
+    nothing of that file left unread (review r1:F1). One file that could not be checked elsewhere in the repository (a docker
+    launch, a git dependency, a package.json without a lock) no longer keeps a stale entry for a fully checked lock."""
+    return entry.path in report.dependency_files_checked
 
 
 def cmd_prune(args: argparse.Namespace) -> int:
@@ -413,10 +418,11 @@ def cmd_prune(args: argparse.Namespace) -> int:
         current = {item.finding.fingerprint for item in report.findings}
         cutoff = as_of - timedelta(days=PRUNE_GRACE_DAYS)
         # A registry or organisation entry cannot match anything in an offline scan: it stays until it has expired. So does a
-        # SW-DEP entry unless the dependency lookup was complete (1.31.0: no --osv-db, or a lookup that left packages out).
-        unjudged = not _lookup_complete(report)
+        # SW-DEP entry unless its own file was checked in full (1.31.0: no --osv-db, or a lookup that left a package of that
+        # file out, or an entry or included file of it unread).
         kept = [entry for entry in existing.entries
-                if (entry.fingerprint in current or is_connected_rule(entry.rule) or (unjudged and is_lookup_rule(entry.rule)))
+                if (entry.fingerprint in current or is_connected_rule(entry.rule)
+                    or (is_lookup_rule(entry.rule) and not _judged(report, entry)))
                 and entry.expires >= cutoff]
         removed = len(existing.entries) - len(kept)
         if removed:
@@ -436,7 +442,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         return commands.fail(str(exc))
     current = {item.finding.fingerprint: item.finding for item in report.findings}
     for entry in sorted(existing.entries, key=lambda e: (e.expires, e.fingerprint)):
-        state = entry_state(entry, as_of=as_of, current=current, looked_up=_lookup_complete(report))
+        state = entry_state(entry, as_of=as_of, current=current, checked_files=report.dependency_files_checked)
         print(f"{state:<9} {entry.expires.isoformat()}  {entry.fingerprint[:12]}  {escape.terminal(entry.rule or '-')}  "
               f"{escape.terminal(entry.path or '-')}  {escape.terminal(entry.reason)}")
     for notice in existing.invalid:

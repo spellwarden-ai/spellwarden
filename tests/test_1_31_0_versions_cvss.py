@@ -86,6 +86,8 @@ def test_the_result_classes_round_trip():
     dependency = Dependency("PyPI", "sw-fixture-left", None, "requirements.txt", 3, "manifest")
     read = ManifestRead((dependency,), 1, 2, None, ("base.txt",))
     assert ManifestRead.from_dict(read.to_dict()) == read and read.to_dict()["includes"] == ["base.txt"]
+    unread = ManifestRead((), 0, 0, None, (), ("[tool.poetry.dependencies]",))
+    assert ManifestRead.from_dict(unread.to_dict()) == unread
     finding = Finding("SW-DEP-002", "critical", "Known malicious package", Location("a", 1), "e", "c" * 64, True, advisory=ADVISORY)
     result = DependencyScanResult((finding,), 0, "2026.12.4", "1.31.0")
     assert DependencyScanResult.from_dict(result.to_dict()) == result

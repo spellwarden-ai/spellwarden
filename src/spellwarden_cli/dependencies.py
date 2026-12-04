@@ -13,6 +13,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Sequence
 from datetime import date
+from typing import NamedTuple
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
@@ -34,7 +35,8 @@ FORK_MESSAGE = ("--osv is off on a pull or merge request from a fork or Dependab
                 "looked up online")
 REASONS = {"not_json": "it is not valid JSON", "not_toml": "it is not valid TOML", "not_yaml": "it is not valid YAML",
            "not_utf8": "it is not UTF-8 text", "too_deep": "it is nested deeper than the reader allows",
-           "unknown_format_version": "its format version is not one the scanner reads"}
+           "unknown_format_version": "its format version is not one the scanner reads",
+           "reader_failed": "the scanner's reader failed on it (an internal fault: please report the file's shape)"}
 
 
 def _forked(options) -> bool:
@@ -76,6 +78,14 @@ def _age(downloaded_at: str, as_of: date) -> str:
     return f"downloaded {downloaded_at[:10]} ({words})"
 
 
+class Phase(NamedTuple):
+    """`run_phase`'s answer: the report's `dependencies` block (None when no lookup ran) and `checked_files`, the files whose
+    packages were all looked up, with nothing in them left unchecked and no file they include left unread (1.31.0 review
+    r1:F1): the baseline commands judge an SW-DEP entry that names one of them. Not serialised."""
+    block: dict | None
+    checked_files: frozenset[str] = frozenset()
+
+
 class _Collected:
     def __init__(self) -> None:
         self.dependencies: list[Dependency] = []
@@ -83,6 +93,22 @@ class _Collected:
         self.files: set[str] = set()
         self.uncheckable = 0  # entries with nothing to look up: not registry versions, docker images, unsent words
         self.unread_sources = 0  # a file named by -r or --with-requirements that is not read, a package.json without a lock
+        self.partial: set[str] = set()  # files with an entry not looked up or an include not read (r1:F1)
+        self.includers: dict[str, set[str]] = {}  # an included file -> the files (or launch documents) that include it
+
+    def checked_files(self, checked: set[tuple]) -> frozenset[str]:
+        """The files read whose every package is in `checked`, with no entry left out and no include unread, directly or
+        through a file they include."""
+        partial = set(self.partial)
+        partial.update(dependency.path for key, dependency in zip(_each_key(self.dependencies), self.dependencies, strict=True)
+                       if key not in checked)
+        pending = list(partial)
+        while pending:  # an includer of a partial file is partial: its packages are those of the files it names too
+            for includer in self.includers.get(pending.pop(), ()):
+                if includer not in partial:
+                    partial.add(includer)
+                    pending.append(includer)
+        return frozenset(self.files - partial)
 
     def add(self, dependency: Dependency, item: str) -> None:
         self.dependencies.append(dependency)
@@ -100,18 +126,18 @@ def _resolve(base: str, named: str) -> str | None:
 
 
 def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notice], errors: list[Notice],
-                    deadline: Deadline | None, launch_files: Sequence[tuple[str, str]] = ()) -> None:
-    """Reads the manifests discovery found, the files they include with `-r`, and `launch_files`: `(item, file)` for each
-    requirements file a server's launch names with `--with-requirements` (`_launches`), read as a requirements file when it is
-    in the file set, under any name (spec 5.4), and resolved against the scan root (decision PA8)."""
+                    deadline: Deadline | None, launch_files: Sequence[tuple[str, str, str]] = ()) -> None:
+    """Reads the manifests discovery found, the files they include with `-r`, and `launch_files`: `(item, file, document)` for
+    each requirements file a server's launch names with `--with-requirements` (`_launches`), read as a requirements file when it
+    is in the file set, under any name (spec 5.4), and resolved against the scan root (decision PA8)."""
     fileset = found.fileset
     listed = fileset.paths() if fileset is not None else frozenset()
     too_large = frozenset(fileset.too_large) if fileset is not None else frozenset()
     queue: list[tuple[str, bytes, str | None]] = [(m.path, m.content, None) for m in found.manifests]
     seen = {path for path, _content, _format in queue}
-    for item, named in launch_files:
+    for item, named, document in launch_files:
         _include("", named, listed, too_large, fileset, seen, queue, collected, notices, errors,
-                 option="--with-requirements", where=item)
+                 option="--with-requirements", where=item, owner=document)
     index = 0
     while index < len(queue):
         path, content, as_format = queue[index]
@@ -120,6 +146,7 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
             rest = [entry[0] for entry in queue[index - 1:]]
             more = f"; {_plural(len(rest) - 1, 'more manifest')} not read either" if len(rest) > 1 else ""
             collected.unread_sources += len(rest)
+            collected.partial.update(rest)  # unread: their includers are partial too
             errors.append(Notice("time_limit", path, "the scan's time limit was reached before this dependency manifest was "
                                  f"read{more}; not looked up, so the scan is incomplete: split the content, leave the file out "
                                  "with `exclude` in .spellwarden/config.yml, or raise --time-limit"))
@@ -128,6 +155,7 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         kind = as_format or manifest_format(path)
         if result.error is not None:
             collected.unread_sources += 1
+            collected.partial.add(path)
         if result.error == "too_many_entries":
             errors.append(Notice("dependencies_limit", path, "more than 50,000 entries, more than a manifest may hold for the "
                                  f"lookup; not looked up, so the scan is incomplete: {WAY_OUT}"))
@@ -147,22 +175,41 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         if result.not_registry:
             notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.not_registry, 'entry', 'entries')} name no "
                                   "registry version (a path, a link, a URL or a git source); not looked up"))
+        if result.not_registry or result.not_read:
+            collected.partial.add(path)
+        poetry = [table for table in result.not_read if table.startswith("[tool.poetry")]
+        pdm = [table for table in result.not_read if table.startswith("[tool.pdm")]
+        if poetry or pdm:
+            collected.unread_sources += 1  # dependencies the file names that are not looked up: never "complete" (r0:F2)
+        if poetry:
+            notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(poetry)} are not read: Poetry's "
+                                  "versions are known only from a poetry.lock beside the file; not looked up"))
+        if pdm:
+            notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(pdm)} are not read: the scanner "
+                                  "reads neither PDM's tables nor pdm.lock; not looked up"))
         for named in result.includes:
             _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
 
 
 def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], queue: list, collected: _Collected,
-             notices: list[Notice], errors: list[Notice], *, option: str = "-r", where: str | None = None) -> None:
+             notices: list[Notice], errors: list[Notice], *, option: str = "-r", where: str | None = None,
+             owner: str | None = None) -> None:
     """Queues the requirements file `named` (by `-r` in the file `base`, or by `--with-requirements` in a launch, whose notice
-    is placed at `where`, the server's item) when it is in the file set. A file that is not in the scan, is too large or cannot
-    be read is counted as an unread source, so the lookup is never `complete`."""
+    is placed at `where`, the server's item, and whose packages are those of the configuration file `owner`) when it is in the
+    file set. A file that is not in the scan, is too large or cannot be read is counted as an unread source, so the lookup is
+    never `complete`, and the file that names it is never checked in full (r1:F1)."""
     target = _resolve(base, named)
+    includer = owner if owner is not None else base
+    if target is not None:
+        collected.includers.setdefault(target, set()).add(includer)
     if target is not None and target in too_large:
+        collected.partial.add(target)
         collected.unread_sources += 1
         errors.append(Notice("unreadable", target, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is incomplete: "
                              "make the file smaller, or leave it out with `exclude` in .spellwarden/config.yml"))
         return
     if target is None or target not in listed:
+        collected.partial.add(includer)
         collected.unread_sources += 1
         notices.append(Notice("osv_not_looked_up", where if where is not None else base,
                               f"the requirements file {named} that {option} names is not in the scan; not looked up"))
@@ -173,6 +220,7 @@ def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], 
     try:
         content = fileset.read(target)
     except (OSError, paths.UnsafePath, paths.TooLarge) as error:
+        collected.partial.add(target)
         collected.unread_sources += 1
         errors.append(Notice("unreadable", target, f"cannot be read ({type(error).__name__}); not looked up, so the scan is "
                              f"incomplete: {WAY_OUT}"))
@@ -180,12 +228,13 @@ def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], 
     queue.append((target, content, "requirements"))
 
 
-def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *, online: bool) -> list[tuple[str, str]]:
-    """Collects the packages every server launches. Returns `(item, file)` for each requirements file a launch names with
-    `--with-requirements`, which `_read_manifests` reads when it is in the file set."""
+def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
+              online: bool) -> list[tuple[str, str, str]]:
+    """Collects the packages every server launches. Returns `(item, file, document)` for each requirements file a launch names
+    with `--with-requirements`, which `_read_manifests` reads when it is in the file set."""
     documents = [(doc, "launch") for doc in found.documents if doc.error in (None, "truncated")]
     documents += [(doc, "code") for doc in found.code_documents if doc.error in (None, "truncated")]
-    launch_files: list[tuple[str, str]] = []
+    launch_files: list[tuple[str, str, str]] = []
     for document, origin in documents:
         for entry in document.servers:
             item = f"{document.path}#{entry.name}"
@@ -200,8 +249,10 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
                 collected.files.add(document.path)
                 collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin),
                               item)
-            launch_files.extend((item, named) for named in launch_requirement_files(entry))
+            launch_files.extend((item, named, document.path) for named in launch_requirement_files(entry))
             collected.uncheckable += docker + unsent
+            if docker or unsent:
+                collected.partial.add(document.path)
             if docker:
                 notices.append(Notice("osv_not_looked_up", item, "docker image: OSV has no ecosystem for container images; "
                                       "not looked up"))
@@ -211,24 +262,29 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
     return launch_files
 
 
-def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
-    keys: set[tuple] = set()
+def _each_key(dependencies: Sequence[Dependency]) -> list[tuple]:
+    """The lookup key of each dependency, in order: `(ecosystem, name, version)`, or `(ecosystem, name)` when unpinned."""
+    keys: list[tuple] = []
     for dependency in dependencies:
         name = normalise(dependency.ecosystem, dependency.name)
-        keys.add((dependency.ecosystem, name, dependency.version) if dependency.version is not None
-                 else (dependency.ecosystem, name))
+        keys.append((dependency.ecosystem, name, dependency.version) if dependency.version is not None
+                    else (dependency.ecosystem, name))
     return keys
 
 
+def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
+    return set(_each_key(dependencies))
+
+
 def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
-              errors: list[Notice], *, deadline: Deadline | None = None) -> dict | None:
-    """The phase of spec 5.12; the report's `dependencies` block, or None when no lookup ran. Appends to `findings`, `notices`
-    and `errors`."""
+              errors: list[Notice], *, deadline: Deadline | None = None) -> Phase:
+    """The phase of spec 5.12: the report's `dependencies` block (None when no lookup ran) and the files checked in full
+    (`Phase`). Appends to `findings`, `notices` and `errors`."""
     settings = options.settings
     if settings.osv and _forked(options):
         notices.append(Notice("osv_fork_disabled", "", FORK_MESSAGE))
     if not active(options):
-        return None
+        return Phase(None)
     from spellwarden_cli import osv_api, osv_db, probing  # here, below the check: a scan without a lookup imports neither
 
     online = settings.osv_db is None
@@ -238,7 +294,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             database = osv_db.OsvDatabase.open(settings.osv_db)
         except osv_db.OsvDbUnusable as error:
             errors.append(Notice("osv_db_unusable", "", str(error)))
-            return None
+            return Phase(None)
     try:
         collected = _Collected()
         collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
@@ -253,7 +309,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
                                  "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
                                  "in .spellwarden/config.yml"))
-            return None
+            return Phase(None)
         shortfall = False
         if online:
             answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
@@ -286,7 +342,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             block = {"lookup": OFFLINE, "database": dict(sorted(database.sources.items()))}
     except osv_db.OsvDbUnusable as error:
         errors.append(Notice("osv_db_unusable", "", str(error)))
-        return None
+        return Phase(None)
     finally:
         if database is not None:
             database.close()
@@ -300,7 +356,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
     not_checked = packages - len(checked)
     block.update({"files": len(collected.files), "packages": packages, "checked": len(checked), "not_checked": not_checked,
                   "complete": not_checked == 0 and not shortfall and collected.unread_sources == 0})
-    return block
+    return Phase(block, frozenset() if shortfall else collected.checked_files(checked))
 
 
-__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "active", "run_phase"]
+__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "Phase", "active", "run_phase"]

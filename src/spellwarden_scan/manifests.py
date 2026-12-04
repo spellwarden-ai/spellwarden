@@ -12,10 +12,11 @@ caller to read.
 | `uv.lock`, `poetry.lock` | PyPI | `[[package]]` entries |
 | `Pipfile.lock` | PyPI | `default` and `develop` |
 
-JSON is read with the engine's line-recording reader (`_json.load_json`, every key's line), TOML with `tomllib`, YAML in one
-`yaml.compose` pass (libyaml's `CSafeLoader` when PyYAML has it), whose nodes carry the line of every key; a node reached twice
-(an alias) is `not_yaml`, nesting deeper than `MAX_DEPTH` is `too_deep`. A file over `MAX_ENTRIES` entries is
-`too_many_entries`. One `(name, version)` named twice in a file is one dependency, at its first line."""
+JSON is read with the engine's line-recording reader (`_json.load_json`, every key's line), TOML with `tomllib`, YAML from one
+pass over the parser's events (libyaml's `CSafeLoader` when PyYAML has it), whose nodes carry the line of every key; a node
+reached twice (an alias) is `not_yaml`, nesting deeper than `MAX_DEPTH` is `too_deep` before anything deeper is built. A file
+over `MAX_ENTRIES` entries is `too_many_entries`. One `(name, version)` named twice in a file is one dependency, at its first
+line."""
 from __future__ import annotations
 
 import bisect
@@ -27,6 +28,7 @@ from typing import Any
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from spellwarden_scan._json import Obj, Refused, load_json
 from spellwarden_scan.model import Dependency, ManifestRead
@@ -39,7 +41,8 @@ LOCK_NAMES = {"package-lock.json": "package-lock", "npm-shrinkwrap.json": "packa
 FORMAT_WORDS = {"package-lock": "package-lock.json", "yarn": "yarn.lock", "pnpm": "pnpm-lock.yaml",
                 "requirements": "a requirements file", "pyproject": "pyproject.toml", "uv": "uv.lock", "poetry": "poetry.lock",
                 "pipfile": "Pipfile.lock"}
-ERRORS = ("not_json", "not_toml", "not_yaml", "not_utf8", "too_deep", "unknown_format_version", "too_many_entries")
+ERRORS = ("not_json", "not_toml", "not_yaml", "not_utf8", "too_deep", "unknown_format_version", "too_many_entries",
+          "reader_failed")
 _REQUIREMENTS_NAME = re.compile(r"requirements.*\.txt")
 _LOADER = yaml.CSafeLoader if getattr(yaml, "__with_libyaml__", False) else yaml.SafeLoader
 
@@ -90,14 +93,15 @@ class _Collector:
         self._count()
         self.not_registry += 1
 
-    def result(self, includes: tuple[str, ...] = ()) -> ManifestRead:
-        return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes)
+    def result(self, includes: tuple[str, ...] = (), not_read: tuple[str, ...] = ()) -> ManifestRead:
+        return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes, not_read)
 
 
 def read_manifest(path: str, content: bytes, *, as_format: str | None = None) -> ManifestRead:
     """The dependencies `path` names (spec 5.2), by the format its base name gives (`manifest_format`), or by `as_format` (a
     key of `FORMAT_WORDS`: `requirements` for a file another requirements file includes with `-r`, whatever its name). Never
-    raises for any content; a file that cannot be read as its format is a `ManifestRead` with `error` set and no dependency. A
+    raises for any content; a file that cannot be read as its format is a `ManifestRead` with `error` set and no dependency (an
+    unexpected exception in a reader is `reader_failed`: the file is unread, never passed). A
     path that is no manifest, or an unknown `as_format`, is a `ValueError` (a caller error)."""
     kind = as_format if as_format is not None else manifest_format(path)
     if kind not in FORMAT_WORDS:
@@ -114,6 +118,8 @@ def read_manifest(path: str, content: bytes, *, as_format: str | None = None) ->
         return ManifestRead((), 0, 0, refusal.code)
     except RecursionError:
         return ManifestRead((), 0, 0, "too_deep")
+    except Exception:  # noqa: BLE001 - security flag 3: a fault of a reader leaves the file unread (exit 2), never a crash
+        return ManifestRead((), 0, 0, "reader_failed")
 
 
 # --- shared -------------------------------------------------------------------------------------------------------------
@@ -140,27 +146,50 @@ def _toml(text: str) -> dict:
 
 
 def _compose(text: str) -> yaml.Node | None:
-    """One pass of `yaml.compose`, every node visited once: an alias (a node reached twice) is `not_yaml`, nesting deeper
-    than `MAX_DEPTH` is `too_deep`."""
+    """The document's node tree, built from the parser's events one at a time (security flag 4: `yaml.compose` built the whole
+    tree first, and libyaml's composer recursed once per level, so 100,000 nested `[` overflowed the C stack). A collection
+    deeper than `MAX_DEPTH` is `too_deep` as soon as its start event is read; an alias (a node reached twice) and a second
+    document are `not_yaml`. Nodes carry no resolved tag: the readers use only scalar values and key lines."""
+    root: yaml.Node | None = None
+    stack: list[yaml.Node] = []  # the open collections
+    keys: list[yaml.Node | None] = []  # per open collection, a mapping's key waiting for its value
+    documents = 0
     try:
-        root = yaml.compose(text, Loader=_LOADER)
+        for event in yaml.parse(text, Loader=_LOADER):
+            if isinstance(event, yaml.AliasEvent):
+                raise _Refusal("not_yaml")
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                if documents > 1:
+                    raise _Refusal("not_yaml")
+                continue
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                stack.pop()
+                keys.pop()
+                continue
+            if isinstance(event, yaml.ScalarEvent):
+                node: yaml.Node = yaml.ScalarNode(event.tag, event.value, event.start_mark, event.end_mark, style=event.style)
+            elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                kind = yaml.MappingNode if isinstance(event, yaml.MappingStartEvent) else yaml.SequenceNode
+                node = kind(event.tag, [], event.start_mark, event.end_mark, flow_style=event.flow_style)
+            else:
+                continue  # stream start and end, document end
+            if len(stack) + 1 > MAX_DEPTH:  # the root is depth 1, as `MAX_DEPTH` counts it
+                raise _Refusal("too_deep")
+            if not stack:
+                root = node
+            elif isinstance(stack[-1], yaml.SequenceNode):
+                stack[-1].value.append(node)
+            elif keys[-1] is None:
+                keys[-1] = node
+            else:
+                stack[-1].value.append((keys[-1], node))
+                keys[-1] = None
+            if isinstance(node, (yaml.MappingNode, yaml.SequenceNode)):
+                stack.append(node)
+                keys.append(None)
     except yaml.YAMLError:
         raise _Refusal("not_yaml") from None
-    seen: set[int] = set()
-    stack: list[tuple[yaml.Node, int]] = [(root, 1)] if root is not None else []
-    while stack:
-        node, depth = stack.pop()
-        if id(node) in seen:
-            raise _Refusal("not_yaml")
-        seen.add(id(node))
-        if depth > MAX_DEPTH:
-            raise _Refusal("too_deep")
-        if isinstance(node, yaml.MappingNode):
-            for key, value in node.value:
-                stack.append((key, depth + 1))
-                stack.append((value, depth + 1))
-        elif isinstance(node, yaml.SequenceNode):
-            stack.extend((item, depth + 1) for item in node.value)
     return root
 
 
@@ -209,6 +238,8 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
             if not isinstance(entry, dict):
                 found.skip()
                 continue
+            if _workspace_link(entry, packages):
+                continue  # `node_modules/<member>` linking a workspace member: the project's own code, read at its own key
             name = entry.get("name") if isinstance(entry.get("name"), str) else key.rsplit("node_modules/", 1)[1]
             _npm_entry(found, name, entry, packages.lines[key])
         return found.result()
@@ -225,6 +256,17 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
                     trees.append(entry["dependencies"])
         return found.result()
     raise _Refusal("unknown_format_version")
+
+
+def _workspace_link(entry: dict, packages: Obj) -> bool:
+    """Whether a v2/v3 entry is a link to a workspace member: `link: true` with a `resolved` that is a key of `packages` below
+    the lock's own directory and outside any `node_modules`. A link to a path outside it (`../lib`) or to no entry is not."""
+    resolved = entry.get("resolved")
+    if entry.get("link") is not True or not isinstance(resolved, str) or resolved not in packages:
+        return False
+    normal = posixpath.normpath(resolved)
+    return (resolved not in ("", ".") and normal == resolved and not normal.startswith(("../", "/")) and normal != ".."
+            and "node_modules" not in normal.split("/"))
 
 
 def _npm_entry(found: _Collector, name: str, entry: dict, line: int) -> None:
@@ -303,13 +345,14 @@ def _yarn_berry(path: str, text: str) -> ManifestRead:
     return found.result()
 
 
+_PNPM_VERSION = re.compile(r"(\d{1,4})(?:\.\d{1,4})?")
+
+
 def _pnpm(path: str, text: str) -> ManifestRead:
     root = _compose(text)
     raw_version = _scalar(root, "lockfileVersion")
-    try:
-        major = int(float(raw_version)) if raw_version is not None else None
-    except ValueError:
-        major = None
+    number = _PNPM_VERSION.fullmatch(raw_version) if raw_version is not None else None  # never float(): `inf` overflows int()
+    major = int(number.group(1)) if number is not None else None
     if major not in (6, 9):
         raise _Refusal("unknown_format_version")
     found = _Collector(path, "npm", "lockfile")
@@ -399,24 +442,42 @@ def _requirements(path: str, text: str) -> ManifestRead:
     return found.result(tuple(includes))
 
 
-def _line_finder(text: str):
-    """`find(needle, start) -> (line, end)`: the 1-based line of the first occurrence of `needle` at or after offset `start`,
-    and the offset after it; `(None, start)` when there is none."""
+# A string or a comment of a TOML document that `tomllib` has read: leftmost-first, so a quote inside a comment or a `#` inside a
+# string is consumed by its token. Multi-line forms first.
+_TOML_TOKEN = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"{3,5}'  # a multi-line basic string
+                         r"|'''(?:[^']|'(?!''))*'{3,5}"  # a multi-line literal string
+                         r'|"(?:[^"\\\n]|\\.)*"'  # a basic string
+                         r"|'[^'\n]*'"  # a literal string
+                         r"|#[^\n]*", re.S)  # a comment
+
+
+def _string_index(text: str) -> tuple[dict[str, list[int]], list[int]]:
+    """Every string value of a TOML document mapped to the offsets where it is written, in order, and the offsets where lines
+    start: one pass over the text (security flag 2), so each requirement is placed by a dictionary look-up and a bisection,
+    never by a search of the text from its table to the end of the file."""
+    index: dict[str, list[int]] = {}
+    for match in _TOML_TOKEN.finditer(text):
+        token = match.group()
+        if token.startswith("#"):
+            continue
+        if token.startswith("'") and not token.startswith("\'\'\'"):
+            value = token[1:-1]
+        elif token.startswith('"') and not token.startswith('"""') and "\\" not in token:
+            value = token[1:-1]
+        else:
+            try:
+                value = tomllib.loads("v = " + token)["v"]
+            except (tomllib.TOMLDecodeError, KeyError, ValueError):
+                continue
+        index.setdefault(value, []).append(match.start())
     starts = [0, *(match.end() for match in re.finditer(r"\n", text))]
-
-    def find(needle: str, start: int) -> tuple[int | None, int]:
-        index = text.find(needle, start)
-        if index < 0:
-            return None, start
-        return bisect.bisect_right(starts, index), index + len(needle)
-
-    return find
+    return index, starts
 
 
 def _pyproject(path: str, text: str) -> ManifestRead:
     document = _toml(text)
     found = _Collector(path, "PyPI", "manifest")
-    find = _line_finder(text)
+    strings, starts = _string_index(text)
     project = document.get("project") if isinstance(document.get("project"), dict) else {}
     tables: list[tuple[str, list]] = []
     if isinstance(project.get("dependencies"), list):
@@ -432,19 +493,55 @@ def _pyproject(path: str, text: str) -> ManifestRead:
     cursors: dict[str, int] = {}
     for header, items in tables:
         if header not in cursors:
-            _line, cursors[header] = find(header, 0)
+            cursors[header] = max(text.find(header), 0)  # the table's header, else the whole file (an inline table)
         for item in items:
             if not isinstance(item, str):
                 continue  # `{include-group = "x"}`: the group it names is read on its own
-            line, end = find(item, cursors[header])
-            if line is not None:
-                cursors[header] = end
+            offsets = strings.get(item, ())
+            at = bisect.bisect_left(offsets, cursors[header])
+            line = None
+            if at < len(offsets):
+                line = bisect.bisect_right(starts, offsets[at])
+                cursors[header] = offsets[at] + 1
             _requirement(found, item, line)
-    return found.result()
+    return found.result(not_read=_tables_not_read(document))
+
+
+def _tables_not_read(document: dict) -> tuple[str, ...]:
+    """The non-empty Poetry and PDM dependency tables of a pyproject.toml (`ManifestRead.not_read`). Poetry's are resolved only
+    by a `poetry.lock` beside the file (the command then reads the lock, never this file); PDM's development groups by a
+    `pdm.lock`, which is not read. Either way their packages are not looked up, and the file never reads as complete."""
+    tool = document.get("tool") if isinstance(document.get("tool"), dict) else {}
+    poetry = tool.get("poetry") if isinstance(tool.get("poetry"), dict) else {}
+    pdm = tool.get("pdm") if isinstance(tool.get("pdm"), dict) else {}
+    tables: list[str] = []
+    main = poetry.get("dependencies")
+    if isinstance(main, dict) and any(name != "python" for name in main):
+        tables.append("[tool.poetry.dependencies]")
+    if poetry.get("dev-dependencies"):
+        tables.append("[tool.poetry.dev-dependencies]")
+    groups = poetry.get("group") if isinstance(poetry.get("group"), dict) else {}
+    for name, group in groups.items():
+        if isinstance(group, dict) and group.get("dependencies"):
+            tables.append(f"[tool.poetry.group.{name}.dependencies]")
+    development = pdm.get("dev-dependencies")
+    if any(development.values()) if isinstance(development, dict) else development:
+        tables.append("[tool.pdm.dev-dependencies]")
+    return tuple(tables)
 
 
 def _package_headers(text: str) -> list[int]:
-    return [text.count("\n", 0, match.start()) + 1 for match in re.finditer(r"^\[\[package\]\][ \t]*$", text, re.M)]
+    """The 1-based line of each `[[package]]` header, in one pass with a running newline count (security flag 1: counting from
+    the start for each header grew with the square of the file). More than `MAX_ENTRIES` headers is `too_many_entries`."""
+    lines: list[int] = []
+    line, offset = 1, 0
+    for match in re.finditer(r"^\[\[package\]\][ \t]*$", text, re.M):
+        line += text.count("\n", offset, match.start())
+        offset = match.start()
+        lines.append(line)
+        if len(lines) > MAX_ENTRIES:
+            raise _Refusal("too_many_entries")
+    return lines
 
 
 def _uv_lock(path: str, text: str) -> ManifestRead:
@@ -453,13 +550,18 @@ def _uv_lock(path: str, text: str) -> ManifestRead:
         raise _Refusal("unknown_format_version")
     found = _Collector(path, "PyPI", "lockfile")
     headers = _package_headers(text)
+    manifest = document.get("manifest") if isinstance(document.get("manifest"), dict) else {}
+    members = {canonicalize_name(member) for member in manifest.get("members", ()) if isinstance(member, str)} \
+        if isinstance(manifest.get("members"), list) else set()
     packages = document.get("package") if isinstance(document.get("package"), list) else []
     for index, entry in enumerate(packages):
         line = headers[index] if index < len(headers) else None
         source = entry.get("source") if isinstance(entry, dict) else None
         name, version = (entry.get("name"), entry.get("version")) if isinstance(entry, dict) else (None, None)
-        if isinstance(source, dict) and (source.get("virtual") == "." or source.get("editable") == "."):
-            continue  # the project itself
+        own = isinstance(source, dict) and ("virtual" in source or "editable" in source)
+        if own and (source.get("virtual") == "." or source.get("editable") == "."
+                    or (isinstance(name, str) and canonicalize_name(name) in members)):
+            continue  # the project itself, or a member of its workspace (`[manifest] members`)
         if not (isinstance(source, dict) and "registry" in source and isinstance(name, str) and isinstance(version, str)):
             found.skip()  # a git, path, directory, editable or url source
             continue
@@ -503,5 +605,38 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
     return found.result()
 
 
+# --- workspaces ---------------------------------------------------------------------------------------------------------
+
+WORKSPACE_FILES = ("package.json", "pnpm-workspace.yaml")
+
+
+def workspace_globs(path: str, content: bytes) -> tuple[str, ...] | None:
+    """The member patterns a workspace root declares, as written (`!` negations kept): `workspaces` of a `package.json` (a list,
+    or the `packages` list of the object form; npm, Yarn) or `packages` of a `pnpm-workspace.yaml`. None when the file declares
+    none or cannot be read (never raises): its members are then not covered by the lock beside it (1.31.0 review r1:F2)."""
+    name = posixpath.basename(path)
+    try:
+        if content.startswith(b"\xef\xbb\xbf"):
+            content = content[3:]
+        if name == "package.json":
+            document = _json(content)
+            declared = document.get("workspaces") if isinstance(document, dict) else None
+            if isinstance(declared, dict):
+                declared = declared.get("packages")
+        elif name == "pnpm-workspace.yaml":
+            root = _compose(_utf8(content))
+            declared = next((value for key, value, _line in _pairs(root) if key == "packages"), None)
+            if not isinstance(declared, yaml.SequenceNode):
+                return None
+            declared = [node.value if isinstance(node, yaml.ScalarNode) else None for node in declared.value]
+        else:
+            return None
+    except (_Refusal, RecursionError):
+        return None
+    if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
+        return None
+    return tuple(declared)
+
+
 __all__ = ["ERRORS", "FORMAT_WORDS", "LOCK_NAMES", "MAX_DEPTH", "MAX_ENTRIES", "manifest_format", "pinned_version",
-           "read_manifest"]
+           "read_manifest", "WORKSPACE_FILES", "workspace_globs"]

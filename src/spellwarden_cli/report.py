@@ -316,6 +316,9 @@ class Report:
     # 1.31.0 (engine 1.31.0 spec 8.2): the dependency lookup, `{"lookup", "database", "files", "packages", "checked",
     # "not_checked", "complete"}` (`database` offline only); None without `--osv` or `--osv-db`, and then not serialised
     dependencies: dict | None = None
+    # 1.31.0 (review r1:F1): the files whose packages were all looked up, with no entry left out and no included file unread
+    # (`dependencies.Phase`); the baseline commands judge an SW-DEP entry only when it names one of them. Not serialised.
+    dependency_files_checked: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     # Per item path, the facts a CycloneDX document and the workstation upload may carry, already free of secrets
     # (`details.item_details`): hashes, transports, reduced endpoints and sources, command identities. Not serialised.
     details: dict = field(default_factory=dict, compare=False, repr=False)

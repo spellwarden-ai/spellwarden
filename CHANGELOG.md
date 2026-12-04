@@ -24,20 +24,30 @@ launches (P6-8, two new rules); without either it makes no network call and repo
 - Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
   `requirements*.txt` and the files they include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
-  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev.
+  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev. A
+  `pyproject.toml` with Poetry or PDM dependency tables (`[tool.poetry.dependencies]` beyond `python`, its dev and group tables,
+  `[tool.pdm.dev-dependencies]`) and no `poetry.lock` beside it: the notice `osv_not_looked_up` names the tables, which are not
+  read, and the lookup is incomplete. A workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry
+  `workspace:` resolution, a uv.lock `[manifest]` member) are the project's code and are not looked up; a link or editable source
+  outside them counts as not looked up. A workspace member's `package.json` is covered by the lock at the workspace root when
+  that root's `workspaces` (package.json, for `package-lock.json`, `npm-shrinkwrap.json` and `yarn.lock`) or `packages`
+  (pnpm-workspace.yaml, for `pnpm-lock.yaml`) names its directory; any other `package.json` without a lock beside it is the
+  notice `osv_not_looked_up` and an incomplete lookup.
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
-- Limits: a manifest that does not parse is the error `unreadable`; more than 1,000 manifests, 50,000 entries in one or 200,000
-  packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is the new error `osv_db_unusable`
-  (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
+- Limits: a manifest that does not parse (or that a reader fails on) is the error `unreadable`; more than 1,000 manifests,
+  50,000 entries in one or 200,000 packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is
+  the new error `osv_db_unusable` (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
   never a failure on its own; the new notices `osv_fork_disabled`, `osv_not_looked_up` and `osv_db_age` say what was not looked up
   and how old the database is, and every report's dependency line says "no known vulnerabilities" only after a complete lookup.
 - Reports: a SW-DEP finding holds `advisory`; the report holds `dependencies` when a lookup ran; text, Markdown, HTML and SARIF
   show the record, the package and the fixed version; the CycloneDX document carries each package as a component with its package
   URL and each finding as a vulnerability affecting it.
-- Baseline: `baseline add`, `prune` and `list` take `--osv-db DIR` (never an online lookup); an SW-DEP entry they could not judge is
-  kept and listed as `lookup`; `--rule SW-DEP-NNN` is accepted; SW-DEP-002 entries last at most 30 days. A scanner older than 1.31.0
-  refuses a baseline with an `SW-DEP` entry and a settings file with `osv`.
+- Baseline: `baseline add`, `prune` and `list` take `--osv-db DIR` (never an online lookup); an SW-DEP entry is judged on its own
+  file, only when every package of that file was looked up with nothing of it left unread (one unchecked file elsewhere no longer
+  stops it), and an entry they could not judge is kept and listed as `lookup`; `--rule SW-DEP-NNN` is accepted; SW-DEP-002
+  entries last at most 30 days. A scanner older than 1.31.0 refuses a baseline with an `SW-DEP` entry and a settings file with
+  `osv`.
 - Connected mode: SW-DEP findings and the `dependencies` block are not uploaded yet (the new notice
   `dependency_findings_not_uploaded`); the exit code is decided as before.
 - New runtime dependency: `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of PEP 440 version ordering.

@@ -182,7 +182,7 @@ def scan(options: ScanOptions) -> Report:
             errors.append(Notice(failed.code, "", failed.message))
     # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
     # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
-    dependency_block = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline)
+    dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline)
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -205,7 +205,7 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        analysis=analysed, dependencies=dependency_block)
+        analysis=analysed, dependencies=dependency_phase.block, dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:
         # O3 spec 6.7: after the exit code is decided and before any output is written, so every output carries the
