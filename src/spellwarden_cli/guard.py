@@ -314,17 +314,32 @@ class LocalLock:
         return pins.parse_pin(matching[0]) if matching else None
 
 
+def write_line(stream: TextIO | None, text: str) -> TextIO | None:
+    """Write `text` and a newline to `stream` and flush it; returns the stream, or None when there is none or the write failed
+    (OSError, ValueError), so the caller writes nowhere from then on. Never writes to any other stream (review m2)."""
+    if stream is None:
+        return None
+    try:
+        stream.write(text + "\n")
+        stream.flush()
+    except (OSError, ValueError):
+        return None
+    return stream
+
+
 class StderrReporter:
     """The guard's lines on standard error, which a client shows as the server's MCP log (spec 6.6). Every text that comes
     from the configuration or the server passes through `escape.terminal`; a name is cut at NAME_SHOWN characters. No line
-    holds any of a message's content."""
+    holds any of a message's content. A log line never stops the session and never goes anywhere but `stream` (1.31.0 review
+    m2): with no stream (Python sets `sys.stderr` to None when descriptor 2 is closed, and `print` would then write to stdout,
+    the client's protocol stream) nothing is written, and after a write fails (the reader went away) nothing more is tried."""
 
-    def __init__(self, stream: TextIO, *, where: str, lock_path: str) -> None:
+    def __init__(self, stream: TextIO | None, *, where: str, lock_path: str) -> None:
         self.stream, self.where, self.lock_path = stream, where, lock_path
         self.dropped_count = 0
 
     def _line(self, text: str) -> None:
-        print(PREFIX + text, file=self.stream, flush=True)
+        self.stream = write_line(self.stream, PREFIX + text)
 
     def _approve(self, item: str) -> str:
         return f" To approve what the server sends now, run: spellwarden lock --approve {item} ({self.where})"
@@ -466,7 +481,7 @@ def relay(process, item: str, pin: pins.ToolPin | None, *, stdin: BinaryIO, stdo
     return serverproc.exit_code(process.wait())
 
 
-def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO, cwd: str) -> int:
+def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO | None, cwd: str) -> int:
     """One guard session (spec 6.2): read the lock (an unusable lock is exit 2 before anything starts; a pin it cannot read is
     never treated as no pin), say at the start when every definition will be withheld, start the server with this process's
     environment, working directory and stderr, and relay until the server's output ends."""
@@ -487,15 +502,40 @@ def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, std
     return relay(process, args.item, pin, stdin=stdin, stdout=stdout, reporter=reporter)
 
 
+def _settle_streams() -> None:
+    """Before the interpreter exits (review m2): a standard stream whose reader went away still holds the text that could not
+    be written, and the interpreter's last flush of it would fail and turn the exit code into 120. Such a stream's descriptor
+    is pointed at the null device, so the flush succeeds and the guard exits with its own code (the server's)."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            with contextlib.suppress(OSError, ValueError):
+                null = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(null, stream.fileno())
+                finally:
+                    os.close(null)
+
+
 def main(argv: Sequence[str]) -> int:
     """`spellwarden guard`: `argv` is the words after `guard`. Usage errors exit 2 before anything starts."""
+    try:
+        return _main(argv)
+    finally:
+        _settle_streams()
+
+
+def _main(argv: Sequence[str]) -> int:
     parsed = guardline.parse_guard_args(list(argv))
     if isinstance(parsed, guardline.GuardUsage):
         if parsed.help:
             sys.stdout.write(HELP)
             sys.stdout.flush()
             return 0
-        print(f"{PREFIX}error: {escape.terminal(parsed.message)}\nusage: {guardline.USAGE}", file=sys.stderr, flush=True)
+        write_line(sys.stderr, f"{PREFIX}error: {escape.terminal(parsed.message)}\nusage: {guardline.USAGE}")
         return 2
     # The client's input is read through the raw file, never the buffered reader: the copying thread may still be waiting
     # on it when the server ends, and a daemon thread holding the buffered reader's lock makes the interpreter abort at exit.

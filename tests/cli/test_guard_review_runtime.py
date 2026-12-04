@@ -3,8 +3,12 @@ server, for the findings whose proof needs the whole relay. Each test names its 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
+
+import pytest
 
 from conftest import clean_env
 from guard_client import MISBEHAVING, PY, TIMEOUT, approved_lock, guard_argv, server_module
@@ -82,3 +86,65 @@ def test_m1_a_pin_key_with_a_lone_surrogate_is_a_lock_the_guard_cannot_use_exit_
     assert done.returncode == 2 and not marker.exists()
     lines = done.stderr.decode().splitlines()
     assert len(lines) == 1 and lines[0].startswith(f"spellwarden guard: error: the lock file {lock} cannot be used: "), lines
+
+
+def _no_lock_session(tmp_path, *, stderr, stdout=subprocess.PIPE):
+    argv = guard_argv(ITEM, command=[PY, "-I", MISBEHAVING])
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, cwd=str(tmp_path), env=clean_env())
+
+
+def test_m2_the_reporter_writes_nowhere_without_a_stream_and_never_raises():
+    import io
+
+    from spellwarden_cli import guard
+
+    guard.StderrReporter(None, where="in /r", lock_path="/r/.spellwarden/lock.json").withheld(ITEM, "tools", "x", guard.NEW)
+    closed = io.StringIO()
+    closed.close()
+    reporter = guard.StderrReporter(closed, where="in /r", lock_path="/r/.spellwarden/lock.json")
+    reporter.withheld(ITEM, "tools", "x", guard.NEW)
+    reporter.dropped(ITEM, "not JSON", 3)
+
+    class Broken(io.StringIO):
+        def write(self, _text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    guard.StderrReporter(Broken(), where="in /r", lock_path="/r/.spellwarden/lock.json").fatal("x")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="closes the guard's standard error with a POSIX shell")
+def test_m2_with_its_standard_error_closed_the_guard_writes_only_the_server_s_messages_to_the_client(tmp_path):
+    """Review m2: Python sets `sys.stderr` to None when descriptor 2 is closed, and `print(file=None)` writes to stdout: a log
+    line entered the client's protocol stream. Now a line with nowhere to go is not written."""
+    argv = ["sh", "-c", 'exec "$@" 2>&-', "sh", *guard_argv(ITEM, command=[PY, "-I", MISBEHAVING])]
+    done = subprocess.run(argv, input=_requests(), capture_output=True, cwd=str(tmp_path), env=clean_env(), timeout=TIMEOUT)
+    assert done.returncode == 0
+    lines = done.stdout.splitlines()
+    assert len(lines) == 2 and all(json.loads(line)["jsonrpc"] == "2.0" for line in lines), lines
+
+
+def test_m2_a_reader_of_its_standard_error_that_went_away_does_not_stop_the_session(tmp_path):
+    """Review m2 (epipe.py): the first log line raised BrokenPipeError in the thread that writes to the client, so the
+    `tools/list` answer never came and the guard exited 120. Now the answers arrive and the guard exits with the server's
+    code."""
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    process = _no_lock_session(tmp_path, stderr=write_end)
+    os.close(write_end)
+    out, _err = process.communicate(_requests(), timeout=TIMEOUT)
+    answers = [json.loads(line) for line in out.splitlines()]
+    assert [answer["id"] for answer in answers] == [1, 2] and answers[1]["result"]["tools"] == []
+    assert process.returncode == 0
+
+
+def test_m2_a_client_that_stops_reading_ends_the_session_with_the_server_s_exit_code(tmp_path):
+    """Review m2: when a write to the client fails, the guard closes the server's input and exits with the server's own
+    code (the fixture exits 0 at the end of its input), never 120 for a failed flush at exit."""
+    read_end, write_end = os.pipe()
+    process = _no_lock_session(tmp_path, stderr=subprocess.DEVNULL, stdout=write_end)
+    os.close(write_end)
+    os.close(read_end)
+    process.stdin.write(_requests())
+    process.stdin.flush()
+    assert process.wait(timeout=TIMEOUT) == 0
+    process.stdin.close()

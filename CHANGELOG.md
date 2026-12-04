@@ -168,6 +168,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   differs from a JSON-RPC member's only in case (`Result`, `ID`) is dropped, since Go and .NET clients may match names without
   regard to case (review M2); a name with a character outside ASCII counts when a letter folds on its own to the member's
   (`ı`, `ſ`, the Kelvin sign) or it differs only in accents, a dotted `İ` or full-width letters.
+- The guard's log lines go to standard error only: with standard error closed they are not written (they went into the
+  client's messages), and a reader of standard error that went away no longer stops the session (the `tools/list` answer
+  never came and the guard exited 120); a client that stops reading ends the session with the server's exit code (review m2).
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
