@@ -124,6 +124,11 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   JSON escapes and a JavaScript string's escapes; an identifier written with escapes is read as its letters.
 - A file whose values expand through names to more than 1,000,000 items is unread (`unreadable`) at once, and `--time-limit` is
   read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
+- The JavaScript and TypeScript reader takes time linear in a file's size: each node's parent and each `return`'s function are
+  recorded once in the walk, an assignment chain (`a = b = c = ...`) and a literal holding `this` are read once, and the scan's
+  deadline is read once for every 256 steps of every pass over the file, so `--time-limit` holds inside one file (a small file
+  of nested blocks or a long assignment chain took seconds to hours, past the limit, before the review). A file whose syntax
+  tree is nested more than 4,096 levels deep is unread (`unreadable`, too deep to read).
 - A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
   notice `no_agent_content` no longer stands beside it.
 
