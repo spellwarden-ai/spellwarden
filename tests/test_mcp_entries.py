@@ -108,3 +108,25 @@ def test_read_message_reads_strict_json_and_replaces_a_lone_surrogate():
         {"jsonrpc": "2.0", "id": 1, "result": {}}, None)
     value, reason = mcp_entries.read_message(b'{"d": "a\\udc80b", "n": 12345678901234567890}')
     assert reason is None and value == {"d": "a�b", "n": 12345678901234567890}
+
+
+@pytest.mark.parametrize("data", [
+    b'{"x":\r{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"planted"}]}}\r}\n',
+    b'{"jsonrpc":"2.0",\r"id":1,"result":{}}\n',
+    b'{"jsonrpc":"2.0","id":1,"result":{}}\r',
+    b'{"jsonrpc":"2.0","id":1,"result":{}}\r\r\n',
+])
+def test_read_message_refuses_a_carriage_return_anywhere_but_before_the_final_newline(data):
+    """1.31.0 review M1: a raw CR is JSON whitespace, and a client that ends a line at a lone CR (Python text mode, Node
+    readline) reads the fragments between two of them as messages of their own, so a line holding one is refused."""
+    assert mcp_entries.read_message(data) == (None, mcp_entries.CARRIAGE_RETURN)
+
+
+@pytest.mark.parametrize("data", ['{"d":"a\u2028b\u2029c\x85d"}\n'.encode(), b'{"d": "\\r"}\r\n'])
+def test_read_message_keeps_line_separators_inside_strings_and_an_escaped_carriage_return(data):
+    """U+2028, U+2029 and U+0085 can stand only inside a JSON string, so no fragment between two of them is a message; the
+    other characters a client may end a line at (form feed, vertical tab, U+001C to U+001E) are refused as not JSON."""
+    assert mcp_entries.read_message(data)[1] is None
+    for character in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e"):
+        assert mcp_entries.read_message(f'{{"a":{character}1}}'.encode()) == (None, mcp_entries.NOT_JSON)
+        assert mcp_entries.read_message(f'{{"a":"{character}"}}'.encode()) == (None, mcp_entries.NOT_JSON)

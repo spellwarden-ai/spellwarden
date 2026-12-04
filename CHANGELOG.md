@@ -161,7 +161,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents. A lock it cannot read is exit 2
   before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`). A `tools`,
   `prompts`, `resources` or `resourceTemplates` member that is not an array, or an `instructions` member that is not a text,
-  is removed from the message with a line in the log, never passed.
+  is removed from the message with a line in the log, never passed. A server line holding a raw carriage return anywhere but
+  directly before its final newline is dropped: a client that ends a line at a lone carriage return (Python's text mode, Node's
+  `readline`) would read what stands between two of them as a message the guard never checked (review M1).
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
