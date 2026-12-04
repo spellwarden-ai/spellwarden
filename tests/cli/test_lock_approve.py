@@ -369,3 +369,23 @@ def test_the_first_approval_prints_the_input_schemas(tmp_path, make_repo, run_cl
     assert code == 0, err
     assert ('  new tool read_order:\n    Reads one order.\n    input schema: {"type":"object","properties":{"id":{"type":'
             '"string"}},"required":["id"]}\n') in out
+
+
+def test_an_approval_whose_lock_would_be_too_large_to_read_fails_and_writes_nothing(tmp_path, make_repo, run_cli, monkeypatch):
+    """1.31.0 review m3: `lock --approve` wrote a 12 MB lock that every reader then refused (more than LOCK_MAX_BYTES); the
+    approval now fails before anything is printed as approved or written."""
+    from spellwarden_cli import lockread
+
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", MISBEHAVING)})
+    monkeypatch.setattr(lockread, "LOCK_MAX_BYTES", 500)
+    code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and "Approved" not in out, (out, err)
+    assert "more than 500 bytes, the largest lock file the guard and the lock commands read" in err
+    assert ".spellwarden/lock.json was not written" in err and not (repo / lockfile.LOCK_PATH).exists()
+
+
+def test_a_long_name_is_cut_with_the_count_of_its_characters_not_shown():
+    tool = {"name": "n" * 5000, "description": "Reads.", "inputSchema": SCHEMA}
+    listing, _pin = _listing_and_pin("tools", [tool])
+    lines = approve.describe(ITEM, listing, None, {"tools": [tool]})
+    assert lines[1] == f"  new tool {'n' * approve.NAME_SHOWN} (4,800 more characters of its name not shown):"

@@ -35,6 +35,7 @@ MAX_DEFINITIONS = 10_000
 STDERR_LINES = 20
 STDERR_CHARS = 1000
 SHOWN_CHARS = 2000
+NAME_SHOWN = 200  # the characters of a definition's name or address shown (1.31.0 review m3), then the count of the rest
 MAX_LINE = 16 * 2**20
 CLIENT_NAME = "spellwarden-approve"
 PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_cli/probe.py); a test keeps them equal (P19)
@@ -415,7 +416,12 @@ def _shown(kind: str, item: toolhash.ListedItem, verdict: str, entries: Iterable
     instructions' text) and what `_members` shows of each entry that gave it, every text through `escape.terminal`, each part
     at most SHOWN_CHARS characters with the count of the rest (review M4)."""
     label = {pins.CHANGED: "changed", pins.OTHER: "changed"}.get(verdict, "new")
-    name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
+    name = ""
+    if kind != "instructions":
+        whole_name = toolhash.name_of(item.key)
+        name = f" {escape.terminal(whole_name[:NAME_SHOWN])}"
+        if len(whole_name) > NAME_SHOWN:  # review m3: a name is cut too, with the count of the rest
+            name += f" ({len(whole_name) - NAME_SHOWN:,} more characters of its name not shown)"
     text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
     other = " (only members the probe does not compare, such as its title or annotations)" if verdict == pins.OTHER else ""
     lines = [f"  {label} {KIND_WORDS[kind]}{name}{other}:"]
@@ -475,10 +481,26 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, e
     return lines
 
 
+@dataclass(frozen=True)
+class Approval:
+    """What `approve` read: the format 2 pins by item, the lines that say what was approved and the warnings, which
+    `lockfile.cmd_lock` prints with `show` only once the lock is known to be written (review m3: a lock too large to read
+    fails the approval, and nothing is then printed as approved)."""
+    pins: dict[str, dict]
+    lines: tuple[str, ...]
+    warnings: tuple[str, ...]
+
+    def show(self) -> None:
+        for warning in self.warnings:
+            print(warning, file=sys.stderr)
+        print("\n".join(self.lines))
+
+
 def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[str, str], *, release: str,
-            stored: Mapping[str, Mapping]) -> dict[str, dict]:
-    """The format 2 pins of the named items, by item; prints what was approved only after every item was read. Raises
-    ApprovalError for the first item that fails; every launch (expansions included) is resolved before any server starts."""
+            stored: Mapping[str, Mapping]) -> Approval:
+    """The format 2 pins of the named items, by item, and what to print, which the caller prints once the lock is written.
+    Raises ApprovalError for the first item that fails; every launch (expansions included) is resolved before any server
+    starts."""
     launches = [launch_of(found, item, root, environ) for item in dict.fromkeys(items)]
     approved: dict[str, dict] = {}
     output: list[str] = []
@@ -491,8 +513,6 @@ def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[
         except pins.PinError as exc:
             raise ApprovalError(f"{launch.item}: {exc}") from exc
         output.extend(describe(launch.item, listing, stored.get(launch.item), entries))
-    for launch in launches:
-        if launch.note is not None:
-            print(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}", file=sys.stderr)
-    print("\n".join(output))
-    return approved
+    warnings = tuple(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}" for launch in launches
+                     if launch.note is not None)
+    return Approval(pins=approved, lines=tuple(output), warnings=warnings)
