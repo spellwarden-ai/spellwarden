@@ -35,9 +35,10 @@ def test_the_example_is_the_beginning_of_the_baseline_policies_file():
 
 
 def test_the_export_sentence_and_the_enforcement_table():
-    assert EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway")
+    assert EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway")
     assert PLANNED_TARGETS == ("agentcore-policy", "cloudflare-egress")
-    assert ("`target` is one of `EXPORT_TARGETS` (`claude-code-hooks`, `kong`, `zuplo`, `toolhive`, `docker-mcp-gateway`), and "
+    assert ("`target` is one of `EXPORT_TARGETS` (`claude-code-hooks`, `kong`, `zuplo`, `toolhive`, `docker-mcp-gateway`, "
+            "`agentgateway`), and "
             "`PLANNED_TARGETS` "
             "(`agentcore-policy`, `cloudflare-egress`) are not available yet.") in README
     row = next(line for line in README.splitlines() if line.startswith("| `SW-GW-004` |"))

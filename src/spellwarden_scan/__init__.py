@@ -13,7 +13,8 @@ canonical listing and hashes of what a probed MCP server advertised (SW-MCP-012 
 `codeservers` reads the MCP servers that agent framework code declares (LangChain and the OpenAI Agents SDK, in Python, notebooks,
 JavaScript and TypeScript) into configuration documents the `config` rules judge. Since 1.31.0 also `osv`, `read_manifest`,
 `launched_packages` and `evaluate_dependencies`, which judge the npm and PyPI packages a repository pins or a server launches
-against OSV records (SW-DEP-001, SW-DEP-002)."""
+against OSV records (SW-DEP-001, SW-DEP-002). Since 1.31.0 also `ToolPin`, `PinError` and `read_pins`, the lock file's tool pins
+as data, which `build_export(..., pins=...)` turns into the agentgateway export's allow rules."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -51,6 +52,7 @@ from spellwarden_scan.model import Advisory, Dependency, DependencyScanResult
 from spellwarden_scan.checklist import migration_checklist
 from spellwarden_scan.curation import curation_score, is_curated, is_quarantined
 from spellwarden_scan.orgrules import PATTERN_LIMITS, OrgRuleBudget, OrgRuleError, compile_org_rule, validate_org_rule
+from spellwarden_scan.pins import PinError, ToolPin, read_pins
 from spellwarden_scan.packs import (
     ENFORCEMENT_RULES, EnforcementRule, PackDocument, PackError, baseline_pack, canonical_json, pack_sha256,
     validate_pack,
@@ -94,4 +96,6 @@ __all__ = [
     "codeservers",
     # engine 1.31.0 spec 5.9: added in 1.31.0
     "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest", "launched_packages", "osv",
+    # engine 1.31.0 spec 5.1: added in 1.31.0
+    "ToolPin", "PinError", "read_pins",
 ]

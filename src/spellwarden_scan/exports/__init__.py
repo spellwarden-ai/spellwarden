@@ -9,17 +9,21 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from spellwarden_scan.packs import ENFORCEMENT_RULES, PackDocument
 from spellwarden_scan.text import comment_safe
 
-EXPORT_TARGETS = ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway")
+if TYPE_CHECKING:
+    from spellwarden_scan.pins import ToolPin
+
+EXPORT_TARGETS = ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway")
 PLANNED_TARGETS = ("agentcore-policy", "cloudflare-egress")
 EXPORT_MODES = ("project", "managed")
 README_NAME = "SPELLWARDEN-README.md"
 VENDOR_LINE = "Validate field names against the vendor's current documentation before use."
 TARGET_NAMES = {"claude-code-hooks": "Claude Code hooks", "kong": "Kong", "zuplo": "Zuplo", "toolhive": "ToolHive",
-                "docker-mcp-gateway": "Docker MCP Gateway",
+                "docker-mcp-gateway": "Docker MCP Gateway", "agentgateway": "agentgateway",
                 "agentcore-policy": "AWS AgentCore Policy", "cloudflare-egress": "Cloudflare sandbox egress",
                 "registry": "Private registry"}
 # Escaped text may be longer than what it escapes (`é` for one letter): user text in generated files is cut
@@ -68,6 +72,14 @@ CANNOT_ENFORCE: dict[tuple[str, str], str] = {
     ("SW-EG-005", "docker-mcp-gateway"): _EGRESS,
     ("SW-RG-007", "docker-mcp-gateway"): _REGISTRY,
     ("SW-OB-008", "docker-mcp-gateway"): "the gateway's call log records tool names, not a protected audit trail",
+    # 1.31.0: the agentgateway export (exports/agentgateway.py, engine 1.31.0 spec 5.1)
+    ("SW-HK-001", "agentgateway"): _HOOKS_EXPORT,
+    ("SW-HK-002", "agentgateway"): _HOOKS_EXPORT,
+    ("SW-GW-003", "agentgateway"): "needs agentgateway's authentication policies, which this export does not write",
+    ("SW-GW-004", "agentgateway"): "agentgateway's guardrails are not written by this export",
+    ("SW-EG-005", "agentgateway"): _EGRESS,
+    ("SW-RG-007", "agentgateway"): _REGISTRY,
+    ("SW-OB-008", "agentgateway"): "agentgateway's access logs and traces are set in its own configuration, not by this export",
 }
 # (rule id, target) -> the qualifier shown after the id of an enforced rule.
 _CANNOT_ASK = "denied: the gateway cannot ask a person"
@@ -75,7 +87,8 @@ ENFORCED_NOTES: dict[tuple[str, str], str] = {("SW-GW-004", "kong"): "prompts on
                                               ("SW-GW-004", "zuplo"): "MCP server responses",
                                               ("SW-GW-006", "toolhive"): _CANNOT_ASK,
                                               ("SW-GW-004", "docker-mcp-gateway"): "tool results",
-                                              ("SW-GW-006", "docker-mcp-gateway"): _CANNOT_ASK}
+                                              ("SW-GW-006", "docker-mcp-gateway"): _CANNOT_ASK,
+                                              ("SW-GW-006", "agentgateway"): _CANNOT_ASK}
 _PACK_ID = re.compile(r"baseline|[0-9a-f]{32}")
 _VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,4}")
 
@@ -150,14 +163,19 @@ def readme_text(doc: PackDocument, *, target: str, mode: str | None, built_at: s
     return "\n".join(lines).encode("ascii")
 
 
-def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project") -> dict[str, bytes]:
+def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project",
+          pins: Sequence[ToolPin] | None = None) -> dict[str, bytes]:
     """The files of the export of `doc` to `target` (spec 5.5), README included. `mode` matters only for
-    `claude-code-hooks` (the other targets ignore it). Raises ValueError for a target outside EXPORT_TARGETS, a mode
-    outside EXPORT_MODES, or a document whose id or version could not have passed `validate_pack` (they name files)."""
+    `claude-code-hooks` (the other targets ignore it). `pins` (1.31.0, engine 1.31.0 spec 5.1) are the `pins.ToolPin`s of a
+    lock file (`pins.read_pins`); only `agentgateway` reads them. Raises ValueError for a target outside EXPORT_TARGETS, a
+    mode outside EXPORT_MODES, pins given to another target (so that no caller believes pins were enforced where they were
+    not), or a document whose id or version could not have passed `validate_pack` (they name files)."""
     if target not in EXPORT_TARGETS:
         raise ValueError(f"unknown export target {target!r}")
     if mode not in EXPORT_MODES:
         raise ValueError(f"unknown export mode {mode!r}")
+    if pins and target != "agentgateway":
+        raise ValueError(f"the {TARGET_NAMES[target]} export does not use pins")
     if _PACK_ID.fullmatch(doc.pack_id) is None or _VERSION.fullmatch(doc.version) is None:
         raise ValueError("the pack id or version is not one validate_pack accepts")
     if target == "kong":
@@ -176,6 +194,10 @@ def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project
         from spellwarden_scan.exports.docker_gateway import docker_gateway_files
 
         return docker_gateway_files(doc, built_at=built_at)
+    if target == "agentgateway":
+        from spellwarden_scan.exports.agentgateway import agentgateway_files
+
+        return agentgateway_files(doc, built_at=built_at, pins=tuple(pins or ()))
     from spellwarden_scan.exports.hooks import hooks_files  # Task 6 (spec 5.5.1)
 
     return hooks_files(doc, built_at=built_at, mode=mode)

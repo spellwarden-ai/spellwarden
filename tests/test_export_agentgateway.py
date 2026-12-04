@@ -15,8 +15,13 @@ import pytest
 import yaml
 from gateway_support import corpus, destructive_rule
 
+import spellwarden_scan
 from spellwarden_scan import ProbeResult, ToolInfo, baseline_pack, pins, toolhash
+from spellwarden_scan.exports import (
+    CANNOT_ENFORCE, ENFORCED_NOTES, EXPORT_TARGETS, README_NAME, TARGET_NAMES, VENDOR_LINE, build, coverage,
+)
 from spellwarden_scan.exports import agentgateway as A
+from spellwarden_scan.packs import ENFORCEMENT_IDS
 
 BUILT = "2026-12-01T10:00:00Z"
 destructive = destructive_rule()
@@ -199,3 +204,107 @@ def test_no_cel_pin_export_because_cel_cannot_normalise_what_toolhash_normalises
     text = A.policy_yaml(pack(), allowed, built_at=BUILT).decode("ascii")
     for word in ("sha256", "toJson", "description", "inputSchema"):
         assert word not in text, word
+
+
+# --- A2 and A5: the target, its files and its README ----------------------------------------------------------------------
+
+def export(doc=None, pin_list=None) -> dict[str, bytes]:
+    return build(doc or baseline_pack(), "agentgateway", built_at=BUILT, pins=pin_list)
+
+
+def readme(doc=None, pin_list=None) -> str:
+    return " ".join(export(doc, pin_list)[README_NAME].decode("ascii").split())
+
+
+def test_the_target_is_registered_with_its_name_and_version():
+    assert EXPORT_TARGETS[-1] == "agentgateway" and TARGET_NAMES["agentgateway"] == "agentgateway"
+    assert (A.GATEWAY, A.GATEWAY_VERSION, A.POLICY_PATH) == ("agentgateway", "v1.8.1", "agentgateway/spellwarden-policies.yaml")
+    assert ENFORCED_NOTES[("SW-GW-006", "agentgateway")] == "denied: the gateway cannot ask a person"
+
+
+def test_the_export_has_three_files_and_sums_that_match():
+    files = export(pin_list=[tool_pin(".mcp.json#fixture", "read_order")])
+    assert set(files) == {A.POLICY_PATH, README_NAME, A.SUMS_NAME}
+    lines = files[A.SUMS_NAME].decode("ascii").splitlines()
+    assert lines == [f"{hashlib.sha256(files[path]).hexdigest()}  {path}" for path in sorted((A.POLICY_PATH, README_NAME))]
+
+
+def test_the_export_is_deterministic_and_ascii_and_none_and_no_pins_are_the_same():
+    assert export() == export() == export(pin_list=()) == build(baseline_pack(), "agentgateway", built_at=BUILT)
+    for content in export(pin_list=[tool_pin(".mcp.json#caf\u00e9", "t\u00e9")]).values():
+        content.decode("ascii")
+
+
+def test_coverage_of_the_baseline():
+    enforced, cannot, not_included = coverage(baseline_pack(), "agentgateway")
+    assert enforced == ["SW-GW-006 (denied: the gateway cannot ask a person)"]
+    assert [rule_id for rule_id, _ in cannot] == [i for i in ENFORCEMENT_IDS if i != "SW-GW-006"]
+    assert not_included == []
+    assert CANNOT_ENFORCE[("SW-GW-004", "agentgateway")] == "agentgateway's guardrails are not written by this export"
+
+
+def test_with_sw_gw_006_off_and_no_pins_nothing_is_enforced():
+    files = export(pack(sw_gw_006=False))
+    assert yaml.safe_load(files[A.POLICY_PATH]) == {"mcpAuthorization": {"rules": []}}
+    text = readme(pack(sw_gw_006=False))
+    assert "Nothing in this pack is enforced by this target." in text and A.NOTHING_ENFORCED in text
+    assert "SW-GW-006" in text.split("## Not included")[1]
+
+
+def test_with_pins_the_readme_lists_each_allow_rule_and_each_format_1_pin_left_out():
+    text = readme(pin_list=[tool_pin(".mcp.json#fixture", "read_order", "delete_order"), tool_pin(".mcp.json#old", "x", fmt=1)])
+    assert "Allow rules from the lock file's format 2 pins, one per agentgateway target: fixture (from .mcp.json#fixture, 2 tools)." in text
+    not_exported = ("Not exported: the pin of .mcp.json#old is of format 1 and holds no tool names. If it is a stdio server, "
+                    "approve it with spellwarden lock --approve to export its tools; lock --approve does not approve a remote "
+                    "server.")
+    assert not_exported in text
+    assert A.NO_PINS not in text and A.NO_PINS in readme()
+    # A format 1 pin alone gives no allow rule, and the README does not say that no pin was given.
+    only_old = readme(pin_list=[tool_pin(".mcp.json#old", "x", fmt=1)])
+    assert A.NO_PINS in only_old and not_exported in only_old
+    assert "without a format 2 pin" in A.NO_PINS and "without a format 2 pin" in A.NOTHING_ENFORCED
+
+
+def test_the_readme_states_the_limits_of_the_spec_and_ends_with_the_tagged_guide():
+    text = readme()
+    for needle in ("agentgateway v1.8.1", "cannot check a tool definition against Spellwarden's pins",
+                   "A remote target gets the allow and deny rules and no pin check",
+                   "Prompts and resources are not restricted by this export",
+                   "every tool of a target that has no format 2 pin is denied",
+                   "spellwarden lock --approve approves stdio servers only",
+                   "For a gateway that also serves a remote target, build the export without pins.",
+                   "A call by name to a tool the guard withheld is not refused, by the gateway or by the guard",
+                   "stdio: {cmd: spellwarden, args: [guard, --item, .mcp.json#orders, --lock,",
+                   "agentgateway -f config.yaml --validate-only", "Check the files against SHA256SUMS.", VENDOR_LINE, A.LIMIT_DENY):
+        assert needle in text, needle
+    raw = export()[README_NAME].decode("ascii")
+    assert raw.rstrip("\n").splitlines()[-1] == f"Guide: {A.GUIDE}"
+    assert A.GUIDE == ("https://spellwarden.ai/docs/export-agentgateway?utm_source=export&utm_medium=agentgateway"
+                       "&utm_campaign=policy-export")
+    assert "!" not in raw and "\u2014" not in raw and "\u2013" not in raw
+
+
+@pytest.mark.parametrize("target", ["claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway"])
+def test_every_other_target_refuses_pins_and_accepts_none(target):
+    with pytest.raises(ValueError, match=f"the {re.escape(TARGET_NAMES[target])} export does not use pins"):
+        build(baseline_pack(), target, built_at=BUILT, pins=[tool_pin(".mcp.json#fixture", "read_order")])
+    assert build(baseline_pack(), target, built_at=BUILT, pins=()) == build(baseline_pack(), target, built_at=BUILT, pins=None)
+
+
+def test_build_export_reads_the_pins_of_a_lock_and_writes_no_command_argument_or_secret():
+    lock = {"lock_version": 1, "items": [
+        {"kind": "mcp-server", "path": ".mcp.json#fixture", "command": "orders-launcher", "args": ["--serve", "secret-pkg@1.0.0"],
+         "env": {"TOKEN": "sk-live-123"}},
+        pins.approved_pin_item(".mcp.json#fixture", toolhash.listing_of(ProbeResult(
+            reachable=True, initialize={}, tools_source="probe", tools_complete=True,
+            tools=(ToolInfo(name="read_order", description="Reads one order."),)))),
+    ]}
+    pin_list = spellwarden_scan.read_pins(json.dumps(lock).encode("utf-8"))
+    assert [type(pin) for pin in pin_list] == [spellwarden_scan.ToolPin]
+    files = spellwarden_scan.build_export(baseline_pack(), "agentgateway", built_at=BUILT, pins=pin_list)
+    assert yaml.safe_load(files[A.POLICY_PATH])["mcpAuthorization"]["rules"][1] == {"allow": A.allow_rule("fixture", ["read_order"])}
+    for content in files.values():
+        for secret in (b"orders-launcher", b"secret-pkg", b"sk-live-123", b"TOKEN"):
+            assert secret not in content, secret
+    with pytest.raises(spellwarden_scan.PinError):
+        spellwarden_scan.read_pins(b"{}")

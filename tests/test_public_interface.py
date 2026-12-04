@@ -36,7 +36,9 @@ NAMES_1_24_0 = ("Deadline", "TimeLimit")
 NAMES_1_27_0 = ("in_tests_or_fixtures",)
 # engine 1.31.0 spec 6.2: the module of the four entry points of P6-13
 NAMES_1_31_0 = ("codeservers", "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest",
-                "launched_packages", "osv")
+                "launched_packages", "osv",
+                # engine 1.31.0 spec 5.1 (P6-11): the lock file's pins as data, for `build_export(..., pins=...)`
+                "ToolPin", "PinError", "read_pins")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
@@ -81,7 +83,8 @@ def test_1_2_0_adds_the_names_of_o3_spec_5_4():
 
 def test_build_export_is_exports_build_and_the_target_lists_are_the_spec_s():
     assert spellwarden_scan.build_export is exports.build
-    assert spellwarden_scan.EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway")
+    assert spellwarden_scan.EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway",
+                                               "agentgateway")
     assert spellwarden_scan.PLANNED_TARGETS == ("agentcore-policy", "cloudflare-egress")
     assert spellwarden_scan.EXPORT_MODES == ("project", "managed")
 
