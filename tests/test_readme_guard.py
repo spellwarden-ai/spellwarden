@@ -120,10 +120,9 @@ def test_the_changelog_and_sw_cfg_015_say_that_sw_cfg_015_reads_a_guard_line():
             "(decision D34).") in doc
 
 
-def test_m7_the_readme_and_the_spec_say_a_spellwarden_program_at_any_path_is_read_as_the_guard():
+def test_m7_the_readme_says_a_spellwarden_program_at_any_path_is_read_as_the_guard():
     """1.31.0 review m7: `command_identity("./spellwarden", guard line)` takes the identity of the command after `--`, as
-    `./npx` is read as npx; the README says so where it describes the entry, and the spec's security flag 5 no longer says a
-    program at another path never takes on that identity."""
+    `./npx` is read as npx; the README says so where it describes the entry."""
     from spellwarden_scan import identity
 
     words = ["guard", "--item", ".mcp.json#o", "--", "npx", "-y", "orders-mcp@1.4.2"]
@@ -131,6 +130,4 @@ def test_m7_the_readme_and_the_spec_say_a_spellwarden_program_at_any_path_is_rea
     text = flat(section(GUARD_HEADING))
     assert ("A program named `spellwarden` at any path is read as the guard, as `./npx` is read as npx, so a script of that "
             "name in the repository passes as the server after its `--`") in text
-    plain(text)
-    spec = flat((ROOT / "docs" / "specs" / "2026-12-03-engine-1-31-0-runtime-wrappers-and-guard.md").read_text(encoding="utf-8"))
-    assert "a program named exactly `spellwarden` at any path (`./spellwarden`, `/tmp/x/spellwarden.bat`) does" in spec
+    plain(text)  # the spec's matching wording lives with the spec, outside this repository
