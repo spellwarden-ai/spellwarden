@@ -106,6 +106,15 @@ def test_a_path_that_holds_spellwarden_or_guard_only_as_a_directory_is_no_hidden
     ("sh", ["-c", "spellwarden\\\nguard --item i -- npx"]),
     ("sh", ["-c", "/srv/spellwarden/x.sh; spellwarden.exe guard --item i -- npx"]),
     (WINDOWS_PY, ["-m", "spellwarden_cli", "guard", "--item", "i", "--", "npx"]),
+    # a shell expansion, then an escaped `g`: the shell may read `guard`
+    ("sh", ["-c", "spellwarden ${x}\\guard --item i -- npx"]),
+    ("sh", ["-c", "spellwarden $x\\guard --item i -- npx"]),
+    # cmd.exe ends a program word at `/` (and `,`, `;`, `=`): a `/` after the name is no directory
+    ("cmd", ["/c", "spellwarden/guard --item i -- npx"]),
+    ("cmd", ["/c", "spellwarden.exe/guard --item i -- npx"]),
+    ("cmd", ["/c", "C:\\tools\\spellwarden/guard --item i -- npx"]),
+    ("cmd", ["/c", "C:\\tools\\spellwarden\\x,guard --item i -- npx"]),
+    ("cmd", ["/c", "C:\\tools\\spellwarden\\ guard --item i -- npx"]),
 ])
 def test_the_guard_program_under_a_spellwarden_directory_is_still_a_hidden_guard(command, args):
     assert guard_line(command, args) is None

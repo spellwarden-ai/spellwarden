@@ -16,8 +16,8 @@ as `python -m` runs them, a package with a version or extras as `uvx` and `pipx 
 word holding a shell line (a `sh -c` script, a `cmd /c` line, a `command` of several words) is split with the scanner's own
 splitters (`spellwarden_scan.shellwords`, quotes and backslash-newlines as the shell reads them) and its words are read the
 same way, three levels deep, and a word holding the text `spellwarden` and later the word `guard` in any spelling counts too
-(the text in the last path component of its shell word, `guard` a whole shell word: a directory named spellwarden or guard,
-as in a checkout path, is neither).
+(only a whole middle component of a plain Windows path that ends in another file name, as in a checkout path, is no name,
+and a `guard` that more path text follows is no argument).
 Such a guard works, or fails, when a client starts it, but the scanner does not read through it, `lock --approve` refuses it
 and the registry gate gives it no identity (decision D34, amended by security flag 1): it is never read silently as an
 ordinary command, nor as a guarded one."""
@@ -40,13 +40,16 @@ _NAMES = frozenset({PROGRAM, "spellwarden_cli", "spellwarden_cli.__main__"})
 _SPEC_END = re.compile(r"[\[\]=<>~!@:;,\s]")
 _SHELL_TEXT = re.compile(r"[\s'\"\\^`]")
 _NAME_TEXT = re.compile("spellwarden", re.IGNORECASE)
-# The text rule reads a word of a shell line as a word: a path separator (`/`, or a `\` that does not escape a line break) makes
-# what comes before it a directory, and a shell word ends at whitespace, a quote or an operator. A `spellwarden` counts only in
-# the last path component of its shell word, and `guard` only as a whole shell word (not a directory, not the end of a path), so
-# a checkout such as `D:\a\spellwarden\tests\fixtures\guard\server.py` is no guard (1.31.0 Windows).
-_SEPARATOR = re.compile(r"/|\\(?![\r\n])")
+# The text rule reads a word of a shell line as a word (it ends at whitespace, a quote or an operator), and passes over only
+# what is surely a path. A `spellwarden` is a directory, and no name, only as a whole middle component of a Windows path that
+# ends in another file name: `\` or `/` before it, `\` right after it, then plain path text to the end of the word (letters,
+# digits, `_.+@~-` and `\`, ending in a file name), so nothing cmd.exe splits a program word at (`/`, `,`, `;`, `=`) nor any
+# shell expansion or escape follows. `guard` counts unless more path text follows it (`/`, or a `\` that does not escape a
+# line break): a directory named guard is no argument, while `\guard`, `/guard` and `$x\guard` still count. So the checkout
+# `D:\a\spellwarden\spellwarden\tests\fixtures\guard\server.py` is no guard (1.31.0 Windows).
 _WORD_END = re.compile(r"[\s'\"`;&|()<>]")
-_GUARD_WORD = re.compile(r"(?<![A-Za-z0-9_./-])(?<![^\s'\"`;&|()<>]\\)guard(?![A-Za-z0-9_./-]|\\(?![\r\n]))", re.IGNORECASE)
+_NOT_PLAIN_PATH = re.compile(r"[^A-Za-z0-9_.+@~\\-]")
+_GUARD_WORD = re.compile(r"(?<![A-Za-z0-9_.-])guard(?![A-Za-z0-9_./-]|\\(?![\r\n]))", re.IGNORECASE)
 _SHELL_DEPTH = 3
 
 
@@ -148,18 +151,21 @@ def guard_line(command: str, args: Sequence[str]) -> GuardArgs | None:
 
 
 def _name_end(word: str) -> int | None:
-    """Where the first `spellwarden` (any case) that sits in the last path component of its shell word ends, or None. Linear in
-    `word`: a name followed by a separator before its word ends moves the search past that separator, and the word's end is
-    looked up again only once the search has passed it."""
-    position, word_end = 0, -1
+    """Where the first `spellwarden` (any case) that is not a directory of a plain Windows path ends, or None (the comment above
+    `_WORD_END` says which are). Linear in `word`: the end of a shell word and the last character in it that is not plain path
+    text are looked up once per shell word, and a directory moves the search past its `\\`."""
+    position, word_end, last_odd = 0, -1, -1
     while (name := _NAME_TEXT.search(word, position)) is not None:
-        if word_end < name.end():
-            found = _WORD_END.search(word, name.end())
+        start, end = name.start(), name.end()
+        if word_end < end:
+            found = _WORD_END.search(word, end)
             word_end = len(word) if found is None else found.start()
-        separator = _SEPARATOR.search(word, name.end(), word_end + 1)
-        if separator is None or separator.start() >= word_end:
-            return name.end()
-        position = separator.end()
+            last_odd = max((odd.start() for odd in _NOT_PLAIN_PATH.finditer(word, end, word_end)), default=-1)
+        directory = (start > 0 and word[start - 1] in "\\/" and end + 1 < word_end and word[end] == "\\"
+                     and word[word_end - 1] != "\\" and last_odd < end)
+        if not directory:
+            return end
+        position = end + 1
     return None
 
 
