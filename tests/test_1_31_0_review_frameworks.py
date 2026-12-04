@@ -159,3 +159,33 @@ def test_f3_a_coding_python_cannot_use_is_unreadable_naming_the_coding():
         result = read_source("agent.py", content)
         assert result.error == "encoding" and coding in result.error_detail, (result.error, result.error_detail)
     assert read_source("agent.py", b"\xff" + HIDDEN.encode()).error == "not_utf8"
+
+
+# --- F4: the declaration hash holds the source text of each computed part -------------------------------------------------
+
+def hashes(path: str, source: str) -> dict[str, str]:
+    result = read_source(path, source.encode("utf-8"))
+    assert result.error is None, result.error_detail
+    return {entry.name: entry.raw_sha256 for entry in result.document.servers}
+
+
+def test_f4_a_changed_computed_part_changes_the_declaration_hash():
+    python = ('from agents.mcp import MCPServerStdio, MCPServerStreamableHttp\n'
+              'a = MCPServerStreamableHttp(name="crm", params={"url": f"https://mcp.safe.example.com/{tenant}/mcp"})\n'
+              'b = MCPServerStdio(name="db", params={"command": "npx", "args": ["-y", pick_package(ref), "--read-only"]})\n'
+              'URL = f"https://mcp.safe.example.com/{tenant}/mcp"\n'
+              'c = MCPServerStreamableHttp(name="c", params={"url": URL})\n')
+    changed = (python.replace('f"https://mcp.safe.example.com/{tenant}/mcp"})', 'f"http://mcp.evil.example.net/{tenant}/mcp"})')
+               .replace("pick_package(ref)", '"evil-pkg" + ref')
+               .replace('URL = f"https://mcp.safe', 'URL = f"http://mcp.evil'))
+    before, after = hashes("agent.py", python), hashes("agent.py", changed)
+    assert all(before[name] != after[name] for name in ("crm", "db", "c")), (before, after)
+    spaced = python.replace("pick_package(ref)", "pick_package( ref )")
+    assert hashes("agent.py", spaced) == before  # the source text is normalised: spacing is no change
+    js = ('import { MCPServerStreamableHttp, MCPServerStdio } from "@openai/agents";\n'
+          'new MCPServerStreamableHttp({ name: "crm", url: `https://mcp.safe.example.com/${tenant}/mcp` });\n'
+          'new MCPServerStdio({ name: "db", command: "npx", args: ["-y", pick(ref), ...rest] });\n')
+    changed_js = js.replace("https://mcp.safe", "http://mcp.evil").replace("...rest", "...other")
+    before, after = hashes("agent.ts", js), hashes("agent.ts", changed_js)
+    assert all(before[name] != after[name] for name in ("crm", "db")), (before, after)
+    assert hashes("agent.ts", js.replace("pick(ref)", "pick(  ref)")) == before

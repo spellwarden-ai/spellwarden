@@ -65,3 +65,14 @@ def test_f3_a_file_python_cannot_decode_by_its_coding_line_is_unreadable_naming_
     assert error["message"] == ("names agents in an import but cannot be decoded as Python decodes it (its coding line: unknown "
                                 "encoding: sw-no-such-codec); its MCP servers were not read, so the scan is incomplete: save "
                                 "it as UTF-8, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
+def test_f4_lock_check_reports_a_changed_computed_part_of_a_declaration(make_repo, tmp_path, run_cli):
+    agent = ('from agents.mcp import MCPServerStreamableHttp\n'
+             'a = MCPServerStreamableHttp(name="crm", params={"url": f"https://mcp.safe.example.com/{tenant}/mcp"})\n')
+    repo = make_repo(tmp_path / "repo", {"pyproject.toml": PYPROJECT, "agent.py": agent})
+    assert run_cli(["lock", str(repo)])[0] == 0
+    assert run_cli(["lock", "--check", str(repo)])[0] == 0
+    (repo / "agent.py").write_text(agent.replace("https://mcp.safe", "http://mcp.evil"), encoding="utf-8")
+    code, out, err = run_cli(["lock", "--check", str(repo)])
+    assert code == 3 and "agent.py#crm" in out + err, (code, out, err)

@@ -896,8 +896,13 @@ class _Module:
         if kind == "template_string":
             return self._template(node, hops)
         if kind == "array":
-            return Arr([COMPUTED if item.type == "spread_element" else self.value(item, hops, depth + 1)
-                        for item in node.named_children if item.type != "comment"], _line(node))
+            parts = [item for item in node.named_children if item.type != "comment"]
+            items = Arr([COMPUTED if item.type == "spread_element" else self.value(item, hops, depth + 1) for item in parts],
+                        _line(node))
+            for index, item in enumerate(parts):
+                if items[index] is COMPUTED:
+                    items.sources[index] = self.source(item)
+            return items
         if kind == "object":
             return self._object(node, hops, depth)
         if kind == "identifier":
@@ -909,6 +914,16 @@ class _Module:
             return COMPUTED
         read = self._environment(node)
         return COMPUTED if read is None else read
+
+    def source(self, node) -> str:
+        """The source text of a computed expression, through the names it resolves to, as its tokens joined by one space (comments
+        left out), so spacing is no change; it enters the declaration's hash (review F4)."""
+        target = self.target(node) if node is not None and node.type == "identifier" else node
+        if node is not None and node.type == "shorthand_property_identifier" and self.resolvable(_text(node)):
+            target = self.target(self.initializer(_text(node)))
+        if target is None:
+            return ""
+        return " ".join(_text(leaf) for leaf in _walk(target) if not leaf.children and leaf.type != "comment")
 
     def _named(self, name: str, hops: int, depth: int) -> Any:
         key = (name, hops, depth)
@@ -940,15 +955,20 @@ class _Module:
                     return COMPUTED  # a computed key
                 mapping[name] = self.value(part.child_by_field_name("value"), hops, depth + 1)
                 mapping.lines[name] = _line(key)
+                if mapping[name] is COMPUTED:
+                    mapping.sources[name] = self.source(part.child_by_field_name("value"))
             elif part.type == "shorthand_property_identifier":
                 name = _text(part)
                 mapping[name] = (self._named(name, hops + 1, depth + 1)
                                  if self.resolvable(name) and hops < MAX_HOPS else COMPUTED)
                 mapping.lines[name] = _line(part)
+                if mapping[name] is COMPUTED:
+                    mapping.sources[name] = self.source(part)
             elif part.type == "method_definition":
                 name_node = part.child_by_field_name("name")
                 mapping[_text(name_node)] = COMPUTED
                 mapping.lines[_text(name_node)] = _line(part)
+                mapping.sources[_text(name_node)] = self.source(part)
             else:
                 return COMPUTED  # a spread (`...base`) or anything else
         return mapping

@@ -536,8 +536,12 @@ class _Module:
             literal = node.value
             return literal if literal is None or isinstance(literal, (str, bool, int, float)) else COMPUTED
         if isinstance(node, (ast.List, ast.Tuple)):
-            return Arr([COMPUTED if isinstance(item, ast.Starred) else self.value(item, hops) for item in node.elts],
-                       node.lineno)
+            items = Arr([COMPUTED if isinstance(item, ast.Starred) else self.value(item, hops) for item in node.elts],
+                        node.lineno)
+            for index, item in enumerate(node.elts):
+                if items[index] is COMPUTED:
+                    items.sources[index] = self.source(item)
+            return items
         if isinstance(node, ast.Dict):
             mapping = Obj(node.lineno)
             for key, item in zip(node.keys, node.values, strict=True):
@@ -545,6 +549,8 @@ class _Module:
                     return COMPUTED  # a `**` merge or a key that is not a literal string
                 mapping[key.value] = self.value(item, hops)
                 mapping.lines[key.value] = key.lineno
+                if mapping[key.value] is COMPUTED:
+                    mapping.sources[key.value] = self.source(item)
             return mapping
         if isinstance(node, ast.Name):
             if self.resolvable(node.id) and hops < MAX_HOPS:
@@ -554,6 +560,11 @@ class _Module:
             return self._fstring(node, hops)
         read = self._environment(node, hops)
         return COMPUTED if read is None else read
+
+    def source(self, node: ast.expr) -> str:
+        """The source text of a computed expression, through the names it resolves to (`URL` bound once to an f-string is
+        the f-string), as `ast.unparse` writes it, so spacing is no change; it enters the declaration's hash (review F4)."""
+        return ast.unparse(self.target(node))
 
     def _named(self, name: str, hops: int) -> Any:
         key = (name, hops)

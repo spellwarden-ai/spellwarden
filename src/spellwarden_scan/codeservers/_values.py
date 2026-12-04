@@ -27,34 +27,39 @@ class EnvText(str):
 
 
 class Obj(dict):
-    """A literal map: string keys, each key's 1-based line in `lines`; `line` is the line of the map itself."""
+    """A literal map: string keys, each key's 1-based line in `lines`; `line` is the line of the map itself; `sources` the source
+    text, whitespace normalised, of each item that is computed (review F4)."""
 
-    __slots__ = ("line", "lines")
+    __slots__ = ("line", "lines", "sources")
 
     def __init__(self, line: int) -> None:
         super().__init__()
         self.line = line
         self.lines: dict[str, int] = {}
+        self.sources: dict[str, str] = {}
 
 
 class Arr(list):
-    """A literal list; `line` is its line."""
+    """A literal list; `line` is its line; `sources` the source text of each computed item by its index (review F4)."""
 
-    __slots__ = ("line",)
+    __slots__ = ("line", "sources")
 
     def __init__(self, items: list, line: int) -> None:
         super().__init__(items)
         self.line = line
+        self.sources: dict[int, str] = {}
 
 
-def plain(value: Any) -> Any:
-    """The JSON form of a value for `raw_sha256` (spec 6.4): a computed value is `{"computed": true}`, an `EnvText` its text."""
+def plain(value: Any, source: str | None = None) -> Any:
+    """The JSON form of a value for `raw_sha256` (spec 6.4): a computed value is `{"computed": <its source text>}` (review F4:
+    a changed host in an f-string, or a changed argument expression, changes the hash; `true` when no text is known), an
+    `EnvText` its text."""
     if value is COMPUTED:
-        return {"computed": True}
+        return {"computed": source if source is not None else True}
     if isinstance(value, Obj):
-        return {key: plain(item) for key, item in value.items()}
+        return {key: plain(item, value.sources.get(key)) for key, item in value.items()}
     if isinstance(value, Arr):
-        return [plain(item) for item in value]
+        return [plain(item, value.sources.get(index)) for index, item in enumerate(value)]
     if isinstance(value, str):
         return str(value)
     return value
