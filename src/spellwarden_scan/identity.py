@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.agentconfig import has_declared_pin, url_parts
 from spellwarden_scan.canonical import canonical_sha256
+from spellwarden_scan.guardline import guard_line
 from spellwarden_scan.model import PluginSource
 
 # Directories whose content a checkout may hold and a forge archive does not (or the other way round): code a skill may
@@ -399,6 +400,9 @@ def command_identity(command: str, args: Sequence[str], env: Mapping[str, str]) 
     launch override" list repeat them, and `tests/test_readme_connected.py` fails when either differs from these."""
     if "${" in command:
         return CommandIdentity(None, "unresolved")
+    guarded = guard_line(command, args)
+    if guarded is not None:  # 1.31.0 (engine 1.31.0 spec 6.10): a guard line has the identity of the command it starts
+        return command_identity(guarded.command[0], guarded.command[1:], env)
     found = _launcher_of(command, args)
     if found is None:
         return CommandIdentity(None, "unknown_launcher")

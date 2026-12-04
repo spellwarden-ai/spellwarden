@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
+from spellwarden_scan.guardline import guard_words
 from spellwarden_scan.model import ConfigDocument, Finding, HookCommand, Location, MarketplacePlugin, McpServerEntry, SettingFlag
 from spellwarden_scan.package import CodeBlock
 from spellwarden_scan.rules import Rule, make_rule
@@ -831,9 +832,15 @@ def _cmd_line(rest: Sequence[tuple[str, str]]) -> tuple[str, list[tuple[str, str
 
 
 def _launch_lines(words: Sequence[tuple[str, str]]) -> list[tuple[str | None, list[tuple[str, str]]]]:
-    """`(wrapper, words)` of every launch line to dispatch: the line itself, or one level inside its wrapper."""
+    """`(wrapper, words)` of every launch line to dispatch: the line itself, or one level inside its wrapper. Since 1.31.0
+    (engine 1.31.0 spec 6.10, D27) a guard line (`spellwarden guard ... -- COMMAND`, `guardline.guard_words`) is read as the
+    command after `--`, every word keeping its field; the guard is no wrapper level, since it changes nothing about how the
+    command runs."""
     if not words:
         return []
+    guarded = guard_words([word for _field, word in words])
+    if guarded is not None:
+        words = list(words[guarded.offset:])
     program, rest = _program(words[0][1]), words[1:]
     if program == "env":
         return [("env", _env_command(rest))]
