@@ -194,8 +194,11 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   ended with a traceback and `lock --check`, `lock` and `scan --locked` with an internal error (review m1).
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.
-- `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is
-  new, and the report and the upload do not change.
+- `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed), and the upload does not
+  change. New notice `guard_not_read`: one per server entry that starts spellwarden guard in a form the scanner does not read
+  through (`uvx spellwarden guard`, `python -m spellwarden_cli guard`, another spelling of the name), saying how to write it
+  as a guard line; with `--osv` or `--osv-db` what such an entry launches is counted as not checked, never looked up as if read
+  whole (review m5).
 - The configuration rules (`SW-CFG-003`, `SW-CFG-015` and the packages a server launches) and the connected registry gate's
   command identity read the command inside a guard line (`spellwarden guard ... -- npx -y pkg@1.2.3` is judged as `npx -y
   pkg@1.2.3`); a guard started through another program is judged as that program. A guard line is an entry whose command is

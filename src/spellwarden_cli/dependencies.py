@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
+from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
 from spellwarden_scan.model import Dependency
 from spellwarden_scan.osv import normalise
@@ -238,6 +239,13 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
     for document, origin in documents:
         for entry in document.servers:
             item = f"{document.path}#{entry.name}"
+            if entry.command and hidden_guard(entry.command, entry.args):
+                # 1.31.0 review m5: a guard the scanner does not read through; what it launches is counted, not looked up
+                collected.uncheckable += max(1, sum(1 for package in launched_packages(entry)))
+                collected.partial.add(document.path)
+                notices.append(Notice("osv_not_looked_up", item, "starts spellwarden guard in a form the scanner does not read "
+                                      "through; the packages it launches are not looked up"))
+                continue
             docker = unsent = 0
             for package in launched_packages(entry):
                 if package.ecosystem == "docker":

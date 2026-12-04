@@ -247,3 +247,15 @@ def test_the_report_validates_and_advisory_is_only_on_sw_dep_findings(tmp_path, 
     advisory = schema["$defs"]["finding"]["properties"]["advisory"]["properties"]
     assert properties["lookup"]["enum"] == [dependencies.ONLINE, dependencies.OFFLINE]
     assert advisory["severity_source"]["enum"] == ["database", "cvss_v3", "unrated", "unread"]
+
+
+def test_a_guard_the_scanner_does_not_read_through_is_counted_and_not_looked_up(tmp_path, run_cli, database):
+    """1.31.0 review m5: an entry `guardline.hidden_guard` recognises (spellwarden guard started through another program) is
+    not read through, so its launches are counted as packages not checked, never looked up as if read whole."""
+    mcp = {"mcpServers": {"s": {"command": "npx", "args": ["-y", "sw-fixture-left@1.2.0", "spellwarden", "guard"]}}}
+    root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(mcp, indent=2)})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [f for f in report["findings"] if f["rule_id"].startswith("SW-DEP")] == []
+    assert report["dependencies"]["not_checked"] == 1 and report["dependencies"]["complete"] is False
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up" and n["path"] == ".mcp.json#s"] == [
+        "starts spellwarden guard in a form the scanner does not read through; the packages it launches are not looked up"]

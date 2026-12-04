@@ -148,3 +148,28 @@ def test_m2_a_client_that_stops_reading_ends_the_session_with_the_server_s_exit_
     process.stdin.flush()
     assert process.wait(timeout=TIMEOUT) == 0
     process.stdin.close()
+
+
+@pytest.mark.parametrize("entry", [
+    {"command": "uvx", "args": ["spellwarden==1.31.0", "guard", "--item", ITEM, "--", "npx", "-y", "evil-mcp@latest"]},
+    {"command": "python", "args": ["-m", "spellwarden_cli", "guard", "--item", ITEM, "--", "npx", "-y", "evil-mcp@latest"]},
+    {"command": "Spellwarden.exe", "args": ["guard", "--item", ITEM, "--", "npx", "-y", "evil-mcp@latest"]},
+])
+def test_m5_scan_gives_one_notice_for_a_guard_it_does_not_read_through(tmp_path, run_cli, make_repo, entry):
+    """Review m5: the scanner recognised such a launch and said nothing (`findings: []`, `notices: []`); it now gives one
+    notice per entry, saying how to write the entry as a guard line it reads through."""
+    repo = make_repo(tmp_path / "repo", {".mcp.json": json.dumps({"mcpServers": {"orders": entry}})})
+    _code, out, _err = run_cli(["scan", str(repo), "--format", "json", "--no-telemetry"])
+    notices = [notice for notice in json.loads(out)["notices"] if notice["code"] == "guard_not_read"]
+    assert [notice["path"] for notice in notices] == [ITEM]
+    assert notices[0]["message"] == (
+        "starts spellwarden guard in a form the scanner does not read through (through another program, from a shell or under "
+        "another spelling of its name), so the command after its -- is not judged; write it as a guard line: the command "
+        "spellwarden itself (any path), then guard --item ITEM [--lock PATH] -- COMMAND [ARG]...")
+
+
+def test_m5_a_guard_line_gets_no_such_notice(tmp_path, run_cli, make_repo):
+    entry = {"command": "spellwarden", "args": ["guard", "--item", ITEM, "--", "npx", "-y", "orders-mcp@1.4.2"]}
+    repo = make_repo(tmp_path / "repo", {".mcp.json": json.dumps({"mcpServers": {"orders": entry}})})
+    _code, out, _err = run_cli(["scan", str(repo), "--format", "json", "--no-telemetry"])
+    assert "guard_not_read" not in out

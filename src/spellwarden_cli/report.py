@@ -80,7 +80,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.31.0 (spec 5.10 to 5.12, 8.3): the dependency lookup of --osv and --osv-db, and the SW-DEP findings the
                 # upload leaves out
                 "osv_fork_disabled", "osv_lookup_incomplete", "osv_record_unread", "osv_not_looked_up", "osv_db_age",
-                "dependency_findings_not_uploaded")
+                "dependency_findings_not_uploaded",
+                # 1.31.0 (review m5): an entry that starts spellwarden guard in a form the scanner does not read through
+                "guard_not_read")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")

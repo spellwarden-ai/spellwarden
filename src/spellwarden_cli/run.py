@@ -18,6 +18,7 @@ from spellwarden_scan import (RULES_VERSION, Finding, OrgRuleBudget, RuleSet, __
                               scan_skill_package)
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
+from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import TextLimit
 
@@ -373,7 +374,22 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         if result.truncated:
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more findings on MCP servers declared in "
                                                             "framework code were not kept"))
+    notices.extend(guard_notices([*judged, *code]))
     return findings
+
+
+GUARD_NOT_READ = ("starts spellwarden guard in a form the scanner does not read through (through another program, from a shell "
+                  "or under another spelling of its name), so the command after its -- is not judged; write it as a guard "
+                  "line: the command spellwarden itself (any path), then guard --item ITEM [--lock PATH] -- COMMAND [ARG]...")
+
+
+def guard_notices(documents: Sequence[ConfigDocument]) -> list[Notice]:
+    """1.31.0 review m5: one `guard_not_read` notice per server entry that `guardline.hidden_guard` recognises. The
+    configuration rules judge such an entry as written (D34) and never read the command behind the guard, so the scan says
+    so rather than look clean."""
+    return [Notice("guard_not_read", f"{document.path}#{server.name}", GUARD_NOT_READ)
+            for document in documents for server in document.servers
+            if server.command and hidden_guard(server.command, server.args)]
 
 
 def code_item(documents: Sequence[ConfigDocument], finding: Finding) -> str:
