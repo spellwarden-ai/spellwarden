@@ -87,10 +87,14 @@ def entry_1_31_1() -> str:
 def test_1_31_1_the_section_and_limits_name_the_ecosystems_the_lookup_does_not_read():
     text = " ".join(section().split())
     for needle in ("Since 1.31.1 the manifests and lock files of the ecosystems it does not read are named, never read",
-                   "Go (`go.mod`, `go.sum`, `go.work`, `go.work.sum`)", "Rust (`Cargo.toml`, `Cargo.lock`)", "`*.gemspec`",
-                   "PHP (`composer.json`, `composer.lock`)", "`build.gradle.kts`, `gradle.lockfile`", "`*.csproj`",
-                   "`Directory.Packages.props`", "Swift (`Package.swift`, `Package.resolved`)", "`pubspec.lock`",
-                   "Elixir (`mix.exs`, `mix.lock`)", "Deno (`deno.json`", "Conda (`environment.yml`",
+                   "Go (`go.mod`, `go.sum`, `go.work`, `go.work.sum`, and dep's", "Rust (`Cargo.toml`, `Cargo.lock`)", "`*.gemspec`",
+                   "PHP (`composer.json`, `composer.lock`)", "`build.gradle.kts`, `settings.gradle`", "`*.csproj`",
+                   "`Directory.Packages.props`", "Swift and Objective-C (`Package.swift`, `Package.resolved`", "`pubspec.lock`",
+                   "Elixir and Erlang (`mix.exs`, `mix.lock`, `rebar.config`, `rebar.lock`)", "Deno (`deno.json`",
+                   "Conda (`environment.yml`", "dep's `Gopkg.toml`, `Gopkg.lock`", "`settings.gradle`, `settings.gradle.kts`",
+                   "Paket's `paket.dependencies`, `paket.lock`", "CocoaPods' `Podfile`, `Podfile.lock`",
+                   "Carthage's `Cartfile`, `Cartfile.resolved`", "Pixi's `pixi.toml`, `pixi.lock`",
+                   "Only these names are named: a file of any other name, and every other ecosystem",
                    "each such file is one notice `osv_not_looked_up` naming its ecosystem",
                    "a repository with no manifest at all still reads \"0 of 0 packages ...; no known vulnerabilities\"",
                    "The exit code does not change", "that manifest governs the copies and is named itself",
@@ -101,7 +105,8 @@ def test_1_31_1_the_section_and_limits_name_the_ecosystems_the_lookup_does_not_r
         assert needle in text, needle
     assert "every other ecosystem, and" not in text
     assert ("Since 1.31.1 a manifest or lock file of an ecosystem the lookup does not read (Go, Rust, Ruby, PHP, Maven and Gradle, "
-            "NuGet, Swift, Dart, Elixir, Deno, Conda) is the notice `osv_not_looked_up` and the lookup is incomplete") in FLAT
+            "NuGet, Swift, CocoaPods, Carthage, Dart, Elixir, Erlang, Deno, Conda, Pixi) is the notice `osv_not_looked_up` and "
+            "the lookup is incomplete") in FLAT
 
 
 def test_1_31_1_the_changelog_entry_is_on_top_and_says_rules_are_unchanged():

@@ -199,3 +199,35 @@ def test_f4_the_count_notice_of_one_ecosystem_is_plain():
     assert collected.unread_sources == 11 and len(notices) == 11
     assert notices[-1].message == ("1 more file of ecosystems the lookup does not read (Go modules 1) is not looked up; it may name "
                                    "packages with known vulnerabilities")
+
+
+# --- F5: more file names, and only the listed names --------------------------------------------------------------------------
+
+F5_NAMES = {"Podfile": "CocoaPods packages", "Podfile.lock": "CocoaPods packages", "Cartfile": "Carthage packages",
+            "Cartfile.resolved": "Carthage packages", "paket.dependencies": "NuGet packages", "paket.lock": "NuGet packages",
+            "Gopkg.toml": "Go dep packages", "Gopkg.lock": "Go dep packages", "settings.gradle": "Maven and Gradle packages",
+            "settings.gradle.kts": "Maven and Gradle packages", "rebar.config": "Erlang Hex packages",
+            "rebar.lock": "Erlang Hex packages", "pixi.toml": "Pixi packages", "pixi.lock": "Pixi packages"}
+
+
+@pytest.mark.parametrize("name", sorted(F5_NAMES))
+def test_f5_each_new_name_is_named(tmp_path, run_cli, database, name):
+    root = write_tree(tmp_path / "repo", {f"svc/{name}": "x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert unread(report) == [(f"svc/{name}", f"{F5_NAMES[name]} {WORDS}")]
+    assert report["dependencies"]["complete"] is False
+
+
+def test_f5_a_manifest_of_a_sibling_tool_governs_the_copies_of_its_family(tmp_path, run_cli, database):
+    """Erlang's rebar and Elixir's mix share Hex and `deps`; Gopkg and go.mod share Go's `vendor`."""
+    root = write_tree(tmp_path / "repo", {"mix.exs": "x\n", "deps/jsx/rebar.config": "x\n",
+                                          "Gopkg.toml": "x\n", "vendor/example.com/y/go.mod": "x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == ["Gopkg.toml", "mix.exs"]
+
+
+def test_f5_any_other_name_gives_no_notice(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"Makefile": "x\n", "CMakeLists.txt": "x\n", "conanfile.txt": "x\n", "vcpkg.json": "{}",
+                                          "stack.yaml": "x\n", "cpanfile": "x\n", "renv.lock": "{}", "Project.toml": "x\n"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert unread(report) == [] and report["dependencies"]["complete"] is True

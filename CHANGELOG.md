@@ -8,29 +8,33 @@ dropped. A patch of the dependency lookup of 1.31.0 and of the README.
 With `--osv` or `--osv-db`, a repository whose only manifest was a `go.mod` read "0 of 0 packages in 0 files looked up ...; no
 known vulnerabilities" and `dependencies.complete: true`, although the lookup reads npm and PyPI only and never read the file. Now
 the manifests and lock files of the ecosystems the lookup does not read are named: Go (`go.mod`, `go.sum`, `go.work`,
-`go.work.sum`), Rust (`Cargo.toml`, `Cargo.lock`), Ruby (`Gemfile`, `Gemfile.lock`, `gems.rb`, `gems.locked`, `*.gemspec`), PHP
-(`composer.json`, `composer.lock`), Java, Kotlin and Scala (`pom.xml`, `build.gradle`, `build.gradle.kts`, `gradle.lockfile`,
-`libs.versions.toml`, `build.sbt`), .NET (`*.csproj`, `*.fsproj`, `*.vbproj`, `packages.config`, `packages.lock.json`,
-`Directory.Packages.props`), Swift (`Package.swift`, `Package.resolved`), Dart and Flutter (`pubspec.yaml`, `pubspec.lock`), Elixir
-(`mix.exs`, `mix.lock`), Deno (`deno.json`, `deno.jsonc`, `deno.lock`) and Conda (`environment.yml`, `environment.yaml`,
-`conda-lock.yml`), each name in any case. Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod: Go modules are not looked up; ...") and
-the lookup is incomplete, so no report says "no known vulnerabilities" while one exists; a repository with no manifest at all
-still reads "0 of 0 packages ...; no known vulnerabilities". A file below `node_modules`, `.venv`, `venv` or `__pycache__` is not
-named. A copy below the directory where its own ecosystem keeps vendored or built copies (`vendor` for Go, PHP, Ruby and Rust,
-`deps` and `_build` for Elixir, `target` for Rust and Maven, and the others the README lists) is not named only when a file of
-the same ecosystem stands in a directory above that copy directory, which governs it; with none above, the copy is named, so
-third-party code without its root manifest and a project of your own in a directory called `vendor` or `target` are never left
-out. A symbolic link with one of these names is named the same way and never followed, wherever it
-leads. At most 10 such notices are written, then one with the count of the rest by ecosystem, within 300
-characters, so the connected upload's 50 notices keep room for the others. The notices are free text:
-the report schema, the hosted contract and connected mode do not change, SW-DEP findings are unaffected, and the baseline judges
-each file as before (these files hold no SW-DEP finding).
+`go.work.sum`, `Gopkg.toml`, `Gopkg.lock`), Rust (`Cargo.toml`, `Cargo.lock`), Ruby (`Gemfile`, `Gemfile.lock`, `gems.rb`,
+`gems.locked`, `*.gemspec`), PHP (`composer.json`, `composer.lock`), Java, Kotlin and Scala (`pom.xml`, `build.gradle`,
+`build.gradle.kts`, `settings.gradle`, `settings.gradle.kts`, `gradle.lockfile`, `libs.versions.toml`, `build.sbt`), .NET
+(`*.csproj`, `*.fsproj`, `*.vbproj`, `packages.config`, `packages.lock.json`, `Directory.Packages.props`, `paket.dependencies`,
+`paket.lock`), Swift and Objective-C (`Package.swift`, `Package.resolved`, `Podfile`, `Podfile.lock`, `Cartfile`,
+`Cartfile.resolved`), Dart and Flutter (`pubspec.yaml`, `pubspec.lock`), Elixir and Erlang (`mix.exs`, `mix.lock`,
+`rebar.config`, `rebar.lock`), Deno (`deno.json`, `deno.jsonc`, `deno.lock`) and Conda (`environment.yml`, `environment.yaml`,
+`conda-lock.yml`, `pixi.toml`, `pixi.lock`), each name in any case. Only these names are named: any other name or ecosystem gives
+no notice. Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod: Go modules are not looked up; ...") and the
+lookup is incomplete, so no report says "no known vulnerabilities" while one exists; a repository with no manifest at all still
+reads "0 of 0 packages ...; no known vulnerabilities". A symbolic link with one of these names is named the same way and never
+followed, wherever it leads. A file below `node_modules`, `.venv`, `venv` or `__pycache__` is not named. A copy below the
+directory where its ecosystem keeps vendored or built copies (`vendor` for Go, PHP, Ruby and Rust, `deps` and `_build` for Elixir
+and Erlang, `target` for Rust and Maven, and the others the README lists) is not named only when a file of the same ecosystem
+(or a sibling tool of the same registry) stands in a directory above that copy directory, which governs it; with none above, the
+copy is named, so third-party code without its root manifest and a project of your own in a directory called `vendor` or
+`target` are never left out. At most 10 such notices are written, then one with the count of the rest by ecosystem, within 300
+characters, so the connected upload's 50 notices keep room for the others. The notices are free text: the report schema, the
+hosted contract and connected mode do not change, SW-DEP findings are unaffected, and the baseline judges each file as before
+(these files hold no SW-DEP finding).
 
 README: the "Judged by" column of the table under "What a scan reads" names SW-CFG-015 (since 1.25.0) for the MCP client
 configuration files and for the servers of Codex's and Gemini CLI's configuration, as it did for framework code; a test now keeps
 the column equal to the registry's configuration rules. "Known vulnerabilities" and "Limits" describe the ecosystems above.
 
-Upgrade note: a repository with Go, Rust, Ruby, PHP, Maven or Gradle, .NET, Swift, Dart, Elixir, Deno or Conda manifests now gets
+Upgrade note: a repository with Go, Rust, Ruby, PHP, Maven or Gradle, .NET, Swift, CocoaPods, Carthage, Dart, Elixir, Erlang, Deno,
+Conda or Pixi manifests now gets
 these notices and an incomplete lookup under `--osv` or `--osv-db`. The exit code is unchanged, and a scan without either option
 is unchanged apart from the version string.
 

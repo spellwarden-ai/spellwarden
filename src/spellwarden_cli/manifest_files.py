@@ -293,38 +293,46 @@ def _declared(every: Collection[str], too_large: Collection[str], read: Callable
 
 
 MAX_ECOSYSTEM_NOTICES = 10  # 1.31.1 (review F4): notices for files of unread ecosystems, then one with the count left out
-# 1.31.1: the ecosystems the lookup does not read: (the words a notice names, exact base names, base-name suffixes compared in
-# lower case, the directory segments that hold that ecosystem's vendored or built copies: a file below one is hidden only under
-# a file of the same ecosystem in a directory above it, which governs the copy (review F2))
+# 1.31.1: the ecosystems the lookup does not read: (the words a notice names, exact base names and base-name suffixes, both
+# compared in lower case (review F3), the directory segments that hold that ecosystem's vendored or built copies, and the family:
+# a file below a copy directory is hidden only under a file of the same family in a directory above it, which governs the copy
+# (review F2)). Review F5: sibling tools of one registry are one family (dep and Go modules, rebar and mix, SwiftPM, CocoaPods
+# and Carthage, Pixi and Conda). Only these names are named: any other name, and any other ecosystem, gives no notice.
 _OTHER_ECOSYSTEMS = (
-    ("Go modules", ("go.mod", "go.sum", "go.work", "go.work.sum"), (), ("vendor",)),
-    ("Rust crates", ("Cargo.toml", "Cargo.lock"), (), ("vendor", "target")),
-    ("Ruby gems", ("Gemfile", "Gemfile.lock", "gems.rb", "gems.locked"), (".gemspec",), ("vendor", ".bundle")),
-    ("PHP Composer packages", ("composer.json", "composer.lock"), (), ("vendor",)),
-    ("Maven and Gradle packages", ("pom.xml", "build.gradle", "build.gradle.kts", "gradle.lockfile", "libs.versions.toml",
-                                   "build.sbt"), (), ("target", ".gradle", ".m2")),
-    ("NuGet packages", ("packages.config", "packages.lock.json", "Directory.Packages.props"), (".csproj", ".fsproj", ".vbproj"),
-     ()),
-    ("Swift packages", ("Package.swift", "Package.resolved"), (), (".build",)),
-    ("Dart and Flutter packages", ("pubspec.yaml", "pubspec.lock"), (), (".dart_tool", ".pub-cache", ".symlinks")),
-    ("Elixir Hex packages", ("mix.exs", "mix.lock"), (), ("deps", "_build")),
-    ("Deno packages", ("deno.json", "deno.jsonc", "deno.lock"), (), ()),
-    ("Conda packages", ("environment.yml", "environment.yaml", "conda-lock.yml"), (), ()),
+    ("Go modules", ("go.mod", "go.sum", "go.work", "go.work.sum"), (), ("vendor",), "Go"),
+    ("Go dep packages", ("Gopkg.toml", "Gopkg.lock"), (), ("vendor",), "Go"),
+    ("Rust crates", ("Cargo.toml", "Cargo.lock"), (), ("vendor", "target"), "Rust"),
+    ("Ruby gems", ("Gemfile", "Gemfile.lock", "gems.rb", "gems.locked"), (".gemspec",), ("vendor", ".bundle"), "Ruby"),
+    ("PHP Composer packages", ("composer.json", "composer.lock"), (), ("vendor",), "PHP"),
+    ("Maven and Gradle packages", ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+                                   "gradle.lockfile", "libs.versions.toml", "build.sbt"), (), ("target", ".gradle", ".m2"),
+     "Maven"),
+    ("NuGet packages", ("packages.config", "packages.lock.json", "Directory.Packages.props", "paket.dependencies", "paket.lock"),
+     (".csproj", ".fsproj", ".vbproj"), (), "NuGet"),
+    ("Swift packages", ("Package.swift", "Package.resolved"), (), (".build",), "Swift"),
+    ("CocoaPods packages", ("Podfile", "Podfile.lock"), (), (), "Swift"),
+    ("Carthage packages", ("Cartfile", "Cartfile.resolved"), (), (), "Swift"),
+    ("Dart and Flutter packages", ("pubspec.yaml", "pubspec.lock"), (), (".dart_tool", ".pub-cache", ".symlinks"), "Dart"),
+    ("Elixir Hex packages", ("mix.exs", "mix.lock"), (), ("deps", "_build"), "Hex"),
+    ("Erlang Hex packages", ("rebar.config", "rebar.lock"), (), ("deps", "_build"), "Hex"),
+    ("Deno packages", ("deno.json", "deno.jsonc", "deno.lock"), (), (), "Deno"),
+    ("Conda packages", ("environment.yml", "environment.yaml", "conda-lock.yml"), (), (), "Conda"),
+    ("Pixi packages", ("pixi.toml", "pixi.lock"), (), (".pixi",), "Conda"),
 )
 # keyed by the lower-cased name (review F3): a case-insensitive file system, and several tools, accept `Pom.xml` or `gemfile`
-_OTHER_NAMES = {name.lower(): (words, frozenset(copies))
-                for words, names, _suffixes, copies in _OTHER_ECOSYSTEMS for name in names}
-_OTHER_SUFFIXES = tuple((suffix, words, frozenset(copies)) for words, _names, suffixes, copies in _OTHER_ECOSYSTEMS
-                        for suffix in suffixes)
+_OTHER_NAMES = {name.lower(): (words, frozenset(copies), family)
+                for words, names, _suffixes, copies, family in _OTHER_ECOSYSTEMS for name in names}
+_OTHER_SUFFIXES = tuple((suffix, (words, frozenset(copies), family))
+                        for words, _names, suffixes, copies, family in _OTHER_ECOSYSTEMS for suffix in suffixes)
 
 
-def _ecosystem_of(path: str) -> tuple[str, frozenset[str]] | None:
-    """The words and copy directories of the ecosystem whose file `path` is, by its base name in any case; None for any other
-    name."""
+def _ecosystem_of(path: str) -> tuple[str, frozenset[str], str] | None:
+    """The words, copy directories and family of the ecosystem whose file `path` is, by its base name in any case; None for
+    any other name."""
     lower = posixpath.basename(path).lower()
     found = _OTHER_NAMES.get(lower)
     if found is None:
-        found = next(((words, copies) for suffix, words, copies in _OTHER_SUFFIXES
+        found = next((ecosystem for suffix, ecosystem in _OTHER_SUFFIXES
                       if lower.endswith(suffix) and len(lower) > len(suffix)), None)
     return found
 
@@ -343,21 +351,22 @@ _DEADLINE_EVERY = 1000  # `_other_ecosystems` reads the deadline after each this
 def _other_ecosystems(every: Collection[str], deadline: Deadline | None = None) -> tuple[tuple[str, str], ...]:
     """The files of `every` of an ecosystem the lookup does not read, `(path, words)` in path order. A file below a copy
     directory of its own ecosystem (`vendor`, `target`, `deps`, ...) is hidden only when a file of the same ecosystem stands in
-    a directory above that copy directory, at any level (review F2): that manifest governs the copy and is named itself. With
+    a directory above that copy directory, at any level (review F2; of the same family since F5): that manifest governs the copy
+    and is named itself. With
     none above, the copy is named, so third-party code with no root manifest, and a first-party project that happens to sit in a
     directory named `vendor` or `target`, are never silently left out.
     Linear in the paths' length (security hook on F2): the directories holding a file of each ecosystem form a tree of
     segments, and each path walks it once, segment by segment, remembering whether such a directory was passed; a copy segment
     hides the file iff one was. The deadline is read after every `_DEADLINE_EVERY` files of each pass (`_Expired`)."""
-    found: dict[str, tuple[str, frozenset[str]]] = {}
+    found: dict[str, tuple[str, frozenset[str], str]] = {}
     for index, path in enumerate(every):
         if index and index % _DEADLINE_EVERY == 0:
             _check(deadline)
         if not vendored(path) and (ecosystem := _ecosystem_of(path)) is not None:
             found[path] = ecosystem
-    trees: dict[str, dict] = {}  # per ecosystem: segment -> subtree; the key None marks a directory holding one of its files
-    for path, (words, _copies) in found.items():
-        node = trees.setdefault(words, {})
+    trees: dict[str, dict] = {}  # per family: segment -> subtree; the key None marks a directory holding one of its files
+    for path, (_words, _copies, family) in found.items():
+        node = trees.setdefault(family, {})
         for segment in path.split("/")[:-1]:
             node = node.setdefault(segment, {})
         node[None] = True
@@ -365,8 +374,8 @@ def _other_ecosystems(every: Collection[str], deadline: Deadline | None = None) 
     for index, path in enumerate(sorted(found)):
         if index and index % _DEADLINE_EVERY == 0:
             _check(deadline)
-        words, copies = found[path]
-        node = trees[words]
+        words, copies, family = found[path]
+        node = trees[family]
         governed = None in node
         hidden = False
         for segment in path.split("/")[:-1]:
