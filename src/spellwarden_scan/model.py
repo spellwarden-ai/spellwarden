@@ -83,13 +83,15 @@ class Dependency(_Model):
     """One package a manifest, a lock file or a server launch names (engine 1.31.0 spec 5.3). `ecosystem` is `npm` or `PyPI`;
     `name` as written; `version` the exact version, or None when none is known (an unpinned requirement or launch, matched only
     by records that affect every version); `path` the scan-root path of the file and `line` the line of the entry; `origin`
-    is `lockfile`, `manifest`, `launch` or `code`."""
+    is `lockfile`, `manifest`, `launch` or `code`. `server` (review osv m4) is the name of the MCP server whose launch names the
+    package, None for a manifest: each server launching a package is a finding of its own."""
     ecosystem: str
     name: str
     version: str | None
     path: str
     line: int | None
     origin: str
+    server: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

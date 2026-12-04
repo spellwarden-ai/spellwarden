@@ -407,3 +407,28 @@ def test_m3_records_that_did_not_parse_reach_the_scan(tmp_path, run_cli, monkeyp
     assert [n["message"] for n in report["notices"] if n["code"] == "osv_db_age"] == [
         "OSV database: npm downloaded 2026-12-01 (2 days ago); 2 records of npm did not parse when it was downloaded and are "
         "not in it"]
+
+
+# --- m4: each server that launches a package has its finding --------------------------------------------------------------------
+
+def test_m4_two_servers_launching_one_package_are_two_findings(tmp_path, run_cli, database):
+    mcp = {"mcpServers": {"a": {"command": "npx", "args": ["sw-fixture-evil@1.0.0"]},
+                          "b": {"command": "npx", "args": ["sw-fixture-evil@1.0.0"]}}}
+    root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(mcp, indent=2)})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    found = [f for f in report["findings"] if f["rule_id"] == "SW-DEP-002"]
+    assert sorted(f["item"] for f in found) == [".mcp.json#a", ".mcp.json#b"]
+    assert len({f["fingerprint"] for f in found}) == 2
+    mcp["mcpServers"].pop("a")  # the remaining server keeps its own fingerprint
+    write_tree(root, {".mcp.json": json.dumps(mcp, indent=2)})
+    _code, again, _err = scan(run_cli, root, "--osv-db", str(database))
+    (left,) = [f for f in again["findings"] if f["rule_id"] == "SW-DEP-002"]
+    assert left["fingerprint"] == next(f["fingerprint"] for f in found if f["item"] == ".mcp.json#b")
+
+
+def test_m4_a_minified_file_with_two_servers_on_one_line(tmp_path, run_cli, database):
+    mcp = {"mcpServers": {"a": {"command": "npx", "args": ["sw-fixture-evil@1.0.0"]},
+                          "b": {"command": "npx", "args": ["sw-fixture-evil@1.0.0"]}}}
+    root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(mcp)})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert sorted(f["item"] for f in report["findings"] if f["rule_id"] == "SW-DEP-002") == [".mcp.json#a", ".mcp.json#b"]

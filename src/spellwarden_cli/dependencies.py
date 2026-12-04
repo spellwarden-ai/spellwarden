@@ -20,6 +20,7 @@ from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
 from spellwarden_scan.model import Dependency, ManifestRead
 from spellwarden_scan.osv import normalise
+from spellwarden_scan.rules.dependency import finding_fingerprint
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
 from spellwarden_scan.scan import evaluate_dependencies
 
@@ -89,7 +90,8 @@ class Phase(NamedTuple):
 class _Collected:
     def __init__(self) -> None:
         self.dependencies: list[Dependency] = []
-        self.items: dict[tuple[str, str, str, str | None], str] = {}
+        self.items: dict[tuple[str, str, str, str | None, str | None], str] = {}  # with the server (review osv m4)
+        self.first: dict[tuple[str, str, str, str | None, str | None], Dependency] = {}
         self.files: set[str] = set()
         self.uncheckable = 0  # entries with nothing to look up: not registry versions, docker images, unsent words
         self.unread_sources = 0  # a file named by -r or --with-requirements that is not read, a package.json without a lock
@@ -112,8 +114,20 @@ class _Collected:
 
     def add(self, dependency: Dependency, item: str) -> None:
         self.dependencies.append(dependency)
-        key = (dependency.path, dependency.ecosystem, normalise(dependency.ecosystem, dependency.name), dependency.version)
+        key = (dependency.path, dependency.ecosystem, normalise(dependency.ecosystem, dependency.name), dependency.version,
+               dependency.server)
         self.items.setdefault(key, item)
+        self.first.setdefault(key, dependency)
+
+    def item_of(self, finding) -> str:
+        """The item of a SW-DEP finding: of the dependency it was judged on, told apart from another server's launch of the same
+        package in the same file by its fingerprint (review osv m4); the file's path when none matches."""
+        advisory = finding.advisory
+        head = (finding.location.path, advisory.ecosystem, normalise(advisory.ecosystem, advisory.package), advisory.version)
+        for key, item in self.items.items():
+            if key[:4] == head and finding_fingerprint(finding.rule_id, self.first[key], advisory.id) == finding.fingerprint:
+                return item
+        return finding.location.path
 
 
 def _resolve(base: str, named: str) -> str | None:
@@ -295,8 +309,8 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
                     unsent += 1  # it may be an option's value: never sent to OSV.dev (spec 5.4, D39)
                     continue
                 collected.files.add(document.path)
-                collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin),
-                              item)
+                collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin,
+                                         entry.name), item)
             launch_files.extend((item, named, document.path) for named in launch_requirement_files(entry))
             collected.uncheckable += docker + unsent
             if docker or unsent:
@@ -333,7 +347,7 @@ def _unpinned_notice(collected: _Collected, unversioned: set[tuple]) -> Notice |
     that affect every version, but never counted as checked, so the lookup is not complete while one exists."""
     if not unversioned:
         return None
-    where = sorted({collected.items[(d.path, d.ecosystem, normalise(d.ecosystem, d.name), None)]
+    where = sorted({collected.items[(d.path, d.ecosystem, normalise(d.ecosystem, d.name), None, d.server)]
                     if d.origin in ("launch", "code") else d.path for d in collected.dependencies if d.version is None})
     named = ", ".join(where[:MAX_NAMED]) + (f" and {len(where) - MAX_NAMED} more" if len(where) > MAX_NAMED else "")
     count = len(unversioned)
@@ -422,9 +436,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         if database is not None:
             database.close()
     for finding in result.findings:
-        key = (finding.location.path, finding.advisory.ecosystem, normalise(finding.advisory.ecosystem, finding.advisory.package),
-               finding.advisory.version)
-        findings.append(ReportFinding(finding, collected.items.get(key, finding.location.path)))
+        findings.append(ReportFinding(finding, collected.item_of(finding)))
     if result.truncated:
         notices.append(Notice("findings_truncated", "", f"{result.truncated} more known-vulnerability findings were not kept"))
     packages = len(keys) + collected.uncheckable

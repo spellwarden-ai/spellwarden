@@ -40,6 +40,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
   for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
   empty or stale lock never hides the manifest (review osv M5).
+- Findings: each MCP server that launches a known package has its own finding and fingerprint, on its own item (review
+  osv m4).
 - Download: an ecosystem whose archive yields no usable record is a failure (exit 2, the old database kept), and the records
   that did not parse at download are counted in the scan's `osv_db_age` notice (review osv m3).
 - Locks: a `package-lock.json` or Yarn v1 entry whose registry `resolved` address names another package or version is

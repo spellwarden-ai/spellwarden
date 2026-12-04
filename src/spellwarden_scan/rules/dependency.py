@@ -109,10 +109,19 @@ def _finding(rule_id: str, group: Group, lookup: str) -> Finding:
         url=osv.RECORD_URL.format(representative), summary=summary, ecosystem=dependency.ecosystem, package=dependency.name,
         version=dependency.version, fixed=group.fixed, severity_source=source, cvss_vector=vector,
         modified=by_id[representative].modified if representative in by_id else None, lookup=lookup)
-    matched = json.dumps([dependency.ecosystem, osv.normalise(dependency.ecosystem, dependency.name), dependency.version or "*",
-                          representative])
     return Finding(rule_id, severity, TITLES[rule_id], Location(dependency.path, dependency.line), bounded_evidence(evidence),
-                   fingerprint(rule_id, dependency.path, matched), rule_id == "SW-DEP-002", advisory=advisory)
+                   finding_fingerprint(rule_id, dependency, representative), rule_id == "SW-DEP-002", advisory=advisory)
+
+
+def finding_fingerprint(rule_id: str, dependency: Dependency, representative: str) -> str:
+    """The fingerprint of a SW-DEP finding (spec 5.8): rule, file, ecosystem, normalised name, version (`*` for none) and the
+    representative id, and since review osv m4 the server's name for a launch, so two servers launching one package in one
+    file are two findings with fingerprints of their own (a manifest's fingerprint is unchanged)."""
+    matched = [dependency.ecosystem, osv.normalise(dependency.ecosystem, dependency.name), dependency.version or "*",
+               representative]
+    if dependency.server is not None:
+        matched.append(dependency.server)
+    return fingerprint(rule_id, dependency.path, json.dumps(matched))
 
 
 def _detect(subject: DependencySubject, malicious: bool, rule_id: str) -> Iterator[Finding]:
@@ -174,4 +183,4 @@ def groups_of(dependency: Dependency, ids: Sequence[str], records: Sequence[osv.
     return groups
 
 
-__all__ = ["DependencySubject", "FIXES", "Group", "RULES", "TITLES", "groups_of"]
+__all__ = ["DependencySubject", "FIXES", "Group", "RULES", "TITLES", "finding_fingerprint", "groups_of"]
