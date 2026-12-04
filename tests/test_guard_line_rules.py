@@ -68,3 +68,22 @@ def test_a_guard_line_has_the_identity_of_the_command_it_starts():
     assert identity.command_identity("spellwarden", ["guard", "--", "npx"], {}).reason == "unknown_launcher"
     assert identity.command_identity("spellwarden", [*GUARD, "${CMD}"], {}).reason == "unresolved"
     assert identity.command_identity("uvx", ["spellwarden", "guard", "--item", "x", "--", "npx"], {}).identity != inner.identity
+
+
+def test_sw_cfg_015_reads_the_bind_mount_inside_a_guard_line_at_its_own_field():
+    image = "mcp/everything@sha256:" + "a" * 64
+    inner = ["docker", "run", "-i", "--rm", "-v", "/:/host", image]
+    plain = {"command": "docker", "args": inner[1:]}
+    guarded = {"command": "spellwarden", "args": [*GUARD, *inner]}
+
+    def hits(entry: dict) -> list:
+        return [finding for finding in scan_agent_config([document(entry)], RuleSet.baseline()).findings
+                if finding.rule_id == "SW-CFG-015"]
+
+    (one,), (two,) = hits(plain), hits(guarded)
+    assert one.evidence == "s: args[4] is a bind mount of the filesystem root"
+    assert two.evidence == "s: args[9] is a bind mount of the filesystem root"  # the same argument, `-v`'s value, in the entry's args
+    assert (one.severity, one.location) == (two.severity, two.location)
+    # a guard behind another program is judged as that program: no read through it
+    hidden = {"command": "uvx", "args": ["spellwarden", "guard", "--item", "x", "--", *inner]}
+    assert hits(hidden) == []

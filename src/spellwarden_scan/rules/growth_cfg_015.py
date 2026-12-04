@@ -28,6 +28,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
+from spellwarden_scan.guardline import guard_line
 from spellwarden_scan.model import Finding, Location, McpServerEntry
 from spellwarden_scan.rules.patterns import name_tokens
 
@@ -71,9 +72,18 @@ def _looks_like_a_path(argument: str) -> bool:
     return argument.startswith(("/", "~", ".", "$", "%", "\\", "-")) or _DRIVE_PATH.match(argument) is not None
 
 
-def _program(entry: McpServerEntry) -> str:
-    command = (entry.command or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+def _program(command: str | None) -> str:
+    command = (command or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
     return command[:-4] if command.endswith(".exe") else command
+
+
+def _launch(entry: McpServerEntry) -> tuple[str | None, tuple[str, ...], int]:
+    """`(command, args, shift)` of the launch this rule reads: for a guard line (engine 1.31.0 spec 6.10) the command after
+    `--` and its arguments, `shift` being where they start in `entry.args`; else the entry's own command and arguments."""
+    guarded = guard_line(entry.command or "", entry.args)
+    if guarded is None:
+        return entry.command, tuple(entry.args), 0
+    return guarded.command[0], guarded.command[1:], guarded.offset
 
 
 def _mount_host(value: str) -> str:
@@ -94,9 +104,9 @@ def _flag_value(args: tuple[str, ...], index: int, flags: frozenset[str]) -> tup
 
 def _grants(entry: McpServerEntry) -> dict[int, str]:
     """`{argument index: form}` of the arguments that give the server the whole home directory or the root."""
-    args = tuple(entry.args)
+    command, args, shift = _launch(entry)
     found: dict[int, str] = {}
-    if _program(entry) not in _LAUNCHERS and (_filesystem_named(entry.name) or _filesystem_named(entry.command or "") or any(
+    if _program(command) not in _LAUNCHERS and (_filesystem_named(entry.name) or _filesystem_named(command or "") or any(
             _filesystem_named(argument) for argument in args if not _looks_like_a_path(argument))):
         package = next((i for i, argument in enumerate(args) if not _looks_like_a_path(argument) and _filesystem_named(argument)), -1)
         for index in range(package + 1, len(args)):
@@ -110,7 +120,7 @@ def _grants(entry: McpServerEntry) -> dict[int, str]:
         hit = _flag_value(args, index, _FLAGS)
         if hit is not None and (form := _form_of(hit[1])) is not None:
             found.setdefault(hit[0], form)
-    if _program(entry) in _LAUNCHERS:
+    if _program(command) in _LAUNCHERS:
         for index in range(len(args)):
             for flags, host in ((frozenset({"-v", "--volume"}), _mount_host), (frozenset({"--mount"}), _mount_source)):
                 hit = _flag_value(args, index, flags)
@@ -119,7 +129,7 @@ def _grants(entry: McpServerEntry) -> dict[int, str]:
                 form = _form_of(host(hit[1]))
                 if form is not None:
                     found[hit[0]] = "bind_mount_" + ("home" if form == "home_directory" else "root")
-    return dict(sorted(found.items()))
+    return {index + shift: form for index, form in sorted(found.items())}
 
 
 def _mount_source(value: str) -> str:
