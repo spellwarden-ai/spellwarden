@@ -343,3 +343,23 @@ def test_a_format_2_pin_whose_items_do_not_give_its_kind_hash_makes_the_lock_unr
     _with_pin(repo, pin)
     code, _out, err = run_cli(["lock", "--check", str(repo)])
     assert code == 2 and "not of format 1" in err and "or whose items do not give its kind hashes" in err
+
+
+def test_a_stdio_pin_is_never_probed_says_why_and_is_kept_by_every_lock_command(tmp_path, make_repo, run_cli, script):
+    script({"https://open.": answered})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN, "local": {"command": "node", "args": ["server.js"]}})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    stdio_pin = approved_pin_item(".mcp.json#local", toolhash.listing_of(answered("https://open.example/mcp")))
+    _with_pin(repo, stdio_pin)
+    code, report = scan(run_cli, repo, "--locked")
+    assert (code, report["lock"]["status"]) == (0, "ok")
+    local = [notice for notice in notices(report, "tools_not_compared") if notice["path"] == ".mcp.json#local"]
+    assert [notice["message"] for notice in local] == [lockfile.STDIO_NOT_COMPARED]
+    assert lockfile.STDIO_NOT_COMPARED == ("the tools pinned in .spellwarden/lock.json were not compared: a stdio server is never "
+                                           "probed; spellwarden guard compares these pins when the server starts")
+    assert [notice for notice in notices(report, "tools_not_compared") if notice["path"] == ".mcp.json#open"] == []
+    code, report = scan(run_cli, repo)
+    assert code == 0 and notices(report, "tools_changed") == []
+    assert run_cli(["lock", str(repo)])[0] == 0 and pins(repo)[".mcp.json#local"] == stdio_pin
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0 and pins(repo)[".mcp.json#local"] == stdio_pin
+    assert run_cli(["lock", "--check", str(repo)])[0] == 0

@@ -498,7 +498,8 @@ def check_lock(options: ScanOptions, found: Discovery, errors: list[Notice], *, 
             notices.extend(lockfile.changed_pin_notices(options.root, probes, read=read))
         return LockState()
     try:
-        return lockfile.compare_lock(options.root, lockfile.compute_lock(found), probes=probes, notices=notices, read=read)
+        return lockfile.compare_lock(options.root, lockfile.compute_lock(found), probes=probes, notices=notices, read=read,
+                                     stdio=lockfile.stdio_servers(found))
     except lockfile.LockUnreadable as exc:
         errors.append(Notice("lock_unreadable", lockfile.LOCK_PATH, str(exc)))
         return LockState()

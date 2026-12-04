@@ -212,11 +212,24 @@ def _not_read_reason(report: ProbeReport | None) -> str:
     return "its tools were not read (the server could not be reached or asks for credentials)"
 
 
-def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers: frozenset[str]
-                 ) -> tuple[set[tuple[str, str]], set[tuple[str, str]], list[Notice]]:
+# 1.31.0 (engine 1.31.0 spec 6.11, D28): the notice for the pin of a stdio server (written by `lock --approve`), which no run
+# probes; the existing code `tools_not_compared`, no new one.
+STDIO_NOT_COMPARED = (f"the tools pinned in {LOCK_PATH} were not compared: a stdio server is never probed; spellwarden guard "
+                      "compares these pins when the server starts")
+
+
+def stdio_servers(found: Discovery) -> frozenset[str]:
+    """The items of every stdio server entry of a judged configuration document or framework declaration (1.31.0)."""
+    return frozenset(f"{document.path}#{server.name}" for document in (*found.documents, *found.code_documents)
+                     if document.error in (None, "truncated") for server in document.servers if server.transport == "stdio")
+
+
+def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers: frozenset[str],
+                 stdio: frozenset[str] = frozenset()) -> tuple[set[tuple[str, str]], set[tuple[str, str]], list[Notice]]:
     """`scan --probe --locked` (owner O2): the pins whose server is no longer locked (removed), the pins a kind of which
     differs (changed), and a `tools_not_compared` notice for each pinned server or kind the run could not read. A server
-    that cannot be read never makes the lock stale: a remote party must not fail a build by not answering."""
+    that cannot be read never makes the lock stale: a remote party must not fail a build by not answering. The pin of a
+    stdio server (`stdio`, 1.31.0) is never compared: it gets the notice STDIO_NOT_COMPARED."""
     by_item = {report.item: report for report in probes}
     changed: set[tuple[str, str]] = set()
     removed: set[tuple[str, str]] = set()
@@ -225,6 +238,9 @@ def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers
         path = pin["path"]
         if path not in servers:
             removed.add((PIN_KIND, path))
+            continue
+        if path in stdio:
+            notices.append(Notice("tools_not_compared", path, STDIO_NOT_COMPARED))
             continue
         report = by_item.get(path)
         listing = report.listing if report is not None and report.status == "probed" else None
@@ -245,9 +261,11 @@ def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers
 
 
 def compare_lock(root: str, computed: Mapping, *, probes: Iterable[ProbeReport] | None = None,
-                 notices: list[Notice] | None = None, read: Callable[[str, int], bytes] | None = None) -> LockState:
+                 notices: list[Notice] | None = None, read: Callable[[str, int], bytes] | None = None,
+                 stdio: frozenset[str] = frozenset()) -> LockState:
     """The stored lock against `computed` (which never holds pins). The `mcp-tools` pins take part only when the run probed
-    (`probes` is not None); their notices are appended to `notices`. `read` as for `_read` (1.19.0)."""
+    (`probes` is not None); their notices are appended to `notices`. `read` as for `_read` (1.19.0). `stdio` (1.31.0): the
+    items of the stdio servers, whose pins are never compared."""
     stored = _read(root, read)
     if stored is None:
         return LockState(status="absent")
@@ -258,7 +276,7 @@ def compare_lock(root: str, computed: Mapping, *, probes: Iterable[ProbeReport] 
     changed_keys = {key for key in old.keys() & new.keys() if old[key] != new[key]}
     if probes is not None:
         servers = frozenset(path for kind, path in new if kind == "mcp-server")
-        pin_changed, pin_removed, pin_notices = compare_pins(_pins(stored), probes, servers)
+        pin_changed, pin_removed, pin_notices = compare_pins(_pins(stored), probes, servers, stdio)
         changed_keys |= pin_changed
         removed_keys |= pin_removed
         if notices is not None:
