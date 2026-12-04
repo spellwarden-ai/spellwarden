@@ -19,7 +19,7 @@ def section() -> str:
 
 
 def entry() -> str:
-    start = CHANGELOG.index("## 1.31.0 (unreleased)")
+    start = CHANGELOG.index("## 1.31.0 (2026-12-04)")
     return CHANGELOG[start:CHANGELOG.index("\n## 1.30.1", start)]
 
 
@@ -64,7 +64,7 @@ def test_the_other_sections_name_the_lookup():
 
 def test_the_changelog_has_the_p6_8_sub_section_under_the_one_heading():
     text = " ".join(entry().split())
-    assert CHANGELOG.count("## 1.31.0 (unreleased)") == 1 and "### P6-8: known vulnerabilities and malicious packages" in entry()
+    assert CHANGELOG.count("## 1.31.0 (2026-12-04)") == 1 and "### P6-8: known vulnerabilities and malicious packages" in entry()
     assert entry().index("### P6-8") < entry().index("### P6-13")
     for needle in ("Rules version 2026.12.5 (70 rules)", "`SW-DEP-001` Dependency with a known vulnerability",
                    "`SW-DEP-002` Known malicious package", "`dependencies_limit`", "`osv_db_unusable`",

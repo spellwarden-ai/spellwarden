@@ -1,6 +1,6 @@
 """Engine 1.31.0 (spec section 9 for P6-13, 8.5; roadmap P6-13 "Update the scope page source"): the README says per framework,
 per file and per form what a scan reads in framework code, what it does not read, the computed-value notice, the limits and exit
-code, the lock, the probe and the compatibility statement; the CHANGELOG has the P6-13 sub-section under one 1.31.0 (unreleased)
+code, the lock, the probe and the compatibility statement; the CHANGELOG has the P6-13 sub-section under one 1.31.0 (2026-12-04)
 heading. Plain English: no em dash, no en dash, no exclamation mark in the new text."""
 from __future__ import annotations
 
@@ -87,9 +87,9 @@ def test_exit_codes_limits_lock_probe_and_compatibility():
 
 
 def test_the_changelog_has_one_unreleased_heading_with_the_p6_13_sub_section():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.31.0 (unreleased)\n")
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.31.0 (2026-12-04)\n")
     assert CHANGELOG.count("## 1.31.0") == 1
-    entry = CHANGELOG[CHANGELOG.index("## 1.31.0 (unreleased)"):CHANGELOG.index("## 1.30.1 (2026-12-04)")]
+    entry = CHANGELOG[CHANGELOG.index("## 1.31.0 (2026-12-04)"):CHANGELOG.index("## 1.30.1 (2026-12-04)")]
     assert "### P6-13: MCP servers declared in agent framework code" in entry
     text = flat(entry)
     for needle in ("Rules version 2026.12.5", "`framework_code_limit`", "`framework_declaration_computed`", "`tree-sitter`",

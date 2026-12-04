@@ -97,8 +97,8 @@ def test_the_lock_probing_limits_exit_codes_connected_and_compatibility_sections
 
 
 def test_the_changelog_has_the_p6_12_sub_section_under_the_one_1_31_0_heading():
-    assert CHANGELOG.count("## 1.31.0 (unreleased)") == 1
-    head = flat(CHANGELOG[CHANGELOG.index("## 1.31.0 (unreleased)"):CHANGELOG.index("### P6-8:")])
+    assert CHANGELOG.count("## 1.31.0 (2026-12-04)") == 1
+    head = flat(CHANGELOG[CHANGELOG.index("## 1.31.0 (2026-12-04)"):CHANGELOG.index("### P6-8:")])
     assert "(P6-12)" in head
     assert CHANGELOG.index("### P6-13:") < CHANGELOG.index("### P6-12: spellwarden guard") < CHANGELOG.index("### P5-2:")
     body = flat(p6_12())

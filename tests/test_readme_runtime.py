@@ -102,8 +102,8 @@ def test_the_releases_section_names_the_agentgateway_check_after_the_existing_se
 
 
 def test_the_changelog_has_the_p6_11_sub_section_between_p6_13_and_p6_12():
-    assert CHANGELOG.count("## 1.31.0 (unreleased)") == 1
-    head = flat(CHANGELOG[CHANGELOG.index("## 1.31.0 (unreleased)"):CHANGELOG.index("### P6-8:")])
+    assert CHANGELOG.count("## 1.31.0 (2026-12-04)") == 1
+    head = flat(CHANGELOG[CHANGELOG.index("## 1.31.0 (2026-12-04)"):CHANGELOG.index("### P6-8:")])
     assert "(P6-11)" in head and "(P6-12)" in head
     assert (CHANGELOG.index("### P6-13:") < CHANGELOG.index("### P6-11: exports for runtime wrappers")
             < CHANGELOG.index("### P6-12: spellwarden guard") < CHANGELOG.index("### P5-2:"))

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.31.0 (unreleased)
+## 1.31.0 (2026-12-04)
 
 Rules version 2026.12.5 (70 rules). A scan also reads the MCP servers that LangChain and LangGraph code and OpenAI Agents SDK code
 declare (P6-13); a repository without such code gets the report of 1.30.1 apart from the version strings. With `--osv` or `--osv-db`
