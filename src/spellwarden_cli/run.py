@@ -210,12 +210,14 @@ def scan(options: ScanOptions) -> Report:
     if state is not None and context is not None and report.connected is not None:
         # O3 spec 6.7: after the exit code is decided and before any output is written, so every output carries the
         # outcome. The upload is a notice; the exit code is what `report` already says.
-        outcome = connected.upload(state, report, context, options)
+        # 1.31.0 (spec 5.12): SW-DEP findings stay on the machine; the notice that says so is in the body (review osv m5), so
+        # the dashboard shows why a run they failed failed, and in the report when the upload went through
+        held_back = connected.dependency_notice(report)
+        sent = report if held_back is None else dataclasses.replace(report, notices=(*report.notices, held_back)).sorted()
+        outcome = connected.upload(state, sent, context, options)
+        report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
-        extra = [connected.upload_notice(outcome)]
-        held_back = connected.dependency_notice(report) if outcome.get("status") == "uploaded" else None
-        extra += [held_back] if held_back is not None else []  # 1.31.0 (spec 5.12): SW-DEP findings stay on the machine
-        report = dataclasses.replace(report, notices=(*report.notices, *extra)).sorted()
+        report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
     # 1.18.0: the preset last, after the upload, so the upload carries every finding at its rule's own severity and the exit code
     # that gives; the reports written and the process exit code are the preset's. No preset, or balanced: the same report.
     from spellwarden_cli import presets

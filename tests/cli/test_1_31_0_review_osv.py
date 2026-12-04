@@ -432,3 +432,17 @@ def test_m4_a_minified_file_with_two_servers_on_one_line(tmp_path, run_cli, data
     root = write_tree(tmp_path / "repo", {".mcp.json": json.dumps(mcp)})
     _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert sorted(f["item"] for f in report["findings"] if f["rule_id"] == "SW-DEP-002") == [".mcp.json#a", ".mcp.json#b"]
+
+
+# --- m5: the texts -------------------------------------------------------------------------------------------------------------
+
+def test_m5_an_unread_malicious_record_is_said_to_stay_critical(tmp_path, run_cli, monkeypatch):
+    monkeypatch.setattr(osv_api, "FETCHER", lambda _on_event: OsvServer(EVIL_NPM, fail={"MAL-2099-0010": 500}))
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/sw-fixture-evil": {"version": "1.0.0"}}}
+    root = write_tree(tmp_path / "repo", {"package-lock.json": json.dumps(lock, indent=2)})
+    _code, report, _err = scan(run_cli, root, "--osv")
+    (finding,) = report["findings"]
+    assert finding["rule_id"] == "SW-DEP-002" and finding["severity"] == "critical"
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_record_unread"] == [
+        "the record MAL-2099-0010 could not be read from OSV.dev; its finding is kept at critical, as every malicious-package "
+        "finding is"]

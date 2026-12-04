@@ -126,3 +126,6 @@ def test_a_connected_upload_says_how_many_sw_dep_findings_stayed_behind(make_rep
     assert notice["message"] == ("2 known-vulnerability findings (SW-DEP) are in this report and were not uploaded: the service "
                                  "does not accept them yet")
     assert code == 1 and report["exit_code"] == 1 and body["report"]["exit_code"] == 1
+    # review osv m5: the dashboard receives the notice that says why the run failed
+    assert [n["message"] for n in body["report"]["notices"] if n["code"] == "dependency_findings_not_uploaded"] == [
+        notice["message"]]

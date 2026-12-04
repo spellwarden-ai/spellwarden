@@ -77,7 +77,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   entries last at most 30 days. A scanner older than 1.31.0 refuses a baseline with an `SW-DEP` entry and a settings file with
   `osv`.
 - Connected mode: SW-DEP findings and the `dependencies` block are not uploaded yet (the new notice
-  `dependency_findings_not_uploaded`); the exit code is decided as before.
+  `dependency_findings_not_uploaded`, carried by the upload itself so the dashboard says why the run failed; review osv m5); the
+  exit code is decided as before. The notice `osv_record_unread` of a malicious-package record says its finding stays critical.
 - New runtime dependency: `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of PEP 440 version ordering.
   npm SemVer ordering and CVSS v3 scores are the scanner's own code; the `cvss` package (LGPL) is not used.
 

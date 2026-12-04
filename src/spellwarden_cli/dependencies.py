@@ -401,9 +401,10 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE,
                                            confirmed=answer.confirmed)
             checked = (keys & answer.checked) - unversioned
-            for identifier in sorted(answer.unread):
-                notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; its "
-                                      "findings are rated medium, the documented default"))
+            for identifier in sorted(answer.unread):  # review osv m5: a malicious-package finding is critical whatever is read
+                kept = ("its finding is kept at critical, as every malicious-package finding is" if identifier.startswith("MAL-")
+                        else "its findings are rated medium, the documented default")
+                notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; {kept}"))
             unanswered = len(keys - answer.checked)
             if unanswered or answer.shortfalls:
                 shortfall = True
