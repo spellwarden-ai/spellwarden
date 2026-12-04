@@ -223,3 +223,32 @@ def test_a_reference_in_the_value_of_lock_is_expanded_and_the_approval_completes
     code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
     assert code == 0, err
     assert pin_in(repo)["format"] == 2 and "warning" not in err
+
+
+def test_the_approval_pins_each_whole_definition_beside_its_probe_hash(tmp_path, make_repo, run_cli):
+    """Security flag 2 (D32 amended): the format 2 pin also holds `definitions`, the hash of each whole definition."""
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", SERVER, "--stdio")})
+    assert run_cli(["lock", "--approve", ITEM, str(repo)])[0] == 0
+    pin = pin_in(repo)
+    assert [key for key, _digest in pin["definitions"]["tools"]] == ["tool:delete_order", "tool:read_order"]
+    assert set(pin["definitions"]) == {"tools", "prompts", "resources", "resource_templates"}
+    assert pins.parse_pin(pin).definitions is not None
+
+
+def test_approving_again_names_a_definition_whose_other_members_changed():
+    from spellwarden_scan import ProbeResult, mcp_entries, toolhash
+    from spellwarden_scan.mcp_entries import NO_CAPS
+
+    def approved(tool):
+        probe = ProbeResult(reachable=True, initialize={}, tools_source="probe", tools_complete=True,
+                            tools=(mcp_entries.tool_info(tool, NO_CAPS),))
+        listing = toolhash.listing_of(probe)
+        return listing, pins.approved_pin_item(ITEM, listing, definitions={"tools": pins.definition_pairs("tools", [tool])})
+
+    before = {"name": "read_order", "description": "Reads one order.", "annotations": {"readOnlyHint": True}}
+    after = {**before, "annotations": {"readOnlyHint": False}}
+    _listing, stored = approved(before)
+    listing, _item = approved(after)
+    lines = approve.describe(ITEM, listing, stored, {"tools": [after]})
+    assert "  changed tool read_order (only members the probe does not compare, such as its title or annotations):" in lines
+    assert approve.describe(ITEM, listing, approved(after)[1], {"tools": [after]})[-1].startswith("  Nothing is new or changed")

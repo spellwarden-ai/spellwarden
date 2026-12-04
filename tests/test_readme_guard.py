@@ -54,7 +54,8 @@ def test_the_guard_section_holds_the_configurations_the_promises_the_exit_codes_
                    "It makes no network call of its own", "holds no credential",
                    "never reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents",
                    "`spellwarden lock --approve .mcp.json#orders`", "nothing is approved on first use",
-                   'withheld tool "read_order" of .mcp.json#orders: it differs from the approved definition.',
+                   'withheld tool "read_order" of .mcp.json#orders: it differs from the approved definition in its description or input '
+                   'schema.', "it differs from the approved definition only in members the probe does not compare",
                    "| 2 | The guard did not start the server", "`128 + n`", "`cmd /c npx ...`",
                    "follow each client's documentation"):
         assert needle in text, needle
@@ -65,7 +66,8 @@ def test_the_guard_section_holds_the_configurations_the_promises_the_exit_codes_
 
 def test_the_guard_section_lists_what_the_guard_does_not_do():
     text = flat(section(GUARD_HEADING))
-    for needle in ("A tool's title, annotations, output schema and `_meta` are not compared",
+    for needle in ("a tool whose title, annotations (`readOnlyHint`, `destructiveHint`), output schema or `_meta` changes after "
+                   "approval is withheld too", "That second hash ignores no line ending and no Unicode form",
                    "does not refuse a call that names it", "passes tool results, prompt bodies and resource contents as the "
                    "bytes the server sent", "longer than 16 MiB", "(sampling, elicitation)", "could rewrite the lock file",
                    "the lock's diff in version control", "`claude mcp add --scope project`",

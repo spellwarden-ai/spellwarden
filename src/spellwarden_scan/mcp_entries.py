@@ -123,6 +123,38 @@ def template_info(entry: object, caps: Caps) -> ResourceTemplateInfo | None:
                                 title=_title(entry, caps), description=_text(entry.get("description"), caps.description))
 
 
+# The members each kind's `toolhash` item reads, with the one type each may have besides null (security flag 2).
+_HASHED_TEXTS = {"tools": ("name", "description"), "prompts": ("name", "title", "description"),
+                 "resources": ("uri", "name", "title", "description"), "resource_templates": ("uriTemplate", "name", "title",
+                                                                                         "description")}
+
+
+def well_typed(kind: str, entry: object) -> bool:
+    """Whether every member of `entry` that the `toolhash` item of `kind` reads has its type, or is null or absent (engine
+    1.31.0, security flag 2): the texts are strings, a tool's `inputSchema` an object, a prompt's `arguments` an array of
+    objects each with a string `name` and a string or null `description`. The builders above read a member of another type as
+    "" or no schema (the probe's behaviour, unchanged), so `spellwarden guard` withholds such an entry as unreadable and `lock
+    --approve` refuses it, rather than approve a definition whose hash did not see that member. False for an entry that is not
+    an object; raises ValueError for another kind."""
+    if kind not in _HASHED_TEXTS:
+        raise ValueError(f"unknown kind {kind!r}")
+    if not isinstance(entry, dict):
+        return False
+    if any(entry.get(name) is not None and not isinstance(entry[name], str) for name in _HASHED_TEXTS[kind]):
+        return False
+    if kind == "tools":
+        schema = entry.get("inputSchema")
+        return schema is None or isinstance(schema, dict)
+    if kind == "prompts":
+        arguments = entry.get("arguments")
+        if arguments is None:
+            return True
+        return isinstance(arguments, list) and all(
+            isinstance(argument, dict) and isinstance(argument.get("name"), str)
+            and (argument.get("description") is None or isinstance(argument["description"], str)) for argument in arguments)
+    return True
+
+
 def tool_cut(entry: Mapping, caps: Caps) -> bool:
     """True when `tool_info` cuts a text of `entry` or drops its input schema for size."""
     schema = entry.get("inputSchema")

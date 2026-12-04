@@ -42,6 +42,7 @@ _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info,
 # Why a definition was withheld. WRONG_TYPE (security flag 3): a member that carries definitions holds another type than an
 # array (`instructions`: a string), and is not null; the member is removed.
 CHANGED, NEW, UNREADABLE, LIST, TOO_MANY, WRONG_TYPE = "changed", "new", "unreadable", "list", "too_many", "wrong_type"
+OTHER = pins.OTHER  # security flag 2: only members the probe does not hash differ from the approved definition
 
 
 @dataclass(frozen=True)
@@ -67,35 +68,45 @@ def _dump(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
 
 
-def _verdicts(pin: pins.ToolPin | None, kind: str, items: list[toolhash.ListedItem]) -> list[str]:
-    """One verdict per item: APPROVED, or the reason it is withheld. No pin: every item is new. A format 1 pin approves or
-    withholds the items of one message together ("approved as one list", spec 6.4), so a page of a list is withheld until the
-    server is approved again."""
+def _verdicts(pin: pins.ToolPin | None, kind: str, items: list[tuple[toolhash.ListedItem, str | None]]) -> list[str]:
+    """One verdict per `(item, definition hash)`: APPROVED, or the reason it is withheld. No pin: every item is new. A format 1
+    pin, and a format 2 pin without `definitions` (security flag 2), approves or withholds the items of one message together
+    ("approved as one list", spec 6.4), so a page of a list is withheld until the server is approved again. A format 2 pin
+    with `definitions` asks for both hashes of each definition (`pins.definition_verdict`)."""
     if pin is None:
         return [NEW] * len(items)
-    if pin.format == 1:
-        verdict = pins.list_verdict(pin, kind, items)
+    if pin.format == 1 or pin.definitions is None:
+        verdict = pins.list_verdict(pin, kind, [item for item, _definition in items])
         return [pins.APPROVED if verdict == pins.APPROVED else (LIST if verdict == pins.CHANGED else NEW)] * len(items)
-    return [pins.definition_verdict(pin, kind, item) for item in items]
+    return [pins.definition_verdict(pin, kind, item, definition) for item, definition in items]
+
+
+def _readable(kind: str, entry: object) -> tuple[toolhash.ListedItem, str] | None:
+    """The item and the whole definition's hash of one entry, or None when the guard cannot read it: no name or address, a
+    hashed member of the wrong type (`mcp_entries.well_typed`, security flag 2: never hashed as ""), or no definition hash."""
+    info = _BUILDERS[kind](entry, NO_CAPS)
+    if info is None or not mcp_entries.well_typed(kind, entry):
+        return None
+    definition = toolhash.definition_hash(entry)
+    return None if definition is None else (toolhash.listed_item(kind, info), definition)
 
 
 def _check_entries(kind: str, entries: list, pin: pins.ToolPin | None) -> tuple[list, list[Withheld]]:
     if len(entries) > MAX_DEFINITIONS:
         return [], [Withheld(kind, None, TOO_MANY)]
-    build = _BUILDERS[kind]
-    items = [None if (info := build(entry, NO_CAPS)) is None else toolhash.listed_item(kind, info) for entry in entries]
-    verdicts = iter(_verdicts(pin, kind, [item for item in items if item is not None]))
+    readings = [_readable(kind, entry) for entry in entries]
+    verdicts = iter(_verdicts(pin, kind, [reading for reading in readings if reading is not None]))
     kept: list = []
     withheld: list[Withheld] = []
-    for entry, item in zip(entries, items, strict=True):
-        if item is None:
+    for entry, reading in zip(entries, readings, strict=True):
+        if reading is None:
             withheld.append(Withheld(kind, None, UNREADABLE))
             continue
         verdict = next(verdicts)
         if verdict == pins.APPROVED:
             kept.append(entry)
         else:
-            withheld.append(Withheld(kind, toolhash.name_of(item.key), verdict))
+            withheld.append(Withheld(kind, toolhash.name_of(reading[0].key), verdict))
     return kept, withheld
 
 
@@ -119,7 +130,7 @@ def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Wit
             withheld.append(Withheld(kind, None, WRONG_TYPE))
     text = result.get("instructions")
     if isinstance(text, str):
-        (verdict,) = _verdicts(pin, "instructions", [toolhash.listed_item("instructions", text)])
+        (verdict,) = _verdicts(pin, "instructions", [(toolhash.listed_item("instructions", text), None)])
         if verdict != pins.APPROVED:
             del changed["instructions"]
             withheld.append(Withheld("instructions", None, verdict))
@@ -168,6 +179,12 @@ OVERSIZE = "longer than 16 MiB"
 PINNED, UNPINNED, NO_LOCK = "pinned", "unpinned", "no_lock"
 KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource template"}
 KIND_PLURALS = {"tools": "tools", "prompts": "prompts", "resources": "resources", "resource_templates": "resource templates"}
+# What the probe hashes of each kind, and examples of what it does not (the log line of a CHANGED and an OTHER definition).
+COMPARED = {"tools": "its description or input schema", "prompts": "its title, description or arguments",
+            "resources": "its name, title or description", "resource_templates": "its name, title or description"}
+NOT_COMPARED = {"tools": "its title, annotations, output schema or _meta", "prompts": "its icons, _meta or an argument's other "
+                "members", "resources": "its MIME type, size, annotations or _meta",
+                "resource_templates": "its MIME type, annotations or _meta"}
 HELP = (f"usage: {guardline.USAGE}\n\n"
         "Starts COMMAND, an MCP server over stdio, and passes what it sends to the client, withholding every tool, prompt,\n"
         "resource, resource template and instructions text whose hash the lock file does not approve for ITEM. It makes no\n"
@@ -279,7 +296,10 @@ class StderrReporter:
                          "definition."}[reason]
         else:
             what = f'{KIND_WORDS[kind]} "{escape.terminal((name or "")[:NAME_SHOWN])}" of {shown}'
-            why = {CHANGED: "it differs from the approved definition.", NEW: "no definition of this name is approved.",
+            why = {CHANGED: f"it differs from the approved definition in {COMPARED[kind]}.",
+                   OTHER: f"it differs from the approved definition only in members the probe does not compare, such as "
+                          f"{NOT_COMPARED[kind]}.",
+                   NEW: "no definition of this name is approved.",
                    LIST: f"this server's {KIND_PLURALS[kind]} were approved as one list, and the list differs; approving again "
                          "pins each definition."}[reason]
         self._line(f"withheld {what}: {why}{self._approve(shown)}")

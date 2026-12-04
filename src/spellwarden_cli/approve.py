@@ -279,7 +279,7 @@ class _Server:
             seen.add(cursor)
 
 
-def _read(server: _Server, release: str) -> ProbeResult:
+def _read(server: _Server, release: str) -> tuple[ProbeResult, dict[str, list]]:
     initialize = server.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                                "clientInfo": {"name": CLIENT_NAME, "version": release}})
     server.notify("notifications/initialized", {})
@@ -289,9 +289,9 @@ def _read(server: _Server, release: str) -> ProbeResult:
     built: dict[str, tuple] = {}
     for field, entries in lists.items():
         infos = tuple(_BUILDERS[field](entry, NO_CAPS) for entry in entries)
-        if any(info is None for info in infos):
-            raise ApprovalError(f"the server sent one of its {field.replace('_', ' ')} without its name or address; the guard "
-                                "would withhold it, and nothing can approve it")
+        if any(info is None for info in infos) or not all(mcp_entries.well_typed(field, entry) for entry in entries):
+            raise ApprovalError(f"the server sent one of its {field.replace('_', ' ')} without its name or address, or with a "
+                                "member of the wrong type; the guard would withhold it, and nothing can approve it")
         built[field] = infos
     instructions = initialize.get("instructions")
     return ProbeResult(reachable=True, initialize=initialize, capabilities=capabilities,
@@ -299,12 +299,14 @@ def _read(server: _Server, release: str) -> ProbeResult:
                        tools=built["tools"], tools_source="probe", tools_complete=True,
                        prompts=built["prompts"], prompts_complete=True, resources=built["resources"], resources_complete=True,
                        resource_templates=built["resource_templates"], resource_templates_complete=True,
-                       lists_read=("prompts", "resources", "resource_templates"))
+                       lists_read=("prompts", "resources", "resource_templates")), lists
 
 
-def read_server(launch: Launch, root: str, *, release: str, clock: Callable[[], float] = time.monotonic) -> ProbeResult:
+def read_server(launch: Launch, root: str, *, release: str,
+                clock: Callable[[], float] = time.monotonic) -> tuple[ProbeResult, dict[str, list]]:
     """Start the server, read everything it lists (spec 6.9 steps 5 to 7) and stop it (5 seconds' grace, then firmer). The
-    result is a `ProbeResult` with every kind read whole and uncut, so `toolhash.listing_of` hashes exactly as for the probe."""
+    result is a `ProbeResult` with every kind read whole and uncut, so `toolhash.listing_of` hashes exactly as for the probe,
+    and the entries of each kind as the server sent them, whose whole definitions the pin holds too (security flag 2)."""
     seconds = APPROVE_SECONDS
     try:
         process = serverproc.start(launch.argv, env=launch.env, cwd=root, capture_stderr=True)
@@ -321,19 +323,24 @@ def read_server(launch: Launch, root: str, *, release: str, clock: Callable[[], 
     return result
 
 
-def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindListing, item: toolhash.ListedItem) -> str:
+def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindListing, item: toolhash.ListedItem,
+             definitions: tuple[str, ...]) -> str:
+    """The verdict of the pin already stored on one item read now; `definitions` are the whole-definition hashes of the
+    entries that gave the item (several for a duplicate name). A stored pin without `definitions` is read as one list."""
     if previous is None:
         return pins.NEW
-    if previous.format == 2:
-        return pins.definition_verdict(previous, kind, item)
+    if previous.format == 2 and (previous.definitions is not None or kind == "instructions"):
+        verdicts = {pins.definition_verdict(previous, kind, item, definition) for definition in definitions or (None,)}
+        return next((verdict for verdict in (pins.NEW, pins.CHANGED, pins.OTHER) if verdict in verdicts), pins.APPROVED)
     return pins.APPROVED if pins.list_verdict(previous, kind, listed.items) == pins.APPROVED else pins.NEW
 
 
 def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
-    label = "changed" if verdict == pins.CHANGED else "new"
+    label = {pins.CHANGED: "changed", pins.OTHER: "changed"}.get(verdict, "new")
     name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
     text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
-    lines = [f"  {label} {KIND_WORDS[kind]}{name}:"]
+    other = " (only members the probe does not compare, such as its title or annotations)" if verdict == pins.OTHER else ""
+    lines = [f"  {label} {KIND_WORDS[kind]}{name}{other}:"]
     body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
     lines.extend(f"    {part}" for part in body.split("\n") if body)
     if len(text) > SHOWN_CHARS:
@@ -341,7 +348,19 @@ def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
     return lines
 
 
-def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None) -> list[str]:
+def _definitions_by_item(entries: Mapping[str, list]) -> dict[tuple[str, str, str], tuple[str, ...]]:
+    """`{(kind, key, item hash): whole-definition hashes}` of the entries read, for `describe`."""
+    found: dict[tuple[str, str, str], tuple[str, ...]] = {}
+    for kind, listed in entries.items():
+        for entry in listed:
+            listed_item = toolhash.listed_item(kind, _BUILDERS[kind](entry, NO_CAPS))
+            index = (kind, listed_item.key, listed_item.hash)
+            found[index] = (*found.get(index, ()), toolhash.definition_hash(entry) or "")
+    return found
+
+
+def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, entries: Mapping[str, list] | None = None
+             ) -> list[str]:
     """The output for one approved item (spec 6.9 step 8): the count of tools and of each other kind that has definitions, then
     every definition that is new or changed against the pin already stored (its name, then its description or text, at most
     SHOWN_CHARS characters)."""
@@ -356,11 +375,12 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None) -
     except pins.PinError:
         previous = None
     shown = 0
+    definitions = _definitions_by_item(entries or {})
     for kind, listed in listing.kinds.items():
         for entry in listed.items:
             if kind == "instructions" and not entry.fields["text"]:
                 continue
-            verdict = _against(previous, kind, listed, entry)
+            verdict = _against(previous, kind, listed, entry, definitions.get((kind, entry.key, entry.hash), ()))
             if verdict != pins.APPROVED:
                 lines.extend(_shown(kind, entry, verdict))
                 shown += 1
@@ -379,12 +399,14 @@ def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[
     approved: dict[str, dict] = {}
     output: list[str] = []
     for launch in launches:
-        listing = toolhash.listing_of(read_server(launch, root, release=release))
+        result, entries = read_server(launch, root, release=release)
+        listing = toolhash.listing_of(result)
         try:
-            approved[launch.item] = pins.approved_pin_item(launch.item, listing)
+            definitions = {kind: pins.definition_pairs(kind, listed) for kind, listed in entries.items()}
+            approved[launch.item] = pins.approved_pin_item(launch.item, listing, definitions=definitions)
         except pins.PinError as exc:
             raise ApprovalError(f"{launch.item}: {exc}") from exc
-        output.extend(describe(launch.item, listing, stored.get(launch.item)))
+        output.extend(describe(launch.item, listing, stored.get(launch.item), entries))
     for launch in launches:
         if launch.note is not None:
             print(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}", file=sys.stderr)

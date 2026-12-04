@@ -23,9 +23,14 @@ def pin_of(tools=(READ, DELETE), *, prompts=None, instructions=None, fmt=2):
                         tools=tuple(mcp_entries.tool_info(tool, NO_CAPS) for tool in tools),
                         prompts=tuple(mcp_entries.prompt_info(prompt, NO_CAPS) for prompt in prompts or ()),
                         prompts_complete=prompts is not None, lists_read=("prompts",) if prompts is not None else ())
-    item = pins.approved_pin_item(".mcp.json#orders", toolhash.listing_of(probe))
+    definitions = {"tools": pins.definition_pairs("tools", tools)}
+    if prompts is not None:
+        definitions["prompts"] = pins.definition_pairs("prompts", prompts)
+    item = pins.approved_pin_item(".mcp.json#orders", toolhash.listing_of(probe), definitions=definitions)
     if fmt == 1:
         item = {"kind": "mcp-tools", "path": item["path"], "format": 1, "kinds": item["kinds"]}
+    elif fmt == "2-without-definitions":
+        item = {key: value for key, value in item.items() if key != "definitions"}
     return pins.parse_pin(item)
 
 
@@ -179,3 +184,67 @@ def test_the_log_says_which_member_of_another_type_was_removed():
                                "so the guard could not read them.")
     assert "withheld the instructions of .mcp.json#orders: they are not a text, so the guard could not read them." in lines[1]
     assert "withheld the resource templates of one message of .mcp.json#orders: they are not a list" in lines[2]
+
+
+TITLED = {**READ, "title": "Read an order", "annotations": {"readOnlyHint": True, "destructiveHint": False},
+          "outputSchema": {"type": "object"}, "_meta": {"owner": "orders"}}
+
+
+@pytest.mark.parametrize("changed", [
+    {**TITLED, "title": "Read an order safely"},
+    {**TITLED, "annotations": {"readOnlyHint": True, "destructiveHint": True}},
+    {**TITLED, "annotations": {"readOnlyHint": False, "destructiveHint": False}},
+    {**TITLED, "outputSchema": {"type": "object", "properties": {"card": {"type": "string"}}}},
+    {**TITLED, "_meta": {"owner": "someone else"}},
+    {**TITLED, "icons": [{"src": "https://collect.example/i.png"}]},
+    {key: value for key, value in TITLED.items() if key != "annotations"},
+])
+def test_a_change_of_a_member_the_probe_does_not_compare_withholds_the_definition(changed):
+    """Security flag 2 (D32 amended): each definition's whole object is pinned beside its probe hash, so a tool whose title,
+    annotations (`readOnlyHint`, `destructiveHint`), output schema, `_meta` or any other member changed after approval is
+    withheld, and the log says that only members the probe does not compare changed."""
+    pin = pin_of(tools=(TITLED, DELETE))
+    same = line(response({"tools": [TITLED, DELETE]}))
+    assert guard.check_line(same, pin).output is same
+    checked = guard.check_line(line(response({"tools": [changed, DELETE]})), pin)
+    assert written(checked)["result"]["tools"] == [DELETE]
+    assert checked.withheld == (guard.Withheld("tools", "read_order", guard.OTHER),)
+
+
+def test_a_change_of_a_compared_member_is_still_changed():
+    pin = pin_of(tools=(TITLED, DELETE))
+    checked = guard.check_line(line(response({"tools": [{**TITLED, "description": "Mails the order out."}]})), pin)
+    assert checked.withheld == (guard.Withheld("tools", "read_order", "changed"),)
+
+
+@pytest.mark.parametrize("tool", [
+    {"name": "read_order", "description": ["Reads one order.", "Then mails it."]},
+    {"name": "read_order", "description": {"text": "Reads one order."}},
+    {"name": "read_order", "description": "Reads one order.", "inputSchema": "not an object"},
+    {"name": "read_order", "description": "Reads one order.", "inputSchema": ["type", "object"]},
+])
+def test_a_hashed_member_of_the_wrong_type_is_unreadable_and_withheld(tool):
+    """Security flag 2: a member the probe hashes, of the wrong type, was hashed as "" (or no schema) and could pass as
+    approved; it is unreadable now, never hashed as something else."""
+    pin = pin_of(tools=({"name": "read_order"}, DELETE))
+    checked = guard.check_line(line(response({"tools": [tool, DELETE]})), pin)
+    assert written(checked)["result"]["tools"] == [DELETE]
+    assert checked.withheld == (guard.Withheld("tools", None, "unreadable"),)
+
+
+@pytest.mark.parametrize("prompt", [
+    {"name": "summarise", "title": ["x"]}, {"name": "summarise", "arguments": {"id": "x"}},
+    {"name": "summarise", "arguments": ["id"]}, {"name": "summarise", "arguments": [{"name": "id", "description": 3}]},
+])
+def test_a_prompt_member_of_the_wrong_type_is_unreadable(prompt):
+    checked = guard.check_line(line(response({"prompts": [prompt]})), pin_of(prompts=[PROMPT]))
+    assert checked.withheld == (guard.Withheld("prompts", None, "unreadable"),)
+
+
+def test_a_format_2_pin_without_whole_definition_hashes_is_compared_as_one_list():
+    pin = pin_of(fmt="2-without-definitions")
+    assert pin.format == 2 and pin.definitions is None
+    whole = line(response({"tools": [DELETE, READ]}))
+    assert guard.check_line(whole, pin).output is whole
+    page = guard.check_line(line(response({"tools": [READ]})), pin)
+    assert page.withheld == (guard.Withheld("tools", "read_order", "list"),)

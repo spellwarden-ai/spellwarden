@@ -137,7 +137,11 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   is removed from the message with a line in the log, never passed.
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
-  (`kinds` plus the sorted `items` pairs they are computed from). It asks only for the lists of the capabilities the server
+  (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
+  server sent it, so the guard also withholds a definition whose title, annotations (`readOnlyHint`, `destructiveHint`), output
+  schema, `_meta` or any other member changed after approval, and says that only such members changed; a member the probe
+  hashes given with the wrong type (a description that is not a text) is unreadable, withheld by the guard and refused by the
+  approval. It asks only for the lists of the capabilities the server
   declares and pins a kind it does not declare as an empty list, so a prompts-only or resources-only server can be approved and
   the guard withholds any definition of an undeclared kind. It checks the words the client starts, references expanded, and
   refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
