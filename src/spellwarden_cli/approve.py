@@ -58,6 +58,7 @@ KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "re
 KIND_PLURALS = {"tools": "tools", "prompts": "prompts", "resources": "resources", "resource_templates": "resource templates"}
 NOT_GUARDED = ("this configuration does not start the server through spellwarden guard; the pin is written but nothing checks "
                "it until it does")
+LOCK_FILE = os.path.join(".spellwarden", "lock.json")  # lockread.LOCK_PATH under the scan root, where cmd_lock writes
 _REFERENCE = re.compile(r"\$\{([^}]*)\}")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EOF = object()
@@ -165,6 +166,13 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
                                 "then approve again")
         if line.item != item:
             raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
+        if line.lock is not None:  # 1.31.0 review m4: the pin goes where the guard reads it, or not at all
+            named = os.path.realpath(os.path.join(root, line.lock))
+            written_to = os.path.realpath(os.path.join(root, LOCK_FILE))
+            if os.path.normcase(named) != os.path.normcase(written_to):
+                raise ApprovalError(f"{item}: the guard line's --lock names {named}, and the approval writes {written_to}; "
+                                    "the guard would never read the pin. Point --lock at that file (in Cursor "
+                                    "${workspaceFolder}/.spellwarden/lock.json) or leave it out, then approve again")
         inner, written_inner = argv[line.offset:], raw[line.offset:]
     elif guardline.is_spellwarden(argv[0]) and argv[1:2] == ["guard"]:
         usage = guardline.parse_guard_args(argv[2:])

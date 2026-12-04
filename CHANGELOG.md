@@ -182,7 +182,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   the guard withholds any definition of an undeclared kind; a server that declares `resources` and answers
   `resources/templates/list` with `-32601` (method not found) has its templates pinned as an empty list the same way, where the
   approval failed before (review M3). It checks the words the client starts, references expanded, and
-  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
+  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one), and a guard line whose
+  `--lock` is not the repository's `.spellwarden/lock.json`, which it writes, naming both paths (review m4). It is all or nothing
   and prints what is new or changed: each definition's name and description, a tool's input schema, a prompt's arguments, a
   resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each
   part with the count of the rest,

@@ -389,3 +389,24 @@ def test_a_long_name_is_cut_with_the_count_of_its_characters_not_shown():
     listing, _pin = _listing_and_pin("tools", [tool])
     lines = approve.describe(ITEM, listing, None, {"tools": [tool]})
     assert lines[1] == f"  new tool {'n' * approve.NAME_SHOWN} (4,800 more characters of its name not shown):"
+
+
+@pytest.mark.parametrize("lock", ["/nonexistent/other-lock.json", "other-lock.json", "${workspaceFolder}/lock.json"])
+def test_a_guard_line_whose_lock_is_not_the_one_the_approval_writes_is_refused(tmp_path, make_repo, run_cli, lock):
+    """1.31.0 review m4: the approval wrote `<root>/.spellwarden/lock.json` while the guard line's `--lock` named another file,
+    so the guard never read the pin and kept withholding everything. Refused before anything starts, naming both paths."""
+    marker, server = _marked(tmp_path)
+    entry = {"command": "spellwarden", "args": ["guard", "--item", ITEM, "--lock", lock, "--", *server]}
+    repo = repo_with(tmp_path, make_repo, {"fixture": entry})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and "the guard line's --lock names " in err, err
+    assert os.path.join(os.path.realpath(repo), ".spellwarden", "lock.json") in err
+    assert not marker.exists() and not (repo / lockfile.LOCK_PATH).exists()
+
+
+@pytest.mark.parametrize("lock", [".spellwarden/lock.json", "./.spellwarden/../.spellwarden/lock.json"])
+def test_a_relative_lock_that_resolves_to_the_repository_s_lock_is_accepted(tmp_path, make_repo, run_cli, lock):
+    entry = {"command": "spellwarden", "args": ["guard", "--item", ITEM, "--lock", lock, "--", PY, "-I", SERVER, "--stdio"]}
+    repo = repo_with(tmp_path, make_repo, {"fixture": entry})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0, err
