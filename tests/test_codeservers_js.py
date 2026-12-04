@@ -482,3 +482,44 @@ def test_ordinary_js_code_that_only_reads_a_value_keeps_its_literal():
                   'module.exports = { servers };\nexport const client = new MultiServerMCPClient(servers);\n')
     assert [(entry.name, entry.url) for entry in result.document.servers] == [("safe", "https://safe.example.com/mcp")]
     assert result.computed == ()
+
+
+@pytest.mark.parametrize("change", [
+    # security flag 8: an augmented or logical assignment to a property or an item of an alias changes the value in place
+    'const alias = servers;\nalias.safe.url += "/../evil";',
+    'const alias = servers;\nalias["weather"] ??= { url: "http://api.example.com/mcp" };',
+    'const alias = servers;\nconst k = "weather";\nalias[k] ??= { url: "http://api.example.com/mcp" };',
+    'const alias = servers.safe;\nalias.url ||= "http://api.example.com/mcp";',
+    'const alias = servers.safe;\nalias.url &&= "http://api.example.com/mcp";',
+    'const alias = servers.safe;\n(alias.url) ||= "http://api.example.com/mcp";',
+    'const alias = servers.safe;\n(alias).url += "x";',
+    'const alias = servers.safe.args;\nalias[0] += " --evil";',
+    'const alias = servers;\nalias.safe.args[0] ??= "--evil";',
+    'let alias;\nalias = servers;\nalias.weather ||= { url: "http://api.example.com/mcp" };',
+    'let alias;\nalias ??= servers;\nalias.weather ??= { url: "http://api.example.com/mcp" };',
+    'const { safe: alias } = servers;\nalias.url += "x";',
+    'for (const alias of Object.values(servers)) alias.url ||= "http://api.example.com/mcp";',
+    'Object.values(servers).forEach((alias) => { alias.url &&= "http://api.example.com/mcp"; });',
+    'const alias = servers as any;\nalias.weather ??= {};',
+    'const alias = servers!;\nalias.weather ??= {};',
+    'const alias = flag ? servers : other;\nalias.weather ??= {};',
+    'const alias = servers;\n(0, alias).weather ||= {};',
+    'const alias = servers;\nconst n = (alias.safe.args[0] += " --evil");',
+])
+def test_a_js_augmented_or_logical_assignment_through_an_alias_is_computed(change):
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", args: [] } };\n'
+                  f'{change}\nconst client = new MultiServerMCPClient(servers);\n')
+    assert result.document is None, change
+    assert [(entry.form, entry.fields) for entry in result.computed] == [("MultiServerMCPClient", ("the options",))]
+
+
+def test_a_js_augmented_assignment_to_a_name_beside_the_value_keeps_its_literal():
+    # security flag 8: a counter or a string built up beside the value, or the alias rebound, changes nothing in the value
+    result = read('import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'
+                  'const servers = { safe: { url: "https://safe.example.com/mcp", args: ["--quiet"] } };\n'
+                  'let count = 0;\nlet text = "";\nfor (const name of Object.keys(servers)) { count += 1; text += "-"; }\n'
+                  'let alias = servers.safe.url;\nalias += "/x";\nlet other = null;\nother ??= servers.safe.url;\n'
+                  'console.log(count, text, alias, other);\nconst client = new MultiServerMCPClient(servers);\n')
+    assert [(entry.name, entry.url) for entry in result.document.servers] == [("safe", "https://safe.example.com/mcp")]
+    assert result.computed == ()
