@@ -396,6 +396,9 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
   and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
   that disagrees is refused.
 
+Rule benchmark: no rate got worse than in 1.30.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.30.1 (2026-12-04)
 
 Rules version 2026.12.4 (68 rules): the follow-ups of 1.30.0. Connected mode identifies a skill with a linked folder as the hosted

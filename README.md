@@ -337,7 +337,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.30.1, rules version 2026.12.4, released 2026-12-04.
+Scanner 1.31.0, rules version 2026.12.5, released 2026-12-04.
 <!-- benchmark:end -->
 
 ### Disguised content
