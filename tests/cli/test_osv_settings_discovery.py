@@ -63,8 +63,11 @@ def test_discovery_reads_the_manifests_only_with_an_option(make_repo, tmp_path):
         "uvapp/uv.lock": "version = 1\n", "node_modules/sw-fixture-x/package-lock.json": LOCK, ".venv/requirements.txt": "x==1\n",
         "lib/__pycache__/requirements.txt": "x==1\n", "constraints.txt": "x==1\n", "README.md": "readme\n"})
     with_option = found(repo)
-    assert [m.path for m in with_option.manifests] == ["package-lock.json", "py/pyproject.toml", "py/requirements-dev.txt",
-                                                       "uvapp/uv.lock", "web/yarn.lock"]
+    # review osv M5: a pyproject.toml with a lock beside it, and a package.json a lock covers, are read for their direct names
+    assert [(m.path, m.locks, m.format) for m in with_option.manifests] == [
+        ("package-lock.json", (), None), ("py/pyproject.toml", (), None), ("py/requirements-dev.txt", (), None),
+        ("uvapp/pyproject.toml", ("uvapp/uv.lock",), None), ("uvapp/uv.lock", (), None),
+        ("web/package.json", ("web/yarn.lock",), "package-json"), ("web/yarn.lock", (), None)]
     assert with_option.package_json_without_lock == ("app/package.json",)
     assert with_option.manifests[0].content == LOCK.encode() and with_option.manifests_unread == 0
     without = found(repo, dependencies=False)
@@ -90,8 +93,9 @@ def test_more_manifests_than_the_cap_read_none(tmp_path, monkeypatch):
     assert result.errors[0].message.startswith("3 dependency manifests, more than the 2 a scan reads; none was looked up")
 
 
-def test_the_segment_test_and_the_lock_wins():
+def test_the_segment_test_and_the_locks_beside_a_pyproject():
     assert manifest_files.vendored("a/node_modules/b/package-lock.json") and manifest_files.vendored("venv/requirements.txt")
     assert not manifest_files.vendored("node_modules.txt") and not manifest_files.vendored("requirements.txt")
-    assert not manifest_files.is_manifest("app/pyproject.toml", {"app/pyproject.toml", "app/poetry.lock"})
-    assert manifest_files.is_manifest("app/pyproject.toml", {"app/pyproject.toml", "poetry.lock"})
+    assert manifest_files.is_manifest("app/pyproject.toml") and not manifest_files.is_manifest("app/package.json")
+    assert manifest_files.python_locks("app/pyproject.toml", {"app/pyproject.toml", "app/poetry.lock"}) == ("app/poetry.lock",)
+    assert manifest_files.python_locks("app/pyproject.toml", {"app/pyproject.toml", "poetry.lock"}) == ()

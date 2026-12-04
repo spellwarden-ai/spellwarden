@@ -398,6 +398,56 @@ def _scan_words(words: Sequence[tuple[str, str]], values: frozenset[str], flags:
                  [] if replaced else [(f, w, a) for (f, w), a in positional.items()])
 
 
+def _scan_readings(words: Sequence[tuple[str, str]], values: frozenset[str], flags: frozenset[str],
+                   replacing: frozenset[str] = frozenset(), extra: frozenset[str] = frozenset(),
+                   requirements: frozenset[str] = frozenset()) -> _Scan:
+    """`_scan_words` under every reading at once (1.31.0 review osv M2), for the packages a launch names (`_line_packages`)
+    and the files it names with `--with-requirements`: each unknown option may take the next word or none, independently of
+    the others, so the words the scan can reach are walked as a set of positions (linear in the line, however many unknown
+    options it holds). Every positional word some reading reaches is a candidate; once an unknown option is reached, each
+    candidate after it is marked with that option, since under some reading it may be an option's value (a token): such a word
+    is never sent to OSV.dev. SW-CFG-003 keeps `_scan_words`, whose readings this does not change."""
+    packages: dict[tuple[str, str], str] = {}
+    files: dict[tuple[str, str], str] = {}
+    positional: dict[tuple[str, str], str | None] = {}
+    named = replacing | extra | requirements
+    reached = [False] * (len(words) + 2)
+    reached[0] = True
+    unknown: tuple[int, str] | None = None  # the first unknown option any reading reaches, and its index
+
+    def candidate(index: int) -> None:
+        positional.setdefault(words[index], unknown[1] if unknown is not None and index > unknown[0] else None)
+
+    for index, (field, word) in enumerate(words):
+        if not reached[index]:
+            continue
+        if word == "--":
+            if index + 1 < len(words):
+                candidate(index + 1)
+            continue
+        if not word.startswith("-") or word == "-":
+            candidate(index)
+            continue
+        option, equals, inline = word.partition("=")
+        if option in named:
+            target = files if option in requirements else packages
+            if equals:
+                target.setdefault((field, inline), option)
+            elif index + 1 < len(words):
+                target.setdefault(words[index + 1], option)
+            reached[index + (1 if equals else 2)] = True
+            continue
+        takes = _takes_value(word, values, flags)
+        if takes is None:
+            unknown = unknown if unknown is not None else (index, word)
+            reached[index + 1] = reached[index + 2] = True
+        else:
+            reached[index + (2 if takes else 1)] = True
+    replaced = any(option in replacing for option in packages.values())
+    return _Scan([(f, w, o) for (f, w), o in packages.items()], [(f, w, o) for (f, w), o in files.items()],
+                 [] if replaced else [(f, w, a) for (f, w), a in positional.items()])
+
+
 def _container_run(program: str, rest: Sequence[tuple[str, str]]) -> list[tuple[str, str]] | None:
     """The words after `run` (or `container run`) of a docker or podman command line, global options skipped;
     None when the command is not a run."""
@@ -818,8 +868,9 @@ def _cfg_003(config: AgentConfig) -> Iterator[Finding]:
 
 class LaunchedPackage(NamedTuple):
     """One package or image a server's launch line names (`launched_packages`). `ecosystem` is `npm`, `PyPI` or `docker`;
-    `version` the exact version or None; `ambiguous` is True for a positional word right after an option the launcher's table
-    does not know, which may be that option's value (a token) and not a package: such a word is never sent to OSV.dev."""
+    `version` the exact version or None; `ambiguous` is True for a positional word some reading reaches after an option the
+    launcher's table does not know (1.31.0 review osv M2: after the first such option, every candidate), which may be an
+    option's value (a token) and not a package: such a word is never sent to OSV.dev."""
     launcher: str
     field: str
     ecosystem: str
@@ -861,7 +912,8 @@ def _pypi_package(spec: str) -> tuple[str, str | None] | None:
 
 def _line_packages(words: Sequence[tuple[str, str]]) -> list[tuple[str, str, str, str, str | None, bool]]:
     """`(launcher, field, ecosystem, name, version, ambiguous)` of every package or image one launch line names, pinned or not,
-    read with the tables and readings of `_dispatch` (SW-CFG-003), which this does not change."""
+    read with the tables of `_dispatch` (SW-CFG-003) and every reading of its unknown options (`_scan_readings`; review osv
+    M2); SW-CFG-003 itself is not changed."""
     if not words:
         return []
     program, rest = _program(words[0][1]), list(words[1:])
@@ -891,7 +943,8 @@ def _line_packages(words: Sequence[tuple[str, str]]) -> list[tuple[str, str, str
         return []
     read = _npm_package if kind == "node" else _pypi_package
     ecosystem = "npm" if kind == "node" else "PyPI"
-    scan = _scan_words(args, values, flags, _PACKAGE_OPTIONS[kind], _EXTRA_PACKAGE_OPTIONS[kind], _REQUIREMENTS_OPTIONS[kind])
+    scan = _scan_readings(args, values, flags, _PACKAGE_OPTIONS[kind], _EXTRA_PACKAGE_OPTIONS[kind],
+                          _REQUIREMENTS_OPTIONS[kind])
     found = []
     for field, word, _option in scan.packages:
         package = read(word)
@@ -930,8 +983,8 @@ def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:
             args = rest[2:]
         else:
             continue
-        scan = _scan_words(args, _UVX_VALUE, _UVX_FLAGS, _PACKAGE_OPTIONS["uvx"], _EXTRA_PACKAGE_OPTIONS["uvx"],
-                           _REQUIREMENTS_OPTIONS["uvx"])
+        scan = _scan_readings(args, _UVX_VALUE, _UVX_FLAGS, _PACKAGE_OPTIONS["uvx"], _EXTRA_PACKAGE_OPTIONS["uvx"],
+                              _REQUIREMENTS_OPTIONS["uvx"])
         for _field, path, _option in scan.requirements:
             found.setdefault(path, None)
     return tuple(found)

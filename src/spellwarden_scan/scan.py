@@ -26,6 +26,7 @@ from spellwarden_scan.package import Package, View
 from spellwarden_scan.rules import Rule, RuleSet, context
 from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
+from spellwarden_scan.osv import unusable as osv_unusable
 from spellwarden_scan.rules.config import AgentConfig
 from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -254,17 +255,18 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
     answered (the online lookup), a dependency with a version matches exactly those ids, and `osv.affects` only supplies the
     fixed version; an answered id whose record is not in `records` (its fetch failed) still gives a finding, rated medium
     `unread` (spec 5.7). A dependency without a version is matched by `osv.affects_every_version` in both modes. One finding per
-    file, package, version and group of aliases; at most `max_findings` in all, SW-DEP-002 first, each rule's worst first.
+    file, server, package, version and group of aliases; at most `max_findings` in all, SW-DEP-002 first, each rule's worst first.
     `lookup` (`osv.dev` or `offline`) is copied into each advisory."""
     answered: dict[tuple[str, str, str], set[str]] = {}
     for ecosystem, name, version, identifier in confirmed or ():
         answered.setdefault((ecosystem, name, version), set()).add(identifier)
-    unique: dict[tuple[str, str, str, str | None], Dependency] = {}
-    for dependency in dependencies:
+    unique: dict[tuple[str, str, str, str | None, str | None], Dependency] = {}
+    for dependency in dependencies:  # one per server too (review osv m4): two servers of a file are two findings
         unique.setdefault((dependency.path, dependency.ecosystem, osv_normalise(dependency.ecosystem, dependency.name),
-                           dependency.version), dependency)
+                           dependency.version, dependency.server), dependency)
     groups: list[Group] = []
-    for (_path, ecosystem, name, version), dependency in unique.items():
+    unread: set[str] = set()
+    for (_path, ecosystem, name, version, _server), dependency in unique.items():
         candidates = [record for record in records.get((ecosystem, name), ()) if not record.withdrawn]
         ids: list[str] = []
         read: list[OsvRecord] = []
@@ -281,6 +283,8 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
                     ids.append(record.id)
                     read.append(record)
                     fixed[record.id] = match.fixed
+                elif osv_unusable(record, dependency):
+                    unread.add(record.id)  # review osv m7: not evaluated, never a silent no
         else:
             by_id = {record.id: record for record in records.get((ecosystem, name), ())}
             for identifier in sorted(answered.get((ecosystem, name, version), ())):
@@ -298,7 +302,7 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
     retained, truncated = run_rules(rules.ordered_for_scan("dependency"), subject, max_findings=max_findings,
                                     max_per_rule=max_findings)
     return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
-                                scanner_version=__version__)
+                                scanner_version=__version__, unread=tuple(sorted(unread)))
 
 
 A2A_MAX_FINDINGS = 500

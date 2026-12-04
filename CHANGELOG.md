@@ -23,9 +23,13 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   and the zip's CRCs checked, withdrawn records dropped, the old database kept on any failure), and `scan --osv-db DIR`
   (`SPELLWARDEN_OSV_DB`, never a settings key) reads it with no network call and states its age.
 - Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
-  `requirements*.txt` and the files they include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
+  `requirements*.txt` (read as pip reads them: a comment line is never continued, `-r` and its abbreviations anywhere on an option
+  line, quoted names; an option line pip would refuse is a notice and an incomplete lookup; review osv M3) and the files they
+  include with `-r`, `pyproject.toml`, `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
-  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev. A
+  configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev: after an
+  option the launcher's table does not know, every word some reading of the unknown options makes the package is such a word
+  (looked up offline only; review osv M2). A
   `pyproject.toml` with Poetry or PDM dependency tables (`[tool.poetry.dependencies]` beyond `python`, its dev and group tables,
   `[tool.pdm.dev-dependencies]`) and no `poetry.lock` beside it: the notice `osv_not_looked_up` names the tables, which are not
   read, and the lookup is incomplete. A workspace's own packages (a package-lock link to a directory below the lock, a Yarn Berry
@@ -33,9 +37,36 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   outside them counts as not looked up. A workspace member's `package.json` is covered by the lock at the workspace root when
   that root's `workspaces` (package.json, for `package-lock.json`, `npm-shrinkwrap.json` and `yarn.lock`) or `packages`
   (pnpm-workspace.yaml, for `pnpm-lock.yaml`) names its directory; any other `package.json` without a lock beside it is the
-  notice `osv_not_looked_up` and an incomplete lookup.
+  notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
+  for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
+  empty or stale lock never hides the manifest (review osv M5).
+- Records: an offline record with a range the scanner cannot evaluate (an event whose version does not parse) that did not
+  match otherwise is the notice `osv_record_unread` and an incomplete lookup, never a silent no (review osv m7).
+- Findings: each MCP server that launches a known package has its own finding and fingerprint, on its own item (review
+  osv m4).
+- Download: an ecosystem whose archive yields no usable record is a failure (exit 2, the old database kept), and the records
+  that did not parse at download are counted in the scan's `osv_db_age` notice (review osv m3).
+- Locks: a `package-lock.json` or Yarn v1 entry whose registry `resolved` address names another package or version is
+  looked up under both, and a `package-lock.json` entry outside `node_modules` with a registry tarball is looked up (review
+  osv m2).
+- Declared, not read: `[build-system].requires`, a `dynamic` dependency list, `[tool.uv].dev-dependencies` (without a
+  `uv.lock`), a `Pipfile` without its lock, every `setup.py` and a `setup.cfg` with `install_requires` each get the notice
+  `osv_not_looked_up` and make the lookup incomplete; none of them is parsed (review osv m1).
+- Links: with a lookup option, a symbolic link named like a manifest is followed by the agent-content link rule; one that
+  cannot be followed is that rule's error and an unread manifest (review osv M7).
+- Counting: a package without an exact version (an unpinned requirement or launch) is looked up for the records that
+  affect every version but never counted as checked; one notice gives their count and the files and servers that name them, and
+  the lookup is incomplete while one exists (review osv M6).
+- Matching: a record's list of versions is compared by version equality (PEP 440 on PyPI, SemVer on npm with npm's own
+  leniency only), so `==0.0.1.0` matches a record listing `0.0.1` (review osv M4).
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);
   a record OSV.dev named but whose text could not be read keeps its finding at medium. No preset changes the two rules.
+- Limits: the manifests a scan holds are capped at 256 MiB in all, the files `-r` names included and read one at a time; past
+  it the rest are not read (`dependencies_limit`, exit 2; review osv m6).
+- Limits: a workspace file with more than 1,000 member patterns, one longer than 1,024 characters, more than 64 KiB of patterns
+  or more than 1,024 `?` in all covers no member (its
+  members' `package.json` count as without a lock); the patterns are matched in linear time and `--time-limit` covers finding
+  the manifests too, read before each pattern (review osv M1).
 - Limits: a manifest that does not parse (or that a reader fails on) is the error `unreadable`; more than 1,000 manifests,
   50,000 entries in one or 200,000 packages is the new error `dependencies_limit`; an `--osv-db` directory without a database is
   the new error `osv_db_unusable` (all exit 2). What OSV.dev sends or fails to send is a notice (`osv_lookup_incomplete`, `osv_record_unread`), never a pass and
@@ -50,7 +81,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   entries last at most 30 days. A scanner older than 1.31.0 refuses a baseline with an `SW-DEP` entry and a settings file with
   `osv`.
 - Connected mode: SW-DEP findings and the `dependencies` block are not uploaded yet (the new notice
-  `dependency_findings_not_uploaded`); the exit code is decided as before.
+  `dependency_findings_not_uploaded`, carried by the upload itself so the dashboard says why the run failed; review osv m5); the
+  exit code is decided as before. The notice `osv_record_unread` of a malicious-package record says its finding stays critical.
 - New runtime dependency: `packaging` (Apache-2.0 OR BSD-2-Clause), PyPA's reference implementation of PEP 440 version ordering.
   npm SemVer ordering and CVSS v3 scores are the scanner's own code; the `cvss` package (LGPL) is not used.
 

@@ -12,6 +12,7 @@ off, and it must be below every `limit`). `affects_every_version` is the questio
 range of its package hold exactly one event, `introduced: "0"`. A withdrawn record never matches."""
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -194,18 +195,28 @@ def _in_range(ecosystem: str, key: Any, osv_range: OsvRange) -> bool | None:
     return affected and all(key < limit for limit in limits)
 
 
+@functools.lru_cache(maxsize=4096)
+def _version_keys(ecosystem: str, versions: tuple[str, ...]) -> frozenset:
+    """The keys of a record entry's `versions[]` that parse, computed once per entry (the cache holds the tuple itself)."""
+    keys = (version_key(ecosystem, text) for text in versions)
+    return frozenset(key for key in keys if key is not None)
+
+
 def affects(record: OsvRecord, dependency: Dependency) -> Match | None:
     """Whether `record` affects the exact version of `dependency` (spec 5.6), with the smallest `fixed` version above it in a
     range that holds it. None for a withdrawn record, a dependency without a version and a version the record does not cover.
-    A version that does not parse is matched by exact string against `versions` only, and has no fixed version."""
+    A version is in `versions` when its key equals the key of a listed version (review osv M4: PEP 440 equality on PyPI,
+    SemVer precedence on npm), or when the strings are equal; a version that does not parse is matched by exact string against
+    `versions` only, and has no fixed version."""
     if record.withdrawn or dependency.version is None:
         return None
     key = version_key(dependency.ecosystem, dependency.version)
     matched = False
     best: tuple[Any, str] | None = None
     for entry in _entries(record, dependency):
-        if dependency.version in entry.versions:
-            matched = True
+        listed = key is not None and key in _version_keys(dependency.ecosystem, entry.versions)
+        if listed or dependency.version in entry.versions:
+            matched = True  # review osv M4: `versions[]` by version equality (`2.0` is `2.0.0` on PyPI), the exact string too
         if key is None:
             continue
         for osv_range in entry.ranges:
@@ -219,6 +230,17 @@ def affects(record: OsvRecord, dependency: Dependency) -> Match | None:
     if not matched:
         return None
     return Match(best[1] if best is not None else None)
+
+
+def unusable(record: OsvRecord, dependency: Dependency) -> bool:
+    """Review osv m7: whether `record` holds a range of `dependency`'s package with an event whose version does not parse, so
+    that the range cannot be evaluated for the dependency's version (which does parse). Such a record, when it did not match
+    otherwise, is a record the lookup could not read: never a silent no."""
+    if record.withdrawn or dependency.version is None or version_key(dependency.ecosystem, dependency.version) is None:
+        return False
+    return any(version_key(dependency.ecosystem, value) is None
+               for entry in _entries(record, dependency) for osv_range in entry.ranges for kind, value in osv_range.events
+               if not (kind == "introduced" and value == "0") and not (kind == "limit" and value == "*"))
 
 
 def affects_every_version(record: OsvRecord, dependency: Dependency) -> bool:
@@ -254,4 +276,4 @@ def worst(ratings: Sequence[tuple[str, str, str | None]]) -> tuple[str, str, str
 
 
 __all__ = ["DATABASE_SEVERITY", "ID_RE", "Match", "OsvAffected", "OsvRange", "OsvRecord", "OsvRefused", "RECORD_URL",
-           "SUMMARY_MAX", "affects", "affects_every_version", "normalise", "parse_record", "rate", "worst"]
+           "SUMMARY_MAX", "affects", "affects_every_version", "normalise", "parse_record", "rate", "unusable", "worst"]

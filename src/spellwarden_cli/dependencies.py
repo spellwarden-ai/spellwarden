@@ -19,12 +19,13 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
-from spellwarden_scan.model import Dependency
+from spellwarden_scan.model import Dependency, ManifestRead
 from spellwarden_scan.osv import normalise
+from spellwarden_scan.rules.dependency import finding_fingerprint
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
 from spellwarden_scan.scan import evaluate_dependencies
 
-from spellwarden_cli import paths
+from spellwarden_cli import manifest_files, paths
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.files import FILE_MAX
 from spellwarden_cli.report import Notice, ReportFinding
@@ -90,7 +91,8 @@ class Phase(NamedTuple):
 class _Collected:
     def __init__(self) -> None:
         self.dependencies: list[Dependency] = []
-        self.items: dict[tuple[str, str, str, str | None], str] = {}
+        self.items: dict[tuple[str, str, str, str | None, str | None], str] = {}  # with the server (review osv m4)
+        self.first: dict[tuple[str, str, str, str | None, str | None], Dependency] = {}
         self.files: set[str] = set()
         self.uncheckable = 0  # entries with nothing to look up: not registry versions, docker images, unsent words
         self.unread_sources = 0  # a file named by -r or --with-requirements that is not read, a package.json without a lock
@@ -113,8 +115,20 @@ class _Collected:
 
     def add(self, dependency: Dependency, item: str) -> None:
         self.dependencies.append(dependency)
-        key = (dependency.path, dependency.ecosystem, normalise(dependency.ecosystem, dependency.name), dependency.version)
+        key = (dependency.path, dependency.ecosystem, normalise(dependency.ecosystem, dependency.name), dependency.version,
+               dependency.server)
         self.items.setdefault(key, item)
+        self.first.setdefault(key, dependency)
+
+    def item_of(self, finding) -> str:
+        """The item of a SW-DEP finding: of the dependency it was judged on, told apart from another server's launch of the same
+        package in the same file by its fingerprint (review osv m4); the file's path when none matches."""
+        advisory = finding.advisory
+        head = (finding.location.path, advisory.ecosystem, normalise(advisory.ecosystem, advisory.package), advisory.version)
+        for key, item in self.items.items():
+            if key[:4] == head and finding_fingerprint(finding.rule_id, self.first[key], advisory.id) == finding.fingerprint:
+                return item
+        return finding.location.path
 
 
 def _resolve(base: str, named: str) -> str | None:
@@ -134,10 +148,14 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
     fileset = found.fileset
     listed = fileset.paths() if fileset is not None else frozenset()
     too_large = frozenset(fileset.too_large) if fileset is not None else frozenset()
-    queue: list[tuple[str, bytes, str | None]] = [(m.path, m.content, None) for m in found.manifests]
+    queue: list[tuple[str, bytes | None, str | None]] = [(m.path, m.content, m.format) for m in found.manifests]
+    budget = manifest_files.MAX_MANIFEST_BYTES - sum(len(m.content) for m in found.manifests)  # review osv m6
+    locks_of = {m.path: m.locks for m in found.manifests if m.locks}  # review osv M5: a manifest a lock beside it covers
+    held: dict[str, set[str]] = {}  # every file read -> the normalised names it holds an entry for
+    pending: list[tuple[str, ManifestRead]] = []  # the covered manifests, compared with their locks once all are read
     seen = {path for path, _content, _format in queue}
     for item, named, document in launch_files:
-        _include("", named, listed, too_large, fileset, seen, queue, collected, notices, errors,
+        _include("", named, listed, too_large, seen, queue, collected, notices, errors,
                  option="--with-requirements", where=item, owner=document)
     index = 0
     while index < len(queue):
@@ -151,7 +169,26 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
             errors.append(Notice("time_limit", path, "the scan's time limit was reached before this dependency manifest was "
                                  f"read{more}; not looked up, so the scan is incomplete: split the content, leave the file out "
                                  "with `exclude` in .spellwarden/config.yml, or raise --time-limit"))
-            return
+            break
+        queue[index - 1] = (path, b"", as_format)  # read once: not held for the rest of the phase
+        if content is None:  # a file named by -r or --with-requirements
+            try:
+                content = fileset.read(path) if budget >= 0 else None
+            except (OSError, paths.UnsafePath, paths.TooLarge) as error:
+                collected.partial.add(path)
+                collected.unread_sources += 1
+                errors.append(Notice("unreadable", path, f"cannot be read ({type(error).__name__}); not looked up, so the scan "
+                                     f"is incomplete: {WAY_OUT}"))
+                continue
+            budget -= len(content) if content is not None else 0
+            if content is None or budget < 0:
+                collected.partial.add(path)
+                collected.unread_sources += 1
+                errors.append(Notice("dependencies_limit", path, f"the dependency manifests a scan holds reach "
+                                     f"{manifest_files.MAX_MANIFEST_BYTES // 2**20} MiB; not looked up, so the scan is "
+                                     f"incomplete: {manifest_files.WAY_OUT}"))
+                budget = -1
+                continue
         result = read_manifest(path, content, as_format=as_format)
         kind = as_format or manifest_format(path)
         if result.error is not None:
@@ -166,13 +203,15 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
                                  f"up, so the scan is incomplete: {WAY_OUT}"))
             continue
         collected.files.add(path)
+        ecosystem = result.dependencies[0].ecosystem if result.dependencies else ("npm" if kind in _NPM_FORMATS else "PyPI")
+        held[path] = {normalise(ecosystem, name) for name in result.names}
+        if path in locks_of:
+            pending.append((path, result))
+            continue
         item = _item_of(path, found.skills)
         for dependency in result.dependencies:
             collected.add(dependency, item)
         collected.uncheckable += result.not_registry
-        if result.unpinned:
-            notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.unpinned, 'requirement')} without an exact "
-                                  "version: looked up only for records that affect every version"))
         if result.not_registry:
             notices.append(Notice("osv_not_looked_up", path, f"{_plural(result.not_registry, 'entry', 'entries')} name no "
                                   "registry version (a path, a link, a URL or a git source); not looked up"))
@@ -188,11 +227,53 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         if pdm:
             notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(pdm)} are not read: the scanner "
                                   "reads neither PDM's tables nor pdm.lock; not looked up"))
+        for declared in result.not_read:  # review osv M3, m1: what else the file declares and the reader does not read
+            if not declared.startswith(("[tool.poetry", "[tool.pdm")):
+                collected.unread_sources += 1
+                notices.append(Notice("osv_not_looked_up", path, f"{declared}: not read, so what it names is not looked up"))
         for named in result.includes:
-            _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
+            _include(path, named, listed, too_large, seen, queue, collected, notices, errors)
+    for path, result in pending:
+        _against_locks(path, result, locks_of[path], held, collected, notices, _item_of(path, found.skills))
 
 
-def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], queue: list, collected: _Collected,
+_NPM_FORMATS = ("package-lock", "yarn", "pnpm", "package-json")
+_LOCK_TABLES = {"poetry.lock": "[tool.poetry", "uv.lock": "[tool.uv]"}  # the tables of a pyproject.toml each lock holds
+
+
+def _against_locks(path: str, result: ManifestRead, locks: Sequence[str], held: dict[str, set[str]], collected: _Collected,
+                   notices: list[Notice], item: str) -> None:
+    """Review osv M5: the manifest at `path` has `locks` beside it (or, for a workspace member's `package.json`, at the workspace
+    root). "The lock wins" for each name a lock holds; a name none of them holds is looked up as the manifest names it (pinned,
+    or unpinned for the records that affect every version), and one that names no registry version is counted as not looked
+    up. A lock that was not read, or holds no entry, holds no name: an empty lock never hides the manifest."""
+    names = set().union(*(held.get(lock, set()) for lock in locks))
+    ecosystem = "npm" if posixpath.basename(path) == "package.json" else "PyPI"
+    missing = [d for d in result.dependencies if normalise(d.ecosystem, d.name) not in names]
+    looked = {normalise(d.ecosystem, d.name) for d in result.dependencies}
+    other = sorted({normalise(ecosystem, name) for name in result.names} - names - looked)
+    for dependency in missing:
+        collected.add(dependency, item)
+    if other:  # a path, URL or git source, or a table not read, that no lock holds either
+        collected.partial.add(path)
+        collected.uncheckable += len(other)
+    if missing or other:
+        count = len(missing) + len(other)
+        detail = (f"; {len(other)} of them {'names' if len(other) == 1 else 'name'} no registry version, so "
+                  f"{'it is' if len(other) == 1 else 'they are'} not looked up") if other else ""
+        notices.append(Notice("osv_not_looked_up", path, f"{_plural(count, 'package')} it names {'is' if count == 1 else 'are'} "
+                              f"not in {', '.join(locks)}: looked up as this file names {'it' if count == 1 else 'them'}"
+                              f"{detail}"))
+    covered = tuple(table for lock in locks for name, table in _LOCK_TABLES.items() if posixpath.basename(lock) == name)
+    unread = [table for table in result.not_read if not table.startswith(covered)] if covered else list(result.not_read)
+    for table in unread:  # one notice each (review osv m1)
+        collected.partial.add(path)
+        collected.unread_sources += 1
+        notices.append(Notice("osv_not_looked_up", path, f"{table}: not read, and no lock beside the file holds it; not "
+                              "looked up"))
+
+
+def _include(base: str, named: str, listed, too_large, seen: set[str], queue: list, collected: _Collected,
              notices: list[Notice], errors: list[Notice], *, option: str = "-r", where: str | None = None,
              owner: str | None = None) -> None:
     """Queues the requirements file `named` (by `-r` in the file `base`, or by `--with-requirements` in a launch, whose notice
@@ -218,15 +299,7 @@ def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], 
     if target in seen:
         return
     seen.add(target)
-    try:
-        content = fileset.read(target)
-    except (OSError, paths.UnsafePath, paths.TooLarge) as error:
-        collected.partial.add(target)
-        collected.unread_sources += 1
-        errors.append(Notice("unreadable", target, f"cannot be read ({type(error).__name__}); not looked up, so the scan is "
-                             f"incomplete: {WAY_OUT}"))
-        return
-    queue.append((target, content, "requirements"))
+    queue.append((target, None, "requirements"))  # read when its turn comes (review osv m6: one held at a time)
 
 
 def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
@@ -255,8 +328,8 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
                     unsent += 1  # it may be an option's value: never sent to OSV.dev (spec 5.4, D39)
                     continue
                 collected.files.add(document.path)
-                collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin),
-                              item)
+                collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin,
+                                         entry.name), item)
             launch_files.extend((item, named, document.path) for named in launch_requirement_files(entry))
             collected.uncheckable += docker + unsent
             if docker or unsent:
@@ -284,6 +357,23 @@ def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
     return set(_each_key(dependencies))
 
 
+MAX_NAMED = 10  # the files and items the notice of unpinned packages names, then the count of the rest
+
+
+def _unpinned_notice(collected: _Collected, unversioned: set[tuple]) -> Notice | None:
+    """Review osv M6: one notice for every package without an exact version (an unpinned requirement, a range, a launch
+    without a version), with their count and the files and server items that name them. They are looked up for the records
+    that affect every version, but never counted as checked, so the lookup is not complete while one exists."""
+    if not unversioned:
+        return None
+    where = sorted({collected.items[(d.path, d.ecosystem, normalise(d.ecosystem, d.name), None, d.server)]
+                    if d.origin in ("launch", "code") else d.path for d in collected.dependencies if d.version is None})
+    named = ", ".join(where[:MAX_NAMED]) + (f" and {len(where) - MAX_NAMED} more" if len(where) > MAX_NAMED else "")
+    count = len(unversioned)
+    return Notice("osv_not_looked_up", "", f"{_plural(count, 'package')} without an exact version ({named}): looked up only "
+                  f"for records that affect every version, so {'it is' if count == 1 else 'they are'} not counted as checked")
+
+
 def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
               errors: list[Notice], *, deadline: Deadline | None = None) -> Phase:
     """The phase of spec 5.12: the report's `dependencies` block (None when no lookup ran) and the files checked in full
@@ -308,11 +398,17 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
         launch_files = _launches(found, collected, notices, online=online)
         _read_manifests(found, collected, notices, errors, deadline, launch_files)
+        for path, words in found.manifests_declared:  # review osv m1: declared, not read
+            collected.unread_sources += 1
+            notices.append(Notice("osv_not_looked_up", path, words))
         for path in found.package_json_without_lock:
             collected.unread_sources += 1
             notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "
                                   "looked up"))
         keys = _keys(collected.dependencies)
+        unversioned = {key for key in keys if len(key) == 2}  # review osv M6: looked up, never counted as checked
+        unpinned = _unpinned_notice(collected, unversioned)
+        notices.extend([unpinned] if unpinned is not None else [])
         if len(keys) > MAX_PACKAGES:
             errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
                                  "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
@@ -323,14 +419,16 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
             result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE,
                                            confirmed=answer.confirmed)
-            checked = keys & answer.checked
-            for identifier in sorted(answer.unread):
-                notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; its "
-                                      "findings are rated medium, the documented default"))
-            if len(checked) < len(keys) or answer.shortfalls:
+            checked = (keys & answer.checked) - unversioned
+            for identifier in sorted(answer.unread):  # review osv m5: a malicious-package finding is critical whatever is read
+                kept = ("its finding is kept at critical, as every malicious-package finding is" if identifier.startswith("MAL-")
+                        else "its findings are rated medium, the documented default")
+                notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; {kept}"))
+            unanswered = len(keys - answer.checked)
+            if unanswered or answer.shortfalls:
                 shortfall = True
                 reasons = "; ".join(answer.shortfalls) or "the lookup did not answer them"
-                notices.append(Notice("osv_lookup_incomplete", "", f"{len(keys) - len(checked)} of {len(keys)} packages were not "
+                notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not "
                                       f"looked up at OSV.dev ({reasons}); they may have known vulnerabilities"))
             block = {"lookup": ONLINE}
         else:
@@ -338,7 +436,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             records = {}
             for key in sorted({(key[0], key[1]) for key in keys if key[0] in held}):
                 records[key] = database.records(*key)
-            checked = {key for key in keys if key[0] in held}
+            checked = {key for key in keys if key[0] in held} - unversioned
             for ecosystem in sorted({key[0] for key in keys} - held):
                 count = sum(1 for key in keys if key[0] == ecosystem)
                 notices.append(Notice("osv_not_looked_up", "", f"{_plural(count, 'package')} of {ecosystem}: the database holds "
@@ -346,7 +444,15 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules,
                                            lookup=OFFLINE)
             ages = ", ".join(f"{ecosystem} {_age(when, options.as_of)}" for ecosystem, when in sorted(database.sources.items()))
-            notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}"))
+            refused = "".join(f"; {_plural(count, 'record')} of {ecosystem} did not parse when it was downloaded and "
+                              f"{'is' if count == 1 else 'are'} not in it"
+                              for ecosystem, count in sorted(database.refused.items()))
+            notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}{refused}"))  # review osv m3
+            for identifier in result.unread:  # review osv m7: a range the scanner cannot evaluate is never a silent no
+                shortfall = True
+                notices.append(Notice("osv_record_unread", "", f"the record {identifier} holds a range whose versions the "
+                                      "scanner cannot read, so it was not evaluated for every package it names; they may be "
+                                      "affected"))
             block = {"lookup": OFFLINE, "database": dict(sorted(database.sources.items()))}
     except osv_db.OsvDbUnusable as error:
         errors.append(Notice("osv_db_unusable", "", str(error)))
@@ -355,9 +461,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         if database is not None:
             database.close()
     for finding in result.findings:
-        key = (finding.location.path, finding.advisory.ecosystem, normalise(finding.advisory.ecosystem, finding.advisory.package),
-               finding.advisory.version)
-        findings.append(ReportFinding(finding, collected.items.get(key, finding.location.path)))
+        findings.append(ReportFinding(finding, collected.item_of(finding)))
     if result.truncated:
         notices.append(Notice("findings_truncated", "", f"{result.truncated} more known-vulnerability findings were not kept"))
     packages = len(keys) + collected.uncheckable

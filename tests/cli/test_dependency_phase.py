@@ -108,11 +108,11 @@ def test_online_the_same_finding_and_an_ambiguous_word_is_never_sent(tmp_path, r
                                           ".mcp.json": json.dumps(mcp, indent=2)})
     code, report, _err = scan(run_cli, root, "--osv")
     found = sorted((f["item"], f["advisory"]["lookup"]) for f in report["findings"] if f["rule_id"] == "SW-DEP-001")
-    assert code == 1 and found == [(".mcp.json#s", "osv.dev"), ("skills/deploy", "osv.dev")]
+    assert code == 1 and found == [("skills/deploy", "osv.dev")]  # review osv M2: either word after the option may be its value
     assert len(server.calls("POST")) == 1 and len(server.calls("GET")) == 1 and "s3cr3t" not in json.dumps(server.requests)
     assert [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"] == [
-        "1 word that may be an option's value was not sent to OSV.dev"]
-    assert report["dependencies"] == {"lookup": "osv.dev", "files": 2, "packages": 2, "checked": 1, "not_checked": 1,
+        "2 words that may be an option's value were not sent to OSV.dev"]
+    assert report["dependencies"] == {"lookup": "osv.dev", "files": 1, "packages": 3, "checked": 1, "not_checked": 2,
                                       "complete": False}
 
 

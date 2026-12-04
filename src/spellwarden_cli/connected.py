@@ -852,8 +852,9 @@ DEPENDENCY_PREFIX = "SW-DEP-"
 
 
 def dependency_notice(report: Report) -> Notice | None:
-    """The notice `dependency_findings_not_uploaded` after an upload, when the report holds SW-DEP findings; None otherwise. It
-    never changes the exit code."""
+    """The notice `dependency_findings_not_uploaded`, when the report holds SW-DEP findings; None otherwise. Added before the
+    upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It never changes the
+    exit code."""
     count = sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX))
     if not count:
         return None
