@@ -152,6 +152,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - A star import in Python (`from local_settings import *`, `from .settings import *`) may rebind any name bound before it, so a
   file that holds one holds no name read as written, as with `globals()`: the declaration's value is computed and named in
   `framework_declaration_computed`. Before the review the literal bound before the star import was judged as written.
+- A number literal the reader cannot convert (an integer of more than 1,024 bits, a BigInt) is computed: a hexadecimal literal
+  of about 3,600 digits in a declaration ended the whole scan as `crash` (Python's limit on writing an integer in decimal).
+  Any other fault of a reader on one file is that file's `unreadable` error, naming the fault, never a crashed scan.
 
 ### P6-11: exports for runtime wrappers
 

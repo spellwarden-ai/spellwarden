@@ -33,7 +33,8 @@ class SourceRead(_Model):
     or on `error`. `computed`: one per declaration with a computed value, and one per call of a declaration class's own name
     whose class the file does not resolve to a framework import, with or without one (review F2). `error`: `not_utf8`,
     `encoding` (a Python coding line Python cannot decode the file by, review F3), `syntax`, `not_notebook`, `too_deep`,
-    `error_region` or `time_limit` (the scan's deadline passed while the file was read), with the file line (`error_line`) and
+    `error_region`, `time_limit` (the scan's deadline passed while the file was read) or `reader` (the reader itself failed on
+    the file, review F6, with the exception in `error_detail`), with the file line (`error_line`) and
     the parser's own message (`error_detail`, at most 200 characters) when known; on an error nothing else is set."""
     imports: bool
     document: ConfigDocument | None

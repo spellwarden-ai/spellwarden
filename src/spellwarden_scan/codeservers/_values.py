@@ -17,6 +17,14 @@ class _Computed:
 
 
 COMPUTED = _Computed()
+# An integer literal of more bits than this is computed (review F6): no declaration takes such a number, and one of about 14,000
+# bits or more cannot be written in decimal under Python's digit limit (the hash writes numbers in decimal)
+MAX_INT_BITS = 1024
+
+
+def number(value: int | float) -> Any:
+    """An integer or float literal as read: an integer past `MAX_INT_BITS` is `COMPUTED`."""
+    return COMPUTED if isinstance(value, int) and value.bit_length() > MAX_INT_BITS else value
 
 
 class EnvText(str):

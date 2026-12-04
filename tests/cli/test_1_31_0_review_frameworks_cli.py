@@ -76,3 +76,17 @@ def test_f4_lock_check_reports_a_changed_computed_part_of_a_declaration(make_rep
     (repo / "agent.py").write_text(agent.replace("https://mcp.safe", "http://mcp.evil"), encoding="utf-8")
     code, out, err = run_cli(["lock", "--check", str(repo)])
     assert code == 3 and "agent.py#crm" in out + err, (code, out, err)
+
+
+def test_f6_a_fault_of_the_reader_is_one_file_unreadable_not_a_crashed_scan(make_repo, tmp_path, monkeypatch, run_cli):
+    from spellwarden_scan.codeservers import _entries
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("sw-fixture")
+
+    monkeypatch.setattr(_entries.Collector, "add", broken)
+    agent = 'from agents.mcp import MCPServerStdio\nMCPServerStdio(params={"command": "npx"})\n'
+    code, report, _, err = scan_json(run_cli, make_repo(tmp_path / "py", {"pyproject.toml": PYPROJECT, "agent.py": agent}))
+    assert code == 2, err
+    assert [(e["code"], e["path"]) for e in report["errors"]] == [("unreadable", "agent.py")]
+    assert "stopped the reader on an unexpected error (KeyError: 'sw-fixture')" in report["errors"][0]["message"]

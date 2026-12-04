@@ -5,6 +5,7 @@ every other value is computed. Pure."""
 from __future__ import annotations
 
 import ast
+import copy
 import re
 import warnings
 from collections import Counter
@@ -12,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
-from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.codeservers._values import COMPUTED, MAX_INT_BITS, Arr, EnvText, Obj, number
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3); past it the value is computed
@@ -537,7 +538,9 @@ class _Module:
             raise _TooLarge
         if isinstance(node, ast.Constant):
             literal = node.value
-            return literal if literal is None or isinstance(literal, (str, bool, int, float)) else COMPUTED
+            if isinstance(literal, (int, float)) and not isinstance(literal, bool):
+                return number(literal)  # an integer past `MAX_INT_BITS` is computed (review F6)
+            return literal if literal is None or isinstance(literal, (str, bool)) else COMPUTED
         if isinstance(node, (ast.List, ast.Tuple)):
             items = Arr([COMPUTED if isinstance(item, ast.Starred) else self.value(item, hops) for item in node.elts],
                         node.lineno)
@@ -567,7 +570,11 @@ class _Module:
     def source(self, node: ast.expr) -> str:
         """The source text of a computed expression, through the names it resolves to (`URL` bound once to an f-string is
         the f-string), as `ast.unparse` writes it, so spacing is no change; it enters the declaration's hash (review F4)."""
-        return ast.unparse(self.target(node))
+        target = self.target(node)
+        try:
+            return ast.unparse(target)
+        except ValueError:  # an integer Python will not write in decimal: written in hexadecimal, which has no digit limit
+            return ast.unparse(_HexIntegers().visit(copy.deepcopy(target)))
 
     def _named(self, name: str, hops: int) -> Any:
         key = (name, hops)
@@ -622,6 +629,13 @@ class _Module:
         if default is None:
             return EnvText(f"${{{key}}}")
         return EnvText(default) if isinstance(default, str) and not isinstance(default, EnvText) else COMPUTED
+
+
+class _HexIntegers(ast.NodeTransformer):
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:  # noqa: N802 (the visitor's own name)
+        if isinstance(node.value, int) and not isinstance(node.value, bool) and node.value.bit_length() > MAX_INT_BITS:
+            return ast.Name(id=hex(node.value))
+        return node
 
 
 def _env_key(key: Any) -> bool:
@@ -747,6 +761,15 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
             # The parser warns about an invalid escape and prints the raw source line; the reader reports a read, not the file.
             warnings.simplefilter("ignore")
             tree = ast.parse(text, filename=path)
+    except (SyntaxError, ValueError) as exc:  # the parse only: an error of the reader itself is no syntax error (review F6)
+        line = getattr(exc, "lineno", None)
+        detail = getattr(exc, "msg", None) or str(exc)
+        return E.refused("syntax", line_of(line) if isinstance(line, int) else None, detail)
+    except (RecursionError, MemoryError):
+        return E.refused("too_deep", None, "nested too deeply for the parser")
+    except _Expired:
+        return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
+    try:
         module = _Module(tree, deadline)
         reader = _Reader(module, line_of)
         calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)),
@@ -760,12 +783,8 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
             elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over,
                 # also in a file with no framework import (`from app.servers import MCPServerStdio`, review F2)
                 reader.collector.add("", " or ".join(sorted(forms)), line_of(call.lineno), [], ["the declaration class"])
-    except (SyntaxError, ValueError) as exc:
-        line = getattr(exc, "lineno", None)
-        detail = getattr(exc, "msg", None) or str(exc)
-        return E.refused("syntax", line_of(line) if isinstance(line, int) else None, detail)
     except (RecursionError, MemoryError):
-        return E.refused("too_deep", None, "nested too deeply for the parser")
+        return E.refused("too_deep", None, "nested too deeply for the reader")
     except _Expired:
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
     except _TooLarge:

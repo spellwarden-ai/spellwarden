@@ -84,6 +84,9 @@ def unread_message(module: str, result: SourceRead) -> str:
     if result.error == "not_utf8":
         return (f"{lead} is not UTF-8 text; its MCP servers were not read, so the scan is incomplete: save it as UTF-8, or "
                 f"{EXCLUDE}")
+    if result.error == "reader":
+        return (f"{lead} stopped the reader on an unexpected error ({result.error_detail}); its MCP servers were not read, so "
+                f"the scan is incomplete: report it as a fault of the scanner, or {EXCLUDE}")
     if result.error == "encoding":
         return (f"{lead} cannot be decoded as Python decodes it ({result.error_detail}); its MCP servers were not read, so the "
                 f"scan is incomplete: save it as UTF-8, or {EXCLUDE}")

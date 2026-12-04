@@ -200,3 +200,30 @@ def test_f5_a_star_import_makes_every_name_of_the_file_computed():
         result = read_source("agent.py", source.encode())
         assert result.error is None and [entry.command for entry in result.document.servers] == ["uvx"], star
         assert result.computed == (ComputedDeclaration(4, "MCPServerStdio", ("params",)),), star
+
+
+# --- F6: a literal the reader cannot convert is computed, and an unexpected exception is the file unread ------------------
+
+def test_f6_an_integer_too_large_to_write_is_computed_not_a_crash():
+    hexa = "0x" + "f" * 6000
+    js = f'{HEAD}new MCPServerStdio({{ name: "a", command: "npx", cacheToolsList: {hexa}, args: ["-y", {hexa}] }});\n'
+    py = (f'from agents.mcp import MCPServerStdio\ns = MCPServerStdio(name="a", params={{"command": "npx", "n": {hexa}, '
+          f'"args": ["-y", {hexa}]}})\n')
+    for path, source in (("a.js", js), ("a.py", py)):
+        result = read_source(path, source.encode())
+        assert result.error is None, (path, result.error, result.error_detail)
+        [entry] = result.document.servers
+        assert entry.command == "npx" and entry.args == ("-y",) and len(entry.raw_sha256) == 64, path
+
+
+def test_f6_an_unexpected_exception_in_a_reader_is_the_file_unread_with_its_reason(monkeypatch):
+    from spellwarden_scan.codeservers import _entries
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("sw-fixture")
+
+    monkeypatch.setattr(_entries.Collector, "add", broken)
+    for path, source in (("a.js", f'{HEAD}new MCPServerStdio({{ command: "npx" }});\n'),
+                         ("a.py", 'from agents.mcp import MCPServerStdio\nMCPServerStdio(params={"command": "npx"})\n')):
+        result = read_source(path, source.encode())
+        assert result.error == "reader" and result.error_detail == "KeyError: 'sw-fixture'", (path, result)

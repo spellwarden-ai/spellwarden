@@ -28,17 +28,20 @@ def read_source(path: str, content: bytes, *, deadline: Deadline | None = None) 
     none of these is the caller's error, a `ValueError`. `deadline` is the scan's time limit, read before the parse and while
     the tree is walked (a parse itself is not stopped half way): when it passes, the file is the error `time_limit`."""
     lower = path.lower()
-    if lower.endswith(".py"):
-        try:
-            text = python_text(content)  # as Python decodes it: by its coding line (PEP 263, review F3)
-        except SourceEncoding as refused:
-            return _entries.refused(refused.code, None, refused.detail)
-        return read_python(path, content, text, deadline=deadline)
-    if lower.endswith(".ipynb"):
-        return read_notebook(path, content, deadline)
-    if lower.endswith(JS_SUFFIXES):
+    if not lower.endswith((".py", ".ipynb", *JS_SUFFIXES)):
+        raise ValueError(f"{path!r} is not a Python, notebook, JavaScript or TypeScript source file")
+    try:
+        if lower.endswith(".py"):
+            try:
+                text = python_text(content)  # as Python decodes it: by its coding line (PEP 263, review F3)
+            except SourceEncoding as refused:
+                return _entries.refused(refused.code, None, refused.detail)
+            return read_python(path, content, text, deadline=deadline)
+        if lower.endswith(".ipynb"):
+            return read_notebook(path, content, deadline)
         return read_js(path, content, deadline)
-    raise ValueError(f"{path!r} is not a Python, notebook, JavaScript or TypeScript source file")
+    except Exception as exc:  # noqa: BLE001 - any fault of a reader is the file unread, never a crashed scan (review F6)
+        return _entries.refused("reader", None, f"{type(exc).__name__}: {exc}")
 
 
 __all__ = ["CLASS_NAMES", "FRAMEWORKS", "JS_MANIFESTS", "MAX_ENTRIES", "PYTHON_MANIFESTS", "ComputedDeclaration", "SourceRead",

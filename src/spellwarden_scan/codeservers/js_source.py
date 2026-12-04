@@ -12,7 +12,7 @@ from collections import Counter
 from typing import Any
 
 from spellwarden_scan.codeservers import _entries as E
-from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj
+from spellwarden_scan.codeservers._values import COMPUTED, Arr, EnvText, Obj, number
 from spellwarden_scan.deadline import Deadline
 
 MAX_HOPS = 8  # names followed to resolve one value (spec 6.3)
@@ -1013,12 +1013,13 @@ class _Module:
 
 
 def _number(text: str) -> Any:
+    """A number literal; one the reader cannot convert (a BigInt `1n`, an integer past `MAX_INT_BITS`) is computed (review F6)."""
     try:
-        return int(text.replace("_", ""), 0)
-    except ValueError:
+        return number(int(text.replace("_", ""), 0))
+    except (ValueError, OverflowError):
         try:
             return float(text.replace("_", ""))
-        except ValueError:
+        except (ValueError, OverflowError):
             return COMPUTED
 
 
