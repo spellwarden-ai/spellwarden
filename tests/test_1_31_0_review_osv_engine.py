@@ -187,3 +187,10 @@ def test_m7_a_record_with_an_unparseable_event_is_unread():
                                  versions=["1.0.0"]))
     result = evaluate_dependencies([dependency], {("npm", "sw-fixture-left"): [listed]}, RuleSet.baseline(), lookup="offline")
     assert result.unread == () and len(result.findings) == 1  # it matched through versions[]: read
+
+
+def test_m5_names_round_trip():
+    from spellwarden_scan.model import ManifestRead
+
+    read = ManifestRead((), 0, 1, None, names=("sw-fixture-a", "sw-fixture-b"))
+    assert ManifestRead.from_dict(read.to_dict()) == read
