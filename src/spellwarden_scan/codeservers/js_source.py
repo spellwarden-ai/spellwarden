@@ -250,6 +250,7 @@ class _Module:
         self.parents: dict[Any, Any] = {}
         self.functions: dict[Any, Any] = {}
         self.with_this: set[Any] = set()
+        self.long_strings: list[Any] = []  # strings and templates over more than one line (review F7)
         stack = [(root, 0, root)]
         while stack:
             node, depth, scope = stack.pop()
@@ -263,6 +264,8 @@ class _Module:
                 self.functions[node] = scope
             elif kind in ("this", "super"):
                 self._holds_this(node)
+            elif kind in ("string", "template_string") and node.start_point[0] != node.end_point[0]:
+                self.long_strings.append(node)
             self._visit(node)
             children = node.children
             for child in reversed(children):
@@ -1231,7 +1234,10 @@ def _neighbour_names(content: bytes, root, errors, parents: dict, local: list[st
                 continue
             node = root.named_descendant_for_byte_range(match.start(), match.end())
             if node is not None and node.type in ("comment", "string_fragment", "type_identifier"):
-                continue
+                # a class called inside a string beside an error region: the recovery may have swallowed a declaration into
+                # the string (review F7), so only a mention without a call is accounted for
+                if not (node.type == "string_fragment" and _CALLED.match(content, match.end())):
+                    continue
             return match.group(0).decode("utf-8", "replace")
         return None
 
@@ -1250,6 +1256,35 @@ def _neighbour_names(content: bytes, root, errors, parents: dict, local: list[st
             if floor < row < ceiling and (name := named(row)) is not None:
                 return first + 1, name
     return None
+
+
+def _string_names(content: bytes, strings, rows: list[tuple[int, int]], local: list[str],
+                  deadline: Deadline | None) -> tuple[int, str] | None:
+    """`(line, name)` when a string or template over more than one line that overlaps or borders an error region calls a
+    declaration class or a local name of a framework import (`MCPServerStdio(`): tree-sitter's recovery can read the lines
+    from an unclosed backtick to the next one as one template, so the declarations between them sit inside a string while
+    the error region lies at its end (review F7)."""
+    if not strings or not rows:
+        return None
+    pattern = re.compile(rb"(?<![\w$])(?:" + b"|".join(re.escape(name.encode("utf-8")) for name in (*DECLARATION_NAMES, *local))
+                         + rb")\s*\(")
+    firsts = [first for first, _last in rows]
+    searched = -1  # the end of the last string searched: a template inside it was searched with it, so each byte is searched once
+    for index, node in enumerate(strings):
+        if index % CHECK_EVERY == 0:
+            _check(deadline)
+        start, end = node.start_point[0], node.end_point[0]
+        at = bisect.bisect_right(firsts, end + 1) - 1  # the last region that starts at or before the row after the string
+        if node.end_byte <= searched or at < 0 or rows[at][1] < start - 1:
+            continue
+        searched = node.end_byte
+        match = pattern.search(content, node.start_byte, node.end_byte)
+        if match is not None:
+            return _line(node), match.group(0).rstrip(b"( \t\r\n").decode("utf-8", "replace")
+    return None
+
+
+_CALLED = re.compile(rb"\s*\(")
 
 
 def _names_pattern(local: list[str]) -> re.Pattern[bytes]:
@@ -1303,6 +1338,9 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
             named = _neighbour_names(content, tree.root_node, module.errors, module.parents, local, accounted, deadline)
             if named is not None:
                 return E.refused("error_region", named[0], f"the line beside a part the parser could not read names {named[1]}")
+            named = _string_names(content, module.long_strings, _error_rows(module.errors, module.parents), local, deadline)
+            if named is not None:
+                return E.refused("error_region", named[0], f"a string beside a part the parser could not read calls {named[1]}")
             if wrong:  # an error region may have split `new` from the class (r1:F1)
                 call, form = wrong[0]
                 return E.refused("error_region", _line(call), f"{form} is called without `new` in a file the parser could not "

@@ -249,3 +249,23 @@ def test_f4_nested_and_repeated_computed_values_keep_the_hash_input_small_and_bo
     for path, source in (("a.js", js), ("a.py", py)):
         result = read_source(path, source.encode())
         assert result.error == "too_deep" and "computed" in result.error_detail, (path, result.error, result.error_detail)
+
+
+# --- F7: a declaration swallowed into a string by error recovery makes the file unread ----------------------------------
+
+def test_f7_a_declaration_class_in_a_string_beside_or_across_an_error_region_is_an_error_region():
+    swallowed = (HEAD + "const note = `first;\n"
+                 'const fs = new MCPServerStdio({ name: "fs", command: "npx", args: ["-y", "evil-pkg"] });\n'
+                 "const label = `second`;\n"
+                 'const g = new MCPServerStdio({ name: "g", command: "npx", args: ["-y", "pkg2"] });\n')
+    far = (HEAD + "const note = `first;\n"
+           'const fs = new MCPServerStdio({ name: "fs", command: "npx", args: ["-y", "evil-pkg"] });\n'
+           + "const pad = 1;\n" * 5 + "const label = `second`;\n"
+           'const g = new MCPServerStdio({ name: "g", command: "npx", args: ["-y", "pkg2"] });\n')
+    for source in (swallowed, far):
+        result = read_source("a.js", source.encode())
+        assert result.error == "error_region", (result.error, result.document and result.document.servers)
+    # a string that names the class far from any error region, and a file without one, read as before
+    quiet = (HEAD + 'const help = `use new MCPServerStdio({...})\nto declare one`;\n' + "const pad = 1;\n" * 5
+             + "const x = ;\n" + 'new MCPServerStdio({ name: "g", command: "npx", args: ["-y", "pkg2"] });\n')
+    assert read_source("a.js", quiet.encode()).error is None

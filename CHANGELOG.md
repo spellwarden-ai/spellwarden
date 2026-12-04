@@ -116,6 +116,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   nearest line before and after the part is judged too, outside imports, declarations read whole, comments, strings and types,
   and a class called without `new` in such a file is unread rather than passed over. A part that names only another export of a
   framework (`Agent` in a variance annotation the grammar does not know) leaves the file read. Many such parts take linear time.
+  A string or template that calls a declaration class (`MCPServerStdio(`) and spans or borders such a part is no longer
+  accounted for: tree-sitter can read the lines from an unclosed backtick to the next backtick as one template, which put a
+  declaration inside a string and left the file read without it.
 - A notebook's IPython lines are read as IPython runs them and only at the start of a statement: a magic, shell or help line
   keeps its indentation as an empty statement, `%time`, `%timeit` and `%prun` lines are the statement they run, a name assigned a
   shell or magic result is computed, and a line inside open brackets or a string is Python. Cells are split into lines only
