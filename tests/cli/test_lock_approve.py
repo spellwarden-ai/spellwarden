@@ -142,3 +142,24 @@ def test_expansion_follows_the_clients_forms(tmp_path):
 
 def test_the_approval_sends_the_probe_s_protocol_version():
     assert approve.PROTOCOL_VERSION == probe.INITIALIZE_VERSION
+
+
+def test_a_prompts_only_server_is_approved_and_each_kind_it_does_not_declare_is_pinned_as_an_empty_list(tmp_path, make_repo,
+                                                                                                         run_cli):
+    """Review finding r0:F2: a list request goes only to a declared capability; a kind the server does not declare is pinned as
+    an empty complete list, so the guard withholds every definition of it that the server sends later (fail closed)."""
+    repo = repo_with(tmp_path, make_repo, {"fixture": guarded(PY, "-I", SERVER, "--stdio", "--prompts-only")})
+    code, out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 0, err
+    pin = pin_in(repo)
+    assert pin["items"]["tools"] == [] and pin["items"]["resources"] == [] and pin["items"]["resource_templates"] == []
+    assert [key for key, _digest in pin["items"]["prompts"]] == ["prompt:summarise_order"]
+    assert f"Approved {ITEM}: 0 tools, 1 prompt, no instructions." in out
+    from guard_client import server_module
+
+    from spellwarden_cli import guard
+
+    late = json.dumps({"jsonrpc": "2.0", "id": 9, "result": {"tools": server_module().TOOLS}}).encode() + b"\n"
+    checked = guard.check_line(late, pins.parse_pin(pin))
+    assert json.loads(checked.output)["result"]["tools"] == []
+    assert {entry.reason for entry in checked.withheld} == {"new"}

@@ -37,8 +37,11 @@ SHOWN_CHARS = 2000
 MAX_LINE = 16 * 2**20
 CLIENT_NAME = "spellwarden-approve"
 PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_cli/probe.py); a test keeps them equal (P19)
-# (capability the server must declare, method, key of the answer, `ProbeResult` field), in the probe's order (`probe._LISTINGS`)
-LISTINGS = (("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
+# (capability the server must declare, method, key of the answer, `ProbeResult` field), in the probe's order (`probe._LISTINGS`,
+# `tools/list` first). A list is asked for only when its capability is declared (review finding r0:F2); a kind the server does
+# not declare is pinned as an empty list read whole, so the guard withholds every definition of it the server sends later.
+LISTINGS = (("tools", "tools/list", "tools", "tools"),
+            ("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
             ("resources", "resources/templates/list", "resourceTemplates", "resource_templates"))
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
@@ -269,12 +272,8 @@ def _read(server: _Server, release: str) -> ProbeResult:
                                                "clientInfo": {"name": CLIENT_NAME, "version": release}})
     server.notify("notifications/initialized", {})
     capabilities = initialize.get("capabilities") if isinstance(initialize.get("capabilities"), dict) else {}
-    lists = {"tools": server.list_all("tools/list", "tools")}
-    read: list[str] = []
-    for capability, method, key, field in LISTINGS:
-        if isinstance(capabilities.get(capability), dict):
-            lists[field] = server.list_all(method, key)
-            read.append(field)
+    lists = {field: server.list_all(method, key) if isinstance(capabilities.get(capability), dict) else []
+             for capability, method, key, field in LISTINGS}
     built: dict[str, tuple] = {}
     for field, entries in lists.items():
         infos = tuple(_BUILDERS[field](entry, NO_CAPS) for entry in entries)
@@ -286,10 +285,9 @@ def _read(server: _Server, release: str) -> ProbeResult:
     return ProbeResult(reachable=True, initialize=initialize, capabilities=capabilities,
                        instructions=instructions if isinstance(instructions, str) else None,
                        tools=built["tools"], tools_source="probe", tools_complete=True,
-                       prompts=built.get("prompts", ()), prompts_complete="prompts" in built,
-                       resources=built.get("resources", ()), resources_complete="resources" in built,
-                       resource_templates=built.get("resource_templates", ()),
-                       resource_templates_complete="resource_templates" in built, lists_read=tuple(read))
+                       prompts=built["prompts"], prompts_complete=True, resources=built["resources"], resources_complete=True,
+                       resource_templates=built["resource_templates"], resource_templates_complete=True,
+                       lists_read=("prompts", "resources", "resource_templates"))
 
 
 def read_server(launch: Launch, root: str, *, release: str, clock: Callable[[], float] = time.monotonic) -> ProbeResult:
@@ -332,9 +330,11 @@ def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
 
 
 def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None) -> list[str]:
-    """The output for one approved item (spec 6.9 step 8): the count of each kind, then every definition that is new or changed
-    against the pin already stored (its name, then its description or text, at most SHOWN_CHARS characters)."""
-    counts = [f"{len(listed.items)} {KIND_PLURALS[kind]}" for kind, listed in listing.kinds.items() if kind != "instructions"]
+    """The output for one approved item (spec 6.9 step 8): the count of tools and of each other kind that has definitions, then
+    every definition that is new or changed against the pin already stored (its name, then its description or text, at most
+    SHOWN_CHARS characters)."""
+    counts = [f"{len(listed.items)} {KIND_WORDS[kind] if len(listed.items) == 1 else KIND_PLURALS[kind]}"
+              for kind, listed in listing.kinds.items() if kind == "tools" or (kind != "instructions" and listed.items)]
     instructions = listing.kinds.get("instructions")
     has_text = instructions is not None and bool(instructions.items[0].fields["text"])
     counts.append("instructions" if has_text else "no instructions")
