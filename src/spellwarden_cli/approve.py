@@ -35,6 +35,7 @@ MAX_DEFINITIONS = 10_000
 STDERR_LINES = 20
 STDERR_CHARS = 1000
 SHOWN_CHARS = 2000
+NAME_SHOWN = 200  # the characters of a definition's name or address shown (1.31.0 review m3), then the count of the rest
 MAX_LINE = 16 * 2**20
 CLIENT_NAME = "spellwarden-approve"
 PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_cli/probe.py); a test keeps them equal (P19)
@@ -44,6 +45,12 @@ PROTOCOL_VERSION = "2025-11-25"  # the probe's INITIALIZE_VERSION (spellwarden_c
 LISTINGS = (("tools", "tools/list", "tools", "tools"),
             ("prompts", "prompts/list", "prompts", "prompts"), ("resources", "resources/list", "resources", "resources"),
             ("resources", "resources/templates/list", "resourceTemplates", "resource_templates"))
+# The lists asked for as a part of a declared capability, not as the capability itself (1.31.0 review M3): MCP gives
+# `resources/templates/list` no capability of its own, so a server that declares `resources` without a template handler
+# answers it with -32601 (method not found). That answer is an empty list read whole, pinned empty as D36 pins an undeclared
+# kind, so the guard withholds any template the server sends later; any other error still fails the approval.
+SUB_LISTS = frozenset({"resources/templates/list"})
+METHOD_NOT_FOUND = -32601
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
 KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource template",
@@ -51,6 +58,7 @@ KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "re
 KIND_PLURALS = {"tools": "tools", "prompts": "prompts", "resources": "resources", "resource_templates": "resource templates"}
 NOT_GUARDED = ("this configuration does not start the server through spellwarden guard; the pin is written but nothing checks "
                "it until it does")
+LOCK_FILE = os.path.join(".spellwarden", "lock.json")  # lockread.LOCK_PATH under the scan root, where cmd_lock writes
 _REFERENCE = re.compile(r"\$\{([^}]*)\}")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EOF = object()
@@ -63,6 +71,14 @@ class ApprovalError(Exception):
         super().__init__(message)
         self.message = message
         self.stderr = tuple(stderr)
+
+
+class _ErrorAnswer(ApprovalError):
+    """The server answered a request with an error; `code` is its integer code, or None."""
+
+    def __init__(self, message: str, code: int | None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -150,6 +166,13 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
                                 "then approve again")
         if line.item != item:
             raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
+        if line.lock is not None:  # 1.31.0 review m4: the pin goes where the guard reads it, or not at all
+            named = os.path.realpath(os.path.join(root, line.lock))
+            written_to = os.path.realpath(os.path.join(root, LOCK_FILE))
+            if os.path.normcase(named) != os.path.normcase(written_to):
+                raise ApprovalError(f"{item}: the guard line's --lock names {named}, and the approval writes {written_to}; "
+                                    "the guard would never read the pin. Point --lock at that file (in Cursor "
+                                    "${workspaceFolder}/.spellwarden/lock.json) or leave it out, then approve again")
         inner, written_inner = argv[line.offset:], raw[line.offset:]
     elif guardline.is_spellwarden(argv[0]) and argv[1:2] == ["guard"]:
         usage = guardline.parse_guard_args(argv[2:])
@@ -248,7 +271,9 @@ class _Server:
             if type(message.get("id")) is not int or message["id"] != ident:
                 continue
             if "error" in message or not isinstance(message.get("result"), dict):
-                raise ApprovalError(f"the server answered {method} with an error")
+                error = message.get("error")
+                code = error.get("code") if isinstance(error, dict) else None
+                raise _ErrorAnswer(f"the server answered {method} with an error", code if type(code) is int else None)
             return message["result"]
 
     def notify(self, method: str, params: dict) -> None:
@@ -256,13 +281,19 @@ class _Server:
 
     def list_all(self, method: str, key: str) -> list:
         """Every entry of one list, following `nextCursor` (spec 6.9 step 5): at most MAX_PAGES pages and MAX_DEFINITIONS
-        entries, a cursor never repeated; anything else fails the approval."""
+        entries, a cursor never repeated; anything else fails the approval. A list of SUB_LISTS whose first page the server
+        answers with -32601 is empty (review M3)."""
         entries: list = []
         cursor: object = None
         seen: set[str] = set()
         pages = 0
         while True:
-            result = self.request(method, {} if cursor is None else {"cursor": cursor})
+            try:
+                result = self.request(method, {} if cursor is None else {"cursor": cursor})
+            except _ErrorAnswer as answer:
+                if method in SUB_LISTS and cursor is None and answer.code == METHOD_NOT_FOUND:
+                    return []  # review M3: no such list; pinned empty, read whole
+                raise
             page = result.get(key)
             if not isinstance(page, list):
                 raise ApprovalError(f"the server's answer to {method} holds no list")
@@ -336,35 +367,99 @@ def _against(previous: pins.ToolPin | None, kind: str, listed: toolhash.KindList
     return pins.APPROVED if pins.list_verdict(previous, kind, listed.items) == pins.APPROVED else pins.NEW
 
 
-def _shown(kind: str, item: toolhash.ListedItem, verdict: str) -> list[str]:
+# The members of each kind's definitions that the probe hashes (`toolhash`); a definition shows the others as "other members"
+# (1.31.0 review M4).
+HASHED = {"tools": ("name", "description", "inputSchema"), "prompts": ("name", "title", "description", "arguments"),
+          "resources": ("uri", "name", "title", "description"),
+          "resource_templates": ("uriTemplate", "name", "title", "description")}
+MIME_KINDS = ("resources", "resource_templates")  # the kinds whose MIME type is shown on a line of its own
+
+
+def _compact(value: object) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except (ValueError, TypeError, RecursionError):
+        return "(nested too deep to show)"
+
+
+def _members(kind: str, entry: Mapping) -> list[tuple[str, str]]:
+    """What the approval shows of one definition beside its name and description (review M4), as `(part, text)`: a tool's
+    input schema, a prompt's title and arguments, a resource's or template's name, title and MIME type, then every member the
+    probe does not hash (a tool's `mimeType` among them), each as compact JSON or text."""
+    parts: list[tuple[str, str]] = []
+    if kind == "tools":
+        parts.append(("input schema", _compact(entry["inputSchema"]) if "inputSchema" in entry else "(none)"))
+    else:
+        if kind != "prompts":
+            parts.append(("name", entry.get("name") if isinstance(entry.get("name"), str) else ""))
+        if isinstance(entry.get("title"), str) and entry["title"]:
+            parts.append(("title", entry["title"]))
+        if kind == "prompts" and entry.get("arguments") is not None:
+            parts.append(("arguments", _compact(entry["arguments"])))
+        if kind in MIME_KINDS and "mimeType" in entry:
+            mime = entry["mimeType"]
+            parts.append(("MIME type", mime if isinstance(mime, str) else _compact(mime)))
+    others = {key: value for key, value in entry.items()
+              if key not in HASHED[kind] and not (kind in MIME_KINDS and key == "mimeType")}
+    if others:
+        parts.append(("other members", _compact(others)))
+    return parts
+
+
+def _part(lines: list[str], part: str, text: str, label: str | None) -> None:
+    """One part of a definition: its first SHOWN_CHARS characters through `escape.terminal`, each line indented, then the
+    count of the characters not shown, naming the part (every part has its own budget, so a long description never hides the
+    input schema after it)."""
+    body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
+    shown = body.split("\n")
+    if label is not None:
+        shown[0] = f"{label}: {shown[0]}"
+    lines.extend(f"    {line}" for line in shown)
+    if len(text) > SHOWN_CHARS:
+        lines.append(f"    ({len(text) - SHOWN_CHARS:,} more characters of the {part} not shown)")
+
+
+def _shown(kind: str, item: toolhash.ListedItem, verdict: str, entries: Iterable[Mapping] = ()) -> list[str]:
+    """The lines of one new or changed definition: its kind and name (a resource's address), then its description (or the
+    instructions' text) and what `_members` shows of each entry that gave it, every text through `escape.terminal`, each part
+    at most SHOWN_CHARS characters with the count of the rest (review M4)."""
     label = {pins.CHANGED: "changed", pins.OTHER: "changed"}.get(verdict, "new")
-    name = "" if kind == "instructions" else f" {escape.terminal(toolhash.name_of(item.key))}"
+    name = ""
+    if kind != "instructions":
+        whole_name = toolhash.name_of(item.key)
+        name = f" {escape.terminal(whole_name[:NAME_SHOWN])}"
+        if len(whole_name) > NAME_SHOWN:  # review m3: a name is cut too, with the count of the rest
+            name += f" ({len(whole_name) - NAME_SHOWN:,} more characters of its name not shown)"
     text = (item.fields.get("text") if kind == "instructions" else item.fields.get("description")) or ""
     other = " (only members the probe does not compare, such as its title or annotations)" if verdict == pins.OTHER else ""
     lines = [f"  {label} {KIND_WORDS[kind]}{name}{other}:"]
-    body = escape.terminal(text[:SHOWN_CHARS], single_line=False)
-    lines.extend(f"    {part}" for part in body.split("\n") if body)
-    if len(text) > SHOWN_CHARS:
-        lines.append(f"    ({len(text) - SHOWN_CHARS:,} more characters not shown)")
+    if text:
+        _part(lines, "text" if kind == "instructions" else "description", text, None)
+    if kind != "instructions":
+        for entry in entries:
+            for part, value in _members(kind, entry):
+                _part(lines, part, value, part)
     return lines
 
 
-def _definitions_by_item(entries: Mapping[str, list]) -> dict[tuple[str, str, str], tuple[str, ...]]:
-    """`{(kind, key, item hash): whole-definition hashes}` of the entries read, for `describe`."""
-    found: dict[tuple[str, str, str], tuple[str, ...]] = {}
+def _definitions_by_item(entries: Mapping[str, list]) -> dict[tuple[str, str, str], tuple[tuple[str, Mapping], ...]]:
+    """`{(kind, key, item hash): (whole-definition hash, entry) of each entry that gave it}` of the entries read, for
+    `describe`."""
+    found: dict[tuple[str, str, str], tuple[tuple[str, Mapping], ...]] = {}
     for kind, listed in entries.items():
         for entry in listed:
             listed_item = toolhash.listed_item(kind, _BUILDERS[kind](entry, NO_CAPS))
             index = (kind, listed_item.key, listed_item.hash)
-            found[index] = (*found.get(index, ()), toolhash.definition_hash(entry) or "")
+            found[index] = (*found.get(index, ()), (toolhash.definition_hash(entry) or "", entry))
     return found
 
 
 def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, entries: Mapping[str, list] | None = None
              ) -> list[str]:
     """The output for one approved item (spec 6.9 step 8): the count of tools and of each other kind that has definitions, then
-    every definition that is new or changed against the pin already stored (its name, then its description or text, at most
-    SHOWN_CHARS characters)."""
+    every definition that is new or changed against the pin already stored (its name, then its description or text and, since
+    review M4, its input schema, arguments, name, title or MIME type and the members the probe does not hash, at most
+    SHOWN_CHARS characters of each part)."""
     counts = [f"{len(listed.items)} {KIND_WORDS[kind] if len(listed.items) == 1 else KIND_PLURALS[kind]}"
               for kind, listed in listing.kinds.items() if kind == "tools" or (kind != "instructions" and listed.items)]
     instructions = listing.kinds.get("instructions")
@@ -381,9 +476,11 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, e
         for entry in listed.items:
             if kind == "instructions" and not entry.fields["text"]:
                 continue
-            verdict = _against(previous, kind, listed, entry, definitions.get((kind, entry.key, entry.hash), ()))
+            given = definitions.get((kind, entry.key, entry.hash), ())
+            verdict = _against(previous, kind, listed, entry, tuple(digest for digest, _entry in given))
             if verdict != pins.APPROVED:
-                lines.extend(_shown(kind, entry, verdict))
+                distinct = {digest: source for digest, source in given}  # one block per distinct definition
+                lines.extend(_shown(kind, entry, verdict, distinct.values()))
                 shown += 1
     if shown == 0:
         lines.append("  The server sends no definitions." if not any(listed.items for kind, listed in listing.kinds.items()
@@ -392,10 +489,26 @@ def describe(item: str, listing: toolhash.ToolListing, stored: Mapping | None, e
     return lines
 
 
+@dataclass(frozen=True)
+class Approval:
+    """What `approve` read: the format 2 pins by item, the lines that say what was approved and the warnings, which
+    `lockfile.cmd_lock` prints with `show` only once the lock is known to be written (review m3: a lock too large to read
+    fails the approval, and nothing is then printed as approved)."""
+    pins: dict[str, dict]
+    lines: tuple[str, ...]
+    warnings: tuple[str, ...]
+
+    def show(self) -> None:
+        for warning in self.warnings:
+            print(warning, file=sys.stderr)
+        print("\n".join(self.lines))
+
+
 def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[str, str], *, release: str,
-            stored: Mapping[str, Mapping]) -> dict[str, dict]:
-    """The format 2 pins of the named items, by item; prints what was approved only after every item was read. Raises
-    ApprovalError for the first item that fails; every launch (expansions included) is resolved before any server starts."""
+            stored: Mapping[str, Mapping]) -> Approval:
+    """The format 2 pins of the named items, by item, and what to print, which the caller prints once the lock is written.
+    Raises ApprovalError for the first item that fails; every launch (expansions included) is resolved before any server
+    starts."""
     launches = [launch_of(found, item, root, environ) for item in dict.fromkeys(items)]
     approved: dict[str, dict] = {}
     output: list[str] = []
@@ -408,8 +521,6 @@ def approve(found: Discovery, items: Iterable[str], root: str, environ: Mapping[
         except pins.PinError as exc:
             raise ApprovalError(f"{launch.item}: {exc}") from exc
         output.extend(describe(launch.item, listing, stored.get(launch.item), entries))
-    for launch in launches:
-        if launch.note is not None:
-            print(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}", file=sys.stderr)
-    print("\n".join(output))
-    return approved
+    warnings = tuple(f"spellwarden: warning: {escape.terminal(launch.item)}: {launch.note}" for launch in launches
+                     if launch.note is not None)
+    return Approval(pins=approved, lines=tuple(output), warnings=warnings)

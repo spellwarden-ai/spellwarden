@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import threading
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import BinaryIO, Protocol, TextIO
@@ -43,6 +44,12 @@ _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info,
 # Why a definition was withheld. WRONG_TYPE (security flag 3): a member that carries definitions holds another type than an
 # array (`instructions`: a string), and is not null; the member is removed.
 CHANGED, NEW, UNREADABLE, LIST, TOO_MANY, WRONG_TYPE = "changed", "new", "unreadable", "list", "too_many", "wrong_type"
+# 1.31.0 review M2: a member whose name differs from one of the five only in case (`Tools`, `INSTRUCTIONS`); removed, since a
+# client that matches names without regard to case (Go's encoding/json, .NET's web defaults) reads it as that member.
+MISSPELLED = "misspelled"
+# The member names of a JSON-RPC message; a top-level name that folds to one of them without being it drops the line (M2).
+ENVELOPE = ("jsonrpc", "id", "method", "params", "result", "error")
+CASE_VARIANT = "a member name that differs from a JSON-RPC member name only in case"
 OTHER = pins.OTHER  # security flag 2: only members the probe does not hash differ from the approved definition
 
 
@@ -63,6 +70,52 @@ class Checked:
     output: bytes | None
     withheld: tuple[Withheld, ...] = ()
     dropped: str | None = None
+
+
+def _char_fold(char: str) -> str:
+    """One character folded on its own, as a per-rune or per-character comparison folds it: its lower case when that is one
+    character, else the lower case of its upper case when each is one character (U+0131 to i, U+017F to s, U+212A to k), else
+    the character itself."""
+    lower = char.lower()
+    if len(lower) == 1 and lower.isascii():
+        return lower
+    upper = char.upper()
+    if len(upper) == 1 and len(upper.lower()) == 1:
+        return upper.lower()
+    return lower if len(lower) == 1 else char
+
+
+def _skeleton(name: str) -> str:
+    """The NFKD form of `name` without its combining marks (U+0130 to I, an accented letter to its base, a full-width letter
+    to ASCII)."""
+    return "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+
+
+def _folds(name: str) -> tuple[str, ...]:
+    """The ways a client may compare a name without regard to case (review M2): Unicode case folding (`str.casefold`, as Go's
+    encoding/json folds: U+017F to `s`, U+212A to `k`) and upper case (as .NET's ordinal comparison ignoring case: U+0131,
+    the dotless i, to `I`); for a name with a character outside ASCII also, failing closed, the fold of each character on its
+    own (`_char_fold`) and the case fold of its skeleton (`_skeleton`), folded per character too."""
+    folds = (name.casefold(), name.upper().casefold())
+    if name.isascii():
+        return folds
+    skeleton = _skeleton(name)
+    return (*folds, "".join(_char_fold(char) for char in name), skeleton.casefold(),
+            "".join(_char_fold(char) for char in skeleton))
+
+
+_MEMBERS = {member.casefold(): member for member in (*(member for member, _kind in ARRAYS), "instructions")}
+_KINDS = {**dict(ARRAYS), "instructions": "instructions"}
+_ENVELOPE = {name.casefold(): name for name in ENVELOPE}
+
+
+def _variant(name: str, names: dict[str, str]) -> str | None:
+    """The name of `names` (folded name to name) that `name` folds to without being it, or None."""
+    for folded in _folds(name):
+        exact = names.get(folded)
+        if exact is not None and exact != name:
+            return exact
+    return None
 
 
 def _dump(value: object) -> bytes:
@@ -116,9 +169,15 @@ def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Wit
     (a withheld `instructions` member is removed; every other member kept in its order) and the list of what was withheld. A
     member of the five that holds another type than its own (an array; for `instructions` a string), and is not null, is
     removed whole (security flag 3: it may be read as definitions by a client the guard cannot predict, so it fails closed;
-    the rest of the message, such as an `initialize` answer, still reaches the client)."""
+    the rest of the message, such as an `initialize` answer, still reaches the client). A member whose name differs from one
+    of the five only in case is removed whole the same way (review M2)."""
     changed = dict(result)
     withheld: list[Withheld] = []
+    for key in result:  # review M2: another spelling of one of the five is removed; the exact one is checked below
+        exact = _variant(key, _MEMBERS)
+        if exact is not None:
+            del changed[key]
+            withheld.append(Withheld(_KINDS[exact], key, MISSPELLED))
     for member, kind in ARRAYS:
         entries = result.get(member)
         if isinstance(entries, list):
@@ -152,12 +211,16 @@ def check_line(line: bytes, pin: pins.ToolPin | None) -> Checked:
     """What one server line becomes (spec 6.3, 6.4). A line of whitespace only passes (it carries nothing). A line
     `mcp_entries.read_message` refuses is dropped. A message, or each element of a batch array, with an object `result` is
     checked by `check_result`; when nothing is withheld the line's own bytes are written, else the message (or the whole batch)
-    is written again as one line of compact ASCII JSON with only the withheld definitions removed."""
+    is written again as one line of compact ASCII JSON with only the withheld definitions removed. A message (or an element
+    of a batch) with a top-level member whose name differs from a JSON-RPC member's only in case drops the line (review M2)."""
     if not line.strip():
         return Checked(line)
     value, reason = mcp_entries.read_message(line)
     if reason is not None:
         return Checked(None, dropped=reason)
+    if any(isinstance(message, dict) and any(_variant(key, _ENVELOPE) is not None for key in message)
+           for message in (value if isinstance(value, list) else [value])):
+        return Checked(None, dropped=CASE_VARIANT)
     if isinstance(value, list):
         messages: list = []
         withheld: list[Withheld] = []
@@ -251,17 +314,32 @@ class LocalLock:
         return pins.parse_pin(matching[0]) if matching else None
 
 
+def write_line(stream: TextIO | None, text: str) -> TextIO | None:
+    """Write `text` and a newline to `stream` and flush it; returns the stream, or None when there is none or the write failed
+    (OSError, ValueError), so the caller writes nowhere from then on. Never writes to any other stream (review m2)."""
+    if stream is None:
+        return None
+    try:
+        stream.write(text + "\n")
+        stream.flush()
+    except (OSError, ValueError):
+        return None
+    return stream
+
+
 class StderrReporter:
     """The guard's lines on standard error, which a client shows as the server's MCP log (spec 6.6). Every text that comes
     from the configuration or the server passes through `escape.terminal`; a name is cut at NAME_SHOWN characters. No line
-    holds any of a message's content."""
+    holds any of a message's content. A log line never stops the session and never goes anywhere but `stream` (1.31.0 review
+    m2): with no stream (Python sets `sys.stderr` to None when descriptor 2 is closed, and `print` would then write to stdout,
+    the client's protocol stream) nothing is written, and after a write fails (the reader went away) nothing more is tried."""
 
-    def __init__(self, stream: TextIO, *, where: str, lock_path: str) -> None:
+    def __init__(self, stream: TextIO | None, *, where: str, lock_path: str) -> None:
         self.stream, self.where, self.lock_path = stream, where, lock_path
         self.dropped_count = 0
 
     def _line(self, text: str) -> None:
-        print(PREFIX + text, file=self.stream, flush=True)
+        self.stream = write_line(self.stream, PREFIX + text)
 
     def _approve(self, item: str) -> str:
         return f" To approve what the server sends now, run: spellwarden lock --approve {item} ({self.where})"
@@ -276,6 +354,11 @@ class StderrReporter:
 
     def withheld(self, item: str, kind: str, name: str | None, reason: str) -> None:
         shown = escape.terminal(item)
+        if reason == MISSPELLED:
+            exact = _variant(name or "", _MEMBERS) or kind
+            self._line(f'withheld the member "{escape.terminal((name or "")[:NAME_SHOWN])}" of one message of {shown}: its name '
+                       f"differs from {exact} only in case, so a client may read it as {exact}, which the guard did not check.")
+            return
         if reason == WRONG_TYPE:
             if kind == "instructions":
                 self._line(f"withheld the instructions of {shown}: they are not a text, so the guard could not read them.")
@@ -398,7 +481,7 @@ def relay(process, item: str, pin: pins.ToolPin | None, *, stdin: BinaryIO, stdo
     return serverproc.exit_code(process.wait())
 
 
-def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO, cwd: str) -> int:
+def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO | None, cwd: str) -> int:
     """One guard session (spec 6.2): read the lock (an unusable lock is exit 2 before anything starts; a pin it cannot read is
     never treated as no pin), say at the start when every definition will be withheld, start the server with this process's
     environment, working directory and stderr, and relay until the server's output ends."""
@@ -419,15 +502,40 @@ def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, std
     return relay(process, args.item, pin, stdin=stdin, stdout=stdout, reporter=reporter)
 
 
+def _settle_streams() -> None:
+    """Before the interpreter exits (review m2): a standard stream whose reader went away still holds the text that could not
+    be written, and the interpreter's last flush of it would fail and turn the exit code into 120. Such a stream's descriptor
+    is pointed at the null device, so the flush succeeds and the guard exits with its own code (the server's)."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            with contextlib.suppress(OSError, ValueError):
+                null = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(null, stream.fileno())
+                finally:
+                    os.close(null)
+
+
 def main(argv: Sequence[str]) -> int:
     """`spellwarden guard`: `argv` is the words after `guard`. Usage errors exit 2 before anything starts."""
+    try:
+        return _main(argv)
+    finally:
+        _settle_streams()
+
+
+def _main(argv: Sequence[str]) -> int:
     parsed = guardline.parse_guard_args(list(argv))
     if isinstance(parsed, guardline.GuardUsage):
         if parsed.help:
             sys.stdout.write(HELP)
             sys.stdout.flush()
             return 0
-        print(f"{PREFIX}error: {escape.terminal(parsed.message)}\nusage: {guardline.USAGE}", file=sys.stderr, flush=True)
+        write_line(sys.stderr, f"{PREFIX}error: {escape.terminal(parsed.message)}\nusage: {guardline.USAGE}")
         return 2
     # The client's input is read through the raw file, never the buffered reader: the copying thread may still be waiting
     # on it when the server ends, and a daemon thread holding the buffered reader's lock makes the interpreter abort at exit.

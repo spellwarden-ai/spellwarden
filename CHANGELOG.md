@@ -161,7 +161,19 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   reads, changes or logs a tool call, a tool result, a prompt body or a resource's contents. A lock it cannot read is exit 2
   before the server starts; otherwise the guard exits with the server's code (a signal `n` as `128 + n`). A `tools`,
   `prompts`, `resources` or `resourceTemplates` member that is not an array, or an `instructions` member that is not a text,
-  is removed from the message with a line in the log, never passed.
+  is removed from the message with a line in the log, never passed. A server line holding a raw carriage return anywhere but
+  directly before its final newline is dropped: a client that ends a line at a lone carriage return (Python's text mode, Node's
+  `readline`) would read what stands between two of them as a message the guard never checked (review M1). A result member
+  whose name differs from one of those five only in case (`Tools`) is removed, and a message with a top-level member whose name
+  differs from a JSON-RPC member's only in case (`Result`, `ID`) is dropped, since Go and .NET clients may match names without
+  regard to case (review M2); a name with a character outside ASCII counts when a letter folds on its own to the member's
+  (`ı`, `ſ`, the Kelvin sign) or it differs only in accents, a dotted `İ` or full-width letters.
+- On Windows the guard starts the server in a job object that ends it, and every process it started, when the guard ends
+  however it ends, so a client that kills the guard no longer orphans the server; a server's exit code above 2**31 - 1 (an
+  NTSTATUS such as `0xC000013A`) is passed so that Windows reports the same code (review m6).
+- The guard's log lines go to standard error only: with standard error closed they are not written (they went into the
+  client's messages), and a reader of standard error that went away no longer stops the session (the `tools/list` answer
+  never came and the guard exited 120); a client that stops reading ends the session with the server's exit code (review m2).
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
@@ -170,13 +182,26 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   hashes given with the wrong type (a description that is not a text) is unreadable, withheld by the guard and refused by the
   approval. It asks only for the lists of the capabilities the server
   declares and pins a kind it does not declare as an empty list, so a prompts-only or resources-only server can be approved and
-  the guard withholds any definition of an undeclared kind. It checks the words the client starts, references expanded, and
-  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one). It is all or nothing
-  and prints what is new or changed.
+  the guard withholds any definition of an undeclared kind; a server that declares `resources` and answers
+  `resources/templates/list` with `-32601` (method not found) has its templates pinned as an empty list the same way, where the
+  approval failed before (review M3). It checks the words the client starts, references expanded, and
+  refuses a `${...}` reference that makes or changes a guard line (the value of `--lock` may hold one), and a guard line whose
+  `--lock` is not the repository's `.spellwarden/lock.json`, which it writes, naming both paths (review m4). It is all or nothing
+  and prints what is new or changed: each definition's name and description, a tool's input schema, a prompt's arguments, a
+  resource's name and MIME type and the members the probe does not compare, as compact JSON, at most 2,000 characters of each
+  part with the count of the rest,
+  so a change of the input schema alone is no longer approved unseen (review M4); a name is shown up to 200 characters, with
+  the count of the rest, and an approval whose lock would be larger than the 10 MiB any reader takes fails and writes nothing,
+  where it wrote a lock no command could read (review m3).
+- A pin key holding a lone surrogate makes the lock unreadable for every command (exit 2 with one line), where the guard
+  ended with a traceback and `lock --check`, `lock` and `scan --locked` with an internal error (review m1).
 - A scanner older than 1.31.0 refuses a lock that holds an `mcp-tools` item of format 2 (exit 2). `lock --probe` still writes
   format 1, so a team that does not use the guard sees no change.
-- `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed); no notice or error code is
-  new, and the report and the upload do not change.
+- `scan --probe --locked` says `tools_not_compared` for a stdio server's pin (it is never probed), and the upload does not
+  change. New notice `guard_not_read`: one per server entry that starts spellwarden guard in a form the scanner does not read
+  through (`uvx spellwarden guard`, `python -m spellwarden_cli guard`, another spelling of the name), saying how to write it
+  as a guard line; with `--osv` or `--osv-db` what such an entry launches is counted as not checked, never looked up as if read
+  whole (review m5).
 - The configuration rules (`SW-CFG-003`, `SW-CFG-015` and the packages a server launches) and the connected registry gate's
   command identity read the command inside a guard line (`spellwarden guard ... -- npx -y pkg@1.2.3` is judged as `npx -y
   pkg@1.2.3`); a guard started through another program is judged as that program. A guard line is an entry whose command is

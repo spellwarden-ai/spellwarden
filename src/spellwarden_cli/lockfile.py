@@ -34,7 +34,7 @@ from spellwarden_scan import RuleSet, __version__, canonical_sha256, toolhash
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.model import PluginSource
 
-from spellwarden_cli import commands, discover, escape, files
+from spellwarden_cli import commands, discover, escape, files, lockread
 from spellwarden_cli.baseline import BASELINE_PATH
 from spellwarden_cli.discover import Discovery
 from spellwarden_cli.lockread import KINDS  # noqa: F401 (re-exported: tests/cli/test_lockfile.py reads lockfile.KINDS)
@@ -454,19 +454,29 @@ def cmd_lock(args: argparse.Namespace) -> int:
         print("\n".join(describe(state)))
         return 0 if state.status == "ok" else 3
     pins = _stored_pins(root)
+    approval = None
     if args.approve:
         from spellwarden_cli import approve  # here, not at the top: only --approve starts a server
 
         try:
-            pins.update(approve.approve(found, args.approve, root, os.environ, release=__version__, stored=pins))
+            approval = approve.approve(found, args.approve, root, os.environ, release=__version__, stored=pins)
         except approve.ApprovalError as exc:
             return _approval_failed(exc)
+        pins.update(approval.pins)
     if args.probe:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         pins = probe_pins(found, pins, now_iso=now_iso)
     computed = with_pins(computed, pins.values())
+    data = render_lock(computed)
+    if approval is not None:
+        limit = lockread.LOCK_MAX_BYTES
+        if len(data) > limit:  # 1.31.0 review m3: a lock no command can read is never written
+            return commands.fail(f"the lock with these approvals would be {len(data):,} bytes, more than {limit:,} bytes, the "
+                                 "largest lock file the guard and the lock commands read; the approval failed and "
+                                 f"{LOCK_PATH} was not written (a lock file already there is left as it was)")
+        approval.show()
     try:
-        commands.write_in_root(root, LOCK_PATH, render_lock(computed))
+        commands.write_in_root(root, LOCK_PATH, data)
     except (commands.CommandError, OSError) as exc:
         return commands.fail(str(exc))
     print(f"Wrote {LOCK_PATH} with {len(computed['items'])} items.")

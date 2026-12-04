@@ -120,7 +120,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         "framework_declaration_computed",
         # 1.31.0: the dependency lookup of --osv and --osv-db, and the SW-DEP findings the upload leaves out
         "osv_fork_disabled", "osv_lookup_incomplete", "osv_record_unread", "osv_not_looked_up", "osv_db_age",
-        "dependency_findings_not_uploaded")
+        "dependency_findings_not_uploaded",
+        # 1.31.0 (review m5): a guard the scanner does not read through
+        "guard_not_read")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",

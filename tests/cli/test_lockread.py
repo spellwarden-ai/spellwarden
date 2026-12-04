@@ -68,3 +68,22 @@ def test_the_reader_imports_the_standard_library_paths_and_pins_only():
             names.update(f"{node.module}.{alias.name}" for alias in node.names)
     outside = {name for name in names if name.split(".")[0] not in sys.stdlib_module_names}
     assert outside <= {"spellwarden_scan", "spellwarden_scan.pins", "spellwarden_cli", "spellwarden_cli.paths"}
+
+
+def test_a_pin_key_with_a_lone_surrogate_makes_the_lock_unreadable_for_every_lock_command(tmp_path, run_cli):
+    """1.31.0 review m1: `lock --check`, `scan --locked` and `lock` read such a lock as unreadable (exit 2 with one line, or,
+    for `lock`, a warning and a lock written again), never as an internal error."""
+    import json as _json
+
+    item = {"kind": "mcp-tools", "path": ".mcp.json#orders", "format": 2, "kinds": {"tools": "0" * 64},
+            "items": {"tools": [["tool:\ud800", "0" * 64]]}}
+    (tmp_path / ".spellwarden").mkdir()
+    (tmp_path / ".spellwarden" / "lock.json").write_text(_json.dumps({"lock_version": 1, "items": [item]}), encoding="utf-8")
+    with pytest.raises(lockread.LockUnreadable):
+        lockread.read_lock(str(tmp_path))
+    code, _out, err = run_cli(["lock", "--check", str(tmp_path)])
+    assert code == 2 and "internal error" not in err and "holds an mcp-tools item" in err, err
+    code, out, err = run_cli(["scan", "--locked", "--format", "json", str(tmp_path)])
+    assert code == 2 and "crash" not in out and "lock_unreadable" in out, (out, err)
+    code, _out, err = run_cli(["lock", str(tmp_path)])
+    assert code == 0 and "internal error" not in err, err

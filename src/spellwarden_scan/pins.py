@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from spellwarden_scan import mcp_entries, toolhash
+from spellwarden_scan.jcs import JcsError
 
 PIN_KIND = "mcp-tools"
 FORMATS = (1, 2)
@@ -32,6 +33,7 @@ OBJECT_KINDS = ("tools", "prompts", "resources", "resource_templates")
 _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info, "resources": mcp_entries.resource_info,
              "resource_templates": mcp_entries.template_info}
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class PinError(ValueError):
@@ -64,6 +66,8 @@ def _sorted_pairs(path: str, kind: str, value: object, member: str) -> tuple[tup
         if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair)
                 and _key_of(kind, pair[0]) and _SHA256.fullmatch(pair[1])):
             raise PinError(f"the {kind} {member} of {path} hold an entry that is not a [key, sha256] pair of that kind")
+        if _SURROGATE.search(pair[0]):  # 1.31.0 review m1: no definition read gives such a key, and JCS cannot encode it
+            raise PinError(f"the {kind} {member} of {path} hold a key with a lone surrogate")
         pairs.append((pair[0], pair[1]))
     if pairs != sorted(pairs):
         raise PinError(f"the {kind} {member} of {path} are not sorted by key and hash")
@@ -72,7 +76,11 @@ def _sorted_pairs(path: str, kind: str, value: object, member: str) -> tuple[tup
 
 def _pairs(path: str, kind: str, value: object, expected: str) -> tuple[tuple[str, str], ...]:
     pairs = _sorted_pairs(path, kind, value, "items")
-    if toolhash.pairs_hash(pairs) != expected:
+    try:
+        digest = toolhash.pairs_hash(pairs)
+    except JcsError as exc:  # review m1: a refusal of the hash is a pin that cannot be used, for every reader
+        raise PinError(f"the {kind} items of {path} cannot be hashed") from exc
+    if digest != expected:
         raise PinError(f"the {kind} items of {path} do not give its kind hash")
     return pairs
 

@@ -9,7 +9,10 @@
   guard and the approval, which is stricter than the probe.
 - The messages. `read_message` is the one JSON boundary of the guard and the approval: strict JSON (a duplicate key, `NaN`,
   `Infinity`, `-Infinity` and a number too large for a double refused, as is anything not UTF-8 or nested too deep for the
-  parser), and a lone surrogate read as U+FFFD, as the probe's `_loads` reads it."""
+  parser), and a lone surrogate read as U+FFFD, as the probe's `_loads` reads it. A line holding a raw carriage return
+  anywhere but directly before its final newline is refused too (1.31.0 review M1): a CR is JSON whitespace, and a client
+  that ends a line at a lone CR (Python's text mode, Node's `readline`, Java's `readLine`) would read the text between two of
+  them as a message of its own, which the guard never read as one."""
 from __future__ import annotations
 
 import json
@@ -47,6 +50,7 @@ NOT_JSON = "not JSON"
 DUPLICATE_KEY = "a duplicate key"
 BAD_NUMBER = "a number JSON does not allow"
 TOO_DEEP = "too deep"
+CARRIAGE_RETURN = "a carriage return inside the message"  # 1.31.0 review M1
 
 
 def _cut(text: str, limit: int | None) -> str:
@@ -212,7 +216,11 @@ def read_message(data: bytes) -> tuple[object, str | None]:
     """`(value, None)` for one line of strict JSON (surrounding whitespace allowed), else `(None, reason)` with one of the
     reasons above. Never raises for any bytes. Two equal keys in one object are refused, because a client's parser may keep
     the last where this one would keep the first: a message the guard has not read the way the client reads it is never
-    passed."""
+    passed. A raw carriage return anywhere but in a final `\r\n` is refused (CARRIAGE_RETURN): the other characters a client
+    may end a line at are not JSON whitespace, so they are refused as not JSON or stand inside a string, where no text between
+    two of them is a message (review M1)."""
+    if b"\r" in (data[:-2] if data.endswith(b"\r\n") else data):
+        return None, CARRIAGE_RETURN
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:

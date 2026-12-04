@@ -181,3 +181,33 @@ def test_the_verdict_with_whole_definitions_tells_another_member_from_a_compared
     assert verdict({**tools[0], "annotations": {"readOnlyHint": False}}) == pins.OTHER
     assert verdict({**tools[0], "description": "Mails."}) == pins.CHANGED
     assert verdict({"name": "archive_order"}) == pins.NEW
+
+
+SURROGATE_ITEM = {"kind": "mcp-tools", "path": ".mcp.json#orders", "format": 2, "kinds": {"tools": "0" * 64},
+                  "items": {"tools": [["tool:\ud800", "0" * 64]]}}
+
+
+def test_a_pin_key_holding_a_lone_surrogate_is_refused_with_pin_error():
+    """1.31.0 review m1: `toolhash.pairs_hash` raised `JcsError` (a ValueError, not a PinError) for such a key, and every lock
+    reader crashed on it; the key is refused as a pin that cannot be used."""
+    with pytest.raises(pins.PinError, match="lone surrogate"):
+        pins.parse_pin(SURROGATE_ITEM)
+    good = item_of()
+    good["definitions"] = {"tools": [["tool:\udfff", "0" * 64]]}
+    with pytest.raises(pins.PinError):
+        pins.parse_pin(good)
+    document = json.dumps({"lock_version": 1, "items": [SURROGATE_ITEM]}).encode()
+    with pytest.raises(pins.PinError):
+        pins.read_pins(document)
+
+
+def test_a_jcs_refusal_while_reading_a_pin_is_a_pin_error(monkeypatch):
+    from spellwarden_scan.jcs import JcsError
+
+    def refuse(_pairs):
+        raise JcsError("string")
+
+    item = item_of()
+    monkeypatch.setattr(toolhash, "pairs_hash", refuse)
+    with pytest.raises(pins.PinError):
+        pins.parse_pin(item)
