@@ -182,14 +182,25 @@ def _string(node) -> str:
     return "".join(parts)
 
 
+def _specifier(node) -> str | None:
+    """A module written as one literal: a string, or a template literal without a substitution (review F2)."""
+    if node.type == "string":
+        return _string(node)
+    if node.type == "template_string" and not any(child.type == "template_substitution" for child in node.children):
+        return "".join(_text(child) if child.type == "string_fragment" else _unescape(_text(child))
+                       for child in node.children if child.type in ("string_fragment", "escape_sequence"))
+    return None
+
+
 def _module_of(call) -> str | None:
-    """The module a `require("m")` or `import("m")` call names, when it is one literal string."""
+    """The module a `require("m")` or `import("m")` call names, when it is one literal (comments beside it skipped: the
+    bundlers' magic comments, review F2)."""
     function = call.child_by_field_name("function")
     arguments = call.child_by_field_name("arguments")
     if function is None or arguments is None or not (function.type == "import" or _text(function) == "require"):
         return None
-    named = arguments.named_children
-    return _string(named[0]) if len(named) == 1 and named[0].type == "string" else None
+    named = [child for child in arguments.named_children if child.type != "comment"]
+    return _specifier(named[0]) if len(named) == 1 else None
 
 
 def _walk(root):
@@ -307,6 +318,14 @@ class _Module:
                             name, alias = spec.child_by_field_name("name"), spec.child_by_field_name("alias")
                             export = _string(name) if name.type == "string" else _text(name)
                             self._origin(_text(alias or name), framework or module, export)
+            for clause in (child for child in node.children if child.type == "import_require_clause"):
+                # TypeScript `import agents = require("@openai/agents")`: the name is the whole module (review F2)
+                source = clause.child_by_field_name("source")
+                module = _string(source) if source is not None else ""
+                framework = framework_of(module)
+                self.imports = self.imports or framework is not None
+                for name in (part for part in clause.named_children if part.type == "identifier"):
+                    self._origin(_text(name), framework or module, None)
         elif kind == "variable_declarator":
             name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
             required = _unwrap(value)
@@ -1253,8 +1272,10 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
                 call, form = wrong[0]
                 return E.refused("error_region", _line(call), f"{form} is called without `new` in a file the parser could not "
                                                               "read whole")
-        if not module.imports:
+        if not module.imports and not maybe:
             return E.SourceRead(imports=False, document=None, computed=())
+        # a callee with a declaration class's own name is named in the notice even when no framework import was recognised
+        # (a module of the project, a form of import this reader does not know): never passed over in silence (review F2)
         reader = _Reader(module)
         for index, (call, found) in enumerate(sorted([*declarations, *maybe], key=lambda item: item[0].start_byte)):
             if index % CHECK_EVERY == 0:
@@ -1277,4 +1298,4 @@ def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.So
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
     except _TooLarge:
         return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
-    return reader.collector.result(path, content, imports=True)
+    return reader.collector.result(path, content, imports=module.imports)

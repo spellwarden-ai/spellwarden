@@ -1,0 +1,56 @@
+"""Engine 1.31.0, the review of the framework-code reader (P6-13, findings F1 to F10), through the command: the time limit inside
+one file, the notices and errors a finding's fix gives, the lock and the items. Every repository is made by the test; hosts are
+reserved and packages fictitious."""
+from __future__ import annotations
+
+from conftest import scan_json
+from deadline_clock import Clock
+
+from spellwarden_scan import codeservers
+from spellwarden_cli import run
+
+PACKAGE_JSON = '{"name": "sw-fixture", "dependencies": {"@openai/agents": "^0.3.0"}}\n'
+PYPROJECT = '[project]\nname = "sw-fixture"\nversion = "0.1.0"\ndependencies = ["openai-agents>=0.26"]\n'
+
+
+def test_f1_the_time_limit_stops_a_slow_file_while_it_is_read(make_repo, tmp_path, monkeypatch, run_cli):
+    # a file with no call, whose reading took seconds to hours before F1 while the clock was read three times in it
+    deep = 'import { MCPServerStdio } from "@openai/agents";\nfunction f(x) {' + "{" * 400 + "return x;" * 400 + "}" * 400 + "}\n"
+    clock = Clock()
+    monkeypatch.setattr(run, "CLOCK", clock)
+    real = codeservers.read_source
+
+    def slow(path, content, **options):
+        if path == "deep.js":
+            clock.expire_after = clock.reads + 3  # the limit passes after three more reads of the clock, as a slow file does
+        return real(path, content, **options)
+
+    monkeypatch.setattr(codeservers, "read_source", slow)
+    repo = make_repo(tmp_path / "repo", {"package.json": PACKAGE_JSON, "deep.js": deep})
+    code, report, _, err = scan_json(run_cli, repo, None, "--time-limit", "60")
+    assert code == 2, err
+    errors = [(error["code"], error["path"]) for error in report["errors"]]
+    assert ("time_limit", "deep.js") in errors, errors
+
+
+def test_f2_a_magic_comment_import_is_read_and_a_project_class_is_named(make_repo, tmp_path, run_cli):
+    agent = ('const { MCPServerStdio } = await import(/* webpackChunkName: "agents" */ "@openai/agents");\n'
+             'export const fs = new MCPServerStdio({ name: "fs", command: "npx", args: ["-y", "sw-fixture-unpinned"] });\n')
+    code, report, _, err = scan_json(run_cli, make_repo(tmp_path / "js", {"package.json": PACKAGE_JSON, "a.mjs": agent}))
+    assert code == 0, err  # a medium finding passes the default gate
+    assert {(f["rule_id"], f["item"]) for f in report["findings"]} == {("SW-CFG-003", "a.mjs#fs")}
+    python = 'from app.servers import MCPServerStdio\ns = MCPServerStdio(params={"command": "npx", "args": ["-y", "x"]})\n'
+    code, report, _, err = scan_json(run_cli, make_repo(tmp_path / "py", {"pyproject.toml": PYPROJECT, "agent.py": python}))
+    notices = [(n["code"], n["message"]) for n in report["notices"]]
+    assert ("framework_declaration_computed", "agent.py:2 MCPServerStdio: not judged, computed at run time (a variable, a call "
+            "or a parameter): the declaration class") in notices, notices
+    assert "no_agent_content" not in {code for code, _ in notices}
+
+
+def test_f2_a_file_that_names_only_a_declaration_class_and_does_not_parse_is_unreadable(make_repo, tmp_path, run_cli):
+    broken = "from app.servers import MCPServerStdio\n\ndef broken(:\n    pass\n"
+    code, report, _, err = scan_json(run_cli, make_repo(tmp_path / "py", {"pyproject.toml": PYPROJECT, "agent.py": broken}))
+    assert code == 2, err
+    [error] = [e for e in report["errors"] if e["code"] == "unreadable"]
+    assert error["path"] == "agent.py" and error["message"].startswith("names the declaration class MCPServerStdio but does "
+                                                                       "not parse under Python")

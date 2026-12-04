@@ -78,7 +78,8 @@ def _this_and(after: int) -> str:
 
 def unread_message(module: str, result: SourceRead) -> str:
     """The message of the error `unreadable` for a candidate that names `module` in an import and was not read (spec 6.2)."""
-    lead = f"names {module} in an import but"
+    lead = f"names the declaration class {module} but" if module in codeservers.CLASS_NAMES else \
+        f"names {module} in an import but"
     line = f", line {result.error_line}" if result.error_line is not None else ""
     if result.error == "not_utf8":
         return (f"{lead} is not UTF-8 text; its MCP servers were not read, so the scan is incomplete: save it as UTF-8, or "

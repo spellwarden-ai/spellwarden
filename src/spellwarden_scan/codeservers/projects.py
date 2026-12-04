@@ -33,6 +33,16 @@ _JSON_ESCAPE = re.compile(r"\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a
 _JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))")
 _JS_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r": "", "\r\n": "",
               "\u2028": "", "\u2029": ""}
+# The declaration classes' own names (review F2): a file that holds one passes the pre-filter too, so a call of the class
+# imported through a module of the project is named in the notice, never passed over. No word boundary is asked for (a superset;
+# in a notebook the escape `\n` stands against the word).
+PYTHON_CLASS_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerSse", "MCPServerStreamableHttp",
+                      "HostedMCPTool")
+JS_CLASS_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE",
+                  "hostedMcpTool")
+CLASS_NAMES = frozenset((*PYTHON_CLASS_NAMES, *JS_CLASS_NAMES))
+_PYTHON_CLASS = re.compile(b"|".join(name.encode() for name in PYTHON_CLASS_NAMES))
+_JS_CLASS = re.compile(b"|".join(name.encode() for name in JS_CLASS_NAMES))
 _JS_IMPORT = re.compile(rb"""(['"])(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^'"\n]*)?\1"""
                         rb"""|`(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^`$\n]*)?`""")
 
@@ -140,24 +150,37 @@ def _js_named(content: bytes) -> str | None:
     return None if match is None else (match.group(2) or match.group(3)).decode()
 
 
+def _class_named(pattern: re.Pattern[bytes], *texts: bytes | None) -> str | None:
+    for text in texts:
+        match = pattern.search(text) if text is not None else None
+        if match is not None:
+            return match.group(0).decode()
+    return None
+
+
 def framework_module_named(path: str, content: bytes) -> str | None:
-    """The framework module a candidate's text names in a possible import (the pre-filter of spec 6.1), None when it names none:
-    then the file is not parsed. The text is searched as it is and, when it holds a letter outside ASCII or an escape, once more
-    as the parser reads it (r1:F5): Python's identifiers NFKC-normalised, a notebook's JSON escapes undone, a JS/TS string's
-    escapes undone. Each search is linear in the file's size."""
+    """The framework module a candidate's text names in a possible import (the pre-filter of spec 6.1), else a declaration
+    class's own name the text holds (`CLASS_NAMES`, review F2), None when it holds neither: then the file is not parsed. The text
+    is searched as it is and, when it holds a letter outside ASCII or an escape, once more as the parser reads it (r1:F5):
+    Python's identifiers NFKC-normalised, a notebook's JSON escapes undone, a JS/TS string's escapes undone. Each search is
+    linear in the file's size."""
     lower = path.lower()
     if lower.endswith(".ipynb"):
         named = _notebook_named(content)
         second = None if named is not None else _normalised(content, json_escapes=True)
-        return named if second is None else _notebook_named(second)
+        named = named if second is None else _notebook_named(second)
+        return named or _class_named(_PYTHON_CLASS, content, second)
     if lower.endswith(PYTHON_SUFFIXES):
         named = _python_named(content)
         second = None if named is not None else _normalised(content)
-        return named if second is None else _python_named(second)
+        named = named if second is None else _python_named(second)
+        return named or _class_named(_PYTHON_CLASS, content, second)
     named = _js_named(content)
-    if named is not None or b"\\" not in content:
+    if named is not None:
         return named
-    return _js_named(_js_unescaped(content.decode("utf-8", "replace")).encode("utf-8", "replace"))
+    second = _js_unescaped(content.decode("utf-8", "replace")).encode("utf-8", "replace") if b"\\" in content else None
+    named = _js_named(second) if second is not None else None
+    return named or _class_named(_JS_CLASS, content, second)
 
 
 def may_import_framework(path: str, content: bytes) -> bool:

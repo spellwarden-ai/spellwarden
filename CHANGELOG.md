@@ -131,6 +131,14 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   tree is nested more than 4,096 levels deep is unread (`unreadable`, too deep to read).
 - A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
   notice `no_agent_content` no longer stands beside it.
+- A call of a declaration class's own name whose class the file does not resolve to a framework import is named in
+  `framework_declaration_computed` with the field `the declaration class` whether or not the file imports a framework itself
+  (`from app.servers import MCPServerStdio`, `import { MCPServerStdio } from "./servers"`): a file that holds such a name now
+  passes the import pre-filter, and one that then does not parse is `unreadable` ("names the declaration class ... but").
+  Before the review such a file without a framework import gave "No agent content found". `require` and `import()` skip a
+  comment beside the module (the bundlers' magic comments, `import(/* webpackChunkName: "agents" */ "@openai/agents")`) and
+  read a template literal without a substitution as the module, and TypeScript's `import agents = require("@openai/agents")`
+  is read; each of these was a file read as holding no framework import.
 
 ### P6-11: exports for runtime wrappers
 

@@ -734,8 +734,6 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
             warnings.simplefilter("ignore")
             tree = ast.parse(text, filename=path)
         module = _Module(tree, deadline)
-        if not module.imports:
-            return E.SourceRead(imports=False, document=None, computed=())
         reader = _Reader(module, line_of)
         calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)),
                        key=lambda node: (node.lineno, node.col_offset))
@@ -745,7 +743,8 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
             form = module.form(call.func)
             if form is not None:
                 reader.declaration(call, *form)
-            elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over
+            elif forms := module.possible_forms(call.func):  # the class is known at run time only: named, never passed over,
+                # also in a file with no framework import (`from app.servers import MCPServerStdio`, review F2)
                 reader.collector.add("", " or ".join(sorted(forms)), line_of(call.lineno), [], ["the declaration class"])
     except (SyntaxError, ValueError) as exc:
         line = getattr(exc, "lineno", None)
@@ -757,4 +756,4 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
         return E.refused("time_limit", None, "the scan's time limit was reached while this file was read")
     except _TooLarge:
         return E.refused("too_deep", None, f"its values expand through names to more than {MAX_VALUE_ITEMS:,} items")
-    return reader.collector.result(path, content, imports=True)
+    return reader.collector.result(path, content, imports=module.imports)

@@ -99,13 +99,18 @@ def test_the_pre_filter_reads_one_long_line_of_import_words_in_linear_time():
 
 @pytest.mark.parametrize(("path", "text"), [
     ("a.py", "import os\nprint('hello')\n"),
-    ("a.py", "from myapp.mcp import MultiServerMCPClient\n"),  # a re-export through a project module is not followed
     ("a.ts", 'import x from "@openai/agentsx";\n'),
     ("a.ts", "const m = `@openai/agents/${name}`;\n"),
 ])
 def test_the_pre_filter_passes_no_file_that_names_no_framework_module(path, text):
     assert codeservers.framework_module_named(path, text.encode()) is None
     assert not codeservers.may_import_framework(path, text.encode())
+
+
+def test_the_pre_filter_passes_a_file_that_holds_a_declaration_class_name():
+    # review F2: a re-export through a project module is not followed, so the call of the class is named in the notice
+    assert codeservers.framework_module_named("a.py", b"from myapp.mcp import MultiServerMCPClient\n") == "MultiServerMCPClient"
+    assert codeservers.framework_module_named("a.ts", b'import { hostedMcpTool } from "./tools";\n') == "hostedMcpTool"
 
 
 def test_unnamed_declarations_are_numbered_per_form_and_a_taken_name_gets_a_suffix():
