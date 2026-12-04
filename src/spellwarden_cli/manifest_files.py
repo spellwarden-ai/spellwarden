@@ -337,23 +337,46 @@ def other_ecosystem(path: str) -> str | None:
     return None if found is None or vendored(path) else found[0]
 
 
-def _other_ecosystems(every: Collection[str]) -> tuple[tuple[str, str], ...]:
+_DEADLINE_EVERY = 1000  # `_other_ecosystems` reads the deadline after each this many files of each pass
+
+
+def _other_ecosystems(every: Collection[str], deadline: Deadline | None = None) -> tuple[tuple[str, str], ...]:
     """The files of `every` of an ecosystem the lookup does not read, `(path, words)` in path order. A file below a copy
     directory of its own ecosystem (`vendor`, `target`, `deps`, ...) is hidden only when a file of the same ecosystem stands in
     a directory above that copy directory, at any level (review F2): that manifest governs the copy and is named itself. With
     none above, the copy is named, so third-party code with no root manifest, and a first-party project that happens to sit in a
-    directory named `vendor` or `target`, are never silently left out."""
-    found = {path: ecosystem for path in every if not vendored(path) and (ecosystem := _ecosystem_of(path)) is not None}
-    directories: dict[str, set[str]] = {}
+    directory named `vendor` or `target`, are never silently left out.
+    Linear in the paths' length (security hook on F2): the directories holding a file of each ecosystem form a tree of
+    segments, and each path walks it once, segment by segment, remembering whether such a directory was passed; a copy segment
+    hides the file iff one was. The deadline is read after every `_DEADLINE_EVERY` files of each pass (`_Expired`)."""
+    found: dict[str, tuple[str, frozenset[str]]] = {}
+    for index, path in enumerate(every):
+        if index and index % _DEADLINE_EVERY == 0:
+            _check(deadline)
+        if not vendored(path) and (ecosystem := _ecosystem_of(path)) is not None:
+            found[path] = ecosystem
+    trees: dict[str, dict] = {}  # per ecosystem: segment -> subtree; the key None marks a directory holding one of its files
     for path, (words, _copies) in found.items():
-        directories.setdefault(words, set()).add(posixpath.dirname(path))
+        node = trees.setdefault(words, {})
+        for segment in path.split("/")[:-1]:
+            node = node.setdefault(segment, {})
+        node[None] = True
     named = []
-    for path in sorted(found):
+    for index, path in enumerate(sorted(found)):
+        if index and index % _DEADLINE_EVERY == 0:
+            _check(deadline)
         words, copies = found[path]
-        segments = path.split("/")[:-1]
-        held = directories[words]
-        if not any(segment in copies and any("/".join(segments[:above]) in held for above in range(index + 1))
-                   for index, segment in enumerate(segments)):
+        node = trees[words]
+        governed = None in node
+        hidden = False
+        for segment in path.split("/")[:-1]:
+            if governed and segment in copies:
+                hidden = True
+                break
+            if node is not None:
+                node = node.get(segment)
+                governed = governed or (node is not None and None in node)
+        if not hidden:
             named.append((path, words))
     return tuple(named)
 
@@ -367,8 +390,6 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
     every `package.json` not yet placed counts as one without a lock. `links` (1.31.1 review F1): the symbolic links of the file
 set, never followed here; one named like a file of an ecosystem the lookup does not read is named like a regular file."""
     every = set(paths) | set(too_large)
-    # by name only: nothing is read, so no cap of the reads and no deadline applies; a link too, wherever it leads (review F1)
-    others = _other_ecosystems(every | set(links))
     locked = {path: python_locks(path, every) for path in paths if is_manifest(path)}
     oversize = {path for path in too_large if is_manifest(path)}
     declared: dict[str, Callable[..., bool] | None] = {}
@@ -376,6 +397,11 @@ set, never followed here; one named like a file of an ecosystem the lookup does 
     candidates = sorted(path for path in every if posixpath.basename(path) == "package.json" and not vendored(path))
     chosen = sorted(locked)
     lockless: list[str] = []
+    try:  # by name only, nothing is read; a link too, wherever it leads (review F1); under the deadline (security hook on F2)
+        others = _other_ecosystems(every | set(links), deadline)
+    except _Expired:
+        return ManifestCollection(oversize=oversize, lockless=tuple(candidates), unread=len(chosen) + len(oversize),
+                                  errors=(Notice("time_limit", "", _TIME.format(left="they were")),))
     for index, path in enumerate(candidates):
         try:
             _check(deadline)

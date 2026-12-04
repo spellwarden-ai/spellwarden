@@ -118,6 +118,33 @@ def test_f2_a_manifest_beside_or_below_the_copy_directory_does_not_hide_it():
                                                                  "vendor/y/go.mod"]
 
 
+
+def test_f2_the_copy_test_is_linear_in_path_depth():
+    """Security hook on F2: 5,000 files 200 directories deep, every directory a copy directory and no manifest above, are
+    decided in one walk of each path (the first form joined every prefix again for every copy segment)."""
+    import time
+
+    from spellwarden_cli import manifest_files
+
+    paths = {f"d{index}/" + "vendor/" * 199 + "go.mod" for index in range(5000)}
+    paths |= {f"e{index}/" + "x/" * 100 + "go.mod/" + "vendor/" * 99 + "go.mod" for index in range(5000)}  # held dirs on the way
+    started = time.monotonic()
+    found = manifest_files.collect(paths, lambda _path: None, ())
+    elapsed = time.monotonic() - started
+    assert len(found.other_ecosystems) == 10_000 and found.errors == ()
+    assert elapsed < 5.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1")), elapsed  # the first form: 96 s
+
+
+def test_f2_the_copy_test_stops_at_the_deadline():
+    from spellwarden_scan.deadline import Deadline
+
+    from spellwarden_cli import manifest_files
+
+    files = {f"svc{index}/go.mod" for index in range(2500)} | {"package.json"}  # read after each 1,000 files of a pass
+    found = manifest_files.collect(files, lambda _path: None, (), deadline=Deadline.after(0))
+    assert [error.code for error in found.errors] == ["time_limit"] and found.other_ecosystems == ()
+    assert found.lockless == ("package.json",)
+
 # --- F3: names are compared without case ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("name", "words"), [("GO.MOD", "Go modules"), ("Cargo.TOML", "Rust crates"), ("gemfile", "Ruby gems"),
