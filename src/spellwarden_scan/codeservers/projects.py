@@ -4,6 +4,7 @@ its framework. Pure."""
 from __future__ import annotations
 
 import io
+import json
 import re
 import tokenize
 import unicodedata
@@ -215,6 +216,36 @@ def _class_named(pattern: re.Pattern[bytes], *texts: bytes | None) -> str | None
     return None
 
 
+def _notebook_sources(content: bytes) -> bytes | None:
+    """The code cells' sources of a notebook, JSON-decoded and joined, as UTF-8; None when the bytes are no JSON object with a
+    list of cells (the reader then refuses the notebook if it is a candidate at all)."""
+    try:
+        document = json.loads(content)
+    except (ValueError, RecursionError):
+        return None
+    cells = document.get("cells") if isinstance(document, dict) else None
+    if not isinstance(cells, list):
+        return None
+    parts: list[str] = []
+    for cell in cells:
+        source = cell.get("source") if isinstance(cell, dict) else None
+        if isinstance(source, str):
+            parts.append(source)
+        elif isinstance(source, list):
+            parts.extend(item for item in source if isinstance(item, str))
+        parts.append("\n")
+    return "".join(parts).encode("utf-8", "surrogatepass")
+
+
+def _source_named(text: bytes) -> str | None:
+    """The framework module or declaration class decoded source text names, searched as Python and as JavaScript."""
+    second = _normalised(text)
+    named = _python_named(text) or (_python_named(second) if second is not None else None) or _js_named(text)
+    if named is None and b"\\" in text:
+        named = _js_named(_js_unescaped(text.decode("utf-8", "replace")).encode("utf-8", "replace"))
+    return named or _class_named(_PYTHON_CLASS, text, second) or _class_named(_JS_CLASS, text, second)
+
+
 def framework_module_named(path: str, content: bytes) -> str | None:
     """The framework module a candidate's text names in a possible import (the pre-filter of spec 6.1), else a declaration
     class's own name the text holds (`CLASS_NAMES`, review F2), None when it holds neither: then the file is not parsed. The text
@@ -223,10 +254,14 @@ def framework_module_named(path: str, content: bytes) -> str | None:
     linear in the file's size."""
     lower = path.lower()
     if lower.endswith(".ipynb"):
-        named = _notebook_named(content) or _js_named(content)  # a JavaScript or TypeScript kernel too (review F10)
+        named = _notebook_named(content)
         second = None if named is not None else _normalised(content, json_escapes=True)
         named = named if second is None else _notebook_named(second)
-        return named or _class_named(_PYTHON_CLASS, content, second)
+        # the cells' sources as the JSON reader decodes them, searched as Python and as JavaScript or TypeScript (a notebook of
+        # either kernel; JSON's escapes, `\"` around a module among them, undone; review F10)
+        cells = None if named is not None else _notebook_sources(content)
+        return named or (_source_named(cells) if cells is not None else None) or _class_named(_PYTHON_CLASS, content, second) \
+            or _class_named(_JS_CLASS, content, second)
     if lower.endswith(PYTHON_SUFFIXES):
         content = _python_bytes(content)  # a notebook is JSON (UTF-8); a `.py` file is read in its coding (review F3)
         named = _python_named(content)

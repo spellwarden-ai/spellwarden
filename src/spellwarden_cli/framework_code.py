@@ -84,6 +84,10 @@ def unread_message(module: str, result: SourceRead) -> str:
     if result.error == "not_utf8":
         return (f"{lead} is not UTF-8 text; its MCP servers were not read, so the scan is incomplete: save it as UTF-8, or "
                 f"{EXCLUDE}")
+    if result.error == "language_mismatch":
+        return (f"{lead} names more than one language for its cells ({result.error_detail}{line}), so which reader applies "
+                f"is not known; its MCP servers were not read, so the scan is incomplete: make its kernel and language "
+                f"fields agree, or {EXCLUDE}")
     if result.error == "language":
         return (f"{lead} is a notebook of the kernel language {result.error_detail}, which the scanner does not read (it reads "
                 f"Python, JavaScript and TypeScript notebooks); its MCP servers were not read, so the scan is incomplete: "

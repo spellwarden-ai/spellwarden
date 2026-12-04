@@ -173,9 +173,14 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - Notebooks: one whose kernel language is JavaScript or TypeScript (Deno, tslab, IJavascript) is read with the JavaScript and
   TypeScript reader, its cells joined in order and each entry at the notebook's line; one of any other language than Python is
   `unreadable`, naming the language (it was read as Python and refused with a Python syntax error). A `%%writefile` cell that
-  holds a framework import or a declaration class is named in `framework_declaration_computed` with the file it writes (cell
-  magics other than `%%time` and the like leave their cell out, which the README now says). A name in a shell line's `{expr}`
-  or `$name` (IPython evaluates them), and the names `%run -i` and `%store -r` may rebind, are computed.
+  holds a framework import or a declaration class is named in `framework_declaration_computed` with the file it writes, and so
+  is a `%%file` cell (cell magics other than `%%time` and the like leave their cell out, which the README now says). A name in
+  the `{expr}` or `$name` of a shell line, a line magic or a cell magic's line (IPython evaluates them), and the names `%run -i`
+  (options read as getopt reads them, so `-ni` too) and `%store -r` may rebind, are computed. The reader follows the kernel
+  that runs the cells: the kernel's name (mapped through the known kernels), `kernelspec.language` and `language_info.name`
+  must agree, else the notebook is `unreadable` (a hostile notebook could name TypeScript over a Python kernel), and a
+  JavaScript or TypeScript notebook holding a Python import line is `unreadable` too. The import pre-filter reads a
+  notebook's cells JSON-decoded, as Python and as JavaScript, so a `\"` or `\u0040` around a module no longer hides it.
 
 ### P6-11: exports for runtime wrappers
 

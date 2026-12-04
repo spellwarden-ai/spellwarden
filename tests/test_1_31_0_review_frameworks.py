@@ -386,3 +386,57 @@ def test_the_changelog_upgrading_note_names_large_candidate_files():
     upgrading = " ".join(text[text.index("- Upgrading: a repository with framework code"):].split("\n- ")[0].split())
     assert "over 10 MiB, most often a notebook saved with its outputs, is now the error `unreadable` (exit 2)" in upgrading
     assert "leave the file out with `exclude` in .spellwarden/config.yml" in upgrading
+
+
+def kernel_notebook(cells: list[list[str]], **metadata) -> bytes:
+    document = {"nbformat": 4, "nbformat_minor": 5, "metadata": metadata,
+                "cells": [{"cell_type": "code", "metadata": {}, "source": source, "outputs": [], "execution_count": None}
+                          for source in cells]}
+    return (json.dumps(document, indent=1) + "\n").encode("utf-8")
+
+
+PY_CELLS = [["from agents.mcp import MCPServerStdio\n",
+             'MCPServerStdio(name="s", params={"command": "npx", "args": ["-y", "x"]})\n']]
+
+
+def test_f10_the_reader_follows_the_kernel_that_runs_the_cells_and_refuses_disagreeing_languages():
+    # a Python kernel whose language fields say TypeScript: the fields disagree with what runs the cells
+    hostile = kernel_notebook(PY_CELLS, kernelspec={"name": "python3", "language": "typescript"},
+                              language_info={"name": "typescript"})
+    result = read_source("demo.ipynb", hostile)
+    assert result.error == "language_mismatch" and "python3" in result.error_detail, (result.error, result.error_detail)
+    deno = kernel_notebook([['import { MCPServerStdio } from "@openai/agents";\n',
+                             'new MCPServerStdio({ name: "s", command: "npx" });\n']],
+                           kernelspec={"name": "deno", "language": "typescript"}, language_info={"name": "typescript"})
+    assert read_source("demo.ipynb", deno).document.servers[0].name == "s"
+    custom = kernel_notebook(PY_CELLS, kernelspec={"name": "my-project-venv", "language": "python"},
+                             language_info={"name": "python"})
+    assert read_source("demo.ipynb", custom).document.servers[0].name == "s"  # a kernel name not known adds no language
+    # defence in depth: an unknown kernel name with TypeScript fields over cells holding Python imports
+    disguised = kernel_notebook(PY_CELLS, kernelspec={"name": "my-kernel", "language": "typescript"},
+                                language_info={"name": "typescript"})
+    assert read_source("demo.ipynb", disguised).error == "language_mismatch"
+
+
+def test_f10_every_magic_line_s_expanded_names_and_run_option_clusters_are_computed():
+    head = ["from agents.mcp import MCPServerStdio\n", 'ARGS = ["-y", "pinned@1.0.0"]\n']
+    tail = ['MCPServerStdio(name="s", params={"command": "npx", "args": ARGS})\n']
+    for cell in (["%env X={ARGS.append('x')}\n"], ["out = %sx echo {ARGS.append('x')}\n"], ["%run -ni other.py\n"],
+                 ["%run -in other.py\n"], ["%%bash -s {ARGS.append('x')}\n", "echo hi\n"]):
+        result = read_source("demo.ipynb", kernel_notebook([head, cell, tail]))
+        assert result.error is None and [e.args for e in result.document.servers] == [()], (cell, result.error_detail)
+    plain = read_source("demo.ipynb", kernel_notebook([head, ["%run -n other.py\n"], tail]))
+    assert [e.args for e in plain.document.servers] == [("-y", "pinned@1.0.0")]
+
+
+def test_f10_a_file_cell_magic_is_named_as_writefile_is():
+    content = kernel_notebook([["%%file agent.py\n", "from agents.mcp import MCPServerStdio\n"]])
+    assert [item.fields for item in read_source("demo.ipynb", content).computed] == [("the cell that writes agent.py",)]
+
+
+def test_f10_the_notebook_pre_filter_reads_the_cells_json_decoded():
+    escaped = kernel_notebook([['const oa = require("@openai/agents");\n']],
+                              kernelspec={"name": "deno", "language": "typescript"}).replace(b"@openai", b"\\u0040openai")
+    assert b"@openai" not in escaped and framework_module_named("demo.ipynb", escaped) == "@openai/agents"
+    quoted = kernel_notebook([['const { X } = require("@openai/agents");\n']])
+    assert framework_module_named("demo.ipynb", quoted) == "@openai/agents"
