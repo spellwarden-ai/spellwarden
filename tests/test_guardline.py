@@ -39,7 +39,7 @@ def test_help_is_its_own_answer():
     assert parse_guard_args(["--item", "i", "--", "server", "--help"]).command == ("server", "--help")
 
 
-@pytest.mark.parametrize("command", ["spellwarden", "/usr/local/bin/spellwarden", "C:\\Tools\\Spellwarden.EXE", "SPELLWARDEN"])
+@pytest.mark.parametrize("command", ["spellwarden", "/usr/local/bin/spellwarden", "C:\\Tools\\spellwarden.EXE", "spellwarden.cmd"])
 def test_a_guard_line_in_any_spelling_of_the_program(command):
     found = guard_line(command, ["guard", "--item", "i", "--", "npx", "-y", "pkg"])
     assert found == GuardArgs("i", None, ("npx", "-y", "pkg"), 5)
@@ -48,7 +48,7 @@ def test_a_guard_line_in_any_spelling_of_the_program(command):
 
 @pytest.mark.parametrize("command, args", [
     ("spellwarden", ["scan"]), ("spellwarden", ["guard", "--", "npx"]), ("npx", ["spellwarden", "guard", "--item", "i", "--", "x"]),
-    ("spellwarden-guard", ["--item", "i", "--", "x"]), ("spellwarden.cmd", ["guard", "--item", "i", "--", "x"]),
+    ("spellwarden-guard", ["--item", "i", "--", "x"]), ("SPELLWARDEN", ["guard", "--item", "i", "--", "x"]),
     ("spellwarden", []),
 ])
 def test_no_guard_line(command, args):

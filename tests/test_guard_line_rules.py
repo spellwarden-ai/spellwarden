@@ -63,8 +63,9 @@ def test_the_launched_packages_read_through_a_guard_line():
 def test_a_guard_line_has_the_identity_of_the_command_it_starts():
     inner = identity.command_identity("npx", ["-y", "orders-mcp@1.4.2"], {})
     assert inner.identity is not None
-    for program in ("spellwarden", "/usr/bin/spellwarden", "C:\\Tools\\Spellwarden.exe"):
+    for program in ("spellwarden", "/usr/bin/spellwarden", "C:\\Tools\\spellwarden.exe", "spellwarden.cmd"):
         assert identity.command_identity(program, [*GUARD, "npx", "-y", "orders-mcp@1.4.2"], {}) == inner
+    assert identity.command_identity("C:\\Tools\\Spellwarden.exe", [*GUARD, "npx", "-y", "orders-mcp@1.4.2"], {}) != inner
     assert identity.command_identity("spellwarden", ["guard", "--", "npx"], {}).reason == "unknown_launcher"
     assert identity.command_identity("spellwarden", [*GUARD, "${CMD}"], {}).reason == "unresolved"
     assert identity.command_identity("uvx", ["spellwarden", "guard", "--item", "x", "--", "npx"], {}).identity != inner.identity

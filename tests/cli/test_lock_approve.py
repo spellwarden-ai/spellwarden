@@ -163,3 +163,25 @@ def test_a_prompts_only_server_is_approved_and_each_kind_it_does_not_declare_is_
     checked = guard.check_line(late, pins.parse_pin(pin))
     assert json.loads(checked.output)["result"]["tools"] == []
     assert {entry.reason for entry in checked.withheld} == {"new"}
+
+
+@pytest.mark.parametrize("entry", [
+    {"command": "SPELLWARDEN", "args": ["guard", "--item", ITEM, "--", "MARKED"]},
+    {"command": "spellwarden guard --item " + ITEM + " -- MARKED", "args": []},
+    {"command": "uvx", "args": ["spellwarden@1.31.0", "guard", "--item", ITEM, "--", "MARKED"]},
+    {"command": PY, "args": ["-m", "spellwarden_cli.__main__", "guard", "--item", ITEM, "--", "MARKED"]},
+    {"command": "sh", "args": ["-c", "spell''warden guard --item " + ITEM + " -- MARKED"]},
+])
+def test_every_spelling_of_a_guard_that_is_no_guard_line_is_refused_before_anything_starts(tmp_path, make_repo, run_cli,
+                                                                                          entry):
+    """Security flag 1: a launch the recogniser calls a hidden guard is refused, never started as an ordinary server (which
+    would have the approval pin what a guard lets through) and never read through."""
+    marker = tmp_path / "started"
+    started = f"{PY} -I {MISBEHAVING} --marker {marker}"
+    entry = json.loads(json.dumps(entry).replace("MARKED", started.replace("\\", "\\\\")))
+    if entry["command"] != "sh" and not entry["command"].startswith("spellwarden guard"):
+        entry["args"] = [*entry["args"][:-1], PY, "-I", MISBEHAVING, "--marker", str(marker)]
+    repo = repo_with(tmp_path, make_repo, {"fixture": entry})
+    code, _out, err = run_cli(["lock", "--approve", ITEM, str(repo)])
+    assert code == 2 and "starts spellwarden guard through another program" in err, err
+    assert not marker.exists() and not (repo / lockfile.LOCK_PATH).exists()

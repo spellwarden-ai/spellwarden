@@ -144,8 +144,9 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
         reason = usage.message if isinstance(usage, guardline.GuardUsage) else "it does not parse"
         raise ApprovalError(f"the guard line of {item} cannot be read ({reason})")
     elif guardline.hidden_guard(command, args):
-        raise ApprovalError(f"{item} starts spellwarden guard through another program (python -m, uvx, a shell); set "
-                            "spellwarden itself as the command, then approve again")
+        raise ApprovalError(f"{item} starts spellwarden guard through another program (python -m, uvx, a shell) or under "
+                            "another spelling of its name; set spellwarden itself as the command (any path, with .exe or "
+                            ".cmd on Windows) and guard as its first argument, then approve again")
     else:
         argv, note = [command, *args], NOT_GUARDED
     if guardline.guard_line(argv[0], argv[1:]) is not None or guardline.hidden_guard(argv[0], argv[1:]):

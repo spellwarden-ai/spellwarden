@@ -4,22 +4,41 @@
 
 `parse_guard_args` reads the words after `guard` for the guard itself: `--item ITEM` and `--item=ITEM`, `--lock PATH` and
 `--lock=PATH`, each at most once, `--help`, then a required `--` and a non-empty command, which is never parsed. `guard_words`
-and `guard_line` answer for a configured launch whether it is a guard line: its program's base name (after the last `/` or
-`\\`, `.exe` removed, any case) is `spellwarden`, its first argument is `guard`, and the rest parses. The configuration rules,
-the connected registry gate's `command_identity` and `lock --approve` then read the command after `--` as the launch.
-`hidden_guard` finds a guard started through another program (`python -m spellwarden_cli guard`, `uvx spellwarden guard`, a
-shell script) or a guard line the guard refuses: it works, or fails, when a client starts it, but the scanner does not read
-through it and `lock --approve` refuses it (decision D34)."""
+and `guard_line` answer for a configured launch whether it is a guard line: its program is the guard program
+(`is_spellwarden`: the base name after the last `/` or `\\`, one of the suffixes `.exe`, `.cmd`, `.bat`, `.ps1` and `.com`
+removed in any case, is `spellwarden` exactly as written), its first argument is `guard`, and the rest parses. The
+configuration rules, the connected registry gate's `command_identity` and `lock --approve` then read the command after `--` as
+the launch.
+
+`hidden_guard` is the fail-closed half of the same recogniser (security flag 1): the launch is no guard line, and a word names
+spellwarden in any spelling (`names_spellwarden`: any case, a Windows suffix, `spellwarden_cli` and `spellwarden_cli.__main__`
+as `python -m` runs them, a package with a version or extras as `uvx` and `pipx run` take it) and a later word is `guard`; a
+word holding a shell line (a `sh -c` script, a `cmd /c` line, a `command` of several words) is split with the scanner's own
+splitters (`spellwarden_scan.shellwords`, quotes and backslash-newlines as the shell reads them) and its words are read the
+same way, three levels deep, and a word holding the text `spellwarden` and later the word `guard` in any spelling counts too.
+Such a guard works, or fails, when a client starts it, but the scanner does not read through it, `lock --approve` refuses it
+and the registry gate gives it no identity (decision D34, amended by security flag 1): it is never read silently as an
+ordinary command, nor as a guarded one."""
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from itertools import pairwise
+
+from spellwarden_scan.shellwords import cmd_tokens, sh_tokens
 
 USAGE = "spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]..."
 _OPTIONS = ("--item", "--lock")
-_GUARD_TEXT = re.compile(r"spellwarden(?:_cli)?(?:\.exe)?[ \t]+guard(?![A-Za-z0-9_-])", re.IGNORECASE)
+PROGRAM = "spellwarden"
+# The suffixes Windows runs a program by (PATHEXT); one of them, in any case, may end the guard program's name.
+WINDOWS_SUFFIXES = (".exe", ".cmd", ".bat", ".ps1", ".com")
+# The names that start the guard when followed by `guard`: the console script and the module `python -m` runs.
+_NAMES = frozenset({PROGRAM, "spellwarden_cli", "spellwarden_cli.__main__"})
+_SPEC_END = re.compile(r"[\[\]=<>~!@;,\s]")  # where a package name ends in a requirement (`name==1.0`, `name@1.0`, `name[x]`)
+_SHELL_TEXT = re.compile(r"[\s'\"\\^`]")
+_NAME_TEXT = re.compile("spellwarden", re.IGNORECASE)
+_GUARD_WORD = re.compile(r"(?<![A-Za-z0-9_.-])guard(?![A-Za-z0-9_.-])", re.IGNORECASE)
+_SHELL_DEPTH = 3
 
 
 @dataclass(frozen=True)
@@ -71,10 +90,38 @@ def parse_guard_args(words: Sequence[str]) -> GuardArgs | GuardUsage:
     return GuardUsage("-- and the command to start are required")
 
 
+def program_name(word: str) -> str:
+    """The base name of a program word (after the last `/` or `\\`) without one of WINDOWS_SUFFIXES (in any case); the rest
+    keeps its case."""
+    name = word.replace("\\", "/").rsplit("/", 1)[-1]
+    lower = name.lower()
+    for suffix in WINDOWS_SUFFIXES:
+        if lower.endswith(suffix) and len(name) > len(suffix):
+            return name[:-len(suffix)]
+    return name
+
+
 def is_spellwarden(word: str) -> bool:
-    """Whether a program word names the `spellwarden` command: base name after the last `/` or `\\`, `.exe` removed, any case."""
-    name = word.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return (name[:-4] if name.endswith(".exe") else name) == "spellwarden"
+    """Whether a program word is the guard program: `program_name` is `spellwarden` exactly as written, so a lookalike
+    (`Spellwarden-evil`, `spellwarden.sh`) or another case (`SPELLWARDEN`, which a case-sensitive file system holds as
+    another file) is not (security flags 1 and 5: the same strict rule as the registry gate's launchers)."""
+    return program_name(word) == PROGRAM
+
+
+def names_spellwarden(word: str) -> bool:
+    """Whether a word names spellwarden in any spelling: `program_name` in any case is `spellwarden`, `spellwarden_cli` or
+    `spellwarden_cli.__main__`, read also after a leading `-m` (`python -mspellwarden_cli`), after the `=` of a long option
+    (`--spec=spellwarden==1.31.0`) and without a version or extras (`spellwarden@1.31.0`, `spellwarden[osv]==1.31.0`)."""
+    candidates = [word]
+    if word.startswith("-m") and len(word) > 2:
+        candidates.append(word[2:])
+    if word.startswith("--") and "=" in word:
+        candidates.append(word.partition("=")[2])
+    for candidate in candidates:
+        name = _SPEC_END.split(candidate, maxsplit=1)[0]
+        if program_name(name).lower() in _NAMES or program_name(candidate).lower() in _NAMES:
+            return True
+    return False
 
 
 def guard_words(words: Sequence[str]) -> GuardArgs | None:
@@ -90,14 +137,27 @@ def guard_line(command: str, args: Sequence[str]) -> GuardArgs | None:
     return guard_words([command, *args])
 
 
+def _names_then_guard(words: Iterable[str | None], depth: int) -> bool:
+    named = False
+    for word in words:
+        if word is None:  # a command separator of a shell line: the guard must follow a name in the same command
+            named = False
+            continue
+        if named and word == "guard":
+            return True
+        named = named or names_spellwarden(word)
+        if depth < _SHELL_DEPTH and _SHELL_TEXT.search(word):
+            name = _NAME_TEXT.search(word)  # the first name: a `guard` after any name follows it (linear in the word)
+            if name is not None and _GUARD_WORD.search(word, name.end()):
+                return True
+            if (_names_then_guard(sh_tokens(word, operators=True), depth + 1)
+                    or _names_then_guard(cmd_tokens(word), depth + 1)):
+                return True
+    return False
+
+
 def hidden_guard(command: str, args: Sequence[str]) -> bool:
-    """True when the launch is no guard line and still starts the guard: the word `guard` directly follows a word naming
-    `spellwarden` or the word `spellwarden_cli`, or one word (a shell's script, a `cmd /c` line) holds the text
-    `spellwarden guard` or `spellwarden_cli guard`."""
+    """True when the launch is no guard line and may still start the guard (the module docstring says how it is told)."""
     if guard_line(command, args) is not None:
         return False
-    words = [command, *args]
-    for previous, word in pairwise(words):
-        if word == "guard" and (is_spellwarden(previous) or previous.lower() == "spellwarden_cli"):
-            return True
-    return any(_GUARD_TEXT.search(word) for word in words)
+    return _names_then_guard([command, *args], 0)
