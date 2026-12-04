@@ -7,6 +7,7 @@ declare (P6-13); a repository without such code gets the report of 1.30.1 apart 
 a scan also reports known vulnerabilities and malicious packages among the npm and PyPI packages a repository pins or a server
 launches (P6-8, two new rules); without either it makes no network call and reports nothing of them. The model-assisted analyzer
 (`--analyze`) is improved and its rates are published for the first time (P5-2, analyzer version 2).
+A policy pack also exports to agentgateway v1.8.1, with the lock file's approved tools as allow rules (P6-11).
 `spellwarden guard`, set as a stdio MCP server's command, withholds every definition the lock file does not approve, and
 `spellwarden lock --approve` pins each definition a stdio server sends (P6-12).
 
@@ -123,6 +124,30 @@ launches (P6-8, two new rules); without either it makes no network call and repo
   read while one file is walked, not only before it (`read_source(..., deadline=...)` gives the error `time_limit`).
 - A framework source file that imports a framework, holds a computed declaration or could not be read is agent content: the
   notice `no_agent_content` no longer stands beside it.
+
+### P6-11: exports for runtime wrappers
+
+- New export target `agentgateway` (`EXPORT_TARGETS` gains it, last): `agentgateway/spellwarden-policies.yaml`, one
+  `mcpAuthorization` block for agentgateway v1.8.1's `mcp.policies`, with `SPELLWARDEN-README.md` and `SHA256SUMS`. While
+  SW-GW-006 is on, a `require` rule denies the destructive tool verbs of the Claude Code hooks export, in any case; SW-GW-006's
+  `targets` and `enforced_by` gain `agentgateway`.
+- `build_export(pack, target, built_at=..., mode=..., pins=None)`: `pins` are the lock file's tool pins (`read_pins(lock_bytes)`,
+  new in the package's names with `ToolPin` and `PinError`). Only `agentgateway` reads them: one `allow` rule per server with a
+  format 2 pin, naming exactly the tools that pin approves. Any other target given pins raises `ValueError`.
+- agentgateway cannot check a pin: its CEL has no Unicode normalisation, so no expression can compute `toolhash`'s hash, and
+  the export writes none. A tool changed under an approved name is stopped by `spellwarden guard` as each stdio target's
+  command; a remote target gets the allow and deny rules only. The export restricts tools only, never prompts or resources.
+- A lock file gives a remote target no allow rule: `lock --approve` approves stdio servers only, and the format 1 pin that
+  `lock --probe` writes for a remote server holds no tool names. Once the export holds one allow rule, every tool of a target
+  without a format 2 pin is denied, so build the export without pins for a gateway that also serves a remote target. Two pins
+  that name one server raise `ValueError`.
+- The release workflow's `gateway-exports` job also runs agentgateway v1.8.1, its binary checked against a recorded SHA-256, in
+  front of the fixture server approved with `lock --approve`: guarded and unchanged, guarded and changed after approval, and
+  unguarded and changed.
+- The files of the five existing export targets do not change (`tests/test_export_hashes_1_31_0.py`).
+- The README gains "Spellwarden at runtime", a table of each threat, what of Spellwarden acts against it and where, and what a
+  team still needs beside it; and says why mcp-context-protector, iron-proxy and Pipelock are not export targets, and when the
+  last two would be.
 
 ### P6-12: spellwarden guard
 
