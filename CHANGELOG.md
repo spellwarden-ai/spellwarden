@@ -295,7 +295,10 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
   the first request at temperature 0 and the retry at 1.0, so its results can differ from the measured run. The subscription
   answered 65 malicious skills, fully or in part, with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found, and
   the published rates count all 65 as not found because they are not results of the measured model. No harmless skill was
-  answered by another model. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
+  answered by another model. `measured: true` follows the model the request names: the command does not read which model the
+  endpoint answered with. 39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was
+  found; with each package counted once, detection is 63.2% (508 of 804; 59.8% to 66.4%), and the published rates keep the
+  set as the rule benchmark reads it. 32 malicious skills over the 120,000-byte bound, 24 replies without a verdict (13 `span_too_short`,
   10 `span_not_in_source`, 1 `off_schema`) and 1 failed call count as not found. The samples were written without an executable
   mode, so the measured request left out a file outside `scripts/` that has none of the script extensions even where its author
   marked it executable; the command sends such a file when git or the file system marks it executable.
@@ -323,7 +326,9 @@ source-disjoint MaliciousSkillBench test split. Still advisory: its verdicts nev
 - `scripts/measure_analyzer.py` retries as the command does, sums the tokens of both calls in the row, and reports the calls,
   the samples asked once more and the tokens per call. Each row and the summary now carry the analyzer's identity (its version,
   the SHA-256 of the system message and of the constants of the reply checks and of what counts as found), and `--resume`
-  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with.
+  refuses rows of another identity, so a run is never finished with another analyzer than the one it started with. The
+  published run of 2026-12-03 predates these fields: its rows carry no identity, and its analyzer was shown to be this
+  release's by comparing the measured snapshot of `analyzer.py` with the source; the fields apply from the next run.
   `scripts/analyzer_samples.py` (new, development only) writes one set of the rule benchmark from its cache as skill directories
   and a manifest the measurement script reads; the half follows the set's role (a test set is the held-out half), and a `--half`
   that disagrees is refused.

@@ -181,3 +181,25 @@ def test_the_section_states_where_a_span_may_be_placed():
                    "the report shows the line where the quoted text starts",
                    "without the white space around it"):
         assert needle in text, needle
+
+
+def test_the_review_notes_on_the_published_rates_are_in_the_readme():
+    """P5-2 review notes: `measured: true` names the model asked for, and the repeated samples of the test set with the figure
+    without them (computed with `scripts/measure_analyzer.py`'s `wilson`, as the other figures are)."""
+    import importlib.util
+
+    import pytest
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "analyzer_rate_variants.py"
+    if not script.exists():
+        pytest.skip("scripts/ is not in an sdist")
+    spec = importlib.util.spec_from_file_location("analyzer_rate_variants", script)
+    variants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(variants)
+    low, high = variants.measure.wilson(508, 804)  # the function every other interval of the table comes from
+    flat = " ".join(section("### Model-assisted analyzer: `--analyze`").split())
+    assert "`measured: true` follows the model the request names: the command does not read which model the endpoint " \
+           "answered with" in flat
+    assert ("39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was found; with "
+            f"each package counted once, detection is {100 * 508 / 804:.1f}% (508 of 804; {100 * low:.1f}% to "
+            f"{100 * high:.1f}%)") in flat

@@ -318,3 +318,17 @@ def test_the_changelog_has_the_1_31_0_entry_above_1_30_1():
         assert needle.lower() in entry.lower(), needle
     for character in ("\u2014", "\u2013", "!"):
         assert character not in raw
+
+
+def test_the_changelog_states_the_review_notes_on_the_published_analyzer_run():
+    """P5-2 review notes: the published run predates the analyzer identity of the rows, `measured: true` names the model asked
+    for, and the repeated samples with the figure without them."""
+    text = (PYPROJECT.parent / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    entry = " ".join(text[text.index("### P5-2: the analyzer measured"):text.index("## 1.30.1 (")].split())
+    for needle in ("The published run of 2026-12-03 predates these fields: its rows carry no identity",
+                   "the fields apply from the next run",
+                   "`measured: true` follows the model the request names: the command does not read which model the endpoint "
+                   "answered with",
+                   "39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was found",
+                   "detection is 63.2% (508 of 804; 59.8% to 66.4%)"):
+        assert needle in entry, needle
