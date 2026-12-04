@@ -15,10 +15,12 @@ the manifests and lock files of the ecosystems the lookup does not read are name
 (`mix.exs`, `mix.lock`), Deno (`deno.json`, `deno.jsonc`, `deno.lock`) and Conda (`environment.yml`, `environment.yaml`,
 `conda-lock.yml`). Each is one notice `osv_not_looked_up` naming its ecosystem ("go.mod: Go modules are not looked up; ...") and
 the lookup is incomplete, so no report says "no known vulnerabilities" while one exists; a repository with no manifest at all
-still reads "0 of 0 packages ...; no known vulnerabilities". A copy below the directory where its own ecosystem keeps vendored or
-built copies (`vendor` for Go, PHP, Ruby and Rust, `deps` and `_build` for Elixir, `target` for Rust and Maven, and the others the
-README lists) is not named, since the root manifest governs it, and neither is one below `node_modules`, `.venv`, `venv` or
-`__pycache__`. A symbolic link with one of these names is named the same way and never followed, wherever it
+still reads "0 of 0 packages ...; no known vulnerabilities". A file below `node_modules`, `.venv`, `venv` or `__pycache__` is not
+named. A copy below the directory where its own ecosystem keeps vendored or built copies (`vendor` for Go, PHP, Ruby and Rust,
+`deps` and `_build` for Elixir, `target` for Rust and Maven, and the others the README lists) is not named only when a file of
+the same ecosystem stands in a directory above that copy directory, which governs it; with none above, the copy is named, so
+third-party code without its root manifest and a project of your own in a directory called `vendor` or `target` are never left
+out. A symbolic link with one of these names is named the same way and never followed, wherever it
 leads. At most 50 such notices are written, then one with the count of the rest by ecosystem. The notices are free text:
 the report schema, the hosted contract and connected mode do not change, SW-DEP findings are unaffected, and the baseline judges
 each file as before (these files hold no SW-DEP finding).

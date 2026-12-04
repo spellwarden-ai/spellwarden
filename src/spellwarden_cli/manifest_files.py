@@ -10,8 +10,8 @@ committed `node_modules` would otherwise be read as thousands of manifests.
 Since 1.31.1 `other_ecosystems` names the manifests and lock files of the ecosystems the lookup does not read (Go, Rust, Ruby,
 PHP, Maven and Gradle, NuGet, Swift, Dart, Elixir, Deno, Conda): by name only, never read, each one notice and an unread source,
 so the lookup is never complete while one exists. A copy in the vendor directory of its own ecosystem (`vendor/` for Go, PHP,
-Ruby and Cargo, `deps/` and `_build/` for Elixir, `target/` for Cargo and Maven, ...) is no new manifest: there the root manifest
-governs, and it is named itself."""
+Ruby and Cargo, `deps/` and `_build/` for Elixir, `target/` for Cargo and Maven, ...) is no new manifest when a file of the same
+ecosystem stands above that directory, which governs it and is named itself (review F2); with none above, the copy is named."""
 from __future__ import annotations
 
 import posixpath
@@ -294,7 +294,8 @@ def _declared(every: Collection[str], too_large: Collection[str], read: Callable
 
 MAX_ECOSYSTEM_NOTICES = 50  # 1.31.1: `osv_not_looked_up` notices for files of unread ecosystems, then one with the count left out
 # 1.31.1: the ecosystems the lookup does not read: (the words a notice names, exact base names, base-name suffixes compared in
-# lower case, the directory segments that hold that ecosystem's vendored or built copies, whose manifests the root one governs)
+# lower case, the directory segments that hold that ecosystem's vendored or built copies: a file below one is hidden only under
+# a file of the same ecosystem in a directory above it, which governs the copy (review F2))
 _OTHER_ECOSYSTEMS = (
     ("Go modules", ("go.mod", "go.sum", "go.work", "go.work.sum"), (), ("vendor",)),
     ("Rust crates", ("Cargo.toml", "Cargo.lock"), (), ("vendor", "target")),
@@ -315,24 +316,44 @@ _OTHER_SUFFIXES = tuple((suffix, words, frozenset(copies)) for words, _names, su
                         for suffix in suffixes)
 
 
-def other_ecosystem(path: str) -> str | None:
-    """1.31.1: the words of the ecosystem the lookup does not read whose manifest or lock file `path` is, by its base name; None
-    for any other file, and for one below a `node_modules`, `.venv`, `venv` or `__pycache__` directory or below a vendor
-    directory of its own ecosystem (`_OTHER_ECOSYSTEMS`), whose manifests the root one governs."""
+def _ecosystem_of(path: str) -> tuple[str, frozenset[str]] | None:
+    """The words and copy directories of the ecosystem whose file `path` is, by its base name; None for any other name."""
     name = posixpath.basename(path)
     found = _OTHER_NAMES.get(name)
     if found is None:
         lower = name.lower()
         found = next(((words, copies) for suffix, words, copies in _OTHER_SUFFIXES
                       if lower.endswith(suffix) and len(lower) > len(suffix)), None)
-    if found is None or vendored(path):
-        return None
-    words, copies = found
-    return None if any(segment in copies for segment in path.split("/")[:-1]) else words
+    return found
+
+
+def other_ecosystem(path: str) -> str | None:
+    """1.31.1: the words of the ecosystem the lookup does not read whose manifest or lock file `path` is, by its base name; None
+    for any other file and for one below a `node_modules`, `.venv`, `venv` or `__pycache__` directory. Whether a copy directory
+    hides it depends on the rest of the file set (`_other_ecosystems`)."""
+    found = _ecosystem_of(path)
+    return None if found is None or vendored(path) else found[0]
 
 
 def _other_ecosystems(every: Collection[str]) -> tuple[tuple[str, str], ...]:
-    return tuple((path, words) for path in sorted(every) if (words := other_ecosystem(path)) is not None)
+    """The files of `every` of an ecosystem the lookup does not read, `(path, words)` in path order. A file below a copy
+    directory of its own ecosystem (`vendor`, `target`, `deps`, ...) is hidden only when a file of the same ecosystem stands in
+    a directory above that copy directory, at any level (review F2): that manifest governs the copy and is named itself. With
+    none above, the copy is named, so third-party code with no root manifest, and a first-party project that happens to sit in a
+    directory named `vendor` or `target`, are never silently left out."""
+    found = {path: ecosystem for path in every if not vendored(path) and (ecosystem := _ecosystem_of(path)) is not None}
+    directories: dict[str, set[str]] = {}
+    for path, (words, _copies) in found.items():
+        directories.setdefault(words, set()).add(posixpath.dirname(path))
+    named = []
+    for path in sorted(found):
+        words, copies = found[path]
+        segments = path.split("/")[:-1]
+        held = directories[words]
+        if not any(segment in copies and any("/".join(segments[:above]) in held for above in range(index + 1))
+                   for index, segment in enumerate(segments)):
+            named.append((path, words))
+    return tuple(named)
 
 
 def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_large: Collection[str], *,

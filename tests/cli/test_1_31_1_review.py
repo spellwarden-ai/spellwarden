@@ -76,3 +76,42 @@ def test_f1_without_a_lookup_option_a_link_stays_symlink_skipped_only(tmp_path, 
     _code, report, _err = scan(run_cli, root)
     assert unread(report) == [] and "dependencies" not in report
     assert ("symlink_skipped", "go.mod") in {(n["code"], n["path"]) for n in report["notices"]}
+
+
+# --- F2: a copy directory hides a file only below a manifest of the same ecosystem ---------------------------------------------
+
+def test_f2_copies_with_no_manifest_above_them_are_named(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {
+        "vendor/github.com/x/y/go.mod": "module y\n", "vendor/acme/lib/composer.json": "{}", "vendor/acme/lib/composer.lock": "{}"})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == [
+        "vendor/acme/lib/composer.json", "vendor/acme/lib/composer.lock", "vendor/github.com/x/y/go.mod"]
+    assert report["dependencies"]["complete"] is False
+
+
+def test_f2_first_party_projects_in_directories_named_like_copies_are_named(tmp_path, run_cli, database):
+    files = {"services/vendor/go.mod": "module v\n", "services/vendor/go.sum": "x\n", "apps/vendor/Gemfile": "gem 'x'\n",
+             "crates/target/Cargo.toml": "[package]\n", "tools/deps/mix.exs": "x\n", "packages/vendor/composer.json": "{}"}
+    root = write_tree(tmp_path / "repo", files)
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == sorted(files)
+
+
+def test_f2_a_manifest_at_any_level_above_the_copy_directory_hides_the_copy(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {
+        "app/pubspec.yaml": "x\n", "app/ios/.symlinks/plugins/p/pubspec.yaml": "x\n",  # two levels up
+        "crates/Cargo.toml": "x\n", "crates/a/target/package/b/Cargo.toml": "x\n",
+        "go.sum": "x\n", "svc/vendor/example.com/y/go.mod": "x\n",  # a lock of the ecosystem governs too
+        "other/vendor/acme/composer.json": "{}"})  # a Go file above does not hide a PHP copy
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert [path for path, _message in unread(report)] == ["app/pubspec.yaml", "crates/Cargo.toml", "go.sum",
+                                                           "other/vendor/acme/composer.json"]
+
+
+def test_f2_a_manifest_beside_or_below_the_copy_directory_does_not_hide_it():
+    from spellwarden_cli import manifest_files
+
+    found = manifest_files.collect({}, lambda _path: None, (), links=("vendor/go.mod", "vendor/y/go.mod", "a/b/go.mod",
+                                                                       "a/vendor/z/go.mod"))
+    assert [path for path, _words in found.other_ecosystems] == ["a/b/go.mod", "a/vendor/z/go.mod", "vendor/go.mod",
+                                                                 "vendor/y/go.mod"]
