@@ -648,6 +648,9 @@ def _pyproject(path: str, text: str) -> ManifestRead:
     for _group, items in (groups.items() if isinstance(groups, dict) else ()):
         if isinstance(items, list):
             tables.append(("[dependency-groups]", items))
+    build = document.get("build-system") if isinstance(document.get("build-system"), dict) else {}
+    if isinstance(build.get("requires"), list):  # PEP 518: what `pip install .` installs to build; PEP 508 strings like the rest
+        tables.append(("[build-system]", build["requires"]))
     cursors: dict[str, int] = {}
     for header, items in tables:
         if header not in cursors:
@@ -687,7 +690,7 @@ def _locked_names(document: dict) -> list[str]:
 
 def _tables_not_read(document: dict) -> tuple[str, ...]:
     """The non-empty Poetry and PDM dependency tables of a pyproject.toml (`ManifestRead.not_read`), and since review osv m1
-    `[tool.uv].dev-dependencies`, `[build-system].requires` and a `dynamic` dependency list. Poetry's are resolved only
+    `[tool.uv].dev-dependencies` and a `dynamic` dependency list (`[build-system].requires` is read as requirements). Poetry's are resolved only
     by a `poetry.lock` beside the file (the command then reads the lock, never this file); PDM's development groups by a
     `pdm.lock`, which is not read. Either way their packages are not looked up, and the file never reads as complete."""
     tool = document.get("tool") if isinstance(document.get("tool"), dict) else {}
@@ -710,9 +713,6 @@ def _tables_not_read(document: dict) -> tuple[str, ...]:
     uv = tool.get("uv") if isinstance(tool.get("uv"), dict) else {}
     if uv.get("dev-dependencies"):
         tables.append("[tool.uv].dev-dependencies")
-    build = document.get("build-system") if isinstance(document.get("build-system"), dict) else {}
-    if build.get("requires"):
-        tables.append("[build-system].requires")
     project = document.get("project") if isinstance(document.get("project"), dict) else {}
     dynamic = project.get("dynamic") if isinstance(project.get("dynamic"), list) else []
     if "dependencies" in dynamic or "optional-dependencies" in dynamic:

@@ -49,9 +49,10 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - Locks: a `package-lock.json` or Yarn v1 entry whose registry `resolved` address names another package or version is
   looked up under both, and a `package-lock.json` entry outside `node_modules` with a registry tarball is looked up (review
   osv m2).
-- Declared, not read: `[build-system].requires`, a `dynamic` dependency list, `[tool.uv].dev-dependencies` (without a
+- Declared, not read: a `dynamic` dependency list, `[tool.uv].dev-dependencies` (without a
   `uv.lock`), a `Pipfile` without its lock, every `setup.py` and a `setup.cfg` with `install_requires` each get the notice
-  `osv_not_looked_up` and make the lookup incomplete; none of them is parsed (review osv m1).
+  `osv_not_looked_up` and make the lookup incomplete; none of them is parsed (review osv m1). `[build-system].requires` is
+  read like `[project].dependencies`: a pinned build requirement is looked up, an unpinned one is not checked.
 - Links: with a lookup option, a symbolic link named like a manifest is followed by the agent-content link rule; one that
   cannot be followed is that rule's error and an unread manifest (review osv M7).
 - Counting: a package without an exact version (an unpinned requirement or launch) is looked up for the records that

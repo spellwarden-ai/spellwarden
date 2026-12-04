@@ -346,11 +346,21 @@ def test_m1_pyproject_declarations_not_read_get_a_notice_each(tmp_path, run_cli,
     root = write_tree(tmp_path / "repo", {"pyproject.toml": pyproject})
     _code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert notices_of(report) == [
-        ("pyproject.toml", "[build-system].requires: not read, so what it names is not looked up"),
         ("pyproject.toml", "[project].dynamic (dependencies computed when the package is built): not read, so what it names "
                            "is not looked up"),
         ("pyproject.toml", "[tool.uv].dev-dependencies: not read, so what it names is not looked up")]
     assert report["dependencies"]["complete"] is False
+    assert ("SW-DEP-002", "pyproject.toml") in dep_rules(report)  # [build-system].requires is read (PEP 508, like [project])
+
+
+def test_build_system_requires_are_read_as_requirements(tmp_path, run_cli, database):
+    """Orchestrator, after review osv m1: `[build-system].requires` holds PEP 508 strings that `pip install .` installs; they
+    are read like `[project].dependencies`, so a pinned build requirement is looked up and an unpinned one is not checked."""
+    pyproject = '[build-system]\nrequires = ["sw-fixture-evilpy==0.0.1"]\n[project]\nname = "x"\ndependencies = []\n'
+    root = write_tree(tmp_path / "repo", {"pyproject.toml": pyproject})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "pyproject.toml")] and notices_of(report) == []
+    assert report["dependencies"]["complete"] is True
 
 
 def test_m1_a_uv_lock_holds_the_development_list(tmp_path, run_cli, database):
