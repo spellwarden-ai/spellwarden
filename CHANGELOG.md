@@ -159,6 +159,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - A number literal the reader cannot convert (an integer of more than 1,024 bits, a BigInt) is computed: a hexadecimal literal
   of about 3,600 digits in a declaration ended the whole scan as `crash` (Python's limit on writing an integer in decimal).
   Any other fault of a reader on one file is that file's `unreadable` error, naming the fault, never a crashed scan.
+- Servers declared on one line (`[new MCPServerStdio({...}), new MCPServerStdio({...})]`, a one-line map) each get their own
+  findings: every finding of that line named the first server's item before, so the second server's finding stood under the
+  first one's item and the second item showed none.
 
 ### P6-11: exports for runtime wrappers
 

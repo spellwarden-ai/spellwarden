@@ -90,3 +90,14 @@ def test_f6_a_fault_of_the_reader_is_one_file_unreadable_not_a_crashed_scan(make
     assert code == 2, err
     assert [(e["code"], e["path"]) for e in report["errors"]] == [("unreadable", "agent.py")]
     assert "stopped the reader on an unexpected error (KeyError: 'sw-fixture')" in report["errors"][0]["message"]
+
+
+def test_f8_servers_declared_on_one_line_each_get_their_own_findings(make_repo, tmp_path, run_cli):
+    agent = ('import { MCPServerStdio } from "@openai/agents";\n'
+             'export const all = [new MCPServerStdio({ name: "a", command: "npx", args: ["-y", "pkg-one"] }), '
+             'new MCPServerStdio({ name: "b", command: "npx", args: ["-y", "pkg-two"] }), '
+             'new MCPServerStdio({ name: "c", command: "npx", args: ["-y", "pkg-three@1.0.0"] })];\n')
+    code, report, _, err = scan_json(run_cli, make_repo(tmp_path / "js", {"package.json": PACKAGE_JSON, "agent.ts": agent}))
+    assert code == 0, err
+    rows = {(f["rule_id"], f["item"], f["evidence"].split(":")[0]) for f in report["findings"]}
+    assert rows == {("SW-CFG-003", "agent.ts#a", "a"), ("SW-CFG-003", "agent.ts#b", "b")}, rows
