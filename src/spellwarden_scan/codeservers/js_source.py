@@ -97,11 +97,11 @@ class _Unread(Exception):
         self.line = line
 
 
-def _parser(path: str):
+def _parser(path: str, grammar: str | None = None):
     import tree_sitter  # here, not at the top: `import spellwarden_scan` never loads the C extension (spec 4.2)
 
     suffix = path.rsplit(".", 1)[-1].lower()
-    kind = "typescript" if suffix in ("ts", "mts", "cts") else "tsx" if suffix == "tsx" else "javascript"
+    kind = grammar or ("typescript" if suffix in ("ts", "mts", "cts") else "tsx" if suffix == "tsx" else "javascript")
     if kind not in _LANGUAGES:
         if kind == "javascript":
             import tree_sitter_javascript
@@ -1359,16 +1359,20 @@ def _check(deadline: Deadline | None) -> None:
         raise _Expired
 
 
-def read_js(path: str, content: bytes, deadline: Deadline | None = None) -> E.SourceRead:
+def read_js(path: str, content: bytes, deadline: Deadline | None = None, *, text: bytes | None = None,
+            grammar: str | None = None) -> E.SourceRead:
+    """The declarations of one JavaScript or TypeScript file. `text` is the source to parse when it is not `content` itself
+    (a notebook's joined code cells, review F10), `grammar` (`javascript`, `typescript`) the grammar when the path's suffix
+    does not say it; the document's hash is always `content`'s."""
     original = content
-    content = js_bytes(content)  # a UTF-16 file with a byte-order mark, as UTF-8 (review F9)
+    content = js_bytes(content) if text is None else text  # a UTF-16 file with a byte-order mark, as UTF-8 (review F9)
     try:
         content.decode("utf-8")
     except UnicodeDecodeError:
         return E.refused("not_utf8")
     try:
         _check(deadline)
-        tree = _parser(path).parse(content)
+        tree = _parser(path, grammar).parse(content)
         module = _Module(tree.root_node, deadline)
         local = module.local_names()
         declarations, wrong, maybe = [], [], []

@@ -84,6 +84,10 @@ def unread_message(module: str, result: SourceRead) -> str:
     if result.error == "not_utf8":
         return (f"{lead} is not UTF-8 text; its MCP servers were not read, so the scan is incomplete: save it as UTF-8, or "
                 f"{EXCLUDE}")
+    if result.error == "language":
+        return (f"{lead} is a notebook of the kernel language {result.error_detail}, which the scanner does not read (it reads "
+                f"Python, JavaScript and TypeScript notebooks); its MCP servers were not read, so the scan is incomplete: "
+                f"{EXCLUDE}")
     if result.error == "reader":
         return (f"{lead} stopped the reader on an unexpected error ({result.error_detail}); its MCP servers were not read, so "
                 f"the scan is incomplete: report it as a fault of the scanner, or {EXCLUDE}")
@@ -104,12 +108,20 @@ def unread_message(module: str, result: SourceRead) -> str:
             f"scan is incomplete: make it parse, scan with a newer Python, or {EXCLUDE}")
 
 
+def _computed_message(path: str, item: ComputedDeclaration) -> str:
+    if item.form == "%%writefile":  # a notebook cell written to a file, not run as code here (review F10)
+        return (f"{path}:{item.line} %%writefile: not judged, a cell magic the scanner does not read as code holds a framework "
+                f"import or a declaration class: {', '.join(item.fields)}; the scan judges that file only where it is in the "
+                "scan")
+    return (f"{path}:{item.line} {item.form}: not judged, computed at run time (a variable, a call or a parameter): "
+            f"{', '.join(item.fields)}")
+
+
 def computed_notices(path: str, computed: Sequence[ComputedDeclaration]) -> list[Notice]:
     """One `framework_declaration_computed` notice per declaration, at most `MAX_COMPUTED_NOTICES` per file and then one with the
     count left out (an output cap: every declaration was read)."""
-    notices = [Notice("framework_declaration_computed", path,
-                      f"{path}:{item.line} {item.form}: not judged, computed at run time (a variable, a call or a parameter): "
-                      f"{', '.join(item.fields)}") for item in computed[:MAX_COMPUTED_NOTICES]]
+    notices = [Notice("framework_declaration_computed", path, _computed_message(path, item))
+               for item in computed[:MAX_COMPUTED_NOTICES]]
     if len(computed) > MAX_COMPUTED_NOTICES:
         notices.append(Notice("framework_declaration_computed", path,
                               f"{len(computed) - MAX_COMPUTED_NOTICES} more declarations of this file hold values computed at "

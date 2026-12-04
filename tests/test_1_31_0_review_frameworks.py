@@ -3,6 +3,7 @@ engine. Every source is written for the test; packages are fictitious, hosts res
 from __future__ import annotations
 
 import ast
+import json
 import base64
 import time
 
@@ -321,3 +322,58 @@ def test_f9_a_utf_16_file_with_a_byte_order_mark_is_decoded_before_the_pre_filte
         assert framework_module_named("a.ts", content) == "@openai/agents"
         result = read_source("a.ts", content)
         assert result.error is None and [e.args for e in result.document.servers] == [("-y", "sw-fixture")], codec
+
+
+# --- F10: notebooks of another kernel, cell magics that write files, IPython lines that rebind names ----------------------
+
+def notebook(cells: list[list[str]], language: str | None = None) -> bytes:
+    metadata = {} if language is None else {"kernelspec": {"name": language, "language": language},
+                                            "language_info": {"name": language}}
+    document = {"nbformat": 4, "nbformat_minor": 5, "metadata": metadata,
+                "cells": [{"cell_type": "code", "metadata": {}, "source": source, "outputs": [], "execution_count": None}
+                          for source in cells]}
+    return (json.dumps(document, indent=1) + "\n").encode("utf-8")
+
+
+def line_of(content: bytes, text: str) -> int:
+    return next(index for index, line in enumerate(content.decode().splitlines(), 1) if text in line)
+
+
+def test_f10_a_typescript_or_javascript_notebook_is_read_with_the_js_reader_at_the_notebook_s_lines():
+    for language in ("typescript", "javascript"):
+        content = notebook([['import { MultiServerMCPClient } from "@langchain/mcp-adapters";\n'],
+                            ["const client = new MultiServerMCPClient({\n",
+                             '  math: { transport: "stdio", command: "npx", args: ["-y", "sw-fixture-math"] },\n', "});\n"]],
+                           language)
+        assert framework_module_named("demo.ipynb", content) is not None
+        result = read_source("demo.ipynb", content)
+        assert result.error is None, (language, result.error, result.error_detail)
+        assert {e.name: e.line for e in result.document.servers} == {"math": line_of(content, "math: {")}, language
+
+
+def test_f10_a_notebook_of_another_language_is_unread_naming_the_language():
+    content = notebook([['library(langchain)\n', 'MCPServerStdio <- 1\n']], "R")
+    result = read_source("demo.ipynb", content)
+    assert result.error == "language" and result.error_detail == "R", (result.error, result.error_detail)
+
+
+def test_f10_a_writefile_cell_that_holds_a_declaration_is_named():
+    content = notebook([["%%writefile agent.py\n", "from agents.mcp import MCPServerStdio\n",
+                         'MCPServerStdio(params={"command": "npx", "args": ["-y", "x"]})\n'],
+                        ["%%writefile -a notes.txt\n", "nothing to see\n"]])
+    result = read_source("demo.ipynb", content)
+    assert result.error is None and result.document is None
+    assert result.computed == (ComputedDeclaration(line_of(content, "%%writefile agent.py"), "%%writefile",
+                                                   ("the cell that writes agent.py",)),)
+
+
+def test_f10_ipython_lines_that_evaluate_or_rebind_names_make_them_computed():
+    head = ["from agents.mcp import MCPServerStdio\n", 'ARGS = ["-y", "pinned@1.0.0"]\n']
+    tail = ['MCPServerStdio(name="s", params={"command": "npx", "args": ARGS})\n']
+    for line in ("!echo {ARGS.append('x')}\n", "out = !echo {ARGS.append('x')}\n", "!echo $ARGS\n", "%run -i other.py\n",
+                 "%store -r ARGS\n", "%store -r\n"):
+        result = read_source("demo.ipynb", notebook([head, [line], tail]))
+        assert result.error is None and [e.args for e in result.document.servers] == [()], (line, result.error_detail)
+        assert [item.fields for item in result.computed] == [("args",)], (line, result.computed)
+    plain = read_source("demo.ipynb", notebook([head, ["!ls -la\n", "%run other.py\n"], tail]))
+    assert [e.args for e in plain.document.servers] == [("-y", "pinned@1.0.0")]

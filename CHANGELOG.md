@@ -168,6 +168,12 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   are read as the declaration; `new oa["MCPServerStdio"](...)` and Python's `getattr(agents.mcp, "MCPServerStdio")(...)` are
   read as the declaration, and with a computed key are named in `framework_declaration_computed` (the declaration class); a
   UTF-16 JavaScript or TypeScript file with a byte-order mark is decoded before the pre-filter.
+- Notebooks: one whose kernel language is JavaScript or TypeScript (Deno, tslab, IJavascript) is read with the JavaScript and
+  TypeScript reader, its cells joined in order and each entry at the notebook's line; one of any other language than Python is
+  `unreadable`, naming the language (it was read as Python and refused with a Python syntax error). A `%%writefile` cell that
+  holds a framework import or a declaration class is named in `framework_declaration_computed` with the file it writes (cell
+  magics other than `%%time` and the like leave their cell out, which the README now says). A name in a shell line's `{expr}`
+  or `$name` (IPython evaluates them), and the names `%run -i` and `%store -r` may rebind, are computed.
 
 ### P6-11: exports for runtime wrappers
 

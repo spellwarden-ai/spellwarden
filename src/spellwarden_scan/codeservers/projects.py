@@ -223,7 +223,7 @@ def framework_module_named(path: str, content: bytes) -> str | None:
     linear in the file's size."""
     lower = path.lower()
     if lower.endswith(".ipynb"):
-        named = _notebook_named(content)
+        named = _notebook_named(content) or _js_named(content)  # a JavaScript or TypeScript kernel too (review F10)
         second = None if named is not None else _normalised(content, json_escapes=True)
         named = named if second is None else _notebook_named(second)
         return named or _class_named(_PYTHON_CLASS, content, second)

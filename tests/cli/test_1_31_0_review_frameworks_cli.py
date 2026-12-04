@@ -101,3 +101,26 @@ def test_f8_servers_declared_on_one_line_each_get_their_own_findings(make_repo, 
     assert code == 0, err
     rows = {(f["rule_id"], f["item"], f["evidence"].split(":")[0]) for f in report["findings"]}
     assert rows == {("SW-CFG-003", "agent.ts#a", "a"), ("SW-CFG-003", "agent.ts#b", "b")}, rows
+
+
+def test_f10_notebooks_of_another_language_and_writefile_cells_are_never_passed_over(make_repo, tmp_path, run_cli):
+    import json
+
+    def notebook(cells, language=None):
+        metadata = {} if language is None else {"kernelspec": {"name": language, "language": language}}
+        return json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": metadata, "cells": [
+            {"cell_type": "code", "metadata": {}, "source": source, "outputs": [], "execution_count": None}
+            for source in cells]}, indent=1) + "\n"
+
+    files = {"pyproject.toml": PYPROJECT,
+             "r.ipynb": notebook([["# MCPServerStdio from R\n", "library(langchain)\n"]], "R"),
+             "w.ipynb": notebook([["%%writefile agent.py\n", "from agents.mcp import MCPServerStdio\n"]])}
+    code, report, _, err = scan_json(run_cli, make_repo(tmp_path / "nb", files))
+    assert code == 2, err
+    [error] = [e for e in report["errors"] if e["code"] == "unreadable"]
+    assert error["path"] == "r.ipynb" and "is a notebook of the kernel language R, which the scanner does not read" in \
+        error["message"]
+    notices = [n["message"] for n in report["notices"] if n["code"] == "framework_declaration_computed"]
+    assert notices == ["w.ipynb:10 %%writefile: not judged, a cell magic the scanner does not read as code holds a framework "
+                       "import or a declaration class: the cell that writes agent.py; the scan judges that file only where "
+                       "it is in the scan"], notices
