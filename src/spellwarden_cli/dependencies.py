@@ -360,6 +360,46 @@ def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
 MAX_NAMED = 10  # the files and items the notice of unpinned packages names, then the count of the rest
 
 
+MESSAGE_MAX = 300  # the connected upload's cap of one notice's message (`connected.MESSAGE_MAX`); the count notice fits it
+
+
+def _other_ecosystems(files: Sequence[tuple[str, str]], collected: _Collected, notices: list[Notice]) -> None:
+    """1.31.1: each manifest or lock file of an ecosystem the lookup does not read is an unread source (the lookup is never
+    complete while one exists) and one notice naming its ecosystem, at most `MAX_ECOSYSTEM_NOTICES` (review F4: 10, well under
+    the connected upload's 50 notices, so this family never crowds the others out of it) and then one with the count of the
+    rest by ecosystem, within `MESSAGE_MAX` characters (`_rest`). The files hold no SW-DEP finding, so the baseline's per-file
+    judgement is unchanged."""
+    collected.unread_sources += len(files)
+    cap = manifest_files.MAX_ECOSYSTEM_NOTICES
+    for path, words in files[:cap]:
+        notices.append(Notice("osv_not_looked_up", path, f"{words} are not looked up; the lookup reads npm and PyPI manifests "
+                              "only, so what this file names may have known vulnerabilities"))
+    if len(files) > cap:
+        notices.append(Notice("osv_not_looked_up", "", _rest([words for _path, words in files[cap:]])))
+
+
+def _rest(ecosystems: Sequence[str]) -> str:
+    """The count notice of the files past the cap: `N more files of ecosystems the lookup does not read (Go modules 7, Rust
+    crates 3) are not looked up; ...`, the ecosystems by count, most first. When the whole list would pass `MESSAGE_MAX`, the
+    ecosystems that do not fit are counted together (`5 of 4 other ecosystems`), so every file is still counted."""
+    counts: dict[str, int] = {}
+    for words in ecosystems:
+        counts[words] = counts.get(words, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    one = len(ecosystems) == 1
+    head = f"{_plural(len(ecosystems), 'more file')} of ecosystems the lookup does not read ("
+    tail = f") {'is' if one else 'are'} not looked up; {'it' if one else 'they'} may name packages with known vulnerabilities"
+    for shown in range(len(ranked), -1, -1):
+        parts = [f"{words} {count}" for words, count in ranked[:shown]]
+        left = ranked[shown:]
+        if left:
+            parts.append(f"{sum(count for _words, count in left)} of {_plural(len(left), 'other ecosystem')}")
+        message = head + ", ".join(parts) + tail
+        if len(message) <= MESSAGE_MAX:
+            return message
+    return message
+
+
 def _unpinned_notice(collected: _Collected, unversioned: set[tuple]) -> Notice | None:
     """Review osv M6: one notice for every package without an exact version (an unpinned requirement, a range, a launch
     without a version), with their count and the files and server items that name them. They are looked up for the records
@@ -401,6 +441,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         for path, words in found.manifests_declared:  # review osv m1: declared, not read
             collected.unread_sources += 1
             notices.append(Notice("osv_not_looked_up", path, words))
+        _other_ecosystems(found.manifests_other_ecosystems, collected, notices)
         for path in found.package_json_without_lock:
             collected.unread_sources += 1
             notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "

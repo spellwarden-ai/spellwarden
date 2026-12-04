@@ -16,6 +16,8 @@ from fake_osv import Downloads, OsvServer, goog_hash, osv_zip
 from jsonschema import Draft202012Validator
 from osv_records import EVIL, LEFT
 
+from spellwarden_scan import RULES_VERSION, __version__
+
 from spellwarden_cli import dependencies, manifest_files, net, osv_api, osv_db
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +68,9 @@ def test_without_an_option_nothing_runs_no_network_call_and_the_report_is_1_30_0
     root = recorder.write_files(tmp_path / "repo")
     code, report, _err = scan(run_cli, root)
     golden = (ROOT / "tests" / "golden" / "1.31.0" / "no-lookup.json").read_text(encoding="utf-8").replace("\r\n", "\n")
+    # 1.31.1: the golden holds 1.31.0's version strings; a patch release sets them to its own, as the recorder does, and the rest
+    # must stay the same bytes
+    golden = recorder.as_current(golden, __version__, RULES_VERSION)
     assert code == 1 and "dependencies" not in report
     assert not any(entry["code"].startswith(("osv_", "dependency")) for entry in report["notices"])
     # The golden was recorded on Linux. On Windows 1.30.0 and 1.31.0 both add `exec_bits_unknown` (the files are untracked: no

@@ -5,7 +5,13 @@ Discovery calls `collect` only when a lookup option is in effect; without one no
 
 A path with a segment named `node_modules`, `.venv`, `venv` or `__pycache__` is never a manifest, whatever its name: a walk of
 the directory never enters those, but the git listing holds what is tracked (or untracked and not ignored) below them, and a
-committed `node_modules` would otherwise be read as thousands of manifests."""
+committed `node_modules` would otherwise be read as thousands of manifests.
+
+Since 1.31.1 `other_ecosystems` names the manifests and lock files of the ecosystems the lookup does not read (Go, Rust, Ruby,
+PHP, Maven and Gradle, NuGet, Swift, Dart, Elixir, Deno, Conda): by name only, never read, each one notice and an unread source,
+so the lookup is never complete while one exists. A copy in the vendor directory of its own ecosystem (`vendor/` for Go, PHP,
+Ruby and Cargo, `deps/` and `_build/` for Elixir, `target/` for Cargo and Maven, ...) is no new manifest when a file of the same
+ecosystem stands above that directory, which governs it and is named itself (review F2); with none above, the copy is named."""
 from __future__ import annotations
 
 import posixpath
@@ -51,6 +57,8 @@ class ManifestCollection:
     # review osv m1: the files that declare dependencies the scanner does not read, `(path, what the notice says)`: a
     # `Pipfile` without its lock, a `setup.py`, a `setup.cfg` with `install_requires`
     declared: tuple[tuple[str, str], ...] = ()
+    # 1.31.1: the files of ecosystems the lookup does not read, `(path, the ecosystem's words)`, in path order
+    other_ecosystems: tuple[tuple[str, str], ...] = ()
 
 
 def vendored(path: str) -> bool:
@@ -284,13 +292,115 @@ def _declared(every: Collection[str], too_large: Collection[str], read: Callable
     return found
 
 
+MAX_ECOSYSTEM_NOTICES = 10  # 1.31.1 (review F4): notices for files of unread ecosystems, then one with the count left out
+# 1.31.1: the ecosystems the lookup does not read: (the words a notice names, exact base names and base-name suffixes, both
+# compared in lower case (review F3), the directory segments that hold that ecosystem's vendored or built copies, and the family:
+# a file below a copy directory is hidden only under a file of the same family in a directory above it, which governs the copy
+# (review F2)). Review F5: sibling tools of one registry are one family (dep and Go modules, rebar and mix, SwiftPM, CocoaPods
+# and Carthage, Pixi and Conda). Only these names are named: any other name, and any other ecosystem, gives no notice. Review
+# F6: `vendor` is a copy directory of every ecosystem.
+_SWIFT_COPIES = ("vendor", ".build", "Pods", "Carthage")  # review F6: SwiftPM's build tree, CocoaPods' and Carthage's checkouts
+_OTHER_ECOSYSTEMS = (
+    ("Go modules", ("go.mod", "go.sum", "go.work", "go.work.sum"), (), ("vendor",), "Go"),
+    ("Go dep packages", ("Gopkg.toml", "Gopkg.lock"), (), ("vendor",), "Go"),
+    ("Rust crates", ("Cargo.toml", "Cargo.lock"), (), ("vendor", "target"), "Rust"),
+    ("Ruby gems", ("Gemfile", "Gemfile.lock", "gems.rb", "gems.locked"), (".gemspec",), ("vendor", ".bundle"), "Ruby"),
+    ("PHP Composer packages", ("composer.json", "composer.lock"), (), ("vendor",), "PHP"),
+    ("Maven and Gradle packages", ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+                                   "gradle.lockfile", "libs.versions.toml", "build.sbt"), (),
+     ("vendor", "target", ".gradle", ".m2"), "Maven"),
+    ("NuGet packages", ("packages.config", "packages.lock.json", "Directory.Packages.props", "paket.dependencies", "paket.lock"),
+     (".csproj", ".fsproj", ".vbproj"), ("vendor",), "NuGet"),
+    ("Swift packages", ("Package.swift", "Package.resolved"), (), _SWIFT_COPIES, "Swift"),
+    ("CocoaPods packages", ("Podfile", "Podfile.lock"), (), _SWIFT_COPIES, "Swift"),
+    ("Carthage packages", ("Cartfile", "Cartfile.resolved"), (), _SWIFT_COPIES, "Swift"),
+    ("Dart and Flutter packages", ("pubspec.yaml", "pubspec.lock"), (), ("vendor", ".dart_tool", ".pub-cache", ".symlinks"),
+     "Dart"),
+    ("Elixir Hex packages", ("mix.exs", "mix.lock"), (), ("vendor", "deps", "_build"), "Hex"),
+    ("Erlang Hex packages", ("rebar.config", "rebar.lock"), (), ("vendor", "deps", "_build"), "Hex"),
+    ("Deno packages", ("deno.json", "deno.jsonc", "deno.lock"), (), ("vendor",), "Deno"),
+    ("Conda packages", ("environment.yml", "environment.yaml", "conda-lock.yml"), (), ("vendor",), "Conda"),
+    ("Pixi packages", ("pixi.toml", "pixi.lock"), (), ("vendor", ".pixi"), "Conda"),
+)
+# keyed by the lower-cased name (review F3): a case-insensitive file system, and several tools, accept `Pom.xml` or `gemfile`
+_OTHER_NAMES = {name.lower(): (words, frozenset(copies), family)
+                for words, names, _suffixes, copies, family in _OTHER_ECOSYSTEMS for name in names}
+_OTHER_SUFFIXES = tuple((suffix, (words, frozenset(copies), family))
+                        for words, _names, suffixes, copies, family in _OTHER_ECOSYSTEMS for suffix in suffixes)
+
+
+def _ecosystem_of(path: str) -> tuple[str, frozenset[str], str] | None:
+    """The words, copy directories and family of the ecosystem whose file `path` is, by its base name in any case; None for
+    any other name."""
+    lower = posixpath.basename(path).lower()
+    found = _OTHER_NAMES.get(lower)
+    if found is None:
+        found = next((ecosystem for suffix, ecosystem in _OTHER_SUFFIXES
+                      if lower.endswith(suffix) and len(lower) > len(suffix)), None)
+    return found
+
+
+def other_ecosystem(path: str) -> str | None:
+    """1.31.1: the words of the ecosystem the lookup does not read whose manifest or lock file `path` is, by its base name; None
+    for any other file and for one below a `node_modules`, `.venv`, `venv` or `__pycache__` directory. Whether a copy directory
+    hides it depends on the rest of the file set (`_other_ecosystems`)."""
+    found = _ecosystem_of(path)
+    return None if found is None or vendored(path) else found[0]
+
+
+_DEADLINE_EVERY = 1000  # `_other_ecosystems` reads the deadline after each this many files of each pass
+
+
+def _other_ecosystems(every: Collection[str], deadline: Deadline | None = None) -> tuple[tuple[str, str], ...]:
+    """The files of `every` of an ecosystem the lookup does not read, `(path, words)` in path order. A file below a copy
+    directory of its own ecosystem (`vendor`, `target`, `deps`, ...) is hidden only when a file of the same ecosystem stands in
+    a directory above that copy directory, at any level (review F2; of the same family since F5): that manifest governs the copy
+    and is named itself. With
+    none above, the copy is named, so third-party code with no root manifest, and a first-party project that happens to sit in a
+    directory named `vendor` or `target`, are never silently left out.
+    Linear in the paths' length (security hook on F2): the directories holding a file of each ecosystem form a tree of
+    segments, and each path walks it once, segment by segment, remembering whether such a directory was passed; a copy segment
+    hides the file iff one was. The deadline is read after every `_DEADLINE_EVERY` files of each pass (`_Expired`)."""
+    found: dict[str, tuple[str, frozenset[str], str]] = {}
+    for index, path in enumerate(every):
+        if index and index % _DEADLINE_EVERY == 0:
+            _check(deadline)
+        if not vendored(path) and (ecosystem := _ecosystem_of(path)) is not None:
+            found[path] = ecosystem
+    trees: dict[str, dict] = {}  # per family: segment -> subtree; the key None marks a directory holding one of its files
+    for path, (_words, _copies, family) in found.items():
+        node = trees.setdefault(family, {})
+        for segment in path.split("/")[:-1]:
+            node = node.setdefault(segment, {})
+        node[None] = True
+    named = []
+    for index, path in enumerate(sorted(found)):
+        if index and index % _DEADLINE_EVERY == 0:
+            _check(deadline)
+        words, copies, family = found[path]
+        node = trees[family]
+        governed = None in node
+        hidden = False
+        for segment in path.split("/")[:-1]:
+            if governed and segment in copies:
+                hidden = True
+                break
+            if node is not None:
+                node = node.get(segment)
+                governed = governed or (node is not None and None in node)
+        if not hidden:
+            named.append((path, words))
+    return tuple(named)
+
+
 def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_large: Collection[str], *,
-            deadline: Deadline | None = None) -> ManifestCollection:
+            deadline: Deadline | None = None, links: Collection[str] = ()) -> ManifestCollection:
     """The manifests of the file set (`paths`, read through `read`, which returns None for a file it could not read and records
     that error itself) and of its oversize files (`too_large`). More than `MAX_MANIFESTS` is the error `dependencies_limit` and
     reads none: the scan is incomplete. `deadline` is the scan's `--time-limit` (1.31.0 review osv M1), read before each
     `package.json` is placed and each manifest read: past it, the error `time_limit`, every manifest not yet read is unread and
-    every `package.json` not yet placed counts as one without a lock."""
+    every `package.json` not yet placed counts as one without a lock. `links` (1.31.1 review F1): the symbolic links of the file
+set, never followed here; one named like a file of an ecosystem the lookup does not read is named like a regular file."""
     every = set(paths) | set(too_large)
     locked = {path: python_locks(path, every) for path in paths if is_manifest(path)}
     oversize = {path for path in too_large if is_manifest(path)}
@@ -299,6 +409,11 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
     candidates = sorted(path for path in every if posixpath.basename(path) == "package.json" and not vendored(path))
     chosen = sorted(locked)
     lockless: list[str] = []
+    try:  # by name only, nothing is read; a link too, wherever it leads (review F1); under the deadline (security hook on F2)
+        others = _other_ecosystems(every | set(links), deadline)
+    except _Expired:
+        return ManifestCollection(oversize=oversize, lockless=tuple(candidates), unread=len(chosen) + len(oversize),
+                                  errors=(Notice("time_limit", "", _TIME.format(left="they were")),))
     for index, path in enumerate(candidates):
         try:
             _check(deadline)
@@ -307,7 +422,8 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
             lockless.extend(candidates[index:])
             left = len(chosen) + len(candidates) - index
             return ManifestCollection(oversize=oversize, lockless=tuple(lockless), unread=len(chosen) + len(oversize),
-                                      errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
+                                      errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),),
+                                      other_ecosystems=others)
         if not covered:
             lockless.append(path)
         elif path in too_large:
@@ -321,31 +437,34 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
         message = (f"{len(chosen) + len(oversize)} dependency manifests, more than the {MAX_MANIFESTS:,} a scan reads; none was "
                    f"looked up, so the scan is incomplete: {WAY_OUT}")
         return ManifestCollection(oversize=oversize, lockless=tuple(lockless), declared=declared,
-                                  errors=(Notice("dependencies_limit", "", message),), unread=len(chosen) + len(oversize))
+                                  errors=(Notice("dependencies_limit", "", message),), unread=len(chosen) + len(oversize),
+                                  other_ecosystems=others)
     files = []
     size = 0
     for index, path in enumerate(chosen):
         if deadline is not None and deadline.expired():
             left = len(chosen) - index
             return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + left, declared=declared,
-                                      errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
+                                      errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),),
+                                      other_ecosystems=others)
         content = read(path)
         if content is not None and size + len(content) > MAX_MANIFEST_BYTES:  # review osv m6: the rest are not read
             left = len(chosen) - index
             message = (f"the dependency manifests reach {MAX_MANIFEST_BYTES // 2**20} MiB; {_files(left)} not looked up, so "
                        f"the scan is incomplete: {WAY_OUT}")
             return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + left, declared=declared,
-                                      errors=(Notice("dependencies_limit", path, message),))
+                                      errors=(Notice("dependencies_limit", path, message),), other_ecosystems=others)
         if content is not None:
             size += len(content)
             files.append(ManifestFile(path, content, locked[path],
                                       "package-json" if posixpath.basename(path) == "package.json" else None))
     return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + len(chosen) - len(files),
-                              declared=declared)
+                              declared=declared, other_ecosystems=others)
 
 
-__all__ = ["MAX_MANIFESTS", "MAX_MANIFEST_BYTES", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest",
-           "manifest_named", "python_locks",
+__all__ = ["MAX_ECOSYSTEM_NOTICES", "MAX_MANIFESTS", "MAX_MANIFEST_BYTES", "VENDORED", "ManifestCollection", "ManifestFile",
+           "collect", "is_manifest",
+           "manifest_named", "other_ecosystem", "python_locks",
            "vendored",
            "workspace_matcher", "MAX_WORKSPACE_PATTERNS", "MAX_PATTERN_LENGTH", "MAX_PATTERN_CHARACTERS",
            "MAX_PATTERN_WILDCARDS"]

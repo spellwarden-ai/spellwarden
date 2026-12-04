@@ -77,3 +77,47 @@ def test_the_new_text_is_plain():
     new = section() + entry()[:entry().index("### P6-13")]
     for character in ("\u2014", "\u2013", "!"):
         assert character not in new, character
+
+
+def entry_1_31_1() -> str:
+    start = CHANGELOG.index("## 1.31.1 (2026-12-05)")
+    return CHANGELOG[start:CHANGELOG.index("\n## 1.31.0", start)]
+
+
+def test_1_31_1_the_section_and_limits_name_the_ecosystems_the_lookup_does_not_read():
+    text = " ".join(section().split())
+    for needle in ("Since 1.31.1 the manifests and lock files of the ecosystems it does not read are named, never read",
+                   "Go (`go.mod`, `go.sum`, `go.work`, `go.work.sum`, and dep's", "Rust (`Cargo.toml`, `Cargo.lock`)", "`*.gemspec`",
+                   "PHP (`composer.json`, `composer.lock`)", "`build.gradle.kts`, `settings.gradle`", "`*.csproj`",
+                   "`Directory.Packages.props`", "Swift and Objective-C (`Package.swift`, `Package.resolved`", "`pubspec.lock`",
+                   "Elixir and Erlang (`mix.exs`, `mix.lock`, `rebar.config`, `rebar.lock`)", "Deno (`deno.json`",
+                   "Conda (`environment.yml`", "dep's `Gopkg.toml`, `Gopkg.lock`", "`settings.gradle`, `settings.gradle.kts`",
+                   "Paket's `paket.dependencies`, `paket.lock`", "CocoaPods' `Podfile`, `Podfile.lock`",
+                   "Carthage's `Cartfile`, `Cartfile.resolved`", "Pixi's `pixi.toml`, `pixi.lock`",
+                   "Only these names are named: a file of any other name, and every other ecosystem",
+                   "each such file is one notice `osv_not_looked_up` naming its ecosystem",
+                   "a repository with no manifest at all still reads \"0 of 0 packages ...; no known vulnerabilities\"",
+                   "The exit code does not change", "that manifest governs the copies and is named itself",
+                   "is not named only when a file of the same ecosystem, or of a sibling tool of the same registry",
+                   "stands in a directory above that copy directory, at any level",
+                   "With none above, the copy is named", "(`vendor` for every ecosystem above;",
+                   "`.build`, `Pods` and `Carthage` for Swift, CocoaPods and Carthage;",
+                   "A symbolic link with one of these names is named the same way and never followed, wherever it leads",
+                   "At most 10 such notices are written, then one with the count of the rest by ecosystem (shortened to fit 300 characters"):
+        assert needle in text, needle
+    assert "every other ecosystem, and" not in text
+    assert ("Since 1.31.1 a manifest or lock file of an ecosystem the lookup does not read (Go, Rust, Ruby, PHP, Maven and Gradle, "
+            "NuGet, Swift, CocoaPods, Carthage, Dart, Elixir, Erlang, Deno, Conda, Pixi) is the notice `osv_not_looked_up` and "
+            "the lookup is incomplete") in FLAT
+
+
+def test_1_31_1_the_changelog_entry_is_on_top_and_says_rules_are_unchanged():
+    text = " ".join(entry_1_31_1().split())
+    assert CHANGELOG.index("## 1.31.1 (2026-12-05)") < CHANGELOG.index("## 1.31.0 (2026-12-04)")
+    assert CHANGELOG.count("## 1.31.1 (2026-12-05)") == 1
+    for needle in ("Rules version 2026.12.5 (70 rules), unchanged", "\"go.mod: Go modules are not looked up; ...\"",
+                   "SW-CFG-015", "Upgrade note:", "The exit code is unchanged",
+                   "A symbolic link with one of these names is named the same way and never followed"):
+        assert needle in text, needle
+    for character in ("—", "–", "!"):
+        assert character not in entry_1_31_1(), character

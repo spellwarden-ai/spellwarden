@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from spellwarden_scan import __version__
+
 from spellwarden_cli import entry
 from spellwarden_cli import main as command
 
@@ -37,7 +39,7 @@ def test_another_command_goes_through_main(capsys):
     assert entry.main(["version"]) == 0
     through_entry = capsys.readouterr().out
     assert command.main(["version"]) == 0
-    assert capsys.readouterr().out == through_entry and through_entry.startswith("spellwarden 1.31.0 (rules ")
+    assert capsys.readouterr().out == through_entry and through_entry.startswith(f"spellwarden {__version__} (rules ")
 
 
 def test_main_hands_guard_to_the_guard_before_argparse(tmp_path, capsys):
@@ -55,7 +57,7 @@ def test_help_lists_guard_and_python_m_takes_the_same_paths():
     shown = python("-m", "spellwarden_cli", "--help")
     assert shown.returncode == 0 and "guard" in shown.stdout
     version = python("-m", "spellwarden_cli", "version")
-    assert version.returncode == 0 and version.stdout.startswith("spellwarden 1.31.0")
+    assert version.returncode == 0 and version.stdout.startswith(f"spellwarden {__version__} ")
     guard = python("-m", "spellwarden_cli", "guard", "--help")
     assert guard.returncode == 0 and guard.stdout.startswith("usage: spellwarden guard")
 
