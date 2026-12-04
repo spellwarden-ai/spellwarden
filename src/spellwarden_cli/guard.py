@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import threading
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import BinaryIO, Protocol, TextIO
@@ -71,11 +72,36 @@ class Checked:
     dropped: str | None = None
 
 
-def _folds(name: str) -> tuple[str, str]:
-    """The two ways a client may compare a name without regard to case (review M2): Unicode case folding (`str.casefold`, as
-    Go's encoding/json folds: U+017F to `s`, U+212A to `k`) and upper case (as .NET's ordinal comparison ignoring case: U+0131,
-    the dotless i, to `I`)."""
-    return name.casefold(), name.upper().casefold()
+def _char_fold(char: str) -> str:
+    """One character folded on its own, as a per-rune or per-character comparison folds it: its lower case when that is one
+    character, else the lower case of its upper case when each is one character (U+0131 to i, U+017F to s, U+212A to k), else
+    the character itself."""
+    lower = char.lower()
+    if len(lower) == 1 and lower.isascii():
+        return lower
+    upper = char.upper()
+    if len(upper) == 1 and len(upper.lower()) == 1:
+        return upper.lower()
+    return lower if len(lower) == 1 else char
+
+
+def _skeleton(name: str) -> str:
+    """The NFKD form of `name` without its combining marks (U+0130 to I, an accented letter to its base, a full-width letter
+    to ASCII)."""
+    return "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+
+
+def _folds(name: str) -> tuple[str, ...]:
+    """The ways a client may compare a name without regard to case (review M2): Unicode case folding (`str.casefold`, as Go's
+    encoding/json folds: U+017F to `s`, U+212A to `k`) and upper case (as .NET's ordinal comparison ignoring case: U+0131,
+    the dotless i, to `I`); for a name with a character outside ASCII also, failing closed, the fold of each character on its
+    own (`_char_fold`) and the case fold of its skeleton (`_skeleton`), folded per character too."""
+    folds = (name.casefold(), name.upper().casefold())
+    if name.isascii():
+        return folds
+    skeleton = _skeleton(name)
+    return (*folds, "".join(_char_fold(char) for char in name), skeleton.casefold(),
+            "".join(_char_fold(char) for char in skeleton))
 
 
 _MEMBERS = {member.casefold(): member for member in (*(member for member, _kind in ARRAYS), "instructions")}

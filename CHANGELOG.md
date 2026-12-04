@@ -166,7 +166,8 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   `readline`) would read what stands between two of them as a message the guard never checked (review M1). A result member
   whose name differs from one of those five only in case (`Tools`) is removed, and a message with a top-level member whose name
   differs from a JSON-RPC member's only in case (`Result`, `ID`) is dropped, since Go and .NET clients may match names without
-  regard to case (review M2).
+  regard to case (review M2); a name with a character outside ASCII counts when a letter folds on its own to the member's
+  (`ı`, `ſ`, the Kelvin sign) or it differs only in accents, a dotted `İ` or full-width letters.
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
