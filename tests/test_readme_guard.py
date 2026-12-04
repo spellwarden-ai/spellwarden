@@ -105,3 +105,14 @@ def test_the_changelog_has_the_p6_12_sub_section_under_the_one_1_31_0_heading():
                    "`tools_not_compared`", "read the command inside a guard line", "`spellwarden_scan.mcp_entries`"):
         assert needle in body, needle
     plain(p6_12())
+
+
+def test_the_changelog_and_sw_cfg_015_say_that_sw_cfg_015_reads_a_guard_line():
+    body = flat(p6_12())
+    assert "The configuration rules (`SW-CFG-003`, `SW-CFG-015` and the packages a server launches)" in body
+    from spellwarden_scan.rules import growth_cfg_015
+
+    doc = flat(growth_cfg_015.__doc__)
+    assert ("For a guard line (`spellwarden guard ... -- COMMAND`, engine 1.31.0 spec 6.10) the command after `--` is the launch, "
+            "each argument reported at its own `args` index; a guard started through another program is not read through "
+            "(decision D34).") in doc

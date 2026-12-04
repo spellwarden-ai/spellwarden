@@ -20,8 +20,10 @@ The whole home directory is `~`, `$HOME`, `${HOME}`, `$USERPROFILE`, `$env:USERP
 allowed. A deeper path, `.`, a project variable such as `${workspaceFolder}` and a relative path are quiet, and so is the
 container side of a mount. Matching is textual and the same on every platform. The evidence names the form, never the path
 (a home path carries a user name). A server yields at most `_PER_SERVER` findings and the last one counts the rest. Every
-environment variable cannot be expressed in the fields the scanner reads and is not checked. The module is registered by the
-rule set, not here."""
+environment variable cannot be expressed in the fields the scanner reads and is not checked. For a guard line (`spellwarden
+guard ... -- COMMAND`, engine 1.31.0 spec 6.10) the command after `--` is the launch, each argument reported at its own `args`
+index; a guard started through another program is not read through (decision D34). The module is registered by the rule set,
+not here."""
 from __future__ import annotations
 
 import re
