@@ -410,7 +410,10 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
             result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules,
                                            lookup=OFFLINE)
             ages = ", ".join(f"{ecosystem} {_age(when, options.as_of)}" for ecosystem, when in sorted(database.sources.items()))
-            notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}"))
+            refused = "".join(f"; {_plural(count, 'record')} of {ecosystem} did not parse when it was downloaded and "
+                              f"{'is' if count == 1 else 'are'} not in it"
+                              for ecosystem, count in sorted(database.refused.items()))
+            notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}{refused}"))  # review osv m3
             block = {"lookup": OFFLINE, "database": dict(sorted(database.sources.items()))}
     except osv_db.OsvDbUnusable as error:
         errors.append(Notice("osv_db_unusable", "", str(error)))

@@ -382,3 +382,28 @@ def test_m2_a_lock_entry_whose_tarball_is_another_package_is_found(tmp_path, run
     code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert code == 1 and dep_rules(report) == [("SW-DEP-002", "package-lock.json")]
     assert report["dependencies"]["packages"] == 2 and report["dependencies"]["complete"]
+
+
+# --- m3: an archive with no usable record is refused, and what did not parse is said -----------------------------------------
+
+@pytest.mark.parametrize("names", [[], [f"X-{index}.json" for index in range(5)]])
+def test_m3_an_archive_with_no_usable_record_is_refused_and_the_old_database_kept(run_cli, database, monkeypatch,
+                                                                                  names):
+    before = (database / "osv.sqlite").read_bytes()
+    body = osv_zip(*[b'{"no": "id"}'] * len(names), names=names)
+    monkeypatch.setattr(osv_db, "FETCHER", lambda: Downloads({"npm": (200, [("X-Goog-Hash", goog_hash(body))], body)}))
+    code, _out, err = run_cli(["osv", "download", str(database), "--ecosystem", "npm"])
+    assert code == 2 and "npm: the archive holds no record the scanner can use" in err
+    assert (database / "osv.sqlite").read_bytes() == before
+
+
+def test_m3_records_that_did_not_parse_reach_the_scan(tmp_path, run_cli, monkeypatch):
+    body = osv_zip(EVIL_NPM, b'{"no": "id"}', b"not json", names=["MAL-2099-0010.json", "X-1.json", "X-2.json"])
+    monkeypatch.setattr(osv_db, "FETCHER", lambda: Downloads({"npm": (200, [("X-Goog-Hash", goog_hash(body))], body)}))
+    monkeypatch.setattr(osv_db, "NOW", lambda: "2026-12-01T10:00:00Z")
+    osv_db.build(tmp_path / "db", ["npm"])
+    root = write_tree(tmp_path / "repo", {"package-lock.json": EMPTY_LOCK.decode()})
+    _code, report, _err = scan(run_cli, root, "--osv-db", str(tmp_path / "db"))
+    assert [n["message"] for n in report["notices"] if n["code"] == "osv_db_age"] == [
+        "OSV database: npm downloaded 2026-12-01 (2 days ago); 2 records of npm did not parse when it was downloaded and are "
+        "not in it"]

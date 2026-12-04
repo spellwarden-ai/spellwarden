@@ -205,6 +205,9 @@ def build(directory: str | os.PathLike, ecosystems: Sequence[str] = ECOSYSTEMS, 
                 archive, response, md5 = _download(ecosystem, folder, fetcher)
                 downloads.append(archive)
                 stored, withdrawn, refused = _import(ecosystem, archive, database)
+                if not stored:  # review osv m3: a change of the source's format must never make every scan read clean
+                    raise DownloadFailed(f"{ecosystem}: the archive holds no record the scanner can use ({refused:,} not "
+                                         f"parsed, {withdrawn:,} withdrawn); the source's format may have changed")
                 row = SourceRow(ecosystem, SOURCE_URL.format(ecosystem), NOW(), response.header("last-modified"),
                                 response.header("etag"), md5, stored, withdrawn, refused)
                 database.execute("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
@@ -250,9 +253,10 @@ def _copy_others(target: Path, database: sqlite3.Connection, ecosystems: Sequenc
 class OsvDatabase:
     """A database `build` wrote, opened read-only for a scan."""
 
-    def __init__(self, connection: sqlite3.Connection, sources: dict[str, str]) -> None:
+    def __init__(self, connection: sqlite3.Connection, sources: dict[str, str], refused: dict[str, int] | None = None) -> None:
         self.connection = connection
         self.sources = sources  # ecosystem -> downloaded_at
+        self.refused = refused or {}  # ecosystem -> records that did not parse at download (review osv m3)
 
     @classmethod
     def open(cls, directory: str | os.PathLike) -> OsvDatabase:
@@ -268,11 +272,12 @@ class OsvDatabase:
             found = connection.execute("SELECT value FROM meta WHERE key = 'format'").fetchone()
             if found is None or found[0] != FORMAT:
                 raise sqlite3.DatabaseError("format")
-            sources = {str(row[0]): str(row[1]) for row in connection.execute("SELECT ecosystem, downloaded_at FROM sources")}
+            rows = connection.execute("SELECT ecosystem, downloaded_at, refused FROM sources").fetchall()
         except sqlite3.Error:
             connection.close()
             raise OsvDbUnusable(unusable) from None
-        return cls(connection, sources)
+        sources = {str(row[0]): str(row[1]) for row in rows}
+        return cls(connection, sources, {str(row[0]): row[2] for row in rows if isinstance(row[2], int) and row[2] > 0})
 
     def records(self, ecosystem: str, name: str) -> list[osv.OsvRecord]:
         """The records stored for one `(ecosystem, normalised name)`. Raises `OsvDbUnusable` for a row that does not read."""
