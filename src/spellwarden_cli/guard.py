@@ -43,6 +43,12 @@ _BUILDERS = {"tools": mcp_entries.tool_info, "prompts": mcp_entries.prompt_info,
 # Why a definition was withheld. WRONG_TYPE (security flag 3): a member that carries definitions holds another type than an
 # array (`instructions`: a string), and is not null; the member is removed.
 CHANGED, NEW, UNREADABLE, LIST, TOO_MANY, WRONG_TYPE = "changed", "new", "unreadable", "list", "too_many", "wrong_type"
+# 1.31.0 review M2: a member whose name differs from one of the five only in case (`Tools`, `INSTRUCTIONS`); removed, since a
+# client that matches names without regard to case (Go's encoding/json, .NET's web defaults) reads it as that member.
+MISSPELLED = "misspelled"
+# The member names of a JSON-RPC message; a top-level name that folds to one of them without being it drops the line (M2).
+ENVELOPE = ("jsonrpc", "id", "method", "params", "result", "error")
+CASE_VARIANT = "a member name that differs from a JSON-RPC member name only in case"
 OTHER = pins.OTHER  # security flag 2: only members the probe does not hash differ from the approved definition
 
 
@@ -63,6 +69,27 @@ class Checked:
     output: bytes | None
     withheld: tuple[Withheld, ...] = ()
     dropped: str | None = None
+
+
+def _folds(name: str) -> tuple[str, str]:
+    """The two ways a client may compare a name without regard to case (review M2): Unicode case folding (`str.casefold`, as
+    Go's encoding/json folds: U+017F to `s`, U+212A to `k`) and upper case (as .NET's ordinal comparison ignoring case: U+0131,
+    the dotless i, to `I`)."""
+    return name.casefold(), name.upper().casefold()
+
+
+_MEMBERS = {member.casefold(): member for member in (*(member for member, _kind in ARRAYS), "instructions")}
+_KINDS = {**dict(ARRAYS), "instructions": "instructions"}
+_ENVELOPE = {name.casefold(): name for name in ENVELOPE}
+
+
+def _variant(name: str, names: dict[str, str]) -> str | None:
+    """The name of `names` (folded name to name) that `name` folds to without being it, or None."""
+    for folded in _folds(name):
+        exact = names.get(folded)
+        if exact is not None and exact != name:
+            return exact
+    return None
 
 
 def _dump(value: object) -> bytes:
@@ -116,9 +143,15 @@ def check_result(result: dict, pin: pins.ToolPin | None) -> tuple[dict, list[Wit
     (a withheld `instructions` member is removed; every other member kept in its order) and the list of what was withheld. A
     member of the five that holds another type than its own (an array; for `instructions` a string), and is not null, is
     removed whole (security flag 3: it may be read as definitions by a client the guard cannot predict, so it fails closed;
-    the rest of the message, such as an `initialize` answer, still reaches the client)."""
+    the rest of the message, such as an `initialize` answer, still reaches the client). A member whose name differs from one
+    of the five only in case is removed whole the same way (review M2)."""
     changed = dict(result)
     withheld: list[Withheld] = []
+    for key in result:  # review M2: another spelling of one of the five is removed; the exact one is checked below
+        exact = _variant(key, _MEMBERS)
+        if exact is not None:
+            del changed[key]
+            withheld.append(Withheld(_KINDS[exact], key, MISSPELLED))
     for member, kind in ARRAYS:
         entries = result.get(member)
         if isinstance(entries, list):
@@ -152,12 +185,16 @@ def check_line(line: bytes, pin: pins.ToolPin | None) -> Checked:
     """What one server line becomes (spec 6.3, 6.4). A line of whitespace only passes (it carries nothing). A line
     `mcp_entries.read_message` refuses is dropped. A message, or each element of a batch array, with an object `result` is
     checked by `check_result`; when nothing is withheld the line's own bytes are written, else the message (or the whole batch)
-    is written again as one line of compact ASCII JSON with only the withheld definitions removed."""
+    is written again as one line of compact ASCII JSON with only the withheld definitions removed. A message (or an element
+    of a batch) with a top-level member whose name differs from a JSON-RPC member's only in case drops the line (review M2)."""
     if not line.strip():
         return Checked(line)
     value, reason = mcp_entries.read_message(line)
     if reason is not None:
         return Checked(None, dropped=reason)
+    if any(isinstance(message, dict) and any(_variant(key, _ENVELOPE) is not None for key in message)
+           for message in (value if isinstance(value, list) else [value])):
+        return Checked(None, dropped=CASE_VARIANT)
     if isinstance(value, list):
         messages: list = []
         withheld: list[Withheld] = []
@@ -276,6 +313,11 @@ class StderrReporter:
 
     def withheld(self, item: str, kind: str, name: str | None, reason: str) -> None:
         shown = escape.terminal(item)
+        if reason == MISSPELLED:
+            exact = _variant(name or "", _MEMBERS) or kind
+            self._line(f'withheld the member "{escape.terminal((name or "")[:NAME_SHOWN])}" of one message of {shown}: its name '
+                       f"differs from {exact} only in case, so a client may read it as {exact}, which the guard did not check.")
+            return
         if reason == WRONG_TYPE:
             if kind == "instructions":
                 self._line(f"withheld the instructions of {shown}: they are not a text, so the guard could not read them.")

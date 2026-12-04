@@ -163,7 +163,10 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   `prompts`, `resources` or `resourceTemplates` member that is not an array, or an `instructions` member that is not a text,
   is removed from the message with a line in the log, never passed. A server line holding a raw carriage return anywhere but
   directly before its final newline is dropped: a client that ends a line at a lone carriage return (Python's text mode, Node's
-  `readline`) would read what stands between two of them as a message the guard never checked (review M1).
+  `readline`) would read what stands between two of them as a message the guard never checked (review M1). A result member
+  whose name differs from one of those five only in case (`Tools`) is removed, and a message with a top-level member whose name
+  differs from a JSON-RPC member's only in case (`Result`, `ID`) is dropped, since Go and .NET clients may match names without
+  regard to case (review M2).
 - New: `spellwarden lock --approve ITEM` (repeatable, with `--probe`, never with `--check`) starts a configured stdio server,
   reads every list whole within 60 seconds and pins each definition's `toolhash` hash as an `mcp-tools` item of format 2
   (`kinds` plus the sorted `items` pairs they are computed from) and, in `definitions`, the hash of each whole definition as the
