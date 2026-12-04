@@ -19,8 +19,8 @@ SUBPROCESS_MODULES = {"spellwarden_cli/files.py", "spellwarden_cli/ci.py",
                       # 1.31.0 (engine 1.31.0 spec 4.4): starts the MCP server of `spellwarden guard` and `lock --approve`
                       "spellwarden_cli/serverproc.py"}
 # 1.31.0 (claim S5): the modules of a `spellwarden guard` process, whose whole `spellwarden_cli` import graph must hold no network
-# module and import no network root. Task 8 of the plan adds `guard.py`.
-GUARD_MODULES = ("spellwarden_cli/serverproc.py", "spellwarden_cli/lockread.py")
+# module and import no network root.
+GUARD_MODULES = ("spellwarden_cli/guard.py", "spellwarden_cli/serverproc.py", "spellwarden_cli/lockread.py")
 
 
 def modules():

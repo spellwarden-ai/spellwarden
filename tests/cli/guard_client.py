@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import queue
@@ -154,3 +155,39 @@ class GuardClient(_Client):
     @property
     def stderr(self) -> str:
         return "".join(self._stderr)
+
+
+class InProcessGuard(_Client):
+    """`guard.session` run in a thread of this process, with pipes for its stdin and stdout (claims B9 and B11): a test can
+    count this process's threads and replace a function the guard calls. Signals are not forwarded (not the main thread)."""
+
+    def __init__(self, args, *, cwd) -> None:
+        from spellwarden_cli import guard
+
+        guard_in, client_out = os.pipe()
+        client_in, guard_out = os.pipe()
+        self._guard_stdin = open(guard_in, "rb")
+        guard_stdout = open(guard_out, "wb")
+        self._stderr_stream = io.StringIO()
+        self.code: int | None = None
+
+        def run() -> None:
+            self.code = guard.session(args, stdin=self._guard_stdin, stdout=guard_stdout, stderr=self._stderr_stream,
+                                      cwd=str(cwd))
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+        super().__init__(writer=open(client_out, "wb"), reader=open(client_in, "rb"))
+
+    def close(self, timeout: float = TIMEOUT) -> int:
+        """Close the guard's stdin (the client goes away), wait for the session and return its exit code."""
+        with contextlib.suppress(OSError, ValueError):
+            self.writer.close()
+        self.thread.join(timeout)
+        assert not self.thread.is_alive(), "the guard's session did not end"
+        self._guard_stdin.close()
+        return self.code
+
+    @property
+    def stderr(self) -> str:
+        return self._stderr_stream.getvalue()
