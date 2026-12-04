@@ -1,5 +1,6 @@
 """The dependency manifests a scan with `--osv` or `--osv-db` reads (engine 1.31.0 spec 5.2): which files of the file set are
-manifests, the segment test that keeps vendored copies out, "the lock wins" for `pyproject.toml`, and the cap on their number.
+manifests, the segment test that keeps vendored copies out, the locks that cover a `pyproject.toml` or a `package.json` (whose
+names each is compared with: review osv M5), and the cap on their number.
 Discovery calls `collect` only when a lookup option is in effect; without one nothing here runs.
 
 A path with a segment named `node_modules`, `.venv`, `venv` or `__pycache__` is never a manifest, whatever its name: a walk of
@@ -23,9 +24,14 @@ WAY_OUT = "leave files out with `exclude` in .spellwarden/config.yml"
 
 @dataclass(frozen=True)
 class ManifestFile:
-    """One manifest discovery read: its scan-root path and its bytes."""
+    """One manifest discovery read: its scan-root path and its bytes. `locks` (review osv M5): the lock files that hold what
+    this manifest installs, for a `pyproject.toml` with a `uv.lock` or `poetry.lock` beside it and a `package.json` an npm lock
+    covers; its direct requirements are then compared with those locks' names and only what they lack is looked up from it.
+    `format` is the reader's format when the base name does not give it (`package-json`)."""
     path: str
     content: bytes = field(repr=False)
+    locks: tuple[str, ...] = ()
+    format: str | None = None
 
 
 @dataclass(frozen=True)
@@ -47,15 +53,19 @@ def vendored(path: str) -> bool:
     return any(segment in VENDORED for segment in path.split("/")[:-1])
 
 
-def is_manifest(path: str, siblings: Collection[str]) -> bool:
-    """Whether `path` is read as a manifest: a name of the table (`manifests.manifest_format`), not vendored, and for
-    `pyproject.toml` no `uv.lock` or `poetry.lock` in the same directory (`siblings`: every path of the file set)."""
-    if vendored(path) or manifest_format(path) is None:
-        return False
-    if posixpath.basename(path) == "pyproject.toml":
-        directory = posixpath.dirname(path)
-        return not any(posixpath.join(directory, name) in siblings for name in ("uv.lock", "poetry.lock"))
-    return True
+def is_manifest(path: str) -> bool:
+    """Whether `path` is read as a manifest: a name of the table (`manifests.manifest_format`) and not vendored. Since review
+    osv M5 a `pyproject.toml` with a lock beside it is read too: "the lock wins" for each name the lock holds, never for the
+    names it lacks (`python_locks`)."""
+    return not vendored(path) and manifest_format(path) is not None
+
+
+def python_locks(path: str, siblings: Collection[str]) -> tuple[str, ...]:
+    """The `uv.lock` and `poetry.lock` beside the `pyproject.toml` at `path` (`siblings`: every path of the file set)."""
+    if posixpath.basename(path) != "pyproject.toml":
+        return ()
+    directory = posixpath.dirname(path)
+    return tuple(lock for lock in (posixpath.join(directory, name) for name in ("uv.lock", "poetry.lock")) if lock in siblings)
 
 
 _NPM_LOCKS = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
@@ -199,15 +209,17 @@ def _workspace(where: str, content: bytes | None) -> Callable[..., bool] | None:
 
 
 def _covered(path: str, every: Collection[str], readable: Collection[str], read: Callable[[str], bytes | None],
-             declared: dict[str, Callable[..., bool] | None], deadline: Deadline | None = None) -> bool:
-    """Whether the `package.json` at `path` has a lock: an npm lock beside it, or an ancestor directory up to the scan root
+             declared: dict[str, Callable[..., bool] | None], deadline: Deadline | None = None) -> tuple[str, ...]:
+    """The locks of the `package.json` at `path`, none when it has none: the npm locks beside it, else those of the nearest
+    ancestor directory up to the scan root
     holding a lock whose workspace file there names this directory as a member (1.31.0 review r1:F2). The strict reading: the
     lock alone is not enough, since a directory below it that is no member (an example, a fixture) is not installed from it, and
     a workspace file that cannot be read covers nothing. `declared` keeps each workspace file's member test, built once; the
     deadline is read before each ancestor and each pattern (`_Expired`)."""
     directory = posixpath.dirname(path)
-    if any(posixpath.join(directory, lock) in every for lock in _NPM_LOCKS):
-        return True
+    beside = tuple(posixpath.join(directory, lock) for lock in _NPM_LOCKS if posixpath.join(directory, lock) in every)
+    if beside:
+        return beside
     ancestor = directory
     while ancestor:
         _check(deadline)
@@ -221,8 +233,8 @@ def _covered(path: str, every: Collection[str], readable: Collection[str], read:
                 declared[where] = _workspace(where, read(where) if where in readable else None)
             member = declared[where]
             if member is not None and member(relative, deadline):
-                return True
-    return False
+                return tuple(posixpath.join(ancestor, lock) for lock in locks if posixpath.join(ancestor, lock) in every)
+    return ()
 
 
 _TIME = ("the scan's time limit was reached before the dependency manifests were all found and read; {left} not looked up, so "
@@ -241,11 +253,12 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
     `package.json` is placed and each manifest read: past it, the error `time_limit`, every manifest not yet read is unread and
     every `package.json` not yet placed counts as one without a lock."""
     every = set(paths) | set(too_large)
-    chosen = sorted(path for path in paths if is_manifest(path, every))
-    oversize = frozenset(path for path in too_large if is_manifest(path, every))
+    locked = {path: python_locks(path, every) for path in paths if is_manifest(path)}
+    oversize = {path for path in too_large if is_manifest(path)}
     declared: dict[str, Callable[..., bool] | None] = {}
     readable = set(paths)
-    candidates = sorted(path for path in paths if posixpath.basename(path) == "package.json" and not vendored(path))
+    candidates = sorted(path for path in every if posixpath.basename(path) == "package.json" and not vendored(path))
+    chosen = sorted(locked)
     lockless: list[str] = []
     for index, path in enumerate(candidates):
         try:
@@ -258,6 +271,12 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
                                       errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
         if not covered:
             lockless.append(path)
+        elif path in too_large:
+            oversize.add(path)
+        else:
+            locked[path] = covered  # review osv M5: read for its direct requirements, compared with the lock's names
+    chosen = sorted(locked)
+    oversize = frozenset(oversize)
     if len(chosen) + len(oversize) > MAX_MANIFESTS:
         message = (f"{len(chosen) + len(oversize)} dependency manifests, more than the {MAX_MANIFESTS:,} a scan reads; none was "
                    f"looked up, so the scan is incomplete: {WAY_OUT}")
@@ -271,10 +290,12 @@ def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_lar
                                       errors=(Notice("time_limit", path, _TIME.format(left=_files(left))),))
         content = read(path)
         if content is not None:
-            files.append(ManifestFile(path, content))
+            files.append(ManifestFile(path, content, locked[path],
+                                      "package-json" if posixpath.basename(path) == "package.json" else None))
     return ManifestCollection(tuple(files), oversize, tuple(lockless), unread=len(oversize) + len(chosen) - len(files))
 
 
-__all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest", "vendored",
+__all__ = ["MAX_MANIFESTS", "VENDORED", "ManifestCollection", "ManifestFile", "collect", "is_manifest", "python_locks",
+           "vendored",
            "workspace_matcher", "MAX_WORKSPACE_PATTERNS", "MAX_PATTERN_LENGTH", "MAX_PATTERN_CHARACTERS",
            "MAX_PATTERN_WILDCARDS"]

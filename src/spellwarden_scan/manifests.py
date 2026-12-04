@@ -11,6 +11,7 @@ caller to read.
 | `pyproject.toml` | PyPI | PEP 621 dependencies and optional dependencies, PEP 735 dependency groups |
 | `uv.lock`, `poetry.lock` | PyPI | `[[package]]` entries |
 | `Pipfile.lock` | PyPI | `default` and `develop` |
+| `package.json` (`as_format="package-json"` only) | npm | `dependencies`, `devDependencies`, `optionalDependencies` (review osv M5) |
 
 JSON is read with the engine's line-recording reader (`_json.load_json`, every key's line), TOML with `tomllib`, YAML from one
 pass over the parser's events (libyaml's `CSafeLoader` when PyYAML has it), whose nodes carry the line of every key; a node
@@ -33,6 +34,7 @@ from packaging.utils import canonicalize_name
 
 from spellwarden_scan._json import Obj, Refused, load_json
 from spellwarden_scan.model import Dependency, ManifestRead
+from spellwarden_scan.versions import semver_key
 
 MAX_ENTRIES = 50_000
 MAX_DEPTH = 32
@@ -40,6 +42,7 @@ MAX_BYTES = 10 * 2**20  # the command's file cap: a manifest over it never reach
 LOCK_NAMES = {"package-lock.json": "package-lock", "npm-shrinkwrap.json": "package-lock", "yarn.lock": "yarn",
               "pnpm-lock.yaml": "pnpm", "uv.lock": "uv", "poetry.lock": "poetry", "Pipfile.lock": "pipfile"}
 FORMAT_WORDS = {"package-lock": "package-lock.json", "yarn": "yarn.lock", "pnpm": "pnpm-lock.yaml",
+                "package-json": "package.json",
                 "requirements": "a requirements file", "pyproject": "pyproject.toml", "uv": "uv.lock", "poetry": "poetry.lock",
                 "pipfile": "Pipfile.lock"}
 ERRORS = ("not_json", "not_toml", "not_yaml", "not_utf8", "too_deep", "unknown_format_version", "too_many_entries",
@@ -75,27 +78,37 @@ class _Collector:
         self.unpinned = 0
         self.not_registry = 0
         self.entries = 0
+        self.names: dict[str, None] = {}  # every name the file holds an entry for, looked up or not (review osv M5)
 
     def _count(self) -> None:
         self.entries += 1
         if self.entries > MAX_ENTRIES:
             raise _Refusal("too_many_entries")
 
+    def name(self, name: object) -> None:
+        """A name the file holds an entry for, whether or not the entry is looked up: the project's own workspace packages too
+        (`ManifestRead.names`)."""
+        if isinstance(name, str) and name:
+            self.names.setdefault(name, None)
+
     def add(self, name: str, version: str | None, line: int | None) -> None:
         self._count()
+        self.name(name)
         if version is None:
             self.unpinned += 1
         key = (name, version)
         if key not in self.found:
             self.found[key] = Dependency(self.ecosystem, name, version, self.path, line, self.origin)
 
-    def skip(self) -> None:
-        """An entry that names no registry version: counted, never looked up."""
+    def skip(self, name: object = None) -> None:
+        """An entry that names no registry version: counted, never looked up; its name, when known, is in `names`."""
         self._count()
         self.not_registry += 1
+        self.name(name)
 
     def result(self, includes: tuple[str, ...] = (), not_read: tuple[str, ...] = ()) -> ManifestRead:
-        return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes, not_read)
+        return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes, not_read,
+                            tuple(self.names))
 
 
 def read_manifest(path: str, content: bytes, *, as_format: str | None = None) -> ManifestRead:
@@ -110,8 +123,9 @@ def read_manifest(path: str, content: bytes, *, as_format: str | None = None) ->
     try:
         if content.startswith(b"\xef\xbb\xbf"):
             content = content[3:]
-        if kind in ("package-lock", "pipfile"):
-            return (_package_lock if kind == "package-lock" else _pipfile_lock)(path, _json(content))
+        if kind in ("package-lock", "pipfile", "package-json"):
+            reader = {"package-lock": _package_lock, "pipfile": _pipfile_lock, "package-json": _package_json}[kind]
+            return reader(path, _json(content))
         text = _utf8(content)
         return {"yarn": _yarn, "pnpm": _pnpm, "requirements": _requirements, "pyproject": _pyproject, "uv": _uv_lock,
                 "poetry": _poetry_lock}[kind](path, text)
@@ -235,11 +249,13 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
             if key == "":
                 continue
             if "node_modules/" not in key:
+                found.name(entry.get("name") if isinstance(entry, dict) else None)
                 continue  # a workspace member: the project's own code, like `packages[""]`
             if not isinstance(entry, dict):
-                found.skip()
+                found.skip(key.rsplit("node_modules/", 1)[1])
                 continue
             if _workspace_link(entry, packages):
+                found.name(key.rsplit("node_modules/", 1)[1])
                 continue  # `node_modules/<member>` linking a workspace member: the project's own code, read at its own key
             name = entry.get("name") if isinstance(entry.get("name"), str) else key.rsplit("node_modules/", 1)[1]
             _npm_entry(found, name, entry, packages.lines[key])
@@ -250,7 +266,7 @@ def _package_lock(path: str, document: Any) -> ManifestRead:
         for tree in trees:  # breadth first: `trees` grows while it is walked
             for name, entry in tree.items():
                 if not isinstance(entry, Obj):
-                    found.skip()
+                    found.skip(name)
                     continue
                 _npm_entry(found, name, entry, tree.lines[name])
                 if isinstance(entry.get("dependencies"), Obj):
@@ -274,14 +290,47 @@ def _npm_entry(found: _Collector, name: str, entry: dict, line: int) -> None:
     version = entry.get("version")
     resolved = entry.get("resolved")
     if entry.get("link") is True or not isinstance(version, str):
-        found.skip()
+        found.skip(name)
         return
     if version.startswith("npm:"):  # a v1 alias: `"version": "npm:real-name@1.2.3"`
+        found.name(name)
         name, version = _npm_name_version(version[4:])
     if _NOT_REGISTRY_VERSION.match(version) or (isinstance(resolved, str) and not resolved.startswith(("https://", "http://"))):
-        found.skip()
+        found.skip(name)
         return
     found.add(name, version, line)
+
+
+_PACKAGE_JSON_TABLES = ("dependencies", "devDependencies", "optionalDependencies")
+
+
+def _package_json(path: str, document: Any) -> ManifestRead:
+    """The direct requirements of a `package.json` (review osv M5), read only as `as_format="package-json"` for one that a lock
+    covers: `dependencies`, `devDependencies` and `optionalDependencies`. An exact version (`1.2.3`, `=1.2.3`, `v1.2.3`) is
+    pinned, a range or a tag unpinned, a path, link, URL, git or `workspace:` source names no registry version; `npm:real@1.2.3`
+    is `real`. The caller compares each name with the lock's and looks up from here only what the lock lacks."""
+    if not isinstance(document, Obj):
+        raise _Refusal("not_json")
+    found = _Collector(path, "npm", "manifest")
+    for table in _PACKAGE_JSON_TABLES:
+        entries = document.get(table)
+        if not isinstance(entries, Obj):
+            continue
+        for name, spec in entries.items():
+            line = entries.lines[name]
+            if not isinstance(spec, str):
+                found.skip(name)
+                continue
+            spec = spec.strip()
+            if spec.startswith("npm:"):
+                found.name(name)
+                name, spec = _npm_name_version(spec[4:])
+            if _NOT_REGISTRY_VERSION.match(spec) or "/" in spec or ":" in spec:
+                found.skip(name)
+                continue
+            exact = semver_key(spec) is not None
+            found.add(name, (spec[1:] if spec[:1] in ("v", "=") else spec) if exact else None, line)
+    return found.result()
 
 
 def _yarn(path: str, text: str) -> ManifestRead:
@@ -297,11 +346,12 @@ def _yarn(path: str, text: str) -> ManifestRead:
         descriptor, line = header
         name, rest = _npm_name_version(descriptor)
         if rest.startswith("npm:"):  # an alias: `alias@npm:real@^1.0.0`
+            found.name(name)
             name, rest = _npm_name_version(rest[4:])
         version, resolved = fields.get("version"), fields.get("resolved")
         if (version is None or _NOT_REGISTRY_VERSION.match(rest) or _NOT_REGISTRY_VERSION.match(version)
                 or (resolved is not None and not resolved.startswith(("https://", "http://")))):
-            found.skip()
+            found.skip(name)
         else:
             found.add(name, version, line)
 
@@ -334,13 +384,15 @@ def _yarn_berry(path: str, text: str) -> ManifestRead:
         resolution = _scalar(value, "resolution")
         version = _scalar(value, "version")
         if resolution is None or version is None:
-            found.skip()
+            found.skip(_npm_name_version(key.split(",", 1)[0].strip())[0])
             continue
         name, rest = _npm_name_version(resolution)
+        found.name(_npm_name_version(key.split(",", 1)[0].strip())[0])  # an alias's own name, as package.json writes it
         if rest.startswith("workspace:"):
+            found.name(name)
             continue  # the project's own workspaces, like `packages[""]` of a package-lock
         if not rest.startswith("npm:"):
-            found.skip()
+            found.skip(name)
             continue
         found.add(name, version, line)
     return found.result()
@@ -363,7 +415,7 @@ def _pnpm(path: str, text: str) -> ManifestRead:
         spec = spec.split("(", 1)[0]  # a peer suffix: `react-dom@18.2.0(react@18.2.0)`
         name, version = _npm_name_version(spec)
         if not version or _NOT_REGISTRY_VERSION.match(version) or "/" in version or ":" in version:
-            found.skip()
+            found.skip(name)
             continue
         found.add(name, version, line)
     return found.result()
@@ -389,7 +441,7 @@ def _requirement(found: _Collector, text: str, line: int | None) -> None:
         found.skip()
         return
     if requirement.url is not None:
-        found.skip()
+        found.skip(requirement.name)
         return
     found.add(requirement.name, pinned_version(requirement), line)
 
@@ -572,7 +624,27 @@ def _pyproject(path: str, text: str) -> ManifestRead:
                 line = bisect.bisect_right(starts, offsets[at])
                 cursors[header] = offsets[at] + 1
             _requirement(found, item, line)
+    for name in _locked_names(document):
+        found.name(name)
     return found.result(not_read=_tables_not_read(document))
+
+
+def _locked_names(document: dict) -> list[str]:
+    """The names of the Poetry tables (beyond `python`) and of `[tool.uv].dev-dependencies`: not read as requirements, but
+    a lock beside the file holds them, and review osv M5 compares each name with it (`ManifestRead.names`)."""
+    tool = document.get("tool") if isinstance(document.get("tool"), dict) else {}
+    poetry = tool.get("poetry") if isinstance(tool.get("poetry"), dict) else {}
+    tables = [poetry.get("dependencies"), poetry.get("dev-dependencies")]
+    groups = poetry.get("group") if isinstance(poetry.get("group"), dict) else {}
+    tables += [group.get("dependencies") for group in groups.values() if isinstance(group, dict)]
+    names = [name for table in tables if isinstance(table, dict) for name in table if name != "python"]
+    uv = tool.get("uv") if isinstance(tool.get("uv"), dict) else {}
+    for item in uv.get("dev-dependencies") if isinstance(uv.get("dev-dependencies"), list) else ():
+        try:
+            names.append(Requirement(item).name if isinstance(item, str) else "")
+        except InvalidRequirement:
+            continue
+    return names
 
 
 def _tables_not_read(document: dict) -> tuple[str, ...]:
@@ -629,9 +701,10 @@ def _uv_lock(path: str, text: str) -> ManifestRead:
         own = isinstance(source, dict) and ("virtual" in source or "editable" in source)
         if own and (source.get("virtual") == "." or source.get("editable") == "."
                     or (isinstance(name, str) and canonicalize_name(name) in members)):
+            found.name(name)
             continue  # the project itself, or a member of its workspace (`[manifest] members`)
         if not (isinstance(source, dict) and "registry" in source and isinstance(name, str) and isinstance(version, str)):
-            found.skip()  # a git, path, directory, editable or url source
+            found.skip(name)  # a git, path, directory, editable or url source
             continue
         found.add(name, version, line)
     return found.result()
@@ -645,11 +718,11 @@ def _poetry_lock(path: str, text: str) -> ManifestRead:
     for index, entry in enumerate(packages):
         line = headers[index] if index < len(headers) else None
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not isinstance(entry.get("version"), str):
-            found.skip()
+            found.skip(entry.get("name") if isinstance(entry, dict) else None)
             continue
         source = entry.get("source")
         if isinstance(source, dict) and source.get("type") in ("git", "directory", "file", "url"):
-            found.skip()
+            found.skip(entry["name"])
             continue
         found.add(entry["name"], entry["version"], line)
     return found.result()
@@ -666,7 +739,7 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
         for name, entry in packages.items():
             version = entry.get("version") if isinstance(entry, dict) else None
             if not isinstance(version, str):
-                found.skip()  # git, path or editable
+                found.skip(name)  # git, path or editable
                 continue
             pinned = version[2:].strip() if version.startswith("==") and not version.startswith("===") else None
             found.add(name, pinned or None, packages.lines[name])

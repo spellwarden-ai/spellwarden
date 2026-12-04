@@ -224,3 +224,56 @@ def test_m4_a_pep_440_equal_pin_of_a_listed_version_is_found(tmp_path, run_cli, 
     root = write_tree(tmp_path / "repo", {"requirements.txt": "sw-fixture-evilpy==0.0.1.0\n"})
     code, report, _err = scan(run_cli, root, "--osv-db", str(database))
     assert code == 1 and dep_rules(report) == [("SW-DEP-002", "requirements.txt")]
+
+
+# --- M5: a lock beside a manifest never hides what the lock lacks ----------------------------------------------------------------
+
+PYPROJECT_EVIL = '[project]\nname = "x"\nversion = "1"\ndependencies = ["sw-fixture-evilpy==0.0.1"]\n'
+UV_LOCK_EVIL = ('version = 1\n\n[[package]]\nname = "sw-fixture-evilpy"\nversion = "0.0.1"\n'
+                'source = { registry = "https://pypi.org/simple" }\n')
+
+
+@pytest.mark.parametrize("lock", [{"uv.lock": "version = 1\n"}, {"poetry.lock": ""}])
+def test_m5_an_empty_python_lock_never_hides_the_pyproject(tmp_path, run_cli, database, lock):
+    root = write_tree(tmp_path / "repo", {"pyproject.toml": PYPROJECT_EVIL, **lock})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "pyproject.toml")]
+    (lock_name,) = lock
+    assert (f"1 package it names is not in {lock_name}: looked up as this file names it"
+            in [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"])
+
+
+def test_m5_a_name_the_lock_holds_is_judged_at_the_lock_only(tmp_path, run_cli, database):
+    root = write_tree(tmp_path / "repo", {"pyproject.toml": PYPROJECT_EVIL, "uv.lock": UV_LOCK_EVIL})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "uv.lock")]
+    assert not [n for n in report["notices"] if n["code"] == "osv_not_looked_up"] and report["dependencies"]["complete"]
+
+
+@pytest.mark.parametrize("lock", [{"package-lock.json": EMPTY_LOCK.decode()}, {"yarn.lock": ""},
+                                  {"package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {
+                                      "": {}, "node_modules/sw-fixture-other": {"version": "1.0.0"}}})}])
+def test_m5_an_npm_lock_that_lacks_a_name_never_hides_package_json(tmp_path, run_cli, database, lock):
+    package = {"name": "x", "dependencies": {"sw-fixture-evil": "1.0.0"}, "devDependencies": {"sw-fixture-dev": "^2.0.0"},
+               "optionalDependencies": {"sw-fixture-local": "file:../local"}}
+    root = write_tree(tmp_path / "repo", {"package.json": json.dumps(package, indent=2), **lock})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "package.json")]
+    (lock_name,) = lock
+    messages = [n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"]
+    assert (f"3 packages it names are not in {lock_name}: looked up as this file names them; 1 of them names no registry "
+            "version, so it is not looked up") in messages
+    assert report["dependencies"]["complete"] is False
+
+
+def test_m5_a_workspace_member_is_compared_with_the_root_lock(tmp_path, run_cli, database):
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "packages/app": {"name": "app"},
+                                              "node_modules/app": {"link": True, "resolved": "packages/app"},
+                                              "node_modules/sw-fixture-evil": {"version": "1.0.0"}}}
+    root = write_tree(tmp_path / "repo", {
+        "package.json": json.dumps({"workspaces": ["packages/*"], "dependencies": {"app": "*"}}),
+        "package-lock.json": json.dumps(lock, indent=2),
+        "packages/app/package.json": json.dumps({"name": "app", "dependencies": {"sw-fixture-evil": "^1.0.0"}})})
+    code, report, _err = scan(run_cli, root, "--osv-db", str(database))
+    assert code == 1 and dep_rules(report) == [("SW-DEP-002", "package-lock.json")]
+    assert not [n for n in report["notices"] if n["code"] == "osv_not_looked_up"] and report["dependencies"]["complete"]

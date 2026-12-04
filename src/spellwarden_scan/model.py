@@ -526,6 +526,10 @@ class ManifestRead(_Model):
     error: str | None
     includes: tuple[str, ...] = ()
     not_read: tuple[str, ...] = ()
+    # review osv M5: every package name the file holds an entry for, as written, looked up or not (a lock file's workspace
+    # members, links and git sources too; a pyproject.toml's Poetry and `[tool.uv].dev-dependencies` names): the command
+    # compares the direct requirements of a manifest with the names of the lock beside it
+    names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

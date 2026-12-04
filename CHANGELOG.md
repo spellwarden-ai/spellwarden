@@ -25,7 +25,7 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
 - Read with an option on: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (v1 and Berry), `pnpm-lock.yaml` (v6 and v9),
   `requirements*.txt` (read as pip reads them: a comment line is never continued, `-r` and its abbreviations anywhere on an option
   line, quoted names; an option line pip would refuse is a notice and an incomplete lookup; review osv M3) and the files they
-  include with `-r`, `pyproject.toml` (when no lock is beside it), `uv.lock`, `poetry.lock`,
+  include with `-r`, `pyproject.toml`, `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, never below `node_modules`, `.venv`, `venv` or `__pycache__`, and the packages each MCP server launches, in
   configuration files and framework code. A word of a launch that may be an option's value is never sent to OSV.dev: after an
   option the launcher's table does not know, every word some reading of the unknown options makes the package is such a word
@@ -37,7 +37,9 @@ A policy pack also exports to agentgateway v1.8.1, with the lock file's approved
   outside them counts as not looked up. A workspace member's `package.json` is covered by the lock at the workspace root when
   that root's `workspaces` (package.json, for `package-lock.json`, `npm-shrinkwrap.json` and `yarn.lock`) or `packages`
   (pnpm-workspace.yaml, for `pnpm-lock.yaml`) names its directory; any other `package.json` without a lock beside it is the
-  notice `osv_not_looked_up` and an incomplete lookup.
+  notice `osv_not_looked_up` and an incomplete lookup. A lock wins over the `pyproject.toml` or `package.json` it covers only
+  for the names it holds: each direct requirement the lock lacks is looked up as the manifest names it, with a notice, so an
+  empty or stale lock never hides the manifest (review osv M5).
 - Matching: a record's list of versions is compared by version equality (PEP 440 on PyPI, SemVer on npm with npm's own
   leniency only), so `==0.0.1.0` matches a record listing `0.0.1` (review osv M4).
 - Severity: the record's database severity, else the CVSS v3.0 or v3.1 base score computed by the scanner, else medium (unrated);

@@ -18,7 +18,7 @@ from typing import NamedTuple
 from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
-from spellwarden_scan.model import Dependency
+from spellwarden_scan.model import Dependency, ManifestRead
 from spellwarden_scan.osv import normalise
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
 from spellwarden_scan.scan import evaluate_dependencies
@@ -133,7 +133,10 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
     fileset = found.fileset
     listed = fileset.paths() if fileset is not None else frozenset()
     too_large = frozenset(fileset.too_large) if fileset is not None else frozenset()
-    queue: list[tuple[str, bytes, str | None]] = [(m.path, m.content, None) for m in found.manifests]
+    queue: list[tuple[str, bytes, str | None]] = [(m.path, m.content, m.format) for m in found.manifests]
+    locks_of = {m.path: m.locks for m in found.manifests if m.locks}  # review osv M5: a manifest a lock beside it covers
+    held: dict[str, set[str]] = {}  # every file read -> the normalised names it holds an entry for
+    pending: list[tuple[str, ManifestRead]] = []  # the covered manifests, compared with their locks once all are read
     seen = {path for path, _content, _format in queue}
     for item, named, document in launch_files:
         _include("", named, listed, too_large, fileset, seen, queue, collected, notices, errors,
@@ -150,7 +153,8 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
             errors.append(Notice("time_limit", path, "the scan's time limit was reached before this dependency manifest was "
                                  f"read{more}; not looked up, so the scan is incomplete: split the content, leave the file out "
                                  "with `exclude` in .spellwarden/config.yml, or raise --time-limit"))
-            return
+            break
+        queue[index - 1] = (path, b"", as_format)  # read once: not held for the rest of the phase
         result = read_manifest(path, content, as_format=as_format)
         kind = as_format or manifest_format(path)
         if result.error is not None:
@@ -165,6 +169,11 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
                                  f"up, so the scan is incomplete: {WAY_OUT}"))
             continue
         collected.files.add(path)
+        ecosystem = result.dependencies[0].ecosystem if result.dependencies else ("npm" if kind in _NPM_FORMATS else "PyPI")
+        held[path] = {normalise(ecosystem, name) for name in result.names}
+        if path in locks_of:
+            pending.append((path, result))
+            continue
         item = _item_of(path, found.skills)
         for dependency in result.dependencies:
             collected.add(dependency, item)
@@ -193,6 +202,48 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
                 notices.append(Notice("osv_not_looked_up", path, f"{declared}: not read, so what it names is not looked up"))
         for named in result.includes:
             _include(path, named, listed, too_large, fileset, seen, queue, collected, notices, errors)
+    for path, result in pending:
+        _against_locks(path, result, locks_of[path], held, collected, notices, _item_of(path, found.skills))
+
+
+_NPM_FORMATS = ("package-lock", "yarn", "pnpm", "package-json")
+_LOCK_TABLES = {"poetry.lock": "[tool.poetry", "uv.lock": "[tool.uv]"}  # the tables of a pyproject.toml each lock holds
+
+
+def _against_locks(path: str, result: ManifestRead, locks: Sequence[str], held: dict[str, set[str]], collected: _Collected,
+                   notices: list[Notice], item: str) -> None:
+    """Review osv M5: the manifest at `path` has `locks` beside it (or, for a workspace member's `package.json`, at the workspace
+    root). "The lock wins" for each name a lock holds; a name none of them holds is looked up as the manifest names it (pinned,
+    or unpinned for the records that affect every version), and one that names no registry version is counted as not looked
+    up. A lock that was not read, or holds no entry, holds no name: an empty lock never hides the manifest."""
+    names = set().union(*(held.get(lock, set()) for lock in locks))
+    ecosystem = "npm" if posixpath.basename(path) == "package.json" else "PyPI"
+    missing = [d for d in result.dependencies if normalise(d.ecosystem, d.name) not in names]
+    looked = {normalise(d.ecosystem, d.name) for d in result.dependencies}
+    other = sorted({normalise(ecosystem, name) for name in result.names} - names - looked)
+    for dependency in missing:
+        collected.add(dependency, item)
+    unpinned = sum(1 for dependency in missing if dependency.version is None)
+    if other:  # a path, URL or git source, or a table not read, that no lock holds either
+        collected.partial.add(path)
+        collected.uncheckable += len(other)
+    if missing or other:
+        count = len(missing) + len(other)
+        detail = (f"; {len(other)} of them {'names' if len(other) == 1 else 'name'} no registry version, so "
+                  f"{'it is' if len(other) == 1 else 'they are'} not looked up") if other else ""
+        notices.append(Notice("osv_not_looked_up", path, f"{_plural(count, 'package')} it names {'is' if count == 1 else 'are'} "
+                              f"not in {', '.join(locks)}: looked up as this file names {'it' if count == 1 else 'them'}"
+                              f"{detail}"))
+    if unpinned:
+        notices.append(Notice("osv_not_looked_up", path, f"{_plural(unpinned, 'requirement')} without an exact version: looked "
+                              "up only for records that affect every version"))
+    covered = tuple(table for lock in locks for name, table in _LOCK_TABLES.items() if posixpath.basename(lock) == name)
+    unread = [table for table in result.not_read if not table.startswith(covered)] if covered else list(result.not_read)
+    if unread:
+        collected.partial.add(path)
+        collected.unread_sources += 1
+        notices.append(Notice("osv_not_looked_up", path, f"dependencies in {', '.join(unread)} are not read and no lock beside "
+                              "the file holds them; not looked up"))
 
 
 def _include(base: str, named: str, listed, too_large, fileset, seen: set[str], queue: list, collected: _Collected,

@@ -95,3 +95,32 @@ def test_m4_npm_keys_refuse_a_leading_zero():
 
     assert semver_key("01.0.0") is None and semver_key("1.0.0-01") is None and semver_key("1.0.0-0a") is not None
     assert semver_key("1.0.0") == semver_key("v1.0.0") == semver_key("=1.0.0") == semver_key("1.0.0+x")
+
+
+# --- M5: the names a file holds, and the direct requirements of a package.json ------------------------------------------------
+
+def test_m5_package_json_direct_requirements():
+    import json
+
+    document = {"dependencies": {"sw-fixture-a": "1.2.3", "sw-fixture-b": "^1.0.0", "sw-fixture-c": "=2.0.0",
+                                 "sw-fixture-alias": "npm:sw-fixture-real@3.0.0"},
+                "devDependencies": {"sw-fixture-d": "github:example/d", "sw-fixture-e": "workspace:*"},
+                "optionalDependencies": {"sw-fixture-f": "latest"}, "peerDependencies": {"sw-fixture-g": "1.0.0"}}
+    result = read_manifest("package.json", json.dumps(document, indent=2).encode(), as_format="package-json")
+    assert [(d.name, d.version) for d in result.dependencies] == [
+        ("sw-fixture-a", "1.2.3"), ("sw-fixture-b", None), ("sw-fixture-c", "2.0.0"), ("sw-fixture-real", "3.0.0"),
+        ("sw-fixture-f", None)]
+    assert result.not_registry == 2 and {"sw-fixture-alias", "sw-fixture-d", "sw-fixture-e"} <= set(result.names)
+
+
+def test_m5_a_lock_names_its_workspace_members_and_sources_that_are_not_looked_up():
+    import json
+
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "packages/app": {"name": "sw-fixture-app"},
+                                              "node_modules/sw-fixture-app": {"link": True, "resolved": "packages/app"},
+                                              "node_modules/sw-fixture-git": {"version": "1.0.0", "resolved": "git+ssh://x"}}}
+    result = read_manifest("package-lock.json", json.dumps(lock).encode())
+    assert result.dependencies == () and set(result.names) == {"sw-fixture-app", "sw-fixture-git"}
+    pyproject = ('[project]\nname = "x"\n[tool.poetry.dependencies]\npython = "^3.11"\nsw-fixture-p = "1.0"\n'
+                 '[tool.uv]\ndev-dependencies = ["sw-fixture-u>=1"]\n')
+    assert set(read_manifest("pyproject.toml", pyproject.encode()).names) == {"sw-fixture-p", "sw-fixture-u"}
