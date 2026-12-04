@@ -211,6 +211,8 @@ class Discovery:
     manifests_unread: int = 0
     # review osv m1: the files that declare dependencies the scanner does not read, `(path, notice text)`
     manifests_declared: tuple[tuple[str, str], ...] = ()
+    # 1.31.1: the manifests and lock files of ecosystems the lookup does not read, `(path, the ecosystem's words)`
+    manifests_other_ecosystems: tuple[tuple[str, str], ...] = ()
 
 
 def _lock_path() -> str:
@@ -1424,7 +1426,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
-                     manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared)
+                     manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared,
+                     manifests_other_ecosystems=manifests.other_ecosystems)
 
 
 def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],

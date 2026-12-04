@@ -360,6 +360,26 @@ def _keys(dependencies: Sequence[Dependency]) -> set[tuple]:
 MAX_NAMED = 10  # the files and items the notice of unpinned packages names, then the count of the rest
 
 
+def _other_ecosystems(files: Sequence[tuple[str, str]], collected: _Collected, notices: list[Notice]) -> None:
+    """1.31.1: each manifest or lock file of an ecosystem the lookup does not read is an unread source (the lookup is never
+    complete while one exists) and one notice naming its ecosystem, at most `MAX_ECOSYSTEM_NOTICES` and then one with the count
+    of the rest by ecosystem. The files hold no SW-DEP finding, so the baseline's per-file judgement is unchanged."""
+    collected.unread_sources += len(files)
+    cap = manifest_files.MAX_ECOSYSTEM_NOTICES
+    for path, words in files[:cap]:
+        notices.append(Notice("osv_not_looked_up", path, f"{words} are not looked up; the lookup reads npm and PyPI manifests "
+                              "only, so what this file names may have known vulnerabilities"))
+    if len(files) > cap:
+        counts: dict[str, int] = {}
+        for _path, words in files[cap:]:
+            counts[words] = counts.get(words, 0) + 1
+        each = ", ".join(f"{words} {count}" for words, count in sorted(counts.items()))
+        one = len(files) - cap == 1
+        notices.append(Notice("osv_not_looked_up", "", f"{_plural(len(files) - cap, 'more file')} of ecosystems the lookup does "
+                              f"not read ({each}) {'is' if one else 'are'} not looked up; {'it' if one else 'they'} may name "
+                              "packages with known vulnerabilities"))
+
+
 def _unpinned_notice(collected: _Collected, unversioned: set[tuple]) -> Notice | None:
     """Review osv M6: one notice for every package without an exact version (an unpinned requirement, a range, a launch
     without a version), with their count and the files and server items that name them. They are looked up for the records
@@ -401,6 +421,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         for path, words in found.manifests_declared:  # review osv m1: declared, not read
             collected.unread_sources += 1
             notices.append(Notice("osv_not_looked_up", path, words))
+        _other_ecosystems(found.manifests_other_ecosystems, collected, notices)
         for path in found.package_json_without_lock:
             collected.unread_sources += 1
             notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "
