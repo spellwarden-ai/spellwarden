@@ -113,6 +113,15 @@ class Advisory(_Model):
     lookup: str
 
 
+@dataclass(frozen=True, slots=True)
+class Reviewed(_Model):
+    """The mark of a reviewed line (spec 2026-12-07 section 5.4): the list entry's id (`RL-NNNN`) and its note, in Spellwarden's
+    words. Set by `scan_skill_package` only; the fingerprint, the baseline matching, `severity` and `fail_severity()` never read
+    it."""
+    id: str
+    note: str
+
+
 _FAIL_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -136,6 +145,9 @@ class Finding(_Model):
     # 1.31.0 (spec 5.3): the record a SW-DEP finding reports; None on every other finding, and then left out of `to_dict`, so
     # every other finding serialises as in 1.30.0. The fingerprint and baseline matching never read it
     advisory: Advisory | None = None
+    # spec 2026-12-07 section 5.4: the reviewed-line mark, set by `scan_skill_package` only; None on every other finding, and then
+    # left out of `to_dict`, so every other finding serialises as before. The fingerprint and baseline matching never read it
+    reviewed: Reviewed | None = None
 
     def fail_severity(self) -> str:
         """1.29.1 (owner decision 1, review N2 of round 2): the severity every threshold judges: the more severe of the severity
@@ -154,6 +166,8 @@ class Finding(_Model):
             del data["lowered_from"]
         if self.advisory is None:
             del data["advisory"]
+        if self.reviewed is None:
+            del data["reviewed"]
         return data
 
 
@@ -597,6 +611,7 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
     ("Finding", "location"): ("one", Location),
     ("Finding", "fix_lines"): ("one", FixLines),
     ("Finding", "advisory"): ("one", Advisory),
+    ("Finding", "reviewed"): ("one", Reviewed),
     ("ManifestRead", "dependencies"): ("many", Dependency),
     ("DependencyScanResult", "findings"): ("many", Finding),
     ("SkillScanResult", "findings"): ("many", Finding),
