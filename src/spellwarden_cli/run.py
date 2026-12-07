@@ -192,7 +192,8 @@ def scan(options: ScanOptions) -> Report:
     findings = apply_baseline(options, findings, notices, errors, base_gate=state is not None and context is not None
                               and context.is_request)
     # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5 step 3): after the baseline, which wins; before the upload and the preset
-    findings = apply_reviewed(findings, notices)
+    # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
+    findings = apply_reviewed(findings, notices, declined=state.reviewed_declined if state is not None else frozenset())
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:

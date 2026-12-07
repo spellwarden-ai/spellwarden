@@ -128,7 +128,9 @@ def test_key_session_is_get_orgs_with_caller_access_ci(make_repo, run_cli, tmp_p
     code, report, out, err = scan_json(run_cli, repo_of(make_repo, tmp_path), connected_github(tmp_path, SPELLWARDEN_API_KEY=swk),
                                        "--no-upload")
     assert code == 0 and report["connected"]["credential"] == "key" and report["connected"]["org"]["name"] == "Acme"
-    assert [request[0:2] for request in fake.requests] == [("GET", KEY_PATH), ("GET", f"{POLICY_PATH}?scanner={__version__}")]
+    assert [request[0] for request in fake.requests] == ["GET", "GET"] and fake.requests[0][1] == KEY_PATH
+    # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): with a key the policy request also names the repository and the scan root
+    assert fake.requests[1][1].startswith(f"{POLICY_PATH}?scanner={__version__}&repository=github%3Agithub.com%2Facme%2Ftools&scope=")
     assert all(request[2]["Authorization"] == f"Bearer {swk}" for request in fake.requests)
     assert report["connected"]["run"]["identity"] == "github:github.com/acme/tools"  # the command's own run context
     assert swk not in out + err
