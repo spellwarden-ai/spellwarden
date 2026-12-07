@@ -763,28 +763,49 @@ def normalises(function: Callable) -> bool:
     return "normalise" in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
 
+def listed_occurrences(files: Mapping[str, bytes]) -> int:
+    """1.32.0 (reviewed lines spec 2026-12-07 C42, engine review finding 2): the lines of `files` whose hash the installed
+    scanner's reviewed list holds for a reviewable rule, looked up line by line (`split_lines` of the UTF-8 text, as the scanner
+    numbers them) whatever a scan of the root returns, so a sample the scan cannot read whole or cuts still counts. 0 for a
+    scanner without the list. Linear in the bytes."""
+    try:
+        from spellwarden_scan import reviewed
+        from spellwarden_scan.package import split_lines
+    except ImportError:
+        return 0
+    listed = reviewed.shipped()
+    count = 0
+    for content in files.values():
+        for line in split_lines(content.decode("utf-8", errors="replace")):
+            digest = reviewed.line_sha256(line)
+            count += sum(1 for rule in reviewed.REVIEWABLE_RULES if listed.lookup(rule, digest) is not None)
+    return count
+
+
 def read_root(files: Mapping[str, bytes], rules: RuleSet, normalise: object = None) -> RootReading:
     """One scan of one root (10.5.1, 10.5.2): `normalise` is passed to the scanner unless it is None (the scanner's default).
-    Any exception is unread content, never a clean skill, and no message quotes text."""
+    Any exception is unread content, never a clean skill, and no message quotes text. `marks` is the larger of the findings that
+    carry the reviewed-line mark and the listed lines of the root (`listed_occurrences`), on every branch, read whole or not."""
+    occurrences = listed_occurrences(files)
     options = {} if normalise is None else {"normalise": normalise}
     try:
         result = scan_skill_package(files, rules, root="", nested_roots=nested_skill_roots(files, ""),
                                     max_findings=SCAN_CAP, max_per_rule=SCAN_CAP, **options)
     except FrontmatterLimit:
-        return RootReading("frontmatter_limit", {}, frozenset())
+        return RootReading("frontmatter_limit", {}, frozenset(), occurrences)
     except TextLimit:
-        return RootReading("text_limit", {}, frozenset())
+        return RootReading("text_limit", {}, frozenset(), occurrences)
     except Exception as exc:  # any scanner failure is unread content, never a clean skill
-        return RootReading(f"scanner_error:{type(exc).__name__}", {}, frozenset())
+        return RootReading(f"scanner_error:{type(exc).__name__}", {}, frozenset(), occurrences)
     if result.truncated > 0:
-        return RootReading("findings_truncated", {}, frozenset())
+        return RootReading("findings_truncated", {}, frozenset(), occurrences)
     found: dict[str, str] = {}
     for finding in result.findings:
         found[finding.rule_id] = worse(found.get(finding.rule_id, NONE), finding.severity)
     keys = frozenset((f.rule_id, f.location.path, f.location.line, f.fingerprint) for f in result.findings)
     # 1.32.0 (reviewed lines spec 2026-12-07 C42): an older scanner's findings have no `reviewed`, so it counts 0
     marks = sum(1 for f in result.findings if getattr(f, "reviewed", None) is not None)
-    return RootReading(None, found, keys, marks)
+    return RootReading(None, found, keys, max(marks, occurrences))
 
 
 def scan_root(files: Mapping[str, bytes], rules: RuleSet) -> tuple[str | None, dict[str, str]]:

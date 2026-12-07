@@ -97,3 +97,27 @@ def test_c42_the_history_accepts_zero_and_an_older_entry_without_the_member():
     assert earlier and all("reviewed_marks" not in entry for entry in earlier)
     assert all(entry["reviewed_marks"] == 0 for entry in committed["entries"][len(earlier):])  # none until the release records one
     assert json.dumps(rb.REVIEWED_FROM) == '"1.32.0"'
+
+
+@pytest.mark.parametrize("failure", ["text_limit", "frontmatter_limit", "scanner_error", "findings_truncated"])
+def test_c42_a_listed_line_counts_when_the_scan_does_not_read_the_sample_whole(monkeypatch, failure):
+    """Engine review finding 2: the count looks the lines up itself, so an unread or cut sample still fails the gate."""
+    monkeypatch.setattr(reviewed, "shipped", lambda: listing(LINE))
+
+    def scan(*_args, **_kwargs):
+        if failure == "text_limit":
+            raise rb.TextLimit("notes.md", 10)
+        if failure == "frontmatter_limit":
+            raise rb.FrontmatterLimit("bytes", "too long")
+        if failure == "scanner_error":
+            raise RuntimeError("boom")
+        return type("Cut", (), {"truncated": 1, "findings": ()})()
+
+    monkeypatch.setattr(rb, "scan_skill_package", scan)
+    reading = rb.read_root({"SKILL.md": LISTED, "notes.md": f"x\r\n{LINE}\r\n".encode()}, None)
+    assert reading.unread is not None and reading.marks == 2
+
+
+def test_c42_an_unlisted_root_counts_nothing_without_a_scan_mark(monkeypatch):
+    monkeypatch.setattr(reviewed, "shipped", lambda: listing())
+    assert rb.listed_occurrences({"SKILL.md": LISTED}) == 0
