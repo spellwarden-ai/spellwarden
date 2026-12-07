@@ -12,6 +12,7 @@ from spellwarden_scan import Rule, analyzer, lint
 from spellwarden_scan.text import replace_lone_surrogates, utf8
 
 from spellwarden_cli import escape, instruction_files
+from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.upload import upload_path
 from spellwarden_cli.report import Report, ReportFinding, fail_severity, rule_fix, rule_url
 
@@ -94,7 +95,10 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         result.setdefault("properties", {})["fix_lines"] = finding.fix_lines.to_dict()
     if finding.advisory is not None:  # 1.31.0 (spec 8.4)
         result.setdefault("properties", {}).update({"advisory_id": finding.advisory.id, "fixed": finding.advisory.fixed})
-    if item.suppressed:
+    if item.accepted_by_review:  # 1.32.0 (spec 2026-12-07 section 5.5): the entry as a property, the review as the justification
+        result.setdefault("properties", {})["reviewed"] = finding.reviewed.id
+        result["suppressions"] = [{"kind": "external", "justification": escape.message(reviewed_view.sentence(item))}]
+    elif item.suppressed:
         reason = (item.baseline or {}).get("reason", "")
         result["suppressions"] = [{"kind": "external", "justification": escape.message(reason)}]
     return result

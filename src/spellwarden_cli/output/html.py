@@ -20,6 +20,7 @@ from spellwarden_scan.rules import RULE_ID_RE
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
+from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.text import client_lines, not_done_why, retried
 from spellwarden_cli.report import Report, ReportFinding, lowered_note, rule_fix, split_in_tests
@@ -99,7 +100,10 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
     if f.evidence:
         lines.append(f'<pre class="evidence">{_e(f.evidence)}</pre>')
     lines.append(f'<p class="fingerprint">Fingerprint <code>{_e(f.fingerprint)}</code></p>')
-    if row.suppressed:
+    if row.accepted_by_review:  # 1.32.0 (spec 2026-12-07 section 5.5): the review, its note and the entry's row of the page
+        page = escape.html(reviewed_view.link("html-report", f.reviewed.id))
+        lines.append(f'<p class="accepted reviewed">{_e(reviewed_view.sentence(row))} <a href="{page}">Reviewed lines</a></p>')
+    elif row.suppressed:
         baseline = row.baseline or {}
         until = f" until {baseline['expires']}" if baseline.get("expires") else ""
         lines.append(f'<p class="accepted">Accepted by the baseline{_e(until)}: {_e(baseline.get("reason", ""))}</p>')

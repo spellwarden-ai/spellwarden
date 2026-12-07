@@ -11,6 +11,7 @@ from spellwarden_cli import clients, instruction_files, presets
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
+from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, split_in_tests
@@ -32,8 +33,10 @@ def _summary(report: Report) -> str:
     else:
         verdict = _VERDICT[code]
     marked = f", {in_tests} in tests and fixtures" if in_tests else ""
+    reviewed_count = len(reviewed_view.rows(report))  # 1.32.0 (spec 2026-12-07 section 5.5): K of the accepted ones
+    reviewed_words = f" ({_plural(reviewed_count, 'reviewed line')})" if reviewed_count else ""
     return (f"{sum(counts.values())} findings ({counts['critical']} critical, {counts['high']} high, "
-            f"{counts['medium']} medium, {counts['low']} low), {accepted} accepted{marked}; {verdict}")
+            f"{counts['medium']} medium, {counts['low']} low), {accepted} accepted{reviewed_words}{marked}; {verdict}")
 
 
 _DOCUMENT_KINDS = ("mcp-config", "settings", "hooks", "plugin-manifest")
@@ -226,10 +229,15 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
         for rf in by_item[item]:
             f = rf.finding
             line = "-" if f.location.line is None else str(f.location.line)
-            accepted = f" (accepted: {terminal(rf.baseline['reason'])})" if rf.suppressed and rf.baseline else ""
+            if rf.accepted_by_review:  # 1.32.0 (spec 2026-12-07 section 5.5): the entry here, its note on the next line
+                accepted = f" (reviewed line, Spellwarden: {terminal(f.reviewed.id)})"
+            else:
+                accepted = f" (accepted: {terminal(rf.baseline['reason'])})" if rf.suppressed and rf.baseline else ""
             moved = (f" ({presets.change_words(rf.preset_from, f.severity, report.preset['name'])})"
                      if rf.preset_from is not None and report.preset is not None else "")
             lines.append(f"  {f.severity} {f.rule_id} {terminal(f.location.path)}:{line} {terminal(f.title)}{moved}{accepted}")
+            if rf.accepted_by_review:
+                lines.append(f"    {terminal(f.reviewed.note)}")
             note = lowered_note(f, rf.suppressed)
             if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
                 lines.append(f"    {note}")
@@ -305,4 +313,6 @@ def render(report: Report, *, report_link: bool = False) -> str:
         lines.append(f"{report_forms.REPORT_PROMPT} {report_forms.REPORT_PAGE}")
     if report.connected is not None:
         lines.extend(connected_lines(report))
+    if reviewed_view.rows(report):  # 1.32.0 (spec 2026-12-07 section 5.5): the last line, only when a reviewed line was accepted
+        lines.append(f"reviewed lines list {reviewed_view.list_number()}; --no-reviewed counts them: {reviewed_view.link('cli')}")
     return log_lines("\n".join(lines) + "\n")
