@@ -26,6 +26,7 @@
              "items": {"$ref": "#/$defs/lint_entry"}},
     "upload_truncated": {"type": "integer", "minimum": 0, "description": "Findings left out of the upload body to fit its caps."},
     "upload_truncated_fields": {"type": "array", "items": {"type": "string"}, "description": "Fields of the upload body that were cut."},
+    "reviewed": {"const": false, "description": "Scanner 1.32.0: the connected and workstation upload bodies carry it, false, when the settings turned the reviewed lines off (--no-reviewed, SPELLWARDEN_REVIEWED=false or the key reviewed: false); a report never holds it."},
     "analysis": {"type": "array", "description": "scan --analyze only (scanner 1.17.0): the model-assisted analysis of each skill, advisory.",
                  "items": {"$ref": "#/$defs/analysis_entry"}},
     "preset": {"type": "object", "required": ["name", "source", "changed", "off"], "additionalProperties": false,
@@ -213,6 +214,9 @@
                                     "lookup": {"enum": ["osv.dev", "offline"]}}},
         "lowered_from": {"enum": ["critical", "high", "medium"],
                          "description": "Scanner 1.29.1: the severity the finding had before a teaching or negated context lowered it to low; present only on a lowered finding. A lowered malicious indicator fails --fail-on at this severity. The upload leaves this out."},
+        "reviewed": {"type": "object", "required": ["id", "note"], "additionalProperties": false,
+                     "description": "Scanner 1.32.0: present when the finding's line is on the list of lines Spellwarden reviewed as harmless (README \"Reviewed lines\"). Such a finding is suppressed with baseline null unless a baseline entry accepted it or the organisation declined the entry. The upload leaves this out.",
+                     "properties": {"id": {"type": "string", "pattern": "^RL-[0-9]{4}$"}, "note": {"type": "string", "maxLength": 280}}},
         "baseline": {"oneOf": [
           {"type": "null"},
           {"type": "object", "required": ["reason", "added", "expires"],

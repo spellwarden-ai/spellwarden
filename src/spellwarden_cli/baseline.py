@@ -381,6 +381,10 @@ def cmd_add(args: argparse.Namespace) -> int:
                 raise commands.CommandError(f"{BASELINE_PATH} has invalid entries; fix them first")
             if args.all:
                 chosen = [item.finding for item in report.findings if not item.suppressed]
+                # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): a review acceptance is suppressed, so it is skipped; say so
+                skipped = sum(1 for item in report.findings if item.accepted_by_review)
+                if skipped:
+                    print(f"{skipped} reviewed line{'s' if skipped != 1 else ''} skipped; add one with --fingerprint")
             else:
                 current = {item.finding.fingerprint: item.finding for item in report.findings}
                 missing = [fp for fp in args.fingerprint if fp.lower() not in current]

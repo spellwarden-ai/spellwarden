@@ -132,6 +132,12 @@ class ReportFinding:
     # 1.27.0's
     in_tests: bool = False
 
+    @property
+    def accepted_by_review(self) -> bool:
+        """Reviewed lines (spec 2026-12-07 section 5.5): accepted by Spellwarden's review (`run.apply_reviewed`), not by the
+        baseline: suppressed, no baseline entry, and the finding carries the reviewed-line mark."""
+        return self.suppressed and self.baseline is None and self.finding.reviewed is not None
+
     def to_dict(self) -> dict:
         entry = {**self.finding.to_dict(), "item": self.item, "suppressed": self.suppressed, "baseline": self.baseline}
         if self.preset_from is not None:
