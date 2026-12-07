@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.32.0 (unreleased)
+## 1.32.0 (2026-12-07)
 
 Rules version 2026.12.6 (70 rules). No rule, rule id, title or default severity changes and no finding is added or dropped; what
 changes is which findings a report accepts: the scanner now ships a list of reviewed lines, and a finding of a listed line is
@@ -27,6 +27,9 @@ accepted by default.
   list is off; the workstation upload adds `fingerprint` and `path` to such findings only. The server decides from its own copy.
 - The rule benchmark records `reviewed_marks`, the marks on malicious samples and community cases and the listed lines they hold
   (counted line by line, so a sample the scan cannot read whole still counts), and fails the release unless it is 0.
+
+Rule benchmark: no rate got worse than in 1.31.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.31.1 (2026-12-05)
 
