@@ -163,9 +163,13 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
         row = {"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
                "line": rf.finding.location.line, "suppressed": rf.suppressed}
         mark, path = rf.finding.reviewed, rf.finding.location.path
-        if (mark is not None and reviewed_lines.eligible(rf.finding.rule_id, rf.finding.malicious_indicator)
-                and len(path) <= REVIEWED_PATH_MAX):
-            row.update(suppressed=False, fingerprint=rf.finding.fingerprint, path=path)
+        if mark is not None and reviewed_lines.eligible(rf.finding.rule_id, rf.finding.malicious_indicator):
+            # A review acceptance is never uploaded as the client's own acceptance (spec 5.6, I7): the row goes open, and the
+            # server judges it from the fingerprint and the path, which are left out (the row stays open) past the path limit
+            if rf.accepted_by_review:
+                row["suppressed"] = False
+            if len(path) <= REVIEWED_PATH_MAX:
+                row.update(fingerprint=rf.finding.fingerprint, path=path)
         findings.append(row)
     document = {
         "schema": 1, "install_id": install_id, "device_label": label, "os": system,

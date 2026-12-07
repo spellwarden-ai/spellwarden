@@ -131,6 +131,30 @@ def test_c26_only_the_marked_workstation_row_carries_the_fingerprint_and_the_pat
     assert "reviewed" not in body
 
 
+def test_c26_a_reviewed_row_with_a_path_over_the_limit_is_sent_open_without_the_two_fields(run_cli, tmp_path, monkeypatch,
+                                                                                            api_double):
+    # Review r0:F1 of the build: a review acceptance is never uploaded as suppressed, also when its path is too long to send
+    from spellwarden_cli import workstation
+
+    fake, _ = api_double
+    fake.script("POST", UPLOAD, 200, {"device": {"id": "d" * 32, "label": "L", "uploaded_at": "2026-12-15T10:00:00Z",
+                                                 "expires_at": "2027-03-15T10:00:00Z"}})
+    use(monkeypatch, LINE)
+    monkeypatch.setattr(workstation, "REVIEWED_PATH_MAX", 5)
+    home = make_home(tmp_path, "linux")
+    skill = home / ".claude" / "skills" / "notes"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(NOTES, encoding="utf-8")
+    env = {**isolate(monkeypatch, home, "linux"), "SPELLWARDEN_WORKSTATION_ORG": "acme",
+           "SPELLWARDEN_WORKSTATION_KEY": credential("swk")}
+    code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "L"], env=env)
+    assert code in (0, 1), err
+    body = fake.requests[-1][3]
+    rows = [row for row in body["findings"] if row["rule_id"] == "SW-SKL-001"]
+    assert len(rows) == 1 and rows[0]["suppressed"] is False
+    assert "fingerprint" not in rows[0] and "path" not in rows[0]
+
+
 def test_c26_the_workstation_body_says_when_the_list_is_off(run_cli, tmp_path, monkeypatch, api_double):
     fake, _ = api_double
     fake.script("POST", UPLOAD, 200, {"device": {"id": "d" * 32, "label": "L", "uploaded_at": "2026-12-15T10:00:00Z",
