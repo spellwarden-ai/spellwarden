@@ -2,6 +2,8 @@
 `RuleSet.baseline()`, a GET of its page (`Rule.page`, the address without campaign tags) must answer 200 itself, with no redirect,
 and its body must hold the rule id. The release workflow's job `rule-pages` runs it before the jobs that publish; `make check`
 never does, because every test runs offline (tests/test_check_rule_pages.py checks the logic with a stand-in for the network).
+Since 1.32.0 (reviewed lines spec 2026-12-07 section 10 step 3) it also checks the reviewed lines page, which every reviewed-line
+link points to: it must answer 200 itself and name every entry id of the list this release ships, withdrawn ones included.
 
     uv run --locked python scripts/check-rule-pages.py
 """
@@ -12,7 +14,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
 
-from spellwarden_scan import RuleSet
+from spellwarden_scan import RuleSet, reviewed
 
 TIMEOUT = 20
 USER_AGENT = "spellwarden-release-check"
@@ -56,13 +58,32 @@ def pages() -> list[tuple[str, str]]:
     return [(rule.id, rule.page) for rule in RuleSet.baseline() if rule.page is not None]
 
 
+REVIEWED_PAGE = "https://spellwarden.ai/docs/reviewed-lines"
+
+
+def reviewed_page_problems(get: Callable[[str], tuple[int, str]] = fetch) -> list[str]:
+    """One line per problem of the reviewed lines page: it does not answer 200 itself, or its body lacks an entry id (or a
+    withdrawn id) of the shipped list."""
+    listed = reviewed.shipped()
+    ids = sorted([entry.id for entry in listed.entries] + list(listed.withdrawn))
+    try:
+        status, body = get(REVIEWED_PAGE)
+    except OSError as error:
+        return [f"reviewed lines: {REVIEWED_PAGE} could not be read ({type(error).__name__})"]
+    if status != 200:
+        return [f"reviewed lines: {REVIEWED_PAGE} answered {status}, not 200"]
+    return [f"reviewed lines: {REVIEWED_PAGE} answered 200 without {entry_id} in its body" for entry_id in ids if entry_id not in body]
+
+
 def main() -> int:
     listed = pages()
     found = problems(listed)
-    for line in found:
+    page = reviewed_page_problems()
+    for line in [*found, *page]:
         print(line, file=sys.stderr)
     print(f"{len(listed) - len(found)} of {len(listed)} rule pages answer")
-    return 1 if found else 0
+    print(f"the reviewed lines page {'does not answer' if page else 'answers'} with every entry id")
+    return 1 if found or page else 0
 
 
 if __name__ == "__main__":

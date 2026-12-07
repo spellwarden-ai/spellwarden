@@ -39,9 +39,32 @@ def test_a_page_must_answer_200_with_its_rule_id():
 
 def test_main_says_how_many_pages_answer(monkeypatch, capsys):
     monkeypatch.setattr(check, "problems", lambda _listed: [])
+    monkeypatch.setattr(check, "reviewed_page_problems", lambda: [])
     assert check.main() == 0
-    assert capsys.readouterr().out == "70 of 70 rule pages answer\n"
+    assert capsys.readouterr().out == ("70 of 70 rule pages answer\n"
+                                       "the reviewed lines page answers with every entry id\n")
     monkeypatch.setattr(check, "problems", lambda _listed: ["SW-SKL-001: x answered 404, not 200"])
     assert check.main() == 1
     captured = capsys.readouterr()
-    assert captured.out == "69 of 70 rule pages answer\n" and captured.err == "SW-SKL-001: x answered 404, not 200\n"
+    assert captured.out.startswith("69 of 70 rule pages answer\n") and captured.err == "SW-SKL-001: x answered 404, not 200\n"
+    monkeypatch.setattr(check, "problems", lambda _listed: [])
+    monkeypatch.setattr(check, "reviewed_page_problems", lambda: ["reviewed lines: y answered 404, not 200"])
+    assert check.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out.endswith("the reviewed lines page does not answer with every entry id\n")
+    assert captured.err == "reviewed lines: y answered 404, not 200\n"
+
+
+def test_the_reviewed_lines_page_must_answer_200_and_name_every_entry():
+    page = check.REVIEWED_PAGE
+    assert page == "https://spellwarden.ai/docs/reviewed-lines"
+    ids = [entry.id for entry in check.reviewed.shipped().entries]
+    assert check.reviewed_page_problems(lambda _url: (200, " ".join(ids))) == []
+    assert check.reviewed_page_problems(lambda _url: (301, "")) == [f"reviewed lines: {page} answered 301, not 200"]
+    assert check.reviewed_page_problems(lambda _url: (200, ids[0])) == [
+        f"reviewed lines: {page} answered 200 without {entry_id} in its body" for entry_id in ids[1:]]
+
+    def down(_url: str) -> tuple[int, str]:
+        raise TimeoutError("timed out")
+
+    assert check.reviewed_page_problems(down) == [f"reviewed lines: {page} could not be read (TimeoutError)"]
