@@ -22,6 +22,8 @@ An accepted report becomes a test: its sample goes into `fixtures/community/` ([
 
 Until a rule changes, a false positive can be accepted in the baseline file with a reason and an end date: [how to handle false positives](https://spellwarden.ai/docs/false-positives?utm_source=github&utm_medium=readme&utm_campaign=contributing).
 
+A false alarm on an exact line of a published skill may end as a reviewed line instead of a corpus case: when two independent model reviews judge the line harmless, the maintainers list it, every scanner from the next release accepts its finding by default, and no case is added to `fixtures/community/` ([reviewed lines](https://spellwarden.ai/docs/reviewed-lines?utm_source=github&utm_medium=readme&utm_campaign=contributing)). Give the published skill's link in the form's field "Public link, if there is one".
+
 ## Propose a rule
 
 Open an issue before you write code, so that the idea can be discussed first. Say:
@@ -39,7 +41,7 @@ A rule that is merged has:
 - a fixture it must find and a fixture it must not find. `tests/test_fixture_coverage.py` fails the build without both;
 - its row in the rules table of the README, its row in `tests/data/released_rule_ids.json` with the release it first ships in, and a line in `CHANGELOG.md`.
 
-A change to what a rule detects raises the rules version and the scanner's minor version. The maintainers make the release.
+A change to what a rule detects raises the rules version and the scanner's minor version. So does a change to the reviewed lines (`src/spellwarden_scan/reviewed.json`), which only the maintainers make. The maintainers make the release.
 
 A rule that is not a skill rule is measured on a set of its own before it is released, by the method in [benchmarks/README.md](benchmarks/README.md#rules-measured-on-a-set-of-their-own), and a rule whose precision does not meet the bar is not released.
 
