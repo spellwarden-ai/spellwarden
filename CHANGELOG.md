@@ -14,18 +14,19 @@ accepted by default.
   unless a tool result says so. Two independent model reviews judged each line harmless. An entry is the rule id and the SHA-256
   of the line; the lines themselves are not in this repository.
 - A finding is marked only on the raw reading of a plain line whose fingerprint is the line's own, never for a malicious-indicator
-  or organisation rule, and no finding of a skill is marked when the scan left any finding of it out. `scan_skill_package(...,
+  or organisation rule or a library user's rule that reuses the id with a detector of its own, and no finding of a skill is marked when the scan left any finding of it out. `scan_skill_package(...,
   reviewed=True)` is the new keyword; `Finding` gains the optional `reviewed` (`Reviewed`: `id`, `note`), and the package exports
   `Reviewed` and `REVIEW_ACCEPTOR`.
 - The command accepts a marked finding after the baseline (a baseline entry wins). `--reviewed` and `--no-reviewed`,
   `SPELLWARDEN_REVIEWED` and the settings key `reviewed` turn it off; a scanner older than 1.32.0 refuses a settings file with that
   key. The JSON key `reviewed` is on each such finding; the text, Markdown, HTML, SARIF and CycloneDX reports show the entry and its
-  note. `spellwarden version` prints `reviewed lines list N (K entries)` on a second line.
+  note. `spellwarden version` prints `reviewed lines list N (K entries)` on a second line. `baseline add --all` skips reviewed lines
+  and says how many; `SPELLWARDEN_REVIEWED=false` makes it include them.
 - Connected mode: the policy answer's `reviewed_declined` keeps the entries an organisation declined open; with a key the policy
   request names the repository and the scan root. The upload sends a reviewed finding open, with `report.reviewed` false when the
   list is off; the workstation upload adds `fingerprint` and `path` to such findings only. The server decides from its own copy.
-- The rule benchmark records `reviewed_marks`, the marks on malicious samples and community cases, and fails the release unless it
-  is 0.
+- The rule benchmark records `reviewed_marks`, the marks on malicious samples and community cases and the listed lines they hold
+  (counted line by line, so a sample the scan cannot read whole still counts), and fails the release unless it is 0.
 
 ## 1.31.1 (2026-12-05)
 
