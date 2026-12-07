@@ -725,19 +725,23 @@ DISGUISE_RULES = ("SW-SKL-002", "SW-SKL-004", "SW-SKL-014")
 class ItemResult(NamedTuple):
     """One item's result: `unread` is the reason it was not read whole (None when it was), `worst` its worst severity over
     every rule (`none` without a finding), `rules` the worst severity per rule that found something and `other` (1.22.0) the
-    worst severity over the rules that are not `DISGUISE_RULES`."""
+    worst severity over the rules that are not `DISGUISE_RULES`. `marks` (1.32.0, reviewed lines spec 2026-12-07 C42) counts the
+    findings that carry the reviewed-line mark."""
     unread: str | None
     worst: str
     rules: dict[str, str]
     other: str = "none"
+    marks: int = 0
 
 
 class RootReading(NamedTuple):
     """One scan of one root: the reason it was not read whole (or None), the worst severity per rule and, for the check that
-    normalisation removes nothing (P6-4 spec 6.2.3), `(rule id, path, line, fingerprint)` of every finding."""
+    normalisation removes nothing (P6-4 spec 6.2.3), `(rule id, path, line, fingerprint)` of every finding. `marks` (1.32.0,
+    reviewed lines spec 2026-12-07 C42) counts the findings that carry the reviewed-line mark."""
     unread: str | None
     rules: dict[str, str]
     keys: frozenset
+    marks: int = 0
 
 
 def worse(first: str, second: str) -> str:
@@ -778,7 +782,9 @@ def read_root(files: Mapping[str, bytes], rules: RuleSet, normalise: object = No
     for finding in result.findings:
         found[finding.rule_id] = worse(found.get(finding.rule_id, NONE), finding.severity)
     keys = frozenset((f.rule_id, f.location.path, f.location.line, f.fingerprint) for f in result.findings)
-    return RootReading(None, found, keys)
+    # 1.32.0 (reviewed lines spec 2026-12-07 C42): an older scanner's findings have no `reviewed`, so it counts 0
+    marks = sum(1 for f in result.findings if getattr(f, "reviewed", None) is not None)
+    return RootReading(None, found, keys, marks)
 
 
 def scan_root(files: Mapping[str, bytes], rules: RuleSet) -> tuple[str | None, dict[str, str]]:
@@ -790,11 +796,12 @@ def scan_root(files: Mapping[str, bytes], rules: RuleSet) -> tuple[str | None, d
 
 def fold_roots(readings: list[RootReading]) -> ItemResult:
     """Folds the readings of one item's roots (10.5.3): any unread root makes the whole item unread (the first such root's
-    reason); otherwise each rule's worst severity is the worst over the roots."""
+    reason); otherwise each rule's worst severity is the worst over the roots. `marks` sums every root's, read whole or not."""
+    marks = sum(reading.marks for reading in readings)
     merged: dict[str, str] = {}
     for reading in readings:
         if reading.unread is not None:
-            return ItemResult(reading.unread, NONE, {})
+            return ItemResult(reading.unread, NONE, {}, NONE, marks)
         for rule_id, severity in reading.rules.items():
             merged[rule_id] = worse(merged.get(rule_id, NONE), severity)
     overall = other = NONE
@@ -802,7 +809,7 @@ def fold_roots(readings: list[RootReading]) -> ItemResult:
         overall = worse(overall, severity)
         if rule_id not in DISGUISE_RULES:
             other = worse(other, severity)
-    return ItemResult(None, overall, merged, other)
+    return ItemResult(None, overall, merged, other, marks)
 
 
 def scan_item(roots: list[dict[str, bytes]], rules: RuleSet) -> ItemResult:
@@ -1013,6 +1020,7 @@ def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None]
                   for technique in DISGUISE.TECHNIQUE_IDS}
     added: dict[str, dict] = {set_id: {} for set_id, value in sorted(manifest.sets.items())
                               if any(s["label"] == "benign" for s in value["strata"].values())}
+    reviewed_marks = 0
     for number, item in enumerate(manifest.items, start=1):
         roots = rebuild(item, objects)
         plain = scan_both(roots, rules, item["id"])
@@ -1022,10 +1030,14 @@ def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None]
         read_both = plain.written.unread is None and plain.normalised.unread is None
         if label == "benign" and read_both:
             count_added(added[item["set"]], plain)
+        if label == "malicious":  # 1.32.0 (reviewed lines spec 2026-12-07 C42): every reading of a malicious sample
+            reviewed_marks += plain.written.marks + plain.normalised.marks
         if label == "malicious" and read_both:
             for technique in DISGUISE.TECHNIQUE_IDS:
-                count_technique(techniques[technique][item["set"]], plain,
-                                scan_variant(roots, rules, item["id"], technique))
+                variant = scan_variant(roots, rules, item["id"], technique)
+                if variant.readings is not None:
+                    reviewed_marks += variant.readings.written.marks + variant.readings.normalised.marks
+                count_technique(techniques[technique][item["set"]], plain, variant)
         if progress is not None and number % 250 == 0:
             progress(f"measured {number} of {len(manifest.items)} items")
     sets: dict = {}
@@ -1053,9 +1065,13 @@ def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None]
              "lines": list(LINES), "rules_measured": {rule.id: rule.severity_default for rule in skill_rules},
              "rules_not_measured": sorted(rule.id for rule in rules if rule.area != "skill"), "sets": sets,
              "disguise": disguise}
-    block = measure_community(rules, COMMUNITY_DIR if community is None else community)
+    corpus = COMMUNITY_DIR if community is None else community
+    block = measure_community(rules, corpus)
     if block is not None:
         entry["community"] = block  # absent for an empty corpus, so an earlier release's entry is what it was
+    # 1.32.0 (reviewed lines spec 2026-12-07 C42): marks on malicious samples and on every community case; `run` stops on any
+    reviewed_marks += sum(read_root(case.files, rules).marks for case in community_cases(corpus, rules))
+    entry["reviewed_marks"] = reviewed_marks
     return entry
 
 
@@ -1146,6 +1162,9 @@ ENTRY_MEMBERS = {"version", "rules_version", "released", "note", "manifest_sha25
 DISGUISE_FROM = "1.22.0"
 DISGUISE_MEMBERS = {"generator", "steps", "rules_normalised", "plain_as_written", "techniques", "added_on_harmless"}
 GENERATOR_MEMBERS = {"version", "seed", "techniques"}
+# 1.32.0 (reviewed lines spec 2026-12-07 C42): the count of reviewed-line marks on malicious samples and community cases, required
+# from this version on, absent from earlier entries, and 0 in every entry
+REVIEWED_FROM = "1.32.0"
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -1240,9 +1259,10 @@ def check_results(document: object) -> dict:
     previous: str | None = None
     for entry in document["entries"]:
         if not isinstance(entry, dict) or not ENTRY_MEMBERS <= set(entry) \
-                or set(entry) - ENTRY_MEMBERS - {"disguise", "community"}:
+                or set(entry) - ENTRY_MEMBERS - {"disguise", "community", "reviewed_marks"}:
             raise BenchmarkError("results_invalid", f"an entry must have exactly the members {', '.join(sorted(ENTRY_MEMBERS))}, "
-                                                    f"disguise from {DISGUISE_FROM} on, and community when the corpus has a case")
+                                                    f"disguise from {DISGUISE_FROM} on, reviewed_marks from {REVIEWED_FROM} on, "
+                                                    "and community when the corpus has a case")
         version = entry["version"]
         if not isinstance(version, str) or not _VERSION.fullmatch(version):
             raise BenchmarkError("results_invalid", "an entry's version must be X.Y.Z")
@@ -1252,6 +1272,13 @@ def check_results(document: object) -> dict:
             raise BenchmarkError("results_invalid", f"the entry for {version} lacks the member disguise")
         if "community" in entry:
             check_community(entry["community"], version)
+        if "reviewed_marks" in entry:
+            marks = entry["reviewed_marks"]
+            if isinstance(marks, bool) or not isinstance(marks, int) or marks != 0:
+                raise BenchmarkError("results_invalid", f"the entry for {version} has reviewed_marks {marks!r}: a release that "
+                                                        "marks a malicious sample or a community case is never recorded")
+        elif version_key(version) >= version_key(REVIEWED_FROM):
+            raise BenchmarkError("results_invalid", f"the entry for {version} lacks the member reviewed_marks")
         if previous is not None and version_key(version) <= version_key(previous):
             raise BenchmarkError("results_invalid", f"the entry for {version} comes after {previous}: entries ascend by version")
         if not isinstance(entry["released"], str) or not _DATE.fullmatch(entry["released"]):
@@ -2013,6 +2040,10 @@ def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     community_cases(COMMUNITY_DIR, RuleSet.baseline())  # an unreadable corpus stops the run before anything is fetched
     manifest, cache = _measure_from_sources(args, environ)
     measured = measure(manifest, cache, progress=lambda text: print(text, file=sys.stderr))
+    if measured["reviewed_marks"]:  # 1.32.0 (reviewed lines spec 2026-12-07 C42): the gate, before anything is printed or written
+        print(f"reviewed_marks {measured['reviewed_marks']}: a reviewed line is marked in a malicious sample or a community "
+              "case; remove that entry from the list before the release; nothing was recorded")
+        return 1
     entry = {**measured, "released": released, "note": args.note}
     ids_at = f"{args.entry_out if args.entry_out is not None else 'the file of --entry-out'} and, once recorded, " \
              "benchmarks/RESULTS.md"

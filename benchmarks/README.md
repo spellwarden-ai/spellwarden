@@ -68,6 +68,12 @@ only. It is not in the wheel or the sdist.
 table was produced, 1 when `--verify` or a check found a difference, 2 when nothing was measured (a fetch failed, a sample
 changed, the manifest is broken or missing, the installed version is not the expected one).
 
+Since 1.32.0 every entry holds `reviewed_marks`: how many findings carried the reviewed-line mark on the malicious samples (as
+written, normalised and in every disguised variant) and on the community cases. A line Spellwarden reviewed as harmless must never
+occur there, so `run` prints the count and exits 1 before it prints the table or writes anything when it is not 0, and the history
+refuses an entry from 1.32.0 on without the member, or with any value but 0. The rates do not depend on the list: the benchmark
+reads each finding's severity, which a reviewed line keeps.
+
 ## The sets
 
 | Set | Role | Stratum | Label | Skills | Built from |
