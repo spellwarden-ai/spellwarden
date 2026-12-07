@@ -36,7 +36,7 @@ from spellwarden_scan import RULES_VERSION, RuleSet, __version__
 from spellwarden_cli import api, clients
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials
-from spellwarden_cli.settings import Settings
+from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
 
 STATE_FILE = "workstation.json"
 LABEL_MAX = 64
@@ -44,6 +44,7 @@ ITEMS_MAX = 2000
 FINDINGS_MAX = 1000
 BODY_MAX = 1_048_576
 LISTED_MAX = 50  # errors and notices listed in the body; the totals count all (4.8: an output cap)
+REVIEWED_PATH_MAX = 1024  # 1.32.0 (reviewed lines spec 2026-12-07 section 5.6): the server's bound on a finding's `path`
 # client roots sent per client: an output cap, since every report on the workstation lists them all (README "Limits"); each
 # client entry carries `roots_total`, the number of its roots before the cut (1.16.2), so the count left out is shown. A server
 # that does not know the field drops it with the other fields outside its closed table.
@@ -133,8 +134,12 @@ def _listed(notices: tuple[Notice, ...]) -> list[dict]:
     return [{"code": notice.code[:64], "path": notice.path[:512]} for notice in ordered[:LISTED_MAX]]
 
 
-def body(report: Report, *, install_id: str, label: str, system: str) -> dict:
-    """The upload body of 6.3, from a `--user` report."""
+def body(report: Report, *, install_id: str, label: str, system: str, reviewed: bool = True) -> dict:
+    """The upload body of 6.3, from a `--user` report. 1.32.0 (reviewed lines spec 2026-12-07 section 5.6): a row whose finding
+    carries the reviewed-line mark of an eligible rule is sent open with its `fingerprint` and `path`, which the server checks
+    against its own copy of the list; `reviewed: false` when the list was turned off."""
+    from spellwarden_scan import reviewed as reviewed_lines
+
     numbers = {item.path: index for index, item in enumerate(report.items, start=1)}
     items = []
     for item in report.items:
@@ -151,10 +156,22 @@ def body(report: Report, *, install_id: str, label: str, system: str) -> dict:
                            "command_reason": facts.get("command_reason"), "plugin": item.plugin, "marketplace": marketplace,
                            "format": item.format}))
     # 1.29.1 (owner decision 1, review N2 of round 2): a finding a marker lowered is uploaded at the severity it fails at
-    findings = [{"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
-                 "line": rf.finding.location.line, "suppressed": rf.suppressed}
-                for rf in report.findings if rf.item in numbers]
-    return {
+    findings = []
+    for rf in report.findings:
+        if rf.item not in numbers:
+            continue
+        row = {"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
+               "line": rf.finding.location.line, "suppressed": rf.suppressed}
+        mark, path = rf.finding.reviewed, rf.finding.location.path
+        if mark is not None and reviewed_lines.eligible(rf.finding.rule_id, rf.finding.malicious_indicator):
+            # A review acceptance is never uploaded as the client's own acceptance (spec 5.6, I7): the row goes open, and the
+            # server judges it from the fingerprint and the path, which are left out (the row stays open) past the path limit
+            if rf.accepted_by_review:
+                row["suppressed"] = False
+            if len(path) <= REVIEWED_PATH_MAX:
+                row.update(fingerprint=rf.finding.fingerprint, path=path)
+        findings.append(row)
+    document = {
         "schema": 1, "install_id": install_id, "device_label": label, "os": system,
         "scanner": {"version": report.scanner_version, "rules_version": report.rules_version},
         "mode": report.user or "scan", "complete": not report.errors,
@@ -164,6 +181,9 @@ def body(report: Report, *, install_id: str, label: str, system: str) -> dict:
         "errors": _listed(report.errors), "notices": _listed(report.notices),
         "errors_total": len(report.errors), "notices_total": len(report.notices),
     }
+    if not reviewed:
+        document["reviewed"] = False
+    return document
 
 
 def encoded(document: dict) -> bytes:
@@ -209,12 +229,12 @@ def upload(document: dict, *, org: str, key, env: Mapping[str, str], log=_silent
 # --- the outcome ------------------------------------------------------------------------------------------------------
 
 def upload_outcome(report: Report, *, install_id: str, label: str, org: str, key, env: Mapping[str, str], home: str,
-                   log=_silent) -> Notice:
+                   log=_silent, reviewed: bool = True) -> Notice:
     """Phase 3 batch 2c spec 11.2 (F1): the body from the report, then the caps, the state file and the request. The notice
     `workstation_uploaded`, or the error `workstation_upload_too_large` (nothing sent) or `workstation_upload_failed` (the
     server's code in `detail`, or `crash` with the exception's class when anything here raised). Never raises."""
     try:
-        document = body(report, install_id=install_id, label=label, system=clients.platform_of(_platform()))
+        document = body(report, install_id=install_id, label=label, system=clients.platform_of(_platform()), reviewed=reviewed)
         reason = too_large(document)
         if reason is not None:
             return Notice("workstation_upload_too_large", "",
@@ -280,6 +300,12 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     env = dict(os.environ)
     home = os.path.expanduser("~")
     install_id = label = None
+    try:  # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no settings file here, so the flag, then the variable
+        reviewed = reviewed_setting(getattr(args, "reviewed", None), env)
+    except SettingsError as exc:
+        report = _error_report(as_of.isoformat(), fail_on, "settings_invalid", str(exc))
+        write_outputs(report, outputs, stdout=sys.stdout)
+        return 2
     if args.upload:
         problem = credential_problem(credentials)
         state_dir = state_directory(_platform(), env, home)
@@ -296,7 +322,8 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
             write_outputs(report, outputs, stdout=sys.stdout)
             return 2
         install_id = state.get("install_id") or secrets.token_hex(16)
-    settings = Settings(fail_on=fail_on, probe=bool(args.probe), probe_private=bool(args.probe_private), telemetry=False)
+    settings = Settings(fail_on=fail_on, probe=bool(args.probe), probe_private=bool(args.probe_private), telemetry=False,
+                        reviewed=reviewed)
     try:
         report, not_found = userscan.scan(home, _platform(), env, settings=settings, as_of=as_of, inventory=args.inventory,
                                           log=log)
@@ -307,7 +334,7 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     outcome = None
     if args.upload:  # before the outputs, so that every output carries the outcome (batch 2c spec 11.2, F1)
         outcome = upload_outcome(report, install_id=install_id, label=label, org=credentials.workstation_org,
-                                 key=credentials.workstation_key, env=env, home=home, log=log)
+                                 key=credentials.workstation_key, env=env, home=home, log=log, reviewed=reviewed)
         report = with_outcome(report, outcome, label=label)
     # 1.30.1 (spec 5.2): the report line, hidden by --no-invite; no dashboard line on a workstation (`invite` stays False)
     write_outputs(report, outputs, stdout=sys.stdout, links=markdown.MarkdownLinks(report=not getattr(args, "no_invite", False)))
@@ -320,5 +347,5 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     return report.exit_code()  # no usage ping from --user, whatever `telemetry` says (11.3)
 
 
-__all__ = ["BODY_MAX", "FINDINGS_MAX", "ITEMS_MAX", "LISTED_MAX", "STATE_FILE", "body", "clean", "cmd_user", "load_state",
-           "save_state", "state_directory", "too_large", "upload", "upload_outcome", "with_outcome"]
+__all__ = ["BODY_MAX", "FINDINGS_MAX", "ITEMS_MAX", "LISTED_MAX", "REVIEWED_PATH_MAX", "STATE_FILE", "body", "clean", "cmd_user",
+           "load_state", "save_state", "state_directory", "too_large", "upload", "upload_outcome", "with_outcome"]

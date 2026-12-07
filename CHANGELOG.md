@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.32.0 (2026-12-07)
+
+Rules version 2026.12.6 (70 rules). No rule, rule id, title or default severity changes and no finding is added or dropped; what
+changes is which findings a report accepts: the scanner now ships a list of reviewed lines, and a finding of a listed line is
+accepted by default.
+
+### Reviewed lines
+
+- Reviewed lines list 1 holds two entries of SW-SKL-001, one exact line each of two default skills that Claude syncs to every
+  account (import-memory and google-workspace, `SKILL.md`), which the rule reported at high: RL-0001 quotes an injection phrase as
+  an example of hostile text and tells the agent not to follow it; RL-0002 tells the agent not to claim a card or preview is shown
+  unless a tool result says so. Two independent model reviews judged each line harmless. An entry is the rule id and the SHA-256
+  of the line; the lines themselves are not in this repository.
+- A finding is marked only on the raw reading of a plain line whose fingerprint is the line's own, never for a malicious-indicator
+  or organisation rule or a library user's rule that reuses the id with a detector of its own, and no finding of a skill is marked when the scan left any finding of it out. `scan_skill_package(...,
+  reviewed=True)` is the new keyword; `Finding` gains the optional `reviewed` (`Reviewed`: `id`, `note`), and the package exports
+  `Reviewed` and `REVIEW_ACCEPTOR`.
+- The command accepts a marked finding after the baseline (a baseline entry wins). `--reviewed` and `--no-reviewed`,
+  `SPELLWARDEN_REVIEWED` and the settings key `reviewed` turn it off; a scanner older than 1.32.0 refuses a settings file with that
+  key. The JSON key `reviewed` is on each such finding; the text, Markdown, HTML, SARIF and CycloneDX reports show the entry and its
+  note. `spellwarden version` prints `reviewed lines list N (K entries)` on a second line. `baseline add --all` skips reviewed lines
+  and says how many; `SPELLWARDEN_REVIEWED=false` makes it include them.
+- Connected mode: the policy answer's `reviewed_declined` keeps the entries an organisation declined open; with a key the policy
+  request names the repository and the scan root. The upload sends a reviewed finding open, with `report.reviewed` false when the
+  list is off; the workstation upload adds `fingerprint` and `path` to such findings only. The server decides from its own copy.
+- The rule benchmark records `reviewed_marks`, the marks on malicious samples and community cases and the listed lines they hold
+  (counted line by line, so a sample the scan cannot read whole still counts), and fails the release unless it is 0.
+
+Rule benchmark: no rate got worse than in 1.31.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.31.1 (2026-12-05)
 
 Rules version 2026.12.5 (70 rules), unchanged: no rule, rule id, title or default severity changes, and no finding is added or

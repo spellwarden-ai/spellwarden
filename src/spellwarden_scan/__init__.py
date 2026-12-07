@@ -49,6 +49,8 @@ from spellwarden_scan.model import (
     SettingFlag, Severity, SignatureOutcome, SkillScanResult, ToolInfo,
 )
 from spellwarden_scan.model import Advisory, Dependency, DependencyScanResult
+from spellwarden_scan.model import Reviewed
+from spellwarden_scan.reviewed import REVIEW_ACCEPTOR
 from spellwarden_scan.checklist import migration_checklist
 from spellwarden_scan.curation import curation_score, is_curated, is_quarantined
 from spellwarden_scan.orgrules import PATTERN_LIMITS, OrgRuleBudget, OrgRuleError, compile_org_rule, validate_org_rule
@@ -98,4 +100,6 @@ __all__ = [
     "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest", "launched_packages", "osv",
     # engine 1.31.0 spec 5.1: added in 1.31.0
     "ToolPin", "PinError", "read_pins",
+    # reviewed lines spec 2026-12-07 section 5.2: added in 1.32.0
+    "Reviewed", "REVIEW_ACCEPTOR",
 ]

@@ -9,6 +9,7 @@ import dataclasses
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 from spellwarden_scan import lint
+from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
@@ -165,7 +166,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        nested_roots: Iterable[str] = (), kind: str = "skill",
                        markdown_paths: Collection[str] = frozenset(),
                        normalise: bool | Collection[str] = True, directory_links: Sequence[tuple[str, str]] = (),
-                       deadline: Deadline | None = None) -> SkillScanResult:
+                       deadline: Deadline | None = None, reviewed: bool = True) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -188,7 +189,12 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     before, byte for byte: `sha256` then hashes every file as given, files outside `root` included, so it is not the hosted scan
     hash of a package whose `files` hold more than its folder. A host that wants the hosted pair with or without links calls
     `identity.package_hashes` (an empty `directory_links` gives the unfolded hosted pair; tests/test_1_30_1_identity.py,
-    `test_a1_without_links_the_hosted_no_link_values`), never this function's `sha256` (final review r0:F2)."""
+    `test_a1_without_links_the_hosted_no_link_values`), never this function's `sha256` (final review r0:F2).
+    `reviewed` (1.32.0, reviewed lines spec 2026-12-07 section 5.3): True (the default) marks the raw-pass finding of a line on
+    the shipped list (`reviewed.shipped()`, looked up at each call) with `Finding.reviewed`, for the rules `reviewed.eligible`
+    admits and only when the rule runs Spellwarden's own detector (`reviewed.own`), so never an organisation rule or a host's
+    rule that reuses the id; False marks nothing. Marking never adds, drops, reorders or re-grades a finding, and a
+    result that left any finding out (`truncated > 0`) carries no mark."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
     nested_roots = tuple(nested_roots)
@@ -203,6 +209,12 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     ordered = rules.ordered_for_scan("skill")
     if kind == "instructions":
         ordered = tuple(rule for rule in ordered if rule.id not in INSTRUCTION_SKIPPED_RULES)
+    if reviewed:  # spec 2026-12-07 section 5.3: innermost, before `read_through` and `graded`, so only the raw pass is marked
+        listed = reviewed_lines.shipped()
+        ordered = tuple(reviewed_lines.marked(rule, package, listed)
+                        if reviewed_lines.eligible(rule.id, rule.malicious_indicator) and not is_org_rule(rule)
+                        and reviewed_lines.own(rule) else rule
+                        for rule in ordered)
     views = package.views(steps) if steps else ()
     if views:
         ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
@@ -214,6 +226,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         time_meter.stage = "judging"
     retained, truncated = run_rules(ordered, package, max_findings=max_findings,
                                     max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
+    if truncated:  # spec 2026-12-07 section 5.3, the cap rule: a result that left any finding out marks none
+        retained = [dataclasses.replace(finding, reviewed=None) if finding.reviewed is not None else finding
+                    for finding in retained]
     if folded is None:
         identified = package_files(files, root, nested_roots)
         sha256 = canonical_sha256(files)

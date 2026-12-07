@@ -1711,7 +1711,7 @@ def test_b2_the_member_is_absent_for_an_empty_or_missing_corpus_and_the_entry_is
     manifest, cache = _measured(tmp_path, builder)
     without = rb.measure(manifest, cache)
     assert set(without) == {"version", "rules_version", "manifest_sha256", "lines", "rules_measured", "rules_not_measured", "sets",
-                            "disguise"}
+                            "disguise", "reviewed_marks"}
     assert rb.measure(manifest, cache, community=tmp_path / "empty") == without
     with_cases = rb.measure(manifest, cache, community=_corpus(tmp_path / "corpus"))
     assert with_cases["community"]["cases"]["COM-0001"]["result"] == "holds"

@@ -1,4 +1,5 @@
-"""The current release is 1.31.1, in which a scan with `--osv` or `--osv-db` names each manifest of an ecosystem the lookup does not
+"""The current release is 1.32.0, in which a finding of a line on the shipped list of reviewed lines is accepted by default (rules
+version 2026.12.6, 70 rules: every change to the list raises the rules version); in 1.31.1 a scan with `--osv` or `--osv-db` names each manifest of an ecosystem the lookup does not
 read (Go, Rust, Ruby, PHP, Maven and Gradle, NuGet, Swift, Dart, Elixir, Deno, Conda) in a notice and the lookup is incomplete, never
 "no known vulnerabilities" (rules version 2026.12.5, unchanged, 70 rules); 1.31.0 made a scan also read the MCP servers declared in agent framework code and SW-CFG-013 makes
 no finding on such a server part of which is computed, and a scan with `--osv` or `--osv-db` reports known vulnerabilities and
@@ -47,9 +48,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.31.1"
+    assert __version__ == "1.32.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.5"
+    assert RULES_VERSION == "2026.12.6"
     assert len(RuleSet.baseline()) == 70
 
 

@@ -165,7 +165,8 @@ def scan(options: ScanOptions) -> Report:
     text_limited: set[str] = set()  # the keys of `refused` refused for a text file over the read limit, not a front matter
     time_limited: set[str] = set()  # 1.24.0: the keys of `refused` for a package the time limit stopped
     findings = engine_findings(found, rules, notices, errors, org_budget=org_budget, refused=refused,
-                               text_limited=text_limited, deadline=deadline, time_limited=time_limited)
+                               text_limited=text_limited, deadline=deadline, time_limited=time_limited,
+                               reviewed=options.settings.reviewed)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote)
     for probe in probes:
@@ -190,6 +191,9 @@ def scan(options: ScanOptions) -> Report:
     findings = list(mark_in_tests(findings))
     findings = apply_baseline(options, findings, notices, errors, base_gate=state is not None and context is not None
                               and context.is_request)
+    # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5 step 3): after the baseline, which wins; before the upload and the preset
+    # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
+    findings = apply_reviewed(findings, declined=state.reviewed_declined if state is not None else frozenset())
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:
@@ -220,6 +224,9 @@ def scan(options: ScanOptions) -> Report:
         report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
+    # 1.32.0 (engine review finding 1): the reports' expired-entry notices say the review keeps a row accepted; after the upload,
+    # whose body carries the baseline's own words
+    report = dataclasses.replace(report, notices=tuple(reword_expired(report.findings, report.notices))).sorted()
     # 1.18.0: the preset last, after the upload, so the upload carries every finding at its rule's own severity and the exit code
     # that gives; the reports written and the process exit code are the preset's. No preset, or balanced: the same report.
     from spellwarden_cli import presets
@@ -287,7 +294,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
                     text_limited: set[str] | None = None, deadline: Deadline | None = None,
-                    time_limited: set[str] | None = None) -> list[ReportFinding]:
+                    time_limited: set[str] | None = None, reviewed: bool = True) -> list[ReportFinding]:
     """The engine once per skill (only that package's files, under scan-root keys, so finding paths are scan-root
     paths), once per instruction file and once for every configuration document that parsed or was truncated (spec 5.5, 6.5).
     In connected mode `org_budget` gives each package a time budget for the org rules; a rule that did not finish is the error
@@ -296,7 +303,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     given, maps the path of each package so refused (a skill or an instruction file) to the scan-root path of the file named.
     `deadline` (1.24.0) is the scan's `deadline.Deadline`, passed to every package: one the engine could not finish in time is the
     error `time_limit` (`time_refused`), is not judged, and is added to `refused` and, when given, `time_limited`; every package
-    after it is named too, since the deadline has passed when its turn comes."""
+    after it is named too, since the deadline has passed when its turn comes. `reviewed` (1.32.0, reviewed lines spec 2026-12-07
+    section 5.5) is `Settings.reviewed`, passed to every `scan_skill_package` call: False marks no finding."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
@@ -307,7 +315,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         try:
             result = scan_skill_package(skill.engine_files(), rules, root="" if skill.path == "." else skill.path,
                                         executable_paths=skill.engine_executable(), nested_roots=skill.nested,
-                                        markdown_paths=skill.markdown,
+                                        markdown_paths=skill.markdown, reviewed=reviewed,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
         except FrontmatterLimit as exc:
@@ -339,6 +347,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             result = scan_skill_package({instruction.path: instruction.content}, rules, root="", kind="instructions",
                                         markdown_paths=frozenset({instruction.path}),
                                         executable_paths=frozenset({instruction.path}) if instruction.executable else frozenset(),
+                                        reviewed=reviewed,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
         except FrontmatterLimit as exc:
@@ -477,6 +486,59 @@ def _as_written(skill: SkillPackage, finding: Finding) -> Finding:
     if path == finding.location.path:
         return finding
     return dataclasses.replace(finding, location=dataclasses.replace(finding.location, path=path))
+
+
+_EXPIRED = re.compile(r"\((?P<fingerprint>[0-9a-f]{12})\) expired on (?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2});")
+
+
+def apply_reviewed(findings: list[ReportFinding], declined: frozenset[str] = frozenset()) -> list[ReportFinding]:
+    """1.32.0 (reviewed lines spec 2026-12-07 section 5.5 step 3): after the baseline, every open row whose finding carries the
+    reviewed-line mark of an eligible rule (`reviewed.eligible`), for an entry not in `declined` (the organisation's declines,
+    connected mode only), is accepted by Spellwarden's review: suppressed, with `baseline` left None. A row the baseline accepted
+    keeps that acceptance; a declined row stays open, so the run fails on it as the dashboard shows it. Idempotent. The notices
+    are left as they are: `reword_expired` rewords the reports' copy after the upload (engine review finding 1)."""
+    from spellwarden_scan import reviewed
+
+    kept: list[ReportFinding] = []
+    for row in findings:
+        finding, mark = row.finding, row.finding.reviewed
+        if (row.suppressed or mark is None or not reviewed.eligible(finding.rule_id, finding.malicious_indicator)
+                or mark.id in declined):
+            kept.append(row)
+            continue
+        kept.append(dataclasses.replace(row, suppressed=True, baseline=None))
+    return kept
+
+
+def reword_expired(findings, notices) -> list[Notice]:
+    """1.32.0 (reviewed lines spec 2026-12-07 section 5.5): `notices` with the `baseline_expired` notice of each row Spellwarden's
+    review accepted reworded to say the review keeps it accepted. Applied to the report after the upload, so the upload body
+    carries the baseline's own words and no entry id (engine review finding 1); linear: the expired notices are indexed once by
+    path and fingerprint prefix (finding 3)."""
+    index: dict[tuple[str, str], int] = {}
+    for position, notice in enumerate(notices):
+        found = _EXPIRED.search(notice.message) if notice.code == "baseline_expired" else None
+        if found is not None:
+            index.setdefault((notice.path, found["fingerprint"]), position)
+    if not index:
+        return list(notices)
+    reworded = list(notices)
+    for row in findings:
+        if not row.accepted_by_review:
+            continue
+        finding = row.finding
+        position = index.get((finding.location.path, finding.fingerprint[:12]))
+        if position is None:
+            continue
+        notice = notices[position]
+        found = _EXPIRED.search(notice.message)
+        if found is None or not notice.message.startswith(f"The acceptance of {finding.rule_id} "):
+            continue
+        reworded[position] = Notice("baseline_expired", notice.path,
+                                    f"The baseline entry {found['fingerprint']} expired on {found['date']}; the finding is a "
+                                    f"reviewed line ({finding.reviewed.id}) and stays accepted by Spellwarden's review; "
+                                    "--no-reviewed counts it.")
+    return reworded
 
 
 def apply_baseline(options: ScanOptions, findings: list[ReportFinding], notices: list[Notice], errors: list[Notice], *,

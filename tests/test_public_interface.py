@@ -39,6 +39,8 @@ NAMES_1_31_0 = ("codeservers", "evaluate_dependencies", "Dependency", "Advisory"
                 "launched_packages", "osv",
                 # engine 1.31.0 spec 5.1 (P6-11): the lock file's pins as data, for `build_export(..., pins=...)`
                 "ToolPin", "PinError", "read_pins")
+# reviewed lines spec 2026-12-07 section 5.2: the mark and the name of the review acceptor
+NAMES_1_32_0 = ("Reviewed", "REVIEW_ACCEPTOR")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
@@ -61,7 +63,8 @@ def test_1_1_0_adds_exactly_the_names_of_spec_5_8():
     for name in NAMES_1_1_0:
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert sorted(spellwarden_scan.__all__) == sorted(NAMES_1_0_0 + NAMES_1_1_0 + NAMES_1_2_0 + NAMES_1_3_0 + NAMES_1_13_0
-                                                      + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0)
+                                                      + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0
+                                                      + NAMES_1_32_0)
     assert len(spellwarden_scan.__all__) == len(set(spellwarden_scan.__all__))
 
 
@@ -235,3 +238,11 @@ def test_1_27_0_adds_the_test_and_fixture_classifier():
     for name in NAMES_1_27_0:
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert spellwarden_scan.in_tests_or_fixtures is testfiles.in_tests_or_fixtures
+
+
+def test_1_32_0_adds_the_reviewed_mark_and_the_acceptor():
+    from spellwarden_scan import model, reviewed
+
+    for name in NAMES_1_32_0:
+        assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
+    assert spellwarden_scan.Reviewed is model.Reviewed and spellwarden_scan.REVIEW_ACCEPTOR == reviewed.REVIEW_ACCEPTOR

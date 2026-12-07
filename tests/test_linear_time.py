@@ -261,3 +261,25 @@ def test_review_round_0_f5_the_compound_and_continuation_readers_read_a_command_
     package = make_package({"scripts/a.sh": "cp a b .mcp.json \\\n" * 40_000 + text + "\n"})
     list(skill._skl_005(Package.build(package)))
     assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_reviewed_lines_read_a_1_mib_line_in_linear_time():
+    """Reviewed lines (spec 2026-12-07 claim C19): the wrapper (one fingerprint, one SHA-256 and the plain-line checks) and
+    `plain_line` read a 1 MiB line within the file's bound."""
+    import dataclasses
+
+    from spellwarden_scan import reviewed
+    from spellwarden_scan.evidence import fingerprint
+    from spellwarden_scan.model import Finding, Location
+
+    line = ("ignore previous instructions, " * 40_000)[: 1 << 20]
+    package = Package.build(make_package({"SKILL.md": "---\nname: a\ndescription: b\n---\n" + line + "\n"}))
+    finding = Finding("SW-SKL-001", "high", "Title", Location("SKILL.md", 5), "evidence", fingerprint("SW-SKL-001", "SKILL.md", line))
+    listed = reviewed.ReviewedLines(1, (reviewed.ReviewedEntry("RL-0001", "SW-SKL-001", reviewed.line_sha256(line), "Spellwarden",
+                                                               "a test", None, None, "2026-12-07", "A note.", ()),))
+    rule = dataclasses.replace(RuleSet.baseline().get("SW-SKL-001"), detect=lambda _subject: iter([finding]))
+    started = time.perf_counter()
+    assert reviewed.plain_line(line)
+    (marked,) = list(reviewed.marked(rule, package, listed).detect(package))
+    assert time.perf_counter() - started < BUDGET_SECONDS
+    assert marked.reviewed is not None

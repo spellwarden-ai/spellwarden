@@ -15,6 +15,7 @@ from spellwarden_scan.gate import GATE_REASONS
 from spellwarden_cli import escape, instruction_files, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
+from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why, retried
@@ -216,6 +217,25 @@ def _in_tests(report: Report, inside: Sequence[ReportFinding], medium: str = "cl
     counts = "it counts" if len(inside) == 1 else "they count"
     summary = f"<summary>{_plural(len(inside), 'finding')} in tests and fixtures ({counts} toward the result)</summary>"
     return ["<details>", summary, "", *_table(report, inside, medium), "", "</details>", ""]
+
+
+def _reviewed(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -> list[str]:
+    """1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the findings Spellwarden's review accepted, in a collapsed block after
+    the baseline sentence, at most `MAX_ROWS` rows of file, line, rule and the entry linked to its row of the reviewed lines page;
+    nothing when there are none."""
+    if not rows:
+        return []
+    verb = "is a line" if len(rows) == 1 else "are lines"
+    lines = ["<details>", f"<summary>{_plural(len(rows), 'finding')} {verb} reviewed by Spellwarden</summary>", "",
+             "| File | Line | Rule | Entry |", "|---|---|---|---|"]
+    for row in rows[:MAX_ROWS]:
+        finding, entry = row.finding, row.finding.reviewed.id
+        number = str(finding.location.line) if finding.location.line else "-"
+        lines.append(f"| {_code_cell(finding.location.path)} | {number} | {_rule_cell(report, finding.rule_id, medium)} | "
+                     f"[{_text(entry)}]({reviewed_view.link(medium, entry)}) |")
+    if len(rows) > MAX_ROWS:
+        lines += ["", f"{len(rows) - MAX_ROWS} more findings are in the JSON and SARIF reports."]
+    return [*lines, "", "`--no-reviewed` counts them.", "", "</details>", ""]
 
 
 def _fixes(report: Report, shown: Sequence[ReportFinding], medium: str = "cli") -> list[str]:
@@ -442,9 +462,12 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     lines += _errors(report) + _in_tests(report, inside, medium)  # 1.28.0 (spec 5.3): errors stay above the collapsed block
     lines += _lock(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
-    if accepted:
-        lines += [f"{_plural(accepted, 'accepted finding')} with {'its' if accepted == 1 else 'their'} reasons "
-                  f"{'is' if accepted == 1 else 'are'} listed in the baseline file.", ""]
+    reviewed_rows = reviewed_view.rows(report)
+    baselined = accepted - len(reviewed_rows)  # 1.32.0: the baseline sentence counts the baseline's acceptances only
+    if baselined:
+        lines += [f"{_plural(baselined, 'accepted finding')} with {'its' if baselined == 1 else 'their'} reasons "
+                  f"{'is' if baselined == 1 else 'are'} listed in the baseline file.", ""]
+    lines += _reviewed(report, reviewed_rows, medium)
     free = _free_mode(report)
     if links.invite and free:
         lines += [dashboard_line(medium), ""]
@@ -454,7 +477,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
                  f"[What each rule checks]({tagged(RULES_DOCS_PAGE, medium, 'rule-docs')}), [source code]({README_URL})")
     text = escape.log_lines("\n".join(lines) + "\n")
     if len(text) > MAX_CHARS:
-        return _cut(text, block=bool(inside))
+        return _cut(text, block=bool(inside) or bool(reviewed_rows))
     if links.badge and free and len(text) + len(SUMMARY_TAIL) <= MAX_CHARS:  # spec 5.7: the whole offer, or none of it
         text += SUMMARY_TAIL
     return text

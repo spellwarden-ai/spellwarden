@@ -91,6 +91,9 @@ class ConnectedState:
     limits: dict
     client: ApiClient
     scope: str
+    # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5, owner decision O1): the entry ids the organisation declined for this
+    # scan root (the policy answer's `reviewed_declined`); a server before the release sends none
+    reviewed_declined: frozenset[str] = frozenset()
 
 
 def activation(settings: Settings, ctx: CiContext, credentials: Credentials) -> str | None:
@@ -195,6 +198,20 @@ def _bad_answer(what: str) -> ConnectedFail:
     return ConnectedFail("connected_unavailable", f"Connected mode is not available: the policy answer {what}.")
 
 
+REVIEWED_DECLINED_MAX = 1000
+
+
+def _reviewed_declined(value: object) -> frozenset[str]:
+    """1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the answer's `reviewed_declined`, a list of at most 1000 entry ids of
+    the form `RL-NNNN`; anything else is `_bad_answer`."""
+    from spellwarden_scan import reviewed
+
+    if (not isinstance(value, list) or len(value) > REVIEWED_DECLINED_MAX
+            or not all(isinstance(item, str) and reviewed.ID_RE.fullmatch(item) for item in value)):
+        raise _bad_answer(f"has a reviewed_declined that is not a list of at most {REVIEWED_DECLINED_MAX} reviewed-line ids")
+    return frozenset(value)
+
+
 def _strict_bool(value: object, what: str) -> bool:
     if not isinstance(value, bool):
         raise _bad_answer(f"has no boolean {what}")
@@ -294,6 +311,11 @@ def establish(options: ScanOptions, ctx: CiContext, credentials: Credentials, sc
     params = {"scanner": __version__}
     if options.settings.connected.pack:
         params["pack"] = options.settings.connected.pack
+    if session.credential == "key" and ctx.repository_identity:
+        # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the scan root whose declines apply, named as the registry check
+        # names it; a CI token's scan root is the one it is bound to, so it sends neither
+        params["repository"] = ctx.repository_identity
+        params["scope"] = scope
     try:
         answer = client.get(f"/v1/orgs/{slug}/ci/policy", params)
     except ApiError as error:
@@ -309,13 +331,14 @@ def establish(options: ScanOptions, ctx: CiContext, credentials: Credentials, sc
     limits = _limits(answer.get("limits"))
     policy, document, compiled = _policy(answer)
     skipped = _skipped(policy.get("skipped"))
+    declined = _reviewed_declined(answer["reviewed_declined"]) if "reviewed_declined" in answer else frozenset()
     merged = {**session.org, "slug": slug, "name": organisation["name"]}
     if isinstance(organisation.get("plan"), str):
         merged["plan"] = organisation["plan"]
     return ConnectedState(session=Session(session.token, session.expires_at, merged, session.run, session.credential),
                           policy=policy, document=document, compiled=compiled, skipped=skipped, ci_policy=ci_policy,
                           registry_name=registry["name"] if registry else None, dashboard_url=dashboard, limits=limits,
-                          client=client, scope=scope)
+                          client=client, scope=scope, reviewed_declined=declined)
 
 
 # --- the decision before the session (6.4) ---------------------------------------------------------------------------
@@ -845,8 +868,9 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 
 # The keys of a report finding that the upload document leaves out (`reduce_report`); `in_tests` (1.28.0, spec 5.5) is
 # presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
-# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it
-REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from")
+# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it. 1.32.0
+# (reviewed lines spec 2026-12-07 section 5.6): `reviewed` too; the server finds review candidates itself, from the fingerprint
+REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed")
 # 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
 DEPENDENCY_PREFIX = "SW-DEP-"
 
@@ -948,6 +972,19 @@ def _upload_failure(error: ApiError) -> dict:
     return block
 
 
+def reviewed_body(report: Report, document: dict, *, listed: bool) -> dict:
+    """1.32.0 (reviewed lines spec 2026-12-07 sections 5.5 step 4 and 5.6): the report dict the upload reduces.
+    `to_json_dict(report)` as every output builds it, so `exit_code` is the process's; then each row Spellwarden's review accepted
+    is sent open (`suppressed: false`) for the server to judge from the fingerprint and its own copy of the list, and
+    `reviewed: false` is added when the settings turned the list off. `document` is not changed."""
+    findings = [{**entry, "suppressed": False} if row.accepted_by_review else entry
+                for row, entry in zip(report.findings, document["findings"], strict=True)]
+    sent = {**document, "findings": findings}
+    if not listed:
+        sent["reviewed"] = False
+    return sent
+
+
 def upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions) -> dict:
     """O3 spec 6.7: the report's `upload` block. Posts the run and the reduced report to `/ci/scans` once the exit code is
     known; never raises and never changes the exit code. `skipped` carries a `reason`, `failed` an `error` (and the
@@ -979,7 +1016,8 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
                  "kind": kind, "event": ctx.event or "unknown", "request_number": ctx.request_number,
                  "head_sha": ctx.head_sha, "head_ref": ctx.head_ref, "sha": ctx.sha, "ref_name": ctx.ref_name,
                  "default_branch": ctx.default_branch, "run_url": ctx.run_url, "idempotency_key": key}
-    body_report, _dropped, _cut = reduce_report(to_json_dict(report), state.limits, envelope={"schema": 1, "run": run_block})
+    body_report, _dropped, _cut = reduce_report(reviewed_body(report, to_json_dict(report), listed=options.settings.reviewed),
+                                                state.limits, envelope={"schema": 1, "run": run_block})
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:
         answer = state.client.post(f"/v1/orgs/{state.session.org['slug']}/ci/scans", body, retry=False)
@@ -1079,6 +1117,6 @@ def org_rules_incomplete_error(ids: tuple[str, ...], path: str) -> Notice:
                   f"within {int(ORG_RULE_SECONDS)} seconds. The scan is incomplete.")
 
 
-__all__ = ["ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
+__all__ = ["REVIEWED_DECLINED_MAX", "ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
            "dependabot_candidates_in_scope", "establish", "make_client", "org_rule_budget", "reduce_report", "report_block",
-           "run_gate", "state_notices", "upload", "upload_notice"]
+           "reviewed_body", "run_gate", "state_notices", "upload", "upload_notice"]

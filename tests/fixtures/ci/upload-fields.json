@@ -431,5 +431,9 @@
    "notices",
    "errors"
   ]
+ },
+ {
+  "path": "report.reviewed",
+  "type": "boolean|null"
  }
 ]

@@ -97,6 +97,13 @@ def _add_scan(commands) -> None:
     private.add_argument("--probe-private", dest="probe_private", action="store_true", default=None,
                          help="allow probing private addresses on a trusted run (spec 6.8)")
     private.add_argument("--no-probe-private", dest="probe_private", action="store_false")
+    # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the lines Spellwarden reviewed as harmless are accepted unless turned
+    # off
+    reviewed = scan.add_mutually_exclusive_group()
+    reviewed.add_argument("--reviewed", dest="reviewed", action="store_true", default=None,
+                          help="accept the findings of lines Spellwarden reviewed as harmless (the default)")
+    reviewed.add_argument("--no-reviewed", dest="reviewed", action="store_false",
+                          help="count the findings of reviewed lines like any other finding")
     # 1.31.0 (engine 1.31.0 spec 5.1): known vulnerabilities and malicious packages; off unless one of these is given
     osv = scan.add_mutually_exclusive_group()
     osv.add_argument("--osv", dest="osv", action="store_true", default=None,
@@ -189,7 +196,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_version(_args: argparse.Namespace) -> int:
-    write_stdout(f"spellwarden {__version__} (rules {RULES_VERSION})\n", sys.stdout)
+    from spellwarden_scan import reviewed  # 1.32.0 (spec 2026-12-07 section 5.5): the list's number on a second line
+
+    listed = reviewed.shipped()
+    count = len(listed.entries)
+    write_stdout(f"spellwarden {__version__} (rules {RULES_VERSION})\n"
+                 f"reviewed lines list {listed.number} ({count} {'entry' if count == 1 else 'entries'})\n", sys.stdout)
     return 0
 
 
@@ -223,7 +235,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                              caller), False
     flags = Flags(fail_on=args.fail_on, probe=args.probe, probe_private=args.probe_private,
                   telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
-                  osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None))
+                  osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
+                  reviewed=getattr(args, "reviewed", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
     staged = None

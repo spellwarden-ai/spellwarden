@@ -87,10 +87,11 @@ def test_exit_codes_limits_lock_probe_and_compatibility():
 
 
 def test_the_changelog_has_one_unreleased_heading_with_the_p6_13_sub_section():
-    # 1.31.1: the patch's entry is on top, the 1.31.0 heading right below it
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.31.1 (2026-12-05)\n")
+    # 1.31.1: the patch's entry sat on top; 1.32.0 (reviewed lines) is above it now, and 1.31.1 stays right above 1.31.0
+    assert CHANGELOG.startswith("# Changelog\n\n## ")
     assert CHANGELOG.index("\n## 1.31.0 (2026-12-04)\n") < CHANGELOG.index("\n## 1.30.1 (2026-12-04)\n")
-    assert CHANGELOG.split("\n## ")[2].startswith("1.31.0 (2026-12-04)\n")
+    headings = [part.split("\n", 1)[0] for part in CHANGELOG.split("\n## ")[1:]]
+    assert headings.index("1.31.1 (2026-12-05)") + 1 == headings.index("1.31.0 (2026-12-04)")
     assert CHANGELOG.count("## 1.31.0") == 1
     entry = CHANGELOG[CHANGELOG.index("## 1.31.0 (2026-12-04)"):CHANGELOG.index("## 1.30.1 (2026-12-04)")]
     assert "### P6-13: MCP servers declared in agent framework code" in entry
