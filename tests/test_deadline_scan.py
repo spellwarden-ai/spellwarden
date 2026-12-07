@@ -37,7 +37,8 @@ def never(clock: Clock | None = None) -> Deadline:
 
 def test_the_signature_has_deadline_last_keyword_only_with_the_default_none():
     parameters = inspect.signature(scan_skill_package).parameters
-    assert list(parameters)[-1] == "deadline"
+    assert list(parameters)[-2:] == ["deadline", "reviewed"]  # 1.32.0 (reviewed lines spec 2026-12-07) adds `reviewed` after it
+    assert parameters["reviewed"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["reviewed"].default is True
     assert parameters["deadline"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["deadline"].default is None
     assert "normalise" in parameters  # `benchmarks/rule_benchmark.py` `normalises(scan_skill_package)` reads it
 
