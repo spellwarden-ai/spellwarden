@@ -81,6 +81,20 @@ def test_c7_a_malicious_rule_with_the_listed_id_is_never_wrapped(listed):
     assert finding.malicious_indicator is True and finding.reviewed is None
 
 
+def test_a_host_rule_that_reuses_the_id_is_never_marked(listed):
+    """Engine review finding 7: the two reviews judged the line for Spellwarden's own rule, so only its detector is wrapped; a
+    library user's rule under the same id, with a detector of its own, is never marked. A copy of the own rule (another
+    severity, the same detector) still is."""
+    listed(LINE)
+    base = RULES.get("SW-SKL-001")
+    host = make_rule("SW-SKL-001", "Host rule", "critical", "skill", owasp=base.owasp_agentic + base.owasp_mcp, nist=base.nist,
+                     atlas=base.atlas, detect=lambda package: base.detect(package))
+    (finding,) = scan(FRONT + LINE + "\n", RuleSet([host])).findings
+    assert finding.rule_id == "SW-SKL-001" and finding.reviewed is None
+    (own,) = scan(FRONT + LINE + "\n", RuleSet([dataclasses.replace(base, severity_default="critical")])).findings
+    assert own.reviewed == Reviewed("RL-0001", NOTE)
+
+
 def test_c8_an_org_rule_is_never_marked_whatever_the_list_says(monkeypatch, listed):
     monkeypatch.setattr(reviewed, "REVIEWABLE_RULES", frozenset({"SW-SKL-001", "SW-ORG-001"}))
     listed(LINE, rule="SW-ORG-001")

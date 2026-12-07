@@ -192,7 +192,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     `test_a1_without_links_the_hosted_no_link_values`), never this function's `sha256` (final review r0:F2).
     `reviewed` (1.32.0, reviewed lines spec 2026-12-07 section 5.3): True (the default) marks the raw-pass finding of a line on
     the shipped list (`reviewed.shipped()`, looked up at each call) with `Finding.reviewed`, for the rules `reviewed.eligible`
-    admits and never an organisation rule; False marks nothing. Marking never adds, drops, reorders or re-grades a finding, and a
+    admits and only when the rule runs Spellwarden's own detector (`reviewed.own`), so never an organisation rule or a host's
+    rule that reuses the id; False marks nothing. Marking never adds, drops, reorders or re-grades a finding, and a
     result that left any finding out (`truncated > 0`) carries no mark."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
@@ -211,7 +212,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     if reviewed:  # spec 2026-12-07 section 5.3: innermost, before `read_through` and `graded`, so only the raw pass is marked
         listed = reviewed_lines.shipped()
         ordered = tuple(reviewed_lines.marked(rule, package, listed)
-                        if reviewed_lines.eligible(rule.id, rule.malicious_indicator) and not is_org_rule(rule) else rule
+                        if reviewed_lines.eligible(rule.id, rule.malicious_indicator) and not is_org_rule(rule)
+                        and reviewed_lines.own(rule) else rule
                         for rule in ordered)
     views = package.views(steps) if steps else ()
     if views:

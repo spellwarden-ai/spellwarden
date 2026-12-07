@@ -315,6 +315,18 @@ def shipped() -> ReviewedLines:
     return _shipped()
 
 
+@functools.cache
+def _own_detectors() -> frozenset[tuple[str, object]]:
+    return frozenset((rule.id, rule.detect) for rule in RuleSet.baseline())
+
+
+def own(rule: Rule) -> bool:
+    """True when `rule` runs the detector of Spellwarden's own rule of that id (`RuleSet.baseline()`, any severity or other
+    field changed). The two reviews judged a line for that detector only, so a library user's rule that reuses the id with a
+    detector of its own is never marked (engine review finding 7)."""
+    return (rule.id, rule.detect) in _own_detectors()
+
+
 def marked(rule: Rule, package: Package, lines: ReviewedLines) -> Rule:
     """`rule` with a detector that yields every finding of `rule.detect(subject)` unchanged in order and count and, on the raw pass
     only (`subject is package`), sets `reviewed` on a finding of `rule` whose line is plain, whose fingerprint is the line's own and
