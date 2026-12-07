@@ -384,7 +384,8 @@ def cmd_add(args: argparse.Namespace) -> int:
                 # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): a review acceptance is suppressed, so it is skipped; say so
                 skipped = sum(1 for item in report.findings if item.accepted_by_review)
                 if skipped:
-                    print(f"{skipped} reviewed line{'s' if skipped != 1 else ''} skipped; add one with --fingerprint")
+                    print(f"{skipped} reviewed line{'s' if skipped != 1 else ''} skipped; add one with --fingerprint, "
+                          "or include them with SPELLWARDEN_REVIEWED=false")
             else:
                 current = {item.finding.fingerprint: item.finding for item in report.findings}
                 missing = [fp for fp in args.fingerprint if fp.lower() not in current]
