@@ -109,6 +109,22 @@ def test_c25_a_baseline_entry_sends_the_row_with_its_baseline(make_repo, run_cli
     assert row["suppressed"] is True and row["baseline"]["reason"] == "Accepted in a test."
 
 
+def test_c25_an_expired_entry_is_uploaded_with_the_baselines_own_notice(make_repo, run_cli, tmp_path, api_double, monkeypatch):
+    # Engine review finding 1: the notice that says the review keeps the row accepted is the reports' only; the body carries the
+    # baseline's own words, so nothing in it is the client's claim of a review acceptance and no entry id leaves the machine
+    fake, _ = api_double
+    use(monkeypatch, LINE)
+    serve(fake)
+    expired = BASELINE.replace(f"added: {date.today()}", f"added: {date.today() - timedelta(days=30)}").replace(
+        f"expires: {date.today() + timedelta(days=300)}", f"expires: {date.today() - timedelta(days=1)}")
+    code, report, _out, err = scan_json(run_cli, repo(make_repo, tmp_path, {".spellwarden/baseline.yml": expired}), env_of())
+    assert code == 0, err
+    assert any("stays accepted by Spellwarden's review" in n["message"] for n in report["notices"] if n["code"] == "baseline_expired")
+    body = posts(fake)[0][3]["report"]
+    sent = [n for n in body["notices"] if n["code"] == "baseline_expired"]
+    assert len(sent) == 1 and "RL-" not in sent[0]["message"] and "review" not in sent[0]["message"]
+
+
 def test_c26_only_the_marked_workstation_row_carries_the_fingerprint_and_the_path(run_cli, tmp_path, monkeypatch, api_double):
     fake, _ = api_double
     fake.script("POST", UPLOAD, 200, {"device": {"id": "d" * 32, "label": "Anna's laptop", "uploaded_at": "2026-12-15T10:00:00Z",

@@ -193,7 +193,7 @@ def scan(options: ScanOptions) -> Report:
                               and context.is_request)
     # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5 step 3): after the baseline, which wins; before the upload and the preset
     # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
-    findings = apply_reviewed(findings, notices, declined=state.reviewed_declined if state is not None else frozenset())
+    findings = apply_reviewed(findings, declined=state.reviewed_declined if state is not None else frozenset())
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:
@@ -224,6 +224,9 @@ def scan(options: ScanOptions) -> Report:
         report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
+    # 1.32.0 (engine review finding 1): the reports' expired-entry notices say the review keeps a row accepted; after the upload,
+    # whose body carries the baseline's own words
+    report = dataclasses.replace(report, notices=tuple(reword_expired(report.findings, report.notices))).sorted()
     # 1.18.0: the preset last, after the upload, so the upload carries every finding at its rule's own severity and the exit code
     # that gives; the reports written and the process exit code are the preset's. No preset, or balanced: the same report.
     from spellwarden_cli import presets
@@ -488,13 +491,12 @@ def _as_written(skill: SkillPackage, finding: Finding) -> Finding:
 _EXPIRED = re.compile(r"\((?P<fingerprint>[0-9a-f]{12})\) expired on (?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2});")
 
 
-def apply_reviewed(findings: list[ReportFinding], notices: list[Notice], declined: frozenset[str] = frozenset()
-                   ) -> list[ReportFinding]:
+def apply_reviewed(findings: list[ReportFinding], declined: frozenset[str] = frozenset()) -> list[ReportFinding]:
     """1.32.0 (reviewed lines spec 2026-12-07 section 5.5 step 3): after the baseline, every open row whose finding carries the
     reviewed-line mark of an eligible rule (`reviewed.eligible`), for an entry not in `declined` (the organisation's declines,
     connected mode only), is accepted by Spellwarden's review: suppressed, with `baseline` left None. A row the baseline accepted
-    keeps that acceptance; a declined row stays open, so the run fails on it as the dashboard shows it. The notice
-    `baseline_expired` of a row it accepts is reworded to say the review keeps it accepted. Idempotent."""
+    keeps that acceptance; a declined row stays open, so the run fails on it as the dashboard shows it. Idempotent. The notices
+    are left as they are: `reword_expired` rewords the reports' copy after the upload (engine review finding 1)."""
     from spellwarden_scan import reviewed
 
     kept: list[ReportFinding] = []
@@ -505,15 +507,38 @@ def apply_reviewed(findings: list[ReportFinding], notices: list[Notice], decline
             kept.append(row)
             continue
         kept.append(dataclasses.replace(row, suppressed=True, baseline=None))
-        for index, notice in enumerate(notices):
-            found = _EXPIRED.search(notice.message) if notice.code == "baseline_expired" else None
-            if (found is not None and notice.path == finding.location.path and found["fingerprint"] == finding.fingerprint[:12]
-                    and notice.message.startswith(f"The acceptance of {finding.rule_id} ")):
-                notices[index] = Notice("baseline_expired", notice.path,
-                                        f"The baseline entry {found['fingerprint']} expired on {found['date']}; the finding is a "
-                                        f"reviewed line ({mark.id}) and stays accepted by Spellwarden's review; --no-reviewed "
-                                        "counts it.")
     return kept
+
+
+def reword_expired(findings, notices) -> list[Notice]:
+    """1.32.0 (reviewed lines spec 2026-12-07 section 5.5): `notices` with the `baseline_expired` notice of each row Spellwarden's
+    review accepted reworded to say the review keeps it accepted. Applied to the report after the upload, so the upload body
+    carries the baseline's own words and no entry id (engine review finding 1); linear: the expired notices are indexed once by
+    path and fingerprint prefix (finding 3)."""
+    index: dict[tuple[str, str], int] = {}
+    for position, notice in enumerate(notices):
+        found = _EXPIRED.search(notice.message) if notice.code == "baseline_expired" else None
+        if found is not None:
+            index.setdefault((notice.path, found["fingerprint"]), position)
+    if not index:
+        return list(notices)
+    reworded = list(notices)
+    for row in findings:
+        if not row.accepted_by_review:
+            continue
+        finding = row.finding
+        position = index.get((finding.location.path, finding.fingerprint[:12]))
+        if position is None:
+            continue
+        notice = notices[position]
+        found = _EXPIRED.search(notice.message)
+        if found is None or not notice.message.startswith(f"The acceptance of {finding.rule_id} "):
+            continue
+        reworded[position] = Notice("baseline_expired", notice.path,
+                                    f"The baseline entry {found['fingerprint']} expired on {found['date']}; the finding is a "
+                                    f"reviewed line ({finding.reviewed.id}) and stays accepted by Spellwarden's review; "
+                                    "--no-reviewed counts it.")
+    return reworded
 
 
 def apply_baseline(options: ScanOptions, findings: list[ReportFinding], notices: list[Notice], errors: list[Notice], *,

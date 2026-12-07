@@ -135,10 +135,23 @@ def _row(rule_id: str, *, malicious: bool = False, suppressed: bool = False, bas
 def test_apply_reviewed_accepts_only_an_open_eligible_undeclined_row_and_is_idempotent():
     rows = [_row("SW-SKL-001"), _row("SW-SKL-004", malicious=True), _row("SW-SKL-007"),
             _row("SW-SKL-001", suppressed=True, baseline={"reason": "r", "added": "2026-12-01", "expires": "2027-01-31"})]
-    notices: list[Notice] = []
-    once = run.apply_reviewed(rows, notices)
+    once = run.apply_reviewed(rows)
     assert [(row.suppressed, row.baseline is None, row.accepted_by_review) for row in once] == [
         (True, True, True), (False, True, False), (False, True, False), (True, False, False)]
-    assert run.apply_reviewed(once, notices) == once and notices == []
-    declined = run.apply_reviewed(rows, [], declined=frozenset({"RL-0001"}))
+    assert run.apply_reviewed(once) == once
+    declined = run.apply_reviewed(rows, declined=frozenset({"RL-0001"}))
     assert [row.suppressed for row in declined] == [False, False, False, True]
+
+
+def test_rewording_the_expired_notices_is_linear():
+    # Engine review finding 3: one index of the expired notices, not a walk of every notice per accepted row
+    import time
+
+    count = 20000
+    rows = [ReportFinding(Finding("SW-SKL-001", "high", "Title", Location(f"skills/s{i}/SKILL.md", 3), LINE,
+                                  fingerprint("SW-SKL-001", f"skills/s{i}/SKILL.md", LINE), reviewed=Reviewed("RL-0001", NOTE)),
+                          "skills", True, None) for i in range(count)]
+    notices = [Notice("symlink_skipped", f"link{i}", "A link.") for i in range(count)]
+    started = time.perf_counter()
+    assert run.reword_expired(rows, notices) == notices
+    assert time.perf_counter() - started < 1.0

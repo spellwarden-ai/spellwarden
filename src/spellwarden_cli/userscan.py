@@ -804,7 +804,7 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
         options = run.ScanOptions(root=os.path.abspath(home), settings=settings, as_of=as_of, env=dict(env), log=log)
         probes = run.run_probes(options, found, rules, findings, notices)
         # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no baseline and no organisation here, so no decline
-        findings = run.apply_reviewed(findings, notices)
+        findings = run.apply_reviewed(findings)
     report = Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of=as_of.isoformat(), fail_on=settings.fail_on,
                     items=found.items, findings=tuple(findings), probes=tuple(probes), lock=LockState(),
                     notices=tuple(notices), errors=tuple(errors), repo_prefix=None, rules=rules, clients=discovered.clients,
