@@ -23,7 +23,12 @@ def _repo(make_repo, tmp_path, extra=None):
 
 
 def test_version(run_cli):
-    assert run_cli(["version"]) == (0, f"spellwarden {__version__} (rules {RULES_VERSION})\n", "")
+    from spellwarden_scan import reviewed
+
+    listed = reviewed.shipped()
+    entries = f"{len(listed.entries)} {'entry' if len(listed.entries) == 1 else 'entries'}"
+    assert run_cli(["version"]) == (0, f"spellwarden {__version__} (rules {RULES_VERSION})\nreviewed lines list {listed.number} "
+                                       f"({entries})\n", "")
 
 
 def test_findings_fail_at_high_by_default_and_never_passes(make_repo, run_cli, tmp_path):

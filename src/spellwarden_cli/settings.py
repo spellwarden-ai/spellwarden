@@ -19,7 +19,8 @@ from spellwarden_scan.relpath import UnsafePath, contain
 
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
-_KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv")
+_KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
+         "reviewed")
 _A2A_KEYS = ("cards", "keys", "agents")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -46,6 +47,7 @@ class Flags:
     preset: str | None = None  # --preset (1.18.0)
     osv: bool | None = None  # --osv / --no-osv (1.31.0)
     osv_db: str | None = None  # --osv-db DIR (1.31.0)
+    reviewed: bool | None = None  # --reviewed / --no-reviewed (1.32.0, reviewed lines spec 2026-12-07 section 5.5)
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,9 @@ class Settings:
     # the database the scan trusts)
     osv: bool = False
     osv_db: str | None = None
+    # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): accept the findings of the lines on the shipped list of reviewed lines
+    # (`--no-reviewed`, `SPELLWARDEN_REVIEWED=false` or the key `reviewed: false` count them); on by default
+    reviewed: bool = True
 
 
 def env_bool(value: str | None) -> bool | None:
@@ -137,12 +142,13 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     preset, preset_source = _preset(flags, env, values)
     osv = _first(flags.osv, _env_flag(env, "SPELLWARDEN_OSV"), values.get("osv"), False)
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
+    reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
     return Settings(include=tuple(values.get("include", ())), exclude=tuple(values.get("exclude", ())),
                     fail_on=fail_on, probe=probe, probe_private=probe_private, telemetry=not telemetry_off,
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
-                    osv=osv, osv_db=osv_db)
+                    osv=osv, osv_db=osv_db, reviewed=reviewed)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
@@ -220,6 +226,12 @@ def _env_flag(env: Mapping[str, str], name: str) -> bool | None:
     return value
 
 
+def reviewed_setting(flag: bool | None, env: Mapping[str, str]) -> bool:
+    """`scan --user`, which reads no settings file (reviewed lines spec 2026-12-07 section 5.5): `--reviewed` or `--no-reviewed`,
+    then `SPELLWARDEN_REVIEWED`, then True. A value of the variable that is not a boolean word is a `SettingsError`."""
+    return _first(flag, _env_flag(env, "SPELLWARDEN_REVIEWED"), True)
+
+
 def _env_choice(env: Mapping[str, str], name: str) -> str | None:
     raw = (env.get(name) or "").strip()
     if not raw:
@@ -293,7 +305,7 @@ def _validate(document: object, name: str) -> dict:
         raise SettingsError(f"{name}: `fail-on` must be one of {', '.join(FAIL_ON)}")
     if "preset" in document and document["preset"] not in presets.PRESETS:
         raise SettingsError(f"{name}: `preset` must be one of {', '.join(presets.PRESETS)}")
-    for key in ("probe", "telemetry", "instructions", "osv"):
+    for key in ("probe", "telemetry", "instructions", "osv", "reviewed"):
         if key in document and not isinstance(document[key], bool):
             raise SettingsError(f"{name}: `{key}` must be true or false")
     if "connected" in document:
@@ -381,4 +393,4 @@ def _validate_connected(mapping: object, name: str) -> None:
 
 
 __all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE", "FAIL_ON", "Connected",
-           "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings"]
+           "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "reviewed_setting"]
