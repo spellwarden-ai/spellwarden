@@ -221,7 +221,7 @@ def _entry(raw: object, index: int, malicious: frozenset[str]) -> ReviewedEntry:
         raise _fail(where, f"keys must be {', '.join(sorted(_ENTRY_KEYS))}")
     if not (isinstance(raw["id"], str) and ID_RE.fullmatch(raw["id"])):
         raise _fail(where, "id must be RL- and four digits")
-    if raw["rule"] not in REVIEWABLE_RULES:
+    if not isinstance(raw["rule"], str) or raw["rule"] not in REVIEWABLE_RULES:
         raise _fail(where, f"rule must be one of {', '.join(sorted(REVIEWABLE_RULES))}")
     if raw["rule"] in malicious:
         raise _fail(where, "rule is a malicious indicator")
@@ -246,13 +246,13 @@ def _entry(raw: object, index: int, malicious: frozenset[str]) -> ReviewedEntry:
                          raw["note"], records)
 
 
-def _withdrawn(raw: object, index: int) -> str:
+def _withdrawn(raw: object, index: int) -> tuple[str, tuple[str, str]]:
     where = f"withdrawn {raw['id'] if isinstance(raw, dict) and isinstance(raw.get('id'), str) else index}"
     if not isinstance(raw, dict) or set(raw) != _WITHDRAWN_KEYS:
         raise _fail(where, f"keys must be {', '.join(sorted(_WITHDRAWN_KEYS))}")
     if not (isinstance(raw["id"], str) and ID_RE.fullmatch(raw["id"])):
         raise _fail(where, "id must be RL- and four digits")
-    if raw["rule"] not in REVIEWABLE_RULES:
+    if not isinstance(raw["rule"], str) or raw["rule"] not in REVIEWABLE_RULES:
         raise _fail(where, f"rule must be one of {', '.join(sorted(REVIEWABLE_RULES))}")
     if not _hex64(raw["line_sha256"]):
         raise _fail(where, "line_sha256 must be 64 lower-case hex")
@@ -260,7 +260,7 @@ def _withdrawn(raw: object, index: int) -> str:
         raise _fail(where, "withdrawn must be an ISO date")
     if not _text(raw["reason"], 280):
         raise _fail(where, "reason must be 1 to 280 printable ASCII characters")
-    return raw["id"]
+    return raw["id"], (raw["rule"], raw["line_sha256"])
 
 
 def parse(text: str) -> ReviewedLines:
@@ -272,7 +272,7 @@ def parse(text: str) -> ReviewedLines:
         raise _fail("document", f"is not JSON ({error})") from None
     if not isinstance(document, dict) or set(document) != {"schema", "list", "entries", "withdrawn"}:
         raise _fail("document", "keys must be entries, list, schema, withdrawn")
-    if isinstance(document["schema"], bool) or document["schema"] != SCHEMA:
+    if isinstance(document["schema"], bool) or not isinstance(document["schema"], int) or document["schema"] != SCHEMA:
         raise _fail("document", f"schema must be {SCHEMA}")
     number = document["list"]
     if isinstance(number, bool) or not isinstance(number, int) or number < 1:
@@ -291,11 +291,16 @@ def parse(text: str) -> ReviewedLines:
         ids.add(entry.id)
         keys.add((entry.rule, entry.line_sha256))
     withdrawn: set[str] = set()
+    withdrawn_keys: dict[tuple[str, str], str] = {}
     for index, raw in enumerate(document["withdrawn"], start=1):
-        entry_id = _withdrawn(raw, index)
+        entry_id, key = _withdrawn(raw, index)
         if entry_id in ids or entry_id in withdrawn:
             raise _fail(f"withdrawn {entry_id}", "id is used twice")
         withdrawn.add(entry_id)
+        withdrawn_keys.setdefault(key, entry_id)
+    for entry in entries:  # invariant I3: a listed pair is never withdrawn, under any id (engine review finding 5)
+        if (entry.rule, entry.line_sha256) in withdrawn_keys:
+            raise _fail(f"entry {entry.id}", f"rule and line_sha256 are withdrawn as {withdrawn_keys[entry.rule, entry.line_sha256]}")
     return ReviewedLines(number, entries, frozenset(withdrawn))
 
 

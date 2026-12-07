@@ -100,6 +100,15 @@ VIOLATIONS = {
     "withdrawn id reused": (document(entry(1), withdrawn=({"id": "RL-0001", "rule": "SW-SKL-001", "line_sha256": "b" * 64,
                                                             "withdrawn": "2026-12-08", "reason": "Withdrawn in a test."},)),
                             "withdrawn RL-0001: id is used twice"),
+    "listed and withdrawn": (document(entry(1), withdrawn=({"id": "RL-0009", "rule": "SW-SKL-001",
+                                                            "line_sha256": entry(1)["line_sha256"], "withdrawn": "2026-12-08",
+                                                            "reason": "Withdrawn in a test."},)),
+                             "entry RL-0001: rule and line_sha256 are withdrawn as RL-0009"),
+    "rule a list": (document(entry(rule=["SW-SKL-001"])), "entry RL-0001: rule must be one of SW-SKL-001"),
+    "withdrawn rule a list": (document(withdrawn=({"id": "RL-0002", "rule": [], "line_sha256": "b" * 64,
+                                                   "withdrawn": "2026-12-08", "reason": "Withdrawn in a test."},)),
+                              "withdrawn RL-0002: rule must be one of SW-SKL-001"),
+    "schema a float": (document(entry()).replace('"schema": 1,', '"schema": 1.0,'), "document: schema must be 1"),
 }
 
 
