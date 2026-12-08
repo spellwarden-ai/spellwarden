@@ -116,6 +116,15 @@ def test_a_request_uploads_too_and_a_plain_branch_does_not(make_repo, run_cli, t
     _, report, _, _ = scan_json(run_cli, repo, branch)
     assert posts(fake) == [] and report["connected"]["upload"] == {"status": "skipped", "reason": "branch"}
     assert notice(report, "upload_skipped")["message"].startswith("The results were not uploaded: ")
+    # a pipeline started through the API on the default branch is not trusted: the notice names the event, not the branch
+    fake.requests.clear()
+    fake._answers.clear()
+    serve(fake)
+    api = connected_gitlab(SPELLWARDEN_ORG="acme", SPELLWARDEN_ID_TOKEN=ID_TOKEN, CI_PIPELINE_SOURCE="api")
+    _, report, _, _ = scan_json(run_cli, repo, api)
+    assert posts(fake) == [] and report["connected"]["upload"] == {"status": "skipped", "reason": "branch"}
+    assert notice(report, "upload_skipped")["message"] == ("The results were not uploaded: this run is neither a pull or merge "
+                                                           "request nor a push, a schedule or a manual run on the default branch.")
 
 
 def test_key_upload_carries_an_idempotency_key_from_run_url_job_and_attempt(make_repo, run_cli, tmp_path, api_double):

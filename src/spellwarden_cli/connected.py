@@ -1036,7 +1036,9 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
 
 
 _SKIPPED_BECAUSE = {
-    "branch": "this run is on a branch that is neither the default branch nor a pull or merge request",
+    # The run kind `branch` (ci.CiContext.run_kind): not a request, and not a trusted event on the default branch. A pipeline
+    # started through the API or a trigger on the default branch lands here too, so the text names the event, not the branch.
+    "branch": "this run is neither a pull or merge request nor a push, a schedule or a manual run on the default branch",
     "event_not_reportable": "the server does not take results from this kind of event",
     "default_branch_unconfirmed": "the default branch of this repository is not confirmed; ask someone who can edit the "
                                   "repository in the dashboard to confirm it",

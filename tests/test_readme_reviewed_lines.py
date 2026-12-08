@@ -61,8 +61,9 @@ def test_the_other_sections_name_it():
         assert needle in text or needle in text.lower(), needle
 
 
-def test_the_changelog_entry_is_on_top_and_complete():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.32.0 (")
+def test_the_changelog_entry_is_complete_and_follows_1_31_1():
+    # on top until the next entry lands (1.32.1); the entry itself never changes
+    assert CHANGELOG.index("## 1.32.0 (2026-12-07)") < CHANGELOG.index("## 1.31.1 (")
     text = flat(entry())
     for needle in ("Rules version 2026.12.6 (70 rules)", "RL-0001", "RL-0002", "`--reviewed`", "`--no-reviewed`",
                    "`SPELLWARDEN_REVIEWED`", "settings key `reviewed`", "JSON key `reviewed`", "`report.reviewed`",
