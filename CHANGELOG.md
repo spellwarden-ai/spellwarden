@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.32.1 (unreleased)
+
+- The notice of an upload skipped for the run kind `branch` named the branch even when the run was on the default branch: a
+  GitLab pipeline started through the API or a trigger on `main` read "a branch that is neither the default branch nor a pull or
+  merge request". It now says what an upload needs: "this run is neither a pull or merge request nor a push, a schedule or a
+  manual run on the default branch". No upload, exit code or report field changes.
+
 ## 1.32.0 (2026-12-07)
 
 Rules version 2026.12.6 (70 rules). No rule, rule id, title or default severity changes and no finding is added or dropped; what
