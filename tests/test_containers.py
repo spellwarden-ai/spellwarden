@@ -284,9 +284,10 @@ def _many_members(count: int, first: list[tuple[str, bytes]] = ()) -> bytes:
 
 def test_r1_f19_an_honest_plain_archive_is_judged_from_its_directory_only():
     """Review r1 F19, spec 8.3 and D26: the member limit and the compression methods matter only where members are read."""
-    jar = read("lib/tool.jar", _many_members(2500, [("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")]))
+    past = containers.MEMBERS_MAX + 500  # verification r7: the limit is 10,000 since the member census (was 2,000)
+    jar = read("lib/tool.jar", _many_members(past, [("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")]))
     assert jar.kind == "executable" and jar.reasons == ()
-    samples = read("data/samples.zip", _many_members(2500))
+    samples = read("data/samples.zip", _many_members(past))
     assert samples.kind == "plain" and samples.reasons == () and samples.members == ()
     zstd = bytearray(zip_bytes({"a.csv": "a,b\n1,2\n"}))
     for signature, at in ((b"PK\x03\x04", 8), (b"PK\x01\x02", 10)):
@@ -294,7 +295,7 @@ def test_r1_f19_an_honest_plain_archive_is_judged_from_its_directory_only():
         zstd[index + at:index + at + 2] = (93).to_bytes(2, "little")
     table = read("data/table.zip", bytes(zstd))
     assert table.kind == "plain" and table.reasons == ()
-    disguised = read(".samples.txt", _many_members(2001))
+    disguised = read(".samples.txt", _many_members(containers.MEMBERS_MAX + 1))
     assert isinstance(disguised, containers.ContainerRefusal) and disguised.why == "container_members"
     assert isinstance(read(".table.txt", bytes(zstd)), containers.ContainerRefusal)
 

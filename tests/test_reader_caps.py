@@ -65,6 +65,9 @@ CAPS = {
     # fold 6 (verification r5 Y25, pending owner): lines cost expanded budget too
     ("containers", "LINE_COST"): (10**6, lambda: {"docs/guide.docx": docx("Read the table.", extra={"word/a.sh": "echo a\n" * 60})},
                                   "refused"),
+    # verification r7 AA15: each member costs expanded budget too, empty or not
+    ("containers", "MEMBER_COST"): (10**8, lambda: {"docs/guide.docx": docx("Read the table.", extra={"word/a.sh": ""})},
+                                    "refused"),
     ("containers", "TEXT_MAX"): (16, lambda: {"docs/guide.docx": docx(SENTENCE)}, "refused"),
     ("containers", "_EOCD_REACH"): (30, _comment_zip, "SW-SKL-042"),  # past it, `far_end_record` finds the record (D43)
     # a program holding signature bytes that are no record: past the cap it is read as a ZIP (fail closed, D43)

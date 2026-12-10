@@ -699,10 +699,16 @@ class Package:
         return files + blocks
 
     def file_at(self, path: str) -> TextFile | None:
-        for f in self.text_files:
-            if f.path == path:
-                return f
-        return None
+        """The text file at `path` (the first, as a search in order finds it), or None. Verification r7 AA3 (FX3): through a
+        table built once for the package's files, never a search for each call: SW-SKL-004 asks for every unit, and members add
+        units up to the expanded budget (120,000 nested members ran 264 s past a 15 s time limit)."""
+        index = self.__dict__.get("_file_index")
+        if index is None or index[0] is not self.text_files:
+            table: dict[str, TextFile] = {}
+            for unit in self.text_files:
+                table.setdefault(unit.path, unit)
+            index = self.__dict__["_file_index"] = (self.text_files, table)
+        return index[1].get(path)
 
     @property
     def files_scanned(self) -> int:

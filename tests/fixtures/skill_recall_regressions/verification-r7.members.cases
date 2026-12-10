@@ -1,0 +1,18 @@
+# Verification r7 AA3 and AA15: nested members. A separate area so that only the rules of the release are watched (the
+# stored inner ZIPs are members read as files, and their header bytes can give a chance SW-SKL-002, which these cases do not pin).
+
+=== bc-r7-aa3-nested-empty-members-past-the-budget
+from: verification r7 AA3 and AA15 (fable-v7 members/quad.py): 120,000 empty scripts in 60 stored ZIPs nested in a disguised logo.png; c73dfab ran 279 s with --time-limit 15 (a linear search for each unit); 1.32.0 reads no container
+spec: 12 (the expanded budget of a package; verification r7 AA15: 1,024 bytes a member, 51,200 members a package); FX3
+args: --time-limit 15
+within: 17
+expect: exit 2; error unreadable/container_expanded; none
+--- assets/logo.png !build r7_nested_members 60 2000
+
+=== bc-r7-aa3-nested-empty-members-within-the-budget
+from: verification r7 AA3 (fable-v7 members/quad.py, 20,000 members): c73dfab 4.8 s with no limit, 5.2 s with --time-limit 5; read whole, the disguised archive holds scripts
+spec: 8.2 a (a ZIP under an image name holding scripts is SW-SKL-042 high); FX3
+args: --time-limit 15
+within: 15
+expect: exit 1; SW-SKL-042 high
+--- assets/logo.png !build r7_nested_members 10 2000

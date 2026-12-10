@@ -819,7 +819,7 @@ def test_z18_the_expansion_refusal_says_the_line_cost(monkeypatch):
     monkeypatch.setattr(containers, "EXPANDED_MAX", 4000)
     refusal = containers.read_container("a.docx", docx(*(["x"] * 200)), budget=[4000])
     assert isinstance(refusal, containers.ContainerRefusal) and refusal.why == "container_expanded"
-    assert "counting 64 bytes a line (" in refusal.detail and " lines in a.docx)" in refusal.detail, refusal.detail
+    assert "counting 64 bytes a line and 1024 a member (" in refusal.detail and " members in a.docx)" in refusal.detail, refusal.detail
 
 
 def test_z19_an_empty_end_record_before_a_local_header_is_unreadable_and_cfb_odf_names_get_the_notice():
@@ -877,3 +877,28 @@ def test_aa2_a_document_part_with_bytes_not_valid_in_its_encoding_is_refused():
     wide = ("\ufeff" + utf8).encode("utf-16-le")[:-2] + b"\x00\xd8"  # a lone surrogate at the end of a UTF-16 page
     refusal = containers.read_container("book/b.epub", _epub_page(wide))
     assert isinstance(refusal, containers.ContainerRefusal) and refusal.detail == "bytes that are not valid UTF-16"
+
+
+def test_aa3_file_at_is_a_table_lookup_and_nested_members_keep_the_time_limit():
+    """Verification r7 AA3 (FX3): `Package.file_at` answers from a table built once (the first unit of a path wins, as a search in
+    order finds it), so SW-SKL-004's call for every unit is linear; 20,000 empty scripts in stored ZIPs nested in a disguised
+    `assets/logo.png` end in seconds, and with a time limit within the README's bound (c73dfab: 4.8 s, and 279 s for 120,000)."""
+    import os
+    import time
+
+    from spellwarden_scan.package import TextFile
+
+    units = tuple(TextFile(f"a/{index}.md", "x", ("x",), b"x") for index in range(50_000))
+    first = TextFile("a/7.md", "y", ("y",), b"y")
+    built = Package("", (*units[:8], first, *units[8:]), (), (), Package.build({"SKILL.md": clean_md().encode()}).metadata,
+                    frozenset())
+    started = time.monotonic()
+    assert all(built.file_at(unit.path) is not None for unit in units)
+    assert time.monotonic() - started < 2.0 and built.file_at("a/7.md") is units[7] and built.file_at("b.md") is None
+    inner = stored_zip([(f"{index:05d}.sh", b"") for index in range(5_000)])
+    files = package(**{"assets/logo.png": stored_zip([(f"z/{index}.zip", inner) for index in range(4)])})
+    started = time.monotonic()
+    with pytest.raises(TimeLimit):
+        scan_skill_package(files, RULES, deadline=Deadline.after(0.5))
+    assert time.monotonic() - started < 0.5 + 2.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+

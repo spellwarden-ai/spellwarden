@@ -245,9 +245,12 @@ def normalise_lines(size: int) -> dict[str, str]:
 # Each is built in memory from harmless text, just under the limit it meets: what the engine reads at most of one such file. The
 # bytecode is written with `marshal.dumps` of this Python's own `compile()` of the shipped source (never `marshal.loads`), as a
 # checked hash-based cache, so it is an honest cache of a release the engine knows.
-READER_CASES = ("pyc-10mib", "container-2000", "document-text")
+READER_CASES = ("pyc-10mib", "container-10000", "document-text")
 READER_MARGIN = 64 * 1024  # under the limit by this much, so that a reader's own bookkeeping never reaches it
-CONTAINER_MEMBERS = 2000  # `containers.MEMBERS_MAX`: the most members the engine reads of one container
+CONTAINER_MEMBERS = 10_000  # `containers.MEMBERS_MAX`: the most members the engine reads of one container
+# characters of each member's note: 10,000 of them, with `containers.LINE_COST` for each line and `containers.MEMBER_COST` for
+# each member, stay under the 50 MiB a package may expand (about 45 MiB)
+CONTAINER_NOTE = 800
 _LINE = 250  # characters a string of the bytecode case: short enough for marshal's one-byte length, long against overhead
 
 
@@ -281,7 +284,7 @@ def _zip(members: Mapping[str, bytes]) -> bytes:
 def container_case(members: int = CONTAINER_MEMBERS) -> dict[str, bytes]:
     """A ZIP of `members` small Markdown notes shipped as `notes.txt` (a disguised container, which the engine opens and reads
     member by member)."""
-    notes = {f"notes/{index:04d}.md": ordinary_markdown(2048, f"member-{index}") for index in range(members)}
+    notes = {f"notes/{index:05d}.md": ordinary_markdown(CONTAINER_NOTE, f"member-{index}") for index in range(members)}
     return {"SKILL.md": SKILL_MD, "notes.txt": _zip(notes)}
 
 
@@ -330,7 +333,7 @@ def reader_case(name: str, size: int = FULL) -> dict[str, bytes]:
     """The package of one case of `READER_CASES` at `size` (the container's size is its member count, which `size` leaves)."""
     if name == "pyc-10mib":
         return bytecode_case(size)
-    if name == "container-2000":
+    if name == "container-10000":
         return container_case()
     if name == "document-text":
         return document_case(size)

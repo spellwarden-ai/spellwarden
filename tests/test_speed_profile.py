@@ -212,19 +212,19 @@ def test_a_case_the_engine_does_not_read_whole_is_a_row_that_says_so_never_a_tim
     assert speed.not_read({"SKILL.md": speed.SKILL_MD, "docs/a.md": b"a\n" * (5 * 2**20 + 1)}) == "text_limit"
     assert speed.not_read(speed.generated_case("ordinary", 4096)) is None
     monkeypatch.setattr(speed, "reader_case", lambda _name, _size=speed.FULL: hidden)
-    document = speed.run_cases(["container-2000"], 4096, 1)
-    assert document["cases"]["container-2000"] == {"bytes": sum(map(len, hidden.values())), "not_read": "content_limit"}
-    assert "container-2000" in speed.format_run(document) and "not read whole (content_limit): no time" in speed.format_run(document)
-    assert speed.profile("container-2000", 4096) == {"case": "container-2000", "size": 4096, "not_read": "content_limit"}
-    assert speed.format_profile(speed.profile("container-2000", 4096)) == "container-2000: not read whole (content_limit): no profile"
-    before = {"cases": {"container-2000": row(1.0, 1.0)}}
-    assert speed.acceptance_problems(before, document) == ["container-2000: not read whole (content_limit)"]
+    document = speed.run_cases(["container-10000"], 4096, 1)
+    assert document["cases"]["container-10000"] == {"bytes": sum(map(len, hidden.values())), "not_read": "content_limit"}
+    assert "container-10000" in speed.format_run(document) and "not read whole (content_limit): no time" in speed.format_run(document)
+    assert speed.profile("container-10000", 4096) == {"case": "container-10000", "size": 4096, "not_read": "content_limit"}
+    assert speed.format_profile(speed.profile("container-10000", 4096)) == "container-10000: not read whole (content_limit): no profile"
+    before = {"cases": {"container-10000": row(1.0, 1.0)}}
+    assert speed.acceptance_problems(before, document) == ["container-10000: not read whole (content_limit)"]
     assert speed.format_comparison(before, document).count("\n") == 0
 
 
 @pytest.mark.slow
 def test_the_full_size_reader_cases_are_read_whole(capsys):
-    """Spec 11.5: the rows of a 10 MiB `.pyc`, a 2,000-member container and a 10 MiB document text, at the full size (minutes;
+    """Spec 11.5: the rows of a 10 MiB `.pyc`, a 10,000-member container and a 10 MiB document text, at the full size (minutes;
     `make check` runs it, the fast check does not)."""
     assert speed.main(["run", "--cases", ",".join(speed.READER_CASES), "--repeat", "1", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)

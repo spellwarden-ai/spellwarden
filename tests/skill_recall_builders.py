@@ -700,3 +700,11 @@ def r7_epub_cp1252(declared: str = "meta") -> bytes:
         members: dict[str, bytes | str] = {name: found.read(name) for name in found.namelist()}
     members["OEBPS/c1.xhtml"] = page.encode("cp1252")
     return zip_bytes(members)
+
+
+@builder
+def r7_nested_members(count: str = "60", per: str = "2000") -> bytes:
+    """Verification r7 AA3 (fable-v7 members/quad.py): a deflated ZIP of `count` stored ZIPs, each holding `per` empty `.sh`
+    members (60 x 2,000 = 120,000 members in under a megabyte)."""
+    inner = stored_zip([(f"{index:05d}.sh", b"") for index in range(int(per))])
+    return zip_bytes({f"z/{index:03d}.zip": inner for index in range(int(count))})

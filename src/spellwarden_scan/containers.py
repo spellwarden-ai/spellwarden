@@ -20,10 +20,11 @@ from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_di
 
 # Spec 12 (provisional values set by the census of spec 11.5).
 CONTAINER_MAX = 10 * 2**20
-MEMBERS_MAX = 2000
+MEMBERS_MAX = 10_000  # verification r7: ten times the catalog census's honest maximum (271 members, a .pptx; spec 11.5)
 MEMBER_MAX = 10 * 2**20
 EXPANDED_MAX = 50 * 2**20
 LINE_COST = 64  # bytes of EXPANDED_MAX one line of a member or text part costs (verification r5 Y25, pending owner)
+MEMBER_COST = 1024  # bytes of EXPANDED_MAX each member read costs, empty or not (verification r7 AA15): 51,200 members a package
 DEPTH_MAX = 3
 TEXT_MAX = 10 * 2**20
 DIRECTORY_HEADERS_MAX = 100_000
@@ -646,11 +647,15 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     # verification r5 Y25 (pending owner: a new line of spec 12): each line of a member or a text part also costs `LINE_COST`
     # bytes of the expanded budget, about what one more line costs in memory once it is split, so a small archive of millions
     # of empty lines is refused (`container_expanded`) instead of costing gigabytes
+    # verification r7 AA15: each member also costs `MEMBER_COST` bytes, so 450,000 empty members nested under the 50 MiB budget
+    # (578 MiB of memory) are refused; an honest deck of 271 slides costs 0.3 MiB of it
     lines = sum(_line_ends(member.data) for member in members) + sum(part.text.count("\n") for part in texts)
-    budget[0] -= sum(len(member.data) for member in members) + sum(len(part.text) for part in texts) + LINE_COST * lines
+    budget[0] -= (sum(len(member.data) for member in members) + sum(len(part.text) for part in texts) + LINE_COST * lines
+                  + MEMBER_COST * len(members))
     if budget[0] < 0:  # verification r6 Z18 (OQ-R6-1, pending owner confirmation): the line cost is said in the detail
         return ContainerRefusal(path, "container_expanded", f"more than {EXPANDED_MAX} bytes expanded in one package, counting "
-                                f"{LINE_COST} bytes a line ({lines} lines in {_base(path)})")
+                                f"{LINE_COST} bytes a line and {MEMBER_COST} a member ({lines} lines and {len(members)} members "
+                                f"in {_base(path)})")
     nested: list[Container] = []
     for member in members:
         if zip_offset_safe(member.data) is None and other_archive(member.data) is None:
