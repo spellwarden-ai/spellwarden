@@ -614,6 +614,8 @@ AA8_RUNS = [
     # the security review of verification r7 (2): a `.pyc` after a closing quote, `}` or `)`, and a bare `.pyc` operand
     'python3 "$F".pyc', "python3 'util'.pyc", 'python3 "${D}"/x.pyc', 'python3 $(dirname "$0")/__pycache__/x.pyc',
     "python3 .pyc", 'python3 -B ".pyc"',
+    # the second security review: a default that is a path or longer than any bound is still the interpreter variable
+    "${PYTHON:-$HOME/bin/python3} __pycache__/x.pyc", "${PYTHON:-" + "a" * 300 + "} __pycache__/x.pyc",
 ]
 AA9_HONEST = [
     "Requires Python (3.10 or later). Delete __pycache__ before you zip the skill.",
@@ -663,7 +665,9 @@ def test_aa8_the_command_reading_is_linear_in_the_line():
     # pattern (81 s at 20,000 repeats before the bound); 200,000 repeats would take hours if it were quadratic
     for line in ('cd "$D"; ' + "python3 -B " * 400_000, 'cd "$D"; ' + "python3 " * 500_000 + "x.py",
                  "a | xargs " * 400_000, "python3 __pycache__; " * 200_000, "${PYTHON:-" * 200_000 + "}x",
-                 "${PYTHON:-" * 200_000 + "}x .pyc", "'a'.pyc " * 300_000, "'" + "a" * 3_000_000 + "'.pyc"):
+                 "${PYTHON:-" * 200_000 + "}x .pyc", "'a'.pyc " * 300_000, "'" + "a" * 3_000_000 + "'.pyc",
+                 # the second security review: one operand reading per interpreter word was quadratic (74 s at 20,000)
+                 "python3 -X " * 300_000 + " .pyc", 'cd "$D"; ' + "python3 -X " * 300_000 + " x.py"):
         started = time.perf_counter()
         bytecode.runs_pyc(line)
         assert time.perf_counter() - started < 3 * SPEED, len(line)

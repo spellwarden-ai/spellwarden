@@ -1299,11 +1299,13 @@ _BARE_PYC = re.compile(r"(?i)(?<!\S)[\"'`]?\.pyc\b")
 # or without `.exe`): followed by the end of the command or by a word that is an argument (an option such as `-3` or `-B`, a
 # quote, a variable, a substitution, or a path), never by a plain word or a version (prose: "Python writes ...", "Python 3.12")
 # verification r7 AA8, AA9: also a free-threaded or debug build (`python3.13t`, `python3t`, `python3.13-dbg`), the interpreter
-# named by a variable (`"$PYTHON"`, `${PYTHON:-python3}`), and `{}` (find's `-exec`) as an argument; `Python (3.10 or later)`
-# is prose, not a PowerShell argument such as `python (gi *)`
+# named by a variable (`"$PYTHON"`, `${PYTHON:-python3}`, `${PYTHON:-$HOME/bin/python3}`), and `{}` (find's `-exec`) as an
+# argument; `Python (3.10 or later)` is prose, not a PowerShell argument such as `python (gi *)`. The security review: the
+# variable's default is read possessively (Python 3.11+, the engine's minimum) and stops at `}`, a space or `${`, so a failed
+# lookahead after it never backtracks into it (`${PYTHON:-` repeated, then `}x`, was quadratic)
 _INTERPRETER = re.compile(
     r"(?i)(?:(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?t?(?:-dbg)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)"
-    r"|(?<![\w$])[\"']?\$\{?PYTHON\w*(?::?-[^}\s${]{0,64})?\}?[\"']?(?![\w}]))"
+    r"|(?<![\w$])[\"']?\$\{?PYTHON\w*(?::?-(?:[^}\s$]|\$(?!\{))*+)?\}?[\"']?(?![\w}]))"
     r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%./\\~*{]|\((?!\d)|(?!\(|\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
 _RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:", ")"))
                           + r"|\brunpy\b|\bimportlib\b|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
@@ -1375,13 +1377,26 @@ def _bare_pyc_operand(command: str) -> bool:
     words after each interpreter up to the first operand (`_first_operand`)."""
     if _BARE_PYC.search(command) is None:
         return False
-    return any((word := _first_operand(command, found.end())) is not None and word.lower() == ".pyc"
-               for found in _INTERPRETER.finditer(command))
+    return any(word.lower() == ".pyc" for word in _first_operands(command))
 
 
-def _first_operand(command: str, start: int) -> str | None:
+def _first_operands(command: str) -> Iterator[str]:
+    """The first operand of each interpreter in command position in `command` (`_first_operand`), in one forward pass: an
+    interpreter word that an earlier interpreter's options or operand already covered is no command of its own and is skipped
+    (the security review: `"python3 -X " * N + " .pyc"` was read once per interpreter word)."""
+    reached = 0
+    for found in _INTERPRETER.finditer(command):
+        if found.start() < reached:
+            continue
+        word, reached = _first_operand(command, found.end())
+        if word is not None:
+            yield word
+
+
+def _first_operand(command: str, start: int) -> tuple[str | None, int]:
     """The first word of `command` after `start` that is no option of the interpreter (an option's value skipped), quotes
-    stripped; None when the interpreter runs a module or a command (`-m`, `-c`) or has no operand."""
+    stripped, and where it starts; None when the interpreter runs a module or a command (`-m`, `-c`) or has no operand, with
+    where the reading stopped."""
     value = False
     for match in _WORD.finditer(command, start):
         word = match.group(0).strip("\"'`")
@@ -1389,12 +1404,12 @@ def _first_operand(command: str, start: int) -> str | None:
             value = False
             continue
         if word[:2].lower() in ("-m", "-c"):
-            return None
+            return None, match.start()
         if word.startswith("-") and len(word) > 1:
             value = word in _OPTION_VALUE
             continue
-        return word or None
-    return None
+        return word or None, match.start()
+    return None, len(command)
 
 
 def _commands(line: str) -> list[str]:
@@ -1423,8 +1438,7 @@ def _runs_unnamed(command: str) -> bool:
     (`-m`, `-c`): what runs a cache after a `cd` into a variable path (`python3 *`, `python (gi *)`). `python3 --version` has no
     operand and runs nothing. The words after each interpreter are read one at a time up to the first operand, and the next
     interpreter word is such an operand, so the reads do not overlap: linear in the command."""
-    return any((word := _first_operand(command, found.end())) is not None and not word.lower().endswith(".py")
-               for found in _INTERPRETER.finditer(command))
+    return any(not word.lower().endswith(".py") for word in _first_operands(command))
 
 
 def _changes_into_cache(line: str) -> bool:
