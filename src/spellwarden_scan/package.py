@@ -337,7 +337,9 @@ def _read_file(path: str, content: bytes, named: bool) -> _Text | None:
     - A UTF-32 or UTF-16 byte order mark (UTF-32 first: its little-endian mark starts with UTF-16's) decodes the file as that
       encoding, whatever its name, errors replaced, the mark kept as the first character (`_read_marked`). The reading is
       refused when its errors and the characters text does not hold (`_NOT_TEXT`) pass the share, unless the file is `named`
-      (Z2: an attacker sets the share; never for the UTF-32 try, so `FF FE 00 00` and UTF-16 text falls through to UTF-16).
+      (Z2: an attacker sets the share). A `named` file with the UTF-32-LE mark `FF FE 00 00` past the share keeps whichever of
+      its UTF-32-LE and UTF-16-LE readings has the smaller share of bad characters (verification r7 AA11; UTF-16 text whose
+      first character is U+0000 falls through to UTF-16).
       Such a file is read both ways, the wide reading and the UTF-8 reading.
     - Else a file that is not `named` and keeps 1.32.0's text test (`_read_as_before`: a binary name, a data format's magic,
       a NUL in its first 8 KiB) reads exactly as in 1.32.0.
@@ -366,8 +368,14 @@ def _read_marked(content: bytes, named: bool, utf8: str, clean: bool, before: bo
         if not content.startswith(mark):
             continue
         body = content[len(mark):]
-        wide, past = _decode_marked(body, codec)
-        if past and (not named or codec == "utf-32-le"):
+        wide, bad, past = _decode_marked(body, codec)
+        if past and codec == "utf-32-le" and named:
+            # verification r7 AA11: a text name with the UTF-32-LE mark past the share keeps the reading, UTF-32-LE or UTF-16-LE,
+            # with the smaller share of bad characters (UTF-16 text whose first character is U+0000 still reads as UTF-16)
+            other, other_bad, _past = _decode_marked(body, "utf-16-le")
+            if other_bad * max(len(wide), 1) < bad * max(len(other), 1):
+                continue
+        elif past and not named:
             continue
         if clean and b"\x00" not in body:
             return _Text(utf8, False, "\ufeff" + wide, past, held_binary=before)
@@ -385,9 +393,9 @@ def _genuine_replacements(body: bytes, cut: int, unit: bytes) -> int:
     return count
 
 
-def _decode_marked(body: bytes, codec: str) -> tuple[str, bool]:
-    """D55: `body` (after its byte order mark) as UTF-16 or UTF-32, errors replaced, and whether it is too damaged: its errors
-    and the characters text does not hold pass `REPLACEMENT_SHARE` of its characters."""
+def _decode_marked(body: bytes, codec: str) -> tuple[str, int, bool]:
+    """D55: `body` (after its byte order mark) as UTF-16 or UTF-32, errors replaced, how many of its characters are bad (its
+    errors and the characters text does not hold), and whether they pass `REPLACEMENT_SHARE` of its characters."""
     width = 4 if codec.startswith("utf-32") else 2
     cut = len(body) - len(body) % width
     errors = 1 if cut < len(body) else 0
@@ -400,7 +408,8 @@ def _decode_marked(body: bytes, codec: str) -> tuple[str, bool]:
         errors += text.count("\ufffd") - _genuine_replacements(body, cut, "\ufffd".encode(codec))
     if errors:
         text += "\ufffd" if cut < len(body) else ""
-    return text, errors + len(_NOT_TEXT.findall(text)) > max(len(text), 1) * REPLACEMENT_SHARE
+    bad = errors + len(_NOT_TEXT.findall(text))
+    return text, bad, bad > max(len(text), 1) * REPLACEMENT_SHARE
 
 
 def _text_named(path: str, head: bytes, markdown: bool) -> bool:
