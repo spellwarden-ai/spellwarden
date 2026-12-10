@@ -173,11 +173,10 @@ set shown skill by skill and any severity, and more than once.
 The held-out set of variants is kept private, so `manifest.json` holds only its hashes. Its set has `"private": true` (always a
 test set, shown by counts) and its source, a tar.gz in a private repository of the project's GitLab group, has `"private": true`;
 each item holds its id, set, stratum and, per root, the package hash and the prefix of its members in that archive, never a file,
-a path, a size or a reference. The source's URL is a raw file of gitlab.com at one commit
-(`https://gitlab.com/api/v4/projects/<id>/repository/files/<path>/raw?ref=<40-hex commit>`; a branch, a tag or another form is
-refused). A run reads the GitLab token from `SPELLWARDEN_GITLAB_TOKEN` and sends it to exactly `gitlab.com` over https, and
-only for such a URL; `GITHUB_TOKEN` goes to exactly `raw.githubusercontent.com`. Neither goes to another host, a subdomain, plain
-http or the target of a redirect to another host. Without access (no token, the archive not in the cache with `--offline`, or HTTP 401, 403 or 404) the source is not
+a path, a size or a reference. A run reads the token from `SPELLWARDEN_PRIVATE_SETS_TOKEN` and sends it to that source's host
+only. Maintainer note: the private set is scored from a hash-verified local copy fetched with the maintainer's own GitLab login
+(the archive is put in the content-addressed cache, which re-hashes it on every read, so a run uses it only when its sha256 is the
+manifest's). Without access (no token, the archive not in the cache with `--offline`, or HTTP 401, 403 or 404) the source is not
 fetched: the run says so, goes on, and records the set with `"fetched": false` and no count; `--verify` then leaves that set out
 of the comparison, with a line saying so. An archive of another size or hash is an error, as for every source. With access the
 entry records each technique's counts only (skills, not read whole, found at each line, per rule), never an id, an outcome or a

@@ -104,20 +104,15 @@ PARALLEL_REQUESTS = 8
 RETRY_DELAYS = (2, 4)
 MAX_REDIRECTS = 5
 TOKEN_HOSTS = ("raw.githubusercontent.com",)
-# 1.33.0 (skill recall spec 11.1, D27): each token goes to its own host only, matched exactly (never a subdomain, a suffix,
-# another port or user, plain http, or a redirect to another host): the GitHub token to raw.githubusercontent.com, the GitLab
-# token (a private set's source in the GitLab group) to gitlab.com, only for a commit-pinned API raw file (`_GITLAB_RAW`)
-TOKEN_ENVIRONMENT = {"raw.githubusercontent.com": "GITHUB_TOKEN", "gitlab.com": "SPELLWARDEN_GITLAB_TOKEN"}
 LABELS = ("malicious", "benign")
 # 1.33.0 (skill recall spec 11.1, D1): `target` is a set the rules were written for, opened for rule work on its `opened` date;
 # rule work (`steps`) may read it, and every output names it a design target
 ROLES = ("test", "tuning", "target")
 RULE_WORK_ROLES = ("tuning", "target")
 ROLE_ORDER = {"test": 0, "target": 1, "tuning": 2}
-# 1.33.0 (skill recall spec 11.1, R3-7): a private set (role test) and its private source hold hashes only; the source is a
-# commit-pinned raw file of gitlab.com, fetched with the token of this variable (`TOKEN_ENVIRONMENT`); a run without it records
-# the set as not fetched
-PRIVATE_TOKEN = TOKEN_ENVIRONMENT["gitlab.com"]
+# 1.33.0 (skill recall spec 11.1, R3-7): a private set (role test) and its private source hold hashes only; the token for a
+# private source is read from this variable and sent to that source's host only; a run without it records the set as not fetched
+PRIVATE_TOKEN = "SPELLWARDEN_PRIVATE_SETS_TOKEN"
 NO_ACCESS = (401, 403, 404)
 KINDS = ("tar.gz", "parquet")
 PER_ITEM = "per-item"
@@ -132,10 +127,6 @@ _ITEM_ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _RAW_URL = re.compile(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}/\S+")
-# a file of a gitlab.com repository at one commit, through the API: the project by id (or its URL-encoded path), the file path
-# URL-encoded, `ref` a full 40-hex commit (never a branch or a tag, which can move)
-_GITLAB_RAW = re.compile(r"https://gitlab\.com/api/v4/projects/[A-Za-z0-9._%-]+/repository/files/[A-Za-z0-9._%-]+/raw"
-                         r"\?ref=[0-9a-f]{40}")
 TOP_MEMBERS = {"manifest", "name", "built", "sources", "sets", "items", "excluded"}
 SOURCE_MEMBERS = {"url", "sha256", "bytes", "kind", "title", "licence", "private"}
 SET_MEMBERS = {"title", "role", "strata", "report", "opened", "private"}
@@ -239,10 +230,6 @@ def check_source(source_id: str, source: object) -> None:
     _members(source, SOURCE_MEMBERS, {"url", "sha256", "bytes", "kind", "title"}, where)
     if not isinstance(source["url"], str) or not source["url"].startswith("https://"):
         raise ManifestError(f"{where}: the url must start with https://")
-    on_gitlab = _host(source["url"]) == "gitlab.com"
-    if on_gitlab and not _GITLAB_RAW.fullmatch(source["url"]):
-        raise ManifestError(f"{where}: a gitlab.com url must be an API raw file at a 40-hex commit: "
-                            "https://gitlab.com/api/v4/projects/<id>/repository/files/<path>/raw?ref=<commit>")
     if not isinstance(source["sha256"], str) or not _SHA256.fullmatch(source["sha256"]):
         raise ManifestError(f"{where}: sha256 must be 64 lower-case hex characters")
     if not _count(source["bytes"]) or source["bytes"] <= 0:
@@ -255,8 +242,6 @@ def check_source(source_id: str, source: object) -> None:
         raise ManifestError(f"{where}: licence must be text")
     if "private" in source and (source["private"] is not True or source["kind"] != "tar.gz"):
         raise ManifestError(f"{where}: private may only be true, on a tar.gz source")
-    if "private" in source and not on_gitlab:
-        raise ManifestError(f"{where}: a private source is a raw file of gitlab.com, fetched with {PRIVATE_TOKEN}")
 
 
 def check_set(set_id: str, value: object) -> None:
@@ -569,39 +554,13 @@ class _TryAgain(Exception):
     pass
 
 
-def _host(url: str) -> str | None:
-    """The host of an https `url` exactly as written, or None: a URL with a user, a password or a port, or that is not https,
-    has no host a token may go to."""
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or not parts.netloc or "@" in parts.netloc or ":" in parts.netloc:
-        return None
-    return parts.netloc.lower()
-
-
-def tokens_from(environ: Mapping[str, str]) -> dict[str, str]:
-    """The token of each host of `TOKEN_ENVIRONMENT` that `environ` sets (1.33.0, D27)."""
-    found = {"raw.githubusercontent.com": environ.get("GITHUB_TOKEN"), "gitlab.com": environ.get("SPELLWARDEN_GITLAB_TOKEN")}
-    return {host: token for host, token in found.items() if token}
-
-
-def _token_for(url: str, tokens: Mapping[str, str]) -> str | None:
-    """The token `url` may carry: the one of its exact host, and for gitlab.com only on a commit-pinned API raw file."""
-    host = _host(url)
-    if host is None or host not in tokens:
-        return None
-    if host == "gitlab.com" and not _GITLAB_RAW.fullmatch(url):
-        return None
-    return tokens[host]
-
-
-def _one_pass(url: str, limit: int, *, opener: Opener, tokens: Mapping[str, str]) -> bytes:
+def _one_pass(url: str, limit: int, *, opener: Opener, token: str | None, token_hosts: tuple[str, ...]) -> bytes:
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         if not current.startswith("https://"):
             raise FetchFailed(f"{url}: a redirect leads to a URL that is not https")
         headers = {"User-Agent": USER_AGENT}
-        token = _token_for(current, tokens)
-        if token:
+        if token and urllib.parse.urlsplit(current).hostname in token_hosts:
             headers["Authorization"] = f"Bearer {token}"
         try:
             answer = opener(current, headers, TIMEOUT_SECONDS, limit + 1)
@@ -619,17 +578,13 @@ def _one_pass(url: str, limit: int, *, opener: Opener, tokens: Mapping[str, str]
 
 
 def download(url: str, limit: int, *, opener: Opener, token: str | None = None,
-             token_hosts: tuple[str, ...] = TOKEN_HOSTS, sleep: Callable[[float], None] = time.sleep,
-             tokens: Mapping[str, str] | None = None) -> bytes:
+             token_hosts: tuple[str, ...] = TOKEN_HOSTS, sleep: Callable[[float], None] = time.sleep) -> bytes:
     """At most `limit + 1` bytes of `url` (10.3.2): https only, redirects followed only to https URLs, a connection error, a
-    timeout, HTTP 429 or a 5xx answer tried again twice after 2 and 4 seconds, any other 4xx a `FetchFailed` at once. `tokens`
-    maps a host to its token (`tokens_from`); without it `token` goes to each of `token_hosts`. A token goes only to a URL of its
-    exact host (`_token_for`), on each hop of a redirect checked again, so it never follows a redirect to another host."""
-    if tokens is None:
-        tokens = {host: token for host in token_hosts} if token else {}
+    timeout, HTTP 429 or a 5xx answer tried again twice after 2 and 4 seconds, any other 4xx a `FetchFailed` at once. The token
+    goes to `token_hosts` only, and is dropped when a redirect leaves them."""
     for attempt in range(len(RETRY_DELAYS) + 1):
         try:
-            return _one_pass(url, limit, opener=opener, tokens=tokens)
+            return _one_pass(url, limit, opener=opener, token=token, token_hosts=token_hosts)
         except _TryAgain as exc:
             if attempt == len(RETRY_DELAYS):
                 raise FetchFailed(f"{url}: {exc} after {attempt + 1} tries") from None
@@ -638,14 +593,13 @@ def download(url: str, limit: int, *, opener: Opener, token: str | None = None,
 
 
 def fetch_object(url: str, sha256: str, size: int, cache: Cache, *, opener: Opener, token: str | None = None,
-                 sleep: Callable[[float], None] = time.sleep, token_hosts: tuple[str, ...] = TOKEN_HOSTS,
-                 tokens: Mapping[str, str] | None = None) -> bytes:
+                 sleep: Callable[[float], None] = time.sleep, token_hosts: tuple[str, ...] = TOKEN_HOSTS) -> bytes:
     """One object by its recorded size and hash: from the cache when it is there, else downloaded, checked and put in the
     cache. A body of another length or hash is refused and never cached."""
     cached = cache.get(sha256)
     if cached is not None:
         return cached
-    data = download(url, size, opener=opener, token=token, sleep=sleep, token_hosts=token_hosts, tokens=tokens)
+    data = download(url, size, opener=opener, token=token, sleep=sleep, token_hosts=token_hosts)
     if len(data) != size:
         longer = "longer" if len(data) > size else "shorter"
         raise FetchFailed(f"{url}: the body is {longer} than the {size} bytes the manifest says")
@@ -694,27 +648,26 @@ def needed_objects(manifest: Manifest) -> list[Need]:
     return sorted(needs.values(), key=lambda need: (not need.what.startswith("source "), need.what))
 
 
-def fetch(manifest: Manifest, cache: Cache, *, opener: Opener, offline: bool, token: str | None = None,
-          sleep: Callable[[float], None] = time.sleep, tokens: Mapping[str, str] | None = None) -> FetchReport:
+def fetch(manifest: Manifest, cache: Cache, *, opener: Opener, offline: bool, token: str | None,
+          sleep: Callable[[float], None] = time.sleep, private_token: str | None = None) -> FetchReport:
     """Gets every object the manifest needs and the cache lacks (10.3.1), 8 at a time. With `offline` nothing is fetched and a
-    missing object is the error `object_missing`. `tokens` maps a host to its token (`tokens_from`; 1.33.0, D27); without it
-    `token` is the GitHub token. Each goes only to its own exact host. A private source (1.33.0, skill recall spec 11.1, R3-7, a
-    raw file of gitlab.com) is fetched only when `tokens` holds its host's token; missing from the cache with `offline`, without
-    that token, or refused with HTTP 401, 403 or 404, it is not fetched (`not_fetched`) and the run goes on without its set. A
-    body of another length or hash is an error for it as for any source."""
-    if tokens is None:
-        tokens = {"raw.githubusercontent.com": token} if token else {}
+    missing object is the error `object_missing`. A private source (1.33.0, skill recall spec 11.1, R3-7) is fetched only with
+    `private_token`, which goes to that source's host alone; missing from the cache with `offline`, without the token, or
+    refused with HTTP 401, 403 or 404, it is not fetched (`not_fetched`) and the run goes on without its set. A body of another
+    length or hash is an error for it as for any source."""
     needs = needed_objects(manifest)
     missing = [need for need in needs if cache.get(need.sha256) is None]
-    not_fetched = {need.private for need in missing
-                   if need.private is not None and (offline or _token_for(need.url, tokens) is None)}
+    not_fetched = {need.private for need in missing if need.private is not None and (offline or not private_token)}
     missing = [need for need in missing if need.private not in not_fetched or need.private is None]
     if offline and missing:
         raise BenchmarkError("object_missing",
                              f"{missing[0].what} is not in the cache {cache.directory} and --offline fetches nothing")
 
     def one(need: Need) -> bytes:
-        return fetch_object(need.url, need.sha256, need.size, cache, opener=opener, sleep=sleep, tokens=tokens)
+        if need.private is None:
+            return fetch_object(need.url, need.sha256, need.size, cache, opener=opener, token=token, sleep=sleep)
+        return fetch_object(need.url, need.sha256, need.size, cache, opener=opener, token=private_token, sleep=sleep,
+                            token_hosts=(urllib.parse.urlsplit(need.url).hostname or "",))
 
     with ThreadPoolExecutor(max_workers=PARALLEL_REQUESTS, thread_name_prefix="fetch") as pool:
         futures = [pool.submit(one, need) for need in missing]
@@ -2352,7 +2305,8 @@ def _read_text(path: Path) -> str:
 def _measure_from_sources(args: argparse.Namespace, environ: Mapping[str, str]) -> tuple[Manifest, Cache, FetchReport]:
     manifest = load_manifest(args.manifest)
     cache = Cache(cache_directory(args.cache, environ, windows=os.name == "nt"))
-    report = fetch(manifest, cache, opener=urllib_opener, offline=args.offline, tokens=tokens_from(environ))
+    report = fetch(manifest, cache, opener=urllib_opener, offline=args.offline, token=environ.get("GITHUB_TOKEN") or None,
+                   private_token=environ.get("SPELLWARDEN_PRIVATE_SETS_TOKEN") or None)
     print(f"{report.needed} source objects, {report.fetched} fetched now, the rest from the cache {cache.directory}",
           file=sys.stderr)
     for source_id in sorted(report.not_fetched):
@@ -2613,7 +2567,7 @@ def command_steps(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     if not tuning.items:
         raise BenchmarkError("usage", "the manifest has no item of a set whose role is tuning or target")
     cache = Cache(cache_directory(args.cache, environ, windows=os.name == "nt"))
-    report = fetch(tuning, cache, opener=urllib_opener, offline=args.offline, tokens=tokens_from(environ))
+    report = fetch(tuning, cache, opener=urllib_opener, offline=args.offline, token=environ.get("GITHUB_TOKEN") or None)
     print(f"{report.needed} source objects of the tuning and design-target sets, {report.fetched} fetched now, the rest from the "
           f"cache {cache.directory}", file=sys.stderr)
     candidates = tuple(NORMALISE.CANDIDATE_STEPS)
