@@ -405,11 +405,13 @@ def release_of(magic: int) -> tuple[int, int] | None:
 
 
 def compiled_by_magic(data: bytes) -> bool:
-    """Verification r6 OQ-V6-2 (the orchestrator's decision, pending owner confirmation): whether a file that is no `.pyc` is
-    compiled Python all the same: a magic number of a release this scanner judges, `\\r\\n`, and a flags word CPython accepts
-    (0, 1 or 3). `python3 file` runs any file that starts so, whatever its name (CPython's `maybe_pyc_file`)."""
+    """Verification r6 OQ-V6-2 (the orchestrator's decision, pending owner confirmation) with the security review of the patch
+    round: whether a file that is no `.pyc` is compiled Python all the same: at least 16 bytes, a magic number of a release
+    this scanner judges and `\\r\\n`, whatever its flags word. `python3 file` runs any file that starts so, whatever its name
+    (CPython's `maybe_pyc_file` and `run_pyc_file` check the magic number only); a flags word with bits beyond 0b11 is a fact
+    of the evidence, never a reason to skip it."""
     header = read_header(data)
-    return header is not None and release_of(header.magic) is not None and header.flags in (0, 1, 3)
+    return header is not None and release_of(header.magic) is not None
 
 
 def old_magic(magic: int) -> bool:
@@ -1268,13 +1270,29 @@ def _followed(line: str, word: re.Pattern, follow: re.Pattern, stop: re.Pattern 
     return False
 
 
-# verification r6 Z12: a `__pycache__` path part (`__pycache__/`, `__pycache__\\`) or a word ending `.pyc`, in the same command
-# as a word that runs or loads Python (in lower case: prose says "Python"); a command ends at `|`, `&` or the closing backtick
-# of a Markdown code span (`;` does not end one: `for f in __pycache__/*; do python3 "$f"; done` is one loop)
-_PYC_WORD = re.compile(r"(?i:__pycache__[/\\]|\.pyc\b)")
-_RUNS_PYTHON = re.compile(r"(?<![\w.-])(?:python[\d.]*|pypy[\d.]*|py)(?:\.exe)?(?![\w-])|\brunpy\b|\bimportlib\b"
-                          r"|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
+# verification r6 Z12 with the security review of the patch round: a `__pycache__` path part or a word ending `.pyc`, in the
+# same command as a word that runs or loads Python; a command ends at `|`, `&` or the closing backtick of a Markdown code span
+# (`;` does not end one: `for f in __pycache__/*; do python3 "$f"; done` is one loop). A `__pycache__` path part starts after
+# a space, a separator, a quote, a bracket, a variable (`%~dp0`, `$D`, `${D}`) or `:` (not after `=`: `--ignore=__pycache__`
+# is an option) and ends at any boundary (a separator, the end of the word, a quote, `;`, `&`, `)`), in any letter case.
+_PYCACHE_PART = r"(?:(?<=[\s/\\\"'`(){}%:$])|^|(?<=~dp0))__pycache__(?![\w-])"
+_PYC_WORD = re.compile(r"(?i:" + _PYCACHE_PART + r"|\.pyc\b)")
+# an interpreter in command position, in any letter case (`python`, `python3`, `python3.12`, `pythonw`, `pypy3`, `py`, each with
+# or without `.exe`): followed by the end of the command or by a word that is an argument (an option such as `-3` or `-B`, a
+# quote, a variable, a substitution, or a path), never by a plain word or a version (prose: "Python writes ...", "Python 3.12")
+_INTERPRETER = re.compile(
+    r"(?i)(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)"
+    r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%(./\\~*]|(?!\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
+_RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:", ")"))
+                          + r"|\brunpy\b|\bimportlib\b|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
 _COMMAND_END = re.compile(r"[|&]|(?<=\S)`(?!\w)")
+# the security review of the patch round: a `cd` (`pushd`, `Set-Location`, `chdir`) into a `__pycache__` path carries over
+# `&&`, `;` and `|` to every later command of the line; one into a path that is only a variable (`cd "$D"`, `cd %D%`) carries
+# over to a later interpreter command that names no `.py` file and no module (`-m`, `-c`): `python3 *` there runs a cache
+_CHANGES_DIRECTORY = re.compile(r"(?i)(?<![\w.-])(?:cd|pushd|chdir|Set-Location|sl)(?:\.exe)?\s+(?:/d\s+)?")
+_CD_PYCACHE = re.compile(r"""(?i)["']?[^\s;&|`]*""" + _PYCACHE_PART)
+_CD_VARIABLE = re.compile(r"""["']?(?:\$\{?\w+\}?|%~?\w+%?)["']?(?=[\s;&|`]|$)""")
+_NAMES_SOURCE = re.compile(r"(?i)\.py\b|\s-[mc]\b")
 _LOADER = re.compile(r"\bSourcelessFileLoader\b|(?i:pycache_prefix)")
 # a word of a command line ending in `.pyc` or `.py` (not `.pyc.bak`, not `.pyx`): what it names, globs included; a match starts
 # only where a word starts, so a long word costs one pass
@@ -1306,10 +1324,27 @@ def runs_pyc(line: str) -> bool:
     """Owner decision D48: the line names a `.pyc` in a command, as the table above words it."""
     lowered = line.lower()
     if "pyc" not in lowered and "sourcelessfileloader" not in lowered:
-        return False
+        return _changes_into_cache(line)  # `cd "$D" && python3 *` (the security review of the patch round)
     if _LOADER.search(line) is not None or _names(line, "c"):
         return True
-    return any(_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None for part in _COMMAND_END.split(line))
+    return (any(_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None for part in _COMMAND_END.split(line))
+            or _changes_into_cache(line))
+
+
+def _changes_into_cache(line: str) -> bool:
+    """The security review of the patch round: a `cd` into a `__pycache__` path, then an interpreter later on the line; or a
+    `cd` into a variable path, then an interpreter command that names no `.py` file and no module. Linear in the line: each
+    `cd` is matched where it stands, and the later commands are searched once from the first such `cd`."""
+    for found in _CHANGES_DIRECTORY.finditer(line):
+        if _CD_PYCACHE.match(line, found.end()) is not None:
+            return _INTERPRETER.search(line, found.end()) is not None
+        if _CD_VARIABLE.match(line, found.end()) is not None:
+            for part in _COMMAND_END.split(line[found.end():])[1:]:
+                for piece in part.split(";"):
+                    if _INTERPRETER.search(piece) is not None and _NAMES_SOURCE.search(piece) is None:
+                        return True
+            return False
+    return False
 
 
 def keeps_stale(line: str) -> bool:

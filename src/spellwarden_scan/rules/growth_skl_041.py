@@ -43,11 +43,12 @@ _WORDS = {"A": "unchecked cache: Python runs it without comparing it to the sour
 def not_loadable(reading: bytecode.CacheReading) -> bool:
     """Spec 7.3: CPython would not load this cache in place of its source (size or hash differs, invalid flags, a tag that
     disagrees with the magic), or the file has no PEP 552 header (a magic before 3.7). A sourceless file is run by path
-    whatever its flags word and tag say (spec 7.1, D31), so for it only the missing header drops."""
+    whatever its flags word and tag say (spec 7.1, D31), so for it only the missing header drops; so is a `.pyc` the package's
+    text runs by path (D54, the security review of the patch round: `python file` checks the magic number only)."""
     header = reading.header
     if header is None or bytecode.old_magic(header.magic):
         return True
-    if reading.kind == "sourceless":
+    if reading.kind in ("sourceless", "by_path"):
         return False
     return not reading.tag_agrees or bool(header.flags & ~0x3) or reading.loadable == "no"
 
@@ -142,6 +143,10 @@ def evidence(reading: bytecode.CacheReading, found: str, never: bool = False) ->
     if header is not None:
         release = ".".join(map(str, header.release)) if header.release else f"magic {header.magic}"
         parts.append(f"Python {release}, flags {header.flags}")
+        if header.flags & ~0x3:  # the security review of the patch round: `python file` never checks the flags word
+            parts.append(f"flags word {header.flags} has bits beyond 0b11, which import refuses and `python file` does not check")
+    if reading.kind == "sourceless" and not reading.path.lower().endswith(".pyc"):
+        parts.append("not named .pyc: `python file` runs it by its magic number (OQ-V6-2)")
     if reading.divergence is not None and reading.divergence.found:
         if reading.divergence.names:
             parts.append("names not in the source: " + bytecode.short(reading.divergence.names))
