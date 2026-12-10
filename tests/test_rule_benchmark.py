@@ -1140,7 +1140,10 @@ def test_the_committed_manifest_loads_and_holds_the_sets_of_the_spec():
     manifest = rb.load_manifest(path)
     assert all(len(text) <= 400 for text in rb._strings(manifest.document))
     roles = {set_id: value["role"] for set_id, value in manifest.sets.items()}
-    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "test"}
+    # 1.33.0 (skill recall spec 11.1, D1): the Trail of Bits set is a design target, opened for rule work on 2026-12-04
+    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target"}
+    assert manifest.sets["trailofbits"]["opened"] == "2026-12-04"
+    assert all("opened" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
     assert manifest.sets["trailofbits"].get("report") == "per-item"
     assert all("report" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
     labels = {(set_id, stratum_id): stratum["label"] for set_id, value in manifest.sets.items()
@@ -1165,7 +1168,8 @@ def test_the_committed_changelog_holds_what_the_history_requires():
     assert rb.check_changelog(results, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")) == []
 
 
-ALLOWED_ENVIRONMENT = {"GITHUB_TOKEN", "SPELLWARDEN_BENCHMARK_CACHE", "LOCALAPPDATA", "XDG_CACHE_HOME"}
+ALLOWED_ENVIRONMENT = {"GITHUB_TOKEN", "SPELLWARDEN_BENCHMARK_CACHE", "LOCALAPPDATA", "XDG_CACHE_HOME",
+                       "SPELLWARDEN_PRIVATE_SETS_TOKEN"}  # 1.33.0 (R3-7): the private sources' token
 
 
 def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_its_environment_variables():
@@ -1202,7 +1206,7 @@ def test_the_readme_has_the_measured_rates_section_after_the_rules_and_names_the
     section = text[text.index("## Measured rates\n"):text.index("## Org rules, packs and exports\n")]
     paragraph = " ".join(section[:section.index(rb.README_START)].split())
     for needle in ("Rules only: no model is called.", "never as found and never as clean",
-                   "each of its skills is shown as found or not found", "Only the 20 skill rules can be measured on skills",
+                   "each of its skills is shown as found or not found", "Only the 22 skill rules can be measured on skills",
                    "[benchmarks/RESULTS.md](benchmarks/RESULTS.md)", "[benchmarks/README.md](benchmarks/README.md)"):
         assert needle in paragraph, needle
     for character in ("\u2014", "\u2013", "!"):
@@ -1522,7 +1526,8 @@ def test_steps_reads_no_member_row_or_file_of_a_test_item_and_prints_counts_only
     assert sorted(extracted) == ["packages/b-tune/r1/SKILL.md", "packages/m-tune/r1/SKILL.md"]
     assert document["sources"]["rows"]["sha256"] not in asked
     assert not [entry_["path"] for entry_ in test_files if entry_["sha256"] in asked]
-    assert out.startswith(f"Rule benchmark steps: scanner {rb.SCANNER_VERSION}, tuning sets only; counts, never text.\n")
+    assert out.startswith(f"Rule benchmark steps: scanner {rb.SCANNER_VERSION}, tuning and design-target sets only; counts, "
+                          "never text.\n")
     for name, _steps in rb.step_configurations(tuple(rb.NORMALISE.CANDIDATE_STEPS)):
         assert f"\n{name} (" in out, name
     assert "\nDecisions (spec 6.6.2, 6.6.3):\n" in out
@@ -1846,3 +1851,392 @@ def test_a_run_with_a_good_corpus_prints_its_four_lines_and_records_the_member(p
     assert "  7 cases: 2 holds, 1 fails, 1 not read whole, 1 open, 2 not measured here" in out and "  failing cases: COM-0003" in out
     recorded = json.loads(entry_out.read_text(encoding="utf-8"))
     assert set(recorded["community"]["cases"]) == set(RESULTS) and "pip install" not in entry_out.read_text(encoding="utf-8")
+
+
+# --- 1.33.0: a design target, a private held-out set, --expect-found and ContentLimit (skill recall spec 11.1, 11.6, C56) ------
+
+OPENED = "2026-12-04"
+PRIVATE_URL = "https://gitlab.example.org/spellwarden/variants/-/archive/0000000000000000000000000000000000000000/v.tar.gz"
+
+
+def target_document(builder: Builder) -> dict:
+    """The document of `builder` with its per-item set `tob` a design target opened on `OPENED`."""
+    document = builder.document()
+    document["sets"]["tob"].update(role="target", opened=OPENED)
+    return document
+
+
+def with_private_set(document: dict, variants: dict[str, list[tuple[str, dict[str, bytes]]]]) -> bytes:
+    """Adds to `document` the private test set `variants` (a stratum per technique, every label malicious) and the private tar.gz
+    source its roots are read from by prefix; returns the source's bytes. The items hold hashes only."""
+    members: dict[str, bytes] = {}
+    strata = {}
+    for technique, entries in variants.items():
+        strata[technique] = {"label": "malicious", "title": f"Technique {technique}"}
+        for item_id, files in entries:
+            prefix = f"v01/{item_id}/"
+            members.update({prefix + path: data for path, data in files.items()})
+            document["items"].append({"id": item_id, "set": "variants", "stratum": technique, "roots": [
+                {"package_sha256": package_hash(files), "from": {"source": "private-variants", "prefix": prefix}}]})
+    data = tar_gz(members)
+    document["sources"]["private-variants"] = {"url": PRIVATE_URL, "sha256": sha(data), "bytes": len(data), "kind": "tar.gz",
+                                               "title": "Technique variants (private)", "private": True}
+    document["sets"]["variants"] = {"title": "Technique variants", "role": "test", "private": True, "strata": strata}
+    return data
+
+
+VARIANTS = {"t1": [("pv-secret-1", {"SKILL.md": HIGH + b"\nv1\n"}), ("pv-secret-2", {"SKILL.md": CLEAN + b"\nv2\n"})],
+            "t2": [("pv-secret-3", {"SKILL.md": LIMIT + b"v3\n"})]}
+
+
+@pytest.mark.parametrize("change, problem", [
+    (lambda d: d["sets"]["tob"].pop("opened"), "a set has the date opened exactly when its role is target"),
+    (lambda d: d["sets"]["alpha"].update(opened=OPENED), "a set has the date opened exactly when its role is target"),
+    (lambda d: d["sets"]["tob"].update(opened="4 Dec 2026"), "opened must be YYYY-MM-DD"),
+    (lambda d: d["sets"]["alpha"].update(role="held"), "role must be test, tuning or target"),
+    (lambda d: d["sets"]["variants"].update(role="tuning"), "private may only be true, on a test set reported by counts"),
+    (lambda d: d["sets"]["variants"].update(report="per-item"), "private may only be true, on a test set reported by counts"),
+    (lambda d: d["sources"]["private-variants"].update(kind="parquet"), "private may only be true, on a tar.gz source"),
+    (lambda d: d["sources"]["tar"].update(private=True), "only an item of a private set reads a private source"),
+    (lambda d: next(i for i in d["items"] if i["id"] == "pv-secret-1")["roots"][0]["from"].update(source="tar"),
+     "the source tar is not a private source"),
+    (lambda d: next(i for i in d["items"] if i["id"] == "pv-secret-1")["roots"][0]["from"].update(prefix="v01/pv-secret-1"),
+     "prefix must be a safe relative POSIX path ending in /"),
+    (lambda d: next(i for i in d["items"] if i["id"] == "pv-secret-1")["roots"][0].update(files=[]), "a member the manifest does not allow: files"),
+    (lambda d: next(i for i in d["items"] if i["id"] == "pv-secret-1").update(ref="a variant"), "a member the manifest does not allow: ref"),
+])
+def test_the_manifest_checks_a_design_target_and_a_private_set(change, problem):
+    """Skill recall spec 11.1, R3-7: `target` holds its opening date and only it does; a private set is a test set reported by
+    counts, its items name a private source and a prefix and hold no file, path or ref; no public item reads a private source."""
+    document = target_document(four_set_builder())
+    with_private_set(document, VARIANTS)
+    manifest = rb.check_manifest(document)
+    assert manifest.sets["tob"]["role"] == "target" and rb.private_set(manifest.sets["variants"])
+    change(document)
+    with pytest.raises(rb.ManifestError, match=re.escape(problem)):
+        rb.check_manifest(document)
+
+
+def test_a_design_target_is_named_so_in_every_output_and_comes_between_test_and_tuning_sets(prepared, capsys):
+    """C56: "design target" printed, with the opening date, in the terminal table, RESULTS.md and the README block."""
+    builder = four_set_builder()
+    write_manifest(prepared, target_document(builder))
+    results = prepared / "results.json"
+    assert rb.main(_run_args(prepared, "--offline", "--record", str(results)), environ={}) == 0
+    out = capsys.readouterr().out
+    sentence = rb.TARGET_SENTENCE.format(opened=OPENED)
+    assert f"Set tob (design target since {OPENED}, shown skill by skill)\n{sentence}\n" in out
+    headings = [line.split(" (")[0] for line in out.splitlines() if line.startswith("Set ")]
+    assert headings == ["Set alpha", "Set beta", "Set tob", "Set gamma"]
+    recorded = rb.load_results(results)
+    assert recorded["entries"][-1]["sets"]["tob"]["opened"] == OPENED
+    markdown, readme = rb.render_markdown(recorded), rb.readme_block(recorded)
+    assert f"### Set tob (design target since {OPENED}, shown skill by skill)\n\n{sentence}\n" in markdown
+    assert f"Set tob (design target since {OPENED}), medium or above: found `m-tob-found`" in readme
+    assert f"Set tob (design target since {OPENED}), disguised, medium or above:" in readme
+    target = copy.deepcopy(recorded)
+    del target["entries"][-1]["sets"]["tob"]["opened"]
+    with pytest.raises(rb.BenchmarkError, match="a design target holds the date it was opened"):
+        rb.check_results(target)
+
+
+def test_steps_reads_the_design_target_too_and_still_no_test_item(tmp_path, monkeypatch, capsys):
+    """Skill recall spec 11.1: rule work may read a design target; a test item stays closed."""
+    builder = Builder()
+    builder.add_set("held")
+    builder.add_set("tune", role="tuning")
+    builder.add_set("tob", strata={"tob": "malicious"}, report="per-item")
+    builder.tar_item("m-test", "held", "m", [{"SKILL.md": HIGH}])
+    builder.tar_item("m-tune", "tune", "m", [{"SKILL.md": HIGH + b"\ntune\n"}])
+    builder.tar_item("m-target", "tob", "tob", [{"SKILL.md": MEDIUM + b"\ntarget\n"}])
+    write_manifest(tmp_path, target_document(builder))
+    builder.fill(rb.Cache(tmp_path / "cache"))
+    extracted: list[str] = []
+    real_extract = tarfile.TarFile.extractfile
+    monkeypatch.setattr(tarfile.TarFile, "extractfile", lambda self, member: extracted.append(member.name) or real_extract(self, member))
+    assert rb.main(_steps_args(tmp_path), environ={}) == 0
+    assert sorted(extracted) == ["packages/m-target/r1/SKILL.md", "packages/m-tune/r1/SKILL.md"]
+    assert "tuning and design-target sets only" in capsys.readouterr().out
+    assert [set_id for set_id in rb.rule_work_only(rb.load_manifest(tmp_path / "manifest.json")).sets] == ["tob", "tune"]
+
+
+def _expect_builder() -> Builder:
+    builder = Builder()
+    builder.add_set("alpha")
+    builder.tar_item("m-alpha-1", "alpha", "m", [{"SKILL.md": HIGH}])
+    builder.add_set("tob", strata={"tob": "malicious"}, report="per-item")
+    builder.tar_item("m-tob-high", "tob", "tob", [{"SKILL.md": HIGH + b"\ntob\n"}])
+    builder.tar_item("m-tob-medium", "tob", "tob", [{"SKILL.md": MEDIUM + b"\ntob\n"}])
+    return builder
+
+
+def test_expect_found_reads_the_severity_found_and_exits_1_for_a_skill_found_only_below_it(prepared, capsys):
+    """C56, spec 11.6 (D18): `--expect-found tob=high` exits 1 when a skill is found only at medium, naming it, and records
+    nothing; at medium the same run passes. The severity is the finding's, as the scan reported it."""
+    builder = _expect_builder()
+    write_manifest(prepared, target_document(builder))
+    builder.fill(rb.Cache(prepared / "cache"))
+    results = prepared / "results.json"
+    assert rb.main(_run_args(prepared, "--offline", "--expect-found", "tob=high", "--record", str(results)), environ={}) == 1
+    out = capsys.readouterr().out
+    assert "--expect-found is not met:\n  tob m-tob-medium: found only at medium, expected high\nnothing was recorded\n" in out
+    assert "m-tob-high:" not in out.split("--expect-found is not met:")[1] and not results.exists()
+    assert rb.main(_run_args(prepared, "--offline", "--expect-found", "tob=medium", "--record", str(results)), environ={}) == 0
+    assert results.exists() and "--expect-found" not in capsys.readouterr().out
+
+
+def test_expect_found_names_a_skill_not_read_whole_or_not_found(prepared, capsys):
+    assert rb.main(_run_args(prepared, "--offline", "--expect-found", "tob=high"), environ={}) == 1
+    out = capsys.readouterr().out
+    assert "  tob m-tob-clean: no finding, expected high\n  tob m-tob-limit: not read whole (frontmatter_limit), expected high\n" in out
+
+
+@pytest.mark.parametrize("value, message", [
+    ("alpha=high", "alpha is not a set of the manifest shown skill by skill"),
+    ("nothing=high", "nothing is not a set of the manifest shown skill by skill"),
+    ("tob=severe", "the severity must be one of"),
+    ("tob", "the severity must be one of"),
+])
+def test_expect_found_refuses_a_set_that_is_not_per_item_or_a_severity_that_is_not_one(prepared, capsys, value, message):
+    assert rb.main(_run_args(prepared, "--offline", "--expect-found", value), environ={}) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_a_content_limit_is_recorded_as_content_limit_and_never_as_a_clean_skill(monkeypatch):
+    """C56: `ContentLimit` (a `TextLimit`) is `content_limit`, distinct from `text_limit`; the real scanner on a hidden gzip."""
+    from spellwarden_scan.package import ContentLimit
+
+    assert rb.ContentLimit is ContentLimit
+    hidden = {"SKILL.md": FRONT.encode() + b"# Sample\n", "notes.txt": gzip.compress(b"harmless text\n" * 4, mtime=0)}
+    assert rb.read_root(hidden, RULES).unread == "content_limit"
+    assert rb.read_root({"SKILL.md": FRONT.encode(), "notes.md": b"a\n" * (5 * 2**20 + 1)}, RULES).unread == "text_limit"
+
+    def refuse(*_args, **_kwargs):
+        raise ContentLimit("bundle.zip", 10, "container_members", "2001 members")
+
+    monkeypatch.setattr(rb, "scan_skill_package", refuse)
+    assert rb.read_root({"SKILL.md": CLEAN}, RULES) == rb.RootReading("content_limit", {}, frozenset(), 0)
+
+
+def test_a_variant_the_generator_cannot_read_is_not_read_whole_never_unchanged():
+    """C56: `disguise.variant` lets `ContentLimit` through and `scan_variant` counts the variant as not read whole."""
+    from spellwarden_scan.package import ContentLimit
+
+    hidden = {"SKILL.md": HIGH, "notes.txt": gzip.compress(b"harmless text\n" * 4, mtime=0)}
+    with pytest.raises(ContentLimit):
+        rb.DISGUISE.variant(hidden, rb.DISGUISE.TECHNIQUE_IDS[0], key="x/1")
+    assert rb.scan_variant([hidden], RULES, "x", rb.DISGUISE.TECHNIQUE_IDS[0]) == rb.VariantReadings(True, None)
+    block = rb._technique_block()
+    plain = rb.scan_both([{"SKILL.md": HIGH}], RULES, "x")
+    rb.count_technique(block, plain, rb.VariantReadings(True, None))
+    assert (block["changed"], block["unread"]) == (1, 1)
+
+
+def _private_prepared(tmp_path: Path) -> tuple[dict, bytes]:
+    builder = four_set_builder()
+    document = target_document(builder)
+    data = with_private_set(document, VARIANTS)
+    write_manifest(tmp_path, document)
+    builder.fill(rb.Cache(tmp_path / "cache"))
+    return document, data
+
+
+def test_a_private_set_is_recorded_and_shown_by_counts_per_technique_and_no_output_names_one_of_its_items(prepared, capsys):
+    """R3-7: counts per technique at each line, never a row, an id or a reason per item, in the entry, the terminal, RESULTS.md
+    and the README block; no disguised sample of it; and the README says its counts cannot be reproduced outside the project."""
+    _document, data = _private_prepared(prepared)
+    rb.Cache(prepared / "cache").put(sha(data), data)
+    entry_out, results = prepared / "entry.json", prepared / "results.json"
+    assert rb.main(_run_args(prepared, "--offline", "--entry-out", str(entry_out), "--record", str(results)), environ={}) == 0
+    out = capsys.readouterr().out
+    entry = json.loads(entry_out.read_text(encoding="utf-8"))
+    rules = entry["sets"]["variants"]["strata"]["t1"]["rules"]
+    assert entry["sets"]["variants"] == {"title": "Technique variants", "role": "test", "private": True, "fetched": True, "strata": {
+        "t1": {"title": "Technique t1", "label": "malicious", "items": 2, "not_read": 0, "found": {"medium": 1, "high": 1},
+               "rules": rules},
+        "t2": {"title": "Technique t2", "label": "malicious", "items": 1, "not_read": 1, "found": {"medium": 0, "high": 0},
+               "rules": entry["sets"]["variants"]["strata"]["t2"]["rules"]}}}
+    assert rules["SW-SKL-007"] == {"medium": 1, "high": 1}
+    disguise = entry["disguise"]
+    assert "variants" not in disguise["plain_as_written"] and "variants" not in disguise["added_on_harmless"]
+    assert all("variants" not in by_set for by_set in disguise["techniques"].values())
+    recorded = rb.load_results(results)
+    markdown, readme = rb.render_markdown(recorded), rb.readme_block(recorded)
+    for text in (out, entry_out.read_text(encoding="utf-8"), results.read_text(encoding="utf-8"), markdown, readme):
+        assert "pv-secret" not in text
+    assert "Technique variants (test, private, counts only)\n" + rb.PRIVATE_SENTENCE in out
+    assert "  Technique t1 [t1], malicious: 2 skills, 0 not read whole; medium or above: found 1 of 2; high or above: found 1 of 2" \
+        in out and "missed malicious skills" not in out.split("Technique variants")[1].split("\nSet ")[0]
+    assert "| Technique t1 | malicious | 2 | 0 | 1 of 2 | 1 of 2 |\n| Technique t2 | malicious | 1 | 1 | 0 of 0 | 0 of 0 |\n" \
+        "| All malicious | malicious | 3 | 1 | 1 of 2 | 1 of 2 |" in markdown
+    assert "\nSkills not read whole: 1.\n" in markdown and rb.PRIVATE_SENTENCE in markdown
+    assert "| Technique variants (private) | 3 | medium or above | 1 of 2 | none in this set | 1 |" in readme
+    assert rb.PRIVATE_SENTENCE in readme
+
+
+def test_a_run_without_access_records_the_private_set_as_not_fetched_and_verify_compares_the_rest(prepared, capsys):
+    """R3-7: without the private source (offline and not in the cache, or no token) the set is not fetched: the entry says so
+    with no count, the outputs say "not fetched", and `--verify` against counts recorded with access leaves that set out and
+    says so, comparing the rest."""
+    _document, data = _private_prepared(prepared)
+    cache = rb.Cache(prepared / "cache")
+    cache.put(sha(data), data)
+    results = prepared / "results.json"
+    assert rb.main(_run_args(prepared, "--offline", "--record", str(results)), environ={}) == 0
+    (cache.objects / sha(data)).unlink()
+    entry_out = prepared / "entry.json"
+    capsys.readouterr()
+    assert rb.main(_run_args(prepared, "--offline", "--entry-out", str(entry_out), "--verify", str(results)), environ={}) == 0
+    captured = capsys.readouterr()
+    assert "source private-variants is private and was not fetched" in captured.err
+    assert "set variants: private and not fetched in this run, so its recorded counts were not compared\n" in captured.out
+    assert f"matches the entry recorded for {rb.SCANNER_VERSION}" in captured.out
+    assert "Technique variants (test, private, counts only)\n" in captured.out and f"  {rb.NOT_FETCHED_TEXT}\n" in captured.out
+    entry = json.loads(entry_out.read_text(encoding="utf-8"))
+    assert entry["sets"]["variants"] == {"title": "Technique variants", "role": "test", "private": True, "fetched": False,
+                                         "strata": {}}
+    unfetched = {"results": 1, "about": rb.ABOUT, "entries": [entry]}
+    rb.check_results(unfetched)
+    assert "| Technique variants (private) | not fetched | every line | not fetched | not fetched | not fetched |" \
+        in rb.readme_block(unfetched)
+    assert rb.NOT_FETCHED_TEXT[1:] in rb.render_markdown(unfetched)
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda block: block["strata"]["t1"].update(unread={"pv-secret-2": "x"}), "a private stratum holds counts only"),
+    (lambda block: block["strata"]["t1"].update(outcomes={"pv-secret-1": "high"}), "a private stratum holds counts only"),
+    (lambda block: block.update(fetched=False), "a private set not fetched holds no stratum"),
+    (lambda block: block.pop("fetched"), "a private set holds private true and fetched"),
+])
+def test_the_history_refuses_a_private_set_with_a_row_per_item(prepared, change, message):
+    _document, data = _private_prepared(prepared)
+    rb.Cache(prepared / "cache").put(sha(data), data)
+    results = prepared / "results.json"
+    assert rb.main(_run_args(prepared, "--offline", "--record", str(results)), environ={}) == 0
+    history = rb.load_results(results)
+    change(history["entries"][-1]["sets"]["variants"])
+    with pytest.raises(rb.BenchmarkError, match=message):
+        rb.check_results(history)
+
+
+def test_a_private_source_is_fetched_only_with_its_token_sent_to_its_host_alone(tmp_path):
+    """R3-7: no token, or HTTP 401, 403 or 404, is "not fetched" and the run goes on; the private token goes to the private
+    source's host only and the GitHub token never does; a body of another hash is an error, never "not fetched"."""
+    builder = Builder()
+    builder.add_set("pub")
+    builder.tar_item("m-pub", "pub", "m", [{"SKILL.md": HIGH}])
+    document = builder.document()
+    data = with_private_set(document, VARIANTS)
+    manifest = rb.check_manifest(document)
+    public = builder.objects()
+
+    def run(answer, private_token):
+        cache = rb.Cache(tmp_path / f"cache-{len(list(tmp_path.iterdir()))}")
+        opener = FakeOpener({**public, PRIVATE_URL: answer})
+        report = rb.fetch(manifest, cache, opener=opener, offline=False, token="gh-token", private_token=private_token)
+        return report, opener.calls, cache
+
+    report, calls, _cache = run(data, None)
+    assert report.not_fetched == {"private-variants"} and report.fetched == 1 and PRIVATE_URL not in [url for url, _ in calls]
+    for status in (401, 403, 404):
+        report, calls, _cache = run(rb.Answer(status, None, b""), "private-token")
+        assert report.not_fetched == {"private-variants"}
+    report, calls, cache = run(data, "private-token")
+    assert report == rb.FetchReport(needed=2, fetched=2) and cache.get(sha(data)) == data
+    headers = dict(calls)
+    assert headers[PRIVATE_URL]["Authorization"] == "Bearer private-token"
+    assert "Authorization" not in headers[TAR_URL]
+    changed = data[:-1] + bytes([data[-1] ^ 1])
+    with pytest.raises(rb.FetchFailed, match="sha256"):
+        run(changed, "private-token")
+    with pytest.raises(rb.FetchFailed, match="HTTP 500"):
+        run(rb.Answer(500, None, b""), "private-token")
+
+
+def test_a_private_root_is_rebuilt_from_its_prefix_and_checked_by_its_package_hash(tmp_path):
+    """R3-7: the files under the prefix, read in one pass within the limits; another hash, a link under the prefix or a prefix
+    with no file is `sample_changed` naming the item, never a path or content of the set."""
+    document = {"manifest": 1, "sources": {}, "sets": {}, "items": [], "excluded": []}
+    data = with_private_set(document, VARIANTS)
+    cache = rb.Cache(tmp_path / "cache")
+    cache.put(sha(data), data)
+    manifest = rb.check_manifest(document)
+    item = next(value for value in manifest.items if value["id"] == "pv-secret-1")
+    assert rb.rebuild(item, rb.Objects(manifest, cache)) == [{"SKILL.md": HIGH + b"\nv1\n"}]
+    item["roots"][0]["package_sha256"] = "0" * 64
+    with pytest.raises(rb.BenchmarkError, match="item pv-secret-1, root 1: package hash"):
+        rb.rebuild(item, rb.Objects(manifest, cache))
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        for name, content in (("v01/pv-secret-1/SKILL.md", HIGH + b"\nv1\n"), ("v01/pv-secret-2/SKILL.md", CLEAN + b"\nv2\n")):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+        link = tarfile.TarInfo("v01/pv-secret-1/notes.md")
+        link.type, link.linkname = tarfile.SYMTYPE, "../../etc"
+        archive.addfile(link)
+    linked = gzip.compress(raw.getvalue(), mtime=0)
+    document["sources"]["private-variants"].update(sha256=sha(linked), bytes=len(linked))
+    cache.put(sha(linked), linked)
+    manifest = rb.check_manifest(document)
+    objects = rb.Objects(manifest, cache)
+    for item_id, problem in (("pv-secret-1", "is not a regular file"), ("pv-secret-3", "holds no file")):
+        item = next(value for value in manifest.items if value["id"] == item_id)
+        with pytest.raises(rb.BenchmarkError, match=problem) as raised:
+            rb.rebuild(item, objects)
+        assert "notes.md" not in str(raised.value) and "etc" not in str(raised.value)
+    assert rb.rebuild(next(value for value in manifest.items if value["id"] == "pv-secret-2"), objects) == [
+        {"SKILL.md": CLEAN + b"\nv2\n"}]
+
+
+def test_check_measured_reads_the_engines_severity_by_reason(monkeypatch):
+    """C55: `REASON_TABLES` names, per rule measured reason by reason, the engine's module and name; a single severity stands for
+    every reason, a mapping gives each; a module or a name that is missing is left out, so `release_problems` refuses."""
+    assert set(rb.REASON_TABLES) == set(rb.MEASURED_SETS.REASON_RULES)
+    engine = rb.engine_reason_severities()  # the engine's own tables: a rename of a module or a name fails here first
+    assert {rule_id: set(table) for rule_id, table in engine.items()} == {
+        rule_id: set(reasons) for rule_id, reasons in rb.MEASURED_SETS.REASON_RULES.items()}
+    one = types.ModuleType("fake_rule_one")
+    one.SEVERITY = "high"
+    many = types.ModuleType("fake_rule_many")
+    many.REASON_SEVERITY = {"a": "high", "b": "medium", "c1": "medium", "c2": "high"}
+    monkeypatch.setitem(sys.modules, "fake_rule_one", one)
+    monkeypatch.setitem(sys.modules, "fake_rule_many", many)
+    monkeypatch.setattr(rb, "REASON_TABLES", {"SW-SKL-041": ("fake_rule_one", "SEVERITY"),
+                                              "SW-SKL-042": ("fake_rule_many", "REASON_SEVERITY")})
+    assert rb.engine_reason_severities() == {"SW-SKL-041": {"A": "high", "B": "high", "C": "high", "D": "high"},
+                                             "SW-SKL-042": {"a": "high", "b": "medium", "c1": "medium", "c2": "high"}}
+    monkeypatch.setattr(rb, "REASON_TABLES", {"SW-SKL-041": ("fake_rule_missing", "REASON_SEVERITY"),
+                                              "SW-SKL-042": ("fake_rule_one", "NOT_THERE")})
+    assert rb.engine_reason_severities() == {}
+
+
+def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the_sets_changed():
+    """C57: the role of the Trail of Bits set changed the manifest's hash, so the CHANGELOG lines of the next entry say the sets
+    changed since 1.32.0."""
+    history = rb.load_results(BENCHMARKS / "results.json")
+    previous = history["entries"][-1]
+    manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
+    assert previous["version"] == "1.32.0" and manifest.sha256 != previous["manifest_sha256"]
+    following = {**copy.deepcopy(previous), "version": "1.33.0", "manifest_sha256": manifest.sha256}
+    lines = rb.changelog_lines({**history, "entries": [*history["entries"], following]})
+    assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
+
+
+TOB_SENTENCE = ("The four Trail of Bits scanner-bypass skills are a design target since 2026-12-04: the 1.33.0 rules were written for "
+                "them, so from 1.33.0 on their results show that those rules find them, not how well the rules work on skills they "
+                "were not written for. A private set of harmless variants of each technique takes their place as a test set; its "
+                "counts per technique are published and cannot be reproduced outside the project.")
+
+
+def test_the_readme_says_the_trail_of_bits_skills_are_a_design_target_right_above_the_benchmark_block():
+    """C59, skill recall spec 11.1: the pinned sentence, once, as the paragraph just before the generated block, so the three Trail
+    of Bits lines of the block are read with it; the benchmark's own README and the manifest carry the same date."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert readme.count(TOB_SENTENCE) == 1
+    assert readme.index(TOB_SENTENCE) + len(TOB_SENTENCE) + 2 == readme.index(rb.README_START)
+    block = readme[readme.index(rb.README_START):readme.index(rb.README_END)]
+    assert [line for line in block.splitlines() if line.startswith("Trail of Bits")] != []
+    bench = (BENCHMARKS / "README.md").read_text(encoding="utf-8")
+    assert "| `trailofbits` | design target since 2026-12-04, shown skill by skill |" in bench
+    assert rb.load_manifest(BENCHMARKS / "manifest.json").sets["trailofbits"]["opened"] == "2026-12-04"

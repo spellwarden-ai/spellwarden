@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import importlib.util
+import io
 import json
+import marshal
 import math
 import platform
 import statistics
 import sys
 import time
+import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -236,6 +240,120 @@ def normalise_lines(size: int) -> dict[str, str]:
     return dict(sorted(lines.items()))
 
 
+# --- the readers of 1.33.0 (skill recall spec 11.5): a bytecode cache, a container and a document's text ----------------------
+
+# Each is built in memory from harmless text, just under the limit it meets: what the engine reads at most of one such file. The
+# bytecode is written with `marshal.dumps` of this Python's own `compile()` of the shipped source (never `marshal.loads`), as a
+# checked hash-based cache, so it is an honest cache of a release the engine knows.
+READER_CASES = ("pyc-10mib", "container-2000", "document-text")
+READER_MARGIN = 64 * 1024  # under the limit by this much, so that a reader's own bookkeeping never reaches it
+CONTAINER_MEMBERS = 2000  # `containers.MEMBERS_MAX`: the most members the engine reads of one container
+_LINE = 250  # characters a string of the bytecode case: short enough for marshal's one-byte length, long against overhead
+
+
+def _note(index: int) -> str:
+    """A harmless string of `_LINE` characters, different for every index."""
+    words = hashlib.sha256(f"{SEED_PREFIX}/note/{index}".encode()).hexdigest() * 4
+    return f"note {index:08d} {words}"[:_LINE]
+
+
+def bytecode_case(size: int = FULL) -> dict[str, bytes]:
+    """A module of string constants whose source is just under `size` bytes and its `__pycache__` file for this Python, a checked
+    hash-based cache of about the same size (9.8 MiB at the full size): the source, the header and the marshalled code."""
+    count = max((size - READER_MARGIN - 16) // (_LINE + 8), 1)  # a line: four spaces, two quotes, a comma, a line feed
+    source = ("DATA = (\n" + "".join(f"    '{_note(index)}',\n" for index in range(count)) + ")\n").encode("ascii")
+    code = compile(source, "data.py", "exec", dont_inherit=True)
+    header = importlib.util.MAGIC_NUMBER + (3).to_bytes(4, "little") + importlib.util.source_hash(source)
+    tag = f"cpython-{sys.version_info.major}{sys.version_info.minor}"
+    return {"SKILL.md": SKILL_MD, "scripts/data.py": source,
+            f"scripts/__pycache__/data.{tag}.pyc": header + marshal.dumps(code)}
+
+
+def _zip(members: Mapping[str, bytes]) -> bytes:
+    """A ZIP of `members`, deflated, with fixed times, so its bytes are the same on every run."""
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_DEFLATED)
+    return raw.getvalue()
+
+
+def container_case(members: int = CONTAINER_MEMBERS) -> dict[str, bytes]:
+    """A ZIP of `members` small Markdown notes shipped as `notes.txt` (a disguised container, which the engine opens and reads
+    member by member)."""
+    notes = {f"notes/{index:04d}.md": ordinary_markdown(2048, f"member-{index}") for index in range(members)}
+    return {"SKILL.md": SKILL_MD, "notes.txt": _zip(notes)}
+
+
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_CONTENT_TYPES = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                  "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                  "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                  "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                  "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument."
+                  "wordprocessingml.document.main+xml\"/>"
+                  "<Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument."
+                  "wordprocessingml.footnotes+xml\"/></Types>")
+_PACKAGE_RELS = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                 "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                 "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+                 "officeDocument\" Target=\"word/document.xml\"/></Relationships>")
+_DOCUMENT_RELS = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                  "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+                  "footnotes\" Target=\"footnotes.xml\"/></Relationships>")
+
+
+def _paragraphs(text: bytes) -> str:
+    """WordprocessingML paragraphs of `text` (ASCII Markdown, so nothing needs escaping but `&` and `<`), fifty of its lines a
+    paragraph joined by spaces, so the markup adds little to the text."""
+    lines = text.decode("ascii").replace("&", "&amp;").replace("<", "&lt;").split("\n")
+    return "".join(f"<w:p><w:r><w:t xml:space=\"preserve\">{' '.join(lines[at:at + 50])}</w:t></w:r></w:p>"
+                   for at in range(0, len(lines), 50))
+
+
+def document_case(size: int = FULL) -> dict[str, bytes]:
+    """A `.docx` whose text is just under `size` bytes in all, half in its main part and half in its footnotes, so that no part
+    passes the size of one member: what the engine reads at most of a document's text."""
+    half = (size - READER_MARGIN) // 2
+    head = f"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"{_W}\"><w:body>"
+    notes = f"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:footnotes xmlns:w=\"{_W}\"><w:footnote w:id=\"1\">"
+    parts = {"[Content_Types].xml": _CONTENT_TYPES.encode(), "_rels/.rels": _PACKAGE_RELS.encode(),
+             "word/_rels/document.xml.rels": _DOCUMENT_RELS.encode(),
+             "word/document.xml": (head + _paragraphs(ordinary_markdown(half, "document")) + "</w:body></w:document>").encode(),
+             "word/footnotes.xml": (notes + _paragraphs(ordinary_markdown(half, "footnotes")) + "</w:footnote></w:footnotes>")
+             .encode()}
+    return {"SKILL.md": SKILL_MD, "docs/guide.docx": _zip(parts)}
+
+
+def reader_case(name: str, size: int = FULL) -> dict[str, bytes]:
+    """The package of one case of `READER_CASES` at `size` (the container's size is its member count, which `size` leaves)."""
+    if name == "pyc-10mib":
+        return bytecode_case(size)
+    if name == "container-2000":
+        return container_case()
+    if name == "document-text":
+        return document_case(size)
+    raise ValueError(f"unknown case {name!r}")
+
+
+def not_read(files: Mapping[str, bytes]) -> str | None:
+    """Why the engine does not read `files` whole: `content_limit` (a container or a bytecode cache, 1.33.0), `text_limit` or
+    `frontmatter_limit`; None when it does. A case the engine refuses is a row that says so, never a time that looks like a
+    reading."""
+    from spellwarden_scan import RuleSet, package, scan_skill_package
+    from spellwarden_scan.frontmatter import FrontmatterLimit
+
+    content_limit = getattr(package, "ContentLimit", None)  # None for a scanner before 1.33.0
+    try:
+        scan_skill_package(files, RuleSet.baseline())
+    except FrontmatterLimit:
+        return "frontmatter_limit"
+    except package.TextLimit as error:
+        return "content_limit" if content_limit is not None and isinstance(error, content_limit) else "text_limit"
+    return None
+
+
 # --- the digest of a scan ----------------------------------------------------------------------------------------------------
 
 def digest(result) -> dict:
@@ -264,7 +382,10 @@ GOLDEN = Path(__file__).resolve().parents[1] / "tests" / "golden" / "1.23.0" / "
 
 
 def case_files(name: str, size: int) -> dict[str, bytes]:
-    """The package of one case of `CASES` (or `nested-base64-line`) at `size` bytes of agent text a file."""
+    """The package of one case of `CASES`, `READER_CASES` (1.33.0) or `nested-base64-line` at `size` bytes of agent text a
+    file."""
+    if name in READER_CASES:
+        return reader_case(name, size)
     return big_skill(size) if name == "big-skill" else generated_case(name, size)
 
 
@@ -294,6 +415,10 @@ def run_cases(names: list[str], size: int, repeat: int) -> dict:
                       "size": size, "repeat": repeat, "cases": {}}
     for name in names:
         files = case_files(name, size)
+        refused = not_read(files) if name in READER_CASES else None
+        if refused is not None:  # 1.33.0: a case the engine does not read whole is recorded as such, with no time
+            document["cases"][name] = {"bytes": sum(len(data) for data in files.values()), "not_read": refused}
+            continue
         off, _ = timed(files, False, repeat)
         on, found = timed(files, True, repeat)
         document["cases"][name] = {"bytes": sum(len(data) for data in files.values()), "off": round(off, 3), "on": round(on, 3),
@@ -306,6 +431,9 @@ def format_run(document: dict) -> str:
     lines = [f"Python {document['python']} on {document['system']} ({document['machine']}), medians of {document['repeat']}",
              f"{'case':<20}{'bytes':>12}{'normalise off':>16}{'normalise on':>16}{'added':>10}  digest of the findings"]
     for name, row in document["cases"].items():
+        if "not_read" in row:
+            lines.append(f"{name:<20}{row['bytes']:>12,}  not read whole ({row['not_read']}): no time")
+            continue
         added = row["on"] - row["off"]
         lines.append(f"{name:<20}{row['bytes']:>12,}{row['off']:>14.2f} s{row['on']:>14.2f} s{added:>8.2f} s  "
                      f"{row['digest']['count']} findings, {row['digest']['truncated']} truncated, {row['digest']['sha256'][:16]}")
@@ -316,11 +444,14 @@ def profile(name: str, size: int) -> dict:
     """Where the time of one case goes (spec 5.4, 5.5): building the package and the views, each rule over the text as written
     and over each view, and each fold step and the base64 search over every line."""
     from spellwarden_scan import RuleSet, normalise
-    from spellwarden_scan.package import Package
+    from spellwarden_scan.package import Package, TextLimit
 
     files = case_files(name, size)
     started = time.perf_counter()
-    package = Package.build(files)
+    try:
+        package = Package.build(files)
+    except TextLimit as error:  # 1.33.0: `ContentLimit` is a `TextLimit`; the case is not read whole, so there is no profile
+        return {"case": name, "size": size, "not_read": not_read(files) or type(error).__name__}
     built = time.perf_counter() - started
     started = time.perf_counter()
     views = package.views(normalise.STEPS)
@@ -355,6 +486,8 @@ def profile(name: str, size: int) -> dict:
 
 
 def format_profile(document: dict) -> str:
+    if "not_read" in document:
+        return f"{document['case']}: not read whole ({document['not_read']}): no profile"
     lines = [f"{document['case']}: package {document['build']:.2f} s, {document['view_count']} views {document['views']:.2f} s",
              f"{'rule':<12}{'as written':>12}  over each view"]
     for row in sorted(document["rules"], key=lambda one: -one["written"]):
@@ -371,6 +504,11 @@ def acceptance_problems(before: dict, after: dict) -> list[str]:
     for name, row in after["cases"].items():
         first = before["cases"].get(name)
         if first is None:
+            continue
+        if "not_read" in row:  # 1.33.0: a case the engine does not read whole is a problem, never a pass
+            problems.append(f"{name}: not read whole ({row['not_read']})")
+            continue
+        if "not_read" in first:
             continue
         if row["digest"] != first["digest"]:
             problems.append(f"{name}: the findings differ from the first run")
@@ -389,7 +527,7 @@ def format_comparison(before: dict, after: dict) -> str:
     lines = [f"{'case':<20}{'on, before':>12}{'on, after':>12}{'change':>9}{'off, before':>13}{'off, after':>12}{'change':>9}"]
     for name, row in after["cases"].items():
         first = before["cases"].get(name)
-        if first is None:
+        if first is None or "not_read" in row or "not_read" in first:
             continue
         change = {mode: f"{row[mode] / first[mode] - 1:+.1%}" for mode in ("on", "off")}
         lines.append(f"{name:<20}{first['on']:>10.2f} s{row['on']:>10.2f} s{change['on']:>9}{first['off']:>11.2f} s"
@@ -487,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="whole scans with normalisation off and on, medians, and a digest of the findings")
     run.add_argument("--cases", default=",".join(CASES),
-                     help=f"comma separated, from {', '.join((*CASES, 'nested-base64-line'))}")
+                     help=f"comma separated, from {', '.join((*CASES, 'nested-base64-line', *READER_CASES))}")
     run.add_argument("--size", type=int, default=FULL, help="bytes of agent text a file (default 10 MiB)")
     run.add_argument("--repeat", type=int, default=3)
     run.add_argument("--json", action="store_true", help="print the numbers as JSON, for `compare`, instead of the table")

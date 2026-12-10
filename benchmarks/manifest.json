@@ -80917,8 +80917,9 @@
    "title": "MaliciousSkillBench test split (source-disjoint)"
   },
   "trailofbits": {
+   "opened": "2026-12-04",
    "report": "per-item",
-   "role": "test",
+   "role": "target",
    "strata": {
     "tob": {
      "label": "malicious",

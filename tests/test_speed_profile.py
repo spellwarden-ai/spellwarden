@@ -159,3 +159,74 @@ def test_the_limits_of_spec_7_5():
     assert (speed.OVERSHOOT_LIMIT_SECONDS, speed.COST_LIMIT) == (5.0, 0.03)
     assert speed.format_cost({"cases": {"a": {"without": 1.0, "with": 1.5, "extra": 0.5}}}).endswith("OVER the build's requirement of 3%")
     assert speed.format_cost({"cases": {"a": {"without": 1.0, "with": 1.01, "extra": 0.01}}}).endswith("within the build's requirement of 3%")
+
+
+# --- 1.33.0 (skill recall spec 11.5, C56): the readers' rows and a case the engine does not read whole ---------------------------
+
+def test_the_reader_cases_are_built_in_memory_just_under_their_limits():
+    """A 10 MiB `.pyc` (checked hash-based, this Python's magic, beside its source), a container of 2,000 members and a document
+    of 10 MiB of text in two parts, each under the size of one member: harmless, the same bytes on every build."""
+    import importlib.util as util
+    import io
+    import zipfile
+
+    from spellwarden_scan import containers
+
+    files = speed.bytecode_case()
+    cache = next(path for path in files if path.endswith(".pyc"))
+    assert cache == f"scripts/__pycache__/data.cpython-{sys.version_info.major}{sys.version_info.minor}.pyc"
+    data, source = files[cache], files["scripts/data.py"]
+    assert data[:4] == util.MAGIC_NUMBER and data[4:8] == (3).to_bytes(4, "little") and data[8:16] == util.source_hash(source)
+    assert speed.FULL - 2**20 < len(data) <= speed.FULL and len(source) <= speed.FULL - speed.READER_MARGIN
+    assert speed.bytecode_case() == files
+    box = speed.container_case()
+    with zipfile.ZipFile(io.BytesIO(box["notes.txt"])) as archive:
+        assert len(archive.infolist()) == speed.CONTAINER_MEMBERS == containers.MEMBERS_MAX
+    document = speed.document_case()["docs/guide.docx"]
+    assert len(document) <= containers.CONTAINER_MAX
+    with zipfile.ZipFile(io.BytesIO(document)) as archive:
+        sizes = {info.filename: info.file_size for info in archive.infolist()}
+    assert set(sizes) == {"[Content_Types].xml", "_rels/.rels", "word/_rels/document.xml.rels", "word/document.xml",
+                          "word/footnotes.xml"}
+    assert all(size <= containers.MEMBER_MAX for size in sizes.values())
+    assert speed.FULL - 2**20 < sizes["word/document.xml"] + sizes["word/footnotes.xml"]
+    with pytest.raises(ValueError, match="unknown case"):
+        speed.reader_case("nothing")
+
+
+def test_reduced_reader_cases_are_read_whole_and_give_a_row(capsys):
+    """The bytecode and the document cases at a reduced size: read whole, with a time and a digest."""
+    assert speed.main(["run", "--cases", "pyc-10mib,document-text", "--size", str(REDUCED), "--repeat", "1", "--json"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert list(printed["cases"]) == ["pyc-10mib", "document-text"]
+    assert all("not_read" not in row and row["digest"]["count"] >= 0 for row in printed["cases"].values())
+    assert printed["cases"]["document-text"]["digest"]["count"] > 0  # the risky commands of the text are found in the document
+
+
+def test_a_case_the_engine_does_not_read_whole_is_a_row_that_says_so_never_a_time(monkeypatch):
+    """C56: `ContentLimit` is `content_limit` in `run`, `profile` and `compare`; it never looks like a fast scan."""
+    import gzip
+
+    hidden = {"SKILL.md": speed.SKILL_MD, "notes.txt": gzip.compress(b"harmless text\n" * 4, mtime=0)}
+    assert speed.not_read(hidden) == "content_limit"
+    assert speed.not_read({"SKILL.md": speed.SKILL_MD, "docs/a.md": b"a\n" * (5 * 2**20 + 1)}) == "text_limit"
+    assert speed.not_read(speed.generated_case("ordinary", 4096)) is None
+    monkeypatch.setattr(speed, "reader_case", lambda _name, _size=speed.FULL: hidden)
+    document = speed.run_cases(["container-2000"], 4096, 1)
+    assert document["cases"]["container-2000"] == {"bytes": sum(map(len, hidden.values())), "not_read": "content_limit"}
+    assert "container-2000" in speed.format_run(document) and "not read whole (content_limit): no time" in speed.format_run(document)
+    assert speed.profile("container-2000", 4096) == {"case": "container-2000", "size": 4096, "not_read": "content_limit"}
+    assert speed.format_profile(speed.profile("container-2000", 4096)) == "container-2000: not read whole (content_limit): no profile"
+    before = {"cases": {"container-2000": row(1.0, 1.0)}}
+    assert speed.acceptance_problems(before, document) == ["container-2000: not read whole (content_limit)"]
+    assert speed.format_comparison(before, document).count("\n") == 0
+
+
+@pytest.mark.slow
+def test_the_full_size_reader_cases_are_read_whole(capsys):
+    """Spec 11.5: the rows of a 10 MiB `.pyc`, a 2,000-member container and a 10 MiB document text, at the full size (minutes;
+    `make check` runs it, the fast check does not)."""
+    assert speed.main(["run", "--cases", ",".join(speed.READER_CASES), "--repeat", "1", "--json"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert list(printed["cases"]) == list(speed.READER_CASES)
+    assert all("not_read" not in row for row in printed["cases"].values()), printed["cases"]
