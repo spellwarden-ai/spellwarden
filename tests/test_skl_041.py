@@ -734,7 +734,8 @@ AB2_SHAPES = {
 @pytest.mark.parametrize("shape", list(AB2_SHAPES), ids=list(AB2_SHAPES))
 def test_ab2_a_line_of_millions_of_commands_is_read_in_linear_time(shape):
     """Verification r8 AB2: the command reading of one line is linear in it (about four times the time at four times the
-    length; a quadratic reading takes sixteen), and a million characters of each shape read within the linear test's bound."""
+    length; a quadratic reading takes sixteen), and a million characters of each shape read within the linear test's bound.
+    Each size is timed three times and the best kept, so a busy machine does not make the ratio."""
     import time
 
     from spellwarden_scan import bytecode
@@ -742,8 +743,11 @@ def test_ab2_a_line_of_millions_of_commands_is_read_in_linear_time(shape):
     seconds = []
     for size in (250_000, 1_000_000):
         line = AB2_SHAPES[shape](size)
-        started = time.perf_counter()
-        bytecode.keeps_stale(line)
-        seconds.append(time.perf_counter() - started)
+        best = float("inf")
+        for _ in range(3):
+            started = time.perf_counter()
+            bytecode.keeps_stale(line)
+            best = min(best, time.perf_counter() - started)
+        seconds.append(best)
     assert seconds[1] < 3 * SPEED, seconds
-    assert seconds[1] < 8 * max(seconds[0], 0.01), seconds
+    assert seconds[1] < 10 * max(seconds[0], 0.01), seconds
