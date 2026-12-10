@@ -363,8 +363,9 @@ def _decl_types(text: str) -> tuple[set[str], set[str], set[str]]:
 
 
 def _unread_declaration(small: dict[str, bytes]) -> tuple[str, str] | None:
-    """Security review S14: `(name, encoding)` of the first declaration part read for the kind (content types, relationships,
-    manifests, the EPUB container and package documents) whose declared encoding the scanner does not read, else None."""
+    """Security review S14: `(name, reason)` of the first declaration part read for the kind (content types, relationships,
+    manifests, the EPUB container and package documents) whose encoding the scanner does not read (another declared encoding,
+    or bytes not valid in its own: verification r7 AA2), else None."""
     for name in sorted(small):
         if _key(name) == "mimetype":
             continue
@@ -378,7 +379,7 @@ def _declaration(raw: bytes, path: str, name: str) -> str | ContainerRefusal:
     """A relationships part's text, or the refusal `document_text` when its declared encoding is not read (S14)."""
     decoded = _decode_xml(raw)
     if isinstance(decoded, tuple):
-        return ContainerRefusal(path, "document_text", f"encoding {decoded[0]} is not read", member=name)
+        return ContainerRefusal(path, "document_text", decoded[0], member=name)
     return decoded
 
 
@@ -593,8 +594,8 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     disguised = bool(reasons)
     unread_declaration = _unread_declaration(small)
     if unread_declaration is not None and (kind == "document" or disguised or inside or name_ext in _DOCUMENT_EXTENSIONS):
-        name, encoding = unread_declaration  # security review S14: never a fallback to fixed names (fail closed)
-        return ContainerRefusal(path, "document_text", f"encoding {encoding} is not read", member=name)
+        name, reason = unread_declaration  # security review S14: never a fallback to fixed names (fail closed)
+        return ContainerRefusal(path, "document_text", reason, member=name)
     empty = not entries
     if empty and (disguised or inside) and kind != "document" and _stated_entries(data):
         # verification r5 Y14: no entry read, but an end record that counts entries (its directory size or offset off), which
@@ -865,27 +866,39 @@ def _unescape(text: str) -> str:
 
 def _decode_xml(raw: bytes) -> str | tuple[str]:
     """Spec 8.4: UTF-8 or UTF-16 by byte-order mark, declaration or the bytes of the first `<` (UTF-16 without either, as XML's
-    own detection reads it, V29); `(encoding,)` for any other declared encoding. Verification r6 Z6: a declaration that names
-    another encoding than the mark's or the first bytes' is refused too (expat follows the declaration after a UTF-8 mark, so
-    reading such a part as UTF-8 would read it wrongly)."""
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return _declared_other(raw[3:], ("utf-8", "utf8")) or raw[3:].decode("utf-8", errors="replace")
-    for prefix, codec in ((b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"), (b"<\x00", "utf-16-le"), (b"\x00<", "utf-16-be")):
-        if raw.startswith(prefix):
-            text = raw.decode(codec, errors="replace")
-            head = text.removeprefix("\ufeff")[:_DECLARATION_HEAD].encode("utf-8", errors="replace")
-            return _declared_other(head, ("utf-16", "utf16", "utf-16le", "utf-16be", "utf-16-le", "utf-16-be")) or text
-    return _declared_other(raw, ("utf-8", "utf8", "utf-16", "utf16")) or raw.decode("utf-8", errors="replace")
+    own detection reads it, V29); `(reason,)` when the part is not read: any other declared encoding (`encoding X is not
+    read`). Verification r6 Z6: a declaration that names another encoding than the mark's or the first bytes' is refused too
+    (expat follows the declaration after a UTF-8 mark, so reading such a part as UTF-8 would read it wrongly). Verification
+    r7 AA2 (FX2): the part is decoded strictly, so bytes that are not valid in its encoding are refused too, never read as
+    U+FFFD (a page in windows-1252 declared the HTML way, or not at all, holding byte A0 between the words of a sentence)."""
+    try:
+        if raw.startswith(b"\xef\xbb\xbf"):
+            other = _declared_other(raw[3:], ("utf-8", "utf8"))
+            return other or raw[3:].decode("utf-8")
+        for prefix, codec in ((b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"), (b"<\x00", "utf-16-le"), (b"\x00<", "utf-16-be")):
+            if raw.startswith(prefix):
+                head = raw[:4 * _DECLARATION_HEAD].decode(codec, errors="replace")
+                head_bytes = head.removeprefix("\ufeff")[:_DECLARATION_HEAD].encode("utf-8", errors="replace")
+                other = _declared_other(head_bytes, ("utf-16", "utf16", "utf-16le", "utf-16be", "utf-16-le", "utf-16-be"))
+                if other is not None:
+                    return other
+                try:
+                    return raw.decode(codec)
+                except UnicodeDecodeError:
+                    return ("bytes that are not valid UTF-16",)
+        return _declared_other(raw, ("utf-8", "utf8", "utf-16", "utf16")) or raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return ("bytes that are not valid UTF-8",)
 
 
 _DECLARATION_HEAD = 1024  # the characters of a UTF-16 part its declaration is looked for in (an XML declaration comes first)
 
 
 def _declared_other(raw: bytes, allowed: tuple[str, ...]) -> tuple[str] | None:
-    """`(encoding,)` when the XML declaration at the start of `raw` names an encoding not in `allowed`, else None."""
+    """`(reason,)` when the XML declaration at the start of `raw` names an encoding not in `allowed`, else None."""
     declared = _DECLARED_ENCODING.match(raw)
     if declared is not None and declared.group(1).decode("ascii").lower().replace("_", "-") not in allowed:
-        return (declared.group(1).decode("ascii"),)
+        return (f"encoding {declared.group(1).decode('ascii')} is not read",)
     return None
 
 
@@ -990,7 +1003,7 @@ def part_text(raw: bytes, roots: tuple[str, ...], tick: Callable[[int], None] | 
     past the deadline), and whatever it raises propagates."""
     text = _decode_xml(raw)
     if isinstance(text, tuple):
-        return (f"encoding {text[0]} is not read",)
+        return text
     scopes: list[dict[str, str]] = [{"xml": "http://www.w3.org/XML/1998/namespace"}]
     stack: list[tuple[str, str]] = []
     lines: list[str] = []
@@ -1264,7 +1277,7 @@ def _epub_text_parts(path: str, keys: dict[str, str], small: dict[str, bytes]) -
     for package in _epub_packages(small, keys):
         text = _decode_xml(small.get(keys[package], b""))
         if isinstance(text, tuple):
-            return ContainerRefusal(path, "document_text", f"encoding {text[0]} is not read", member=keys[package])
+            return ContainerRefusal(path, "document_text", text[0], member=keys[package])
         base = posixpath.dirname(package)
         wanted.setdefault(package, _Wanted(keys[package], _NS_OPF, True))  # W25: its metadata (title, description)
         for local, attributes in _elements(text):

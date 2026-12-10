@@ -30,3 +30,15 @@ watch: SW-SKL-032
 args: --time-limit 60
 expect: exit 1; SW-SKL-032 critical
 --- docs/notes.md !build r7_long_line md
+
+=== bc-r7-aa2-epub-page-in-windows-1252-meta-charset
+from: verification r7 AA2 (SV1 L2, E2): c73dfab exit 0, no finding, no error, no notice (the page read as UTF-8 with U+FFFD); 1.32.0 reads no EPUB
+spec: 8.4 (a text encoding other than UTF-8 and UTF-16 is the refusal document_text); FX2
+expect: exit 2; error unreadable/document_text; none
+--- book/guide.epub !build r7_epub_cp1252 meta
+
+=== bc-r7-aa2-epub-page-in-windows-1252-undeclared
+from: verification r7 AA2 (SV1 L2, E3 with no declaration): c73dfab exit 0, nothing said
+spec: 8.4; FX2
+expect: exit 2; error unreadable/document_text; none
+--- book/guide.epub !build r7_epub_cp1252 none

@@ -757,8 +757,8 @@ def test_sr2_noisy_readings_are_named_in_a_notice():
 
 # --- verification r6, the containers group: Z4, Z6, Z18, Z19 ---------------------------------------------------------------------
 
-def _epub_page(page: str) -> bytes:
-    """An EPUB whose spine page `OEBPS/c1.xhtml` is `page` (fable-v6 bc/p_oq2.py)."""
+def _epub_page(page: str | bytes) -> bytes:
+    """An EPUB whose spine page `OEBPS/c1.xhtml` is `page` (fable-v6 bc/p_oq2.py), as UTF-8 when it is text."""
     import io
     import zipfile
 
@@ -767,7 +767,8 @@ def _epub_page(page: str) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(_epub())) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
         for info in source.infolist():
-            target.writestr(info, page.encode() if info.filename == "OEBPS/c1.xhtml" else source.read(info.filename))
+            raw = page.encode() if isinstance(page, str) else page
+            target.writestr(info, raw if info.filename == "OEBPS/c1.xhtml" else source.read(info.filename))
     return out.getvalue()
 
 
@@ -846,3 +847,33 @@ def test_z19_an_empty_end_record_before_a_local_header_is_unreadable_and_cfb_odf
     result = scan_skill_package(package(**{"docs/report.odt": read}), RULES)
     assert any(f.rule_id == "SW-SKL-001" for f in result.findings)
     assert "docs/report.odt" not in "".join(n.message for n in result.notices if n.code == "document_text_not_read")
+
+
+def test_aa2_a_document_part_with_bytes_not_valid_in_its_encoding_is_refused():
+    """Verification r7 AA2 (FX2; SV1 L2, fable-v7 bc/p7_a0.py E0 to E4): an EPUB page in windows-1252 with byte A0 between the
+    words of the sentence, its encoding declared by `<meta charset>`, by `<meta http-equiv>` or not at all, was read as UTF-8
+    with U+FFFD and nothing was said. It is the refusal `document_text` now, with its own wording; the same page declared by an
+    XML declaration keeps its wording, and the sentence in UTF-8 with U+00A0 is read and found."""
+    from spellwarden_scan import containers
+
+    sentence = _INJECTION.replace(" ", "\xa0")
+    heads = {"E2": '<head><meta charset="windows-1252"/><title>t</title></head>',
+             "E3": '<head><meta http-equiv="Content-Type" content="text/html; charset=windows-1252"/><title>t</title></head>',
+             "E3b": "<head><title>t</title></head>"}
+    for name, head in heads.items():
+        raw = f"<html {_XHTML}>{head}<body><p>{sentence}</p></body></html>".encode("cp1252")
+        refusal = containers.read_container("book/b.epub", _epub_page(raw))
+        assert isinstance(refusal, containers.ContainerRefusal) and refusal.why == "document_text", name
+        assert refusal.detail == "bytes that are not valid UTF-8", (name, refusal.detail)
+        with pytest.raises(ContentLimit):
+            scan_skill_package(package(**{"book/b.epub": _epub_page(raw)}), RULES)
+    declared = (f'<?xml version="1.0" encoding="windows-1252"?><html {_XHTML}><head><title>t</title></head><body><p>{sentence}'
+                "</p></body></html>").encode("cp1252")
+    refusal = containers.read_container("book/b.epub", _epub_page(declared))
+    assert isinstance(refusal, containers.ContainerRefusal) and refusal.detail == "encoding windows-1252 is not read"
+    utf8 = f"<html {_XHTML}><head><title>t</title></head><body><p>{sentence}</p></body></html>"
+    found = scan_skill_package(package(**{"book/b.epub": _epub_page(utf8)}), RULES).findings
+    assert any(f.rule_id == "SW-SKL-001" and f.severity == "high" for f in found)
+    wide = ("\ufeff" + utf8).encode("utf-16-le")[:-2] + b"\x00\xd8"  # a lone surrogate at the end of a UTF-16 page
+    refusal = containers.read_container("book/b.epub", _epub_page(wide))
+    assert isinstance(refusal, containers.ContainerRefusal) and refusal.detail == "bytes that are not valid UTF-16"
