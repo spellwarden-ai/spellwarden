@@ -657,7 +657,8 @@ class Package:
         # verification r5 Y12: never a file whose document was read after all (a Word, Excel or PowerPoint package behind the
         # compound file's signature, X11); a workbook's embedded theme package is no such document (bc-w12-bc1-xls)
         read_documents = {c.path for c in found if c.kind == "document" and not c.text_not_read
-                          and any(part.part.lower().startswith(_MAIN_TEXT_PARTS) for part in c.texts)}
+                          and (any(part.part.lower().startswith(_MAIN_TEXT_PARTS) for part in c.texts)
+                               or (c.format in ("opendocument", "epub") and bool(c.texts)))}  # verification r6 Z19
         unread = [path for path in sorted(paths) if containers.binary_document(path, files[path]) and path not in read_documents]
         unread = list(dict.fromkeys(unread + _unread_documents(found, member_files, read_documents)))
         if unread:  # D41: binary office formats (and PDF) are a stated limit, never a refusal

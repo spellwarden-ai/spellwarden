@@ -106,6 +106,8 @@ NOT_CAPS = {
     ("package", "SEPARATOR_LINES"): "empty lines between laid-out payloads (spec 6.5.5 definition)",
     ("package", "_NUL_REACH"): "where a NUL byte keeps a file that is not text-named on 1.32.0's text test (a definition, "
                                "verification r6 Z9 extension)",
+    ("containers", "_DECLARATION_HEAD"): "the characters of a UTF-16 part its XML declaration is looked for in (a definition: "
+                                         "the declaration comes first; verification r6 Z6)",
     ("growth_skl_042", "_TICK"): "the meter's weight of a container and of 512 globs (cadence, test_y18)",
 }
 MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,

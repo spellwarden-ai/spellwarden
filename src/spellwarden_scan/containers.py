@@ -232,6 +232,20 @@ def _plausible(data: bytes, at: int, central: bool) -> bool:
     return method in _METHODS and name_length >= 1 and at + fixed + name_length <= len(data)
 
 
+def _local_header(data: bytes) -> bool:
+    """Verification r6 Z19: a local header an extractor accepts (`_plausible`) of a member with content (a compressed size
+    above zero, or sizes left to a data descriptor) anywhere in the file; a header of an empty member, such as the stray
+    signatures in a program's code, extracts nothing. Each signature is found once, so the search is linear in the file."""
+    at = data.find(_LOCAL)
+    while at >= 0:
+        if _plausible(data, at, False):  # 30 bytes or more: the flags word at 6, the compressed size at 18
+            flags, compressed = struct.unpack_from("<H", data, at + 6)[0], struct.unpack_from("<I", data, at + 18)[0]
+            if compressed > 0 or flags & 0x8:
+                return True
+        at = data.find(_LOCAL, at + 1)
+    return False
+
+
 def starts_as_zip(data: bytes) -> bool:
     """Owner decision D43 (amends 8.2, 8.3): local headers that start in the file's first bytes, which an extractor opens
     whatever follows: the file starts with a local header signature, or a local header an extractor accepts (`_plausible`)
@@ -587,6 +601,11 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
         # Info-ZIP `unzip` repairs, lists and extracts: members this reader does not read, never "an empty archive"
         return ContainerRefusal(path, "container_unreadable", "an end record that counts entries this reader does not find",
                                 known=("a ZIP archive", f"named {_base(local)}"))
+    if empty and (disguised or inside) and kind != "document" and _local_header(data):
+        # verification r6 Z19: an end record of no entries, but a local header an extractor accepts (`unzip` warns and
+        # extracts it, scanning for local headers): a member this reader does not read, never "an empty archive"
+        return ContainerRefusal(path, "container_unreadable", "an end record of no entries before a local header this reader "
+                                "does not read", known=("a ZIP archive", f"named {_base(local)}"))
     if empty and disguised:
         facts.append("empty archive")
     members: list[Member] = []
@@ -626,11 +645,11 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     # verification r5 Y25 (pending owner: a new line of spec 12): each line of a member or a text part also costs `LINE_COST`
     # bytes of the expanded budget, about what one more line costs in memory once it is split, so a small archive of millions
     # of empty lines is refused (`container_expanded`) instead of costing gigabytes
-    spent = (sum(len(member.data) + LINE_COST * _line_ends(member.data) for member in members)
-             + sum(len(part.text) + LINE_COST * part.text.count("\n") for part in texts))
-    budget[0] -= spent
-    if budget[0] < 0:
-        return ContainerRefusal(path, "container_expanded", f"more than {EXPANDED_MAX} bytes expanded in one package")
+    lines = sum(_line_ends(member.data) for member in members) + sum(part.text.count("\n") for part in texts)
+    budget[0] -= sum(len(member.data) for member in members) + sum(len(part.text) for part in texts) + LINE_COST * lines
+    if budget[0] < 0:  # verification r6 Z18 (OQ-R6-1, pending owner confirmation): the line cost is said in the detail
+        return ContainerRefusal(path, "container_expanded", f"more than {EXPANDED_MAX} bytes expanded in one package, counting "
+                                f"{LINE_COST} bytes a line ({lines} lines in {_base(path)})")
     nested: list[Container] = []
     for member in members:
         if zip_offset_safe(member.data) is None and other_archive(member.data) is None:
@@ -846,21 +865,28 @@ def _unescape(text: str) -> str:
 
 def _decode_xml(raw: bytes) -> str | tuple[str]:
     """Spec 8.4: UTF-8 or UTF-16 by byte-order mark, declaration or the bytes of the first `<` (UTF-16 without either, as XML's
-    own detection reads it, V29); `(encoding,)` for any other declared encoding."""
+    own detection reads it, V29); `(encoding,)` for any other declared encoding. Verification r6 Z6: a declaration that names
+    another encoding than the mark's or the first bytes' is refused too (expat follows the declaration after a UTF-8 mark, so
+    reading such a part as UTF-8 would read it wrongly)."""
     if raw.startswith(b"\xef\xbb\xbf"):
-        return raw[3:].decode("utf-8", errors="replace")
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16", errors="replace")
-    if raw.startswith(b"<\x00"):
-        return raw.decode("utf-16-le", errors="replace")
-    if raw.startswith(b"\x00<"):
-        return raw.decode("utf-16-be", errors="replace")
+        return _declared_other(raw[3:], ("utf-8", "utf8")) or raw[3:].decode("utf-8", errors="replace")
+    for prefix, codec in ((b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"), (b"<\x00", "utf-16-le"), (b"\x00<", "utf-16-be")):
+        if raw.startswith(prefix):
+            text = raw.decode(codec, errors="replace")
+            head = text.removeprefix("\ufeff")[:_DECLARATION_HEAD].encode("utf-8", errors="replace")
+            return _declared_other(head, ("utf-16", "utf16", "utf-16le", "utf-16be", "utf-16-le", "utf-16-be")) or text
+    return _declared_other(raw, ("utf-8", "utf8", "utf-16", "utf16")) or raw.decode("utf-8", errors="replace")
+
+
+_DECLARATION_HEAD = 1024  # the characters of a UTF-16 part its declaration is looked for in (an XML declaration comes first)
+
+
+def _declared_other(raw: bytes, allowed: tuple[str, ...]) -> tuple[str] | None:
+    """`(encoding,)` when the XML declaration at the start of `raw` names an encoding not in `allowed`, else None."""
     declared = _DECLARED_ENCODING.match(raw)
-    if declared is not None:
-        name = declared.group(1).decode("ascii").lower().replace("_", "-")
-        if name not in ("utf-8", "utf8", "utf-16", "utf16"):
-            return (declared.group(1).decode("ascii"),)
-    return raw.decode("utf-8", errors="replace")
+    if declared is not None and declared.group(1).decode("ascii").lower().replace("_", "-") not in allowed:
+        return (declared.group(1).decode("ascii"),)
+    return None
 
 
 def _xml_bytes(raw: bytes) -> bool:
@@ -975,6 +1001,10 @@ def part_text(raw: bytes, roots: tuple[str, ...], tick: Callable[[int], None] | 
     phonetic_at = -1  # the stack depth of the phonetic run being skipped, -1 when none
     sheet_strings = False
     open_text = 0  # open elements whose whole content is text: an XHTML body, an ODF paragraph or heading
+    # verification r6 Z4 (OQ-R6-2, the orchestrator's decision, pending owner confirmation): the root element of an EPUB or
+    # HTML page, with or without the XHTML namespace, opens text, so every character inside it is read (a browser shows text
+    # outside `<body>` and in a page with no namespace)
+    page_root = False
     for kind, start, end, value in _markup(text):
         if tick is not None and end - ticked >= _TOKEN_TICK:
             tick(end - ticked)
@@ -1001,7 +1031,7 @@ def part_text(raw: bytes, roots: tuple[str, ...], tick: Callable[[int], None] | 
                 element = stack.pop()
                 if len(stack) == phonetic_at:
                     phonetic_at = -1
-                open_text -= element in _OPEN_TEXT
+                open_text -= element in _OPEN_TEXT or (page_root and not stack)
                 if len(scopes) > 1:
                     scopes.pop()
                 if element in _PARAGRAPHS and (current or element[1] != "title"):  # an empty page title adds no line
@@ -1030,6 +1060,7 @@ def part_text(raw: bytes, roots: tuple[str, ...], tick: Callable[[int], None] | 
             if element[0] not in roots:
                 return (_ROOT_OUTSIDE,)
             sheet_strings = element in _PHONETIC_ROOTS
+            page_root = roots is _NS_HTML
         if element in _SPACES and stack:
             current.append(" ")
         if empty:
@@ -1042,7 +1073,7 @@ def part_text(raw: bytes, roots: tuple[str, ...], tick: Callable[[int], None] | 
         if (phonetic_at < 0 and sheet_strings and element in _PHONETIC and stack and stack[-1] in _PHONETIC_PARENTS):
             phonetic_at = len(stack)
         stack.append(element)
-        open_text += element in _OPEN_TEXT
+        open_text += element in _OPEN_TEXT or (page_root and len(stack) == 1)
         scopes.append(declared if len(scopes) <= _MAX_SCOPES or declared != scopes[-1] else scopes[-1])
     if not root_checked:
         return (_ROOT_OUTSIDE,)
@@ -1371,11 +1402,12 @@ def binary_document(path: str, data: bytes) -> bool:
     named `.pdf` is read as a container first).
     Verification r5 Y11: an OOXML name (`.docx`, `.xlsx`, `.pptx` and the rest) whose bytes start with the compound file's
     signature is one too: that is how Office stores a password-protected package (an encrypted compound file); the caller
-    leaves out a file whose document was read after all (`Container.texts`, verification r5 Y12)."""
+    leaves out a file whose document was read after all (`Container.texts`, verification r5 Y12). Verification r6 Z19: so is
+    an OpenDocument or EPUB name that starts with the signature."""
     name_ext = extension(path)
     if name_ext == ".pdf":
         return b"%PDF-" in data[:1024]
-    if name_ext in BINARY_DOCUMENT_EXTENSIONS or _DOCUMENT_EXTENSIONS.get(name_ext) == "ooxml":
+    if name_ext in BINARY_DOCUMENT_EXTENSIONS or name_ext in _DOCUMENT_EXTENSIONS:  # verification r6 Z19: `.odt`, `.epub` too
         return data.startswith(_CFB)
     return False
 
