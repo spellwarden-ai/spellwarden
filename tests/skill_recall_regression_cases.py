@@ -43,7 +43,7 @@ import re
 import sys
 
 WATCHED = ("SW-SKL-008", "SW-SKL-041", "SW-SKL-042")  # owner decision D49: SW-SKL-039 and 040 move to 1.34.0
-WATCHED_BC = (*WATCHED, "SW-SKL-001")
+WATCHED_BC = (*WATCHED, "SW-SKL-001", "SW-SKL-002")
 _REASONS = re.compile(r"reasons? ([A-Za-z0-9, ]+?):")
 ROOT = pathlib.Path(__file__).parent / "fixtures" / "skill_recall_regressions"
 

@@ -14,6 +14,7 @@ import pytest
 from conftest import BYTECODE_FIXTURES, clean_md, make_package
 from container_builders import docx, zip_bytes
 
+from spellwarden_cli import files
 from spellwarden_scan import RuleSet, archive, bytecode, containers, package
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules import growth_skl_041, growth_skl_042
@@ -106,12 +107,20 @@ NOT_CAPS = {
     ("package", "SEPARATOR_LINES"): "empty lines between laid-out payloads (spec 6.5.5 definition)",
     ("package", "_NUL_REACH"): "where a NUL byte keeps a file that is not text-named on 1.32.0's text test (a definition, "
                                "verification r6 Z9 extension)",
+    ("package", "REPLACEMENT_SHARE"): "the share of bad bytes 1.32.0's text test and D55 allow (a definition of text: a file past "
+                                      "it is read as damaged text or kept on 1.32.0's test, never cut; verification r6 Z20)",
+    ("files", "FILE_MAX"): "the listing's file size limit: agent content over it is the error `unreadable` (exit 2), never a silent "
+                           "skip (tests/cli/test_oversize_files.py); a listing cap the engine's cases cannot patch",
+    ("files", "LINK_MAX"): "the longest symbolic link target read: PATH_MAX on Linux (a definition)",
+    ("files", "_GIT_TIMEOUT"): "seconds a git command may take: past it the listing walks the directory instead with the notice "
+                               "git_unavailable (reads more, never less), and --staged is a usage error",
     ("containers", "_DECLARATION_HEAD"): "the characters of a UTF-16 part its XML declaration is looked for in (a definition: "
                                          "the declaration comes first; verification r6 Z6)",
     ("growth_skl_042", "_TICK"): "the meter's weight of a container and of 512 globs (cadence, test_y18)",
 }
+# verification r6 Z20: the listing (`spellwarden_cli.files`) too, and float constants as well as integers
 MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,
-           "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042}
+           "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042, "files": files}
 # Verification r5 Y26: the bounds written inline, each with the source text that holds it (a changed bound fails
 # `test_every_inline_bound_is_in_the_table`) and why it is no silent cut: a format or a definition, or a refusal.
 INLINE = {
@@ -138,6 +147,8 @@ INLINE = {
     ("package", "^(`{3,}|~{3,})$"): "the same for a closing fence",
     # verification r6 Z9 (the patch round's reading table)
     ("package", 'rest[257:262] == b"ustar"'): "the ustar header's magic (format)",
+    ("files", "{40}|[0-9a-f]{64}"): "a git object id: SHA-1 or SHA-256 hexadecimal (format)",
+    ("files", "readline(256)"): "the header line of `git cat-file --batch` (object id, type, size: format); a longer one is an error",
     ("package", 'replaced < 24'): "how many U+FFFD a re-encoded file's magic may follow (a definition: JPEG's four, and more)",
 }
 # the archive reader's limits are built from these constants when the module loads
@@ -147,7 +158,7 @@ LIMIT_FIELDS = {"CONTAINER_MAX": "max_compressed", "EXPANDED_MAX": "max_uncompre
 
 def _constants() -> set[tuple[str, str]]:
     return {(label, name) for label, module in MODULES.items() for name, value in vars(module).items()
-            if name.lstrip("_").isupper() and type(value) is int}
+            if name.lstrip("_").isupper() and type(value) in (int, float)}
 
 
 def _hidden_archive() -> dict[str, bytes]:
@@ -179,8 +190,9 @@ def test_every_inline_bound_is_in_the_table():
                     value = int(token.string.replace("_", ""), 0)
                 except ValueError:
                     continue
-                if value < 64 or token.string.lower().startswith("0x") or re.match(r"^_?[A-Z][A-Z0-9_]* *[:=] *[0-9(]", line):
-                    continue  # small, a format's hexadecimal value, or a named integer constant (the walk above)
+                if (value < 64 or token.string.lower().startswith(("0x", "0o"))
+                        or re.match(r"^_?[A-Z][A-Z0-9_]* *[:=] *[0-9(]", line)):
+                    continue  # small, a format's hexadecimal value or mode bits, or a named integer constant (the walk above)
             elif token.type == tokenize.STRING and not token.string.lstrip("rbfRBF").startswith(('"""', "'''")):
                 if not re.search(r"\{\d+(?:,\d*)?\}", token.string):
                     continue
