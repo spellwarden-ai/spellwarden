@@ -1314,7 +1314,9 @@ _RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:"
 # pattern rescanned the rest of the line from each `$PYTHON`); its default is read up to this many characters, past which the
 # token still counts
 VARIABLE_DEFAULT_MAX = 4096
-_VARIABLE_START = re.compile(r"[$%]")  # where an interpreter variable can start (`$PYTHON`, `%PYTHON%`)
+# where an interpreter variable can start (`$PYTHON`, `${PYTHON`, `%PYTHON%`), found by the pattern so that a `$` or `%` that
+# starts no such name costs no Python step (verification r9: a 9 MiB line of `$` or `%` read 10 s without a clock read)
+_VARIABLE_START = re.compile(r"(?i)\$\{?(?=python)|%(?=python)")
 
 
 def _python_variables(text: str, start: int = 0) -> Iterator[tuple[int, int]]:
@@ -1451,7 +1453,9 @@ def runs_pyc(line: str, tick: Callable[[int], None] | None = None) -> bool:
         return True
     return (any((_PYC_WORD.search(part) is not None and _runs_python(part)) or _bare_pyc_operand(part)
                 for part in _metered(_commands(line, tick), tick))
-            or any(_PYC_WORD.search(part) is not None and (_LOADS_CODE.search(part) is not None or _runs_unnamed(part))
+            # verification r9: only a part with a `;` in it can add to the test above (one with none is a command of it)
+            or any(";" in part and _PYC_WORD.search(part) is not None
+                   and (_LOADS_CODE.search(part) is not None or _runs_unnamed(part))
                    for part in _metered(_COMMAND_END.split(line), tick))
             or _changes_into_cache(line, tick))
 
@@ -1484,7 +1488,8 @@ def _first_operand(command: str, start: int) -> tuple[str | None, int]:
     where the reading stopped."""
     value = False
     for match in _WORD.finditer(command, start):
-        word = match.group(0).strip("\"'`")
+        # verification r9: a `;` or `)` that ends the word is the shell's (`python3 main.py; echo done`, `(... python3 main.py)`)
+        word = match.group(0).rstrip(";)").strip("\"'`")
         if value:
             value = False
             continue

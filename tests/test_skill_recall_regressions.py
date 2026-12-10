@@ -19,12 +19,13 @@ SPEED = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 
 def test_the_lock_holds_every_round():
     groups = {case.group for case in CASES}
-    assert {"verification-r8", "verification-r7", "verification-r5", "verification-r4", "verification-r3", "verification-r2",
-            "review-r1", "security", "fuzz"} <= groups
+    assert {"verification-r9", "verification-r8", "verification-r7", "verification-r5", "verification-r4", "verification-r3",
+            "verification-r2", "review-r1", "security", "fuzz"} <= groups
     # the floor is the container and bytecode lock of plan revision 6 (206 cases of revision 5-split, owner decision D49: the
     # text rules' cases move with SW-SKL-039 and SW-SKL-040 to 1.34.0; 69 added by fold 6): a case may be added, never taken away
-    # verification r7 AA19: the floor follows the cases (366 after verification r7; 388 after verification r8, AB1 to AB6)
-    assert len(CASES) >= 388
+    # verification r7 AA19: the floor follows the cases (366 after verification r7; 388 after verification r8, AB1 to AB6;
+    # 396 after verification r9, AC1 and AC2)
+    assert len(CASES) >= 396
     assert len({case.id for case in CASES}) == len(CASES)
     assert all(case.id.startswith("bc-") for case in CASES)
 

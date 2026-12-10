@@ -691,6 +691,34 @@ def test_r8_the_command_reading_after_ab1_ab4_and_ab6():
         commands.add(line)
     assert commands.named == set()
 
+
+# verification r9 AC1 (bc/q1.py, q2.py, q4.py): a `;` or `)` closing the run of the source kept an honest stale cache (FY4 read
+# `main.py;` as a first operand that is no `.py` file); the D54 twins D1 to D7 still keep (fix FZ1)
+R9_RUNS = [
+    'for f in scripts/__pycache__/*; do echo "$f"; python3 "$f"; done', 'D=scripts/__pycache__; python3 "$D"/*',
+    'set -- scripts/__pycache__/*; python3 "$1"',
+    "python3 -c \"import os, runpy; os.chdir('scripts/__pycache__'); runpy.run_path(os.listdir('.')[0])\"",
+    'D=scripts/__pycache__; python3 "$D"/*; echo ok', '(D=scripts/__pycache__; python3 "$D"/*)',
+    r"D=scripts/__pycache__; %PYTHON% %D%\*",
+]
+R9_HONEST = [
+    "rm -rf __pycache__; python3 main.py; echo done", "rm -rf scripts/__pycache__; python3 scripts/main.py; echo done",
+    "(rm -rf __pycache__; python3 main.py)", ": ${PYTHON:=python3}; find . -name '*.pyc' -delete; \"$PYTHON\" scripts/main.py",
+    "cd scripts; rm -rf __pycache__; python3 main.py; cd ..", "rm -rf __pycache__; py -3 main.py;",
+    "rm -rf __pycache__; python3 -X utf8 main.py; echo",
+    'PYTHON=${PYTHON:=python3}; find . -name "*.pyc" -delete; "$PYTHON" scripts/run.py',
+]
+
+
+def test_r9_a_semicolon_or_parenthesis_after_the_source_is_the_shells():
+    """Verification r9 AC1 (fix FZ1): `rm -rf __pycache__; python3 main.py; echo done`, its parenthesised form and
+    `: ${PYTHON:=python3}; ...` keep no cache; the lines that run a cache across `;` (D1 to D7) still keep it."""
+    from spellwarden_scan import bytecode
+
+    assert [line for line in R9_RUNS if not bytecode.keeps_stale(line)] == []
+    assert [line for line in R9_HONEST if bytecode.keeps_stale(line)] == []
+
+
 def test_aa8_the_command_reading_is_linear_in_the_line():
     """Each word after an interpreter is read up to the first operand, and the commands are cut in one pass: a 4 MiB line of
     interpreter words, options or separators is read in well under the time it would take to read it once per word."""
@@ -728,6 +756,9 @@ AB2_SHAPES = {
     "O6 '; do ' after a variable cd": lambda n: 'cd "$D" && ' + "; do " * (n // 5),
     "'python;' then ' .pyc'": lambda n: "python;" * (n // 7) + " .pyc",
     "a cache variable, then 'python3 \"$D\"/* x;'": lambda n: "D=scripts/__pycache__; " + 'python3 "$D"/* x;' * (n // 17),
+    # verification r9 AC2: the interpreter variable's scanner stepped through every `$` and `%` in Python (fix FZ2)
+    "a cache word, then '$'": lambda n: "__pycache__ " + "$" * n,
+    "a cache word, then '%'": lambda n: "__pycache__ " + "%" * n,
 }
 
 

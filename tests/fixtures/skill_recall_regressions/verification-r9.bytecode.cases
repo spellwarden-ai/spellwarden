@@ -1,0 +1,223 @@
+# Engine 1.33.0, verification r9 AC1 and AC2: the command reading of D48 and D54 after the fixes FZ1 and FZ2.
+# Honest lines expect exit 0 (the stale cache on disk is dropped, D42); lines that run a cache expect reason B; the 9 MiB
+# lines expect the time limit within its bound.
+
+=== bc-r9-ac1-r1-cleanup-run-source-then-echo
+from: verification r9 AC1 (R1): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r9 AC1 (a `;` or `)` that ends the first operand's word is the shell's, so `python3 main.py;` runs the source)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+rm -rf __pycache__; python3 main.py; echo done
+
+=== bc-r9-ac1-r2-cleanup-run-source-in-parentheses
+from: verification r9 AC1 (R2, a Makefile): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r9 AC1 (a `;` or `)` that ends the first operand's word is the shell's, so `python3 main.py;` runs the source)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- Makefile
+run:
+	(rm -rf __pycache__; python3 main.py)
+
+=== bc-r9-ac1-r3-assigned-default-then-cleanup
+from: verification r9 AC1 (R3, the shell's `: ${VAR:=default}` idiom): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r9 AC1 (a `;` or `)` that ends the first operand's word is the shell's, so `python3 main.py;` runs the source)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+: ${PYTHON:=python3}; find . -name '*.pyc' -delete; "$PYTHON" scripts/main.py
+
+=== bc-r9-ac1-d5-variable-then-glob-then-echo
+from: verification r9 AC1 (D5): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 and r9 AC1 (across `;`, a part that holds a `__pycache__` path keeps with an interpreter whose first operand is no .py file; a `;` or `)` after the operand is the shell's)
+expect: exit 1; SW-SKL-041 high [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+D=scripts/__pycache__; python3 "$D"/*; echo ok
+
+=== bc-r9-ac1-d6-variable-then-glob-in-parentheses
+from: verification r9 AC1 (D6): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 and r9 AC1 (across `;`, a part that holds a `__pycache__` path keeps with an interpreter whose first operand is no .py file; a `;` or `)` after the operand is the shell's)
+expect: exit 1; SW-SKL-041 high [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+(D=scripts/__pycache__; python3 "$D"/*)
+
+=== bc-r9-ac1-d7-variable-then-percent-python
+from: verification r9 AC1 (D7): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 and r9 AC1 (across `;`, a part that holds a `__pycache__` path keeps with an interpreter whose first operand is no .py file; a `;` or `)` after the operand is the shell's)
+expect: exit 1; SW-SKL-041 high [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+D=scripts/__pycache__; %PYTHON% %D%\*
+
+=== bc-r9-ac2-cache-word-then-dollar
+from: verification r9 AC2 (a cache word then `$` to the end: c99c13f 7.0 to 7.2 s past --time-limit 12, f19fd0e 3.0 s): one 9 MiB line in scripts/run.sh beside a stale cache git ignores
+layout: git
+mtime: scripts/util.py=1765000600
+spec: README time limit with verification r9 AC2 (the interpreter variable's scanner looks only at a `$` or `%` that starts a `PYTHON` name, so a 9 MiB line of `$` or `%` ends within about 1 s past the limit)
+args: --time-limit 8
+within: 12
+expect: exit 2; error time_limit; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh !build r8_command_line dollar 9
+--- @repo/.gitignore
+__pycache__/
+
+=== bc-r9-ac2-cache-word-then-percent
+from: verification r9 AC2 (a cache word then `%` to the end: c99c13f 7.0 to 7.2 s past --time-limit 12, f19fd0e 3.0 s): one 9 MiB line in scripts/run.sh beside a stale cache git ignores
+layout: git
+mtime: scripts/util.py=1765000600
+spec: README time limit with verification r9 AC2 (the interpreter variable's scanner looks only at a `$` or `%` that starts a `PYTHON` name, so a 9 MiB line of `$` or `%` ends within about 1 s past the limit)
+args: --time-limit 8
+within: 12
+expect: exit 2; error time_limit; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh !build r8_command_line percent 9
+--- @repo/.gitignore
+__pycache__/

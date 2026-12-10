@@ -717,8 +717,10 @@ def r8_command_line(shape: str, mib: str = "9") -> bytes:
     """Verification r8 AB2 (fable-v8 out/r8_longline_l*.txt, opus/longline.py): a shell script whose second line is one line of
     `mib` MiB aimed at the command reading of D48: `semicolons` (shape O1), `cd "$D" && ` then `;` to the end, read as millions
     of commands; `python` (O2), `cd "$D" && ` then `python;` to the end; `python-pyc`, `python;` to the end, then ` .pyc` (the
-    shape Fable's capped draft read in quadratic time)."""
+    shape Fable's capped draft read in quadratic time). Verification r9 AC2: `dollar` and `percent`, a cache word then `$` or `%`
+    to the end (the interpreter variable's scanner stepped through each in Python: 7.2 s past `--time-limit 12`)."""
     size = int(mib) * 2**20
     prefix, unit, suffix = {"semicolons": ('cd "$D" && ', ";", ""), "python": ('cd "$D" && ', "python;", ""),
-                            "python-pyc": ("", "python;", " .pyc")}[shape]
+                            "python-pyc": ("", "python;", " .pyc"), "dollar": ("__pycache__ ", "$", ""),
+                            "percent": ("__pycache__ ", "%", "")}[shape]
     return ("#!/bin/sh\n" + prefix + unit * ((size - len(prefix) - len(suffix)) // len(unit)) + suffix + "\n").encode("ascii")

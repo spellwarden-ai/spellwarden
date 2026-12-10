@@ -118,6 +118,19 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     return dataclasses.replace(rule, detect=detect)
 
 
+def _cut_shown(evidence: str, room: int) -> str:
+    """Verification r8 AB3 with r9: `evidence` whole when it is shown within `room` characters, else its longest start shown
+    within `room - 3` characters and `...`; a NUL is shown as ` > ` (three characters, `display_path`)."""
+    if len(evidence) + 2 * evidence.count(SEPARATOR) <= room:
+        return evidence
+    width, limit = 0, max(room - 3, 0)
+    for end, char in enumerate(evidence):
+        width += 3 if char == SEPARATOR else 1
+        if width > limit:
+            return evidence[:end] + "..."
+    return evidence + "..."
+
+
 def noted(rule: Rule, notes: Mapping[str, str]) -> Rule:
     """Verification r7, design point 2: `rule` with a detector that adds to the evidence of each finding at a path of `notes`
     that path's note (`package.reading_notes`: the reading the finding stands in and the way out), `{line}` replaced by the
@@ -137,8 +150,7 @@ def noted(rule: Rule, notes: Mapping[str, str]) -> Rule:
                 text = note.replace("{line}", str(finding.location.line)).replace("{cause}", cause)
                 # verification r8 AB3: the note kept whole, the rule's evidence cut to make room (spec 5.10: 300 characters)
                 room = EVIDENCE_MAX - len(text) - 2
-                evidence = finding.evidence if len(finding.evidence) <= room else finding.evidence[:max(room - 3, 0)] + "..."
-                finding = dataclasses.replace(finding, evidence=f"{evidence}; {text}")
+                finding = dataclasses.replace(finding, evidence=f"{_cut_shown(finding.evidence, room)}; {text}")
             yield finding
 
     return dataclasses.replace(rule, detect=detect)
@@ -350,6 +362,12 @@ def display_path(internal: str) -> str:
     return internal.replace(SEPARATOR, " > ")
 
 
+def _displayed(evidence: str) -> str:
+    """Verification r9: `display_path` of evidence, cut to `EVIDENCE_MAX` (each NUL character becomes ` > `, three characters)."""
+    shown = display_path(evidence)
+    return shown if len(shown) <= EVIDENCE_MAX else shown[:EVIDENCE_MAX - 3] + "..."
+
+
 def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
     """Spec 10.1: a finding at an internal path moved to its container: `path` the container, `line` None, `member` the
     member as stored (or the document part), `member_line` the line the rule found; the evidence of a document text unit opens
@@ -358,10 +376,10 @@ def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
     unit = units.get(finding.location.path)
     if unit is None:
         if SEPARATOR in finding.evidence:
-            return dataclasses.replace(finding, evidence=display_path(finding.evidence))
+            return dataclasses.replace(finding, evidence=_displayed(finding.evidence))
         return finding
     line = finding.location.line
-    evidence = display_path(finding.evidence)
+    evidence = _displayed(finding.evidence)
     if unit.text and line is not None:
         evidence = bounded_evidence(f"paragraph {line} of the text of {unit.member}: {evidence}")
     location = Location(unit.container, None, unit.member, line)
