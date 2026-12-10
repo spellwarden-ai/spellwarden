@@ -22,7 +22,8 @@ def test_the_lock_holds_every_round():
     assert {"verification-r5", "verification-r4", "verification-r3", "verification-r2", "review-r1", "security", "fuzz"} <= groups
     # the floor is the container and bytecode lock of plan revision 6 (206 cases of revision 5-split, owner decision D49: the
     # text rules' cases move with SW-SKL-039 and SW-SKL-040 to 1.34.0; 69 added by fold 6): a case may be added, never taken away
-    assert len(CASES) >= 275
+    # verification r7 AA19: the floor follows the cases (366 after verification r7)
+    assert len(CASES) >= 366
     assert len({case.id for case in CASES}) == len(CASES)
     assert all(case.id.startswith("bc-") for case in CASES)
 

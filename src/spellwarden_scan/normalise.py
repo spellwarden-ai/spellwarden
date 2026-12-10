@@ -219,8 +219,9 @@ def _compat_as(line: str, long: bool) -> str:
 
 def fold_pieces(line: str, steps: Collection[str], size: int, tick: Callable[[int], None]) -> str:
     """Verification r6 Z13 with verification r7 (AA1, AA4): `fold(line, steps)`, exactly, for a line longer than `size`,
-    folded in pieces of about `size` characters cut where no step reads across the cut (`_CUT`), so a deadline is met within
-    a piece of a long line. `tick` is called while the cut is searched and with each piece's length in each of two passes.
+    folded in pieces of about `size` characters cut where no step reads across the cut (`_CUT`: between two ASCII letters
+    followed by a third, or between two U+FFFD, never within `_REFERENCE_REACH` after an `&`), so a deadline is met within a
+    piece of a long line. `tick` is called while the cut is searched and with each piece's length in each of two passes.
     The first pass takes `_compat`'s three-times decision once for the whole line (the sum of every character's own NFKC
     length against three times the line, as `_compat` sees the line: after the steps before it); the second folds each piece
     with that decision. A line with no place to cut is folded whole (a stated residual: 10 MiB of Cyrillic on one line, say)."""

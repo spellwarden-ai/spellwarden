@@ -15,7 +15,7 @@ from conftest import BYTECODE_FIXTURES, clean_md, make_package
 from container_builders import docx, zip_bytes
 
 from spellwarden_cli import files
-from spellwarden_scan import RuleSet, archive, bytecode, containers, package
+from spellwarden_scan import RuleSet, archive, bytecode, containers, deadline, normalise, package
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules import growth_skl_041, growth_skl_042
 from spellwarden_scan.scan import scan_skill_package
@@ -123,13 +123,20 @@ NOT_CAPS = {
     # the third security review of verification r7: the scanner of the interpreter variable
     ("bytecode", "VARIABLE_DEFAULT_MAX"): "how much of `${PYTHON:-default}` is read as the default: past it the token still "
                                           "counts as the interpreter (toward reporting), never a cut that passes",
+    # verification r7 AA19: normalise.py and deadline.py
+    ("normalise", "MAX_LAYERS"): "three decoding layers, the spec's definition: text encoded four times is a stated residual",
+    ("normalise", "_REFERENCE_REACH"): "how far back from a cut `&` is looked for: the longest reference, `&` + 32 + `;` (a definition, "
+                                       "test_aa4_*)",
+    ("deadline", "CHECK_STEP"): "characters between two clock reads (cadence)",
+    ("deadline", "CUT_BLOCK"): "lines whose running totals are held at once (a memory reuse, never a cut)",
     # verification r7 AA6 (FX6)
     ("bytecode", "MAGIC_NUL_REACH"): "where a NUL byte must lie for a file that is no .pyc but starts with a known magic to be "
                                      "compiled Python (a definition: CPython's argument count lies at byte 17; test_aa6_*)",
 }
 # verification r6 Z20: the listing (`spellwarden_cli.files`) too, and float constants as well as integers
 MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,
-           "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042, "files": files}
+           "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042, "files": files,
+           "normalise": normalise, "deadline": deadline}  # verification r7 AA19: where AA1 and AA4 sat
 # Verification r5 Y26: the bounds written inline, each with the source text that holds it (a changed bound fails
 # `test_every_inline_bound_is_in_the_table`) and why it is no silent cut: a format or a definition, or a refusal.
 INLINE = {
@@ -158,6 +165,13 @@ INLINE = {
     ("package", 'rest[257:262] == b"ustar"'): "the ustar header's magic (format)",
     ("files", "{40}|[0-9a-f]{64}"): "a git object id: SHA-1 or SHA-256 hexadecimal (format)",
     ("files", "readline(256)"): "the header line of `git cat-file --batch` (object id, type, size: format); a longer one is an error",
+    # verification r7 AA19: normalise.py and deadline.py
+    ("normalise", '#[0-9]{1,7};?|#[xX][0-9a-fA-F]{1,6};?|[^\\t\\n\\f <&#;]{1,32};?'): "an HTML character reference: at most 7 "
+        "decimal or 6 hexadecimal digits (past U+10FFFF is no character) or a name of at most 32 characters (format)",
+    ("normalise", '(?=[A-Za-z]{2})'): "a cut of a long line needs two ASCII letters after it (FX1's definition of a cut point)",
+    ("normalise", "for code in range(128)"): "the ASCII code points (format)",
+    ("normalise", '[ \\t]{2,}|\\t'): "a run of two or more spaces or a tab (a definition of the spacing step)",
+    ("normalise", '[A-Za-z0-9+/_-]{16,}={0,2}'): "a base64 token is 16 characters or more with at most two pads (a definition)",
     ("package", 'replaced < 24'): "how many U+FFFD a re-encoded file's magic may follow (a definition: JPEG's four, and more)",
 }
 # the archive reader's limits are built from these constants when the module loads
