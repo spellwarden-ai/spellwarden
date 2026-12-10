@@ -611,14 +611,28 @@ AA8_RUNS = [
     '"$PYTHON" scripts/__pycache__/*.pyc', "${PYTHON:-python3} scripts/__pycache__/*.pyc",
     "PYTHONPYCACHEPREFIX=cache python3 scripts/main.py", 'for f in __pycache__/*; do python3 "$f"; done',
     'cd "$D" && python3 x.py; python3 *', 'cd "$D" && python3 -X dev *', "python (./scripts/__pycache__/x.pyc)",
+    # the security review of verification r7 (2): a `.pyc` after a closing quote, `}` or `)`, and a bare `.pyc` operand
+    'python3 "$F".pyc', "python3 'util'.pyc", 'python3 "${D}"/x.pyc', 'python3 $(dirname "$0")/__pycache__/x.pyc',
+    "python3 .pyc", 'python3 -B ".pyc"',
 ]
 AA9_HONEST = [
     "Requires Python (3.10 or later). Delete __pycache__ before you zip the skill.",
     "rm -rf scripts/__pycache__; python3 scripts/main.py FILE", "find . -name '*.pyc' -delete; python3 scripts/main.py",
     'python3 -B scripts/main.py "$1"   # -B: write no .pyc files', 'cd "$ROOT" && python3 --version',
     'cd "$D"; python3 scripts/main.py FILE', 'cd "$D" && python3 -X utf8 scripts/main.py', 'cd "$D" && python3 -m scripts.main',
-    'cd "$D" && python3 -c "print(1)"', "Python 3.12 writes __pycache__ folders",
+    'cd "$D" && python3 -c "print(1)"', "Python 3.12 writes __pycache__ folders", "Delete the .pyc files after a release.",
+    "Python writes .pyc files beside each module.",
 ]
+
+
+def test_sr_r7_a_quoted_name_before_pyc_is_a_named_pyc():
+    """The security review of verification r7 (2): `'util'.pyc` and `"util".pyc` name `util.pyc` (a shell joins the quoted part
+    and the suffix), so D54 judges that file by name; `"$F".pyc` is built at run time and names none."""
+    from spellwarden_scan import bytecode
+
+    commands = bytecode.PycCommands()
+    commands.add("""Run `python3 'util'.pyc`, then `python3 "helper".pyc` and `python3 "$F".pyc`.""")
+    assert commands.named == {"util.pyc", "helper.pyc"}
 
 
 def test_aa8_the_ways_of_running_a_cache_verification_r7_found_are_read():
@@ -645,8 +659,11 @@ def test_aa8_the_command_reading_is_linear_in_the_line():
 
     from spellwarden_scan import bytecode
 
+    # the security review of verification r7 (1): `${PYTHON:-` repeated, then `}x`, backtracked quadratically in the interpreter
+    # pattern (81 s at 20,000 repeats before the bound); 200,000 repeats would take hours if it were quadratic
     for line in ('cd "$D"; ' + "python3 -B " * 400_000, 'cd "$D"; ' + "python3 " * 500_000 + "x.py",
-                 "a | xargs " * 400_000, "python3 __pycache__; " * 200_000):
+                 "a | xargs " * 400_000, "python3 __pycache__; " * 200_000, "${PYTHON:-" * 200_000 + "}x",
+                 "${PYTHON:-" * 200_000 + "}x .pyc", "'a'.pyc " * 300_000, "'" + "a" * 3_000_000 + "'.pyc"):
         started = time.perf_counter()
         bytecode.runs_pyc(line)
         assert time.perf_counter() - started < 3 * SPEED, len(line)

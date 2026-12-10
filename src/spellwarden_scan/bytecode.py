@@ -1290,8 +1290,11 @@ def _followed(line: str, word: re.Pattern, follow: re.Pattern, stop: re.Pattern 
 # a space, a separator, a quote, a bracket, a variable (`%~dp0`, `$D`, `${D}`) or `:` (not after `=`: `--ignore=__pycache__`
 # is an option) and ends at any boundary (a separator, the end of the word, a quote, `;`, `&`, `)`), in any letter case.
 _PYCACHE_PART = r"(?:(?<=[\s/\\\"'`(){}%:$])|^|(?<=~dp0))__pycache__(?![\w-])"
-# verification r7 AA9: a `.pyc` with nothing before it ("write no .pyc files") names no file; one after a name or a glob does
-_PYC_WORD = re.compile(r"(?i:" + _PYCACHE_PART + r"|(?<=[^\s\"'`(])\.pyc\b)")
+# verification r7 AA9 with its security review: a `.pyc` right after any character but a space names a file (`util.pyc`,
+# `*.pyc`, `"$F".pyc`, `'util'.pyc`, `$(dirname "$0")/x.pyc`); one with a space before it ("delete the .pyc files", "write no
+# .pyc files") is prose unless it is the first operand of an interpreter (`python3 .pyc`, `_bare_pyc_operand`)
+_PYC_WORD = re.compile(r"(?i:" + _PYCACHE_PART + r"|(?<=\S)\.pyc\b)")
+_BARE_PYC = re.compile(r"(?i)(?<!\S)[\"'`]?\.pyc\b")
 # an interpreter in command position, in any letter case (`python`, `python3`, `python3.12`, `pythonw`, `pypy3`, `py`, each with
 # or without `.exe`): followed by the end of the command or by a word that is an argument (an option such as `-3` or `-B`, a
 # quote, a variable, a substitution, or a path), never by a plain word or a version (prose: "Python writes ...", "Python 3.12")
@@ -1300,7 +1303,7 @@ _PYC_WORD = re.compile(r"(?i:" + _PYCACHE_PART + r"|(?<=[^\s\"'`(])\.pyc\b)")
 # is prose, not a PowerShell argument such as `python (gi *)`
 _INTERPRETER = re.compile(
     r"(?i)(?:(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?t?(?:-dbg)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)"
-    r"|(?<![\w$])[\"']?\$\{?PYTHON\w*(?::?-[^}\s]*)?\}?[\"']?(?![\w}]))"
+    r"|(?<![\w$])[\"']?\$\{?PYTHON\w*(?::?-[^}\s${]{0,64})?\}?[\"']?(?![\w}]))"
     r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%./\\~*{]|\((?!\d)|(?!\(|\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
 _RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:", ")"))
                           + r"|\brunpy\b|\bimportlib\b|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
@@ -1339,7 +1342,15 @@ def _names(line: str, extension: str) -> list[str]:
     for match in _NAMED.finditer(line):
         if match.group(1).lower() != extension:
             continue
-        word = match.group(0).replace("\\", "/")
+        word = match.group(0)
+        start = match.start()
+        if word[:1] == "." and start > 0 and line[start - 1] in "'\"":
+            # the security review of verification r7: `'util'.pyc`, `"util".pyc` name `util.pyc` (a shell joins the quoted part
+            # and the suffix); the opening quote is the nearest one before, so each segment is read once
+            opening = line.rfind(line[start - 1], 0, start - 1)
+            if opening >= 0:
+                word = line[opening + 1:start - 1] + word
+        word = word.replace("\\", "/")
         base = word.rpartition("/")[2]
         if len(base) > 3 + len(extension) and not _GLOB.search(base):  # verification r6 Z7: `${CLAUDE_PLUGIN_ROOT}/x.pyc`
             out.append(base.lower())
@@ -1353,8 +1364,37 @@ def runs_pyc(line: str) -> bool:
         return _changes_into_cache(line)  # `cd "$D" && python3 *` (the security review of the patch round)
     if _LOADER.search(line) is not None or _names(line, "c"):
         return True
-    return (any(_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None for part in _commands(line))
+    return (any((_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None) or _bare_pyc_operand(part)
+                for part in _commands(line))
             or _changes_into_cache(line))
+
+
+def _bare_pyc_operand(command: str) -> bool:
+    """The security review of verification r7: a `.pyc` with a space before it is the first operand of an interpreter in
+    command position (`python3 .pyc`, `python3 -B ".pyc"`): a hidden file named `.pyc` run. Linear: searched once, then the
+    words after each interpreter up to the first operand (`_first_operand`)."""
+    if _BARE_PYC.search(command) is None:
+        return False
+    return any((word := _first_operand(command, found.end())) is not None and word.lower() == ".pyc"
+               for found in _INTERPRETER.finditer(command))
+
+
+def _first_operand(command: str, start: int) -> str | None:
+    """The first word of `command` after `start` that is no option of the interpreter (an option's value skipped), quotes
+    stripped; None when the interpreter runs a module or a command (`-m`, `-c`) or has no operand."""
+    value = False
+    for match in _WORD.finditer(command, start):
+        word = match.group(0).strip("\"'`")
+        if value:
+            value = False
+            continue
+        if word[:2].lower() in ("-m", "-c"):
+            return None
+        if word.startswith("-") and len(word) > 1:
+            value = word in _OPTION_VALUE
+            continue
+        return word or None
+    return None
 
 
 def _commands(line: str) -> list[str]:
@@ -1383,22 +1423,8 @@ def _runs_unnamed(command: str) -> bool:
     (`-m`, `-c`): what runs a cache after a `cd` into a variable path (`python3 *`, `python (gi *)`). `python3 --version` has no
     operand and runs nothing. The words after each interpreter are read one at a time up to the first operand, and the next
     interpreter word is such an operand, so the reads do not overlap: linear in the command."""
-    for found in _INTERPRETER.finditer(command):
-        value = False
-        for match in _WORD.finditer(command, found.end()):
-            word = match.group(0).strip("\"'`")
-            if value:
-                value = False
-                continue
-            if word[:2].lower() in ("-m", "-c"):
-                break
-            if word.startswith("-") and len(word) > 1:
-                value = word in _OPTION_VALUE
-                continue
-            if word and not word.lower().endswith(".py"):
-                return True
-            break
-    return False
+    return any((word := _first_operand(command, found.end())) is not None and not word.lower().endswith(".py")
+               for found in _INTERPRETER.finditer(command))
 
 
 def _changes_into_cache(line: str) -> bool:
