@@ -13,7 +13,7 @@ from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
-from spellwarden_scan.deadline import Deadline, Meter
+from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
@@ -23,7 +23,7 @@ from spellwarden_scan.model import (
 from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
-from spellwarden_scan.package import Package, View
+from spellwarden_scan.package import SEPARATOR, MemberUnit, Package, View
 from spellwarden_scan.rules import Rule, RuleSet, context
 from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
@@ -118,6 +118,32 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     return dataclasses.replace(rule, detect=detect)
 
 
+def read_both(rule: Rule, own: Rule, view: Package, time_meter: Meter | None = None) -> Rule:
+    """D55 with the security review of fold 6: `rule` (the whole pipeline on the package: `read_through`, `graded`) with a
+    detector that yields its findings on the package unchanged, then the findings of `own` on `view` (`Package.utf8_view`: the
+    UTF-8 reading of each file decoded through a UTF-16 or UTF-32 byte order mark) that stand in one of those files at a line
+    where the rule has none yet. `own` is the rule as it reads that view alone, graded against the view's own Markdown when
+    the rule is graded (second security review of fold 6): a finding is never lowered by context of the other reading, and
+    the view's findings never pass through `read_through`'s line mapping. The two readings of such a file are each what some
+    reader sees, so their findings are joined, toward reporting."""
+    paths = frozenset(unit.path for unit in view.text_files)
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        seen: set[tuple[str, int | None]] = set()
+        for finding in rule.detect(subject):
+            seen.add((finding.location.path, finding.location.line))
+            yield finding
+        if time_meter is not None:
+            time_meter.check()
+        for finding in own.detect(view):
+            key = (finding.location.path, finding.location.line)
+            if key[0] in paths and key not in seen:
+                seen.add(key)
+                yield finding
+
+    return dataclasses.replace(rule, detect=detect)
+
+
 def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
     """1.29.0 (engine 1.29.0 false-positives spec 4.2): `rule` with a detector that passes each finding through
     `context.grade`, which lowers it to low, keeping the rule's `malicious_indicator`, at a teaching or negated location of a
@@ -166,7 +192,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        nested_roots: Iterable[str] = (), kind: str = "skill",
                        markdown_paths: Collection[str] = frozenset(),
                        normalise: bool | Collection[str] = True, directory_links: Sequence[tuple[str, str]] = (),
-                       deadline: Deadline | None = None, reviewed: bool = True) -> SkillScanResult:
+                       deadline: Deadline | None = None, reviewed: bool = True,
+                       on_disk: Collection[str] = frozenset(), unlisted: Collection[str] = frozenset(),
+                       source_times: Mapping[str, int] | None = None) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -194,17 +222,32 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     the shipped list (`reviewed.shipped()`, looked up at each call) with `Finding.reviewed`, for the rules `reviewed.eligible`
     admits and only when the rule runs Spellwarden's own detector (`reviewed.own`), so never an organisation rule or a host's
     rule that reuses the id; False marks nothing. Marking never adds, drops, reorders or re-grades a finding, and a
-    result that left any finding out (`truncated > 0`) carries no mark."""
+    result that left any finding out (`truncated > 0`) carries no mark.
+    `on_disk` and `unlisted` (1.33.0, skill recall spec 10.6): `on_disk` names the paths of `files` that are on disk rather than
+    shipped (read by SW-SKL-041 only); `unlisted` the paths a listing of 1.32.0 would not have listed, which are judged and
+    never enter `sha256`, `package_sha256` or any identity. Both default to empty: a library caller's files are shipped, listed
+    and hashed.
+    `source_times` (owner decision D42, spec 25) maps source paths of `files` to the whole seconds of their modification time on
+    disk, as the command reads them: an on-disk timestamp cache whose recorded source time differs is not loadable, the test
+    CPython makes; shipped caches never compare times. The default (none) leaves every verdict as before. The build
+    raises `package.ContentLimit` (a `TextLimit`) for a container or bytecode cache it does not read. A finding inside a
+    container comes back with `Location.path` the container, `line` None, `member` and `member_line` set, and never a
+    reviewed mark; no path, evidence or exception text holds the internal separator."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
     nested_roots = tuple(nested_roots)
-    folded = package_hashes(files, root, nested_roots, directory_links) if directory_links else None
+    left_out = frozenset(unlisted)
+    hashed = {path: content for path, content in files.items() if path not in left_out} if left_out else files
+    folded = package_hashes(hashed, root, nested_roots, directory_links) if directory_links else None
     steps = normalisation_steps(normalise)
     time_meter = Meter(deadline) if deadline is not None else None
     if time_meter is not None:
         time_meter.check()  # stage `before`: a deadline that has passed raises before any file is read
-    package = Package.build(files, root=root, executable_paths=executable_paths, markdown_paths=markdown_paths,
-                            meter=time_meter)
+    try:
+        package = Package.build(files, root=root, executable_paths=executable_paths, markdown_paths=markdown_paths,
+                                meter=time_meter, on_disk=on_disk, source_times=source_times)
+    except TimeLimit as exc:
+        raise _outer_limit(exc, {}) from None
     meter = BudgetMeter(org_rule_budget)
     ordered = rules.ordered_for_scan("skill")
     if kind == "instructions":
@@ -215,23 +258,38 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                         if reviewed_lines.eligible(rule.id, rule.malicious_indicator) and not is_org_rule(rule)
                         and reviewed_lines.own(rule) else rule
                         for rule in ordered)
-    views = package.views(steps) if steps else ()
+    try:
+        views = package.views(steps) if steps else ()
+        utf8 = package.utf8_view()
+    except TimeLimit as exc:
+        raise _outer_limit(exc, package.member_units) from None
+    raw = ordered
     if views:
         ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
                         for rule in ordered)
     graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
     ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
                     for rule in ordered)
+    if utf8 is not None:  # D55, security review of fold 6: a file read through a wide byte order mark is read as UTF-8 too,
+        # each reading graded against its own Markdown
+        ordered = tuple(read_both(rule, graded(base, utf8, max_per_rule) if base.id in graded_ids and not is_org_rule(base)
+                                  else base, utf8, time_meter)
+                        for rule, base in zip(ordered, raw, strict=True))
     if time_meter is not None:
         time_meter.stage = "judging"
-    retained, truncated = run_rules(ordered, package, max_findings=max_findings,
-                                    max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
+    try:
+        retained, truncated = run_rules(ordered, package, max_findings=max_findings,
+                                        max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
+    except TimeLimit as exc:
+        raise _outer_limit(exc, package.member_units) from None
+    if package.member_units:  # spec 10.1: the one split of internal paths, at the exit
+        retained = [split_member(finding, package.member_units) for finding in retained]
     if truncated:  # spec 2026-12-07 section 5.3, the cap rule: a result that left any finding out marks none
         retained = [dataclasses.replace(finding, reviewed=None) if finding.reviewed is not None else finding
                     for finding in retained]
-    if folded is None:
-        identified = package_files(files, root, nested_roots)
-        sha256 = canonical_sha256(files)
+    if folded is None:  # spec 7.9, D30: the files a listing of 1.32.0 would not list are judged and never hashed
+        identified = package_files(hashed, root, nested_roots)
+        sha256 = canonical_sha256(hashed)
         package_hash = None if identified.unhashable else package_sha256(identified.files)
     else:
         sha256, package_hash = folded.sha256, folded.package_sha256
@@ -240,10 +298,50 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
              if kind == "skill" else ())
     return SkillScanResult(
         findings=tuple(retained), truncated=truncated, sha256=sha256, metadata=package.metadata,
-        files_scanned=package.files_scanned, rules_version=RULES_VERSION, scanner_version=__version__,
+        files_scanned=package.files_scanned - len(left_out & frozenset(files)), rules_version=RULES_VERSION,
+        scanner_version=__version__,
         package_sha256=package_hash,
         org_rules_incomplete=tuple(sorted(meter.incomplete)), lint=notes,
+        notices=package.notices, on_disk=len(frozenset(on_disk) & frozenset(files)),
+        unlisted=len(left_out & frozenset(files)),
     )
+
+
+def display_path(internal: str) -> str:
+    """An internal path as people read it: the container, then each member, joined with ` > ` (spec 10.1, C47)."""
+    return internal.replace(SEPARATOR, " > ")
+
+
+def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
+    """Spec 10.1: a finding at an internal path moved to its container: `path` the container, `line` None, `member` the
+    member as stored (or the document part), `member_line` the line the rule found; the evidence of a document text unit opens
+    with the paragraph it read. A mark of the reviewed-line list never stays on a member finding (spec 24.3). Every other
+    finding is returned as it is, but evidence that quotes an internal path quotes it as people read it."""
+    unit = units.get(finding.location.path)
+    if unit is None:
+        if SEPARATOR in finding.evidence:
+            return dataclasses.replace(finding, evidence=display_path(finding.evidence))
+        return finding
+    line = finding.location.line
+    evidence = display_path(finding.evidence)
+    if unit.text and line is not None:
+        evidence = bounded_evidence(f"paragraph {line} of the text of {unit.member}: {evidence}")
+    location = Location(unit.container, None, unit.member, line)
+    return dataclasses.replace(finding, location=location, evidence=evidence, reviewed=None)
+
+
+def _outer_limit(error: TimeLimit, units: Mapping[str, MemberUnit]) -> TimeLimit:
+    """A `TimeLimit` reached inside a member names the container and the member (spec 10.1, C46); any other is unchanged."""
+    path = error.path
+    if path is None or SEPARATOR not in path:
+        return error
+    unit = units.get(path)
+    container, _, rest = path.partition(SEPARATOR)
+    member = unit.member if unit is not None else rest.replace(SEPARATOR, "/").removesuffix("/text")
+    outer = TimeLimit(unit.container if unit is not None else container, error.stage)
+    outer.args = (f"the time limit was reached while {error.stage} {outer.path} (member {member})",)
+    outer.member = member  # type: ignore[attr-defined]
+    return outer
 
 
 def scan_agent_config(documents: Sequence[ConfigDocument], rules: RuleSet, *, max_findings: int = 500,

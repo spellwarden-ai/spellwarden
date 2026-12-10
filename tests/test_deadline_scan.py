@@ -37,7 +37,11 @@ def never(clock: Clock | None = None) -> Deadline:
 
 def test_the_signature_has_deadline_last_keyword_only_with_the_default_none():
     parameters = inspect.signature(scan_skill_package).parameters
-    assert list(parameters)[-2:] == ["deadline", "reviewed"]  # 1.32.0 (reviewed lines spec 2026-12-07) adds `reviewed` after it
+    # 1.32.0 (reviewed lines spec 2026-12-07) adds `reviewed` after it; 1.33.0 (skill recall spec 24 item 2, owner decision D49) its
+    # two new keywords after `reviewed`, and `source_times` (owner decision D42, fold r3) after them
+    assert list(parameters)[-5:] == ["deadline", "reviewed", "on_disk", "unlisted", "source_times"]
+    for name in ("on_disk", "unlisted", "source_times"):
+        assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY and not parameters[name].default
     assert parameters["reviewed"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["reviewed"].default is True
     assert parameters["deadline"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["deadline"].default is None
     assert "normalise" in parameters  # `benchmarks/rule_benchmark.py` `normalises(scan_skill_package)` reads it
@@ -158,7 +162,9 @@ def test_a_package_without_lines_reads_the_clock_at_the_file_and_rule_boundaries
     real_tick = Meter.tick
     monkeypatch.setattr(Meter, "tick", lambda self, weight, path=None: (ticks.append(weight), real_tick(self, weight, path))[1])
     clock = Clock()
-    files = {"SKILL.md": b"", "blob.bin": b"\xff\xfe\xfd" * 100}  # an empty text file has no line; bytes that are not UTF-8 are binary
+    # an empty text file has no line; bytes that are not UTF-8 are binary (fold 6: no longer starting `FF FE`, a UTF-16 byte order
+    # mark that owner decision D55 decodes)
+    files = {"SKILL.md": b"", "blob.bin": b"\xfd\xfe\xff" * 100}
     result = scan_skill_package(files, RULES, deadline=Deadline(math.inf, clock))
     assert result.files_scanned == 2 and sum(ticks) == 0
     # the entry, each of the two files built, the one text file folded, each rule; no view, so no pass over one
