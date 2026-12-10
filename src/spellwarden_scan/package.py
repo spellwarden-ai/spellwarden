@@ -242,14 +242,28 @@ TEXT_NAMES = SCRIPT_EXTENSIONS + (".bat", ".cmd", ".psm1", ".md", ".markdown", "
                                   ".xhtml")
 TEXT_FILE_NAMES = frozenset(("makefile", "dockerfile", "readme", "license", "justfile", "rakefile", "gemfile", "procfile",
                              ".cursorrules", ".windsurfrules", ".npmrc", ".bashrc", ".zshrc", ".profile"))
-# a shell runs a script line by line past a first line it cannot run, so a file of these names that bash would run
-# (`_shell_named`) is read as text whatever it starts with (verification r6 Z9: not judged binary by `_data_format`)
-_SHELL_NAMES = (".sh", ".bash", ".zsh", ".ksh", ".fish", ".csh", ".command")
+# verification r6 Z9 extension (orchestrator's decision, pending owner confirmation): the names of image, font, audio, video,
+# archive, compiled, office and PDF files. A file under one of them keeps exactly 1.32.0's text test (`_read_as_before`): D55
+# reads text that was skipped, it never turns a binary into text (a PNG re-encoded as UTF-8 holds hundreds of U+FFFD)
+BINARY_NAMES = (".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".ico", ".icns", ".cur", ".webp", ".tif", ".tiff", ".psd",
+                ".heic", ".heif", ".avif", ".jxl",  # images
+                ".ttf", ".otf", ".ttc", ".woff", ".woff2", ".eot", ".pfb", ".pfm",  # fonts
+                ".mp3", ".wav", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac", ".wma", ".mid", ".midi",  # audio
+                ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".mpg", ".mpeg",  # video
+                ".zip", ".jar", ".war", ".ear", ".whl", ".egg", ".apk", ".aab", ".ipa", ".xpi", ".crx", ".vsix", ".nupkg",
+                ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst", ".lz", ".lz4", ".lzma", ".7z", ".rar", ".tar", ".cab",
+                ".deb", ".rpm", ".dmg", ".iso", ".msi",  # archives
+                ".so", ".dll", ".dylib", ".exe", ".o", ".a", ".obj", ".lib", ".class", ".pyc", ".pyo", ".pyd", ".wasm",
+                ".node",  # compiled
+                ".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm", ".pptx", ".pptm", ".potx",
+                ".ppsx", ".thmx", ".vsdx", ".doc", ".dot", ".xls", ".xlt", ".ppt", ".pot", ".pps", ".odt", ".ods", ".odp",
+                ".odg", ".ott", ".epub", ".pages", ".numbers", ".key", ".pdf")  # office and PDF
 _EXECUTABLE_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
-# verification r6 Z9 (orchestrator's decision, pending owner confirmation): the magic numbers of image, font, audio, video,
-# archive, compressed, document, database, array and model files. A file under a text name that starts with one of them and
-# whose bytes fail the text test keeps 1.32.0's result (binary, judged by SW-SKL-010 only) and is named in the notice
-# `binary_named_as_text`, unless a shell would run it (`_shell_named`)
+# verification r6 Z9 with the security review of the patch round (orchestrator's decisions, pending owner confirmation): the
+# magic numbers of image, font, audio, video, archive, compressed, document, database, array and model files. A file under any
+# name but a text or script name that starts with one (after a byte order mark or a run of U+FFFD: a re-encoded file) keeps
+# 1.32.0's text test. A text or script name is read whatever it starts with (PHP, JavaScript, Python, Lua, Ruby, Perl, batch
+# and PowerShell all run past a binary header), and is named in the notice `binary_named_as_text`
 _DATA_MAGIC = (
     b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"\x00\x00\x01\x00", b"\x00\x00\x02\x00",
     b"RIFF", b"OggS", b"fLaC", b"ID3", b"\x1aE\xdf\xa3",  # images, icons, audio and video
@@ -258,37 +272,58 @@ _DATA_MAGIC = (
     b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"Rar!\x1a\x07", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # archives, compound files
     b"SQLite format 3\x00", b"\x93NUMPY", b"\x89HDF\r\n\x1a\n", b"PAR1", b"GGUF", b"\x00asm",  # data, arrays, models, WebAssembly
     b"\x80\x02", b"\x80\x03", b"\x80\x04", b"\x80\x05")  # Python pickles
+# the same signatures after one UTF-8 decode and re-encode, where each invalid byte became U+FFFD (EF BF BD)
+_REENCODED_MAGIC = (b"PNG\r\n\x1a\n", b"\x00\x10JFIF", b"Exif\x00", b"\x1f\xef\xbf\xbd\x08", b"HDF\r\n\x1a\n",
+                    b"\x02", b"\x03", b"\x04", b"\x05")  # PNG, JPEG, gzip, HDF5, pickles
+_LEAD_MARKS = (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")
+_NUL_REACH = 8192  # verification r6 Z9 extension: a NUL byte in the first 8 KiB of a file with no mark and no text name
 
 
 def _data_format(content: bytes) -> bool:
-    """Verification r6 Z9: whether `content` starts as an image, font, media, archive, document, database or model file."""
-    return (content.startswith(_DATA_MAGIC) or content[4:8] == b"ftyp" or content[257:262] == b"ustar")
+    """Verification r6 Z9: whether `content` starts as an image, font, media, archive, document, database or model file, also
+    after a byte order mark or after the U+FFFD (EF BF BD) a UTF-8 decode and re-encode left for each invalid byte."""
+    for mark in _LEAD_MARKS:
+        if content.startswith(mark):
+            content = content[len(mark):]
+            break
+    replaced = 0
+    while content.startswith(b"\xef\xbf\xbd", replaced) and replaced < 24:
+        replaced += 3
+    rest = content[replaced:]
+    if rest.startswith(_DATA_MAGIC) or rest[4:8] == b"ftyp" or rest[257:262] == b"ustar":
+        return True
+    return replaced > 0 and rest.startswith(_REENCODED_MAGIC)
 
 
-def _shell_named(path: str, content: bytes) -> bool:
-    """Verification r6 Z9: whether `content` is a file a shell would run as a script whatever it starts with: a shell name or a
-    `#!` first line, and bash's own test of a script passes (no NUL byte before the first line feed in the first 80 bytes; bash
-    refuses such a file as binary). A font, a compressed file or an icon under a shell name fails it and keeps 1.32.0's result;
-    a PNG or a GIF that leads into shell lines is read."""
-    return ((path.lower().endswith(_SHELL_NAMES) or content.startswith(b"#!"))
-            and b"\x00" not in content[:80].partition(b"\n")[0])
+def _read_as_before(path: str, content: bytes) -> bool:
+    """Verification r6 Z9 extension: whether a file that is not text-named keeps exactly 1.32.0's text test: a binary name
+    (`BINARY_NAMES`), a data format's magic (`_data_format`), or a NUL byte in its first 8 KiB with no byte order mark."""
+    return (path.lower().endswith(BINARY_NAMES) or _data_format(content)
+            or (not content.startswith(_LEAD_MARKS) and b"\x00" in content[:_NUL_REACH]))
+
+
+def _before(text: str, content: bytes) -> bool:
+    """1.32.0's text test failed: more than `REPLACEMENT_SHARE` of the bytes decode to U+FFFD, the file's own counted too."""
+    return bool(content) and text.count("\ufffd") > len(content) * REPLACEMENT_SHARE
 
 
 @dataclass(frozen=True)
 class _Text:
-    """How the bytes of one file or member read (`_read_text`): `text` is the reading the rules judge; `damaged` is true when its
-    characters are not the file's own (UTF-8 past `REPLACEMENT_SHARE`, a wide reading past it, or the wide reading of bytes that
-    are UTF-8 text), so chance characters of a wrong decoding are not judged as hidden ones (SW-SKL-002). `second` is the other
-    reading of a file that starts with a UTF-16 or UTF-32 byte order mark, `second_damaged` its flag. `held_binary` is true when
-    1.32.0's text test (UTF-8 past the share) held the file as binary: SW-SKL-010 keeps such a file listed executable.
-    `utf16` and `second_utf16` say which reading is a UTF-16 decoding (`Package.utf16_paths`)."""
+    """How the bytes of one file or member read (`_read_text`): `text` is the reading the rules judge. `damaged` is true for a
+    UTF-8 reading 1.32.0's text test refused (`_before`): on its lines that hold U+FFFD, a hidden character of two UTF-8 bytes
+    can be a byte pair of another encoding or of binary data, and SW-SKL-002 does not judge it there (every character of three
+    or four bytes, and every line without U+FFFD, is judged). `second` is the other reading of a file that starts with a UTF-16
+    or UTF-32 byte order mark, `second_damaged` its flag. `held_binary` is true when 1.32.0 held the file as binary: SW-SKL-010
+    keeps such a file listed executable. `utf16` names the codec of a UTF-16 reading (`Package.utf16_paths`: a line of it that is
+    UTF-8 text read as UTF-16 is not judged by SW-SKL-002, `utf8_read_as_utf16`); `second_unjudged` says the second reading is the
+    wide reading of bytes that are UTF-8 text with no NUL, which SW-SKL-002 does not judge (`Package.unjudged_paths`)."""
     text: str
     damaged: bool = False
     second: str | None = None
     second_damaged: bool = False
     held_binary: bool = False
-    utf16: bool = False
-    second_utf16: bool = False
+    utf16: str = ""
+    second_unjudged: bool = False
 
 
 def _utf8(content: bytes) -> tuple[str, bool]:
@@ -299,24 +334,35 @@ def _utf8(content: bytes) -> tuple[str, bool]:
     return text, not (content and errors > len(content) * REPLACEMENT_SHARE)
 
 
+def _read_file(path: str, content: bytes, named: bool) -> _Text | None:
+    """The readings of a file or member (verification r6 Z9 extension): a file that is not `named` and keeps 1.32.0's text test
+    (`_read_as_before`) reads exactly as in 1.32.0, with no wide decoding; every other file reads as `_read_text` says."""
+    if not named and _read_as_before(path, content):
+        text = content.decode("utf-8", errors="replace")
+        return None if _before(text, content) else _Text(text)
+    return _read_text(content, named)
+
+
 def _read_text(content: bytes, named: bool) -> _Text | None:
     """The readings of `content` (owner decision D55 with verification r6, Z1, Z2, Z9); None when it is binary. The caller checks
-    the size first (`TEXT_MAX`). `named` is true for a file read as text whatever its bytes (a text or script name, `_text_named`,
-    not judged binary by `_data_format`).
+    the size first (`TEXT_MAX`). `named` is true for a file read as text whatever its bytes (a text or script name,
+    `_text_named`).
 
     - A UTF-32 or UTF-16 byte order mark (UTF-32 first: its little-endian mark starts with UTF-16's) decodes the file as that
       encoding, errors replaced, the mark kept as the first character. The reading is refused when its errors and the characters
       text does not hold (`_NOT_TEXT`) pass the share, unless the file is `named` (Z2: an attacker sets the share; never for the
       UTF-32 try, so `FF FE 00 00` and UTF-16 text falls through to UTF-16). Such a file is read both ways: when the bytes after
       the mark are UTF-8 text with no NUL (an ASCII file with a stray mark, which 1.32.0 read), the UTF-8 reading is the one
-      judged, exactly as in 1.32.0 (Z1), and the wide reading is the second, damaged; else the wide reading is judged and the
-      UTF-8 reading is the second, damaged when it fails the text test.
+      judged, exactly as in 1.32.0 (Z1), and the wide reading is the second, not judged by SW-SKL-002 (every hidden character
+      it could hold is two ASCII bytes the UTF-8 reading shows and judges); else the wide reading is judged and the UTF-8
+      reading is the second.
     - Else UTF-8 text that passes the text test reads as in 1.32.0.
-    - Else a `named` file is read as UTF-8 with its bad bytes replaced, damaged (Z9: text in a legacy encoding such as
-      Shift-JIS, GB18030, Big5, EUC-KR, cp1251 or cp1252 keeps every ASCII byte, so the rules read its commands and English
-      text; its byte pairs are not judged as hidden characters).
+    - Else a `named` file is read as UTF-8 with its bad bytes replaced (Z9: text in a legacy encoding such as Shift-JIS,
+      GB18030, Big5, EUC-KR, cp1251 or cp1252 keeps every ASCII byte, so the rules read its commands and English text).
+    A UTF-8 reading 1.32.0's text test refused is `damaged` (see `_Text`).
     - Else it is binary, as in 1.32.0 (a file under any other name with more than `REPLACEMENT_SHARE` bad bytes)."""
     utf8, clean = _utf8(content)
+    before = _before(utf8, content)
     for mark, codec in _BOMS:
         if not content.startswith(mark):
             continue
@@ -324,14 +370,11 @@ def _read_text(content: bytes, named: bool) -> _Text | None:
         wide, past = _decode_marked(body, codec)
         if past and (not named or codec == "utf-32-le"):
             continue
-        utf16 = codec.startswith("utf-16")
         if clean and b"\x00" not in body:
-            return _Text(utf8, second="\ufeff" + wide, second_damaged=True, second_utf16=utf16)
-        return _Text("\ufeff" + wide, past, utf8, not clean, not clean, utf16)
-    if clean:
-        return _Text(utf8)
-    if named:
-        return _Text(utf8, True, held_binary=True)
+            return _Text(utf8, before, "\ufeff" + wide, held_binary=before, second_unjudged=True)
+        return _Text("\ufeff" + wide, False, utf8, before, before, codec if codec.startswith("utf-16") else "")
+    if clean or named:
+        return _Text(utf8, before, held_binary=before)
     return None
 
 
@@ -423,8 +466,8 @@ class Package:
                  member_units: Mapping[str, MemberUnit] | None = None, file_count: int | None = None,
                  notices: tuple[ScanNotice, ...] = (), second_readings: Mapping[str, str] | None = None,
                  damaged_paths: Collection[str] = frozenset(), second_damaged: Collection[str] = frozenset(),
-                 held_binary: Collection[str] = frozenset(), utf16_paths: Collection[str] = frozenset(),
-                 second_utf16: Collection[str] = frozenset()) -> None:
+                 held_binary: Collection[str] = frozenset(), utf16_paths: Mapping[str, str] | None = None,
+                 unjudged_paths: Collection[str] = frozenset(), second_unjudged: Collection[str] = frozenset()) -> None:
         self.root = root
         self.text_files = text_files
         self.binary_files = binary_files
@@ -454,10 +497,11 @@ class Package:
         self.damaged_paths = frozenset(damaged_paths)
         self.second_damaged = frozenset(second_damaged)
         self.held_binary = frozenset(held_binary)
-        # verification r6 Z9: the paths whose reading here is a UTF-16 decoding; a run of characters whose two bytes are both
-        # ASCII is ASCII text read as UTF-16, whose characters SW-SKL-002 does not judge (`without_ascii_pairs`)
-        self.utf16_paths = frozenset(utf16_paths)
-        self.second_utf16 = frozenset(second_utf16)
+        # verification r6 Z9: the paths whose reading here is a UTF-16 decoding (`_Text.utf16`), and those SW-SKL-002 does not
+        # judge here (`_Text.second_unjudged`, for the second view)
+        self.utf16_paths: Mapping[str, str] = dict(utf16_paths or {})
+        self.unjudged_paths = frozenset(unjudged_paths)
+        self.second_unjudged = frozenset(second_unjudged)
 
     @classmethod
     def build(cls, files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = (),
@@ -502,26 +546,25 @@ class Package:
         damaged: set[str] = set()  # verification r6: the paths of `_Text.damaged`, `_Text.second_damaged`, `_Text.held_binary`
         second_damaged: set[str] = set()
         held: set[str] = set()
-        utf16: set[str] = set()
-        second_utf16: set[str] = set()
-        binary_named: list[str] = []  # verification r6 Z9: text names whose bytes are a data format, judged binary
+        utf16: dict[str, str] = {}
+        second_unjudged: set[str] = set()
+        binary_named: list[str] = []  # verification r6 Z9: text names whose bytes start as a data format, read as text
 
         def read(path: str, content: bytes, named: bool) -> _Text | None:
-            """`_read_text` of a file or member, its flags noted."""
-            disguised = named and _data_format(content) and not _shell_named(path, content)
-            found = _read_text(content, named and not disguised)
+            """`_read_file` of a file or member, its flags noted."""
+            found = _read_file(path, content, named)
             if found is None:
-                if disguised:
-                    binary_named.append(path)
                 return None
+            if named and _data_format(content):
+                binary_named.append(path)
             if found.damaged:
                 damaged.add(path)
             if found.held_binary:
                 held.add(path)
             if found.utf16:
-                utf16.add(path)
-            if found.second_utf16:
-                second_utf16.add(path)
+                utf16[path] = found.utf16
+            if found.second_unjudged:
+                second_unjudged.add(path)
             if found.second is not None:
                 readings[path] = found.second
                 if found.second_damaged:
@@ -570,8 +613,9 @@ class Package:
                         honest.append(f"{path} ({container.script_members})")
             named_text = _text_named(path, content[:8], path in markdown)
             if len(content) > TEXT_MAX:
-                # D55: a text name over the limit is an error, as is any file whose head reads as text
-                if (named_text and not _data_format(content)) or _read_text(content[:TEXT_HEAD], False) is not None:
+                # D55: a text name over the limit is an error, as in 1.32.0 whatever it starts with, and so is any file whose head
+                # reads as text
+                if named_text or _read_file(path, content[:TEXT_HEAD], False) is not None:
                     raise TextLimit(path, len(content))
                 binaries.append(BinaryFile(path, content[:8], len(content)))
                 continue
@@ -643,14 +687,15 @@ class Package:
                                       f"(shown, not judged): {', '.join(honest)}"))
         if binary_named:  # verification r6 Z9: never dropped without a word
             named = [_shown(path) for path in binary_named]
-            notices.append(ScanNotice("binary_named_as_text", "", "Files with a text or script name whose bytes are an image, "
-                                      "font, media, archive, database or model file, judged as binary (not read as text): "
+            notices.append(ScanNotice("binary_named_as_text", "", "Files with a text or script name whose bytes start as an "
+                                      "image, font, media, archive, database or model file, read as text because interpreters "
+                                      "run past such a header (a finding in them can come from the binary bytes): "
                                       f"{', '.join(named)}"))
         return cls(root, tuple(texts), tuple(binaries), tuple(blocks), metadata_of(files, root),
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,
                    notices=tuple(notices), second_readings=readings, damaged_paths=damaged, second_damaged=second_damaged,
-                   held_binary=held, utf16_paths=utf16, second_utf16=second_utf16)
+                   held_binary=held, utf16_paths=utf16, second_unjudged=second_unjudged)
 
     def instructions(self) -> tuple[TextFile, ...]:
         return tuple(f for f in self.text_files if f.path.lower().endswith(".md") or f.path in self.markdown_paths)
@@ -749,8 +794,8 @@ class Package:
             files.append(TextFile(unit.path, text, lines, unit.head, mode_script, shebang))
             if markdown:
                 blocks.extend(_code_blocks(unit.path, lines, meter))
-        return SecondView(self, tuple(files), tuple(blocks), {}, damaged_paths=self.second_damaged,
-                          utf16_paths=self.second_utf16) if files else None
+        return SecondView(self, tuple(files), tuple(blocks), {}, damaged_paths=self.second_damaged, utf16_paths={},
+                          unjudged_paths=self.second_unjudged) if files else None
 
 
 SEPARATOR_LINES = 4  # empty lines after each payload: no window counted in lines or commands reaches the next (spec 6.5.5)
@@ -815,13 +860,14 @@ class View(Package):
 
     def __init__(self, origin: Package, text_files: tuple[TextFile, ...], code_blocks: tuple[CodeBlock, ...],
                  lines: Mapping[str, tuple[int, ...]], *, damaged_paths: Collection[str] | None = None,
-                 utf16_paths: Collection[str] | None = None) -> None:
+                 utf16_paths: Mapping[str, str] | None = None, unjudged_paths: Collection[str] | None = None) -> None:
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
                          damaged_paths=origin.damaged_paths if damaged_paths is None else damaged_paths,
                          held_binary=origin.held_binary,
-                         utf16_paths=origin.utf16_paths if utf16_paths is None else utf16_paths)
+                         utf16_paths=origin.utf16_paths if utf16_paths is None else utf16_paths,
+                         unjudged_paths=origin.unjudged_paths if unjudged_paths is None else unjudged_paths)
         self.origin = origin
         self._lines = dict(lines)
 
@@ -869,15 +915,24 @@ def _member_name(refusal: containers.ContainerRefusal) -> str | None:
 _MAIN_TEXT_PARTS = ("word/", "xl/", "ppt/", "visio/")
 
 
-# verification r6 Z9: a run of at least 4 characters whose two bytes are both ASCII (and neither NUL), in a UTF-16 reading: ASCII
-# text read as UTF-16 (`FE FF` and a UTF-16 heading before ASCII lines). Real UTF-16 text of the Latin alphabet has a NUL byte in
-# each letter, and most other scripts have bytes over 0x7F, so a real hidden character stands in no such run
-_ASCII_PAIR_RUN = re.compile("[" + "".join(f"{chr(high << 8 | 1)}-{chr(high << 8 | 0x7F)}" for high in range(1, 0x80)) + "]{4,}")
-
-
-def without_ascii_pairs(line: str) -> str:
-    """`line` of a UTF-16 reading with each run of `_ASCII_PAIR_RUN` replaced by spaces: what SW-SKL-002 judges there."""
-    return _ASCII_PAIR_RUN.sub(lambda match: " " * len(match.group(0)), line)
+def utf8_read_as_utf16(line: str, codec: str) -> bool:
+    """Verification r6 Z9 with the security review of the patch round: whether a line of a UTF-16 reading (`codec`) is UTF-8
+    text read as UTF-16 (`FE FF` and a UTF-16 heading before lines of ASCII or UTF-8): a leading byte order mark or NUL
+    characters and a trailing U+FFFD (an odd last byte) aside, the line's bytes hold no NUL and are valid UTF-8. Real UTF-16
+    text of the Latin alphabet has a NUL byte in each letter, so a line that holds any real UTF-16 letter is judged in full,
+    hidden characters among other characters included; the file's UTF-8 reading judges the bytes of such a line as the text
+    they are."""
+    body = line.removeprefix("\ufeff").lstrip("\x00").removesuffix("\ufffd")  # NUL characters: `FF FE 00 00`, a UTF-32 mark
+    if not body:
+        return False
+    raw = body.encode(codec, errors="surrogatepass")
+    if b"\x00" in raw:
+        return False
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _shown(internal: str) -> str:
