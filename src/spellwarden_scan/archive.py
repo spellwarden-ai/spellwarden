@@ -10,10 +10,13 @@ import stat
 import unicodedata
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _CHUNK = 65536
+# what a corrupt or unsupported entry stream raises while it is opened or read; every one is `bad_zip`
+_STREAM_ERRORS = (zipfile.BadZipFile, RuntimeError, EOFError, ValueError, OSError, zlib.error, lzma.LZMAError)
 # P6-10 spec 7.4.1, D10 (1.23.0): the four bytes that open a central directory header; `zipfile` builds one entry per header
 _CENTRAL_HEADER = b"PK\x01\x02"
 # P6-10 spec 7.2.2, D8 (1.23.0): the most bytes a symbolic link entry's target text may hold, declared and real
@@ -40,14 +43,18 @@ REPOSITORY_LIMITS = ArchiveLimits(max_compressed=50 * 2**20)
 class ArchiveError(ValueError):
     """`code` is one of `too_large`, `too_many_files`, `unsafe_path`, `symlink`, `bad_zip`, `empty`. `why` (1.23.0, P6-10
     spec 7.6) names the case: for `symlink` one of `special`, `unsafe_target`, `outside`, `dangling`, `chain`, `directory`,
-    `through_link`; for `too_many_files` `archive_entries` (the whole archive's headers) or `""` (`max_files`); `""` for
+    `through_link`; for `too_many_files` `archive_entries` (the whole archive's headers) or `""` (`max_files`); for `bad_zip`
+    `encrypted` (1.33.0, skill recall spec 8.3: an entry whose general purpose flag says it is encrypted) or `""`; `""` for
     every other code."""
 
-    def __init__(self, code: str, detail: str = "", why: str = "") -> None:
+    def __init__(self, code: str, detail: str = "", why: str = "", member: str | None = None) -> None:
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
         self.detail = detail
         self.why = why
+        # 1.33.0 (skill recall verification r2 V26): the entry the error is about, as stored, or None when it is about the whole
+        # archive (`detail` then holds words, never a name)
+        self.member = member
 
 
 def _unsafe(name: str, limits: ArchiveLimits, *, length: bool = True) -> bool:
@@ -164,11 +171,20 @@ def _open(data: bytes, limits: ArchiveLimits) -> tuple[zipfile.ZipFile, list[zip
     except (zipfile.BadZipFile, ValueError, EOFError, RuntimeError, OSError) as exc:
         # `NotImplementedError` (a `RuntimeError`) for an unsupported "version needed to extract" in the central directory.
         raise ArchiveError("bad_zip", str(exc)) from exc
+    offsets: set[int] = set()
+    for info in infos:
+        # 1.33.0 (skill recall fold 4, fuzz): two directory entries that point at one local header overlap; `zipfile` warns and
+        # reads one of them on Python 3.12 and later and reads both on earlier releases, other extractors differ: no honest
+        # tool writes it (a zip-bomb technique), so it is refused on every release
+        if info.header_offset in offsets:
+            raise ArchiveError("bad_zip", f"overlapped entries: {info.filename}", member=info.filename)
+        offsets.add(info.header_offset)
     return archive, infos
 
 
 def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_modes: bool = False, root: str | None = "",
-               directory_links: list[tuple[str, str]] | None = None):
+               directory_links: list[tuple[str, str]] | None = None, keep_top: bool = False,
+               tick: Callable[[int, str], None] | None = None):
     """`{path: bytes}` of a zip held in memory; with `with_modes=True`,
     `(files, executable_paths)`. Raises `ArchiveError` (spec 5.6).
 
@@ -204,11 +220,17 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     above and raises. The recorded links are unjudged: this function holds the archive, not the repository scan's rules, and a
     package hash computed from the returned files does not cover a recorded link. A caller must judge every one with
     `spellwarden_cli.archive_links.judge` before it trusts the files. The default, `directory_links=None`, keeps refusing every
-    link to a directory (`why="directory"`), as in 1.29.0."""
+    link to a directory (`why="directory"`), as in 1.29.0.
+
+    1.33.0 (skill recall spec 8.5): `keep_top=True` keeps the names as stored, the common top directory included (a member of a
+    container inside a package is reported by its stored name). An entry whose general purpose flag marks it encrypted is
+    `bad_zip` with `why="encrypted"` (until 1.32.0 a `RuntimeError` folded into `bad_zip` with no `why`). `tick` (1.33.0, spec
+    10.1) is called `tick(weight, name)` for each chunk read, with the decompressed bytes and the entry's stored name; whatever
+    it raises (a scan's deadline) propagates unchanged."""
     scope = None if root is None else root.strip("/")
     archive, infos = _open(data, limits)
     all_files = [info for info in infos if not info.is_dir()]
-    top = _strip_common_top([info.filename for info in all_files])
+    top = "" if keep_top else _strip_common_top([info.filename for info in all_files])
 
     def stripped(name: str) -> str:
         return name[len(top) + 1:] if top and name.startswith(top + "/") else name
@@ -227,7 +249,7 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     for info in directory_infos:
         raw = info.filename.rstrip("/")
         if _unsafe(raw, limits, length=False) or len(stripped(raw)) > limits.max_path:
-            raise ArchiveError("unsafe_path", info.filename)
+            raise ArchiveError("unsafe_path", info.filename, member=info.filename)
     if not entries:  # no file at all: checked after the directory names, as it always was
         raise ArchiveError("empty")
     directories = [stripped(info.filename.rstrip("/")) for info in directory_infos]
@@ -235,9 +257,9 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
         raise ArchiveError("too_many_files", str(len(entries)))
     for info in entries:
         if _unsafe(info.filename, limits, length=False):
-            raise ArchiveError("unsafe_path", info.filename)
+            raise ArchiveError("unsafe_path", info.filename, member=info.filename)
         if _is_special(info) and not _is_link(info):
-            raise ArchiveError("symlink", info.filename, why="special")
+            raise ArchiveError("symlink", info.filename, why="special", member=info.filename)
     _check_declared(entries, limits)
     files: dict[str, bytes] = {}
     links: dict[str, zipfile.ZipInfo] = {}
@@ -247,19 +269,19 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     for info in entries:
         name = stripped(info.filename)
         if _unsafe(name, limits) or posixpath.normpath(name) != name or name in files or name in links:
-            raise ArchiveError("unsafe_path", info.filename)
+            raise ArchiveError("unsafe_path", info.filename, member=info.filename)
         if _under(name, scope):
             # Under the scanned root, a name that differs only in case or normalisation, or that Windows renames,
             # would let an extractor install a file the scan never read; so would a name an extractor merges into the
             # root that is not under it byte for byte (`Skill/run.sh` for `skill`: the scan reads `skill/` only).
             exact = not scope or name == scope or name.startswith(scope + "/")
             if not exact or _platform_unsafe(name) or _platform_key(name) in folded:
-                raise ArchiveError("unsafe_path", f"colliding {info.filename}")
+                raise ArchiveError("unsafe_path", f"colliding {info.filename}", member=info.filename)
             folded.add(_platform_key(name))
         if _is_link(info):
             links[name] = info  # resolved below, once every regular file of the tree is read (7.2.7)
             continue
-        content, total = _read_entry(archive, info, limits, total)
+        content, total = _read_entry(archive, info, limits, total, tick)
         files[name] = content
         if _is_executable(info):
             executable.add(name)
@@ -299,7 +321,7 @@ def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], f
             content = files[target]
             total += len(content)
             if total > limits.max_uncompressed:
-                raise ArchiveError("too_large", info.filename)
+                raise ArchiveError("too_large", info.filename, member=info.filename)
             files[name] = content
             if target in executable:
                 executable.add(name)
@@ -314,7 +336,7 @@ def _follow_links(archive: zipfile.ZipFile, links: dict[str, zipfile.ZipInfo], f
             why = "directory"
         else:
             why = "dangling"
-        raise ArchiveError("symlink", info.filename, why=why)
+        raise ArchiveError("symlink", info.filename, why=why, member=info.filename)
 
 
 # 1.29.1 (item c): the most links to a directory one archive may have recorded in `directory_links`; a link past it is refused as
@@ -354,12 +376,12 @@ def _link_target(archive: zipfile.ZipFile, info: zipfile.ZipInfo, name: str, tre
     only dots and spaces other than `.` and `..`, after one leading `./` and one trailing `/` are dropped: otherwise
     `unsafe_target`. A walk that leaves `tree` at any step, even when a later segment comes back in, is `outside`."""
     if info.file_size > LINK_MAX:
-        raise ArchiveError("symlink", info.filename, why="unsafe_target")
+        raise ArchiveError("symlink", info.filename, why="unsafe_target", member=info.filename)
     raw, total = _read_entry(archive, info, limits, total)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise ArchiveError("symlink", info.filename, why="unsafe_target") from None
+        raise ArchiveError("symlink", info.filename, why="unsafe_target", member=info.filename) from None
     if text.startswith("./"):
         text = text[2:]
     if text.endswith("/"):
@@ -367,14 +389,14 @@ def _link_target(archive: zipfile.ZipFile, info: zipfile.ZipInfo, name: str, tre
     segments = text.split("/")
     if (len(raw) > LINK_MAX or not text or "\x00" in text or "\\" in text or text.startswith("/") or _DRIVE.match(text)
             or any(not segment.strip(". ") and segment not in (".", "..") for segment in segments)):
-        raise ArchiveError("symlink", info.filename, why="unsafe_target")
+        raise ArchiveError("symlink", info.filename, why="unsafe_target", member=info.filename)
     floor = len(tree.split("/")) if tree else 0
     walk = name.split("/")[:-1]
     passed: list[str] = []  # every name the text enters before its last segment: a file system reads each as a directory
     for index, segment in enumerate(segments):
         if segment == "..":
             if len(walk) <= floor:
-                raise ArchiveError("symlink", info.filename, why="outside")
+                raise ArchiveError("symlink", info.filename, why="outside", member=info.filename)
             walk.pop()
         elif segment != ".":
             walk.append(segment)
@@ -393,7 +415,7 @@ def list_zip(data: bytes, limits: ArchiveLimits = REPOSITORY_LIMITS) -> frozense
     _archive, infos = _open(data, limits)
     for info in infos:
         if _suspicious(info.filename):
-            raise ArchiveError("unsafe_path", info.filename)
+            raise ArchiveError("unsafe_path", info.filename, member=info.filename)
     all_files = [info for info in infos if not info.is_dir()]
     top = _strip_common_top([info.filename for info in all_files])
 
@@ -440,7 +462,7 @@ def _check_symlink_paths(infos: list[zipfile.ZipInfo], stripped) -> None:
             if node is None or depth > last:
                 break
             if None in node:
-                raise ArchiveError("unsafe_path", f"through a symlink {info.filename}")
+                raise ArchiveError("unsafe_path", f"through a symlink {info.filename}", member=info.filename)
 
 
 def _check_file_directory_clash(files: dict[str, bytes], directories: list[str], scope: str | None) -> None:
@@ -454,7 +476,7 @@ def _check_file_directory_clash(files: dict[str, bytes], directories: list[str],
         for depth in range(1, len(parts) + (name in directory_set)):
             prefix = "/".join(parts[:depth])
             if prefix in exact or (_under(prefix, scope) and _platform_key(prefix) in folded):
-                raise ArchiveError("unsafe_path", f"file and directory {name}")
+                raise ArchiveError("unsafe_path", f"file and directory {name}", member=name)
 
 
 def _check_declared(entries: list[zipfile.ZipInfo], limits: ArchiveLimits) -> None:
@@ -464,34 +486,138 @@ def _check_declared(entries: list[zipfile.ZipInfo], limits: ArchiveLimits) -> No
     declared = 0
     for info in entries:
         if info.file_size > limits.max_file or info.compress_size > limits.max_compressed:
-            raise ArchiveError("too_large", info.filename)
+            raise ArchiveError("too_large", info.filename, member=info.filename)
         declared += info.file_size
         if declared > limits.max_uncompressed:
             raise ArchiveError("too_large", "declared uncompressed size over the limit")
 
 
-def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limits: ArchiveLimits, total: int) -> tuple[bytes, int]:
+def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limits: ArchiveLimits, total: int,
+                tick: Callable[[int, str], None] | None = None) -> tuple[bytes, int]:
     """Reads one entry in chunks and counts the real decompressed bytes: `too_large` is raised the
     moment the entry or the running total exceeds its limit, before `zipfile` reaches the CRC check.
     `zipfile` never yields more than the declared size, so a header that understates the size ends
-    in a size or CRC mismatch, which is `bad_zip`."""
+    in a size or CRC mismatch, which is `bad_zip`. `tick` (1.33.0) is called after each chunk, outside every `except` clause,
+    so what it raises reaches the caller unchanged."""
     chunks: list[bytes] = []
     size = 0
+    if info.flag_bits & 0x1:
+        raise ArchiveError("bad_zip", info.filename, why="encrypted", member=info.filename)
     try:
-        with archive.open(info) as handle:
-            while True:
+        handle = archive.open(info)
+    except _STREAM_ERRORS as exc:
+        raise ArchiveError("bad_zip", info.filename, member=info.filename) from exc
+    with handle:
+        while True:
+            try:
                 chunk = handle.read(_CHUNK)
-                if not chunk:
-                    break
-                size += len(chunk)
-                total += len(chunk)
-                if size > limits.max_file or total > limits.max_uncompressed:
-                    raise ArchiveError("too_large", info.filename)
-                chunks.append(chunk)
-    except ArchiveError:
-        raise  # an `ArchiveError` is a `ValueError`: keep `too_large` out of the corrupt-stream clause below
-    except (zipfile.BadZipFile, RuntimeError, EOFError, ValueError, OSError, zlib.error, lzma.LZMAError) as exc:
-        # A corrupt stream surfaces as `zlib.error` (deflate), `OSError` (bzip2) or `LZMAError`, and an
-        # unsupported method as `NotImplementedError` (a `RuntimeError`): all are `bad_zip`, the one code callers catch.
-        raise ArchiveError("bad_zip", info.filename) from exc
+            except _STREAM_ERRORS as exc:
+                # A corrupt stream surfaces as `zlib.error` (deflate), `OSError` (bzip2) or `LZMAError`, and an
+                # unsupported method as `NotImplementedError` (a `RuntimeError`): all are `bad_zip`, the one code callers catch.
+                raise ArchiveError("bad_zip", info.filename, member=info.filename) from exc
+            if not chunk:
+                break
+            size += len(chunk)
+            total += len(chunk)
+            if size > limits.max_file or total > limits.max_uncompressed:
+                raise ArchiveError("too_large", info.filename, member=info.filename)
+            chunks.append(chunk)
+            if tick is not None:
+                tick(len(chunk), info.filename)
     return b"".join(chunks), total
+
+
+HEAD_SIZE = 64  # 1.33.0 (skill recall spec 8.3): the first bytes of every member of a document that SW-SKL-042 reads
+
+
+@dataclass(frozen=True)
+class Head:
+    """1.33.0 (skill recall spec 8.3): one regular entry of a zip as `read_heads` saw it: the name as stored, its first
+    `HEAD_SIZE` bytes (empty for an encrypted entry), its declared size, whether its mode is executable and whether it is
+    encrypted."""
+    name: str
+    head: bytes
+    size: int
+    executable: bool
+    encrypted: bool
+
+
+def _regular(infos: list[zipfile.ZipInfo]) -> list[zipfile.ZipInfo]:
+    return [info for info in infos if not info.is_dir() and not _is_special(info)]
+
+
+def _no_repeat(infos: list[zipfile.ZipInfo]) -> None:
+    """1.33.0 (skill recall review r1 F10): a name stored twice is `unsafe_path`, as `unpack_zip` refuses it: `zipfile` reads the
+    last of two entries of one name, another extractor the first, so the bytes judged would not be the bytes used."""
+    seen: set[str] = set()
+    for info in infos:
+        if info.filename in seen:
+            raise ArchiveError("unsafe_path", info.filename, member=info.filename)
+        seen.add(info.filename)
+
+
+def read_directory(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS) -> tuple[Head, ...]:
+    """1.33.0 (skill recall spec 8.3, review r1 F19): the regular entries of a zip held in memory as its central directory lists
+    them (names as stored, declared sizes, modes, the encryption flag), with `head` empty: no entry is opened, so an honestly
+    named plain archive is judged from its directory alone. Only the whole-archive bounds of `_open` apply. Raises
+    `ArchiveError` as `_open` does."""
+    _archive, infos = _open(data, limits)
+    return tuple(Head(info.filename, b"", info.file_size, _is_executable(info), bool(info.flag_bits & 0x1))
+                 for info in _regular(infos))
+
+
+def read_heads(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, size: int = HEAD_SIZE, *,
+               tick: Callable[[int, str], None] | None = None) -> tuple[Head, ...]:
+    """1.33.0 (skill recall spec 8.3): the first `size` bytes of every regular entry of a zip held in memory, in directory order,
+    names as stored. The whole-archive bounds of `_open` apply and `max_files`; no entry is read past `size` bytes, so a member
+    of any declared size costs at most `size` decompressed bytes. Directory entries, links and special entries are left out.
+    Raises `ArchiveError` as `_open` does, `too_many_files` past `max_files`, and `unsafe_path` for a name stored twice. `tick`
+    is called `tick(size, name)` before each entry is opened."""
+    archive, infos = _open(data, limits)
+    entries = _regular(infos)
+    if len(entries) > limits.max_files:
+        raise ArchiveError("too_many_files", str(len(entries)))
+    _no_repeat(entries)
+    heads: list[Head] = []
+    for info in entries:
+        if tick is not None:
+            tick(size, info.filename)
+        if info.flag_bits & 0x1:
+            heads.append(Head(info.filename, b"", info.file_size, _is_executable(info), True))
+            continue
+        try:
+            with archive.open(info) as handle:
+                head = handle.read(size)
+        except _STREAM_ERRORS as exc:
+            raise ArchiveError("bad_zip", info.filename, member=info.filename) from exc
+        heads.append(Head(info.filename, head, info.file_size, _is_executable(info), False))
+    return tuple(heads)
+
+
+def read_named(data: bytes, names: tuple[str, ...], limits: ArchiveLimits = DEFAULT_LIMITS, *,
+               tick: Callable[[int, str], None] | None = None) -> dict[str, bytes]:
+    """1.33.0 (skill recall spec 8.3): the bytes of the named regular entries (names as stored) of a zip held in memory, each
+    read in chunks under `max_file` and all of them together under `max_uncompressed`; a name the archive does not hold is left
+    out. Raises `ArchiveError`: `too_large` past a bound, `bad_zip` (`why="encrypted"` for an encrypted entry) for a stream
+    that does not read, `unsafe_path` for a wanted name stored twice. `tick` as for `unpack_zip`."""
+    archive, infos = _open(data, limits)
+    wanted = set(names)
+    chosen = [info for info in _regular(infos) if info.filename in wanted]
+    _no_repeat(chosen)
+    found: dict[str, bytes] = {}
+    total = 0
+    for info in chosen:
+        if info.file_size > limits.max_file:
+            raise ArchiveError("too_large", info.filename, member=info.filename)
+        found[info.filename], total = _read_entry(archive, info, limits, total, tick)
+    return found
+
+
+def zip_prefix(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS) -> int:
+    """1.33.0 (skill recall spec 8.1): how many bytes stand before the zip data of `data` (0 for a zip that starts at its first
+    byte): the smallest local header offset of its entries, or the offset `zipfile` computed for an archive with no entry.
+    Raises `ArchiveError` as `_open` does."""
+    archive, infos = _open(data, limits)
+    if infos:
+        return min(info.header_offset for info in infos)
+    return max(0, getattr(archive, "start_dir", 0))
