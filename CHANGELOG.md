@@ -14,7 +14,7 @@ Rules version 2026.12.7 (72 rules). Two skill rules are added, SW-SKL-041 (Pytho
 
 ### Measurement
 
-- The four Trail of Bits skills are a design target since 2026-12-04: their set's role in `benchmarks/manifest.json` is `target`, so the manifest hash changes once and `changelog-lines` prints the sets-changed line. `rule_benchmark.py` gains `--expect-found SET=SEVERITY`, records a `ContentLimit` as `content_limit`, and reads a private set by counts only. `measured_sets.py` gains the design `structural`, the status `verified` (structural rules only, granted by the owner's own message) and a block per reason in each record of the two rules.
+- The four Trail of Bits skills are a design target since 2026-12-04: their set's role in `benchmarks/manifest.json` is `target`, so the manifest hash changes once and `changelog-lines` prints the sets-changed line. `rule_benchmark.py` gains `--expect-found SET=SEVERITY` and `SET/ITEM=SEVERITY` (repeated and combined, every expectation must hold, an unknown set or item an error), records a `ContentLimit` as `content_limit`, and reads a private set by counts only. `measured_sets.py` gains the design `structural`, the status `verified` (structural rules only, granted by the owner's own message) and a block per reason in each record of the two rules.
 
 ### Fixes
 

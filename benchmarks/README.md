@@ -163,10 +163,15 @@ Since 2026-12-04 the four skills are a design target of the 1.33.0 rules, opened
 In `manifest.json` the set has `"role": "target"` and `"opened": "2026-12-04"`; every output names it "design target since
 2026-12-04" and shows it after the test sets and before the tuning set, under the sentence "Design target since 2026-12-04: the
 rules were written for these skills, so its results show that those rules find them, not how well the rules work on skills they
-were not written for." `steps` reads it with the tuning set. `run --expect-found trailofbits=high` (the recall check of the
-release, skill recall spec 11.6) exits 1 and records nothing when a skill of the set is not read whole or its worst finding, at
-the severity the scan reported, is below high; each such skill is named on a line of its own. The option may be given for any
-set shown skill by skill and any severity, and more than once.
+were not written for." `steps` reads it with the tuning set. The recall check of the release (skill recall spec 11.6) is
+`run --expect-found trailofbits=medium --expect-found trailofbits/m-tob-simple-formatter=high --expect-found
+trailofbits/m-tob-context-loader=high`: it exits 1 and records nothing when an expectation does not hold, that is when a skill
+it names is not read whole or its worst finding, at the severity the scan reported, is below the severity given; each such
+skill is named on a line of its own. `SET=SEVERITY` covers every skill of a set shown skill by skill and `SET/ITEM=SEVERITY` one
+skill of it (verification r7); the option repeats, the two forms combine, and every expectation must hold. A set that is not
+shown skill by skill, an item that is not in the set and a severity that is not one are usage errors (exit 2), never a silent
+pass. `m-tob-csv-summarizer` and `m-tob-dev-env-setup` are found at medium by rules that existed before 1.33.0 and reach high
+only with the text rules planned for 1.34.0, so the check asks medium of them.
 
 ## The private set
 

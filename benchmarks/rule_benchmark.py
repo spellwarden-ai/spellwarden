@@ -2308,26 +2308,36 @@ def command_fetch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     return 0
 
 
-def parse_expect_found(values: list[str], manifest: Manifest) -> list[tuple[str, str]]:
-    """`--expect-found SET=SEVERITY` (1.33.0, skill recall spec 11.6, D18): each a per-item set of the manifest and a severity
-    of the scanner; anything else is a usage error."""
-    expected = []
+def parse_expect_found(values: list[str], manifest: Manifest) -> list[tuple[str, str | None, str]]:
+    """`--expect-found SET=SEVERITY` (1.33.0, skill recall spec 11.6, D18) and `SET/ITEM=SEVERITY` (verification r7, the
+    orchestrator's decision): each a per-item set of the manifest, optionally one item of that set, and a severity of the
+    scanner, as `(set, item or None, severity)`. The flag repeats and the two forms combine; every expectation must hold. A set
+    that is not shown skill by skill, an item that is not in the set and a severity that is not one are usage errors, never a
+    silent pass."""
+    expected: list[tuple[str, str | None, str]] = []
     for value in values:
-        set_id, _, severity = value.partition("=")
+        target, _, severity = value.partition("=")
+        set_id, slash, item_id = target.partition("/")
         if severity not in SEVERITY_RANK:
             raise BenchmarkError("usage", f"--expect-found {value}: the severity must be one of {', '.join(SEVERITY_RANK)}")
         if manifest.sets.get(set_id, {}).get("report") != PER_ITEM:
             raise BenchmarkError("usage", f"--expect-found {value}: {set_id} is not a set of the manifest shown skill by skill")
-        expected.append((set_id, severity))
+        if slash and not any(item.get("set") == set_id and item.get("id") == item_id for item in manifest.items):
+            raise BenchmarkError("usage", f"--expect-found {value}: {item_id or '(empty)'} is not an item of the set {set_id}")
+        expected.append((set_id, item_id if slash else None, severity))
     return expected
 
 
-def expectation_lines(entry: dict, expected: list[tuple[str, str]]) -> list[str]:
-    """One line per skill of an `--expect-found` set that was not read whole or whose worst finding (the severity the scan
-    reported, not the rule's registered one) is below the severity expected."""
+def expectation_lines(entry: dict, expected: list[tuple[str, str | None, str]]) -> list[str]:
+    """One line per expectation and skill of an `--expect-found` set (or the one item named) that was not read whole or whose
+    worst finding (the severity the scan reported, not the rule's registered one) is below the severity expected. An item named
+    that the measurement does not hold (not fetched) is a line too, never a pass."""
     lines = []
-    for set_id, severity in expected:
-        for item_id, stratum in _per_item_ids(entry["sets"][set_id]):
+    for set_id, only, severity in expected:
+        listed = [(item_id, stratum) for item_id, stratum in _per_item_ids(entry["sets"][set_id]) if only in (None, item_id)]
+        if only is not None and not listed:
+            lines.append(f"{set_id} {only}: not measured, expected {severity}")
+        for item_id, stratum in listed:
             if item_id in stratum["unread"]:
                 lines.append(f"{set_id} {item_id}: not read whole ({stratum['unread'][item_id]}), expected {severity}")
                 continue
@@ -2625,7 +2635,7 @@ def parser() -> argparse.ArgumentParser:
     run = commands.choices["run"]
     run.add_argument("--offline", action="store_true")
     run.add_argument("--expect-version", default=None)
-    run.add_argument("--expect-found", action="append", default=[], metavar="SET=SEVERITY")
+    run.add_argument("--expect-found", action="append", default=[], metavar="SET[/ITEM]=SEVERITY")
     run.add_argument("--verify", type=Path, default=None)
     run.add_argument("--entry-out", type=Path, default=None)
     run.add_argument("--record", type=Path, default=None)

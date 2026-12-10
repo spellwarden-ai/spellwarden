@@ -2257,3 +2257,43 @@ def test_the_readme_says_the_trail_of_bits_skills_are_a_design_target_right_abov
     bench = (BENCHMARKS / "README.md").read_text(encoding="utf-8")
     assert "| `trailofbits` | design target since 2026-12-04, shown skill by skill |" in bench
     assert rb.load_manifest(BENCHMARKS / "manifest.json").sets["trailofbits"]["opened"] == "2026-12-04"
+
+
+def test_expect_found_per_item_form_combines_with_the_set_form_and_every_expectation_must_hold(prepared, capsys):
+    """Verification r7 (the orchestrator's decision): `--expect-found SET/ITEM=SEVERITY` names one item of a per-item set; it
+    repeats and combines with `SET=SEVERITY`, and every expectation must hold."""
+    builder = _expect_builder()
+    write_manifest(prepared, target_document(builder))
+    builder.fill(rb.Cache(prepared / "cache"))
+    both = ("--expect-found", "tob=medium", "--expect-found", "tob/m-tob-high=high")
+    assert rb.main(_run_args(prepared, "--offline", *both), environ={}) == 0
+    assert "--expect-found" not in capsys.readouterr().out
+    assert rb.main(_run_args(prepared, "--offline", *both, "--expect-found", "tob/m-tob-medium=high"), environ={}) == 1
+    out = capsys.readouterr().out.split("--expect-found is not met:")[1]
+    assert "  tob m-tob-medium: found only at medium, expected high\n" in out and "m-tob-high:" not in out
+    assert rb.main(_run_args(prepared, "--offline", "--expect-found", "tob/m-tob-high=critical"), environ={}) == 1
+    assert "  tob m-tob-high: found only at high, expected critical\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value, message", [
+    ("tob/m-tob-nothing=high", "m-tob-nothing is not an item of the set tob"),
+    ("tob/m-alpha-1=high", "m-alpha-1 is not an item of the set tob"),
+    ("tob/=high", "(empty) is not an item of the set tob"),
+    ("nothing/m-tob-high=high", "nothing is not a set of the manifest shown skill by skill"),
+    ("alpha/m-alpha-1=high", "alpha is not a set of the manifest shown skill by skill"),
+    ("tob/m-tob-high=severe", "the severity must be one of"),
+])
+def test_expect_found_per_item_refuses_an_unknown_set_or_item(prepared, capsys, value, message):
+    """An unknown set or item id is a usage error (exit 2), never a silent pass."""
+    builder = _expect_builder()
+    write_manifest(prepared, target_document(builder))
+    builder.fill(rb.Cache(prepared / "cache"))
+    assert rb.main(_run_args(prepared, "--offline", "--expect-found", value), environ={}) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_expect_found_names_an_item_the_measurement_does_not_hold():
+    """An item of the manifest that the entry does not hold (its source not fetched) is a line, never a pass."""
+    entry = {"sets": {"tob": {"strata": {"tob": {"unread": {}, "outcomes": {"m-tob-high": "high"}}}}}}
+    assert rb.expectation_lines(entry, [("tob", "m-tob-gone", "high")]) == ["tob m-tob-gone: not measured, expected high"]
+    assert rb.expectation_lines(entry, [("tob", "m-tob-high", "high"), ("tob", None, "medium")]) == []
