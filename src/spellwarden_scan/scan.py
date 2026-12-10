@@ -120,25 +120,28 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
 
 def read_both(rule: Rule, own: Rule, view: Package, time_meter: Meter | None = None) -> Rule:
     """D55 with the security review of fold 6: `rule` (the whole pipeline on the package: `read_through`, `graded`) with a
-    detector that yields its findings on the package unchanged, then the findings of `own` on `view` (`Package.utf8_view`: the
-    UTF-8 reading of each file decoded through a UTF-16 or UTF-32 byte order mark) that stand in one of those files at a line
-    where the rule has none yet. `own` is the rule as it reads that view alone, graded against the view's own Markdown when
-    the rule is graded (second security review of fold 6): a finding is never lowered by context of the other reading, and
-    the view's findings never pass through `read_through`'s line mapping. The two readings of such a file are each what some
-    reader sees, so their findings are joined, toward reporting."""
+    detector that yields its findings on the package unchanged, then the findings of `own` on `view` (`Package.second_view`:
+    the other reading of each file that starts with a UTF-16 or UTF-32 byte order mark) that stand in one of those files at a
+    line where the rule has no finding as severe yet (verification r6 Z14: a finding lowered in one reading never hides a more
+    severe one of the other). `own` is the whole pipeline as it reads that view alone (verification r6 Z1: through the view's
+    own normalising views, `read_through`, as 1.32.0 read such a file), graded against the view's own Markdown when the rule
+    is graded (second security review of fold 6): a finding is never lowered by context of the other reading. The two
+    readings of such a file are each what some reader sees, so their findings are joined, toward reporting."""
     paths = frozenset(unit.path for unit in view.text_files)
 
     def detect(subject: Package) -> Iterator[Finding]:
-        seen: set[tuple[str, int | None]] = set()
+        seen: dict[tuple[str, int | None], int] = {}  # the most severe rank found at each line
         for finding in rule.detect(subject):
-            seen.add((finding.location.path, finding.location.line))
+            key = (finding.location.path, finding.location.line)
+            seen[key] = min(seen.get(key, len(SEVERITY_RANK)), SEVERITY_RANK[finding.severity])
             yield finding
         if time_meter is not None:
             time_meter.check()
         for finding in own.detect(view):
             key = (finding.location.path, finding.location.line)
-            if key[0] in paths and key not in seen:
-                seen.add(key)
+            rank = SEVERITY_RANK[finding.severity]
+            if key[0] in paths and rank < seen.get(key, len(SEVERITY_RANK)):
+                seen[key] = rank
                 yield finding
 
     return dataclasses.replace(rule, detect=detect)
@@ -260,7 +263,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                         for rule in ordered)
     try:
         views = package.views(steps) if steps else ()
-        utf8 = package.utf8_view()
+        second = package.second_view()
+        second_views = second.views(steps) if second is not None and steps else ()
     except TimeLimit as exc:
         raise _outer_limit(exc, package.member_units) from None
     raw = ordered
@@ -270,11 +274,15 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
     ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
                     for rule in ordered)
-    if utf8 is not None:  # D55, security review of fold 6: a file read through a wide byte order mark is read as UTF-8 too,
-        # each reading graded against its own Markdown
-        ordered = tuple(read_both(rule, graded(base, utf8, max_per_rule) if base.id in graded_ids and not is_org_rule(base)
-                                  else base, utf8, time_meter)
-                        for rule, base in zip(ordered, raw, strict=True))
+    if second is not None:  # D55, security review of fold 6: a file with a wide byte order mark is read both ways, each
+        # reading through its own normalising views (verification r6 Z1) and graded against its own Markdown
+
+        def own(base: Rule) -> Rule:
+            rule = (read_through(base, second, second_views, time_meter) if second_views and base.id in NORMALISED_RULES
+                    else base)
+            return graded(rule, second, max_per_rule) if base.id in graded_ids and not is_org_rule(base) else rule
+
+        ordered = tuple(read_both(rule, own(base), second, time_meter) for rule, base in zip(ordered, raw, strict=True))
     if time_meter is not None:
         time_meter.stage = "judging"
     try:

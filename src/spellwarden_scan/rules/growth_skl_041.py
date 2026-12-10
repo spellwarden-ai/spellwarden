@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator
 from spellwarden_scan import bytecode
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, split_lines
 
 RULE_ID = "SW-SKL-041"
 TITLE = "Python bytecode that can run instead of, or without, the shipped source"
@@ -61,6 +61,9 @@ def package_makes_loadable(package: Package) -> bool:
         for line in unit.lines:
             if bytecode.keeps_stale(line):
                 return True
+        # verification r6 Z8: the second reading of a file with a wide byte order mark, which a shell runs as well
+        if any(bytecode.keeps_stale(line) for line in split_lines(package.second_readings.get(unit.path, ""))):
+            return True
     return False
 
 

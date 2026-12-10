@@ -132,6 +132,11 @@ INLINE = {
     ("containers", 're.fullmatch(r"[0-9A-Fa-f]{2}"'): "a percent escape is two hex digits (format)",
     ("package", "^(`{3,}(?=[^`]*$)|~{3,})"): "a Markdown fence opens with three or more (CommonMark, format)",
     ("package", "^(`{3,}|~{3,})$"): "the same for a closing fence",
+    # verification r6 Z9 (the patch round's reading table)
+    ("package", 'content[257:262] == b"ustar"'): "the ustar header's magic (format)",
+    ("package", 'b"\\x00" not in content[:80].partition(b"\\n")[0]'): "bash's own test of a script: the first line of its "
+                                                                     "80-byte sample holds no NUL (format)",
+    ("package", '+ "]{4,}")'): "four characters of two ASCII bytes each: ASCII text read as UTF-16 (a definition)",
 }
 # the archive reader's limits are built from these constants when the module loads
 LIMIT_FIELDS = {"CONTAINER_MAX": "max_compressed", "EXPANDED_MAX": "max_uncompressed", "MEMBERS_MAX": "max_files",

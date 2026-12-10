@@ -16,7 +16,8 @@ from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (r
 from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
+from spellwarden_scan.package import (
+    CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind, without_ascii_pairs)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -222,9 +223,16 @@ def _names_each(line: str, hidden: list[str]) -> bool:
 def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
+        # verification r6 Z9: in a damaged reading (`Package.damaged_paths`: bytes of another encoding or binary data read as
+        # UTF-8, or ASCII read as UTF-16) characters of the first plane arise by chance from the decoding; only a tag or other
+        # character beyond it, which no such chance makes, is judged there
+        damaged = unit.path in package.damaged_paths
+        utf16 = unit.path in package.utf16_paths
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
-            hidden = hidden_characters(text)
+            hidden = hidden_characters(without_ascii_pairs(text) if utf16 else text)  # ASCII text read as UTF-16
+            if hidden and damaged:
+                hidden = [char for char in hidden if char > "\uffff"]
             if not hidden:
                 continue
             if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
@@ -1587,6 +1595,10 @@ def _skl_010(package: Package) -> Iterator[Finding]:
             seen.add(binary.path)
     for text in package.text_files:
         if text.path.lower().endswith(_BINARY_EXTENSIONS) or text.head.startswith(_MAGIC):
+            seen.add(text.path)
+        # verification r6 (OQ-V6-1): a file listed executable that 1.32.0's text test held as binary is read as text since
+        # D55 and keeps the finding 1.32.0 gave it
+        elif text.path in package.held_binary and text.path in package.executable_paths:
             seen.add(text.path)
     for path in sorted(seen):
         yield _finding("SW-SKL-010", "medium", TITLES["SW-SKL-010"], path, None, path, evidence=path)

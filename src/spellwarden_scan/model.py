@@ -228,7 +228,8 @@ class LintNote(_Model):
 @dataclass(frozen=True, slots=True)
 class ScanNotice(_Model):
     """1.33.0 (skill recall spec 7.4, 8.3a, D41): a notice the engine gives about a package it judged, never a finding:
-    `code` is `bytecode_not_judged`, `archive_members_not_read` or `document_text_not_read` (D41);
+    `code` is `bytecode_not_judged`, `archive_members_not_read`, `document_text_not_read` (D41) or `binary_named_as_text`
+    (verification r6 Z9);
     `path` the file it concerns (a package path, never an internal path) or ""; `message` plain text."""
     code: str
     path: str
