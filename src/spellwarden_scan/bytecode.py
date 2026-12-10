@@ -404,6 +404,14 @@ def release_of(magic: int) -> tuple[int, int] | None:
     return MAGIC_RELEASES.get(magic)
 
 
+def compiled_by_magic(data: bytes) -> bool:
+    """Verification r6 OQ-V6-2 (the orchestrator's decision, pending owner confirmation): whether a file that is no `.pyc` is
+    compiled Python all the same: a magic number of a release this scanner judges, `\\r\\n`, and a flags word CPython accepts
+    (0, 1 or 3). `python3 file` runs any file that starts so, whatever its name (CPython's `maybe_pyc_file`)."""
+    header = read_header(data)
+    return header is not None and release_of(header.magic) is not None and header.flags in (0, 1, 3)
+
+
 def old_magic(magic: int) -> bool:
     """A magic of CPython 2 or 3.0 to 3.6: no PEP 552 header, judged by SW-SKL-010 only (spec 7.4.2)."""
     return any(magic in span for span in _OLD_MAGIC)
@@ -1214,9 +1222,10 @@ def by_path_source(path: str, paths: frozenset[str], folded: dict[str, str] | No
 #   and each has one purpose);
 #   `Set-ItemProperty` with `LastWriteTime` on the same line; `[IO.File]::SetLastWriteTime`; an assignment to `.LastWriteTime`
 #   (`(Get-Item f).LastWriteTime = ...`); `SetFileTime`;
-# - or a `.pyc` named in a command (`runs_pyc`): a `.pyc` file's name with no glob character, anywhere; a `.pyc`, the word
-#   `pyc` or a `__pycache__` path on a line that runs or loads Python (`python`, `pypy`, `py`, `runpy`, `importlib`, `imp.`,
-#   `marshal`, `exec(`); `SourcelessFileLoader` or `pycache_prefix` alone.
+# - or a `.pyc` named in a command (`runs_pyc`): a `.pyc` file's name with no glob character in it, anywhere; a word ending
+#   `.pyc` or a `__pycache__` path part in the same command as a word that runs or loads Python, written in lower case
+#   (`python`, `pypy`, `py`, `runpy`, `importlib`, `imp.`, `marshal`, `exec(`; verification r6 Z12: a command ends at `|`, `&`
+#   or the closing backtick of a Markdown code span); `SourcelessFileLoader` or `pycache_prefix` alone.
 # Extraction and copies that keep times (`tar -x`, `unzip`, `cp -p`, `rsync -t`) are not in it (plan P-row on D48): after
 # extraction a planted cache whose recorded time matches its source is no longer stale, so reason B judges it; before
 # extraction the archive's files are shipped, and the shipped keep applies.
@@ -1229,8 +1238,8 @@ _TIME_SETTERS = re.compile(r"(?<![a-z-])[lf]?utime|\bgit(?:\s+|-)restore-mtime\b
 # (a command word, what must follow it, what ends its reach): `touch` with a time option before the next `|`, `;` or `&` of
 # the line; `Set-ItemProperty` with `LastWriteTime` anywhere after it on the line (no length bound: verification r5 Y26)
 _SETTER_WINDOWS = (
-    (re.compile(_WORD_START + r"touch(?:\.exe)?(?=\s)", re.IGNORECASE),
-     re.compile(r"\s(?:--date\b|--reference\b|-[A-Za-z]*[dtr])"), re.compile(r"[|;&]")),
+    (re.compile(_WORD_START + r"touch(?:\.exe)?(?=[\s\"'])", re.IGNORECASE),  # verification r6 Z15: also `["touch", "-d", ...]`
+     re.compile(r"[\s\"'](?:--date\b|--reference\b|-[A-Za-z]*[dtr])"), re.compile(r"[|;&]")),
     (re.compile(r"\bSet-ItemProperty\b", re.IGNORECASE), re.compile(r"\bLastWriteTime(?:Utc)?\b", re.IGNORECASE), None),
 )
 
@@ -1259,9 +1268,13 @@ def _followed(line: str, word: re.Pattern, follow: re.Pattern, stop: re.Pattern 
     return False
 
 
-_PYC_WORD = re.compile(r"(?i:\bpyc\b|__pycache__)")
-_RUNS_PYTHON = re.compile(r"(?i)(?<![\w.-])(?:python[\d.]*|pypy[\d.]*|py)(?:\.exe)?(?![\w-])|\brunpy\b|\bimportlib\b"
+# verification r6 Z12: a `__pycache__` path part (`__pycache__/`, `__pycache__\\`) or a word ending `.pyc`, in the same command
+# as a word that runs or loads Python (in lower case: prose says "Python"); a command ends at `|`, `&` or the closing backtick
+# of a Markdown code span (`;` does not end one: `for f in __pycache__/*; do python3 "$f"; done` is one loop)
+_PYC_WORD = re.compile(r"(?i:__pycache__[/\\]|\.pyc\b)")
+_RUNS_PYTHON = re.compile(r"(?<![\w.-])(?:python[\d.]*|pypy[\d.]*|py)(?:\.exe)?(?![\w-])|\brunpy\b|\bimportlib\b"
                           r"|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
+_COMMAND_END = re.compile(r"[|&]|(?<=\S)`(?!\w)")
 _LOADER = re.compile(r"\bSourcelessFileLoader\b|(?i:pycache_prefix)")
 # a word of a command line ending in `.pyc` or `.py` (not `.pyc.bak`, not `.pyx`): what it names, globs included; a match starts
 # only where a word starts, so a long word costs one pass
@@ -1284,7 +1297,7 @@ def _names(line: str, extension: str) -> list[str]:
             continue
         word = match.group(0).replace("\\", "/")
         base = word.rpartition("/")[2]
-        if len(base) > 3 + len(extension) and not _GLOB.search(word):
+        if len(base) > 3 + len(extension) and not _GLOB.search(base):  # verification r6 Z7: `${CLAUDE_PLUGIN_ROOT}/x.pyc`
             out.append(base.lower())
     return out
 
@@ -1296,7 +1309,7 @@ def runs_pyc(line: str) -> bool:
         return False
     if _LOADER.search(line) is not None or _names(line, "c"):
         return True
-    return _PYC_WORD.search(line) is not None and _RUNS_PYTHON.search(line) is not None
+    return any(_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None for part in _COMMAND_END.split(line))
 
 
 def keeps_stale(line: str) -> bool:
@@ -1385,12 +1398,16 @@ def _readable_here(text: str, tick: Tick | None = None) -> bool:
     return True
 
 
+_LINE_ENDS = re.compile(rb"(?<=\n)|(?<=\r)(?!\n)")
+
+
 def _decoded(source: bytes) -> str | None:
     """The source as CPython's compiler reads it: decoded by its coding line, with `\\r\\n` and a lone `\\r` read as line ends
     (`importlib.util.decode_source`; verification r5 Y22). None when it does not decode (verification r5 Y19: a codec such as
     `undefined` raises a plain `UnicodeError`): the source then vouches for nothing."""
     try:
-        encoding, _lines = tokenize.detect_encoding(io.BytesIO(source).readline)
+        lines = iter(_LINE_ENDS.split(source))  # verification r6 Z17: a lone `\r` ends a line for the coding line too
+        encoding, _lines = tokenize.detect_encoding(lambda: next(lines, b""))
         return io.IncrementalNewlineDecoder(None, True).decode(source.decode(encoding), final=True)
     except (SyntaxError, LookupError, UnicodeError, ValueError):
         return None

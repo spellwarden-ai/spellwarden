@@ -154,7 +154,8 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     git_listed = listed_by_git
     entries, links, large = _entries(root, listed, platform, notices, errors)
     found = _narrowed(root, prefix, entries, links, large, notices, errors, settings, platform=platform, skipped=skipped)
-    listing = cache_listing(root, found.entries, git=git_listed, links=found.links)
+    walked = [path for path in skipped if path.rpartition("/")[2] == "__pycache__"]  # verification r6 Z5
+    listing = cache_listing(root, found.entries, git=git_listed, links=found.links, pycache=walked)
     refused = tuple(notice for notice in listing.refused if _selected(notice.path, settings))
     return replace(found, caches=tuple(entry for entry in listing.entries if _selected(entry.path, settings)),
                    git_listed=git_listed, errors=found.errors + refused,
@@ -236,9 +237,11 @@ class CacheListing:
 _LINK_WAY_OUT = ("remove the link or replace it with a copy, or leave it out with `exclude` in .spellwarden/config.yml")
 
 
-def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: Sequence[LinkEntry] = ()) -> CacheListing:
-    """1.33.0 (skill recall spec 7.9): the `.pyc` files of the `__pycache__` directory beside each listed `.py` file (one level),
-    and, with `git`, the `.pyc` files directly in each directory holding a listed file that the listing left out (ignored).
+def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: Sequence[LinkEntry] = (),
+                  pycache: Sequence[str] = ()) -> CacheListing:
+    """1.33.0 (skill recall spec 7.9, verification r6 Z5): the `.pyc` files of the `__pycache__` directory of every directory
+    that holds a listed file or is an ancestor of one, and of each `__pycache__` a walk passed (`pycache`), and, with `git`,
+    the `.pyc` files directly in each directory holding a listed file that the listing left out (ignored).
     Never below a skipped directory; a file over `FILE_MAX` is named in `too_large` (agent content left unread is an error,
     README "Limits"). `entries` and `links` are the listing's own files and links (a link it lists is handled as 1.32.0
     handles it).
@@ -257,10 +260,17 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
         if _skipped_below(path):
             continue
         parent = path.rpartition("/")[0]
-        if path.endswith(".py"):
-            directories[(parent + "/" if parent else "") + "__pycache__"] = True
+        here = parent
+        while (here + "/" if here else "") + "__pycache__" not in directories:  # verification r6 Z5: and every ancestor's
+            directories[(here + "/" if here else "") + "__pycache__"] = True
+            if not here:
+                break
+            here = here.rpartition("/")[0]
         if git:
             directories.setdefault(parent, True)
+    for directory in pycache:
+        if not _skipped_below(directory):
+            directories[directory] = True
     caches: list[FileEntry] = []
     large: list[str] = []
     targets: dict[str, str] = {}

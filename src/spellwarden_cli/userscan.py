@@ -753,8 +753,9 @@ class _Home:
             prefix = f"{shown}/{below}/" if below else f"{shown}/"
             kept = []
             for name in sorted(directories):
-                if name == "__pycache__" and any(item.endswith(".py") for item in names):
-                    # 1.33.0 (skill recall spec 7.9): its `.pyc` files, one level, judged and never hashed. A linked one is
+                if name == "__pycache__":
+                    # 1.33.0 (skill recall spec 7.9; verification r6 Z5: every `__pycache__` of the skill, not only one beside a
+                    # `.py` file): its `.pyc` files, one level, judged and never hashed. A linked one is
                     # read through when its target stays inside the skill, since CPython loads what it holds; one that leaves
                     # the skill is the error `unreadable`, as another linked directory of a skill is (verification r2, V1)
                     linked = self.cache_directory(os.path.join(directory, name), real, prefix + name)

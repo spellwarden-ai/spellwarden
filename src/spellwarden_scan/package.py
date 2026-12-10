@@ -591,6 +591,8 @@ class Package:
                 judge(path, *is_candidate)
             elif path.lower().endswith(".pyc"):
                 by_path.append(path)
+            elif bytecode.compiled_by_magic(content):  # OQ-V6-2: CPython runs any file whose first bytes are its magic number
+                judge(path, "sourceless", None)
             flat = None
             if path.lower().endswith(containers.FLAT_DOCUMENT_EXTENSIONS):  # verification r3 W25: a flat OpenDocument file
                 if meter is not None:

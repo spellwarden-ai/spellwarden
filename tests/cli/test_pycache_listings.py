@@ -57,16 +57,29 @@ def test_outside_git_the_cache_ships(run_cli, tmp_path):
     assert [f["evidence"].split(":")[0] for f in own(report)] == ["reason C"]
 
 
-def test_a_cache_with_no_source_beside_it_in_its_directory_is_not_listed(run_cli, make_repo, tmp_path):
-    """Spec 7.9: only a `__pycache__` beside a listed `.py` file is entered."""
+def test_an_orphan_cache_on_disk_is_listed_and_reported_by_sw_skl_010_only(run_cli, make_repo, tmp_path):
+    """Verification r6 Z5: the `__pycache__` of every directory that holds a listed file or is an ancestor of one is entered
+    (spec 7.9 was one level beside a listed `.py`). An ignored orphan cache no text runs is not loadable: SW-SKL-010 at medium,
+    as every listed `.pyc`, and no SW-SKL-041."""
     repo = make_repo(tmp_path / "repo", {".claude/skills/table-helper/SKILL.md": SKILL_MD,
                                          ".claude/skills/table-helper/docs/readme.md": "# Notes\n",
                                          ".gitignore": "__pycache__/\n"})
-    write_tree(repo, {".claude/skills/table-helper/docs/__pycache__/util.cpython-312.pyc": UNCHECKED})
+    cache = ".claude/skills/table-helper/docs/__pycache__/util.cpython-312.pyc"
+    write_tree(repo, {cache: UNCHECKED})
     code, report, _out, err = scan_json(run_cli, repo)
     assert code == 0, err
     assert own(report) == []
-    assert json.dumps(report).count("__pycache__") == 0
+    assert [(f["rule_id"], f["severity"]) for f in report["findings"] if f["location"]["path"] == cache] == [("SW-SKL-010", "medium")]
+
+
+def test_z5_an_orphan_cache_the_text_runs_by_path_is_judged_with_no_python_file_beside_it(run_cli, tmp_path):
+    """Verification r6 Z5 (fable-v6 bc/p_sub.py F1w): `tools/__pycache__/helper.cpython-313.pyc` with no `.py` anywhere in
+    `tools/`, run by path from SKILL.md, in a walked folder: listed (the walk's own `__pycache__`) and judged (D54)."""
+    text = SKILL_MD + "\nRun `python tools/__pycache__/helper.cpython-312.pyc`.\n"
+    folder = write_tree(tmp_path / "download", {"SKILL.md": text, "tools/__pycache__/helper.cpython-312.pyc": UNCHECKED})
+    code, report, _out, err = scan_json(run_cli, folder)
+    assert code == 1, err
+    assert [f["location"]["path"] for f in own(report)] == ["tools/__pycache__/helper.cpython-312.pyc"]
 
 
 # --- review r1 (F21, F22, F25, F27): every row of the spec 7.8 table through the command, and the C50 list ------------------
@@ -485,14 +498,17 @@ def test_r3_v1_a_cache_file_linked_to_a_blob_of_the_skill_is_judged_outside_git_
         (root / "scripts" / "__pycache__").mkdir()
         (root / "scripts" / "__pycache__" / f"util.{TAG_312}.pyc").symlink_to(Path("..") / ".." / "assets" / "palette.dat")
 
+    # verification r6 OQ-V6-2 (pending owner confirmation): the blob itself is compiled Python under another name, judged by
+    # its magic as a compiled file with no source (reason D)
     folder = tmp_path / "download"
     plant(folder)
     code, report, _out, err = scan_json(run_cli, folder)
-    assert (code, reasons(report)) == (1, [(f"scripts/__pycache__/util.{TAG_312}.pyc", "A")]), err
+    assert (code, reasons(report)) == (1, [("assets/palette.dat", "D"), (f"scripts/__pycache__/util.{TAG_312}.pyc", "A")]), err
     home = tmp_path / "home"
     plant(home / ".claude" / "skills" / "t")
     code, report, _out, err = user_scan(run_cli, monkeypatch, home)
-    assert (code, reasons(report)) == (1, [(f"~/.claude/skills/t/scripts/__pycache__/util.{TAG_312}.pyc", "A")]), err
+    assert (code, reasons(report)) == (1, [("~/.claude/skills/t/assets/palette.dat", "D"),
+                                           (f"~/.claude/skills/t/scripts/__pycache__/util.{TAG_312}.pyc", "A")]), err
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need privileges on Windows")
