@@ -258,7 +258,6 @@ BINARY_NAMES = (".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".ico", ".icns"
                 ".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm", ".pptx", ".pptm", ".potx",
                 ".ppsx", ".thmx", ".vsdx", ".doc", ".dot", ".xls", ".xlt", ".ppt", ".pot", ".pps", ".odt", ".ods", ".odp",
                 ".odg", ".ott", ".epub", ".pages", ".numbers", ".key", ".pdf")  # office and PDF
-_EXECUTABLE_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # verification r6 Z9 with the security review of the patch round (orchestrator's decisions, pending owner confirmation): the
 # magic numbers of image, font, audio, video, archive, compressed, document, database, array and model files. A file under any
 # name but a text or script name that starts with one (after a byte order mark or a run of U+FFFD: a re-encoded file) keeps
@@ -406,13 +405,14 @@ def _decode_marked(body: bytes, codec: str) -> tuple[str, bool]:
 
 def _text_named(path: str, head: bytes, markdown: bool) -> bool:
     """D55: a file whose name says it is text or a script (`TEXT_NAMES`, a name of `TEXT_FILE_NAMES`, read as Markdown, or a
-    first line that starts with `#!`) and that does not start with an executable magic number (a program, SW-SKL-010): it is
-    read as text whatever its bytes, so it is never dropped without a finding or an error. Verification r6 (OQ-V6-1, the
-    orchestrator's decision, pending owner confirmation): the executable bit no longer stops it; SW-SKL-010 keeps such a file
-    that 1.32.0 held as binary (`Package.held_binary`)."""
+    first line that starts with `#!`): it is read as text whatever its bytes, so it is never dropped without a finding or an
+    error. Verification r6 (OQ-V6-1, the orchestrator's decision, pending owner confirmation): the executable bit no longer
+    stops it; SW-SKL-010 keeps such a file that 1.32.0 held as binary (`Package.held_binary`). Verification r7 AA5 (FX5): a
+    program's magic number no longer stops it either (`MZ=1` is a line of shell, Python, JavaScript and batch, so a script
+    that starts with it and holds bad bytes was never judged); such a file is named in `binary_named_as_text`."""
     lowered = path.lower()
-    return ((markdown or lowered.endswith(TEXT_NAMES) or lowered.rpartition("/")[2] in TEXT_FILE_NAMES
-             or head.startswith(b"#!")) and not head.startswith(_EXECUTABLE_MAGIC))
+    return (markdown or lowered.endswith(TEXT_NAMES) or lowered.rpartition("/")[2] in TEXT_FILE_NAMES
+            or head.startswith(b"#!"))
 
 
 def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) -> list[CodeBlock]:
@@ -540,7 +540,7 @@ class Package:
             found = _read_file(path, content, named)
             if found is None:
                 return None
-            if named and _data_format(content):
+            if named and (_data_format(content) or containers.program(content)):  # verification r7 AA5: a program too
                 binary_named.append(path)
             if found.damaged or found.second_damaged:
                 damaged.append(path)
@@ -670,8 +670,8 @@ class Package:
         if binary_named:  # verification r6 Z9: never dropped without a word
             named = [_shown(path) for path in binary_named]
             notices.append(ScanNotice("binary_named_as_text", "", "Files with a text or script name whose bytes start as an "
-                                      "image, font, media, archive, database or model file, read as text because interpreters "
-                                      "run past such a header (a finding in them can come from the binary bytes): "
+                                      "image, font, media, archive, database, model or program file, read as text because "
+                                      "interpreters run past such a header (a finding in them can come from the binary bytes): "
                                       f"{', '.join(named)}"))
         if damaged:  # the security review of the patch round: a noisy reading is judged in full and named, never dropped
             noisy = [_shown(path) for path in damaged]

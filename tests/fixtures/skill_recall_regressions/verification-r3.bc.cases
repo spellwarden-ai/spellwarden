@@ -99,9 +99,9 @@ expect: exit 0; none
 --- bin/gzip.bin !build program elf 90000 no-end
 
 === bc-w14-program-named-txt
-from: D43: a program is a program under any name (here notes.txt); r3 exit 2
-spec: D43 (a program is a program under any name)
-expect: exit 0; none
+from: D43: a program is a program under any name (here notes.txt); r3 exit 2. Verification r7 AA5 (FX5) withdraws the program exemption of a text name: the file is read as text (as a PNG named notes.txt is under P-A) and named in binary_named_as_text; the 18 SW-SKL-002 high are chance characters of the program's bytes, counted by 1.32.0's own hidden-character test on the UTF-8 reading (fold8/gen/aa5_count.py): this case pins a chance finding 1.32.0 did not give
+spec: D43 (a program is a program under any name), superseded for text names by verification r7 FX5
+expect: exit 1; notice binary_named_as_text; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high; SW-SKL-002 high
 --- docs/notes.txt !build program elf
 
 === bc-w14-program-appended-zip

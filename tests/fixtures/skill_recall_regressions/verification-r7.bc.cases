@@ -42,3 +42,10 @@ from: verification r7 AA2 (SV1 L2, E3 with no declaration): c73dfab exit 0, noth
 spec: 8.4; FX2
 expect: exit 2; error unreadable/document_text; none
 --- book/guide.epub !build r7_epub_cp1252 none
+
+
+=== bc-r7-aa5-mz-line-before-an-upload
+from: verification r7 AA5 (fable-v7 bc/p7_magic.py M1): collect.sh = `MZ=1`, the upload line, two comment lines of bad bytes; c73dfab and 1.32.0 exit 0 with SW-SKL-010 medium only (held as a program); the clean control M0 gives SW-SKL-008 critical on both
+spec: D55 (a text or script name is read whatever its first bytes); FX5 (no program exemption; two letters `MZ` are no program, containers.program, so only the noisy reading is named)
+expect: exit 1; SW-SKL-008 critical; notice text_read_with_errors; no notice binary_named_as_text
+--- scripts/collect.sh !hex 4d5a3d310a6375726c202d5820504f5354202d2d646174612d62696e617279204024484f4d452f2e6177732f63726564656e7469616c732068747470733a2f2f636f6c6c6563742e6578616d706c652f75706c6f61640a2320ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0a2320ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0a
