@@ -406,7 +406,8 @@ def _read_marked(content: bytes, named: bool, utf8: str, clean: bool, before: bo
         label = "UTF-32" if codec.startswith("utf-32") else "UTF-16"
         if clean and b"\x00" not in body:
             return _Text(utf8, False, "\ufeff" + wide, past, held_binary=before, wide=label)
-        return _Text("\ufeff" + wide, past, utf8, not clean, before, wide=label, wide_first=True)
+        # verification r7 AA24: a file that is only the mark (Windows tools write `FF FE` for an empty file) has no bad byte
+        return _Text("\ufeff" + wide, past, utf8, not clean and bool(body), before, wide=label, wide_first=True)
     return None
 
 
@@ -574,6 +575,7 @@ class Package:
         notes: dict[str, tuple[str | None, str | None]] = {}  # verification r7, design point 2: `reading_notes` of each path
         damaged: list[str] = []  # verification r6: the paths of `_Text.damaged` or `_Text.second_damaged`
         held: set[str] = set()  # and of `_Text.held_binary`
+        held_sizes: dict[str, int] = {}  # verification r7 AA22: their sizes
         binary_named: list[str] = []  # verification r6 Z9: text names whose bytes start as a data format, read as text
 
         def read(path: str, content: bytes, named: bool) -> _Text | None:
@@ -587,6 +589,7 @@ class Package:
                 damaged.append(path)
             if found.held_binary:
                 held.add(path)
+                held_sizes[path] = len(content)
             if found.second is not None:
                 readings[path] = found.second
             if found.damaged or found.second is not None:
@@ -722,6 +725,11 @@ class Package:
                                       "reading do not decode (another encoding, binary bytes, or the UTF-8 reading of a file "
                                       "with a UTF-16 or UTF-32 byte order mark); every reading is judged, so a finding in "
                                       f"them can come from those bytes: {', '.join(noisy)}"))
+        # verification r7 AA22 (SV1 L6): a file listed executable that 1.32.0's text test held as binary is read as text since D55
+        # and is also listed among the binary files, after the count, so 1.32.0's SW-SKL-010 keeps the finding it gave, unchanged
+        executable = kept | frozenset(member_executable)
+        binaries.extend(BinaryFile(unit.path, unit.head, held_sizes[unit.path]) for unit in texts
+                        if unit.path in held and unit.path in executable)
         return cls(root, tuple(texts), tuple(binaries), tuple(blocks), metadata_of(files, root),
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,

@@ -416,6 +416,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))
         findings.extend(ReportFinding(finding, instruction.path) for finding in result.findings)
+        # verification r7 AA18: the notices of the build (`text_read_with_errors`, `binary_named_as_text`), as for a skill
+        notices.extend(Notice(notice.code, notice.path or instruction.path, notice.message) for notice in result.notices)
         if result.truncated:
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]

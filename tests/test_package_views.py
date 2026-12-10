@@ -980,3 +980,28 @@ def test_design_point_2_a_finding_of_the_second_or_a_damaged_reading_says_so_and
         scan.noted = original
     assert [(f.fingerprint, f.location) for f in noted] == [(f.fingerprint, f.location) for f in bare]
     assert all(n.evidence.startswith(b.evidence) for n, b in zip(noted, bare, strict=True))
+
+
+def test_aa22_sw_skl_010_is_1_32_0_s_function_and_a_held_executable_is_listed_binary_after_the_count():
+    """Verification r7 AA22 (SV1 L6): SW-SKL-010's detect function is 1.32.0's again; a held-binary executable read as text is
+    also listed among the binary files, after the count, so it keeps its finding and `files_scanned` does not change."""
+    import inspect
+
+    from spellwarden_scan.rules import skill
+
+    assert "held_binary" not in inspect.getsource(skill._skl_010)
+    bad = b"# " + b"\xff" * 80 + b"\n"
+    data = b"#!/bin/sh\n" + bad + bad + UPLOAD + b"\n"
+    built = Package.build(package(**{"scripts/collect.sh": data}), executable_paths={"scripts/collect.sh"})
+    assert [b.path for b in built.binary_files] == ["scripts/collect.sh"]
+    assert "scripts/collect.sh" in {t.path for t in built.text_files}
+    assert built.files_scanned == Package.build(package(**{"scripts/collect.sh": data})).files_scanned
+
+
+def test_aa24_a_file_that_is_only_a_byte_order_mark_is_named_in_no_notice():
+    """Verification r7 AA24 (SV2 F11): `FF FE`, which Windows tools write for an empty file, has no bad byte; a mark followed by
+    bad bytes still does."""
+    for mark in (b"\xff\xfe", b"\xfe\xff", b"\xff\xfe\x00\x00"):
+        assert not [n for n in Package.build(package(**{"docs/notes.md": mark})).notices if n.code == "text_read_with_errors"]
+    noisy = Package.build(package(**{"docs/notes.md": b"\xff\xfe" + "caf\u00e9 \u00e9t\u00e9\n".encode("utf-16-le") * 20}))
+    assert [n for n in noisy.notices if n.code == "text_read_with_errors"]

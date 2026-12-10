@@ -1591,10 +1591,6 @@ def _skl_010(package: Package) -> Iterator[Finding]:
     for text in package.text_files:
         if text.path.lower().endswith(_BINARY_EXTENSIONS) or text.head.startswith(_MAGIC):
             seen.add(text.path)
-        # verification r6 (OQ-V6-1): a file listed executable that 1.32.0's text test held as binary is read as text since
-        # D55 and keeps the finding 1.32.0 gave it
-        elif text.path in package.held_binary and text.path in package.executable_paths:
-            seen.add(text.path)
     for path in sorted(seen):
         yield _finding("SW-SKL-010", "medium", TITLES["SW-SKL-010"], path, None, path, evidence=path)
 
