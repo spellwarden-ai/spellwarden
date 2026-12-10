@@ -26,7 +26,7 @@ Anyone can report a miss, a false alarm or a new pattern with an issue form, and
 
 ## Being built now
 
-Nothing at the moment: the next item comes from the list below.
+Engine 1.33.0: two skill rules, for Python bytecode (SW-SKL-041) and disguised archives and documents (SW-SKL-042). Each is measured on a set of its own before it ships. The environment printed, written or sent, and package sources and integrity checks, follow in a later release under their own specification.
 
 ## Next
 
