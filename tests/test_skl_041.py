@@ -616,6 +616,9 @@ AA8_RUNS = [
     "python3 .pyc", 'python3 -B ".pyc"',
     # the second security review: a default that is a path or longer than any bound is still the interpreter variable
     "${PYTHON:-$HOME/bin/python3} __pycache__/x.pyc", "${PYTHON:-" + "a" * 300 + "} __pycache__/x.pyc",
+    '"$PYTHON" x.pyc', '"$PYTHON" scripts/__pycache__/*.pyc', "${PYTHON:-$HOME/bin/python3} __pycache__/*.pyc",
+    # the third security review: a default past VARIABLE_DEFAULT_MAX still counts as the interpreter variable
+    "${PYTHON:-" + "a" * 5_000 + "} __pycache__/*.pyc",
 ]
 AA9_HONEST = [
     "Requires Python (3.10 or later). Delete __pycache__ before you zip the skill.",
@@ -667,7 +670,13 @@ def test_aa8_the_command_reading_is_linear_in_the_line():
                  "a | xargs " * 400_000, "python3 __pycache__; " * 200_000, "${PYTHON:-" * 200_000 + "}x",
                  "${PYTHON:-" * 200_000 + "}x .pyc", "'a'.pyc " * 300_000, "'" + "a" * 3_000_000 + "'.pyc",
                  # the second security review: one operand reading per interpreter word was quadratic (74 s at 20,000)
-                 "python3 -X " * 300_000 + " .pyc", 'cd "$D"; ' + "python3 -X " * 300_000 + " x.py"):
-        started = time.perf_counter()
-        bytecode.runs_pyc(line)
-        assert time.perf_counter() - started < 3 * SPEED, len(line)
+                 "python3 -X " * 300_000 + " .pyc", 'cd "$D"; ' + "python3 -X " * 300_000 + " x.py",
+                 # the third security review: the variable pattern rescanned the rest of the line from each `$PYTHON`
+                 "$PYTHON-" * 200_000 + "}x", '"$PYTHON-' * 200_000, "$PYTHON " + "$PYTHON" * 300_000,
+                 ("${PYTHON:-" + "a" * 5_000) * 400, "${PYTHON:-" + "a" * 3_000_000 + "}x"):
+        # each line as written, beside a `__pycache__` glob (the same-command test reads every interpreter) and after a variable
+        # `cd` (every operand): the forms that reach the interpreter scan (26 s at 20,000 `$PYTHON-` before the scanner)
+        for form in (line, line + " __pycache__/*.pyc", 'cd "$D"; ' + line):
+            started = time.perf_counter()
+            bytecode.runs_pyc(form)
+            assert time.perf_counter() - started < 3 * SPEED, (len(form), form[:40])

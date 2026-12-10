@@ -12,6 +12,7 @@ import _imp
 import ast
 import collections
 import functools
+import heapq
 import hashlib
 import io
 import marshal
@@ -1303,12 +1304,75 @@ _BARE_PYC = re.compile(r"(?i)(?<!\S)[\"'`]?\.pyc\b")
 # argument; `Python (3.10 or later)` is prose, not a PowerShell argument such as `python (gi *)`. The security review: the
 # variable's default is read possessively (Python 3.11+, the engine's minimum) and stops at `}`, a space or `${`, so a failed
 # lookahead after it never backtracks into it (`${PYTHON:-` repeated, then `}x`, was quadratic)
+_ARGUMENT = (r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%./\\~*{]|\((?!\d)|(?!\(|\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
 _INTERPRETER = re.compile(
-    r"(?i)(?:(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?t?(?:-dbg)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)"
-    r"|(?<![\w$])[\"']?\$\{?PYTHON\w*(?::?-(?:[^}\s$]|\$(?!\{))*+)?\}?[\"']?(?![\w}]))"
-    r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%./\\~*{]|\((?!\d)|(?!\(|\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
+    r"(?i)(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?t?(?:-dbg)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)" + _ARGUMENT)
+_ARGUMENT_AFTER = re.compile(_ARGUMENT)
 _RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:", ")"))
                           + r"|\brunpy\b|\bimportlib\b|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
+# the third security review of verification r7: the interpreter named by a variable is found by a scanner, not a pattern (a
+# pattern rescanned the rest of the line from each `$PYTHON`); its default is read up to this many characters, past which the
+# token still counts
+VARIABLE_DEFAULT_MAX = 4096
+
+
+def _python_variables(text: str, start: int = 0) -> Iterator[tuple[int, int]]:
+    """The spans of the interpreter named by a variable in `text` from `start` (`$PYTHON`, `"$PYTHON3"`, `${PYTHON}`,
+    `${PYTHON:-python3}`, `${PYTHON:-$HOME/bin/python3}`, any letter case), each followed by an argument (`_ARGUMENT`) as an
+    interpreter word is. One forward pass: each `$` is looked at once and the scan goes on past the token, so no position is
+    read twice. A default ends at `}`, a space or a nested `${`, and is read up to `VARIABLE_DEFAULT_MAX` characters."""
+    size = len(text)
+    at = start
+    while (dollar := text.find("$", at)) >= 0:
+        cursor = dollar + 1
+        braced = text.startswith("{", cursor)
+        cursor += braced
+        if text[cursor:cursor + 6].upper() != "PYTHON":
+            at = dollar + 1
+            continue
+        cursor += 6
+        while cursor < size and (text[cursor].isalnum() or text[cursor] == "_"):
+            cursor += 1
+        capped = False
+        if braced:
+            if text.startswith(":-", cursor) or text.startswith("-", cursor):
+                cursor += 2 if text[cursor] == ":" else 1
+                stop = cursor + VARIABLE_DEFAULT_MAX
+                while cursor < size and text[cursor] != "}" and not text[cursor].isspace() \
+                        and not text.startswith("${", cursor):
+                    if cursor == stop:  # a default past the cap: the token counts, and the scan goes on from here
+                        capped = True
+                        break
+                    cursor += 1
+            if text.startswith("}", cursor):
+                cursor += 1
+        first = dollar - 1 if dollar > 0 and text[dollar - 1] in "\"'" else dollar
+        if capped:
+            at = cursor
+            if first == 0 or not (text[first - 1].isalnum() or text[first - 1] in "_$"):
+                yield first, cursor
+            continue
+        last = cursor + 1 if cursor < size and text[cursor] in "\"'" else cursor
+        at = max(cursor, dollar + 1)
+        if first > 0 and (text[first - 1].isalnum() or text[first - 1] in "_$"):
+            continue
+        if last < size and (text[last].isalnum() or text[last] in "_}"):
+            continue
+        if _ARGUMENT_AFTER.match(text, last) is not None:
+            yield first, last
+
+
+def _interpreters(text: str, start: int = 0) -> Iterator[tuple[int, int]]:
+    """The spans of every interpreter in command position in `text` from `start`: an interpreter word (`_INTERPRETER`) or a
+    variable that names one (`_python_variables`), in order. Each of the two is read in one pass."""
+    return heapq.merge(((found.start(), found.end()) for found in _INTERPRETER.finditer(text, start)),
+                       _python_variables(text, start))
+
+
+def _runs_python(command: str) -> bool:
+    """A word that runs or loads Python in `command`: an interpreter (`_interpreters`), `runpy`, `importlib`, `imp.`,
+    `marshal` or `exec(`."""
+    return _RUNS_PYTHON.search(command) is not None or next(_python_variables(command), None) is not None
 _COMMAND_END = re.compile(r"[|&]|(?<=\S)`(?!\w)")
 # verification r7 AA8, AA9: where a command ends for the same-command test and a variable `cd`: `|`, `&`, a closing backtick, and
 # `;` (not `\;`, find's, and not before `do` or `done`, so a loop is one command); a pipe into `xargs`, `while read`,
@@ -1366,7 +1430,7 @@ def runs_pyc(line: str) -> bool:
         return _changes_into_cache(line)  # `cd "$D" && python3 *` (the security review of the patch round)
     if _LOADER.search(line) is not None or _names(line, "c"):
         return True
-    return (any((_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None) or _bare_pyc_operand(part)
+    return (any((_PYC_WORD.search(part) is not None and _runs_python(part)) or _bare_pyc_operand(part)
                 for part in _commands(line))
             or _changes_into_cache(line))
 
@@ -1385,10 +1449,10 @@ def _first_operands(command: str) -> Iterator[str]:
     interpreter word that an earlier interpreter's options or operand already covered is no command of its own and is skipped
     (the security review: `"python3 -X " * N + " .pyc"` was read once per interpreter word)."""
     reached = 0
-    for found in _INTERPRETER.finditer(command):
-        if found.start() < reached:
+    for begin, end in _interpreters(command):
+        if begin < reached:
             continue
-        word, reached = _first_operand(command, found.end())
+        word, reached = _first_operand(command, end)
         if word is not None:
             yield word
 
@@ -1415,22 +1479,22 @@ def _first_operand(command: str, start: int) -> tuple[str | None, int]:
 def _commands(line: str) -> list[str]:
     """Verification r7 AA8, AA9: the commands of `line`, cut at `_SEPARATOR`, with a part a pipe hands its lines on to joined to
     the part before it. Linear in the line."""
-    parts: list[str] = []
+    parts: list[list[str]] = []  # the pieces of each command, joined once at the end (a `+=` on a growing string is quadratic)
     start = 0
     joined = False
     for found in _SEPARATOR.finditer(line):
         piece = line[start:found.start()]
         if joined and parts:
-            parts[-1] += " " + piece
+            parts[-1].append(piece)
         else:
-            parts.append(piece)
+            parts.append([piece])
         joined = found.group(0) == "|" and _HANDS_ON.match(line, found.end()) is not None
         start = found.end()
     if joined and parts:
-        parts[-1] += " " + line[start:]
+        parts[-1].append(line[start:])
     else:
-        parts.append(line[start:])
-    return parts
+        parts.append([line[start:]])
+    return [" ".join(pieces) for pieces in parts]
 
 
 def _runs_unnamed(command: str) -> bool:
@@ -1447,7 +1511,7 @@ def _changes_into_cache(line: str) -> bool:
     `cd` is matched where it stands, and the later commands are searched once from the first such `cd`."""
     for found in _CHANGES_DIRECTORY.finditer(line):
         if _CD_PYCACHE.match(line, found.end()) is not None:
-            return _INTERPRETER.search(line, found.end()) is not None
+            return next(_interpreters(line, found.end()), None) is not None
         if _CD_VARIABLE.match(line, found.end()) is not None:
             # verification r7 AA8: the `cd` carries over `;` too
             return any(_runs_unnamed(command) for command in _commands(line[found.end():])[1:])

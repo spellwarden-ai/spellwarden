@@ -120,6 +120,9 @@ NOT_CAPS = {
     ("containers", "_DECLARATION_HEAD"): "the characters of a UTF-16 part its XML declaration is looked for in (a definition: "
                                          "the declaration comes first; verification r6 Z6)",
     ("growth_skl_042", "_TICK"): "the meter's weight of a container and of 512 globs (cadence, test_y18)",
+    # the third security review of verification r7: the scanner of the interpreter variable
+    ("bytecode", "VARIABLE_DEFAULT_MAX"): "how much of `${PYTHON:-default}` is read as the default: past it the token still "
+                                          "counts as the interpreter (toward reporting), never a cut that passes",
     # verification r7 AA6 (FX6)
     ("bytecode", "MAGIC_NUL_REACH"): "where a NUL byte must lie for a file that is no .pyc but starts with a known magic to be "
                                      "compiled Python (a definition: CPython's argument count lies at byte 17; test_aa6_*)",
