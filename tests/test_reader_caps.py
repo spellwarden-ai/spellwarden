@@ -120,6 +120,9 @@ NOT_CAPS = {
     ("containers", "_DECLARATION_HEAD"): "the characters of a UTF-16 part its XML declaration is looked for in (a definition: "
                                          "the declaration comes first; verification r6 Z6)",
     ("growth_skl_042", "_TICK"): "the meter's weight of a container and of 512 globs (cadence, test_y18)",
+    # verification r7 AA6 (FX6)
+    ("bytecode", "MAGIC_NUL_REACH"): "where a NUL byte must lie for a file that is no .pyc but starts with a known magic to be "
+                                     "compiled Python (a definition: CPython's argument count lies at byte 17; test_aa6_*)",
 }
 # verification r6 Z20: the listing (`spellwarden_cli.files`) too, and float constants as well as integers
 MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,

@@ -404,14 +404,28 @@ def release_of(magic: int) -> tuple[int, int] | None:
     return MAGIC_RELEASES.get(magic)
 
 
+# Verification r7 AA6 (FX6): how far a file that is no `.pyc` but starts with a known magic number is searched for a NUL byte.
+# CPython 3.8 to 3.14 run such a file only when byte 16 is a code object followed by an argument count of four NUL bytes, so a
+# runnable file always holds one there; text never does (an honest file whose first line is `a`, `U`, `o` or `B` with CR CR LF
+# line ends starts with the magic of 3.7 to 3.10)
+MAGIC_NUL_REACH = 8192
+
+
 def compiled_by_magic(data: bytes) -> bool:
     """Verification r6 OQ-V6-2 (the orchestrator's decision, pending owner confirmation) with the security review of the patch
-    round: whether a file that is no `.pyc` is compiled Python all the same: at least 16 bytes, a magic number of a release
-    this scanner judges and `\\r\\n`, whatever its flags word. `python3 file` runs any file that starts so, whatever its name
-    (CPython's `maybe_pyc_file` and `run_pyc_file` check the magic number only); a flags word with bits beyond 0b11 is a fact
-    of the evidence, never a reason to skip it."""
+    round and verification r7 AA6 (FX6): whether a file that is no `.pyc` is compiled Python all the same, whatever its flags
+    word (`python3 file` runs a file by its magic number, whatever its name; a flags word with bits beyond 0b11 is a fact of
+    the evidence, never a reason to skip it). At least 16 bytes and `\\r\\n` after the magic, and either a magic number of a
+    release this scanner judges and a NUL byte in the first `MAGIC_NUL_REACH` bytes (text holds none), or an unknown magic
+    (no CPython 2 or 3.0 to 3.6 one) followed by what CPython runs: a code object at byte 16 (`c`, with or without the
+    reference flag) and an argument count of four NUL bytes. The second is judged as a cache of an unknown release, which
+    `read_cache` refuses (`bytecode_version`) when shipped."""
     header = read_header(data)
-    return header is not None and release_of(header.magic) is not None
+    if header is None or old_magic(header.magic):
+        return False
+    if release_of(header.magic) is not None:
+        return b"\0" in data[:MAGIC_NUL_REACH]
+    return len(data) > 20 and data[16] & 0x7F == 0x63 and data[17:21] == b"\0\0\0\0"
 
 
 def old_magic(magic: int) -> bool:
