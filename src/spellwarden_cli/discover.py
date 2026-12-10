@@ -1377,7 +1377,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         manifest = builder.documents.get(_join(directory, ".claude-plugin/plugin.json"))
         if manifest is not None:
             _follow_references(builder, manifest, "" if directory == "." else directory, name)
-    skills = _skills(builder, plugin_dirs)
+    skills = _skills(builder, plugin_dirs, deadline)
     # A local plugin whose directory holds no file of the set is listed and locked by its source only; one over the
     # package limits is an item error and is not read whole, like a skill (r0:F8).
     dirs: list[PluginDir] = []
@@ -1884,23 +1884,28 @@ def _on_disk_path(root: str, path: str) -> str:
     return os.path.join(root, *path.split("/"))
 
 
-def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[str, bytes]:
+def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[str, bytes] | None:
     """1.33.0 (skill recall spec 7.9): the unlisted caches of the skill at `directory` (`FileSet.caches`), outside its nested
-    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, README "Limits")."""
+    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, README "Limits").
+    Verification r7 AA13: the caches have package limits of their own (2,000 files, 50 MiB), judged from the listing's sizes
+    before any cache is read: None, with the error `package_too_large`, past them. Their own, not the members' limits shared:
+    a skill that vendors 1,500 Python files and holds their caches stays within the limits it had on 1.32.0."""
     prefix = "" if directory == "." else directory + "/"
 
     def mine(path: str) -> bool:
         return path.startswith(prefix) and not any(path.startswith(root + "/") for root in nested)
 
+    own = [entry for entry in builder.fileset.caches if mine(entry.path)]
+    if own and _too_large(builder, directory, len(own), sum(entry.size for entry in own),
+                          "skill package's set of compiled Python caches, counted apart from its files,"):
+        return None
     for path in builder.fileset.caches_too_large:
         if mine(path):
             builder.errors.append(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is "
                                                              "incomplete: delete the compiled file, or leave it out with "
                                                              "`exclude` in .spellwarden/config.yml"))
     read: dict[str, bytes] = {}
-    for entry in builder.fileset.caches:
-        if not mine(entry.path):
-            continue
+    for entry in own:
         # verification r2, V1: a cache reached through a link is judged at the link's path and read from its target
         content = builder.read(builder.fileset.cache_targets.get(entry.path, entry.path))
         if content is not None:
@@ -1908,21 +1913,36 @@ def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[
     return read
 
 
-def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPackage]:
+# verification r7 AA13: a skill discovery did not read because the time limit had passed
+_SKILL_TIME = ("the scan's time limit was reached before this skill was read; it was not judged, so the scan is incomplete: "
+               "split the content, leave a file out with `exclude` in .spellwarden/config.yml, or raise --time-limit")
+
+
+def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline | None = None) -> list[SkillPackage]:
+    """The skill packages of the set. Verification r7 AA13: the deadline is read before each skill is read and again after its
+    files and caches are read; a skill not read in time is the item error `time_limit`, as the engine words it."""
     entries = builder.entries
     directories = sorted({posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)})
     packages: list[SkillPackage] = []
     for directory in directories:
+        if deadline is not None and deadline.expired():
+            builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
+            continue
         nested = _nested_roots(builder, directory)
         before = len(builder.errors)
         inside = _inside(directory, list(nested))
         members = _package(builder, directory, inside, "skill package")
         if members is None:
             continue
-        files = _read_all(builder, members)
         caches = _caches(builder, directory, nested)
+        if caches is None:
+            continue
+        files = _read_all(builder, members)
         if len(builder.errors) != before:
             continue  # an unreadable member makes the skill an item error, not a partial scan
+        if deadline is not None and deadline.expired():
+            builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
+            continue
         # spec 3 (R-SHIP), the table of spec 7.8: in git mode an untracked member and every unlisted cache are on disk; outside
         # git every file ships, except inside an installed-skill location (D34), where every file is on disk
         if builder.fileset.git_listed:

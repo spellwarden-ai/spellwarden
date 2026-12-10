@@ -205,11 +205,13 @@ def source_times(on_disk_caches: Collection[str], paths: Collection[str], where:
     """1.33.0 (owner decision D42, spec 25): for each cache of `on_disk_caches` that is a CPython cache of a source in `paths`
     (`bytecode.candidate`), the whole seconds of that source's modification time as `os.stat` gives it (following links, as
     CPython does) at the file path `where(source)`: the time CPython compares with the time the cache recorded. A source that
-    cannot be stat'ed is left out, so its cache is judged by the size test alone (fail closed)."""
+    cannot be stat'ed is left out, so its cache is judged by the size test alone (fail closed). Verification r7 AA13 (FX8): the
+    paths in lower case (`bytecode.folded_paths`) are built once, not once for each cache."""
     listed = frozenset(paths)
+    folded = bytecode.folded_paths(listed) if on_disk_caches else {}
     times: dict[str, int] = {}
     for path in sorted(on_disk_caches):
-        found = bytecode.candidate(path, listed, True)
+        found = bytecode.candidate(path, listed, True, folded)
         if found is None or found[0] != "cache" or found[1] is None or found[1] in times:
             continue
         try:

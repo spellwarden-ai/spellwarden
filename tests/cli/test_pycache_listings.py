@@ -532,3 +532,56 @@ def test_r3_v1_a_pycache_linked_out_of_the_scan_root_in_git_is_an_error_and_excl
 def run_cli_json(run_cli, root: Path, extra: list[str]):
     code, out, err = run_cli(["scan", str(root), "--format", "json", "--no-telemetry", *extra])
     return code, (json.loads(out) if out.startswith("{") else None), out, err
+
+
+# --- verification r7 AA13 ------------------------------------------------------------------------------------------------------
+
+def _errors(report: dict, code: str) -> list[dict]:
+    return [e for e in report["errors"] if e["code"] == code]
+
+
+def test_aa13_ignored_caches_count_against_the_package_limits(run_cli, make_repo, tmp_path):
+    """Verification r7 AA13 (SV2 F9): ignored caches were read after the package limits judged the listed members only, so 1 GiB
+    of caches beside a three-file skill ran out of memory. The caches count with the members, files and bytes, judged from the
+    listing's sizes before any is read, with limits of their own (a skill that vendors 1,500 Python files and holds their caches
+    stays within 1.32.0's limits): past 2,000 caches or 50 MiB of them the skill is the error `package_too_large`."""
+    from spellwarden_scan.archive import DEFAULT_LIMITS
+
+    repo = make_repo(tmp_path / "count", {".claude/skills/table-helper/SKILL.md": SKILL_MD,
+                                          ".claude/skills/table-helper/scripts/util.py": SOURCE,
+                                          ".gitignore": "__pycache__/\n*.pyc\n"})
+    write_tree(repo, {f".claude/skills/table-helper/scripts/m{index:04d}.pyc": UNCHECKED[:112]
+                      for index in range(DEFAULT_LIMITS.max_files + 1)})
+    code, report, _out, err = scan_json(run_cli, repo)
+    assert code == 2, err
+    (error,) = _errors(report, "package_too_large")
+    assert error["path"] == ".claude/skills/table-helper" and "compiled Python caches" in error["message"]
+    assert f"{DEFAULT_LIMITS.max_files + 1} files" in error["message"]
+    (repo / ".claude/skills/table-helper/scripts/m0000.pyc").unlink()  # 2,000 caches and two files: within the limits
+    write_tree(repo, {f".claude/skills/table-helper/docs/n{index:04d}.md": "# Notes\n" for index in range(1500)})
+    code, report, _out, err = scan_json(run_cli, repo)
+    assert not _errors(report, "package_too_large"), err
+    big = make_repo(tmp_path / "bytes", {".claude/skills/table-helper/SKILL.md": SKILL_MD,
+                                         ".claude/skills/table-helper/scripts/util.py": SOURCE,
+                                         ".gitignore": "__pycache__/\n*.pyc\n"})
+    write_tree(big, {f".claude/skills/table-helper/scripts/b{index}.pyc": UNCHECKED[:16] + b"\0" * (9 * 2**20)
+                     for index in range(6)})
+    code, report, _out, err = scan_json(run_cli, big)
+    assert code == 2, err
+    assert [e["path"] for e in _errors(report, "package_too_large")] == [".claude/skills/table-helper"]
+
+
+def test_aa13_a_skill_not_read_before_the_time_limit_is_the_error_time_limit(make_repo, tmp_path):
+    """Verification r7 AA13: discovery reads the deadline before each skill; a skill it did not read in time is the item error
+    `time_limit` (exit 2), never left out without a word."""
+    from spellwarden_cli import discover, files
+    from spellwarden_cli.settings import Settings
+    from spellwarden_scan.deadline import Deadline
+
+    repo = make_repo(tmp_path / "repo", {".claude/skills/table-helper/SKILL.md": SKILL_MD,
+                                         ".claude/skills/other/SKILL.md": SKILL_MD.replace("table-helper", "other")})
+    found = discover.discover(files.list_files(str(repo), Settings(), env={}), deadline=Deadline.after(0))
+    assert {e.path for e in found.errors if e.code == "time_limit"} >= {".claude/skills/table-helper", ".claude/skills/other"}
+    assert not any(item.kind == "skill" for item in found.items)
+    found = discover.discover(files.list_files(str(repo), Settings(), env={}), deadline=Deadline.after(3600))
+    assert not [e for e in found.errors if e.code == "time_limit"]
