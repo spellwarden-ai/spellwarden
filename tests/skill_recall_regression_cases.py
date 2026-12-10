@@ -30,7 +30,8 @@ in capitals (verification r5 Y15). A case with no `SKILL.md` gets a clean one. `
 watched rules (SW-SKL-008, SW-SKL-041, SW-SKL-042) as `RULE SEVERITY` (repeat a pair for two findings), every error code
 (`error unreadable/container_unreadable`: the code, and the limit the message names), notices that must be present and
 (`no notice CODE`, verification r5 Y7) notices that must be absent; `none` says the watched rules
-find nothing. In the container and bytecode files (AREA `bc`, `bc-earlier`) SW-SKL-001 is watched too (verification r4 B10: a
+find nothing. `watch: RULE ...` (optional, verification r7) adds rules to the watched set of one case, for a finding
+1.32.0 gave that the exit code alone does not pin. In the container and bytecode files (AREA `bc`, `bc-earlier`) SW-SKL-001 is watched too (verification r4 B10: a
 document's text is judged by the instruction rules, so `exit 1; none` pinned only the exit code), and a SW-SKL-041 or
 SW-SKL-042 finding may pin its reasons as the spec fixes them: `SW-SKL-042 high [a,b,c1]`, `SW-SKL-041 high [B]` (the reasons
 the evidence names, in its order). `spec:` (optional, repeatable) names the spec line the expectation comes from. A file line that would start with `--- `, `=== ` or three backticks is written with a leading `\\`, which is
@@ -145,7 +146,8 @@ def parse(text: str, group: str = "", area: str = "") -> list[Case]:
                 files.append(File(header.strip(), "\n".join(body) + "\n" if body else ""))
         if "expect" not in meta or "from" not in meta:
             raise ValueError(f"{case_id}: a case needs `from:` and `expect:`")
-        exit_code, findings, errors, notices, absent = _expect(meta["expect"][0], case_id, watched)
+        own = (*watched, *" ".join(meta.get("watch", [])).split())
+        exit_code, findings, errors, notices, absent = _expect(meta["expect"][0], case_id, own)
         layout = (meta.get("layout") or ["repo"])[0]
         if layout not in ("repo", "user", "git", "git-staged"):
             raise ValueError(f"{case_id}: unknown layout {layout!r}")
@@ -156,7 +158,7 @@ def parse(text: str, group: str = "", area: str = "") -> list[Case]:
             env=tuple(tuple(v.split("=", 1)) for v in meta.get("env", [])),  # type: ignore[misc]
             mtimes=tuple((v.split("=", 1)[0], int(v.split("=", 1)[1])) for v in meta.get("mtime", [])),
             layout=layout, within=float(meta["within"][0]) if "within" in meta else None,
-            group=group, watched=watched))
+            group=group, watched=own))
     return cases
 
 

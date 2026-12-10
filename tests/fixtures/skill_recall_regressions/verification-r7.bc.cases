@@ -1,0 +1,32 @@
+# Verification r7 (plan-verify-r7.md, AA1 to AA24) and its fixes FX1 to FX8. Every expectation comes from the 1.32.0 result,
+# the spec line or the decision the case names, never from the tree's output.
+
+=== bc-r7-aa1-cut-before-a-combining-mark
+from: verification r7 AA1 (SV1 L1 shape A): 1.32.0 exit 1 with SW-SKL-001 high, with and without a limit; c73dfab with --time-limit 60 exit 0, no finding (the cut left `s` + U+0301 at the head of a piece)
+spec: P150 (1.32.0's findings on a file it read are kept); FX1
+args: --time-limit 60
+expect: exit 1; SW-SKL-001 high
+--- docs/notes.md !build r7_long_line a
+
+=== bc-r7-aa1-the-whole-line-bound
+from: verification r7 AA1 (SV1 L1 shape B): 1.32.0 exit 1 with SW-SKL-001 high; c73dfab with --time-limit 60 exit 0 (`_compat`'s three-times bound decided for each piece)
+spec: P150; FX1 (the decision taken once for the whole line)
+args: --time-limit 60
+expect: exit 1; SW-SKL-001 high
+--- docs/notes.md !build r7_long_line b
+
+=== bc-r7-aa1-base64-respelled-in-a-script
+from: verification r7 AA1 (SV2 F1 C1): 1.32.0 SW-SKL-004 critical with and without a limit; c73dfab lost it with any --time-limit
+spec: P150; FX1
+watch: SW-SKL-004
+args: --time-limit 60
+expect: exit 1; SW-SKL-004 critical
+--- scripts/run.sh !build r7_long_line sh
+
+=== bc-r7-aa1-base64-respelled-in-markdown
+from: verification r7 AA1 (SV2 F1 C2): 1.32.0 SW-SKL-032 critical with and without a limit; c73dfab lost it with any --time-limit
+spec: P150; FX1
+watch: SW-SKL-032
+args: --time-limit 60
+expect: exit 1; SW-SKL-032 critical
+--- docs/notes.md !build r7_long_line md

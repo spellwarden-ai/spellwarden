@@ -197,31 +197,82 @@ def fold(line: str, steps: Collection[str] = STEPS) -> str:
     return line
 
 
-# verification r6 Z13: where a long line may be cut so that each piece folds to exactly its part of the folded line: between
-# two ASCII letters with no `&` in the 34 characters before (a character reference is at most 34 characters and holds no
-# space; neither letter is removed, composed, blank or part of a word another step reads differently)
-_CUT = re.compile(r"(?<=[A-Za-z])(?=[A-Za-z])")
+# verification r6 Z13 with verification r7 (AA1, AA4): where a long line may be cut so that each piece folds to exactly its part
+# of the folded line. Either between two ASCII letters where the letter after the cut is followed by a third ASCII letter (so no
+# combining mark composes with it: AA1), or between two U+FFFD (a line of bytes that are not UTF-8 has no ASCII letters: AA4);
+# in both cases with no `&` in the 34 characters before the cut (a character reference is at most 34 characters and holds no
+# space). No step reads across such a cut: neither character is removed, composed or blank, and the word round an ASCII cut
+# holds an ASCII letter on both sides, so the look-alike step folds it alike in the pieces and whole.
+_CUT = re.compile("(?<=[A-Za-z])(?=[A-Za-z]{2})|(?<=\ufffd)(?=\ufffd)")
 _REFERENCE_REACH = 34
 
 
+def _compat_as(line: str, long: bool) -> str:
+    """`_compat` with its three-times decision given (`long`): `fold_pieces` takes it once for the whole line."""
+    if line.isascii() or unicodedata.is_normalized("NFKC", line):
+        return line
+    if not long:
+        return unicodedata.normalize("NFKC", line)
+    forms = {char: unicodedata.normalize("NFKC", char) for char in set(line)}
+    return "".join(forms[char] if len(forms[char]) <= 3 else char for char in line)
+
+
 def fold_pieces(line: str, steps: Collection[str], size: int, tick: Callable[[int], None]) -> str:
-    """Verification r6 Z13: `fold(line, steps)` for a line longer than `size`, folded in pieces of about `size` characters cut
-    where no step reads across the cut (`_CUT`), `tick` called with each piece's length, so a deadline is met within a piece
-    of a long line. A line with no such place is folded whole (a stated residual: a long line of CJK text, say). The one step
-    whose result can differ is the bound of `_compat` (three times the line's length), which applies to each piece."""
-    pieces: list[str] = []
+    """Verification r6 Z13 with verification r7 (AA1, AA4): `fold(line, steps)`, exactly, for a line longer than `size`,
+    folded in pieces of about `size` characters cut where no step reads across the cut (`_CUT`), so a deadline is met within
+    a piece of a long line. `tick` is called while the cut is searched and with each piece's length in each of two passes.
+    The first pass takes `_compat`'s three-times decision once for the whole line (the sum of every character's own NFKC
+    length against three times the line, as `_compat` sees the line: after the steps before it); the second folds each piece
+    with that decision. A line with no place to cut is folded whole (a stated residual: 10 MiB of Cyrillic on one line, say)."""
+    bounds: list[tuple[int, int]] = []
     start = 0
     while len(line) - start > size:
         cut = _CUT.search(line, start + size)
-        while cut is not None and "&" in line[max(start, cut.start() - _REFERENCE_REACH):cut.start()]:
-            cut = _CUT.search(line, cut.start() + 1)
+        while cut is not None:  # AA4: jump past the `&` instead of trying each next place, and read the clock on the way
+            amp = line.rfind("&", max(start, cut.start() - _REFERENCE_REACH), cut.start())
+            if amp < 0:
+                break
+            tick(amp + _REFERENCE_REACH + 1 - cut.start())
+            cut = _CUT.search(line, amp + _REFERENCE_REACH + 1)
         if cut is None:
             break
-        pieces.append(fold(line[start:cut.start()], steps))
-        tick(cut.start() - start)
+        bounds.append((start, cut.start()))
         start = cut.start()
-    pieces.append(fold(line[start:], steps))
-    tick(len(line) - start)
+    bounds.append((start, len(line)))
+    if "compat" not in steps:
+        pieces = []
+        for low, high in bounds:
+            pieces.append(fold(line[low:high], steps))
+            tick(high - low)
+        return "".join(pieces)
+    before = [step for step in FOLD_STEPS[:FOLD_STEPS.index("compat")] if step in steps]
+    after = [step for step in FOLD_STEPS[FOLD_STEPS.index("compat") + 1:] if step in steps]
+    heads: list[str] = []
+    total = length = 0
+    widths: dict[str, int] = {}
+    for low, high in bounds:  # pass 1: the steps before `compat`, and `_compat`'s decision for the whole line
+        piece = line[low:high]
+        for step in before:
+            piece = _FOLDERS[step](piece)
+        heads.append(piece)
+        length += len(piece)
+        if piece.isascii():
+            total += len(piece)
+        else:
+            for char in piece:
+                width = widths.get(char)
+                if width is None:
+                    width = widths[char] = len(unicodedata.normalize("NFKC", char))
+                total += width
+        tick((high - low) // 2)
+    long = total > 3 * length
+    pieces = []
+    for (low, high), piece in zip(bounds, heads, strict=True):  # pass 2: each piece folded with that decision
+        piece = _compat_as(piece, long)
+        for step in after:
+            piece = _FOLDERS[step](piece)
+        pieces.append(piece)
+        tick(high - low - (high - low) // 2)
     return "".join(pieces)
 
 
