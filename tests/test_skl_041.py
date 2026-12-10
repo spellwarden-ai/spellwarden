@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import os
 
+import pytest
+
 from conftest import BYTECODE_FIXTURES, clean_md, load_skill_fixture, make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
@@ -657,6 +659,38 @@ def test_aa9_honest_prose_and_everyday_commands_keep_no_cache():
     assert [line for line in AA9_HONEST if bytecode.runs_pyc(line)] == []
 
 
+
+# verification r8 AB1 (honest lines that quote `.pyc` after another quoted word), AB4 (a cache path and an interpreter in two `;`
+# pieces of one part) and AB6 (cmd's `%PYTHON%`, an assigned default)
+R8_RUNS = [
+    'for f in scripts/__pycache__/*; do echo "$f"; python3 "$f"; done', 'D=scripts/__pycache__; python3 "$D"/*',
+    'set -- scripts/__pycache__/*; python3 "$1"',
+    "python3 -c \"import os, runpy; os.chdir('scripts/__pycache__'); runpy.run_path(os.listdir('.')[0])\"",
+    "python3 'util'.pyc", 'python3 "scripts/__pycache__/util".cpython-313.pyc',
+    r"%PYTHON% scripts\__pycache__\*", "${PYTHON:=python3} scripts/__pycache__/*", "${PYTHON=python3} scripts/__pycache__/*",
+]
+R8_HONEST = [
+    "for ext in ('.py', '.pyc'):", 'SKIP = [".git", "__pycache__", ".pyc"]',
+    'return !parts.includes("__pycache__") && !relativePath.endsWith(".pyc");',
+    'Files ending in ".py" are kept; ".pyc" and ".pyo" are left out of the zip.', 'old = [".py", ".pyc", ".pyo"]',
+    "return m.group('name') + '.pyc'", "rm -rf build dist __pycache__; python3 setup.py sdist",
+    "find . -name '*.pyc' -delete; python3 -m pytest -q", "set PYTHONPATH=%PYTHONPATH%;scripts & del /s /q __pycache__",
+    "echo 100%PYTHON% __pycache__/x",
+]
+
+
+def test_r8_the_command_reading_after_ab1_ab4_and_ab6():
+    """Verification r8 AB1, AB4 and AB6 (fixes FY1 and FY4, and the variable scanner): the lines that run a cache keep it, the
+    honest ones keep nothing; `'util'.pyc` still names `util.pyc` and `', '.pyc` names nothing."""
+    from spellwarden_scan import bytecode
+
+    assert [line for line in R8_RUNS if not bytecode.runs_pyc(line)] == []
+    assert [line for line in R8_HONEST if bytecode.runs_pyc(line)] == []
+    commands = bytecode.PycCommands()
+    for line in R8_HONEST:
+        commands.add(line)
+    assert commands.named == set()
+
 def test_aa8_the_command_reading_is_linear_in_the_line():
     """Each word after an interpreter is read up to the first operand, and the commands are cut in one pass: a 4 MiB line of
     interpreter words, options or separators is read in well under the time it would take to read it once per word."""
@@ -680,3 +714,36 @@ def test_aa8_the_command_reading_is_linear_in_the_line():
             started = time.perf_counter()
             bytecode.runs_pyc(form)
             assert time.perf_counter() - started < 3 * SPEED, (len(form), form[:40])
+
+
+# verification r8 AB2 (opus/longline.py O1 to O6) and the AB4 fix: lines of millions of commands, each read by the `;` cut, the
+# variable `cd` and the part reading of FY4 (`_COMMAND_END`); Fable's capped draft read `python;` repeated, then ` .pyc`, in
+# quadratic time (16.5 s per million characters)
+AB2_SHAPES = {
+    "O1 ';' after a variable cd": lambda n: 'cd "$D" && ' + ";" * n,
+    "O2 'python;' after a variable cd": lambda n: 'cd "$D" && ' + "python;" * (n // 7),
+    "O3 'py -3 x;' after a variable cd": lambda n: 'cd "$D" && ' + "py -3 x;" * (n // 8),
+    "O4 '__pycache__ python \"$f\";'": lambda n: '__pycache__ python "$f";' * (n // 24),
+    "O5 'python .pyc|'": lambda n: "python .pyc|" * (n // 12),
+    "O6 '; do ' after a variable cd": lambda n: 'cd "$D" && ' + "; do " * (n // 5),
+    "'python;' then ' .pyc'": lambda n: "python;" * (n // 7) + " .pyc",
+    "a cache variable, then 'python3 \"$D\"/* x;'": lambda n: "D=scripts/__pycache__; " + 'python3 "$D"/* x;' * (n // 17),
+}
+
+
+@pytest.mark.parametrize("shape", list(AB2_SHAPES), ids=list(AB2_SHAPES))
+def test_ab2_a_line_of_millions_of_commands_is_read_in_linear_time(shape):
+    """Verification r8 AB2: the command reading of one line is linear in it (about four times the time at four times the
+    length; a quadratic reading takes sixteen), and a million characters of each shape read within the linear test's bound."""
+    import time
+
+    from spellwarden_scan import bytecode
+
+    seconds = []
+    for size in (250_000, 1_000_000):
+        line = AB2_SHAPES[shape](size)
+        started = time.perf_counter()
+        bytecode.keeps_stale(line)
+        seconds.append(time.perf_counter() - started)
+    assert seconds[1] < 3 * SPEED, seconds
+    assert seconds[1] < 8 * max(seconds[0], 0.01), seconds

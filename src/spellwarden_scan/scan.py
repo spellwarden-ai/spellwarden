@@ -14,7 +14,7 @@ from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
-from spellwarden_scan.evidence import bounded_evidence, fingerprint
+from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, fingerprint
 from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Dependency, DependencyScanResult, Finding,
@@ -23,7 +23,7 @@ from spellwarden_scan.model import (
 from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
-from spellwarden_scan.package import SEPARATOR, MemberUnit, Package, View
+from spellwarden_scan.package import DAMAGED_CAUSE, SEPARATOR, MemberUnit, Package, View
 from spellwarden_scan.rules import Rule, RuleSet, context
 from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
@@ -121,8 +121,10 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
 def noted(rule: Rule, notes: Mapping[str, str]) -> Rule:
     """Verification r7, design point 2: `rule` with a detector that adds to the evidence of each finding at a path of `notes`
     that path's note (`package.reading_notes`: the reading the finding stands in and the way out), `{line}` replaced by the
-    finding's line. Only a finding on a line of the reading is noted (SW-SKL-010, SW-SKL-041 and SW-SKL-042 judge files, not a
-    reading). The fingerprint is the rule's, unchanged."""
+    finding's line, and `{cause}` by `DAMAGED_CAUSE` on a SW-SKL-002 finding and by nothing on any other (verification r8 AB5).
+    Only a finding on a line of the reading is noted (SW-SKL-010, SW-SKL-041 and SW-SKL-042 judge files, not a reading). The
+    note is kept whole and the rule's evidence before it is cut to fit `EVIDENCE_MAX` (verification r8 AB3). The fingerprint is
+    the rule's, unchanged."""
     if not notes:
         return rule
 
@@ -130,8 +132,13 @@ def noted(rule: Rule, notes: Mapping[str, str]) -> Rule:
         for finding in rule.detect(subject):
             note = notes.get(finding.location.path)
             if note is not None and finding.location.line is not None:  # a finding on a line of that reading
-                finding = dataclasses.replace(finding, evidence=f"{finding.evidence}; "
-                                                                f"{note.replace('{line}', str(finding.location.line))}")
+                # verification r8 AB5: only SW-SKL-002 is told its finding can come from the bad bytes
+                cause = DAMAGED_CAUSE if finding.rule_id == "SW-SKL-002" else ""
+                text = note.replace("{line}", str(finding.location.line)).replace("{cause}", cause)
+                # verification r8 AB3: the note kept whole, the rule's evidence cut to make room (spec 5.10: 300 characters)
+                room = EVIDENCE_MAX - len(text) - 2
+                evidence = finding.evidence if len(finding.evidence) <= room else finding.evidence[:max(room - 3, 0)] + "..."
+                finding = dataclasses.replace(finding, evidence=f"{evidence}; {text}")
             yield finding
 
     return dataclasses.replace(rule, detect=detect)

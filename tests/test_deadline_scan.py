@@ -311,3 +311,24 @@ def test_aa4_the_time_limit_holds_on_one_long_line_of_high_bytes_under_a_text_na
     with pytest.raises(TimeLimit):
         scan_skill_package(files, RULES, deadline=Deadline.after(1.0))
     assert time.monotonic() - started < 1.0 + 1.5 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+
+
+@pytest.mark.parametrize("shape", ["semicolons", "python", "python-pyc"])
+def test_ab2_the_command_reading_of_one_long_line_reads_the_clock(shape):
+    """Verification r8 AB2: `keeps_stale` was called once a line and the meter ticked only between lines, so one 9 MiB line of
+    millions of commands (`cd "$D" && ;;;...`, shape O1) ran 14.7 s past `--time-limit 8`. The command reading ticks the meter
+    of SW-SKL-041 every `METER_COMMANDS` commands now: a half-second limit ends the reading of each shape within the README's
+    bound for a long line (lock cases bc-r8-ab2-* run the command)."""
+    import os
+    import time
+
+    from skill_recall_builders import BUILDERS
+
+    from spellwarden_scan import bytecode
+
+    line = BUILDERS["r8_command_line"](shape, "9").decode("ascii").split("\n")[1]
+    meter = Meter(Deadline.after(0.5))
+    started = time.monotonic()
+    with pytest.raises(TimeLimit):
+        bytecode.keeps_stale(line, lambda weight: meter.tick(weight, "scripts/run.sh"))
+    assert time.monotonic() - started < 0.5 + 1.5 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))

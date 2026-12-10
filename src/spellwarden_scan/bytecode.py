@@ -1314,18 +1314,22 @@ _RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:"
 # pattern rescanned the rest of the line from each `$PYTHON`); its default is read up to this many characters, past which the
 # token still counts
 VARIABLE_DEFAULT_MAX = 4096
+_VARIABLE_START = re.compile(r"[$%]")  # where an interpreter variable can start (`$PYTHON`, `%PYTHON%`)
 
 
 def _python_variables(text: str, start: int = 0) -> Iterator[tuple[int, int]]:
     """The spans of the interpreter named by a variable in `text` from `start` (`$PYTHON`, `"$PYTHON3"`, `${PYTHON}`,
-    `${PYTHON:-python3}`, `${PYTHON:-$HOME/bin/python3}`, any letter case), each followed by an argument (`_ARGUMENT`) as an
-    interpreter word is. One forward pass: each `$` is looked at once and the scan goes on past the token, so no position is
-    read twice. A default ends at `}`, a space or a nested `${`, and is read up to `VARIABLE_DEFAULT_MAX` characters."""
+    `${PYTHON:-python3}`, `${PYTHON:=python3}`, `${PYTHON:-$HOME/bin/python3}`, cmd's `%PYTHON%`, any letter case), each
+    followed by an argument (`_ARGUMENT`) as an interpreter word is. One forward pass: each `$` and `%` is looked at once and the
+    scan goes on past the token, so no position is read twice. A default ends at `}`, a space or a nested `${`, and is read up
+    to `VARIABLE_DEFAULT_MAX` characters."""
     size = len(text)
     at = start
-    while (dollar := text.find("$", at)) >= 0:
+    while (found := _VARIABLE_START.search(text, at)) is not None:
+        dollar = found.start()
         cursor = dollar + 1
-        braced = text.startswith("{", cursor)
+        percent = text[dollar] == "%"  # verification r8 AB6: cmd's `%PYTHON%`
+        braced = not percent and text.startswith("{", cursor)
         cursor += braced
         if text[cursor:cursor + 6].upper() != "PYTHON":
             at = dollar + 1
@@ -1333,9 +1337,15 @@ def _python_variables(text: str, start: int = 0) -> Iterator[tuple[int, int]]:
         cursor += 6
         while cursor < size and (text[cursor].isalnum() or text[cursor] == "_"):
             cursor += 1
+        if percent:
+            if not text.startswith("%", cursor):
+                at = cursor
+                continue
+            cursor += 1
         capped = False
         if braced:
-            if text.startswith(":-", cursor) or text.startswith("-", cursor):
+            # verification r8 AB6: `:=` and `=` assign the default and expand to it, as `:-` and `-` do
+            if text.startswith((":-", ":=", "-", "="), cursor):
                 cursor += 2 if text[cursor] == ":" else 1
                 stop = cursor + VARIABLE_DEFAULT_MAX
                 while cursor < size and text[cursor] != "}" and not text[cursor].isspace() \
@@ -1375,9 +1385,14 @@ def _runs_python(command: str) -> bool:
     return _RUNS_PYTHON.search(command) is not None or next(_python_variables(command), None) is not None
 _COMMAND_END = re.compile(r"[|&]|(?<=\S)`(?!\w)")
 # verification r7 AA8, AA9: where a command ends for the same-command test and a variable `cd`: `|`, `&`, a closing backtick, and
-# `;` (not `\;`, find's, and not before `do` or `done`, so a loop is one command); a pipe into `xargs`, `while read`,
-# `ForEach-Object`, `foreach` or `%` hands each line on to the command after it, so the two stay one command
+# `;` (not `\;`, find's, and not before `do` or `done`, so a loop of one statement is one command; a loop of more, and any
+# other `;`, is read across by `_LOADS_CODE` and `_runs_unnamed` in `runs_pyc`, verification r8 AB4); a pipe into `xargs`,
+# `while read`, `ForEach-Object`, `foreach` or `%` hands each line on to the command after it, so the two stay one command
 _SEPARATOR = re.compile(r"\|\|?|&&?|(?<=\S)`(?!\w)|(?<!\\);(?!\s*(?:do|done)\b)")
+# verification r8 AB4: across `;` (and inside a quoted `-c` program), a part that holds a cache word keeps when it also loads code
+# by hand or runs an interpreter whose first operand is no `.py` file (`D=x/__pycache__; python3 "$D"/*`, a loop of two
+# statements); `rm -rf __pycache__; python3 scripts/main.py` runs source and keeps nothing
+_LOADS_CODE = re.compile(r"\brunpy\b|\bimportlib\b|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
 _HANDS_ON = re.compile(r"(?i)\s*(?:xargs|while\s+read|ForEach-Object|foreach|%)(?![\w-])")
 # the security review of the patch round: a `cd` (`pushd`, `Set-Location`, `chdir`) into a `__pycache__` path carries over
 # `&&`, `;` and `|` to every later command of the line; one into a path that is only a variable (`cd "$D"`, `cd %D%`) carries
@@ -1393,6 +1408,8 @@ _WORD = re.compile(r"\S+")
 # only where a word starts, so a long word costs one pass
 _NAMED = re.compile(r"""(?<![^\s'"`()<>|;&=,])[^\s'"`()<>|;&=,]*\.py(c?)(?![\w]|\.\w)""", re.IGNORECASE)
 _GLOB = re.compile(r"[*?\[\]{}$]")
+# verification r8 AB1: a quoted segment that joins the `.pyc` after its closing quote: one word of `_NAMED`'s characters
+_QUOTED_NAME = re.compile(r"""[^\s'"`()<>|;&=,]+""")
 _REMOVES = re.compile(r"(?i)(?<![\w.-])(?:rm|del|Remove-Item)(?:\.exe)?(?![\w-])|\bos\s*\.\s*remove\b|\bunlink(?:Sync)?\b")
 
 
@@ -1414,7 +1431,9 @@ def _names(line: str, extension: str) -> list[str]:
             # the security review of verification r7: `'util'.pyc`, `"util".pyc` name `util.pyc` (a shell joins the quoted part
             # and the suffix); the opening quote is the nearest one before, so each segment is read once
             opening = line.rfind(line[start - 1], 0, start - 1)
-            if opening >= 0:
+            # verification r8 AB1: only a quoted NAME joins (`'util'.pyc`); the text between two quoted words (`'.py', '.pyc'`)
+            # is no name
+            if opening >= 0 and _QUOTED_NAME.fullmatch(line, opening + 1, start - 1) is not None:
                 word = line[opening + 1:start - 1] + word
         word = word.replace("\\", "/")
         base = word.rpartition("/")[2]
@@ -1423,16 +1442,18 @@ def _names(line: str, extension: str) -> list[str]:
     return out
 
 
-def runs_pyc(line: str) -> bool:
+def runs_pyc(line: str, tick: Callable[[int], None] | None = None) -> bool:
     """Owner decision D48: the line names a `.pyc` in a command, as the table above words it."""
     lowered = line.lower()
     if "pyc" not in lowered and "sourcelessfileloader" not in lowered:
-        return _changes_into_cache(line)  # `cd "$D" && python3 *` (the security review of the patch round)
+        return _changes_into_cache(line, tick)  # `cd "$D" && python3 *` (the security review of the patch round)
     if _LOADER.search(line) is not None or _names(line, "c"):
         return True
     return (any((_PYC_WORD.search(part) is not None and _runs_python(part)) or _bare_pyc_operand(part)
-                for part in _commands(line))
-            or _changes_into_cache(line))
+                for part in _metered(_commands(line, tick), tick))
+            or any(_PYC_WORD.search(part) is not None and (_LOADS_CODE.search(part) is not None or _runs_unnamed(part))
+                   for part in _metered(_COMMAND_END.split(line), tick))
+            or _changes_into_cache(line, tick))
 
 
 def _bare_pyc_operand(command: str) -> bool:
@@ -1476,13 +1497,17 @@ def _first_operand(command: str, start: int) -> tuple[str | None, int]:
     return None, len(command)
 
 
-def _commands(line: str) -> list[str]:
+def _commands(line: str, tick: Callable[[int], None] | None = None) -> list[str]:
     """Verification r7 AA8, AA9: the commands of `line`, cut at `_SEPARATOR`, with a part a pipe hands its lines on to joined to
     the part before it. Linear in the line."""
     parts: list[list[str]] = []  # the pieces of each command, joined once at the end (a `+=` on a growing string is quadratic)
     start = 0
+    ticked = 0  # verification r8 AB2: where the last tick of the meter left the line
     joined = False
-    for found in _SEPARATOR.finditer(line):
+    for count, found in enumerate(_SEPARATOR.finditer(line), 1):
+        if tick is not None and count % METER_COMMANDS == 0:  # the characters read since the last tick, and one a command
+            tick(found.end() - ticked + METER_COMMANDS)
+            ticked = found.end()
         piece = line[start:found.start()]
         if joined and parts:
             parts[-1].append(piece)
@@ -1505,7 +1530,7 @@ def _runs_unnamed(command: str) -> bool:
     return any(not word.lower().endswith(".py") for word in _first_operands(command))
 
 
-def _changes_into_cache(line: str) -> bool:
+def _changes_into_cache(line: str, tick: Callable[[int], None] | None = None) -> bool:
     """The security review of the patch round: a `cd` into a `__pycache__` path, then an interpreter later on the line; or a
     `cd` into a variable path, then an interpreter command that names no `.py` file and no module. Linear in the line: each
     `cd` is matched where it stands, and the later commands are searched once from the first such `cd`."""
@@ -1514,13 +1539,32 @@ def _changes_into_cache(line: str) -> bool:
             return next(_interpreters(line, found.end()), None) is not None
         if _CD_VARIABLE.match(line, found.end()) is not None:
             # verification r7 AA8: the `cd` carries over `;` too
-            return any(_runs_unnamed(command) for command in _commands(line[found.end():])[1:])
+            return any(_runs_unnamed(command) for command in _metered(_commands(line[found.end():], tick)[1:], tick))
     return False
 
 
-def keeps_stale(line: str) -> bool:
-    """Owner decision D48: the line holds an explicit time setter or names a `.pyc` in a command."""
-    return sets_time(line) or runs_pyc(line)
+METER_COMMANDS = 1024  # verification r8 AB2: commands read between two ticks of the scan's meter
+
+
+def _metered(commands: Iterable[str], tick: Callable[[int], None] | None) -> Iterator[str]:
+    """Verification r8 AB2: `commands` as they are, ticking `tick` with their characters (and one a command) every
+    `METER_COMMANDS` commands, so a line of millions of commands reads the clock as other line text does."""
+    if tick is None:
+        yield from commands
+        return
+    weight = 0
+    for count, command in enumerate(commands, 1):
+        weight += len(command) + 1
+        if count % METER_COMMANDS == 0:
+            tick(weight)
+            weight = 0
+        yield command
+
+
+def keeps_stale(line: str, tick: Callable[[int], None] | None = None) -> bool:
+    """Owner decision D48: the line holds an explicit time setter or names a `.pyc` in a command. `tick` (verification r8
+    AB2) is the scan's meter for the line's path, or None."""
+    return sets_time(line) or runs_pyc(line, tick)
 
 
 @dataclass

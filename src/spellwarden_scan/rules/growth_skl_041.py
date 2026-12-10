@@ -56,14 +56,16 @@ def not_loadable(reading: bytecode.CacheReading) -> bool:
 def package_makes_loadable(package: Package) -> bool:
     """Owner decision D48 (verification r5 Y1): a text file of the package but an ignore file holds an explicit time setter or
     names a `.pyc` in a command (`bytecode.keeps_stale`); `lines` ticks the meter."""
+    meter = getattr(package, "meter", None)
     for unit in package.text_files:
         if unit.path.rpartition("/")[2].lower() in IGNORE_FILES:
             continue
+        tick = None if meter is None else (lambda weight, at=unit.path: meter.tick(weight, at))  # verification r8 AB2
         for line in unit.lines:
-            if bytecode.keeps_stale(line):
+            if bytecode.keeps_stale(line, tick):
                 return True
         # verification r6 Z8: the second reading of a file with a wide byte order mark, which a shell runs as well
-        if any(bytecode.keeps_stale(line) for line in split_lines(package.second_readings.get(unit.path, ""))):
+        if any(bytecode.keeps_stale(line, tick) for line in split_lines(package.second_readings.get(unit.path, ""))):
             return True
     return False
 

@@ -708,3 +708,17 @@ def r7_nested_members(count: str = "60", per: str = "2000") -> bytes:
     members (60 x 2,000 = 120,000 members in under a megabyte)."""
     inner = stored_zip([(f"{index:05d}.sh", b"") for index in range(int(per))])
     return zip_bytes({f"z/{index:03d}.zip": inner for index in range(int(count))})
+
+
+# --- verification r8 -------------------------------------------------------------------------------------------------------
+
+@builder
+def r8_command_line(shape: str, mib: str = "9") -> bytes:
+    """Verification r8 AB2 (fable-v8 out/r8_longline_l*.txt, opus/longline.py): a shell script whose second line is one line of
+    `mib` MiB aimed at the command reading of D48: `semicolons` (shape O1), `cd "$D" && ` then `;` to the end, read as millions
+    of commands; `python` (O2), `cd "$D" && ` then `python;` to the end; `python-pyc`, `python;` to the end, then ` .pyc` (the
+    shape Fable's capped draft read in quadratic time)."""
+    size = int(mib) * 2**20
+    prefix, unit, suffix = {"semicolons": ('cd "$D" && ', ";", ""), "python": ('cd "$D" && ', "python;", ""),
+                            "python-pyc": ("", "python;", " .pyc")}[shape]
+    return ("#!/bin/sh\n" + prefix + unit * ((size - len(prefix) - len(suffix)) // len(unit)) + suffix + "\n").encode("ascii")

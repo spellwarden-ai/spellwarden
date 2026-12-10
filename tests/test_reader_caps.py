@@ -91,6 +91,7 @@ NOT_CAPS = {
     ("bytecode", "EVIDENCE_ITEMS"): "how many names the evidence quotes (evidence only)",
     ("bytecode", "TICK_WEIGHT"): "the meter's weight of one token (cadence, test_deadline_package)",
     ("bytecode", "TOKEN_TICK"): "tokens between two meter ticks (cadence)",
+    ("bytecode", "METER_COMMANDS"): "commands of one line read between two meter ticks (cadence, verification r8 AB2)",
     ("bytecode", "_CO_OPTIMIZED"): "a code object flag (format)",
     ("bytecode", "_CO_HAS_DOCSTRING"): "a code object flag (format)",
     ("bytecode", "_FSTRING_START"): "a token type (format)",

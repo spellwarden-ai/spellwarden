@@ -329,18 +329,22 @@ class _Text:
 SECOND_UTF8_NOTE = "in the UTF-8 reading of this {wide} file (line {line} of that reading); save the file as UTF-8"
 SECOND_WIDE_NOTE = ("in the {wide} reading of this file, which starts with a {wide} byte order mark (line {line} of that "
                     "reading); remove the byte order mark, or save the file as UTF-8 without one")
+# verification r8 AB5: `{cause}` is `DAMAGED_CAUSE` on a SW-SKL-002 finding, the one rule stray bytes can give (r7 measured
+# this), and empty on every other rule's (`scan.noted`), so a credential upload or an injection sentence is not called a chance
 DAMAGED_NOTE = ("in a reading with decoding errors: more than 5% of this file's bytes are not UTF-8 (another encoding such as "
-                "Japanese Shift-JIS, or binary bytes), so the finding can come from those bytes; save the file as UTF-8")
-DAMAGED_WIDE_NOTE = ("in the {wide} reading of this file, where more than 5% of the characters do not decode, so the finding "
-                     "can come from those bytes; save the file as UTF-8")
+                "Japanese Shift-JIS, or binary bytes){cause}; save the file as UTF-8")
+DAMAGED_WIDE_NOTE = ("in the {wide} reading of this file, where more than 5% of the characters do not decode{cause}; save the "
+                     "file as UTF-8")
+DAMAGED_CAUSE = ", so the finding can come from those bytes"
 
 
 def reading_notes(found: _Text) -> tuple[str | None, str | None]:
     """Verification r7, design point 2: the evidence notes of a file's first and second readings, each None when its findings
-    need none (a first reading with no decoding errors). `{line}` stands for the finding's line in that reading."""
+    need none (a first reading with no decoding errors). `{line}` stands for the finding's line in that reading, and `{cause}`
+    for the clause `scan.noted` adds on a SW-SKL-002 finding only (verification r8 AB5)."""
     if found.second is None:
         return (DAMAGED_NOTE if found.damaged else None), None
-    first = DAMAGED_WIDE_NOTE.format(wide=found.wide) if found.damaged and found.wide_first else (
+    first = DAMAGED_WIDE_NOTE.replace("{wide}", found.wide) if found.damaged and found.wide_first else (
         DAMAGED_NOTE if found.damaged else None)
     second = SECOND_UTF8_NOTE if found.wide_first else SECOND_WIDE_NOTE
     return first, second.replace("{wide}", found.wide)
