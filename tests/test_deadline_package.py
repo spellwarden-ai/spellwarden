@@ -129,6 +129,9 @@ READ_NO_LINE = {
     "SW-SKL-015": "judges the front matter's metadata, which the package parsed when it was built",
     "SW-SKL-031": "judges the front matter's metadata, which the package parsed when it was built",
     "SW-SKL-036": "judges the front matter's `allowed-tools`, and reads lines only to place an entry it flags",
+    # 1.33.0 (skill recall spec 10.1): the build reads the clock before each container; the rule reads fences only for a
+    # container with a reason, and this package holds none
+    "SW-SKL-042": "judges the containers the package read when it was built",
 }
 
 

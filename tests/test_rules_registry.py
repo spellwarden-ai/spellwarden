@@ -22,7 +22,7 @@ REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003")
 
 
 def test_baseline_has_70_rules_three_in_area_registry_severity_high():
-    assert len(BASELINE) == 70
+    assert len(BASELINE) == 72
     rules = BASELINE.by_area("registry")
     assert tuple(rule.id for rule in rules) == REG_IDS
     assert {rule.severity_default for rule in rules} == {"high"}
@@ -73,8 +73,8 @@ def test_make_rule_still_refuses_sw_org():
     make_rule("SW-REG-009", "x", "high", "registry", owasp=(), nist=(), atlas=(), detect=lambda _: ())
 
 
-def test_versions_are_1_29_0_and_2026_12_1():
-    assert (__version__, RULES_VERSION) == ("1.32.0", "2026.12.6")
+def test_versions_are_1_33_0_and_2026_12_7():
+    assert (__version__, RULES_VERSION) == ("1.33.0", "2026.12.7")
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     assert tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"] == __version__
 

@@ -229,6 +229,20 @@
         "tuning_units": 9222
       },
       "status": "withdrawn"
+    },
+    "SW-SKL-041": {
+      "limits": [
+        "Not measured yet: the release takes the structural census of spec 11.3 before it ships."
+      ],
+      "set": "sw-skl-041-census-v1",
+      "status": "pending"
+    },
+    "SW-SKL-042": {
+      "limits": [
+        "Not measured yet: the release takes the structural census of spec 11.3 before it ships."
+      ],
+      "set": "sw-skl-042-census-v1",
+      "status": "pending"
     }
   },
   "superseded": {

@@ -33,8 +33,10 @@ RECORDS = BENCHMARKS / "measured_sets.json"
 README_START, README_END = "<!-- measured-sets:start -->", "<!-- measured-sets:end -->"
 
 # The rules of this item that are released only with a record that says `measured` (P6-9 spec 8.6).
-PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002")
-STATUSES = ("pending", "measured", "withdrawn")
+PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002",
+                 # 1.33.0 (skill recall spec 11.3, owner decision D49): released only with a record that says `measured`
+                 "SW-SKL-041", "SW-SKL-042")
+STATUSES = ("pending", "measured", "verified", "withdrawn")  # `verified`: the rules of STRUCTURAL_RULES only (spec 11.3)
 REASONS = ("g0_failed", "precision_below_bar", "not_assessable")
 WHOLE_FRAME_REASONS = ("precision_below_bar", "not_assessable")  # a set below the band is withdrawn on its split record
 DESIGNS = ("split", "whole_frame", "oracle")  # a record without `design` is a split record

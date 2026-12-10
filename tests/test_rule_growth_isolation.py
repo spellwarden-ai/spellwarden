@@ -36,7 +36,9 @@ ADDED_AFTER_1_8_0 = frozenset({"SW-MCP-012"})
 # the isolation checks, as it does for SW-MCP-012. These two are checked like the five of 1.8.0.
 BATCH_1_25_0 = frozenset({"SW-MCP-013", "SW-CFG-015"})
 BATCH_1_31_0 = frozenset({"SW-DEP-001", "SW-DEP-002"})  # engine 1.31.0: judged from OSV records, never from a fixture of 1.8.0
-NEW_IDS = frozenset(rule.id for rule in BASELINE) - RULES_OF_1_7_1 - ADDED_AFTER_1_8_0 - BATCH_1_25_0 - BATCH_1_31_0
+BATCH_1_33_0 = frozenset({"SW-SKL-041", "SW-SKL-042"})  # engine 1.33.0 (skill recall spec 10.3, owner decision D49)
+NEW_IDS = (frozenset(rule.id for rule in BASELINE) - RULES_OF_1_7_1 - ADDED_AFTER_1_8_0 - BATCH_1_25_0 - BATCH_1_31_0
+           - BATCH_1_33_0)
 CHECKED_IDS = NEW_IDS | BATCH_1_25_0 | BATCH_1_31_0
 
 

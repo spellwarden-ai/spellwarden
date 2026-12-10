@@ -16,16 +16,16 @@ def test_rules_lists_the_detection_rules_the_registry_rules_and_the_nineteen_a2a
     code, out, err = run_cli(["rules", "--format", "json"])
     assert (code, err) == (0, "")
     ids = [rule["id"] for rule in json.loads(out)]
-    assert len(ids) == 70 and len(set(ids)) == 70
+    assert len(ids) == 72 and len(set(ids)) == 72
     assert all(re.fullmatch(r"SW-(SKL|MCP|CFG|REG|A2A|DEP)-[0-9]{3}", rule_id) for rule_id in ids), ids
     assert ids[-2:] == DEP_IDS and ids[-21:-2] == A2A_IDS and not any(i.startswith("SW-A2A") for i in ids[:-21])
-    assert ids[46:49] == ["SW-REG-001", "SW-REG-002", "SW-REG-003"] and not any(i.startswith("SW-REG") for i in ids[:46])
+    assert ids[48:51] == ["SW-REG-001", "SW-REG-002", "SW-REG-003"] and not any(i.startswith("SW-REG") for i in ids[:48])
 
 
 def test_the_text_listing_gains_nineteen_lines_and_no_heading(run_cli):
     code, out, err = run_cli(["rules"])
     lines = out.splitlines()
-    assert (code, err, len(lines)) == (0, "", 70)
+    assert (code, err, len(lines)) == (0, "", 72)
     assert [line.split()[0] for line in lines[-21:-2]] == A2A_IDS and [line.split()[0] for line in lines[-2:]] == DEP_IDS
-    assert [line.split()[0] for line in lines[46:49]] == ["SW-REG-001", "SW-REG-002", "SW-REG-003"]
+    assert [line.split()[0] for line in lines[48:51]] == ["SW-REG-001", "SW-REG-002", "SW-REG-003"]  # 1.33.0: two skill rules more
     assert all(line.startswith("SW-") for line in lines)

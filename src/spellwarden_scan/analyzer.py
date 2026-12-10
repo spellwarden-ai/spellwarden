@@ -103,7 +103,7 @@ CATEGORY_RULES: dict[str, tuple[str, ...]] = {
     "credential_access": ("SW-SKL-011", "SW-SKL-012"),
     "destructive_action": ("SW-SKL-006",),
     "remote_code": ("SW-SKL-007", "SW-SKL-009", "SW-SKL-019", "SW-SKL-032", "SW-SKL-037"),
-    "obfuscation": ("SW-SKL-002", "SW-SKL-004", "SW-SKL-010", "SW-SKL-014"),
+    "obfuscation": ("SW-SKL-002", "SW-SKL-004", "SW-SKL-010", "SW-SKL-014", "SW-SKL-041", "SW-SKL-042"),
     "deceptive_description": (),
     "excessive_permission": ("SW-SKL-005", "SW-SKL-036"),
 }

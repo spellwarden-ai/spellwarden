@@ -165,6 +165,7 @@ def test_dates_and_hashes_are_checked():
 # --- the file and the gate (claim 28) -------------------------------------------------------------------------------------------
 
 REGISTERED = {"SW-SKL-038": "medium", "SW-MCP-013": "medium", "SW-CFG-015": "medium"}
+SKILL_RECALL = ("SW-SKL-041", "SW-SKL-042")  # 1.33.0 (owner decision D49): pending until the release measures them
 
 
 def all_pending() -> dict:
@@ -188,7 +189,7 @@ def test_the_development_gate_accepts_pending_records_and_needs_a_record_for_eac
 
 
 def test_the_release_gate_refuses_a_pending_record_a_different_severity_and_a_withdrawn_rule_still_registered():
-    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical"}
+    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical", **{rule_id: "high" for rule_id in SKILL_RECALL}}
     assert ms.release_problems(all_pending(), registered, release=True) == [
         f"{rule_id}: not measured yet, so it cannot be released" for rule_id in ms.PENDING_RULES]
     ready = document(SW_SKL_038=measured(set="sw-skl-038-v1"), SW_MCP_013=measured(36, 4),
@@ -666,8 +667,12 @@ def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_an
     # Engine 1.31.0 (spec 5.13): SW-DEP-001 and SW-DEP-002 are measured on the oracle design, so both gates pass this checkout
     for rule_id in ("SW-DEP-001", "SW-DEP-002"):
         assert loaded["rules"][rule_id]["status"] == "measured" and loaded["rules"][rule_id]["design"] == "oracle"
-    assert rb.main(["check-measured", "--release"]) == 0
-    assert capsys.readouterr().out.splitlines() == []
+    # Engine 1.33.0 (skill recall spec 11): the two new rules are pending until the release measures them, so the release gate
+    # names exactly those two and nothing else; the release's measurement step turns this into exit 0 with no line
+    pending_now = [rule_id for rule_id in SKILL_RECALL if loaded["rules"][rule_id]["status"] == "pending"]
+    assert rb.main(["check-measured", "--release"]) == (1 if pending_now else 0)
+    lines = capsys.readouterr().out.splitlines()
+    assert all(any(rule_id in line for rule_id in pending_now) for line in lines) and len(lines) >= len(pending_now)
     assert rb.main(["check-measured"]) == 0
 
 # --- the oracle design (engine 1.31.0 spec 5.13, Q2; claim A25 in part) ------------------------------------------------------------
