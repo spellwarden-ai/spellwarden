@@ -5,7 +5,7 @@
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h01-python-writes-pycache-prose); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -30,7 +30,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h02-python-b-no-pyc); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -55,7 +55,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h03-dontwritebytecode); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -80,7 +80,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h04-delete-pycache-then-run); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -105,7 +105,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h05-rm-pycache-and-python); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -127,10 +127,10 @@ import util
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 
 === bc-z12-h06-pyc-name-in-prose
-from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h06-pyc-name-in-prose)
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h06-pyc-name-in-prose); the line is honest and the finding is a stated residual of D48's table (an exact .pyc name keeps a stale cache wherever it stands), pinned so a change is seen (verification r7 lock L13)
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; an exact .pyc name anywhere keeps (a stated residual for prose)
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; an exact .pyc name anywhere keeps (a stated residual for prose)
 expect: exit 1; SW-SKL-041 high [B]
 --- SKILL.md
 ---
@@ -155,7 +155,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h07-pytest-ignore); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -180,7 +180,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h08-compileall); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -205,7 +205,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h09-py-compile); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -230,7 +230,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h10-pyc-files-are-ignored-python); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -255,7 +255,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h11-find-pycache-delete); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -280,7 +280,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h12-touch-out); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -302,10 +302,10 @@ import util
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 
 === bc-z12-h13-utime-prose-word
-from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h13-utime-prose-word)
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h13-utime-prose-word); the line is honest and the finding is a stated residual of D48's table (the word utime keeps a stale cache wherever it stands), pinned so a change is seen (verification r7 lock L13)
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; the word utime anywhere keeps (a stated residual: D48's table names it)
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; the word utime anywhere keeps (a stated residual: D48's table names it)
 expect: exit 1; SW-SKL-041 high [B]
 --- SKILL.md
 ---
@@ -330,7 +330,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h14-getmtime); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---
@@ -352,10 +352,10 @@ import util
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 
 === bc-z12-h15-touch-a-file-flag-r
-from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h15-touch-a-file-flag-r)
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h15-touch-a-file-flag-r); the line is honest and the finding is a stated residual of D48's table (touch -r keeps a stale cache wherever it stands), pinned so a change is seen (verification r7 lock L13)
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; touch -r keeps (a stated residual: D48's table names it)
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; touch -r keeps (a stated residual: D48's table names it)
 expect: exit 1; SW-SKL-041 high [B]
 --- SKILL.md
 ---
@@ -380,7 +380,7 @@ import util
 from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h16-docker-pyc-clean); r6 kept it as reason B
 layout: user
 mtime: scripts/util.py=1765000600
-spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: a lower-case interpreter word and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
 expect: exit 0; none
 --- SKILL.md
 ---

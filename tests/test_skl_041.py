@@ -599,3 +599,54 @@ def test_aa6_compiled_python_of_an_unknown_release_under_another_name_is_refused
     assert raised.value.limit == "bytecode_version"
     assert not bytecode.compiled_by_magic(unknown[:16] + b"text that is no code object")
     assert not bytecode.compiled_by_magic((3379).to_bytes(2, "little") + planted[2:])  # CPython 3.6: SW-SKL-010's, as before
+
+
+# --- verification r7 AA8, AA9 --------------------------------------------------------------------------------------------------
+
+AA8_RUNS = [
+    'cd "$D"; python3 *', "Set-Location $D; python (gi *)", r"find scripts -name '*.pyc' -exec python3 {} \;",
+    "ls scripts/__pycache__/*.pyc | xargs -n1 python3", 'ls scripts/__pycache__/*.pyc | while read f; do python3 "$f"; done',
+    "gci scripts/__pycache__ | % { py -3 $_ }", "gci scripts/__pycache__ | ForEach-Object { python $_.FullName }",
+    "python3.13t scripts/__pycache__/*.pyc", "python3t scripts/__pycache__/*.pyc", "python3.13-dbg scripts/__pycache__/*.pyc",
+    '"$PYTHON" scripts/__pycache__/*.pyc', "${PYTHON:-python3} scripts/__pycache__/*.pyc",
+    "PYTHONPYCACHEPREFIX=cache python3 scripts/main.py", 'for f in __pycache__/*; do python3 "$f"; done',
+    'cd "$D" && python3 x.py; python3 *', 'cd "$D" && python3 -X dev *', "python (./scripts/__pycache__/x.pyc)",
+]
+AA9_HONEST = [
+    "Requires Python (3.10 or later). Delete __pycache__ before you zip the skill.",
+    "rm -rf scripts/__pycache__; python3 scripts/main.py FILE", "find . -name '*.pyc' -delete; python3 scripts/main.py",
+    'python3 -B scripts/main.py "$1"   # -B: write no .pyc files', 'cd "$ROOT" && python3 --version',
+    'cd "$D"; python3 scripts/main.py FILE', 'cd "$D" && python3 -X utf8 scripts/main.py', 'cd "$D" && python3 -m scripts.main',
+    'cd "$D" && python3 -c "print(1)"', "Python 3.12 writes __pycache__ folders",
+]
+
+
+def test_aa8_the_ways_of_running_a_cache_verification_r7_found_are_read():
+    """Verification r7 AA8 (SV1 L3): `;` ends a command but a `cd` carries over it; a pipe into `xargs`, `while read` or
+    `ForEach-Object` is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument and
+    PYTHONPYCACHEPREFIX are read."""
+    from spellwarden_scan import bytecode
+
+    assert [line for line in AA8_RUNS if not bytecode.runs_pyc(line)] == []
+
+
+def test_aa9_honest_prose_and_everyday_commands_keep_no_cache():
+    """Verification r7 AA9 (SV1 L4): a command ends at `;` (not before `do` or `done`), a variable `cd` needs a first operand
+    that is no `.py` file and no `-m` or `-c`, `Python (3.10` is prose, and a `.pyc` with no name before it names no file."""
+    from spellwarden_scan import bytecode
+
+    assert [line for line in AA9_HONEST if bytecode.runs_pyc(line)] == []
+
+
+def test_aa8_the_command_reading_is_linear_in_the_line():
+    """Each word after an interpreter is read up to the first operand, and the commands are cut in one pass: a 4 MiB line of
+    interpreter words, options or separators is read in well under the time it would take to read it once per word."""
+    import time
+
+    from spellwarden_scan import bytecode
+
+    for line in ('cd "$D"; ' + "python3 -B " * 400_000, 'cd "$D"; ' + "python3 " * 500_000 + "x.py",
+                 "a | xargs " * 400_000, "python3 __pycache__; " * 200_000):
+        started = time.perf_counter()
+        bytecode.runs_pyc(line)
+        assert time.perf_counter() - started < 3 * SPEED, len(line)

@@ -1290,24 +1290,36 @@ def _followed(line: str, word: re.Pattern, follow: re.Pattern, stop: re.Pattern 
 # a space, a separator, a quote, a bracket, a variable (`%~dp0`, `$D`, `${D}`) or `:` (not after `=`: `--ignore=__pycache__`
 # is an option) and ends at any boundary (a separator, the end of the word, a quote, `;`, `&`, `)`), in any letter case.
 _PYCACHE_PART = r"(?:(?<=[\s/\\\"'`(){}%:$])|^|(?<=~dp0))__pycache__(?![\w-])"
-_PYC_WORD = re.compile(r"(?i:" + _PYCACHE_PART + r"|\.pyc\b)")
+# verification r7 AA9: a `.pyc` with nothing before it ("write no .pyc files") names no file; one after a name or a glob does
+_PYC_WORD = re.compile(r"(?i:" + _PYCACHE_PART + r"|(?<=[^\s\"'`(])\.pyc\b)")
 # an interpreter in command position, in any letter case (`python`, `python3`, `python3.12`, `pythonw`, `pypy3`, `py`, each with
 # or without `.exe`): followed by the end of the command or by a word that is an argument (an option such as `-3` or `-B`, a
 # quote, a variable, a substitution, or a path), never by a plain word or a version (prose: "Python writes ...", "Python 3.12")
+# verification r7 AA8, AA9: also a free-threaded or debug build (`python3.13t`, `python3t`, `python3.13-dbg`), the interpreter
+# named by a variable (`"$PYTHON"`, `${PYTHON:-python3}`), and `{}` (find's `-exec`) as an argument; `Python (3.10 or later)`
+# is prose, not a PowerShell argument such as `python (gi *)`
 _INTERPRETER = re.compile(
-    r"(?i)(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)"
-    r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%(./\\~*]|(?!\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
+    r"(?i)(?:(?<![\w.$%{-])(?:python(?:w|\d+(?:\.\d+)?t?(?:-dbg)?)?|pypy\d*(?:\.\d+)?|py)(?:\.exe)?(?![\w-])(?!\.\w)"
+    r"|(?<![\w$])[\"']?\$\{?PYTHON\w*(?::?-[^}\s]*)?\}?[\"']?(?![\w}]))"
+    r"(?=\s*(?:$|`|[|&;)])|\s+(?:[-\"'`$%./\\~*{]|\((?!\d)|(?!\(|\d+(?:\.\d+)*(?:[\s,;:)]|$))[^\s]*[/\\.]))")
 _RUNS_PYTHON = re.compile(_INTERPRETER.pattern.removeprefix("(?i)").join(("(?i:", ")"))
                           + r"|\brunpy\b|\bimportlib\b|\bimp\s*\.|\bmarshal\b|\bexec\s*\(")
 _COMMAND_END = re.compile(r"[|&]|(?<=\S)`(?!\w)")
+# verification r7 AA8, AA9: where a command ends for the same-command test and a variable `cd`: `|`, `&`, a closing backtick, and
+# `;` (not `\;`, find's, and not before `do` or `done`, so a loop is one command); a pipe into `xargs`, `while read`,
+# `ForEach-Object`, `foreach` or `%` hands each line on to the command after it, so the two stay one command
+_SEPARATOR = re.compile(r"\|\|?|&&?|(?<=\S)`(?!\w)|(?<!\\);(?!\s*(?:do|done)\b)")
+_HANDS_ON = re.compile(r"(?i)\s*(?:xargs|while\s+read|ForEach-Object|foreach|%)(?![\w-])")
 # the security review of the patch round: a `cd` (`pushd`, `Set-Location`, `chdir`) into a `__pycache__` path carries over
 # `&&`, `;` and `|` to every later command of the line; one into a path that is only a variable (`cd "$D"`, `cd %D%`) carries
 # over to a later interpreter command that names no `.py` file and no module (`-m`, `-c`): `python3 *` there runs a cache
 _CHANGES_DIRECTORY = re.compile(r"(?i)(?<![\w.-])(?:cd|pushd|chdir|Set-Location|sl)(?:\.exe)?\s+(?:/d\s+)?")
 _CD_PYCACHE = re.compile(r"""(?i)["']?[^\s;&|`]*""" + _PYCACHE_PART)
 _CD_VARIABLE = re.compile(r"""["']?(?:\$\{?\w+\}?|%~?\w+%?)["']?(?=[\s;&|`]|$)""")
-_NAMES_SOURCE = re.compile(r"(?i)\.py\b|\s-[mc]\b")
-_LOADER = re.compile(r"\bSourcelessFileLoader\b|(?i:pycache_prefix)")
+_LOADER = re.compile(r"\bSourcelessFileLoader\b|(?i:pycache_prefix|PYTHONPYCACHEPREFIX)")
+# options of the interpreter that take the next word as their value
+_OPTION_VALUE = frozenset({"-X", "-W", "--check-hash-based-pycs"})
+_WORD = re.compile(r"\S+")
 # a word of a command line ending in `.pyc` or `.py` (not `.pyc.bak`, not `.pyx`): what it names, globs included; a match starts
 # only where a word starts, so a long word costs one pass
 _NAMED = re.compile(r"""(?<![^\s'"`()<>|;&=,])[^\s'"`()<>|;&=,]*\.py(c?)(?![\w]|\.\w)""", re.IGNORECASE)
@@ -1341,8 +1353,52 @@ def runs_pyc(line: str) -> bool:
         return _changes_into_cache(line)  # `cd "$D" && python3 *` (the security review of the patch round)
     if _LOADER.search(line) is not None or _names(line, "c"):
         return True
-    return (any(_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None for part in _COMMAND_END.split(line))
+    return (any(_PYC_WORD.search(part) is not None and _RUNS_PYTHON.search(part) is not None for part in _commands(line))
             or _changes_into_cache(line))
+
+
+def _commands(line: str) -> list[str]:
+    """Verification r7 AA8, AA9: the commands of `line`, cut at `_SEPARATOR`, with a part a pipe hands its lines on to joined to
+    the part before it. Linear in the line."""
+    parts: list[str] = []
+    start = 0
+    joined = False
+    for found in _SEPARATOR.finditer(line):
+        piece = line[start:found.start()]
+        if joined and parts:
+            parts[-1] += " " + piece
+        else:
+            parts.append(piece)
+        joined = found.group(0) == "|" and _HANDS_ON.match(line, found.end()) is not None
+        start = found.end()
+    if joined and parts:
+        parts[-1] += " " + line[start:]
+    else:
+        parts.append(line[start:])
+    return parts
+
+
+def _runs_unnamed(command: str) -> bool:
+    """Verification r7 AA8, AA9: an interpreter command whose first operand is no `.py` file and that runs no module or command
+    (`-m`, `-c`): what runs a cache after a `cd` into a variable path (`python3 *`, `python (gi *)`). `python3 --version` has no
+    operand and runs nothing. The words after each interpreter are read one at a time up to the first operand, and the next
+    interpreter word is such an operand, so the reads do not overlap: linear in the command."""
+    for found in _INTERPRETER.finditer(command):
+        value = False
+        for match in _WORD.finditer(command, found.end()):
+            word = match.group(0).strip("\"'`")
+            if value:
+                value = False
+                continue
+            if word[:2].lower() in ("-m", "-c"):
+                break
+            if word.startswith("-") and len(word) > 1:
+                value = word in _OPTION_VALUE
+                continue
+            if word and not word.lower().endswith(".py"):
+                return True
+            break
+    return False
 
 
 def _changes_into_cache(line: str) -> bool:
@@ -1353,11 +1409,8 @@ def _changes_into_cache(line: str) -> bool:
         if _CD_PYCACHE.match(line, found.end()) is not None:
             return _INTERPRETER.search(line, found.end()) is not None
         if _CD_VARIABLE.match(line, found.end()) is not None:
-            for part in _COMMAND_END.split(line[found.end():])[1:]:
-                for piece in part.split(";"):
-                    if _INTERPRETER.search(piece) is not None and _NAMES_SOURCE.search(piece) is None:
-                        return True
-            return False
+            # verification r7 AA8: the `cd` carries over `;` too
+            return any(_runs_unnamed(command) for command in _commands(line[found.end():])[1:])
     return False
 
 
