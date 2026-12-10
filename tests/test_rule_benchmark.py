@@ -1168,8 +1168,7 @@ def test_the_committed_changelog_holds_what_the_history_requires():
     assert rb.check_changelog(results, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")) == []
 
 
-ALLOWED_ENVIRONMENT = {"GITHUB_TOKEN", "SPELLWARDEN_BENCHMARK_CACHE", "LOCALAPPDATA", "XDG_CACHE_HOME",
-                       "SPELLWARDEN_PRIVATE_SETS_TOKEN"}  # 1.33.0 (R3-7): the private sources' token
+ALLOWED_ENVIRONMENT = {"GITHUB_TOKEN", "SPELLWARDEN_BENCHMARK_CACHE", "LOCALAPPDATA", "XDG_CACHE_HOME"}
 
 
 def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_its_environment_variables():
@@ -2075,7 +2074,7 @@ def test_a_private_set_is_recorded_and_shown_by_counts_per_technique_and_no_outp
 
 
 def test_a_run_without_access_records_the_private_set_as_not_fetched_and_verify_compares_the_rest(prepared, capsys):
-    """R3-7: without the private source (offline and not in the cache, or no token) the set is not fetched: the entry says so
+    """R3-7: without the private source in the cache the set is not fetched: the entry says so
     with no count, the outputs say "not fetched", and `--verify` against counts recorded with access leaves that set out and
     says so, comparing the rest."""
     _document, data = _private_prepared(prepared)
@@ -2088,7 +2087,7 @@ def test_a_run_without_access_records_the_private_set_as_not_fetched_and_verify_
     capsys.readouterr()
     assert rb.main(_run_args(prepared, "--offline", "--entry-out", str(entry_out), "--verify", str(results)), environ={}) == 0
     captured = capsys.readouterr()
-    assert "source private-variants is private and was not fetched" in captured.err
+    assert "source private-variants is private and not in the cache (a private source is never fetched)" in captured.err
     assert "set variants: private and not fetched in this run, so its recorded counts were not compared\n" in captured.out
     assert f"matches the entry recorded for {rb.SCANNER_VERSION}" in captured.out
     assert "Technique variants (test, private, counts only)\n" in captured.out and f"  {rb.NOT_FETCHED_TEXT}\n" in captured.out
@@ -2119,9 +2118,9 @@ def test_the_history_refuses_a_private_set_with_a_row_per_item(prepared, change,
         rb.check_results(history)
 
 
-def test_a_private_source_is_fetched_only_with_its_token_sent_to_its_host_alone(tmp_path):
-    """R3-7: no token, or HTTP 401, 403 or 404, is "not fetched" and the run goes on; the private token goes to the private
-    source's host only and the GitHub token never does; a body of another hash is an error, never "not fetched"."""
+def test_a_private_source_is_never_fetched_and_is_read_only_from_a_hash_verified_cache(tmp_path):
+    """R3-7 (patch round r6): a private source is never requested and no token goes to the host its manifest entry names; in the
+    cache with its sha256 it is read, missing or of another hash it is "not fetched" and the run goes on."""
     builder = Builder()
     builder.add_set("pub")
     builder.tar_item("m-pub", "pub", "m", [{"SKILL.md": HIGH}])
@@ -2130,27 +2129,45 @@ def test_a_private_source_is_fetched_only_with_its_token_sent_to_its_host_alone(
     manifest = rb.check_manifest(document)
     public = builder.objects()
 
-    def run(answer, private_token):
+    def run(cached: bytes | None):
         cache = rb.Cache(tmp_path / f"cache-{len(list(tmp_path.iterdir()))}")
-        opener = FakeOpener({**public, PRIVATE_URL: answer})
-        report = rb.fetch(manifest, cache, opener=opener, offline=False, token="gh-token", private_token=private_token)
+        if cached is not None:
+            cache.objects.mkdir(parents=True)
+            (cache.objects / sha(data)).write_bytes(cached)  # as a maintainer copies a file in, unchecked
+        opener = FakeOpener({**public, PRIVATE_URL: data})
+        report = rb.fetch(manifest, cache, opener=opener, offline=False, token="gh-token")
         return report, opener.calls, cache
 
-    report, calls, _cache = run(data, None)
-    assert report.not_fetched == {"private-variants"} and report.fetched == 1 and PRIVATE_URL not in [url for url, _ in calls]
-    for status in (401, 403, 404):
-        report, calls, _cache = run(rb.Answer(status, None, b""), "private-token")
-        assert report.not_fetched == {"private-variants"}
-    report, calls, cache = run(data, "private-token")
-    assert report == rb.FetchReport(needed=2, fetched=2) and cache.get(sha(data)) == data
-    headers = dict(calls)
-    assert headers[PRIVATE_URL]["Authorization"] == "Bearer private-token"
-    assert "Authorization" not in headers[TAR_URL]
+    report, calls, _cache = run(None)
+    assert report.not_fetched == {"private-variants"} and report.fetched == 1
+    assert [url for url, _ in calls] == [TAR_URL] and "Authorization" not in dict(calls)[TAR_URL]
     changed = data[:-1] + bytes([data[-1] ^ 1])
-    with pytest.raises(rb.FetchFailed, match="sha256"):
-        run(changed, "private-token")
-    with pytest.raises(rb.FetchFailed, match="HTTP 500"):
-        run(rb.Answer(500, None, b""), "private-token")
+    report, calls, cache = run(changed)
+    assert report.not_fetched == {"private-variants"} and PRIVATE_URL not in [url for url, _ in calls]
+    assert cache.get(sha(data)) is None
+    report, calls, cache = run(data)
+    assert report == rb.FetchReport(needed=2, fetched=1) and cache.get(sha(data)) == data
+    assert PRIVATE_URL not in [url for url, _ in calls]
+
+
+def test_the_token_goes_only_to_raw_githubusercontent_never_to_a_host_a_manifest_names(tmp_path):
+    """Patch round r6: TOKEN_HOSTS is 1.32.0's; a source or private source whose manifest URL names another host never gets
+    the token, and a private one is never requested at all."""
+    assert rb.TOKEN_HOSTS == ("raw.githubusercontent.com",)
+    builder = Builder()
+    builder.add_set("pub")
+    builder.tar_item("m-pub", "pub", "m", [{"SKILL.md": HIGH}])
+    document = builder.document()
+    with_private_set(document, VARIANTS)
+    hosts = ("https://raw.githubusercontent.com.evil.example/x.tar.gz", "https://evil.example/raw.githubusercontent.com/x.tar.gz")
+    for url in hosts:
+        document["sources"]["private-variants"]["url"] = url
+        manifest = rb.check_manifest(document)
+        opener = FakeOpener(builder.objects())
+        rb.fetch(manifest, rb.Cache(tmp_path / f"c-{len(list(tmp_path.iterdir()))}"), opener=opener, offline=False,
+                 token="secret-token")
+        assert [called for called, _ in opener.calls] == [TAR_URL]
+        assert all("Authorization" not in headers for _, headers in opener.calls)
 
 
 def test_a_private_root_is_rebuilt_from_its_prefix_and_checked_by_its_package_hash(tmp_path):

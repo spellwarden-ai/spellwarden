@@ -110,10 +110,9 @@ LABELS = ("malicious", "benign")
 ROLES = ("test", "tuning", "target")
 RULE_WORK_ROLES = ("tuning", "target")
 ROLE_ORDER = {"test": 0, "target": 1, "tuning": 2}
-# 1.33.0 (skill recall spec 11.1, R3-7): a private set (role test) and its private source hold hashes only; the token for a
-# private source is read from this variable and sent to that source's host only; a run without it records the set as not fetched
-PRIVATE_TOKEN = "SPELLWARDEN_PRIVATE_SETS_TOKEN"
-NO_ACCESS = (401, 403, 404)
+# 1.33.0 (skill recall spec 11.1, R3-7): a private set (role test) and its private source hold hashes only. The harness never
+# fetches a private source and sends no token for it: the maintainer puts the archive in the content-addressed cache
+# (`Cache.put`), which re-hashes it on every read; a run without it records the set as not fetched
 KINDS = ("tar.gz", "parquet")
 PER_ITEM = "per-item"
 MAX_ROOTS = 20
@@ -593,13 +592,13 @@ def download(url: str, limit: int, *, opener: Opener, token: str | None = None,
 
 
 def fetch_object(url: str, sha256: str, size: int, cache: Cache, *, opener: Opener, token: str | None = None,
-                 sleep: Callable[[float], None] = time.sleep, token_hosts: tuple[str, ...] = TOKEN_HOSTS) -> bytes:
+                 sleep: Callable[[float], None] = time.sleep) -> bytes:
     """One object by its recorded size and hash: from the cache when it is there, else downloaded, checked and put in the
     cache. A body of another length or hash is refused and never cached."""
     cached = cache.get(sha256)
     if cached is not None:
         return cached
-    data = download(url, size, opener=opener, token=token, sleep=sleep, token_hosts=token_hosts)
+    data = download(url, size, opener=opener, token=token, sleep=sleep)
     if len(data) != size:
         longer = "longer" if len(data) > size else "shorter"
         raise FetchFailed(f"{url}: the body is {longer} than the {size} bytes the manifest says")
@@ -619,7 +618,7 @@ class Need(NamedTuple):
 
 
 class FetchReport(NamedTuple):
-    """`not_fetched` (1.33.0, skill recall spec 11.1, R3-7): the private sources this run had no access to."""
+    """`not_fetched` (1.33.0, skill recall spec 11.1, R3-7): the private sources the cache does not hold."""
     needed: int
     fetched: int
     not_fetched: frozenset = frozenset()
@@ -649,41 +648,30 @@ def needed_objects(manifest: Manifest) -> list[Need]:
 
 
 def fetch(manifest: Manifest, cache: Cache, *, opener: Opener, offline: bool, token: str | None,
-          sleep: Callable[[float], None] = time.sleep, private_token: str | None = None) -> FetchReport:
+          sleep: Callable[[float], None] = time.sleep) -> FetchReport:
     """Gets every object the manifest needs and the cache lacks (10.3.1), 8 at a time. With `offline` nothing is fetched and a
-    missing object is the error `object_missing`. A private source (1.33.0, skill recall spec 11.1, R3-7) is fetched only with
-    `private_token`, which goes to that source's host alone; missing from the cache with `offline`, without the token, or
-    refused with HTTP 401, 403 or 404, it is not fetched (`not_fetched`) and the run goes on without its set. A body of another
-    length or hash is an error for it as for any source."""
+    missing object is the error `object_missing`. A private source (1.33.0, skill recall spec 11.1, R3-7) is never fetched: it
+    is read from the cache (where the maintainer put it; `Cache.get` returns it only when its bytes have the manifest's sha256),
+    and when the cache lacks it the source is not fetched (`not_fetched`) and the run goes on without its set."""
     needs = needed_objects(manifest)
     missing = [need for need in needs if cache.get(need.sha256) is None]
-    not_fetched = {need.private for need in missing if need.private is not None and (offline or not private_token)}
-    missing = [need for need in missing if need.private not in not_fetched or need.private is None]
+    not_fetched = frozenset(need.private for need in missing if need.private is not None)
+    missing = [need for need in missing if need.private is None]
     if offline and missing:
         raise BenchmarkError("object_missing",
                              f"{missing[0].what} is not in the cache {cache.directory} and --offline fetches nothing")
-
-    def one(need: Need) -> bytes:
-        if need.private is None:
-            return fetch_object(need.url, need.sha256, need.size, cache, opener=opener, token=token, sleep=sleep)
-        return fetch_object(need.url, need.sha256, need.size, cache, opener=opener, token=private_token, sleep=sleep,
-                            token_hosts=(urllib.parse.urlsplit(need.url).hostname or "",))
-
     with ThreadPoolExecutor(max_workers=PARALLEL_REQUESTS, thread_name_prefix="fetch") as pool:
-        futures = [pool.submit(one, need) for need in missing]
+        futures = [pool.submit(fetch_object, need.url, need.sha256, need.size, cache, opener=opener, token=token, sleep=sleep)
+                   for need in missing]
         errors = []
         for need, future in zip(missing, futures, strict=True):
             try:
                 future.result()
             except FetchFailed as exc:
-                if need.private is not None and exc.status in NO_ACCESS:
-                    not_fetched.add(need.private)
-                    continue
                 errors.append(FetchFailed(f"{need.what}: {exc}", exc.status))
     if errors:
         raise errors[0]
-    fetched = sum(1 for need in missing if need.private not in not_fetched or need.private is None)
-    return FetchReport(len(needs), fetched, frozenset(not_fetched))
+    return FetchReport(len(needs), len(missing), not_fetched)
 
 
 # --- rebuilding and verifying a skill (10.4) -------------------------------------------------------------------------------
@@ -2305,13 +2293,12 @@ def _read_text(path: Path) -> str:
 def _measure_from_sources(args: argparse.Namespace, environ: Mapping[str, str]) -> tuple[Manifest, Cache, FetchReport]:
     manifest = load_manifest(args.manifest)
     cache = Cache(cache_directory(args.cache, environ, windows=os.name == "nt"))
-    report = fetch(manifest, cache, opener=urllib_opener, offline=args.offline, token=environ.get("GITHUB_TOKEN") or None,
-                   private_token=environ.get("SPELLWARDEN_PRIVATE_SETS_TOKEN") or None)
+    report = fetch(manifest, cache, opener=urllib_opener, offline=args.offline, token=environ.get("GITHUB_TOKEN") or None)
     print(f"{report.needed} source objects, {report.fetched} fetched now, the rest from the cache {cache.directory}",
           file=sys.stderr)
     for source_id in sorted(report.not_fetched):
-        print(f"source {source_id} is private and was not fetched (no access with {PRIVATE_TOKEN}); its sets are recorded "
-              "as not fetched", file=sys.stderr)
+        print(f"source {source_id} is private and not in the cache (a private source is never fetched); its sets are "
+              "recorded as not fetched", file=sys.stderr)
     return manifest, cache, report
 
 
