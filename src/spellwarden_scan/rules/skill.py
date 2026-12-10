@@ -17,8 +17,7 @@ from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa:
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
 from spellwarden_scan.package import (
-    CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind,
-    utf8_read_as_utf16)
+    CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -221,29 +220,14 @@ def _names_each(line: str, hidden: list[str]) -> bool:
     return True
 
 
-# a line of a damaged reading that holds a decoding error or a control character other than tab and escape (binary data)
-_DAMAGED_LINE = re.compile("[\ufffd\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]")
-
-
 def _skl_002(package: Package) -> Iterator[Finding]:
+    # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
+    # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
-        # verification r6 Z9 with the security review of the patch round: in a UTF-8 reading 1.32.0 refused
-        # (`Package.damaged_paths`: another encoding or binary data), a hidden character of two UTF-8 bytes on a line that holds
-        # U+FFFD or a control character (`_DAMAGED_LINE`) can be a byte pair of that encoding or data, so it is not judged there; characters of three or four bytes (zero-width,
-        # bidi, tags) and every line without U+FFFD are judged in full. A line of a UTF-16 reading that is UTF-8 text read as
-        # UTF-16 is not judged (its UTF-8 reading is), nor is the wide reading of UTF-8 text with no NUL (`unjudged_paths`)
-        if unit.path in package.unjudged_paths:
-            continue
-        damaged = unit.path in package.damaged_paths
-        utf16 = package.utf16_paths.get(unit.path, "")
         for number, line in enumerate(unit.lines, start=1):
-            if utf16 and utf8_read_as_utf16(line, utf16):
-                continue
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
-            if hidden and damaged and _DAMAGED_LINE.search(text):
-                hidden = [char for char in hidden if not "\u0080" <= char <= "\u07ff"]
             if not hidden:
                 continue
             if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):

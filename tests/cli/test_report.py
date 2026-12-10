@@ -126,7 +126,7 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.33.0: the engine's notices about caches, archive members and document text
         "bytecode_not_judged", "archive_members_not_read", "document_text_not_read",
         # 1.33.0 (verification r6 Z9): a text or script name whose bytes start as a data file, read as text
-        "binary_named_as_text")
+        "binary_named_as_text", "text_read_with_errors")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
