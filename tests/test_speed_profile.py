@@ -164,7 +164,7 @@ def test_the_limits_of_spec_7_5():
 # --- 1.33.0 (skill recall spec 11.5, C56): the readers' rows and a case the engine does not read whole ---------------------------
 
 def test_the_reader_cases_are_built_in_memory_just_under_their_limits():
-    """A 10 MiB `.pyc` (checked hash-based, this Python's magic, beside its source), a container of 2,000 members and a document
+    """A 10 MiB `.pyc` (checked hash-based, this Python's magic, beside its source), a container of 10,000 members and a document
     of 10 MiB of text in two parts, each under the size of one member: harmless, the same bytes on every build."""
     import importlib.util as util
     import io
