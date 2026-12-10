@@ -118,6 +118,25 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     return dataclasses.replace(rule, detect=detect)
 
 
+def noted(rule: Rule, notes: Mapping[str, str]) -> Rule:
+    """Verification r7, design point 2: `rule` with a detector that adds to the evidence of each finding at a path of `notes`
+    that path's note (`package.reading_notes`: the reading the finding stands in and the way out), `{line}` replaced by the
+    finding's line. Only a finding on a line of the reading is noted (SW-SKL-010, SW-SKL-041 and SW-SKL-042 judge files, not a
+    reading). The fingerprint is the rule's, unchanged."""
+    if not notes:
+        return rule
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        for finding in rule.detect(subject):
+            note = notes.get(finding.location.path)
+            if note is not None and finding.location.line is not None:  # a finding on a line of that reading
+                finding = dataclasses.replace(finding, evidence=f"{finding.evidence}; "
+                                                                f"{note.replace('{line}', str(finding.location.line))}")
+            yield finding
+
+    return dataclasses.replace(rule, detect=detect)
+
+
 def read_both(rule: Rule, own: Rule, view: Package, time_meter: Meter | None = None) -> Rule:
     """D55 with the security review of fold 6: `rule` (the whole pipeline on the package: `read_through`, `graded`) with a
     detector that yields its findings on the package unchanged, then the findings of `own` on `view` (`Package.second_view`:
@@ -274,13 +293,17 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
     ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
                     for rule in ordered)
+    first_notes = {path: first for path, (first, _second) in package.reading_notes.items() if first is not None}
+    second_notes = {path: note for path, (_first, note) in package.reading_notes.items() if note is not None}
+    ordered = tuple(noted(rule, first_notes) for rule in ordered)
     if second is not None:  # D55, security review of fold 6: a file with a wide byte order mark is read both ways, each
         # reading through its own normalising views (verification r6 Z1) and graded against its own Markdown
 
         def own(base: Rule) -> Rule:
             rule = (read_through(base, second, second_views, time_meter) if second_views and base.id in NORMALISED_RULES
                     else base)
-            return graded(rule, second, max_per_rule) if base.id in graded_ids and not is_org_rule(base) else rule
+            return noted(graded(rule, second, max_per_rule) if base.id in graded_ids and not is_org_rule(base) else rule,
+                         second_notes)
 
         ordered = tuple(read_both(rule, own(base), second, time_meter) for rule, base in zip(ordered, raw, strict=True))
     if time_meter is not None:

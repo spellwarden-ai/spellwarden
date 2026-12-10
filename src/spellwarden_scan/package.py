@@ -312,12 +312,38 @@ class _Text:
     reading of a file that starts with a UTF-16 or UTF-32 byte order mark; both are judged in full. `damaged` and
     `second_damaged` are true when a reading has real decoding errors past `REPLACEMENT_SHARE` (owner decision D55: U+FFFD the
     file holds never counts); such a file is named in the notice `text_read_with_errors`. `held_binary` is true when 1.32.0
-    held the file as binary: SW-SKL-010 keeps such a file listed executable."""
+    held the file as binary: SW-SKL-010 keeps such a file listed executable. `wide` names the encoding of the byte order mark
+    (`UTF-16` or `UTF-32`, empty without one) and `wide_first` whether `text` is the wide reading (verification r7, design
+    point 2: the evidence of a finding names the reading it stands in, `reading_notes`)."""
     text: str
     damaged: bool = False
     second: str | None = None
     second_damaged: bool = False
     held_binary: bool = False
+    wide: str = ""
+    wide_first: bool = False
+
+
+# Verification r7, design point 2 (the orchestrator's decision): a finding that stands only in the second reading of a file with
+# a byte order mark, or in a reading with decoding errors, says so in its evidence and gives the way out (`reading_notes`)
+SECOND_UTF8_NOTE = "in the UTF-8 reading of this {wide} file (line {line} of that reading); save the file as UTF-8"
+SECOND_WIDE_NOTE = ("in the {wide} reading of this file, which starts with a {wide} byte order mark (line {line} of that "
+                    "reading); remove the byte order mark, or save the file as UTF-8 without one")
+DAMAGED_NOTE = ("in a reading with decoding errors: more than 5% of this file's bytes are not UTF-8 (another encoding such as "
+                "Japanese Shift-JIS, or binary bytes), so the finding can come from those bytes; save the file as UTF-8")
+DAMAGED_WIDE_NOTE = ("in the {wide} reading of this file, where more than 5% of the characters do not decode, so the finding "
+                     "can come from those bytes; save the file as UTF-8")
+
+
+def reading_notes(found: _Text) -> tuple[str | None, str | None]:
+    """Verification r7, design point 2: the evidence notes of a file's first and second readings, each None when its findings
+    need none (a first reading with no decoding errors). `{line}` stands for the finding's line in that reading."""
+    if found.second is None:
+        return (DAMAGED_NOTE if found.damaged else None), None
+    first = DAMAGED_WIDE_NOTE.format(wide=found.wide) if found.damaged and found.wide_first else (
+        DAMAGED_NOTE if found.damaged else None)
+    second = SECOND_UTF8_NOTE if found.wide_first else SECOND_WIDE_NOTE
+    return first, second.replace("{wide}", found.wide)
 
 
 def _utf8(content: bytes) -> tuple[str, bool]:
@@ -377,9 +403,10 @@ def _read_marked(content: bytes, named: bool, utf8: str, clean: bool, before: bo
                 continue
         elif past and not named:
             continue
+        label = "UTF-32" if codec.startswith("utf-32") else "UTF-16"
         if clean and b"\x00" not in body:
-            return _Text(utf8, False, "\ufeff" + wide, past, held_binary=before)
-        return _Text("\ufeff" + wide, past, utf8, not clean, before)
+            return _Text(utf8, False, "\ufeff" + wide, past, held_binary=before, wide=label)
+        return _Text("\ufeff" + wide, past, utf8, not clean, before, wide=label, wide_first=True)
     return None
 
 
@@ -472,7 +499,8 @@ class Package:
                  caches: tuple[bytecode.CacheReading, ...] = (), containers_found: tuple[containers.Container, ...] = (),
                  member_units: Mapping[str, MemberUnit] | None = None, file_count: int | None = None,
                  notices: tuple[ScanNotice, ...] = (), second_readings: Mapping[str, str] | None = None,
-                 held_binary: Collection[str] = frozenset()) -> None:
+                 held_binary: Collection[str] = frozenset(),
+                 reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None) -> None:
         self.root = root
         self.text_files = text_files
         self.binary_files = binary_files
@@ -499,6 +527,9 @@ class Package:
         self.second_readings: dict[str, str] = dict(second_readings or {})
         # verification r6 (OQ-V6-1): the paths 1.32.0's text test held as binary (`_Text.held_binary`)
         self.held_binary = frozenset(held_binary)
+        # verification r7, design point 2: the evidence notes of the first and second readings of each file that has a second
+        # reading or a first reading with decoding errors (`reading_notes`)
+        self.reading_notes: dict[str, tuple[str | None, str | None]] = dict(reading_notes or {})
 
     @classmethod
     def build(cls, files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = (),
@@ -540,6 +571,7 @@ class Package:
         memo: dict[str, bytecode.SourceFacts] = {}  # verification r5 Y21: each source read once, however many caches
         by_path: list[str] = []  # owner decision D54: the `.pyc` files `candidate` leaves to SW-SKL-010
         readings: dict[str, str] = {}  # D55, security review of fold 6: the second reading of a file with a wide mark
+        notes: dict[str, tuple[str | None, str | None]] = {}  # verification r7, design point 2: `reading_notes` of each path
         damaged: list[str] = []  # verification r6: the paths of `_Text.damaged` or `_Text.second_damaged`
         held: set[str] = set()  # and of `_Text.held_binary`
         binary_named: list[str] = []  # verification r6 Z9: text names whose bytes start as a data format, read as text
@@ -557,6 +589,8 @@ class Package:
                 held.add(path)
             if found.second is not None:
                 readings[path] = found.second
+            if found.damaged or found.second is not None:
+                notes[path] = reading_notes(found)
             return found
 
         def judge(path: str, kind: str, source: str | None) -> None:
@@ -691,7 +725,7 @@ class Package:
         return cls(root, tuple(texts), tuple(binaries), tuple(blocks), metadata_of(files, root),
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,
-                   notices=tuple(notices), second_readings=readings, held_binary=held)
+                   notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes)
 
     def instructions(self) -> tuple[TextFile, ...]:
         return tuple(f for f in self.text_files if f.path.lower().endswith(".md") or f.path in self.markdown_paths)
