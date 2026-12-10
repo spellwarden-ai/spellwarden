@@ -1169,7 +1169,7 @@ def test_the_committed_changelog_holds_what_the_history_requires():
 
 
 ALLOWED_ENVIRONMENT = {"GITHUB_TOKEN", "SPELLWARDEN_BENCHMARK_CACHE", "LOCALAPPDATA", "XDG_CACHE_HOME",
-                       "SPELLWARDEN_PRIVATE_SETS_TOKEN"}  # 1.33.0 (R3-7): the private sources' token
+                       "SPELLWARDEN_GITLAB_TOKEN"}  # 1.33.0 (R3-7, D27): the private source's token, for gitlab.com only
 
 
 def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_its_environment_variables():
@@ -1856,7 +1856,8 @@ def test_a_run_with_a_good_corpus_prints_its_four_lines_and_records_the_member(p
 # --- 1.33.0: a design target, a private held-out set, --expect-found and ContentLimit (skill recall spec 11.1, 11.6, C56) ------
 
 OPENED = "2026-12-04"
-PRIVATE_URL = "https://gitlab.example.org/spellwarden/variants/-/archive/0000000000000000000000000000000000000000/v.tar.gz"
+PRIVATE_URL = ("https://gitlab.com/api/v4/projects/12345678/repository/files/variants%2Fv01.tar.gz/raw?ref="
+               "0123456789abcdef0123456789abcdef01234567")
 
 
 def target_document(builder: Builder) -> dict:
@@ -1897,7 +1898,7 @@ VARIANTS = {"t1": [("pv-secret-1", {"SKILL.md": HIGH + b"\nv1\n"}), ("pv-secret-
     (lambda d: d["sets"]["variants"].update(role="tuning"), "private may only be true, on a test set reported by counts"),
     (lambda d: d["sets"]["variants"].update(report="per-item"), "private may only be true, on a test set reported by counts"),
     (lambda d: d["sources"]["private-variants"].update(kind="parquet"), "private may only be true, on a tar.gz source"),
-    (lambda d: d["sources"]["tar"].update(private=True), "only an item of a private set reads a private source"),
+    (lambda d: d["sources"]["tar"].update(private=True, url=PRIVATE_URL), "only an item of a private set reads a private source"),
     (lambda d: next(i for i in d["items"] if i["id"] == "pv-secret-1")["roots"][0]["from"].update(source="tar"),
      "the source tar is not a private source"),
     (lambda d: next(i for i in d["items"] if i["id"] == "pv-secret-1")["roots"][0]["from"].update(prefix="v01/pv-secret-1"),
@@ -2133,7 +2134,8 @@ def test_a_private_source_is_fetched_only_with_its_token_sent_to_its_host_alone(
     def run(answer, private_token):
         cache = rb.Cache(tmp_path / f"cache-{len(list(tmp_path.iterdir()))}")
         opener = FakeOpener({**public, PRIVATE_URL: answer})
-        report = rb.fetch(manifest, cache, opener=opener, offline=False, token="gh-token", private_token=private_token)
+        tokens = {"raw.githubusercontent.com": "gh-token", **({"gitlab.com": private_token} if private_token else {})}
+        report = rb.fetch(manifest, cache, opener=opener, offline=False, tokens=tokens)
         return report, opener.calls, cache
 
     report, calls, _cache = run(data, None)
@@ -2151,6 +2153,97 @@ def test_a_private_source_is_fetched_only_with_its_token_sent_to_its_host_alone(
         run(changed, "private-token")
     with pytest.raises(rb.FetchFailed, match="HTTP 500"):
         run(rb.Answer(500, None, b""), "private-token")
+
+
+GITLAB_RAW = PRIVATE_URL
+
+
+def test_the_token_map_holds_one_token_per_host_read_from_its_own_variable():
+    """D27: the GitHub token for raw.githubusercontent.com and the GitLab token for gitlab.com, each from its own variable."""
+    assert rb.TOKEN_ENVIRONMENT == {"raw.githubusercontent.com": "GITHUB_TOKEN", "gitlab.com": "SPELLWARDEN_GITLAB_TOKEN"}
+    assert rb.tokens_from({"GITHUB_TOKEN": "gh", "SPELLWARDEN_GITLAB_TOKEN": "gl"}) == {
+        "raw.githubusercontent.com": "gh", "gitlab.com": "gl"}
+    assert rb.tokens_from({"GITHUB_TOKEN": "", "SPELLWARDEN_GITLAB_TOKEN": "gl"}) == {"gitlab.com": "gl"}
+    assert rb.tokens_from({}) == {}
+
+
+@pytest.mark.parametrize("url, token", [
+    (URL, "gh"),
+    (GITLAB_RAW, "gl"),
+    # never to a look-alike, a subdomain, a suffix, another port, a user part, plain http or a gitlab URL that is no pinned file
+    ("https://raw.githubusercontent.com.evil.example/o/r/" + "a" * 40 + "/SKILL.md", None),
+    ("https://evilraw.githubusercontent.com/o/r/" + "a" * 40 + "/SKILL.md", None),
+    ("https://gitlab.com.evil.example/api/v4/projects/1/repository/files/a/raw?ref=" + "0" * 40, None),
+    ("https://evil-gitlab.com/api/v4/projects/1/repository/files/a/raw?ref=" + "0" * 40, None),
+    ("https://www.gitlab.com/api/v4/projects/1/repository/files/a/raw?ref=" + "0" * 40, None),
+    ("https://gitlab.com:8443/api/v4/projects/1/repository/files/a/raw?ref=" + "0" * 40, None),
+    ("https://user@gitlab.com/api/v4/projects/1/repository/files/a/raw?ref=" + "0" * 40, None),
+    ("http://gitlab.com/api/v4/projects/1/repository/files/a/raw?ref=" + "0" * 40, None),
+    ("http://raw.githubusercontent.com/o/r/" + "a" * 40 + "/SKILL.md", None),
+    ("https://gitlab.com/api/v4/projects/1/repository/files/a/raw?ref=main", None),
+    ("https://gitlab.com/spellwarden/variants/-/raw/" + "0" * 40 + "/v.tar.gz", None),
+    ("https://example.org/bench/packages.tar.gz", None),
+])
+def test_each_token_goes_to_its_own_exact_host_only(url, token):
+    assert rb._token_for(url, {"raw.githubusercontent.com": "gh", "gitlab.com": "gl"}) == token
+
+
+def test_neither_token_follows_a_redirect_to_another_host_or_to_http():
+    tokens = {"raw.githubusercontent.com": "gh", "gitlab.com": "gl"}
+    for start in (URL, GITLAB_RAW):
+        for target in ("https://storage.example.org/object", "https://gitlab.com.evil.example/x",
+                       "https://raw.githubusercontent.com.evil.example/x"):
+            opener = FakeOpener({start: rb.Answer(302, target, b""), target: CLEAN})
+            rb.download(start, len(CLEAN), opener=opener, tokens=tokens, sleep=lambda _: None)
+            assert "Authorization" in opener.calls[0][1] and "Authorization" not in opener.calls[1][1]
+        refused = FakeOpener({start: rb.Answer(302, "http://gitlab.com/x", b"")})
+        with pytest.raises(rb.FetchFailed, match="not https"):
+            rb.download(start, len(CLEAN), opener=refused, tokens=tokens, sleep=lambda _: None)
+        assert len(refused.calls) == 1
+    gitlab = FakeOpener({GITLAB_RAW: CLEAN, URL: CLEAN})
+    rb.download(GITLAB_RAW, len(CLEAN), opener=gitlab, tokens=tokens)
+    rb.download(URL, len(CLEAN), opener=gitlab, tokens=tokens)
+    assert gitlab.calls[0][1]["Authorization"] == "Bearer gl" and gitlab.calls[1][1]["Authorization"] == "Bearer gh"
+
+
+@pytest.mark.parametrize("url", [
+    "https://gitlab.com/api/v4/projects/1/repository/files/v.tar.gz/raw?ref=main",
+    "https://gitlab.com/api/v4/projects/1/repository/files/v.tar.gz/raw?ref=" + "0" * 39,
+    "https://gitlab.com/api/v4/projects/1/repository/files/v.tar.gz/raw?ref=" + "0" * 40 + "&x=1",
+    "https://gitlab.com/api/v4/projects/1/repository/files/v.tar.gz/raw?ref=" + "A" * 40,
+    "https://gitlab.com/spellwarden/variants/-/archive/" + "0" * 40 + "/v.tar.gz",
+])
+def test_a_gitlab_source_must_be_a_raw_file_at_a_40_hex_commit(url):
+    document = {"manifest": 1, "sources": {}, "sets": {}, "items": [], "excluded": []}
+    with_private_set(document, VARIANTS)
+    document["sources"]["private-variants"]["url"] = url
+    with pytest.raises(rb.ManifestError, match="40-hex commit"):
+        rb.check_manifest(document)
+
+
+def test_a_private_source_must_be_on_gitlab_com():
+    document = {"manifest": 1, "sources": {}, "sets": {}, "items": [], "excluded": []}
+    with_private_set(document, VARIANTS)
+    document["sources"]["private-variants"]["url"] = "https://gitlab.example.org/a/b/-/archive/" + "0" * 40 + "/v.tar.gz"
+    with pytest.raises(rb.ManifestError, match="a private source is a raw file of gitlab.com"):
+        rb.check_manifest(document)
+
+
+def test_a_run_with_no_token_records_the_private_set_as_not_fetched(prepared, capsys, monkeypatch):
+    """D27: neither variable set, nothing is sent to gitlab.com, and the history records `fetched: false`."""
+    _document, data = _private_prepared(prepared)
+    results = prepared / "results.json"
+    opener_calls: list[str] = []
+
+    def opener(url, headers, timeout, limit):  # noqa: ARG001
+        opener_calls.append(url)
+        raise AssertionError("no object is fetched: the public ones are cached, the private one has no token")
+
+    monkeypatch.setattr(rb, "urllib_opener", opener)
+    assert rb.main(_run_args(prepared, "--record", str(results)), environ={}) == 0
+    assert opener_calls == []
+    assert rb.load_results(results)["entries"][-1]["sets"]["variants"]["fetched"] is False
+    assert "SPELLWARDEN_GITLAB_TOKEN" in capsys.readouterr().err
 
 
 def test_a_private_root_is_rebuilt_from_its_prefix_and_checked_by_its_package_hash(tmp_path):
