@@ -727,7 +727,13 @@ class Package:
         for unit in self.text_files:
             if meter is not None:
                 meter.check(unit.path)
-            folded = tuple(normalise.fold(line, steps) for line in unit.lines)
+            if meter is None:
+                folded = tuple(normalise.fold(line, steps) for line in unit.lines)
+            else:  # verification r6 Z13: a line longer than the meter's step is folded in pieces, the meter ticked between
+                def tick(weight: int, path: str = unit.path) -> None:
+                    meter.tick(weight, path)
+                folded = tuple(normalise.fold(line, steps) if len(line) <= meter.step
+                               else normalise.fold_pieces(line, steps, meter.step, tick) for line in unit.lines)
             own = blocks.get(unit.path, [])
             lines = unit.lines  # a line that no step changed is the line as built; `folded` equals it
             if folded != unit.lines:

@@ -221,3 +221,40 @@ def test_the_second_pass_over_a_view_meets_the_deadline_too():
     with pytest.raises(TimeLimit) as raised:
         list(read_through(recorder, package, views, meter).detect(package))
     assert (raised.value.path, raised.value.stage) == (None, "judging") and seen == ["package"]
+
+
+# --- verification r6 Z13: a long line is folded in pieces, the meter ticked between them ------------------------------------
+
+def test_z13_a_line_folded_in_pieces_is_the_line_folded_whole():
+    """Each cut lies where no fold step reads across it (between two ASCII letters, no `&` in the 34 characters before), so the
+    pieces fold to exactly the whole line's fold; tiny pieces force a cut at every chance."""
+    import random
+
+    parts = ["ab", "cd ", "  ", "\t", "&amp;", "&#x41;", "&nbsp", "а", "сurl", "​", "́", "Ａ", "x",
+             "Ignore", " all", "ㅤ", " ", ";", "&", "ZZ", "⁦", "ab​cd", "1", "é"]
+    rng = random.Random(13)
+    ticks: list[int] = []
+    for _ in range(400):
+        line = "".join(rng.choice(parts) for _ in range(rng.randrange(1, 60)))
+        for size in (1, 3, 7, 20):
+            assert normalise.fold_pieces(line, normalise.STEPS, size, ticks.append) == normalise.fold(line), (line, size)
+    line = "Ignore " * 20_000
+    ticks.clear()
+    assert normalise.fold_pieces(line, normalise.STEPS, 1000, ticks.append) == normalise.fold(line)
+    assert sum(ticks) == len(line) and len(ticks) > 100 and max(ticks) < 1100
+
+
+def test_z13_the_time_limit_holds_on_one_long_line_of_bytes_under_a_text_name():
+    """Verification r6 Z13: `data/big.csv`, 9 MiB of random bytes with no line end, read as text since D55: a one-second limit
+    ends the scan about a second in (it ran 6.8 s over before the fold was cut in pieces)."""
+    import os
+    import random
+    import time
+
+    rng = random.Random(5)
+    data = bytes(rng.randrange(256) for _ in range(9 * 2**20)).replace(b"\n", b"x").replace(b"\r", b"y")
+    files = make_package({"SKILL.md": clean_md() + "Read `data/big.csv`.\n", "data/big.csv": data})
+    started = time.monotonic()
+    with pytest.raises(TimeLimit):
+        scan_skill_package(files, RULES, deadline=Deadline.after(1.0))
+    assert time.monotonic() - started < 1.0 + 1.5 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))

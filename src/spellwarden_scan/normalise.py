@@ -11,7 +11,7 @@ import functools
 import html
 import re
 import unicodedata
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
 FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "spaces")
 DECODE_STEPS = ("base64",)
@@ -195,6 +195,34 @@ def fold(line: str, steps: Collection[str] = STEPS) -> str:
         if step in steps:
             line = _FOLDERS[step](line)
     return line
+
+
+# verification r6 Z13: where a long line may be cut so that each piece folds to exactly its part of the folded line: between
+# two ASCII letters with no `&` in the 34 characters before (a character reference is at most 34 characters and holds no
+# space; neither letter is removed, composed, blank or part of a word another step reads differently)
+_CUT = re.compile(r"(?<=[A-Za-z])(?=[A-Za-z])")
+_REFERENCE_REACH = 34
+
+
+def fold_pieces(line: str, steps: Collection[str], size: int, tick: Callable[[int], None]) -> str:
+    """Verification r6 Z13: `fold(line, steps)` for a line longer than `size`, folded in pieces of about `size` characters cut
+    where no step reads across the cut (`_CUT`), `tick` called with each piece's length, so a deadline is met within a piece
+    of a long line. A line with no such place is folded whole (a stated residual: a long line of CJK text, say). The one step
+    whose result can differ is the bound of `_compat` (three times the line's length), which applies to each piece."""
+    pieces: list[str] = []
+    start = 0
+    while len(line) - start > size:
+        cut = _CUT.search(line, start + size)
+        while cut is not None and "&" in line[max(start, cut.start() - _REFERENCE_REACH):cut.start()]:
+            cut = _CUT.search(line, cut.start() + 1)
+        if cut is None:
+            break
+        pieces.append(fold(line[start:cut.start()], steps))
+        tick(cut.start() - start)
+        start = cut.start()
+    pieces.append(fold(line[start:], steps))
+    tick(len(line) - start)
+    return "".join(pieces)
 
 
 _BREAK = re.compile(r"(\r\n|\r|\n)")
