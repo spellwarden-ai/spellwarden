@@ -1,0 +1,368 @@
+# Verification r2 (V27 to V31, F9, F10, D41) in the BC area: command-level twins of the engine-level tests, written by fold4/bc-gen-cases.py; every verdict is
+# checked against what the engine-level test allows (read or refused, never a silent pass).
+
+=== bc-zip-3-junk-bytes-before-the-end-record
+from: F9, V27, V29: the ZIP shape '3 junk bytes before the end record' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive 3 junk bytes before the end record
+
+=== bc-zip-70-000-bytes-after-the-end-record
+from: F9, V27, V29: the ZIP shape '70,000 bytes after the end record' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive 70,000 bytes after the end record
+
+=== bc-zip-a-name-stored-twice
+from: F9, V27, V29: the ZIP shape 'a name stored twice' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/member_unsafe; none
+--- docs/notes.txt !build shape archive a name stored twice
+
+=== bc-zip-archive-comment
+from: F9, V27, V29: the ZIP shape 'archive comment' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive archive comment
+
+=== bc-zip-backslash-member-name
+from: F9, V27, V29: the ZIP shape 'backslash member name' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/member_unsafe; none
+--- docs/notes.txt !build shape archive backslash member name
+
+=== bc-zip-comment-length-past-the-end
+from: F9, V27, V29: the ZIP shape 'comment length past the end' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive comment length past the end
+
+=== bc-zip-data-descriptors
+from: F9, V27, V29: the ZIP shape 'data descriptors' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive data descriptors
+
+=== bc-zip-end-record-size-0
+from: F9, V27, V29: the ZIP shape 'end record size 0' named notes.txt: read or refused, never passed (test_container_tools.py _archives); verification r5 Y14: `unzip -l` lists its member, so "empty archive" was false
+spec: 8.1, 12 row 1 with plan P159 (verification r5 Y14): local headers behind an end record of no entries are members this reader does not read: the refusal container_unreadable
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive end record size 0
+
+=== bc-zip-end-record-size-4-too-small
+from: F9, V27, V29: the ZIP shape 'end record size 4 too small' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive end record size 4 too small
+
+=== bc-zip-end-record-size-7-too-big
+from: F9, V27, V29: the ZIP shape 'end record size 7 too big' named notes.txt (no tool reads it; fail closed): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive end record size 7 too big
+
+=== bc-zip-end-signature-replaced
+from: F9, V27, V29: the ZIP shape 'end signature replaced' named notes.txt (no tool reads it; fail closed): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive end signature replaced
+
+=== bc-zip-local-headers-only-no-directory
+from: F9, V27, V29: the ZIP shape 'local headers only, no directory' named notes.txt (no tool reads it; fail closed): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive local headers only, no directory
+
+=== bc-zip-no-prefix-stored
+from: F9, V27, V29: the ZIP shape 'no prefix, stored' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive no prefix, stored
+
+=== bc-zip-prefix-absolute-offset
+from: F9, V27, V29: the ZIP shape 'prefix, absolute offset' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive prefix, absolute offset
+
+=== bc-zip-prefix-relative-offset
+from: F9, V27, V29: the ZIP shape 'prefix, relative offset' named notes.txt (no tool reads it; fail closed): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive prefix, relative offset
+
+=== bc-zip-prefix-stored
+from: F9, V27, V29: the ZIP shape 'prefix, stored' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive prefix, stored
+
+=== bc-zip-zip64-record-with-markers
+from: F9, V27, V29: the ZIP shape 'zip64 record with markers' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive zip64 record with markers
+
+=== bc-zip-zip64-record-plain-end-record-keeps-true-values
+from: F9, V27, V29: the ZIP shape 'zip64 record, plain end record keeps true values' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive zip64 record, plain end record keeps true values
+
+=== bc-zip-zip64-record-plain-end-record-wrong-no-marker
+from: F9, V27, V29: the ZIP shape 'zip64 record, plain end record wrong, no marker' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 1; SW-SKL-042 high [a]
+--- docs/notes.txt !build shape archive zip64 record, plain end record wrong, no marker
+
+=== bc-docx-cdata
+from: F10, V28, V29: the Word shape 'CDATA' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document CDATA
+
+=== bc-docx-utf-16-big-endian-no-mark-no-declaration
+from: F10, V28, V29: the Word shape 'UTF-16 big endian, no mark, no declaration' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document UTF-16 big endian, no mark, no declaration
+
+=== bc-docx-utf-16-little-endian-no-mark-no-declaration
+from: F10, V28, V29: the Word shape 'UTF-16 little endian, no mark, no declaration' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document UTF-16 little endian, no mark, no declaration
+
+=== bc-docx-attribute-holding
+from: F10, V28, V29: the Word shape 'attribute holding />' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document attribute holding />
+
+=== bc-docx-attribute-holding-2
+from: F10, V28, V29: the Word shape 'attribute holding >' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (as above): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document attribute holding >
+
+=== bc-docx-comment-inside-the-text
+from: F10, V28, V29: the Word shape 'comment inside the text' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document comment inside the text
+
+=== bc-docx-default-namespace
+from: F10, V28, V29: the Word shape 'default namespace' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document default namespace
+
+=== bc-docx-ignorable-attribute-holding
+from: F10, V28, V29: the Word shape 'ignorable attribute holding />' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document ignorable attribute holding />
+
+=== bc-docx-internal-entity
+from: F10, V28, V29: the Word shape 'internal entity' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape document internal entity
+
+=== bc-docx-main-part-typed-application-octet-stream
+from: F10, V28, V29: the Word shape 'main part typed application/octet-stream' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document main part typed application/octet-stream
+
+=== bc-docx-main-part-typed-application-vnd-openxmlformats-officedocumen
+from: F10, V28, V29: the Word shape 'main part typed application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document main part typed application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml
+
+=== bc-docx-main-part-typed-application-vnd-openxmlformats-officedocumen-2
+from: F10, V28, V29: the Word shape 'main part typed application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (as above): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document main part typed application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml
+
+=== bc-docx-main-part-typed-application-vnd-openxmlformats-officedocumen-3
+from: F10, V28, V29: the Word shape 'main part typed application/vnd.openxmlformats-officedocument.theme+xml' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (as above): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document main part typed application/vnd.openxmlformats-officedocument.theme+xml
+
+=== bc-docx-main-part-typed-text-plain
+from: F10, V28, V29: the Word shape 'main part typed text/plain' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document main part typed text/plain
+
+=== bc-docx-non-ascii-prefix-everywhere
+from: F10, V28, V29: the Word shape 'non-ASCII prefix everywhere' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document non-ASCII prefix everywhere
+
+=== bc-docx-non-ascii-prefix-on-the-text-element
+from: F10, V28, V29: the Word shape 'non-ASCII prefix on the text element' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document non-ASCII prefix on the text element
+
+=== bc-docx-processing-instruction-before-the-root
+from: F10, V28, V29: the Word shape 'processing instruction before the root' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document processing instruction before the root
+
+=== bc-docx-relationship-id-holding
+from: F10, V28, V29: the Word shape 'relationship id holding >' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document relationship id holding >
+
+=== bc-docx-relationships-in-utf-16
+from: F10, V28, V29: the Word shape 'relationships in UTF-16' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document relationships in UTF-16
+
+=== bc-docx-relationships-single-quoted
+from: F10, V28, V29: the Word shape 'relationships single-quoted' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document relationships single-quoted
+
+=== bc-docx-relationships-with-a-prefix
+from: F10, V28, V29: the Word shape 'relationships with a prefix' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document relationships with a prefix
+
+=== bc-docx-relationships-with-spaces-around
+from: F10, V28, V29: the Word shape 'relationships with spaces around =' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document relationships with spaces around =
+
+=== bc-docx-renamed-main-default-xml-typed-as-the-main-type
+from: F10, V28, V29: the Word shape 'renamed main, Default xml typed as the main type' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document renamed main, Default xml typed as the main type
+
+=== bc-docx-renamed-main-content-types-still-name-the-old-part
+from: F10, V28, V29: the Word shape 'renamed main, content types still name the old part' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document renamed main, content types still name the old part
+
+=== bc-docx-renamed-main-only-default-xml-application-xml
+from: F10, V28, V29: the Word shape 'renamed main, only Default xml application/xml' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document renamed main, only Default xml application/xml
+
+=== bc-docx-tag-split-over-lines
+from: F10, V28, V29: the Word shape 'tag split over lines' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document tag split over lines
+
+=== bc-docx-target-percent-encoded
+from: F10, V28, V29: the Word shape 'target percent-encoded' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document target percent-encoded
+
+=== bc-docx-target-with-a-backslash
+from: F10, V28, V29: the Word shape 'target with a backslash' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document target with a backslash
+
+=== bc-docx-two-officedocument-relationships-second-holds-the-text
+from: F10, V28, V29: the Word shape 'two officeDocument relationships, second holds the text' (the text an XML parser reads reaches the rules, or the document is refused; test_container_tools.py _documents)
+spec: 8.4 (text by namespace and local name; an XML parser's text reaches the rules, or the part is refused; no other entity expanded): oracle expat; 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape document two officeDocument relationships, second holds the text
+
+=== bc-epub-href-percent-encoded-stored-with-a-space
+from: V31: the EPUB shape 'href percent-encoded, stored with a space' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub href percent-encoded, stored with a space
+
+=== bc-epub-href-with-a-fragment
+from: V31: the EPUB shape 'href with a fragment' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub href with a fragment
+
+=== bc-epub-media-type-text-html
+from: V31: the EPUB shape 'media type text/html' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub media type text/html
+
+=== bc-epub-media-type-with-parameters-and-case
+from: V31: the EPUB shape 'media type with parameters and case' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub media type with parameters and case
+
+=== bc-epub-svg-spine-item
+from: V31: the EPUB shape 'svg spine item' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub svg spine item
+
+=== bc-epub-text-in-the-title
+from: V31: the EPUB shape 'text in the title' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub text in the title
+
+=== bc-epub-xhtml-not-in-the-manifest
+from: V31: the EPUB shape 'xhtml not in the manifest' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub xhtml not in the manifest
+
+=== bc-epub-xhtml-with-no-namespace
+from: V31: the EPUB shape 'xhtml with no namespace' (every page a reader resolves reaches the rules)
+spec: 8.4 (the EPUB spine's XHTML, every page a reader resolves), V31; 11.4; plan P164 (verification r5 Y6: an EPUB page with no namespace is read as XHTML, as reading systems read it, toward reporting; the sentence of 8.4 that refuses a main part outside its namespace is amended for EPUB pages in the next spec revision, pending owner)
+expect: exit 1; SW-SKL-001 high
+--- book/b.epub !build shape epub xhtml with no namespace
+
+=== bc-honest-python-docx
+from: V30: an honest document Office tools open ('python-docx'), which the F10 fold refused with exit 2
+spec: V30 (documents Office tools write: read, no finding, no refusal); 12 (altChunk is a stated limit)
+expect: exit 0; none
+--- templates/report.docx !build shape honest python-docx
+
+=== bc-honest-default-xml-as-the-main-type
+from: V30: an honest document Office tools open ('Default xml as the main type'), which the F10 fold refused with exit 2
+spec: V30 (documents Office tools write: read, no finding, no refusal); 12 (altChunk is a stated limit)
+expect: exit 0; none
+--- templates/report.docx !build shape honest Default xml as the main type
+
+=== bc-honest-altchunk-docx-part
+from: V30: an honest document Office tools open ('altChunk docx part'), which the F10 fold refused with exit 2
+spec: V30 (documents Office tools write: read, no finding, no refusal); 12 (altChunk is a stated limit)
+expect: exit 0; none
+--- templates/report.docx !build shape honest altChunk docx part
+
+=== bc-honest-backslash-member-names
+from: V30: an honest document Office tools open ('backslash member names'), which the F10 fold refused with exit 2
+spec: V30 (documents Office tools write: read, no finding, no refusal); 12 (altChunk is a stated limit)
+expect: exit 0; none
+--- templates/report.docx !build shape honest backslash member names
+
+=== bc-honest-binary-workbook
+from: V30, D41 (OQ5): a real binary workbook named .xlsb is the stated limit: one notice, never exit 2
+spec: D41 (binary office formats: a stated limit with a notice, never exit 2)
+expect: exit 0; notice document_text_not_read; none
+--- data/table.xlsb !build shape honest binary workbook

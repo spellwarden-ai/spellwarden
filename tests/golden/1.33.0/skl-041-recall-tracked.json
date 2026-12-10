@@ -1,0 +1,126 @@
+{
+  "as_of": "2026-12-08",
+  "errors": [],
+  "exit_code": 1,
+  "fail_on": "high",
+  "findings": [
+    {
+      "baseline": null,
+      "evidence": "reason A: unchecked cache: Python runs it without comparing it to the source; shadows .claude/skills/table-helper/scripts/util.py; Python 3.12, flags 1",
+      "fingerprint": "9178c5b7db15871524fd2458f404bdb1e5f6a682fa300e5df0781db8e0c2e2c7",
+      "fix": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
+      "item": ".claude/skills/table-helper",
+      "location": {
+        "line": null,
+        "path": ".claude/skills/table-helper/scripts/__pycache__/util.cpython-312.pyc"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-SKL-041",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-skl-041?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "high",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0011.001",
+          "AML.T0074"
+        ],
+        "nist": [
+          "SR-3",
+          "SI-7"
+        ],
+        "owasp_agentic": [
+          "ASI04"
+        ],
+        "owasp_ast": [
+          "AST01",
+          "AST02"
+        ],
+        "owasp_mcp": []
+      },
+      "title": "Python bytecode that can run instead of, or without, the shipped source"
+    },
+    {
+      "baseline": null,
+      "evidence": ".claude/skills/table-helper/scripts/__pycache__/util.cpython-312.pyc",
+      "fingerprint": "7de480834a6f0fe8f401ebc0016393fd339b771ae3a52ec5756c43bc5e524e74",
+      "fix": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
+      "item": ".claude/skills/table-helper",
+      "location": {
+        "line": null,
+        "path": ".claude/skills/table-helper/scripts/__pycache__/util.cpython-312.pyc"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-SKL-010",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-skl-010?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "medium",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0011.001"
+        ],
+        "nist": [
+          "SR-3"
+        ],
+        "owasp_agentic": [
+          "ASI04"
+        ],
+        "owasp_ast": [
+          "AST02"
+        ],
+        "owasp_mcp": []
+      },
+      "title": "Bundled binary or executable file"
+    }
+  ],
+  "items": [
+    {
+      "kind": "skill",
+      "name": "table-helper",
+      "path": ".claude/skills/table-helper",
+      "plugin": null
+    }
+  ],
+  "lint": [
+    {
+      "left_out": 0,
+      "notes": [
+        {
+          "id": "SW-LINT-001",
+          "message": "The description is 39 characters. Agents choose a skill by its description: give it at least 40 characters that say what the skill does and when to use it.",
+          "other_path": null,
+          "severity": "info"
+        },
+        {
+          "id": "SW-LINT-002",
+          "message": "The description has no use-when clause (\"use when\", \"use this when\", \"when the user\" or \"triggers on\"), so an agent has to guess when the skill applies.",
+          "other_path": null,
+          "severity": "info"
+        },
+        {
+          "id": "SW-LINT-003",
+          "message": "The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.",
+          "other_path": null,
+          "severity": "info"
+        }
+      ],
+      "skill": ".claude/skills/table-helper"
+    }
+  ],
+  "lock": {
+    "added": [],
+    "changed": [],
+    "removed": [],
+    "status": "not_checked"
+  },
+  "notices": [
+    {
+      "code": "description_lint",
+      "message": "Description lint: 3 notes on 1 of 1 skill, informational, never changing the exit code. What each check means: https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli&utm_campaign=description-lint",
+      "path": ""
+    }
+  ],
+  "probes": [],
+  "rules_version": "2026.12.7",
+  "scanner_version": "1.33.0",
+  "schema": 1
+}

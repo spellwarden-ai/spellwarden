@@ -1,0 +1,206 @@
+# Security reviews S13 to S21 in the BC area (S47 to S49 are in security.bc.cases): command-level twins of the engine-level tests, written by fold4/bc-gen-cases.py; every verdict is
+# checked against what the engine-level test allows (read or refused, never a silent pass).
+
+=== bc-zip-a-name-of-1-997-bytes-end-record-size-4-too-small
+from: S13: the ZIP shape 'a name of 1,997 bytes, end record size 4 too small' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive a name of 1,997 bytes, end record size 4 too small
+
+=== bc-zip-a-name-of-1-997-bytes-local-headers-only
+from: S13: the ZIP shape 'a name of 1,997 bytes, local headers only' named notes.txt (no tool reads it; fail closed): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive a name of 1,997 bytes, local headers only
+
+=== bc-zip-version-needed-with-a-high-byte-end-record-size-4-too-small
+from: S13: the ZIP shape 'version needed with a high byte, end record size 4 too small' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive version needed with a high byte, end record size 4 too small
+
+=== bc-zip-version-needed-with-a-high-byte-local-headers-only
+from: S13: the ZIP shape 'version needed with a high byte, local headers only' named notes.txt (no tool reads it; fail closed): read or refused, never passed (test_container_tools.py _archives)
+spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build shape archive version needed with a high byte, local headers only
+
+=== bc-s14-meta-inf-container-xml-docx
+from: S14: 'META-INF/container.xml' as docs/guide.docx: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape declaration META-INF/container.xml
+
+=== bc-s14-meta-inf-container-xml-txt
+from: S14: 'META-INF/container.xml' as docs/notes.txt: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/notes.txt !build shape declaration META-INF/container.xml
+
+=== bc-s14-meta-inf-manifest-xml-docx
+from: S14: 'META-INF/manifest.xml' as docs/guide.docx: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape declaration META-INF/manifest.xml
+
+=== bc-s14-meta-inf-manifest-xml-txt
+from: S14: 'META-INF/manifest.xml' as docs/notes.txt: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/notes.txt !build shape declaration META-INF/manifest.xml
+
+=== bc-s14-content-types-xml-docx
+from: S14: '[Content_Types].xml' as docs/guide.docx: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape declaration [Content_Types].xml
+
+=== bc-s14-content-types-xml-txt
+from: S14: '[Content_Types].xml' as docs/notes.txt: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/notes.txt !build shape declaration [Content_Types].xml
+
+=== bc-s14-rels-rels-docx
+from: S14: '_rels/.rels' as docs/guide.docx: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape declaration _rels/.rels
+
+=== bc-s14-rels-rels-txt
+from: S14: '_rels/.rels' as docs/notes.txt: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/notes.txt !build shape declaration _rels/.rels
+
+=== bc-s14-the-main-part-s-relationships-docx
+from: S14: 'the main part's relationships' as docs/guide.docx: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape declaration the main part's relationships
+
+=== bc-s14-the-main-part-s-relationships-txt
+from: S14: 'the main part's relationships' as docs/notes.txt: a declaration part in an unread encoding is the refusal document_text
+spec: 8.4 (any encoding other than UTF-8 and UTF-16 is the refusal document_text), S14 (declaration parts too)
+expect: exit 2; error unreadable/document_text; none
+--- docs/notes.txt !build shape declaration the main part's relationships
+
+=== bc-s15-a-word-main-typed-as-a-binary-workbook
+from: S15: 'a Word main typed as a binary workbook' named .xlsb: the binary workbook type and a NUL byte skip nothing (refused)
+spec: D41 (only the BIFF12 parts of a real binary workbook are the stated limit); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- data/table.xlsb !build shape spoof a Word main typed as a binary workbook
+
+=== bc-s15-a-fixed-name-text-part-with-a-nul
+from: S15: 'a fixed-name text part with a NUL' named .xlsb: the binary workbook type and a NUL byte skip nothing (refused)
+spec: D41 (only the BIFF12 parts of a real binary workbook are the stated limit); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- data/table.xlsb !build shape spoof a fixed-name text part with a NUL
+
+=== bc-s15-a-sheet-its-relationships-name-is-no-biff12
+from: S15: 'a sheet its relationships name is no BIFF12' named .xlsb: the binary workbook type and a NUL byte skip nothing (refused)
+spec: D41 (only the BIFF12 parts of a real binary workbook are the stated limit); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- data/table.xlsb !build shape spoof a sheet its relationships name is no BIFF12
+
+=== bc-s15-main-typed-binary-bytes-are-text-with-a-nul
+from: S15: 'main typed binary, bytes are text with a NUL' named .xlsb: the binary workbook type and a NUL byte skip nothing (refused)
+spec: D41 (only the BIFF12 parts of a real binary workbook are the stated limit); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- data/table.xlsb !build shape spoof main typed binary, bytes are text with a NUL
+
+=== bc-s15-main-typed-binary-records-do-not-parse
+from: S15: 'main typed binary, records do not parse' named .xlsb: the binary workbook type and a NUL byte skip nothing (refused)
+spec: D41 (only the BIFF12 parts of a real binary workbook are the stated limit); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- data/table.xlsb !build shape spoof main typed binary, records do not parse
+
+=== bc-s15-main-typed-binary-records-run-past-the-part
+from: S15: 'main typed binary, records run past the part' named .xlsb: the binary workbook type and a NUL byte skip nothing (refused)
+spec: D41 (only the BIFF12 parts of a real binary workbook are the stated limit); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- data/table.xlsb !build shape spoof main typed binary, records run past the part
+
+=== bc-s21-name-a-cjk-ideograph-first-u-4e00
+from: S21: 'a CJK ideograph first (U+4E00)': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name a CJK ideograph first (U+4E00)
+
+=== bc-s21-name-a-greek-letter-first-u-0370
+from: S21: 'a Greek letter first (U+0370)': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name a Greek letter first (U+0370)
+
+=== bc-s21-name-a-character-tie-in-the-prefix-u-2040
+from: S21: 'a character tie in the prefix (U+2040)': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name a character tie in the prefix (U+2040)
+
+=== bc-s21-name-a-combining-mark-in-the-prefix-u-0301
+from: S21: 'a combining mark in the prefix (U+0301)': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name a combining mark in the prefix (U+0301)
+
+=== bc-s21-name-a-digit-and-a-hyphen-after-the-first-letter
+from: S21: 'a digit and a hyphen after the first letter': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name a digit and a hyphen after the first letter
+
+=== bc-s21-name-a-middle-dot-in-the-prefix-u-00b7
+from: S21: 'a middle dot in the prefix (U+00B7)': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name a middle dot in the prefix (U+00B7)
+
+=== bc-s21-name-an-undertie-in-the-prefix-u-203f
+from: S21: 'an undertie in the prefix (U+203F)': every XML name a parser reads is read as a tag (text read, or refused)
+spec: 8.4, S21 (every XML 1.0 fifth-edition name is read as a tag, so the text is read); 11.4
+expect: exit 1; SW-SKL-001 high
+--- docs/guide.docx !build shape xml-name an undertie in the prefix (U+203F)
+
+=== bc-s21-malformed-a-cdata-section-that-never-closes
+from: S21: 'a CDATA section that never closes': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed a CDATA section that never closes
+
+=== bc-s21-malformed-a-bare-before-a-letter-in-the-text
+from: S21: 'a bare < before a letter in the text': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed a bare < before a letter in the text
+
+=== bc-s21-malformed-a-comment-that-never-closes
+from: S21: 'a comment that never closes': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed a comment that never closes
+
+=== bc-s21-malformed-a-processing-instruction-that-never-closes
+from: S21: 'a processing instruction that never closes': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed a processing instruction that never closes
+
+=== bc-s21-malformed-a-start-tag-that-never-closes
+from: S21: 'a start tag that never closes': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed a start tag that never closes
+
+=== bc-s21-malformed-an-attribute-value-without-quotes
+from: S21: 'an attribute value without quotes': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed an attribute value without quotes
+
+=== bc-s21-malformed-an-end-tag-with-an-attribute
+from: S21: 'an end tag with an attribute': markup a parser refuses makes the part a refusal, never text
+spec: 8.4 fails closed (markup an XML parser refuses: oracle expat refuses)
+expect: exit 2; error unreadable/document_text; none
+--- docs/guide.docx !build shape malformed an end tag with an attribute

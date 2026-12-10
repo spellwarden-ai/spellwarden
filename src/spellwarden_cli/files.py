@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import errno
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -15,12 +16,12 @@ import sys
 import threading
 import unicodedata
 import weakref
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
-from spellwarden_scan import identity
+from spellwarden_scan import bytecode, identity
 
-from spellwarden_cli import paths
+from spellwarden_cli import clients, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
@@ -67,6 +68,20 @@ class FileSet:
     # 1.19.0: the git index this file set was read from under `scan --staged` (`StagedIndex.fileset`), else None. With it, `read`
     # and `link_target` return the staged blobs, never the working tree's files.
     index: StagedIndex | None = field(default=None, compare=False, repr=False)
+    # 1.33.0 (skill recall spec 7.9, R-SHIP): the `.pyc` files 1.32.0's listing did not list: those of a `__pycache__` directory
+    # beside a listed `.py` file (both listings) and, in git mode, the ignored `.pyc` files directly in a directory that holds a
+    # listed file. Never entries, so never hashed, never an identity or a lock input; discovery hands those inside a skill to the
+    # engine as `unlisted`. `git_listed`: the entries came from git (untracked entries are then on disk, spec 3).
+    caches: tuple[FileEntry, ...] = ()
+    git_listed: bool = False
+    caches_too_large: tuple[str, ...] = ()  # cache files over `FILE_MAX`, never in `too_large` (whose paths 1.32.0 decided)
+    # 1.33.0 (verification r2, V1): a cache reached through a symbolic link (a linked `__pycache__`, or a linked `.pyc` in one)
+    # whose target lies inside the scan root is judged at the link's path, the file CPython loads, and read from its target:
+    # `cache_targets` maps the link path to the target's scan-root path
+    cache_targets: Mapping[str, str] = field(default_factory=dict, compare=False)
+    # 1.33.0 (skill recall spec 3, R-SHIP, D34): outside git only, the scan-root directories that lie inside an installed-skill
+    # location (`clients.installed_skill_locations`), "" when the scan root itself does: every file of a skill there is on disk
+    installed: tuple[str, ...] = ()
 
     def paths(self) -> frozenset[str]:
         return frozenset(entry.path for entry in self.entries)
@@ -119,9 +134,11 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     executable = shutil.which("git") if git is None else git
     listed: list[tuple[str, str | None]] | None = None  # (path, index mode or None when untracked)
     prefix: str | None = None
+    listed_by_git = False
     if top is not None and executable:
         try:
             prefix, listed = _git_listing(executable, top, root, notices, env)
+            listed_by_git = True
         except _GitFailed as exc:
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
     skipped: list[str] = []
@@ -134,8 +151,182 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
         notices.append(Notice("upload_paths_scan_root", ".", "not inside a git repository: SARIF and Code Quality "
                                                              "paths are relative to the scan root, and code scanning or "
                                                              "Code Quality uploads need a scan inside a repository"))
+    git_listed = listed_by_git
     entries, links, large = _entries(root, listed, platform, notices, errors)
-    return _narrowed(root, prefix, entries, links, large, notices, errors, settings, platform=platform, skipped=skipped)
+    found = _narrowed(root, prefix, entries, links, large, notices, errors, settings, platform=platform, skipped=skipped)
+    listing = cache_listing(root, found.entries, git=git_listed, links=found.links)
+    refused = tuple(notice for notice in listing.refused if _selected(notice.path, settings))
+    return replace(found, caches=tuple(entry for entry in listing.entries if _selected(entry.path, settings)),
+                   git_listed=git_listed, errors=found.errors + refused,
+                   caches_too_large=tuple(path for path in listing.too_large if _selected(path, settings)),
+                   cache_targets={path: target for path, target in listing.targets.items() if _selected(path, settings)},
+                   installed=() if git_listed else installed_directories(root, os.environ if env is None else env, platform))
+
+
+def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | None = None) -> frozenset[str] | None:
+    """1.33.0 (skill recall spec 7.8, the `scan --user` row): the absolute paths git tracks in the work tree at `top`, or None
+    when git is missing or cannot list them."""
+    executable = shutil.which("git") if git is None else git
+    if not executable:
+        return None
+    try:
+        raw = _git(executable, top, top, "ls-files", "-z", "--full-name", env=env)
+    except _GitFailed:
+        return None
+    return frozenset(os.path.normpath(os.path.join(top, *path.split("/")))
+                     for path in raw.decode("utf-8", "replace").split("\0") if path)
+
+
+def installed_directories(root: str, env: Mapping[str, str], platform: str = sys.platform) -> tuple[str, ...]:
+    """1.33.0 (skill recall spec 3, R-SHIP, D34): the directories of the scan root `root` (absolute) that lie inside an
+    installed-skill location of the user `env` names (`clients.installed_skill_locations`): `("",)` when the root itself does,
+    else the scan-root path of each location below it; compared as written and with links resolved. `()` without a home."""
+    home = clients.user_home(env, platform)
+    if home is None:
+        return ()
+    found: set[str] = set()
+    for location in clients.installed_skill_locations(home, clients.platform_of(platform), env):
+        for here, there in ((root, location), (os.path.realpath(root), os.path.realpath(location))):
+            if clients.relative_to(here, there) is not None:
+                return ("",)
+            below = clients.relative_to(there, here)
+            if below is not None:
+                found.add(below)
+    return tuple(sorted(found))
+
+
+def inside_installed(directory: str, installed: tuple[str, ...]) -> bool:
+    """Whether the scan-root directory `directory` ("." for the root) lies in one of `installed` (`FileSet.installed`)."""
+    return any(location == "" or directory == location or directory.startswith(location + "/") for location in installed)
+
+
+def source_times(on_disk_caches: Collection[str], paths: Collection[str], where: Callable[[str], str]) -> dict[str, int]:
+    """1.33.0 (owner decision D42, spec 25): for each cache of `on_disk_caches` that is a CPython cache of a source in `paths`
+    (`bytecode.candidate`), the whole seconds of that source's modification time as `os.stat` gives it (following links, as
+    CPython does) at the file path `where(source)`: the time CPython compares with the time the cache recorded. A source that
+    cannot be stat'ed is left out, so its cache is judged by the size test alone (fail closed)."""
+    listed = frozenset(paths)
+    times: dict[str, int] = {}
+    for path in sorted(on_disk_caches):
+        found = bytecode.candidate(path, listed, True)
+        if found is None or found[0] != "cache" or found[1] is None or found[1] in times:
+            continue
+        try:
+            times[found[1]] = int(os.stat(where(found[1])).st_mtime)
+        except (OSError, ValueError, OverflowError):
+            continue
+    return times
+
+
+def _skipped_below(path: str) -> bool:
+    return any(part in SKIP_DIRS for part in path.split("/")[:-1])
+
+
+@dataclass(frozen=True)
+class CacheListing:
+    """`cache_listing`'s answer: the caches (`entries`, each at the path CPython loads it from), the paths over `FILE_MAX`, the
+    link path -> target scan-root path of each cache reached through a link (`targets`), and the error `unreadable` for each
+    link that leaves the scan root (`refused`)."""
+    entries: tuple[FileEntry, ...] = ()
+    too_large: tuple[str, ...] = ()
+    targets: Mapping[str, str] = field(default_factory=dict)
+    refused: tuple[Notice, ...] = ()
+
+
+_LINK_WAY_OUT = ("remove the link or replace it with a copy, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
+def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: Sequence[LinkEntry] = ()) -> CacheListing:
+    """1.33.0 (skill recall spec 7.9): the `.pyc` files of the `__pycache__` directory beside each listed `.py` file (one level),
+    and, with `git`, the `.pyc` files directly in each directory holding a listed file that the listing left out (ignored).
+    Never below a skipped directory; a file over `FILE_MAX` is named in `too_large` (agent content left unread is an error,
+    README "Limits"). `entries` and `links` are the listing's own files and links (a link it lists is handled as 1.32.0
+    handles it).
+
+    Links (verification r2, V1; review r1 F27): CPython follows a linked `__pycache__` and a linked cache file, so neither is
+    skipped. One whose target lies inside the scan root is listed at the link's path and read from its target
+    (`targets`); one whose target leaves the scan root is the error `unreadable` with its way out (`refused`), never a
+    silent skip; one whose target is missing or a loop leads to nothing CPython can load and is left out. A cache is
+    `tracked` only when git tracks both the link and its target: shipped content reached through a shipped link."""
+    listed = [entry.path for entry in entries]
+    known = set(listed) | {link.path for link in links}
+    tracked = {entry.path for entry in entries if entry.tracked} | {link.path for link in links if link.tracked}
+    real_root = os.path.realpath(root)
+    directories: dict[str, bool] = {}
+    for path in listed:
+        if _skipped_below(path):
+            continue
+        parent = path.rpartition("/")[0]
+        if path.endswith(".py"):
+            directories[(parent + "/" if parent else "") + "__pycache__"] = True
+        if git:
+            directories.setdefault(parent, True)
+    caches: list[FileEntry] = []
+    large: list[str] = []
+    targets: dict[str, str] = {}
+    refused: list[Notice] = []
+
+    def inside(where: str) -> str | None:
+        """The scan-root path of the real path of `where`, or None when it is missing, a loop or outside the scan root."""
+        try:
+            real = os.path.realpath(where, strict=True)
+        except OSError:
+            return None
+        relative = os.path.relpath(real, real_root)
+        if relative == os.curdir or relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+            return None
+        return relative.replace(os.sep, "/")
+
+    for directory in sorted(directories):
+        where = os.path.join(root, *directory.split("/")) if directory else root
+        through: str | None = None  # the target directory's scan-root path when `directory` is a link
+        try:
+            if directory and stat.S_ISLNK(os.lstat(where).st_mode):
+                through = inside(where)
+                if through is None:
+                    # a link the listing lists is refused by discovery as in 1.32.0 (`unsafe_path`), or skipped when dangling
+                    if directory not in known and os.path.exists(where):
+                        refused.append(Notice("unreadable", directory, "symbolic link to a directory outside the scan root; "
+                                              "Python loads the compiled files below it, which were not read, so the scan is "
+                                              f"incomplete: {_LINK_WAY_OUT}"))
+                    continue
+            with os.scandir(where) as listing:
+                # any letter case (verification r5 Y15)
+                names = sorted(item.name for item in listing if item.name.lower().endswith(".pyc"))
+        except OSError:
+            continue  # no such directory: nothing was compiled there
+        for name in names:
+            path = f"{directory}/{name}" if directory else name
+            if path in known:
+                continue
+            full = os.path.join(root, *path.split("/"))
+            try:
+                info = os.lstat(full)
+            except OSError:
+                continue
+            target = f"{through}/{name}" if through is not None else None
+            if stat.S_ISLNK(info.st_mode):
+                target = inside(full)
+                if target is None:
+                    if os.path.exists(full):
+                        refused.append(Notice("unreadable", path, "symbolic link to a file outside the scan root; Python "
+                                              f"loads it as a compiled file, which was not read, so the scan is incomplete: "
+                                              f"{_LINK_WAY_OUT}"))
+                    continue
+                try:
+                    info = os.stat(full)
+                except OSError:
+                    continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            if info.st_size > FILE_MAX:
+                large.append(path)
+                continue
+            shipped = target is not None and target in tracked and (path in tracked or directory in tracked)
+            caches.append(FileEntry(path, info.st_size, False, shipped))
+            if target is not None:
+                targets[path] = target
+    return CacheListing(tuple(caches), tuple(large), targets, tuple(refused))
 
 
 def _narrowed(root: str, prefix: str | None, entries: list[FileEntry], links: list[LinkEntry], large: list[str],
@@ -510,9 +701,43 @@ class StagedIndex:
                     large.append(path)
                 else:
                     entries.append(FileEntry(path, entry.size, entry.mode == "100755", True))
-        return _narrowed(self.root, self.prefix, entries, links, large, notices, errors, settings, platform=sys.platform,
-                         index=self)
+        found = _narrowed(self.root, self.prefix, entries, links, large, notices, errors, settings, platform=sys.platform,
+                          index=self)
+        caches, targets = self._linked_caches(found)
+        caches = tuple(entry for entry in caches if _selected(entry.path, settings))
+        return replace(found, caches=caches, cache_targets={e.path: targets[e.path] for e in caches}) \
+            if caches else found
+
+    def _linked_caches(self, found: FileSet) -> tuple[tuple[FileEntry, ...], dict[str, str]]:
+        """1.33.0 (verification r2, V1): the staged `.pyc` files CPython loads through a staged `__pycache__` link beside a
+        staged `.py` file, at the link's path, read from the target's staged blobs (`cache_targets`); the files are shipped
+        (`tracked`). A link that leaves the scan root, or one with an absolute target, is left to discovery, which refuses it
+        as in 1.32.0 (`unsafe_path`); the target's own files are read at their own paths as before."""
+        directories = {posixpath.dirname(entry.path) for entry in found.entries if entry.path.endswith(".py")}
+        by_directory: dict[str, list[FileEntry]] = {}
+        for entry in found.entries:
+            if entry.path.lower().endswith(".pyc"):  # any case (verification r5 Y15)
+                by_directory.setdefault(posixpath.dirname(entry.path), []).append(entry)
+        caches: list[FileEntry] = []
+        targets: dict[str, str] = {}
+        for link in found.links:
+            parent, name = posixpath.split(link.path)
+            if name != "__pycache__" or parent not in directories:
+                continue
+            try:
+                text = self.link_text(link.path, LINK_MAX).decode("utf-8")
+            except (OSError, paths.UnsafePath, paths.TooLarge, UnicodeDecodeError):
+                continue
+            target = posixpath.normpath(posixpath.join(parent, text.replace("\\", "/")))
+            if text.startswith("/") or target == ".." or target.startswith("../"):
+                continue
+            for entry in by_directory.get("" if target == "." else target, ()):
+                path = f"{link.path}/{posixpath.basename(entry.path)}"
+                caches.append(FileEntry(path, entry.size, False, True))
+                targets[path] = entry.path
+        return tuple(caches), targets
 
 
-__all__ = ["CONFLICT_MESSAGE", "FILE_MAX", "LINK_MAX", "SKIP_DIRS", "FileEntry", "FileSet", "IndexEntry", "LinkEntry",
-           "StagedIndex", "StagedUnavailable", "list_files", "work_tree_top"]
+__all__ = ["CONFLICT_MESSAGE", "FILE_MAX", "LINK_MAX", "SKIP_DIRS", "CacheListing", "FileEntry", "FileSet", "IndexEntry",
+           "LinkEntry", "StagedIndex", "StagedUnavailable", "cache_listing", "inside_installed", "installed_directories",
+           "list_files", "source_times", "tracked_paths", "work_tree_top"]

@@ -21,7 +21,7 @@ from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.model import ConfigDocument, SkillMeta
-from spellwarden_scan.package import TextLimit
+from spellwarden_scan.package import ContentLimit, TextLimit
 
 from spellwarden_cli import agents as agents_module
 from spellwarden_cli import dependencies, details, discover, files
@@ -163,10 +163,11 @@ def scan(options: ScanOptions) -> Report:
         org_budget = connected.org_rule_budget if state.compiled else None
     refused: dict[str, str] = {}  # the skills and instruction files whose front matter the engine refused, and the file
     text_limited: set[str] = set()  # the keys of `refused` refused for a text file over the read limit, not a front matter
+    content_limited: dict[str, str] = {}  # 1.33.0: the keys of `refused` refused for a `ContentLimit`, with the limit
     time_limited: set[str] = set()  # 1.24.0: the keys of `refused` for a package the time limit stopped
     findings = engine_findings(found, rules, notices, errors, org_budget=org_budget, refused=refused,
                                text_limited=text_limited, deadline=deadline, time_limited=time_limited,
-                               reviewed=options.settings.reviewed)
+                               reviewed=options.settings.reviewed, content_limited=content_limited)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote)
     for probe in probes:
@@ -203,7 +204,7 @@ def scan(options: ScanOptions) -> Report:
         from spellwarden_cli import analysis  # here: a scan without --analyze imports neither it nor the model client
 
         analysed = analysis.analyse(found, findings, options.analyze, notices, errors, refused=refused,
-                                    text_limited=text_limited, time_limited=time_limited)
+                                    text_limited=text_limited, time_limited=time_limited, content_limited=content_limited)
     report = Report(
         scanner_version=__version__, rules_version=RULES_VERSION, as_of=options.as_of.isoformat(),
         fail_on=options.settings.fail_on, items=found.items, findings=tuple(findings), probes=tuple(probes), lock=lock,
@@ -267,6 +268,32 @@ def text_refused(error: TextLimit, path: str) -> Notice:
     return Notice("unreadable", path, f"{error}; not read, so the scan is incomplete: {TEXT_WAY_OUT}")
 
 
+# 1.33.0 (skill recall spec 10.2, 12): the way out of a container or a bytecode cache the engine does not read, for `scan`
+# (a reviewed narrowing, `exclude`) and for `scan --user` (which reads no settings file: remove the file or the skill)
+CONTENT_WAY_OUT = ("replace the file with plain files a reviewer can read, or leave it out with `exclude` in "
+                   ".spellwarden/config.yml")
+CONTENT_USER_WAY_OUT = "remove the file, or remove the skill if it is not used"
+BYTECODE_WAY_OUT = ("delete the compiled file (a newer scanner reads it), or leave it out with `exclude` in "
+                    ".spellwarden/config.yml")
+BYTECODE_USER_WAY_OUT = "delete the compiled file (a newer scanner reads it), or remove the skill if it is not used"
+
+
+def content_way_out(limit: str, *, user: bool = False) -> str:
+    """The way out of a `ContentLimit` (spec 12's "Way out" column: `scan`; `scan --user`)."""
+    if limit == "bytecode_version":
+        return BYTECODE_USER_WAY_OUT if user else BYTECODE_WAY_OUT
+    return CONTENT_USER_WAY_OUT if user else CONTENT_WAY_OUT
+
+
+def content_refused(error: ContentLimit, path: str, *, user: bool = False) -> Notice:
+    """1.33.0 (skill recall spec 10.2): the error `unreadable` of a container or cache the engine did not read (`ContentLimit`):
+    the file, the member being read, the limit by name, the facts known before it and the way out (`user`: `scan --user`'s). The
+    skill is not judged, so the scan is incomplete (exit 2); unread content never looks like a pass."""
+    known = f"; known: {'; '.join(error.known)}" if error.known else ""
+    return Notice("unreadable", path, f"{error} (limit {error.limit}){known}; not read, so the scan is incomplete: "
+                                      f"{content_way_out(error.limit, user=user)}")
+
+
 # 1.24.0 (speed and deadline spec 10.4): the way out of a scan that reached `--time-limit`; the clause names a file or `a file`
 TIME_WAY_OUT = "split the content, leave {} out with `exclude` in .spellwarden/config.yml, or raise --time-limit"
 
@@ -294,7 +321,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
                     text_limited: set[str] | None = None, deadline: Deadline | None = None,
-                    time_limited: set[str] | None = None, reviewed: bool = True) -> list[ReportFinding]:
+                    time_limited: set[str] | None = None, reviewed: bool = True,
+                    content_limited: dict[str, str] | None = None,
+                    user: bool = False) -> list[ReportFinding]:
     """The engine once per skill (only that package's files, under scan-root keys, so finding paths are scan-root
     paths), once per instruction file and once for every configuration document that parsed or was truncated (spec 5.5, 6.5).
     In connected mode `org_budget` gives each package a time budget for the org rules; a rule that did not finish is the error
@@ -304,7 +333,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     `deadline` (1.24.0) is the scan's `deadline.Deadline`, passed to every package: one the engine could not finish in time is the
     error `time_limit` (`time_refused`), is not judged, and is added to `refused` and, when given, `time_limited`; every package
     after it is named too, since the deadline has passed when its turn comes. `reviewed` (1.32.0, reviewed lines spec 2026-12-07
-    section 5.5) is `Settings.reviewed`, passed to every `scan_skill_package` call: False marks no finding."""
+    section 5.5) is `Settings.reviewed`, passed to every `scan_skill_package` call: False marks no finding. 1.33.0 (skill recall
+    spec 10.2): a package with a container or a cache the engine did not read (`ContentLimit`) is not judged; the error names
+    the limit and the way out of `scan`, or of `scan --user` with `user`, and `content_limited`, when given, maps the package to
+    the limit (never `text_limited`: the analyzer names each limit in its own words)."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
@@ -313,14 +345,22 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     for skill in found.skills:
         # a case variant of SKILL.md is read under the engine's SKILL.md key and reported as written (spec 6.5)
         try:
-            result = scan_skill_package(skill.engine_files(), rules, root="" if skill.path == "." else skill.path,
+            result = scan_skill_package(skill.judged_files(), rules, root="" if skill.path == "." else skill.path,
                                         executable_paths=skill.engine_executable(), nested_roots=skill.nested,
-                                        markdown_paths=skill.markdown, reviewed=reviewed,
+                                        markdown_paths=skill.markdown, reviewed=reviewed, on_disk=skill.on_disk,
+                                        unlisted=frozenset(skill.caches),
+                                        source_times=skill.source_times,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
         except FrontmatterLimit as exc:
             refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
             refused_to.append(frontmatter_refused(exc, refused[skill.path], way_out))
+            continue
+        except ContentLimit as exc:  # before `TextLimit`, which it subclasses (D23)
+            refused[skill.path] = skill.as_written(exc.path)
+            if content_limited is not None:  # review r1 F23: the analyzer names the content limit, not a text limit
+                content_limited[skill.path] = exc.limit
+            refused_to.append(content_refused(exc, refused[skill.path], user=user))
             continue
         except TextLimit as exc:
             refused[skill.path] = skill.as_written(exc.path)
@@ -337,6 +377,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
+        notices.extend(Notice(notice.code, notice.path or skill.path, notice.message) for notice in result.notices)
         if result.truncated:
             notices.append(Notice("findings_truncated", skill.path, f"{result.truncated} more findings were not kept"))
     for instruction in found.instruction_files:
@@ -353,6 +394,12 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         except FrontmatterLimit as exc:
             refused[instruction.path] = exc.path or instruction.path
             refused_to.append(frontmatter_refused(exc, refused[instruction.path], way_out))
+            continue
+        except ContentLimit as exc:  # 1.33.0: an instruction file is text, but a refusal of the engine is named as it is
+            refused[instruction.path] = exc.path
+            if content_limited is not None:
+                content_limited[instruction.path] = exc.limit
+            refused_to.append(content_refused(exc, refused[instruction.path], user=user))
             continue
         except TextLimit as exc:
             refused[instruction.path] = exc.path

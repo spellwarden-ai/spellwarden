@@ -345,6 +345,48 @@ def _absolute(value: str) -> bool:
     return bool(value) and os.path.isabs(value)
 
 
+# 1.33.0 (skill recall spec 3, R-SHIP, D34): the readers of the rows whose directories are installed-skill locations, an agent
+# client's skills or plugins directory: a skill found there by the walk outside git is on disk, as under `scan --user`
+INSTALLED_READERS = ("skills", "claude-plugins", "cursor-plugins", "copilot-plugins", "codex-plugins", "gemini-extensions")
+
+
+def _fixed_directory(relative: str, reader: str) -> str:
+    """The directory part of a row path that names the installed content: the path itself for a skills directory, the parts
+    before the first wildcard for a glob (`plugins/cache/*/*/*`), the folder of a file (`plugins/installed_plugins.json`)."""
+    parts = relative.split("/")
+    if any("*" in part for part in parts):
+        parts = parts[:next(index for index, part in enumerate(parts) if "*" in part)]
+    elif reader != "skills" and "." in parts[-1]:
+        parts = parts[:-1]
+    return "/".join(parts)
+
+
+def installed_skill_locations(home: str, system: str, env: Mapping[str, str]) -> tuple[str, ...]:
+    """1.33.0 (skill recall spec 3, R-SHIP, D34, V1): the absolute installed-skill locations of the user whose home is `home`: the
+    skills and plugins directories of `scan --user`'s client table for `system`, resolved as `scan --user` resolves them, and
+    only those under the home (a project's `.claude/skills/` is never one). Sorted, without duplicates."""
+    found: set[str] = set()
+    for row in rows_for(system):
+        if row.reader not in INSTALLED_READERS:
+            continue
+        for base in (resolve_base(row, home, system, env), default_base(row, home, system, env)):
+            if base is None:
+                continue
+            for relative in row.paths:
+                fixed = _fixed_directory(relative, row.reader)
+                location = os.path.normpath(_join(base, fixed) if fixed else base)
+                if relative_to(location, home) not in (None, ""):
+                    found.add(location)
+    return tuple(sorted(found))
+
+
+def user_home(env: Mapping[str, str], sys_platform: str) -> str | None:
+    """The home directory of the user `env` belongs to, as `os.path.expanduser("~")` finds it from that environment
+    (`USERPROFILE` on Windows, `HOME` elsewhere); None when the variable is not an absolute path."""
+    value = env.get("USERPROFILE" if platform_of(sys_platform) == "windows" else "HOME", "")
+    return os.path.abspath(value) if _absolute(value) else None
+
+
 def relative_to(path: str, directory: str) -> str | None:
     """`path` relative to `directory` with `/`, "" for the directory itself, None when it is not inside it. Names compare as
     the running system compares them (`os.path.normcase`)."""
@@ -403,6 +445,6 @@ def readme_block() -> str:
     return f"{table_markdown()}\nNot read:\n\n{not_read_markdown()}"
 
 
-__all__ = ["BASES", "CLIENTS", "CLIENT_NAMES", "NOT_READ", "READERS", "ROWS", "SYSTEMS", "Row", "base_variable",
-           "default_base", "display",
-           "platform_of", "readme_block", "relative_to", "resolve_base", "rows_for"]
+__all__ = ["BASES", "CLIENTS", "CLIENT_NAMES", "INSTALLED_READERS", "NOT_READ", "READERS", "ROWS", "SYSTEMS", "Row",
+           "base_variable", "default_base", "display", "installed_skill_locations", "platform_of", "readme_block", "relative_to",
+           "resolve_base", "rows_for", "user_home"]

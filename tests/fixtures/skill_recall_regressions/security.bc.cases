@@ -1,0 +1,43 @@
+# Security review S47 to S49 (orchestrator relay, fold 4), BC area.
+
+=== bc-s47-flat-odt-polyglot
+from: S47 (HIGH): a flat ODF document followed by a ZIP holding a script; the first fold read the document and never the archive
+spec: Limits rule (content after the root is unread); 8.4 fails closed
+expect: exit 2; error unreadable/document_text; none
+--- docs/notes.fodt !build flat_odt_with_zip Quarterly notes.
+
+=== bc-s48-prose-deep-local-header
+from: S48: prose named .txt holding a ZIP local header and a script after 400 bytes, no end record: fail closed as 1.32.0 (D43's exemption is for programs)
+spec: 12 row 2; D43's program exemption is for ELF/PE/Mach-O only (1.32.0's header check for prose)
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build prose_with_local_header deep
+
+=== bc-s48-prose-head-local-header
+from: S48 with D43: a local header within the first 64 bytes makes a ZIP
+spec: D43 (local headers in the first bytes: an extractor could open it); 12 row 2 (no directory)
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build prose_with_local_header head
+
+=== bc-s48-mz-prose-is-no-program
+from: S48: two letters MZ before prose are no PE program, so its stray ZIP signatures are judged as 1.32.0 judged them
+spec: D43 (MZ before prose is no program magic); 8.2 a (no extension)
+expect: exit 1; SW-SKL-042 high [a]
+--- bin/tool !build program mz-text
+
+=== bc-s49-far-zip
+from: S49 baseline: a ZIP deep in a .txt with 70 KB after it (unzip finds it)
+spec: D43 (a real end record anywhere); 12 row 2 (archive._open does not open it: not in the last 65,557 bytes)
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build far_zip plain
+
+=== bc-s49-far-zip-disk-fields
+from: S49: the far end record's disk fields set (unzip does not check them)
+spec: D43, 12 row 2 (as bc-s49-far-zip; disk fields unchecked, as unzip)
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build far_zip disks
+
+=== bc-s49-far-zip64-locator
+from: S49: a ZIP64 locator before the far end record
+spec: D43, 12 row 2 (as bc-s49-far-zip; a ZIP64 locator makes the record real)
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build far_zip locator

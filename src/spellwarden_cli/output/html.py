@@ -23,7 +23,7 @@ from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.text import client_lines, not_done_why, retried
-from spellwarden_cli.report import Report, ReportFinding, lowered_note, rule_fix, split_in_tests
+from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_text, rule_fix, split_in_tests
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_DOCS = "https://spellwarden.ai/docs/rules/{}?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs"
@@ -79,7 +79,7 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
     severity_class = f"severity-{f.severity}" if f.severity in SEVERITIES else "severity-unknown"
     link = _rule_link(report, f.rule_id)
     rule = f'<a href="{link}">{_e(f.rule_id)}</a>' if link else _e(f.rule_id)
-    location = f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path
+    location = (f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path) + member_text(f.location)
     lines = [f'<article class="finding {severity_class}" id="finding-{number}">',
              f'<p><span class="severity">{_e(f.severity)}</span> {rule} {_e(f.title)}</p>']
     if row.preset_from is not None and report.preset is not None:

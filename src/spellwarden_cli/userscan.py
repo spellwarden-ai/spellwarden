@@ -45,7 +45,7 @@ from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import clients, details, instruction_files, userdocs
 from spellwarden_cli.discover import _DOCUMENT_MESSAGES, Discovery, InstructionFile, Item, SkillPackage
-from spellwarden_cli.files import FILE_MAX, SKIP_DIRS
+from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, source_times, tracked_paths, work_tree_top
 from spellwarden_cli.report import LockState, Notice, Report, ReportFinding
 from spellwarden_cli.settings import Settings
 
@@ -155,12 +155,63 @@ class _Home:
         # each link out of the home that leads to content the scan looks for -> the variable that moves the base it is on, for
         # each row that reached it (None: none does)
         self.linked_out: dict[str, set[str | None]] = {}
+        # 1.33.0 (skill recall spec 7.8, the `scan --user` row): the files tracked by each git work tree inside the home that
+        # holds an installed skill (None: git could not list them), read once per work tree
+        self.tracked: dict[str, frozenset[str] | None] = {}
 
     # -- paths ----------------------------------------------------------------------------------------------------------
 
     def show(self, path: str) -> str:
         shown = clients.display(path, self.home, self.system, self.env)
         return shown if shown is not None else posixpath.basename(path.replace("\\", "/"))
+
+    def caches(self, directory: str, prefix: str) -> list[tuple[str, str]]:
+        """1.33.0 (skill recall spec 7.9): `(shown path, real path)` of the `.pyc` files directly in the `__pycache__`
+        directory `directory`; one over `FILE_MAX` is the error `unreadable` (the user's content left unread, README "Limits").
+        A linked cache file is read under its own path as a linked member is (`step`: inside the home it is followed, out of
+        the home it is the error `unreadable`), since CPython loads it (verification r2, V1)."""
+        found: list[tuple[str, str]] = []
+        try:
+            names = sorted(item.name for item in os.scandir(directory) if item.name.lower().endswith(".pyc"))  # any case (r5 Y15)
+        except OSError as exc:
+            self.errors.append(Notice("unreadable", prefix.rstrip("/"), "a directory of the skill cannot be listed "
+                                      f"({exc.strerror or type(exc).__name__}); not read, so the scan is incomplete"))
+            return found
+        for name in names:
+            target = self.step(directory, name, prefix + name)
+            if target is None:
+                continue
+            try:
+                info = os.stat(target)
+            except OSError as exc:
+                self.errors.append(Notice("unreadable", prefix + name, f"cannot be read ({exc.strerror})"))
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            if info.st_size > FILE_MAX:
+                self.errors.append(Notice("unreadable", prefix + name, f"larger than {FILE_MAX // 2**20} MiB; not read, so "
+                                          f"the scan is incomplete; {_WAY_OUT}"))
+                continue
+            found.append((prefix + name, target))
+        return found
+
+    def cache_directory(self, candidate: str, skill: str, shown: str) -> str | None:
+        """The directory to list the caches of the `__pycache__` `candidate` from: itself, or for a link the real path of its
+        target when that lies inside the real skill directory `skill`. A link whose target is missing or a loop is the notice
+        `symlink_skipped`; one that leaves the skill is the error `unreadable` (verification r2, V1; review r1 F27)."""
+        if not os.path.islink(candidate):
+            return candidate
+        try:
+            target = os.path.realpath(candidate, strict=True)
+        except OSError:
+            self.notices.append(Notice("symlink_skipped", shown, "symbolic link whose target is missing or a loop; not followed"))
+            return None
+        if clients.relative_to(target, os.path.realpath(skill)) is None or not os.path.isdir(target):
+            self.errors.append(Notice("unreadable", shown, "symbolic link to a directory outside the skill; Python loads the "
+                                      "compiled files below it, which were not read, so the scan is incomplete: remove the "
+                                      "link, or replace it with a copy of the directory"))
+            return None
+        return target
 
     def step(self, real: str, name: str, shown: str, rest: Sequence[str] = (), variable: str | None = None) -> str | None:
         """The real path of `name` inside the real directory `real`: None when it does not exist, or when it is a link that is
@@ -267,10 +318,27 @@ class _Home:
 
     # -- items ----------------------------------------------------------------------------------------------------------
 
+    def shipped(self, real: str, walked: Mapping[str, str]) -> frozenset[str]:
+        """1.33.0 (skill recall spec 7.8): the shown paths of `walked` (shown path -> walked path) that a git work tree inside the
+        home, holding the skill directory `real`, tracks. A work tree outside the home is never read (D39); when git cannot list
+        the files, none is shipped and the notice `git_unavailable` says so."""
+        top = work_tree_top(real)
+        if top is None or (clients.relative_to(top, self.home) is None and clients.relative_to(top, self.real_home) is None):
+            return frozenset()
+        key = os.path.normcase(os.path.normpath(top))
+        if key not in self.tracked:
+            self.tracked[key] = tracked_paths(top, self.env)
+            if self.tracked[key] is None:
+                self.notices.append(Notice("git_unavailable", self.show(top), "git could not list the files of this work tree; "
+                                           "the installed skills in it are judged as on disk"))
+        tracked = self.tracked[key] or frozenset()
+        return frozenset(path for path, walk in walked.items() if os.path.normpath(walk) in tracked)
+
     def item(self, kind: str, path: str, name: str, client: str, *, plugin: str | None = None, format: str | None = None,
-             front_matter: dict | None = None, scope: str | None = None) -> None:
+             front_matter: dict | None = None, scope: str | None = None, on_disk: int = 0, unlisted: int = 0) -> None:
         entry = self.entries.setdefault(path, {"kind": kind, "name": name, "plugin": plugin, "format": format,
-                                               "front_matter": front_matter, "scope": scope, "clients": set()})
+                                               "front_matter": front_matter, "scope": scope, "clients": set(),
+                                               "on_disk": on_disk, "unlisted": unlisted})
         entry["clients"].add(client)
         if self.current is not None:
             self.current.append(path)
@@ -678,11 +746,21 @@ class _Home:
             self.errors.append(Notice("unreadable", shown, "a directory of the skill cannot be listed "
                                       f"({exc.strerror or type(exc).__name__}); not read, so the scan is incomplete"))
 
+        cached: list[tuple[str, str]] = []
+        walked: dict[str, str] = {}  # shown path -> the path the walk reached it by (a link's own path for a linked file)
         for directory, directories, names in os.walk(real, followlinks=False, onerror=unlisted):
             below = clients.relative_to(directory, real) or ""
             prefix = f"{shown}/{below}/" if below else f"{shown}/"
             kept = []
             for name in sorted(directories):
+                if name == "__pycache__" and any(item.endswith(".py") for item in names):
+                    # 1.33.0 (skill recall spec 7.9): its `.pyc` files, one level, judged and never hashed. A linked one is
+                    # read through when its target stays inside the skill, since CPython loads what it holds; one that leaves
+                    # the skill is the error `unreadable`, as another linked directory of a skill is (verification r2, V1)
+                    linked = self.cache_directory(os.path.join(directory, name), real, prefix + name)
+                    if linked is not None:
+                        cached.extend(self.caches(linked, prefix + name + "/"))
+                    continue
                 if name in SKIP_DIRS:
                     continue
                 if os.path.islink(os.path.join(directory, name)):
@@ -713,6 +791,7 @@ class _Home:
                     continue
                 size += info.st_size
                 members.append((prefix + name, target, os.name != "nt" and bool(info.st_mode & 0o111)))
+                walked[prefix + name] = os.path.join(directory, name)
         if len(members) > DEFAULT_LIMITS.max_files or size > DEFAULT_LIMITS.max_uncompressed:
             self.errors.append(Notice("package_too_large", shown, f"skill package of {len(members)} files and {size} bytes is "
                                       f"over the limits ({DEFAULT_LIMITS.max_files} files, "
@@ -720,11 +799,21 @@ class _Home:
             return
         before = len(self.errors)
         files = {path: content for path, target, _ in members if (content := self.read(target, path)) is not None}
+        caches = {path: content for path, target in cached if (content := self.read(target, path)) is not None}
         if len(self.errors) != before:
             return  # an unreadable member makes the skill an error, not a partial scan
+        # spec 3 (R-SHIP), the `scan --user` row of spec 7.8: a file a git work tree holding the installed skill tracks is
+        # shipped; every other file, caches included, is on disk (installed skills live in installed-skill locations)
+        walked.update(cached)
+        shipped = self.shipped(real, {path: walked[path] for path in (*files, *caches)})
+        on_disk = (frozenset(files) | frozenset(caches)) - shipped
+        # owner decision D42: the time on disk of the source of each on-disk cache, the time CPython compares
+        times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches], walked.__getitem__)
         self.skills[shown] = SkillPackage(shown, posixpath.basename(shown), files,
-                                          frozenset(path for path, _, executable in members if executable), plugin)
-        self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin)
+                                          frozenset(path for path, _, executable in members if executable), plugin,
+                                          caches=caches, on_disk=on_disk, source_times=times)
+        self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin, on_disk=len(on_disk),
+                  unlisted=len(caches))
         if self.current is not None:
             self.gave(real, [shown])
 
@@ -738,7 +827,8 @@ class _Home:
             entry["clients"] = (entry["clients"] & self.own) or entry["clients"]
         present = self.own | {client for entry in self.entries.values() for client in entry["clients"]}
         items = sorted((Item(entry["kind"], path, entry["name"], entry["plugin"], entry["format"], entry["front_matter"],
-                             tuple(client for client in clients.CLIENTS if client in entry["clients"]), entry["scope"])
+                             tuple(client for client in clients.CLIENTS if client in entry["clients"]), entry["scope"],
+                             entry["on_disk"], entry["unlisted"])
                         for path, entry in self.entries.items()), key=lambda item: (item.kind, item.path))
         if not items:
             self.notices.append(Notice("no_agent_content", "", "No agent content found in the home directory"))
@@ -800,7 +890,7 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
         way_out = "make the front matter smaller, or remove the skill if it is not used"
         findings = [_without_evidence(finding, rules)
                     for finding in run.engine_findings(found, rules, notices, errors, way_out=way_out,
-                                                       reviewed=settings.reviewed)]
+                                                       reviewed=settings.reviewed, user=True)]
         options = run.ScanOptions(root=os.path.abspath(home), settings=settings, as_of=as_of, env=dict(env), log=log)
         probes = run.run_probes(options, found, rules, findings, notices)
         # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no baseline and no organisation here, so no decline

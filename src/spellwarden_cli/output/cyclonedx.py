@@ -10,7 +10,7 @@ import json
 from spellwarden_scan import cyclonedx as cdx
 
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.report import Report, ReportFinding, rule_fix
+from spellwarden_cli.report import Report, ReportFinding, member_text, rule_fix
 
 TAGS = "utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"  # spec 4.6
 HOME_URL = f"https://spellwarden.ai/?{TAGS}"
@@ -101,6 +101,15 @@ def _agent(agent) -> dict:
     return cdx.service(ref=_agent_ref(agent.item), name=name, endpoints=[url] if url else [], properties=properties)
 
 
+def _member(location) -> list[dict]:
+    """1.33.0 (skill recall spec 10.5, review r1 C53): a finding inside a container carries `member` (and `member_line` when
+    known) as properties of their own, after `location`; every other finding has neither, so its vulnerability is as in 1.32.0."""
+    if location.member is None:
+        return []
+    line = [cdx.prop("member_line", location.member_line)] if location.member_line is not None else []
+    return [cdx.prop("member", location.member), *line]
+
+
 def _vulnerability(report: Report, finding: ReportFinding, ref: str, target: str | None) -> dict:
     f = finding.finding
     rule = report.rules.get(f.rule_id)
@@ -108,8 +117,8 @@ def _vulnerability(report: Report, finding: ReportFinding, ref: str, target: str
     status = "accepted" if finding.suppressed else "open"
     # 1.32.0 (reviewed lines spec 2026-12-07 D12): a review acceptance is a false positive with no response
     state, response = cdx.ANALYSIS["reviewed" if finding.accepted_by_review else status]
-    location = f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path
-    properties = [cdx.prop("location", location), cdx.prop("origin", "rule"), cdx.prop("status", status)]
+    location = (f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path) + member_text(f.location)
+    properties = [cdx.prop("location", location), *_member(f.location), cdx.prop("origin", "rule"), cdx.prop("status", status)]
     if finding.preset_from is not None:  # 1.18.0: the severity without the preset
         properties.append(cdx.prop("preset_from", finding.preset_from))
     baseline = finding.baseline or {}
@@ -139,9 +148,9 @@ def _advisory_vulnerability(report: Report, finding: ReportFinding, ref: str, pa
     f = finding.finding
     status = "accepted" if finding.suppressed else "open"
     state, response = cdx.ANALYSIS[status]
-    location = f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path
-    properties = [cdx.prop("rule_id", f.rule_id), cdx.prop("location", location), cdx.prop("origin", "rule"),
-                  cdx.prop("status", status)]
+    location = (f"{f.location.path}:{f.location.line}" if f.location.line else f.location.path) + member_text(f.location)
+    properties = [cdx.prop("rule_id", f.rule_id), cdx.prop("location", location), *_member(f.location),
+                  cdx.prop("origin", "rule"), cdx.prop("status", status)]
     if finding.preset_from is not None:
         properties.append(cdx.prop("preset_from", finding.preset_from))
     baseline = finding.baseline or {}
