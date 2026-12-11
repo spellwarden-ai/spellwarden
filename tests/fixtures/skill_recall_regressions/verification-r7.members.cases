@@ -14,5 +14,5 @@ from: verification r7 AA3 (fable-v7 members/quad.py, 20,000 members): c73dfab 4.
 spec: 8.2 a (a ZIP under an image name holding scripts is SW-SKL-042 high); FX3
 args: --time-limit 15
 within: 15
-expect: exit 1; SW-SKL-042 high
+expect: exit 1; SW-SKL-042 medium
 --- assets/logo.png !build r7_nested_members 10 2000

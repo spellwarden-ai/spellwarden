@@ -62,9 +62,9 @@ def test_d42_a_planted_cache_that_records_the_source_time_is_still_reason_b(run_
     skill = home / ".claude" / "skills" / "version-helper"
     plant(skill, recorded_time_matches=True)
     code, report, err = user_scan(run_cli, monkeypatch, home)
-    assert (code, own(report)) == (1, [(f"~/.claude/skills/version-helper/{CACHE}", "reason B")]), err
+    assert (code, own(report)) == (0, [(f"~/.claude/skills/version-helper/{CACHE}", "reason B")]), err
     code, report, _out, err = scan_json(run_cli, skill, isolate(monkeypatch, home))
-    assert (code, own(report)) == (1, [(CACHE, "reason B")]), err
+    assert (code, own(report)) == (0, [(CACHE, "reason B")]), err
 
 
 def test_d42_in_git_an_ignored_stale_cache_is_no_finding_and_a_tracked_one_ships(run_cli, make_repo, tmp_path):
@@ -79,7 +79,7 @@ def test_d42_in_git_an_ignored_stale_cache_is_no_finding_and_a_tracked_one_ships
     git(repo, "add", "-f", f"skills/version-helper/{CACHE}")
     git(repo, "commit", "-qm", "ship the cache")
     code, report, _out, err = scan_json(run_cli, repo)
-    assert (code, own(report)) == (1, [(f"skills/version-helper/{CACHE}", "reason B")]), err
+    assert (code, own(report)) == (0, [(f"skills/version-helper/{CACHE}", "reason B")]), err
 
 
 def test_d42_outside_git_and_outside_an_installed_location_the_cache_ships(run_cli, tmp_path):
@@ -87,7 +87,7 @@ def test_d42_outside_git_and_outside_an_installed_location_the_cache_ships(run_c
     folder = tmp_path / "download"
     plant(folder, recorded_time_matches=False)
     code, report, _out, err = scan_json(run_cli, folder)
-    assert (code, own(report)) == (1, [(CACHE, "reason B")]), err
+    assert (code, own(report)) == (0, [(CACHE, "reason B")]), err
 
 
 def test_d42_the_lock_and_the_report_of_a_skill_without_caches_are_unchanged(run_cli, make_repo, tmp_path):

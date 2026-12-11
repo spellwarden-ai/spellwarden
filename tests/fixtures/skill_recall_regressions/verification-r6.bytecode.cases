@@ -131,7 +131,7 @@ from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h06-pyc-name-in-
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; an exact .pyc name anywhere keeps (a stated residual for prose)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -306,7 +306,7 @@ from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h13-utime-prose-
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; the word utime anywhere keeps (a stated residual: D48's table names it)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -356,7 +356,7 @@ from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h15-touch-a-file
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; touch -r keeps (a stated residual: D48's table names it)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -406,7 +406,7 @@ from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-argv-touch-d); r6 none
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prep.py
@@ -418,7 +418,7 @@ from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-argv-touch-r); r6 none
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prep.py
@@ -430,7 +430,7 @@ from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-json-hook-touch); r6 no
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- hooks.json
@@ -441,7 +441,7 @@ from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-node-execfile); r6 none
 layout: user
 mtime: scripts/util.py=1765000600
 spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prep.js
@@ -451,7 +451,7 @@ require('child_process').execFileSync('touch', ['-d', '@1765000000', 'scripts/ut
 from: verification r6 Z7 (fable-v6 bc/p_d54.py S1): a legacy scripts/util.pyc with other code, the text runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/util.pyc`; r6 SW-SKL-010 only
 layout: git
 spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -472,7 +472,7 @@ import util
 from: verification r6 Z7 (fable-v6 bc/p_d54.py S1): a legacy scripts/util.pyc with other code, the text runs `python3 $SKILL_DIR/scripts/util.pyc`; r6 SW-SKL-010 only
 layout: git
 spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -493,7 +493,7 @@ import util
 from: verification r6 Z7 (fable-v6 bc/p_d54.py S1): a legacy scripts/util.pyc with other code, the text runs `python3 {baseDir}/scripts/util.pyc`; r6 SW-SKL-010 only
 layout: git
 spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -535,7 +535,7 @@ import util
 from: verification r6 Z11 (fable-v6 bc/p_d54.py N2): bytecode as scripts/helper.dat, run with `python3 scripts/helper.dat`; r6 none
 layout: git
 spec: verification r6 OQ-V6-2 (orchestrator's decision, pending owner confirmation): compiled Python under a name that is no .pyc is judged by its magic as a compiled file with no source
-expect: exit 1; SW-SKL-041 high [D]
+expect: exit 0; SW-SKL-041 medium [D]
 --- SKILL.md
 ---
 name: table-helper
@@ -573,7 +573,7 @@ a,b
 from: verification r6 Z5 (fable-v6 bc/p_sub.py F1w): tools/__pycache__/helper.{tag}.pyc, no .py in tools/, run by path; r6 no finding at all
 layout: repo
 spec: verification r6 Z5: the __pycache__ of every directory that holds a listed file or is an ancestor of one, and every __pycache__ a walk passes, is listed (D54 judges a cache the text runs by path)
-expect: exit 1; SW-SKL-041 high
+expect: exit 0; SW-SKL-041 medium
 --- SKILL.md
 ---
 name: table-helper
@@ -591,7 +591,7 @@ Run `python tools/__pycache__/helper.{tag}.pyc`.
 from: verification r6 Z5 F1u: the same, installed
 layout: user
 spec: verification r6 Z5: the __pycache__ of every directory that holds a listed file or is an ancestor of one, and every __pycache__ a walk passes, is listed (D54 judges a cache the text runs by path)
-expect: exit 1; SW-SKL-041 high
+expect: exit 0; SW-SKL-041 medium
 --- SKILL.md
 ---
 name: table-helper

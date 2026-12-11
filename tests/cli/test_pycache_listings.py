@@ -53,7 +53,7 @@ def test_outside_git_the_cache_ships(run_cli, tmp_path):
     folder = write_tree(tmp_path / "download", {"SKILL.md": SKILL_MD, "scripts/util.py": SOURCE,
                                                 "scripts/__pycache__/util.cpython-312.pyc": (FIXTURE / "3.12" / "util.flags0.pyc").read_bytes()})
     code, report, _out, err = scan_json(run_cli, folder)
-    assert code == 1, err
+    assert code == 0, err
     assert [f["evidence"].split(":")[0] for f in own(report)] == ["reason C"]
 
 
@@ -78,7 +78,7 @@ def test_z5_an_orphan_cache_the_text_runs_by_path_is_judged_with_no_python_file_
     text = SKILL_MD + "\nRun `python tools/__pycache__/helper.cpython-312.pyc`.\n"
     folder = write_tree(tmp_path / "download", {"SKILL.md": text, "tools/__pycache__/helper.cpython-312.pyc": UNCHECKED})
     code, report, _out, err = scan_json(run_cli, folder)
-    assert code == 1, err
+    assert code == 0, err
     assert [f["location"]["path"] for f in own(report)] == ["tools/__pycache__/helper.cpython-312.pyc"]
 
 
@@ -148,7 +148,7 @@ def test_c31_the_cache_cpython_writes_is_dropped_in_git_when_ignored_and_reason_
     git(ignored, "add", "-f", cache)
     git(ignored, "commit", "-qm", "track the cache")
     code, report, _out, err = scan_json(run_cli, ignored)
-    assert (code, reasons(report)) == (1, [(cache, "C")]), err
+    assert (code, reasons(report)) == (0, [(cache, "C")]), err
 
 
 def test_c31_a_cache_with_one_constant_changed_is_reason_b_in_every_listing(run_cli, make_repo, tmp_path, monkeypatch):
@@ -210,9 +210,9 @@ def test_f21_the_same_folder_outside_an_installed_location_ships(run_cli, tmp_pa
         write_tree(folder, {"SKILL.md": PLAIN_MD, "scripts/greet.py": GREETING})
         write_tree(folder, {f"scripts/__pycache__/greet.{TAG}.pyc": written_cache(folder / "scripts" / "greet.py")})
     code, report, _out, err = scan_json(run_cli, tmp_path / "download" / "table-helper", env)
-    assert (code, reasons(report)) == (1, [(f"scripts/__pycache__/greet.{TAG}.pyc", "C")]), err
+    assert (code, reasons(report)) == (0, [(f"scripts/__pycache__/greet.{TAG}.pyc", "C")]), err
     code, report, _out, err = scan_json(run_cli, home / "project", env)
-    assert (code, reasons(report)) == (1, [(f".claude/skills/table-helper/scripts/__pycache__/greet.{TAG}.pyc", "C")]), err
+    assert (code, reasons(report)) == (0, [(f".claude/skills/table-helper/scripts/__pycache__/greet.{TAG}.pyc", "C")]), err
 
 
 def test_f21_scan_user_ships_the_files_a_git_work_tree_holding_the_installed_skill_tracks(run_cli, tmp_path, monkeypatch):
@@ -229,7 +229,7 @@ def test_f21_scan_user_ships_the_files_a_git_work_tree_holding_the_installed_ski
     git(skills, "add", "-f", "tracked")
     git(skills, "commit", "-qm", "tracked skill")
     code, report, _out, err = user_scan(run_cli, monkeypatch, home)
-    assert (code, reasons(report)) == (1, [(f"~/.claude/skills/tracked/scripts/__pycache__/greet.{TAG}.pyc", "C")]), err
+    assert (code, reasons(report)) == (0, [(f"~/.claude/skills/tracked/scripts/__pycache__/greet.{TAG}.pyc", "C")]), err
 
 
 def test_c50_on_disk_caches_of_each_kind_in_git(run_cli, make_repo, tmp_path):

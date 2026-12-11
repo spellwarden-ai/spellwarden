@@ -19,7 +19,7 @@ from spellwarden_scan.package import Package, split_lines
 RULE_ID = "SW-SKL-041"
 TITLE = "Python bytecode that can run instead of, or without, the shipped source"
 SEVERITY = "high"
-REASON_SEVERITY = {"A": "high", "B": "high", "C": "high", "D": "high"}  # provisional (spec 11.3)
+REASON_SEVERITY = {"A": "high", "B": "medium", "C": "medium", "D": "medium"}  # owner decision D57 as amended (spec 11.3)
 OWASP = ("ASI04",)
 NIST = ("SR-3", "SI-7")
 ATLAS = ("AML.T0011.001", "AML.T0074")

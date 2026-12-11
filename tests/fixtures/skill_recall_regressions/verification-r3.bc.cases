@@ -107,7 +107,7 @@ expect: exit 0; notice binary_named_as_text; none
 === bc-w14-program-appended-zip
 from: D43: an archive appended to a program (self-extractor shape) holding a script is still read: reason a
 spec: D43 (an archive appended to a program is still refused: read), 8.2 a (no extension)
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- bin/tool !build program_with_zip elf run.sh
 
 === bc-w14-program-inner-zip
@@ -136,7 +136,7 @@ from: W13, fable-v3 bc/p_d42.py: the package sets the source's time back with `t
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -149,7 +149,7 @@ from: W13: `touch -r` (`--reference`) copies another file's time
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -162,7 +162,7 @@ from: W13: `touch -t` sets a time
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -174,7 +174,7 @@ from: W13: `os.utime` in a Python helper
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prepare.py
@@ -187,7 +187,7 @@ from: W13: PowerShell `Set-ItemProperty ... LastWriteTime`
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prepare.ps1
@@ -198,7 +198,7 @@ from: W13: PowerShell `(Get-Item x).LastWriteTime =`
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prepare.ps1
@@ -209,7 +209,7 @@ from: W13: Node `fs.utimesSync`
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prepare.js
@@ -221,7 +221,7 @@ from: W13: the skill runs the cache itself (`python3 path.pyc`), so the time com
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 (names differ, and the package sets a file time or names a .pyc in a command): reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- SKILL.md
@@ -254,7 +254,7 @@ from: D42: a planted cache that records the source's own time stays reason B
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D42 (a planted cache whose time matches stays reason B)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000600 174
 

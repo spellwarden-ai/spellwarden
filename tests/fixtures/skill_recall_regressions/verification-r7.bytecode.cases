@@ -181,7 +181,7 @@ from: verification r7 AA8 F1: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -206,7 +206,7 @@ from: verification r7 AA8 F1: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -231,7 +231,7 @@ from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -256,7 +256,7 @@ from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -281,7 +281,7 @@ from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -306,7 +306,7 @@ from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -331,7 +331,7 @@ from: verification r7 AA8 F3: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -356,7 +356,7 @@ from: verification r7 AA8 F3: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -381,7 +381,7 @@ from: verification r7 AA8 F4: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -406,7 +406,7 @@ from: verification r7 AA8 F4: a line that runs or keeps a cache beside an honest
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -431,7 +431,7 @@ from: verification r7 AA8 F4c: a line that runs or keeps a cache beside an hones
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper

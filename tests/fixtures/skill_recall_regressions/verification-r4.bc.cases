@@ -6,7 +6,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -19,7 +19,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -31,7 +31,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- SKILL.md
@@ -56,7 +56,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/prep.py
@@ -145,7 +145,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -157,7 +157,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/run.sh
@@ -169,7 +169,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/run.sh
@@ -181,7 +181,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/run.sh
@@ -194,7 +194,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/run.sh
@@ -206,7 +206,7 @@ from: fable-v4 BC, D48 sibling
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/run.py
@@ -219,7 +219,7 @@ from: fable-v4 BC, D48 sibling; fold 6 (P147) narrows D48's table
 layout: user
 mtime: scripts/util.py=1765000600
 spec: plan P147 on D48 (fold 6 security review, the coordinator's ruling: `git restore-mtime` sets file times on purpose and is in the table): kept; 7.3 B (the names test finds util_extra's names)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -231,7 +231,7 @@ from: fable-v4 BC, D48 sibling; fold 6 (P147) narrows D48's table
 layout: user
 mtime: scripts/util.py=1765000600
 spec: plan P147 on D48 (fold 6 security review, the coordinator's ruling: `faketime` is in the table): kept; 7.3 B (the names test finds util_extra's names)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -267,7 +267,7 @@ from: D48 as worded: names differ and the package sets a file time (any file)
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 as verification r4 X12 reads it: the names differ and the package names a .pyc in any spelling or sets or keeps file times: reason B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
 --- scripts/setup.sh
@@ -325,7 +325,7 @@ expect: exit 1; SW-SKL-042 high [b,c1]; SW-SKL-001 high
 === bc-x37-shipped-size-differs-run-by-path
 from: verification r4 X37 (B3 N3): a shipped cache whose code runs names its source lacks and whose recorded size is 5 off; SKILL.md runs it by path (python file.pyc checks only the magic); every tree exit 0
 spec: D48 as verification r4 X37 reads it (the package names a .pyc in a command, so no not_loadable drop applies but a missing header or a pre-3.7 magic); 7.3 B (names differ)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc - 179
 --- SKILL.md
@@ -350,7 +350,7 @@ expect: exit 0; none
 === bc-x37-shipped-tag-disagrees-run-by-path
 from: verification r4 X37 (B3 N4): the cache's tag names another Python than its magic; SKILL.md runs it by path
 spec: D48 (X37); 7.3 B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.cpython-39.pyc !build cache {release} util_extra.flags0.pyc - 174
 --- SKILL.md
@@ -368,7 +368,7 @@ Run `python3 scripts/__pycache__/util.cpython-39.pyc` first.
 === bc-x37-shipped-flags-8-run-by-path
 from: verification r4 X37 (B3 N7): flags word 8 (invalid for import); a script runs the cache by path
 spec: D48 (X37); 7.3 B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc - - 8
 --- scripts/run.sh
@@ -378,7 +378,7 @@ for f in scripts/__pycache__/*; do python3 "$f"; done
 === bc-x37-shipped-size-differs-source-padded
 from: verification r4 X37 (B3 N2): recorded size = source size + 5; setup.sh appends 5 bytes to the source and keeps its time with touch -r
 spec: D48 (X37: the package sets or keeps a file time); 7.3 B
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc - 179
 --- scripts/setup.sh

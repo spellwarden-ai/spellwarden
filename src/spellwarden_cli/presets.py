@@ -120,8 +120,8 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-032", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-036", "high", "low", "many benign skills pre-approve `Bash`; strict treats unscoped execution as a direct risk"),
     Row("SW-SKL-037", "high", "low", "the same pattern as SW-SKL-009 for executables; strict raises"),
-    Row("SW-SKL-041", "high", "high", "bytecode that runs instead of the reviewed source; provisional until measured"),
-    Row("SW-SKL-042", "high", "high", "a disguised archive or a script inside a document; provisional until measured"),
+    Row("SW-SKL-041", "high", "high", "high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57)"),
+    Row("SW-SKL-042", "high", "high", "high for a script in a document (c1, c2), medium for a disguised or hidden archive"),
 )
 _BY_ID = {row.rule_id: row for row in ROWS}
 

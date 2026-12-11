@@ -23,7 +23,7 @@ expect: exit 0; none
 === bc-f20-an-honest-zip-nested-in-a-disguised-one-is-read
 from: F20 (C38): a script in an honest ZIP nested inside a ZIP named .txt is judged
 spec: 8.2 a (ZIP named .txt); 8.3 nesting (members of a nested ZIP read, depth 2)
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 1; SW-SKL-042 medium [a]
 --- docs/notes.txt !build nested_zip docs/inner.zip run.sh
 
 === bc-f31-a-jar-with-a-manifest-is-plain
@@ -35,20 +35,20 @@ expect: exit 0; none
 === bc-f31-a-hidden-jar-without-a-manifest-is-reason-b
 from: F31: a hidden .jar without a manifest is reason b
 spec: 8.2 b (hidden file name); no a (.jar is no text or image name); 8.1 plain_archive needs the manifest
-expect: exit 1; SW-SKL-042 high [b]
+expect: exit 1; SW-SKL-042 medium [b]
 --- lib/.tool.jar !build jar no
 
 === bc-c30-a-cache-beside-a-source-that-lacks-its-names
 from: C30: a cache whose names and strings its source lacks, in a folder outside git (shipped): reason B
 spec: 7.3 B (shipped outside git, R-SHIP; loadable: flags 0, size equal; names test diverges)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- scripts/util.py !build source util.py
 --- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc - 174
 
 === bc-f33-a-sourceless-cache-with-flags-4-is-reason-d
 from: F33: a sourceless .pyc with flags 4 is loadable by path (reason D)
 spec: 7.3 D, D31 (sourceless, 3.7+ magic; flags word not checked by python file.pyc)
-expect: exit 1; SW-SKL-041 high [D]
+expect: exit 0; SW-SKL-041 medium [D]
 --- scripts/util.pyc !build cache 3.13 util.flags0.pyc - - 4
 
 === bc-c31-a-faithful-cache-on-disk-is-dropped

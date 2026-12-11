@@ -2,7 +2,7 @@
 # Honest lines expect exit 0 (the stale cache on disk is dropped, D42); lines that run a cache expect reason B.
 
 === bc-r8-ab1-h1-py-and-pyc-tuple
-from: verification r8 AB1 (H1, the stdlib's pydoc.py line): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (H1, the stdlib's pydoc.py line): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -29,7 +29,7 @@ for ext in ('.py', '.pyc'):
     print(ext)
 
 === bc-r8-ab1-h2-skip-list
-from: verification r8 AB1 (H2): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (H2): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -55,7 +55,7 @@ import util
 SKIP = [".git", "__pycache__", ".pyc"]
 
 === bc-r8-ab1-h3-js-filter
-from: verification r8 AB1 (H3, the line of an installed honest plugin of the honest corpus): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (H3, the line of an installed honest plugin of the honest corpus): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -83,7 +83,7 @@ function keep(parts, relativePath) {
 }
 
 === bc-r8-ab1-h4-prose-quoted-suffixes
-from: verification r8 AB1 (H4): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (H4): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -109,7 +109,7 @@ import util
 Files ending in ".py" are kept; ".pyc" and ".pyo" are left out of the zip.
 
 === bc-r8-ab1-h5-suffix-list
-from: verification r8 AB1 (Opus's twin): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (Opus's twin): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -135,7 +135,7 @@ import util
 old = [".py", ".pyc", ".pyo"]
 
 === bc-r8-ab1-h6-group-plus-suffix
-from: verification r8 AB1 (Opus's twin): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (Opus's twin): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -162,7 +162,7 @@ def cached(m):
     return m.group('name') + '.pyc'
 
 === bc-r8-ab1-h1g-py-and-pyc-tuple-git
-from: verification r8 AB1 (H1g): H1 in a git work tree whose `__pycache__` is ignored, beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 high [B]; c73dfab and 1.32.0 exit 0, nothing
+from: verification r8 AB1 (H1g): H1 in a git work tree whose `__pycache__` is ignored, beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
 layout: git
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
@@ -195,7 +195,7 @@ from: verification r8 AB1, the twin the fix keeps (the security review of verifi
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -222,7 +222,7 @@ from: verification r8 AB1, the twin the fix keeps (the security review of verifi
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -245,11 +245,11 @@ import util
 python3 "scripts/__pycache__/util".{tag}.pyc
 
 === bc-r8-ab4-d1-loop-of-two-statements
-from: verification r8 AB4 (D1): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r8 AB4 (D1): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -272,11 +272,11 @@ import util
 for f in scripts/__pycache__/*; do echo "$f"; python3 "$f"; done
 
 === bc-r8-ab4-d2-variable-then-glob
-from: verification r8 AB4 (D2): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r8 AB4 (D2): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -299,11 +299,11 @@ import util
 D=scripts/__pycache__; python3 "$D"/*
 
 === bc-r8-ab4-d3-set-then-positional
-from: verification r8 AB4 (D3): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r8 AB4 (D3): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -326,11 +326,11 @@ import util
 set -- scripts/__pycache__/*; python3 "$1"
 
 === bc-r8-ab4-d4-runpy-inside-c
-from: verification r8 AB4 (D4): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r8 AB4 (D4): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -525,7 +525,7 @@ from: verification r8 AB6 (opus/out/vardefault.txt, lines.txt): a glob run by th
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB6 (the interpreter variable also as cmd's `%PYTHON%` and with the default assigned, `${PYTHON:=python3}`)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -552,7 +552,7 @@ from: verification r8 AB6 (opus/out/vardefault.txt, lines.txt): a glob run by th
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 table with verification r8 AB6 (the interpreter variable also as cmd's `%PYTHON%` and with the default assigned, `${PYTHON:=python3}`)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper

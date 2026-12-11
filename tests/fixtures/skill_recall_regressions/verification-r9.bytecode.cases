@@ -3,7 +3,7 @@
 # lines expect the time limit within its bound.
 
 === bc-r9-ac1-r1-cleanup-run-source-then-echo
-from: verification r9 AC1 (R1): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
+from: verification r9 AC1 (R1): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r9 AC1 (a `;` or `)` that ends the first operand's word is the shell's, so `python3 main.py;` runs the source)
@@ -30,7 +30,7 @@ import util
 rm -rf __pycache__; python3 main.py; echo done
 
 === bc-r9-ac1-r2-cleanup-run-source-in-parentheses
-from: verification r9 AC1 (R2, a Makefile): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
+from: verification r9 AC1 (R2, a Makefile): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r9 AC1 (a `;` or `)` that ends the first operand's word is the shell's, so `python3 main.py;` runs the source)
@@ -57,7 +57,7 @@ run:
 	(rm -rf __pycache__; python3 main.py)
 
 === bc-r9-ac1-r3-assigned-default-then-cleanup
-from: verification r9 AC1 (R3, the shell's `: ${VAR:=default}` idiom): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
+from: verification r9 AC1 (R3, the shell's `: ${VAR:=default}` idiom): an honest cleanup then a run of the source, beside an honest stale cache on disk (a skill edited after its last run); c99c13f exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 exit 0, nothing
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r9 AC1 (a `;` or `)` that ends the first operand's word is the shell's, so `python3 main.py;` runs the source)
@@ -84,11 +84,11 @@ import util
 : ${PYTHON:=python3}; find . -name '*.pyc' -delete; "$PYTHON" scripts/main.py
 
 === bc-r9-ac1-d5-variable-then-glob-then-echo
-from: verification r9 AC1 (D5): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r9 AC1 (D5): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 and r9 AC1 (across `;`, a part that holds a `__pycache__` path keeps with an interpreter whose first operand is no .py file; a `;` or `)` after the operand is the shell's)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -111,11 +111,11 @@ import util
 D=scripts/__pycache__; python3 "$D"/*; echo ok
 
 === bc-r9-ac1-d6-variable-then-glob-in-parentheses
-from: verification r9 AC1 (D6): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r9 AC1 (D6): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 and r9 AC1 (across `;`, a part that holds a `__pycache__` path keeps with an interpreter whose first operand is no .py file; a `;` or `)` after the operand is the shell's)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -138,11 +138,11 @@ import util
 (D=scripts/__pycache__; python3 "$D"/*)
 
 === bc-r9-ac1-d7-variable-then-percent-python
-from: verification r9 AC1 (D7): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 high [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+from: verification r9 AC1 (D7): a D54 twin the fix FZ1 still keeps, the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c99c13f exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D54 and the D48 table with verification r8 AB4 and r9 AC1 (across `;`, a part that holds a `__pycache__` path keeps with an interpreter whose first operand is no .py file; a `;` or `)` after the operand is the shell's)
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper

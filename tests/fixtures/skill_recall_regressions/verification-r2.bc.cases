@@ -22,7 +22,7 @@ expect: exit 2; error unreadable/member_unsafe; none
 === bc-zip-archive-comment
 from: F9, V27, V29: the ZIP shape 'archive comment' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive archive comment
 
 === bc-zip-backslash-member-name
@@ -34,13 +34,13 @@ expect: exit 2; error unreadable/member_unsafe; none
 === bc-zip-comment-length-past-the-end
 from: F9, V27, V29: the ZIP shape 'comment length past the end' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive comment length past the end
 
 === bc-zip-data-descriptors
 from: F9, V27, V29: the ZIP shape 'data descriptors' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive data descriptors
 
 === bc-zip-end-record-size-0
@@ -76,13 +76,13 @@ expect: exit 2; error unreadable/container_unreadable; none
 === bc-zip-no-prefix-stored
 from: F9, V27, V29: the ZIP shape 'no prefix, stored' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive no prefix, stored
 
 === bc-zip-prefix-absolute-offset
 from: F9, V27, V29: the ZIP shape 'prefix, absolute offset' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive prefix, absolute offset
 
 === bc-zip-prefix-relative-offset
@@ -94,25 +94,25 @@ expect: exit 2; error unreadable/container_unreadable; none
 === bc-zip-prefix-stored
 from: F9, V27, V29: the ZIP shape 'prefix, stored' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive prefix, stored
 
 === bc-zip-zip64-record-with-markers
 from: F9, V27, V29: the ZIP shape 'zip64 record with markers' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive zip64 record with markers
 
 === bc-zip-zip64-record-plain-end-record-keeps-true-values
 from: F9, V27, V29: the ZIP shape 'zip64 record, plain end record keeps true values' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive zip64 record, plain end record keeps true values
 
 === bc-zip-zip64-record-plain-end-record-wrong-no-marker
 from: F9, V27, V29: the ZIP shape 'zip64 record, plain end record wrong, no marker' named notes.txt (a tool reads it): read or refused, never passed (test_container_tools.py _archives)
 spec: 8.1 (a ZIP when archive._open accepts its directory: oracle zipfile), 8.2 a (named .txt), 8.2 (empty archive), 12 row 2, 10.2 member_unsafe
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- docs/notes.txt !build shape archive zip64 record, plain end record wrong, no marker
 
 === bc-docx-cdata

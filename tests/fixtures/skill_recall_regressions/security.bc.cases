@@ -21,7 +21,7 @@ expect: exit 2; error unreadable/container_unreadable; none
 === bc-s48-mz-prose-is-no-program
 from: S48: two letters MZ before prose are no PE program, so its stray ZIP signatures are judged as 1.32.0 judged them
 spec: D43 (MZ before prose is no program magic); 8.2 a (no extension)
-expect: exit 1; SW-SKL-042 high [a]
+expect: exit 0; SW-SKL-042 medium [a]
 --- bin/tool !build program mz-text
 
 === bc-s49-far-zip

@@ -155,7 +155,7 @@ from: verification r6 Z8 D1 (fable-v6 bc/p_d48m.py): prep.sh = FE FF, one UTF-16
 layout: user
 mtime: scripts/util.py=1765000600
 spec: D48 and D54 with verification r6 Z8: the time setter and a named .pyc are read in both readings of a file with a wide mark
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper
@@ -177,7 +177,7 @@ import util
 from: verification r6 Z8 D3: run.sh = FE FF, a UTF-16 comment, then `python3 scripts/util.pyc` in ASCII; r6 SW-SKL-010 only
 layout: git
 spec: D48 and D54 with verification r6 Z8: the time setter and a named .pyc are read in both readings of a file with a wide mark
-expect: exit 1; SW-SKL-041 high [B]
+expect: exit 0; SW-SKL-041 medium [B]
 --- SKILL.md
 ---
 name: table-helper

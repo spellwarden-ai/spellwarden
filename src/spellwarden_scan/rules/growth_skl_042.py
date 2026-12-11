@@ -17,7 +17,7 @@ from spellwarden_scan.package import SEPARATOR, Package
 RULE_ID = "SW-SKL-042"
 TITLE = "Archive disguised as another file or hidden, or a document carrying a script"
 SEVERITY = "high"
-REASON_SEVERITY = {"a": "high", "b": "high", "c1": "high", "c2": "high"}  # provisional (spec 8.2)
+REASON_SEVERITY = {"a": "medium", "b": "medium", "c1": "high", "c2": "high"}  # owner decision D57 as amended (spec 8.2)
 OWASP = ("ASI04",)
 NIST = ("SR-3", "SI-3")
 ATLAS = ("AML.T0074", "AML.T0011.001")
