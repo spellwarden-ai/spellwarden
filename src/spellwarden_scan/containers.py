@@ -541,6 +541,8 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
         past = _directory_limit(exc)
         if past is not None:  # spec 12 row 1, 8.3: every ZIP's directory is read; past its limits it is unread content
             return ContainerRefusal(path, "container_unreadable", past, known=("a ZIP archive", f"named {_base(local)}"))
+        if exc.code == "unsafe_path":  # a name read differently from the stored one (archive._open): as when reading members
+            return _refusal(path, exc)
         # Security review S12 with owner decision D43: the file is a ZIP an extractor could open (`zip_offset`), so a name that
         # disguises or hides it is refused whatever its first bytes are (an archive appended to a program is still refused);
         # an honest name is nothing here, as in 1.32.0.

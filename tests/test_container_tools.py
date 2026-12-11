@@ -14,6 +14,7 @@ import tempfile
 import xml.dom.minidom
 import xml.etree.ElementTree as ET
 import zipfile
+import sys
 import zlib
 
 import pytest
@@ -1144,3 +1145,22 @@ def test_y25_lines_cost_expanded_budget_so_a_small_archive_of_empty_lines_is_ref
     prose = zip_bytes({"notes.md": (("word " * 15 + "\n") * 2000).encode()})
     assert isinstance(containers.read_container("docs/notes.txt", prose), containers.Container)
     assert containers.LINE_COST == 64
+
+
+def test_a_member_named_differently_by_a_unicode_path_field_is_refused_as_unsafe():
+    """Security review of the 1.33.0 Windows fix: Python 3.12 and later read a Unicode Path extra field's name in place of the
+    stored one, and other readers may not, so such an entry is `member_unsafe` (as a stored backslash on Windows is)."""
+    import struct
+    import zlib
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        info = zipfile.ZipInfo("run.sh")
+        body = b"\x01" + struct.pack("<I", zlib.crc32(b"run.sh")) + b"other.sh"
+        info.extra = struct.pack("<HH", 0x7075, len(body)) + body
+        archive.writestr(info, b"#!/bin/sh\necho hi\n")
+    found = containers.read_container("docs/notes.txt", buffer.getvalue())
+    if sys.version_info >= (3, 12):
+        assert isinstance(found, containers.ContainerRefusal) and found.why == "member_unsafe", found
+    else:  # 3.11 reads the stored name only, so its one name is judged as any other
+        assert not (isinstance(found, containers.ContainerRefusal) and found.why == "member_unsafe"), found
