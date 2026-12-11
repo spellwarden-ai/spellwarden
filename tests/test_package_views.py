@@ -1140,3 +1140,19 @@ def test_d56_sw_skl_002_in_a_reading_with_decoding_errors_skips_the_two_byte_sig
     assert _skl_002_lines(files, "docs/notes.txt") == [start + 2, start + 4]  # `a<CGJ>b` and the override
     clean = b"# Notes\n" + b"\n".join(lines.values()) + b"\n"
     assert _skl_002_lines(package(**{"docs/notes.txt": clean}), "docs/notes.txt") == [2, 3, 4, 5]
+
+
+# owner decision D56 (b), security review r5 (MEDIUM, accepted as a stated residual): damaging a file keeps only the signs and a
+# lone U+034F unreported; every other hidden character stays reported in a reading with decoding errors
+_STILL_REPORTED = ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c",
+                   "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\U000e0001", "\U000e0041", "\U000e0100",
+                   "\ufe00\ufe01", "\u061c", "\u180e", "\u115f", "\u3164", "\u2061"]
+
+
+def test_d56_every_other_hidden_character_is_still_reported_in_a_reading_with_decoding_errors():
+    japanese = ("\u65e5\u672c\u8a9e\u306e\u8aac\u660e\u6587\u3067\u3059\u3002\n" * 40).encode("shift_jis")
+    start = japanese.count(b"\n")
+    damaged = japanese + b"\n".join(f"x{char}y".encode() for char in _STILL_REPORTED) + b"\n"
+    files = package(**{"docs/notes.txt": damaged})
+    assert "docs/notes.txt" in Package.build(files).reading_notes  # a reading with decoding errors
+    assert _skl_002_lines(files, "docs/notes.txt") == list(range(start + 1, start + 1 + len(_STILL_REPORTED)))
