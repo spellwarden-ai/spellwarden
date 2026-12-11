@@ -663,7 +663,9 @@ EXPAT_READS = {"a combining mark in the prefix (U+0301)", "a middle dot in the p
 @pytest.mark.parametrize("label", sorted(XML_NAMES))
 def test_s21_every_name_the_parser_reads_is_read_as_a_tag(label):
     data = _named(XML_NAMES[label])
-    assert any(INJ in text for text in _parser_texts(data)) == (label in EXPAT_READS), label
+    parsed = any(INJ in text for text in _parser_texts(data))
+    # expat 2.7 and later read some fifth-edition names too, so only the fourth-edition ones are pinned on the parser side
+    assert parsed or label not in EXPAT_READS, label
     found = containers.read_container("docs/guide.docx", data)
     if isinstance(found, containers.ContainerRefusal):
         assert found.why == "document_text", (label, found)

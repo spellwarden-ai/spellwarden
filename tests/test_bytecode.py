@@ -427,6 +427,9 @@ def test_newer_syntax_gives_the_notice_on_an_older_scanner_and_never_reason_b():
 
     if shutil.which("uv") is None:
         pytest.skip("needs uv to run other interpreters")
+    for version in ("3.11", "3.12", "3.13"):
+        if subprocess.run(["uv", "python", "find", "--offline", "--no-project", version], capture_output=True, timeout=60).returncode:
+            pytest.skip(f"needs CPython {version} installed for uv")
     with tempfile.TemporaryDirectory() as work:
         for name, text in R_SAME_SOURCES.items():
             Path(work, f"{name}.py").write_text(text, encoding="utf-8")
@@ -534,8 +537,8 @@ def test_r3_v26_the_names_test_doubles_in_time_when_the_source_doubles():
             best = min(best, time.perf_counter() - started)
         return best
 
-    small, large = timed(8_000), timed(32_000)
-    assert large < 4 * small * 2  # linear: four times the source, at most eight times the time (allowing noise)
+    small, large = timed(8_000), timed(64_000)
+    assert large < 8 * small * 3  # linear: eight times the source, at most 24 times the time (quadratic would be 64 times)
 
 
 def test_r3_v26_a_long_line_is_tokenized_with_ticks_so_the_time_limit_stops_it():

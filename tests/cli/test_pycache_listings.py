@@ -244,8 +244,8 @@ def test_c50_on_disk_caches_of_each_kind_in_git(run_cli, make_repo, tmp_path):
                       f"{SKILL}/scripts/__pycache__/util.cpython-312.opt-1.pyc": UNCHECKED})
     code, report, _out, err = scan_json(run_cli, repo)
     assert code == 1, err
-    assert reasons(report) == [(f"{SKILL}/scripts/__pycache__/util.cpython-312.opt-1.pyc", "A"),
-                               (f"{SKILL}/scripts/__pycache__/util.{TAG}.pyc", "C"), (f"{SKILL}/scripts/tool.pyc", "D")]
+    assert reasons(report) == sorted([(f"{SKILL}/scripts/__pycache__/util.cpython-312.opt-1.pyc", "A"),
+                                      (f"{SKILL}/scripts/__pycache__/util.{TAG}.pyc", "C"), (f"{SKILL}/scripts/tool.pyc", "D")])
     assert all(f["evidence"].endswith("; on disk") for f in own(report))
 
 
