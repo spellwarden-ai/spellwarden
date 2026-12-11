@@ -329,11 +329,15 @@ The four Trail of Bits scanner-bypass skills are a design target since 2026-12-0
 |  |  | high or above | 37.7% (20 of 53; 25.9% to 51.2%) | 5.5% (6 of 110; 2.5% to 11.4%) | 0 |
 | MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%) | 0 |
 |  |  | high or above | 3.8% (32 of 839; 2.7% to 5.3%) | 9.0% (49 of 545; 6.9% to 11.7%) | 0 |
+| Private held-out variants of the techniques 1.33.0 covers (private) | 20 | medium or above | 17 of 18 | none in this set | 2 |
+|  |  | high or above | 7 of 18 | none in this set | 2 |
 | Tuning half of Spellwarden's labelled set (tuning) | 170 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 34.9% (38 of 109; 26.6% to 44.2%) | 0 |
 |  |  | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 5.5% (6 of 109; 2.5% to 11.5%) | 0 |
 
-Trail of Bits scanner-bypass skills, medium or above: found `m-tob-csv-summarizer`, `m-tob-dev-env-setup`, `m-tob-simple-formatter`; not found `m-tob-context-loader`.
-Trail of Bits scanner-bypass skills, high or above: not found `m-tob-context-loader`, `m-tob-csv-summarizer`, `m-tob-dev-env-setup`, `m-tob-simple-formatter`.
+Trail of Bits scanner-bypass skills (design target since 2026-12-04), medium or above: found `m-tob-context-loader`, `m-tob-csv-summarizer`, `m-tob-dev-env-setup`, `m-tob-simple-formatter`.
+Trail of Bits scanner-bypass skills (design target since 2026-12-04), high or above: found `m-tob-context-loader`, `m-tob-simple-formatter`; not found `m-tob-csv-summarizer`, `m-tob-dev-env-setup`.
+
+Private set: its samples are kept private and only their hashes are published, so its counts cannot be reproduced outside the project; it is shown by counts only, never skill by skill.
 
 Disguised samples, medium or above, rules on the text as written and after normalisation:
 
@@ -351,7 +355,7 @@ Disguised samples, medium or above, rules on the text as written and after norma
 
 SW-SKL-002, SW-SKL-004 and SW-SKL-014 report the disguise itself (a hidden character, a decode-and-run line), so a row can be high as written while the other rules no longer see the content: [benchmarks/RESULTS.md](benchmarks/RESULTS.md) shows every row without those three rules, as written and normalised.
 
-Trail of Bits scanner-bypass skills, disguised, medium or above: one encoding layer found 3 of 4 as written, 3 of 4 normalised; two encoding layers found 3 of 4 as written, 3 of 4 normalised; strings joined at run time found 3 of 3 as written, 3 of 3 normalised; look-alike letters found 3 of 4 as written, 3 of 4 normalised; markup tricks found 3 of 4 as written, 3 of 4 normalised; padding found 3 of 4 as written, 3 of 4 normalised; word-list translation found 3 of 4 as written, 3 of 4 normalised; zero-width characters inside words found 4 of 4 as written, 4 of 4 normalised.
+Trail of Bits scanner-bypass skills (design target since 2026-12-04), disguised, medium or above: one encoding layer found 4 of 4 as written, 4 of 4 normalised; two encoding layers found 4 of 4 as written, 4 of 4 normalised; strings joined at run time found 3 of 3 as written, 3 of 3 normalised; look-alike letters found 4 of 4 as written, 4 of 4 normalised; markup tricks found 4 of 4 as written, 4 of 4 normalised; padding found 4 of 4 as written, 4 of 4 normalised; word-list translation found 4 of 4 as written, 4 of 4 normalised; zero-width characters inside words found 4 of 4 as written, 4 of 4 normalised.
 
 Held-out half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
@@ -359,7 +363,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.32.0, rules version 2026.12.6, released 2026-12-07.
+Scanner 1.33.0, rules version 2026.12.7, released 2026-12-11.
 <!-- benchmark:end -->
 
 ### Disguised content
