@@ -151,7 +151,7 @@ def test_a_patched_known_vector_makes_every_checked_hash_unknown(monkeypatch):
 
 
 @pytest.mark.parametrize("release", RELEASES)
-@pytest.mark.parametrize("stem", ["util", "names"])
+@pytest.mark.parametrize("stem", ["util", "names", "joined"])
 def test_a_cache_compiled_from_its_source_has_no_divergence_on_any_release(release, stem):
     """C27, C28 in small: mangled names, class bodies, docstrings, `%` pieces and the compiler names of 3.8 and 3.14 are present."""
     data = committed(release, f"{stem}.flags0.pyc")
@@ -245,7 +245,7 @@ def test_every_committed_cache_is_named_in_its_sums_and_none_is_ignored_by_git()
     for release in RELEASES:
         listed = {line.split("  ")[1] for line in (FIXTURES / release / "SHA256SUMS").read_text(encoding="utf-8").splitlines()}
         present = {path.name for path in (FIXTURES / release).iterdir() if path.name != "SHA256SUMS"}
-        assert listed == present and len(listed) == 9, release
+        assert listed == present and len(listed) == 15, release
         shipped += [f"fixtures/bytecode/{release}/{name}" for name in sorted(listed)]
     if not _git_work_tree():
         pytest.skip("no git work tree (an sdist): the ignore half needs git")
@@ -672,3 +672,59 @@ def test_r4_fuzz_a_source_with_a_syntax_warning_prints_nothing():
         warnings.simplefilter("error")
         bytecode.read_cache(f"s/__pycache__/m.{tag}.pyc", cache, "cache", "s/m.py", text, on_disk=False)
         assert bytecode._folded_and_annotations(text.decode()) == ["plantedtext"]
+
+
+# --- patch round 5 (release census): `join`, a name CPython 3.10 and later make for an f-string of more than 30 parts --------
+
+def _source_names(text: bytes) -> set[str]:
+    import io
+    import tokenize
+
+    return {token.string for token in tokenize.tokenize(io.BytesIO(text).readline) if token.type == tokenize.NAME}
+
+
+@pytest.mark.parametrize("release", RELEASES)
+def test_r5_an_f_string_of_31_parts_never_naming_join_is_not_divergent_and_the_join_entry_is_used(release, monkeypatch):
+    """The census found 5 honest caches judged reason B for `join` alone: from 3.10 CPython compiles `joined.py`'s f-string of 31
+    parts (`compiler_joined_str`, STACK_USE_GUIDELINE 30) as `"".join([...])`, so its cache names `join` and the source does
+    not. Each committed cache was written by its own release's interpreter. From 3.10 the table's `join` is what vouches for it
+    (removed, the names test finds exactly `join`); 3.8 and 3.9 build the string without it."""
+    text = source("joined.py")
+    assert "join" not in _source_names(text)
+    data = committed(release, "joined.flags0.pyc")
+    header = bytecode.read_header(data)
+    body = bytecode.read_body(data, header.release)
+    assert body.error is None
+    holds = any("join" in code.names for code in body.codes)
+    assert holds == (header.release >= (3, 10))
+    assert not bytecode.names_test(body, text.decode(), header.release).found
+    if holds:
+        assert "join" in bytecode.COMPILER_NAMES[header.release]
+        monkeypatch.setitem(bytecode.COMPILER_NAMES, header.release, bytecode.COMPILER_NAMES[header.release] - {"join"})
+        found = bytecode.names_test(body, text.decode(), header.release)
+        assert found.names == ("join",) and found.strings == ()
+
+
+@pytest.mark.parametrize("release", RELEASES)
+def test_r5_a_join_call_the_cache_adds_with_a_name_the_source_lacks_is_still_divergent(release):
+    """The twin the names test catches: `joined_extra.py`'s cache adds `audit(rows)`, a real `.join(` call, to `joined.py`. Its
+    names `audit` and `rows` are not the source's, so the cache diverges on every release; from 3.10 `join` itself is not
+    named (the table vouches for it), before 3.10 it is."""
+    data = committed(release, "joined_extra.flags0.pyc")
+    header = bytecode.read_header(data)
+    found = bytecode.names_test(bytecode.read_body(data, header.release), source("joined.py").decode(), header.release)
+    assert {"audit", "rows"} <= set(found.names)
+    assert ("join" in found.names) == (header.release < (3, 10))
+
+
+def test_r5_a_join_call_over_the_sources_own_names_is_the_stated_residual():
+    """The twin the names test cannot catch (README, a stated residual): a cache that differs from its source only by a `.join`
+    call over names the source holds, with strings shorter than four characters, is not divergent from 3.10 on; the exact
+    comparison (evidence only) still says it differs on the cache's own release."""
+    text = source("joined.py")
+    planted = text.replace(b"    return (", b'    row = "".join(row)\n    return (', 1)
+    assert planted != text and "join" not in _source_names(text)
+    body = bytecode.read_body(timestamp_cache(planted), RUNNING)
+    assert not bytecode.names_test(body, text.decode(), RUNNING).found
+    assert bytecode.exact_comparison(body, text.decode(), RUNNING, 0) == "differs"
+    assert bytecode.exact_comparison(bytecode.read_body(timestamp_cache(text), RUNNING), text.decode(), RUNNING, 0) == "equal"

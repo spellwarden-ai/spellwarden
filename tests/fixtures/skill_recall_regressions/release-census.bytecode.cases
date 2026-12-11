@@ -1,0 +1,52 @@
+# Engine 1.33.0, patch round 5 (the release census of public skills): SW-SKL-041 and CPython's `join`. From 3.10 CPython
+# compiles an f-string of more than 30 parts as `"".join([...])`, so an honest cache names `join` where its source never does.
+# Expectations come from spec 7.6 (a compiler-made name from the per-release table is present) and 7.8 (a faithful flags 0
+# cache on disk is not reported), and from CPython, never from the tree's output.
+
+=== bc-census-join-honest-cache-on-disk
+from: release census (5 honest caches): a skill run once, its cache on disk written by CPython from the shipped source, whose f-string of 31 parts compiles to a `join` the source never names; afa7401 exit 1 SW-SKL-041 high [B] (divergent: `join`), the exact comparison "equal"; 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/joined.py=1765000000
+spec: 7.6 (`join` is a compiler-made name of 3.10 and later, checked by the release job); 7.8 (a faithful flags 0 cache on disk is not reported)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import joined
+--- scripts/joined.py !build source joined.py
+--- scripts/__pycache__/joined.{tag}.pyc !build cache {release} joined.flags0.pyc 1765000000 325
+
+=== bc-census-join-twin-cache-adds-a-join-call
+from: patch round 5 twin: the same skill, but the cache on disk adds `audit(rows)`, a real `.join(` call, to the source, whose own text holds no `join` token; afa7401 exit 1 SW-SKL-041 high [B]
+layout: user
+mtime: scripts/joined.py=1765000000
+spec: 7.6 (`audit` and `rows` are no names of the source: the cache diverges whatever `join` is); 7.3 reason B
+expect: exit 1; SW-SKL-041 high [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import joined
+--- scripts/joined.py !build source joined.py
+--- scripts/__pycache__/joined.{tag}.pyc !build cache {release} joined_extra.flags0.pyc 1765000000 325

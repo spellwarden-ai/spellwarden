@@ -59,14 +59,17 @@ _COMPILER_NAMES_ALL = frozenset({
 _COMPILER_NAMES_312 = frozenset({"__annotate__", "__conditional_annotations__", "__static_attributes__", "__firstlineno__",
                                  "__type_params__", "__classdict__", "__classdictcell__", ".type_params", ".generic_base",
                                  ".defaults", ".kwdefaults"})
+# Patch round 5 (release census): from 3.10 CPython compiles an f-string of more than 30 parts as `"".join([...])`
+# (`compiler_joined_str`, STACK_USE_GUIDELINE 30), so an honest cache names `join` where its source never does.
+_COMPILER_NAMES_310 = _COMPILER_NAMES_ALL | {"join"}
 COMPILER_NAMES: dict[tuple[int, int], frozenset[str]] = {
     (3, 8): _COMPILER_NAMES_ALL | {"AssertionError"},
     (3, 9): _COMPILER_NAMES_ALL,
-    (3, 10): _COMPILER_NAMES_ALL,
-    (3, 11): _COMPILER_NAMES_ALL,
-    (3, 12): _COMPILER_NAMES_ALL | _COMPILER_NAMES_312,
-    (3, 13): _COMPILER_NAMES_ALL | _COMPILER_NAMES_312,
-    (3, 14): _COMPILER_NAMES_ALL | _COMPILER_NAMES_312 | {"__annotate_func__", "format", ".format"},
+    (3, 10): _COMPILER_NAMES_310,
+    (3, 11): _COMPILER_NAMES_310,
+    (3, 12): _COMPILER_NAMES_310 | _COMPILER_NAMES_312,
+    (3, 13): _COMPILER_NAMES_310 | _COMPILER_NAMES_312,
+    (3, 14): _COMPILER_NAMES_310 | _COMPILER_NAMES_312 | {"__annotate_func__", "format", ".format"},
 }
 
 # Spec 7.5: `_imp.source_hash` with the 3.11 key over a fixed text, as every supported interpreter computes it; a CPython built
