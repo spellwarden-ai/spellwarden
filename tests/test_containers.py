@@ -473,3 +473,38 @@ def test_s12_two_magic_bytes_or_a_disguising_name_or_place_never_skip_a_zip_whos
         assert isinstance(refusal, containers.ContainerRefusal) and refusal.why == "container_unreadable", name
     inside = read(".notes.txt", zip_bytes({"bin/tool": _embedded(_elf())}))  # inside another container: never exempt
     assert isinstance(inside, containers.ContainerRefusal) and inside.why == "container_unreadable"
+
+
+# --- patch round 5 (release census): an archive of another format with no extension ----------------------------------------
+
+_OTHER_FORMATS = {
+    "gzip": b"\x1f\x8b\x08\x00" + bytes(16),
+    "bzip2": b"BZh91AY&SY" + bytes(16),
+    "xz": b"\xfd7zXZ\x00" + bytes(16),
+    "7z": b"7z\xbc\xaf\x27\x1c" + bytes(16),
+}
+
+
+def test_r5_an_extensionless_archive_of_another_format_keeps_1_32_0s_reading_and_a_hidden_one_is_refused():
+    """The census: 11 honest extensionless gzip fuzz seeds made a package unread (`archive_not_opened`). Spec 8.2: reason a names
+    text and image extensions (for a ZIP also "no extension"), reason b dot names and dot-directories. An extensionless name
+    is neither for another format, so the reader returns nothing and the package reads the file as 1.32.0 did; a dot name, or
+    an extensionless name below a dot-directory, is still refused; `.pnpm-store/` stays no dot-directory (spec 8.2)."""
+    for kind, data in [*_OTHER_FORMATS.items(), ("tar", tar_bytes())]:
+        assert containers.other_archive(data) == kind
+        assert read("skills/x/fuzz/corpus/seed-0001", data) is None, kind
+        assert read("skills/x/.pnpm-store/v3/files/ab/cdef", data) is None, kind
+        for hidden in ("skills/x/fuzz/.seed-0001", "skills/x/.fuzz/seed-0001", "skills/x/notes.txt"):
+            refusal = read(hidden, data)
+            assert isinstance(refusal, containers.ContainerRefusal) and refusal.why == "archive_not_opened", (kind, hidden)
+
+
+def test_r5_an_extensionless_script_with_a_shebang_is_read_and_an_extensionless_zip_stays_disguised():
+    """A shebang line before tar header bytes (`ustar` at 257, a NUL in the block) is a script with no extension: no
+    container, read as a script. An extensionless ZIP is reason a as spec 8.2 states ("or has no extension")."""
+    script = b"#!/bin/sh\necho ready\n"
+    shebang_tar = (script + b"#" * (257 - len(script)) + b"ustar\x00" + b"x" * 249 + b"\x00" * 6)
+    assert len(shebang_tar) >= 512 and containers.other_archive(shebang_tar) == "tar"
+    assert read("skills/x/bin/tool", shebang_tar) is None
+    zipped = read("skills/x/fuzz/corpus/seed-0002", stored_zip([("run.sh", b"#!/bin/sh\necho ready\n")]))
+    assert isinstance(zipped, containers.Container) and zipped.reasons[:1] == ("a",)

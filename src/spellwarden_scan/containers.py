@@ -550,7 +550,10 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
         archive = other_archive(data)
         if archive is None:
             return None
-        if hidden_name or named_text:  # spec 8.2: disguised or hidden, never opened; an honest name is neither
+        # spec 8.2: disguised (named as text or an image) or hidden, never opened; an honest name is neither. Patch round 5
+        # (release census: 11 honest extensionless gzip fuzz seeds made a package unread): a name with no extension is neither
+        # for an archive of another format, so it keeps 1.32.0's reading, unless it is below a dot-directory (reason b)
+        if hidden_name or (named_text and name_ext != "") or (name_ext == "" and hidden_directory):
             return ContainerRefusal(path, "archive_not_opened", archive,
                                     known=(f"a {archive} archive", f"named {_base(local)}"))
         return None
