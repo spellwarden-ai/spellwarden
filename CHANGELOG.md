@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.33.0 (unreleased)
+## 1.33.0 (2026-12-11)
 
 Rules version 2026.12.7 (72 rules). Two skill rules are added, SW-SKL-041 (Python bytecode) and SW-SKL-042 (disguised and hidden archives, documents carrying scripts). Each is pending its measurement on a set of its own; the release records each one as measured, verified or withdrawn before the tag. No other rule, rule id, title, fix sentence or default severity changes: SW-SKL-008 is unchanged. A scan reads more than 1.32.0 did (the compiled Python files of each skill, the members of documents and disguised archives, and document text), so a scan of a repository holding them takes longer; a repository without them is read as before, except for text 1.32.0 skipped as binary (a file with a byte-order mark, a text or script name with bad bytes: see Fixes), which is now read and judged.
 
@@ -34,6 +34,10 @@ Rules version 2026.12.7 (72 rules). Two skill rules are added, SW-SKL-041 (Pytho
   GitLab pipeline started through the API or a trigger on `main` read "a branch that is neither the default branch nor a pull or
   merge request". It now says what an upload needs: "this run is neither a pull or merge request nor a push, a schedule or a
   manual run on the default branch". No upload, exit code or report field changes.
+
+Rule benchmark: no rate got worse than in 1.32.0.
+Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.32.0 (2026-12-07)
 

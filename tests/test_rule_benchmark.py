@@ -1128,6 +1128,7 @@ EXPECTED_STRATA = {
     ("tuning", "wild-liu"): ("malicious", 38), ("tuning", "wild-skillleak"): ("malicious", 16),
     ("tuning", "wild-amos"): ("malicious", 7), ("tuning", "benign-wild"): ("benign", 109),
     ("trailofbits", "tob"): ("malicious", 4),
+    ("technique-variants", "bytecode"): ("malicious", 10), ("technique-variants", "containers"): ("malicious", 10),
 }
 
 
@@ -1141,7 +1142,7 @@ def test_the_committed_manifest_loads_and_holds_the_sets_of_the_spec():
     assert all(len(text) <= 400 for text in rb._strings(manifest.document))
     roles = {set_id: value["role"] for set_id, value in manifest.sets.items()}
     # 1.33.0 (skill recall spec 11.1, D1): the Trail of Bits set is a design target, opened for rule work on 2026-12-04
-    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target"}
+    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target", "technique-variants": "test"}
     assert manifest.sets["trailofbits"]["opened"] == "2026-12-04"
     assert all("opened" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
     assert manifest.sets["trailofbits"].get("report") == "per-item"
@@ -2232,11 +2233,11 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     """C57: the role of the Trail of Bits set changed the manifest's hash, so the CHANGELOG lines of the next entry say the sets
     changed since 1.32.0."""
     history = rb.load_results(BENCHMARKS / "results.json")
-    previous = history["entries"][-1]
+    previous, current = history["entries"][-2], history["entries"][-1]
     manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
-    assert previous["version"] == "1.32.0" and manifest.sha256 != previous["manifest_sha256"]
-    following = {**copy.deepcopy(previous), "version": "1.33.0", "manifest_sha256": manifest.sha256}
-    lines = rb.changelog_lines({**history, "entries": [*history["entries"], following]})
+    assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
+    assert current["manifest_sha256"] == manifest.sha256 != previous["manifest_sha256"]
+    lines = rb.changelog_lines(history)
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 
 
