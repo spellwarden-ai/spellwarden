@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 # Spec 7.4.2: the final magic number of each release the release job covers, and CPython 3.7 (header reasons only).
 MAGIC_RELEASES: dict[int, tuple[int, int]] = {
     3394: (3, 7), 3413: (3, 8), 3425: (3, 9), 3439: (3, 10), 3495: (3, 11), 3531: (3, 12), 3571: (3, 13), 3627: (3, 14),
+    3666: (3, 15),
 }
 BODY_RELEASES = frozenset(release for release in MAGIC_RELEASES.values() if release >= (3, 8))
 HEADER_SIZE = 16
@@ -70,6 +71,8 @@ COMPILER_NAMES: dict[tuple[int, int], frozenset[str]] = {
     (3, 12): _COMPILER_NAMES_310 | _COMPILER_NAMES_312,
     (3, 13): _COMPILER_NAMES_310 | _COMPILER_NAMES_312,
     (3, 14): _COMPILER_NAMES_310 | _COMPILER_NAMES_312 | {"__annotate_func__", "format", ".format"},
+    # patch round 5: derived from 3.15's own compiler over its standard library and a probe of constructs, the same as 3.14's
+    (3, 15): _COMPILER_NAMES_310 | _COMPILER_NAMES_312 | {"__annotate_func__", "format", ".format"},
 }
 
 # Spec 7.5: `_imp.source_hash` with the 3.11 key over a fixed text, as every supported interpreter computes it; a CPython built
@@ -271,7 +274,7 @@ class _Walker:
             return self._sequence(self._size(), depth)
         if kind == ")":
             return self._sequence(self._take(1)[0], depth)
-        if kind == "{":
+        if kind == "{" or (kind == "}" and self.release >= (3, 15)):  # `}`: a frozendict (3.15, marshal version 6)
             items: list[object] = []
             while True:
                 key = self.read(depth + 1)
@@ -409,7 +412,7 @@ def release_of(magic: int) -> tuple[int, int] | None:
 
 
 # Verification r7 AA6 (FX6): how far a file that is no `.pyc` but starts with a known magic number is searched for a NUL byte.
-# CPython 3.8 to 3.14 run such a file only when byte 16 is a code object followed by an argument count of four NUL bytes, so a
+# CPython 3.8 to 3.15 run such a file only when byte 16 is a code object followed by an argument count of four NUL bytes, so a
 # runnable file always holds one there; text never does (an honest file whose first line is `a`, `U`, `o` or `B` with CR CR LF
 # line ends starts with the magic of 3.7 to 3.10)
 MAGIC_NUL_REACH = 8192

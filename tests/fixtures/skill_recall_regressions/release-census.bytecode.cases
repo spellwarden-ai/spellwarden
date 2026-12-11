@@ -50,3 +50,37 @@ Run `python scripts/main.py FILE`.
 import joined
 --- scripts/joined.py !build source joined.py
 --- scripts/__pycache__/joined.{tag}.pyc !build cache {release} joined_extra.flags0.pyc 1765000000 325
+
+=== bc-census-cpython-315-shipped-cache
+from: release census: shipped `cpython-315.pyc` files (magic 3666, CPython 3.15) ended exit 2 `bytecode_version`, the whole package unread; afa7401 exit 2 error unreadable/bytecode_version; 1.32.0 exit 0 (SW-SKL-010 medium only)
+layout: git
+spec: 7.4.2 (the magic table covers the releases of the release job, now 3.8 to 3.15); 7.3 reason C (a shipped cache that can load, its names and strings all the source's)
+expect: exit 1; SW-SKL-041 high [C]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+---
+
+Run `python3 scripts/main.py FILE`.
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.cpython-315.pyc !build cache 3.15 util.flags0.pyc
+
+=== bc-census-cpython-315-pre-release-magic-stays-refused
+from: patch round 5 twin: the same skill, but the shipped cache carries 3665, a magic of a 3.15 pre-release (only the final magic of a release is in the table); afa7401 exit 2 error unreadable/bytecode_version
+layout: git
+spec: 7.4.2 (any other magic on a shipped candidate is the refusal bytecode_version, D22)
+expect: exit 2; error unreadable/bytecode_version; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+---
+
+Run `python3 scripts/main.py FILE`.
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.cpython-315.pyc !build cache 3.15 util.flags0.pyc - - - 3665

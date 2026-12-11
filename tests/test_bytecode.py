@@ -23,7 +23,7 @@ from spellwarden_scan import bytecode
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures" / "bytecode"
-RELEASES = ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14")
+RELEASES = ("3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15")
 RUNNING = sys.version_info[:2]
 
 
@@ -130,8 +130,8 @@ def test_the_engine_never_calls_marshal_load():
         assert re.search(r"\bmarshal\.loads?\s*\(|\bfrom\s+marshal\s+import\b", text) is None, path
 
 
-@pytest.mark.parametrize("release", ["3.11", "3.12", "3.13", "3.14"])
-def test_checked_hashes_of_3_11_to_3_14_agree_on_this_interpreter(release):
+@pytest.mark.parametrize("release", ["3.11", "3.12", "3.13", "3.14", "3.15"])
+def test_checked_hashes_of_3_11_to_3_15_agree_on_this_interpreter(release):
     """C26."""
     header = bytecode.read_header(committed(release, "util.flags3.pyc"))
     assert bytecode.hash_state(header, source("util.py")) == "matches"
@@ -255,7 +255,7 @@ def test_every_committed_cache_is_named_in_its_sums_and_none_is_ignored_by_git()
 
 
 def test_every_release_of_the_table_from_3_8_has_genuine_committed_caches():
-    """F32: each magic of 3.8 to 3.14 is the one that release's own interpreter wrote (the fixture script runs under each); the
+    """F32: each magic of 3.8 to 3.15 is the one that release's own interpreter wrote (the fixture script runs under each); the
     table holds exactly those and 3.7."""
     found = {bytecode.read_header(committed(release, "util.flags0.pyc")).magic: release for release in RELEASES}
     assert {magic: f"{major}.{minor}" for magic, (major, minor) in bytecode.MAGIC_RELEASES.items() if (major, minor) >= (3, 8)} == found
@@ -728,3 +728,45 @@ def test_r5_a_join_call_over_the_sources_own_names_is_the_stated_residual():
     assert not bytecode.names_test(body, text.decode(), RUNNING).found
     assert bytecode.exact_comparison(body, text.decode(), RUNNING, 0) == "differs"
     assert bytecode.exact_comparison(bytecode.read_body(timestamp_cache(text), RUNNING), text.decode(), RUNNING, 0) == "equal"
+
+
+# --- patch round 5 (release census): CPython 3.15 ------------------------------------------------------------------------
+
+def _frozendict_stream() -> bytes:
+    """A 3.11-and-later module code object written byte by byte whose constants hold a frozendict (marshal type `}`, new in
+    3.15's marshal version 6) of two strings: CPython 3.15 loads such a constant, so its strings are the cache's."""
+    def short(text: str) -> bytes:
+        return b"z" + bytes([len(text)]) + text.encode("ascii")
+
+    integer = struct.pack("<i", 0)
+    frozen = b"}" + short("PLANTED_KEY") + short("planted value text") + b"0"
+    stream = (b"c" + integer * 5 + b"s" + struct.pack("<i", 2) + b"\x97\x00"
+              + b")\x02" + frozen + b"N"
+              + b")\x00" + b")\x00" + b"s" + integer + short("b.py") + short("<module>") + short("<module>")
+              + struct.pack("<i", 1) + b"s" + integer + b"s" + integer)
+    return bytes(bytecode.HEADER_SIZE) + stream
+
+
+def test_r5_a_frozendict_constant_of_3_15_is_walked_and_its_strings_judged():
+    data = _frozendict_stream()
+    body = bytecode.read_body(data, (3, 15))
+    assert body.error is None and body.trailing == 0
+    assert sorted(body.codes[0].strings) == ["PLANTED_KEY", "planted value text"]
+    assert "planted value text" in bytecode.names_test(body, "x = 1\n", (3, 15)).strings
+    assert "unknown marshal type" in bytecode.read_body(data, (3, 14)).error  # no frozendict before 3.15
+
+
+def test_r5_the_3_15_cache_is_judged_and_its_pre_release_magics_stay_refused():
+    """The census found shipped `cpython-315.pyc` files (magic 3666) ending `bytecode_version`. 3666 is the magic 3.15's own
+    interpreter wrote into the committed caches; a magic of a 3.15 pre-release (3650 to 3665) is still outside the table."""
+    data = committed("3.15", "util.flags0.pyc")
+    assert bytecode.read_header(data).magic == 3666 and bytecode.release_of(3666) == (3, 15)
+    reading = bytecode.read_cache("s/__pycache__/util.cpython-315.pyc", data, "cache", "s/util.py", source("util.py"),
+                                  on_disk=False)
+    assert isinstance(reading, bytecode.CacheReading) and reading.tag_agrees and reading.loadable == "yes"
+    assert reading.divergence is not None and not reading.divergence.found
+    for magic in (3650, 3665):
+        early = struct.pack("<H", magic) + data[2:]
+        refusal = bytecode.read_cache("s/__pycache__/util.cpython-315.pyc", early, "cache", "s/util.py", source("util.py"),
+                                      on_disk=False)
+        assert isinstance(refusal, bytecode.BytecodeRefusal) and refusal.why == "bytecode_version"

@@ -1,6 +1,6 @@
 """Write the committed `.pyc` fixtures of engine 1.33.0 (skill recall spec 14.1): for each source under fixtures/bytecode/source/,
 a timestamp cache (flags 0, mtime 0), an unchecked hash cache (flags 1) and a checked hash cache (flags 3) compiled by the
-running interpreter, into fixtures/bytecode/<major.minor>/, with a SHA256SUMS file. Run it once per covered release (3.8 to 3.14,
+running interpreter, into fixtures/bytecode/<major.minor>/, with a SHA256SUMS file. Run it once per covered release (3.8 to 3.15,
 the releases of `bytecode.MAGIC_RELEASES` whose body the reader walks), with only the standard library, for example
 `uv run --no-project --python 3.9 python scripts/make_bytecode_fixtures.py`; the output is the same bytes on every run. The caches
 are committed (`.gitignore` excepts `fixtures/bytecode/*/*.pyc` from its `*.pyc`) under a `-text` path, and tests/test_bytecode.py

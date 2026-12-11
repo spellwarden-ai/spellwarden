@@ -25,7 +25,7 @@ def test_the_lock_holds_every_round():
     # text rules' cases move with SW-SKL-039 and SW-SKL-040 to 1.34.0; 69 added by fold 6): a case may be added, never taken away
     # verification r7 AA19: the floor follows the cases (366 after verification r7; 388 after verification r8, AB1 to AB6;
     # 396 after verification r9, AC1 and AC2; then the cases of patch round 5, the release census)
-    assert len(CASES) >= 398
+    assert len(CASES) >= 400
     assert len({case.id for case in CASES}) == len(CASES)
     assert all(case.id.startswith("bc-") for case in CASES)
 
