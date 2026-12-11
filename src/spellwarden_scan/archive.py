@@ -3,7 +3,6 @@ memory; nothing touches the file system."""
 from __future__ import annotations
 
 import io
-import os
 import lzma
 import posixpath
 import re
@@ -169,9 +168,8 @@ def _open(data: bytes, limits: ArchiveLimits) -> tuple[zipfile.ZipFile, list[zip
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         infos = archive.infolist()
-        if os.sep != "/":  # zipfile turns `\\` into `/` on Windows only: judge the stored name, as on every other system
-            for info in infos:
-                info.filename = info.orig_filename.split("\x00", 1)[0]
+        for info in infos:  # zipfile turns `\\` into `/` on Windows only: judge the stored name, as on every other system
+            info.filename = info.orig_filename.split("\x00", 1)[0]
     except (zipfile.BadZipFile, ValueError, EOFError, RuntimeError, OSError) as exc:
         # `NotImplementedError` (a `RuntimeError`) for an unsupported "version needed to extract" in the central directory.
         raise ArchiveError("bad_zip", str(exc)) from exc
