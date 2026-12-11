@@ -125,12 +125,6 @@ def _suspicious(raw: str) -> bool:
     return any(part in ("..", ".", "") for part in name.split("/"))
 
 
-def _stored_backslash(info: zipfile.ZipInfo) -> bool:
-    """A backslash in the name as stored. `zipfile` turns it into `/` on Windows only, and a Unicode Path extra field may
-    replace the name, so the stored name is checked as well as the one `zipfile` reads: unsafe on every system."""
-    return "\\" in info.orig_filename
-
-
 def _is_special(info: zipfile.ZipInfo) -> bool:
     mode = info.external_attr >> 16
     return stat.S_ISLNK(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
@@ -177,6 +171,11 @@ def _open(data: bytes, limits: ArchiveLimits) -> tuple[zipfile.ZipFile, list[zip
     except (zipfile.BadZipFile, ValueError, EOFError, RuntimeError, OSError) as exc:
         # `NotImplementedError` (a `RuntimeError`) for an unsupported "version needed to extract" in the central directory.
         raise ArchiveError("bad_zip", str(exc)) from exc
+    for info in infos:
+        # one name for every reader: `zipfile` turns `\\` into `/` on Windows only, and 3.12 and later take a Unicode Path
+        # extra field's name in place of the stored one, which 3.11 and other extractors may not; any such entry is refused
+        if info.filename != info.orig_filename.split("\x00", 1)[0]:
+            raise ArchiveError("unsafe_path", info.orig_filename, member=info.orig_filename)
     offsets: set[int] = set()
     for info in infos:
         # 1.33.0 (skill recall fold 4, fuzz): two directory entries that point at one local header overlap; `zipfile` warns and
@@ -248,13 +247,13 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
         def under(raw: str) -> bool:
             return _suspicious(raw) or _in_scope(stripped(raw.rstrip("/")), scope)
 
-        directory_infos = [info for info in directory_infos if under(info.filename) or _stored_backslash(info)]
-        entries = [info for info in all_files if under(info.filename) or _stored_backslash(info)]
+        directory_infos = [info for info in directory_infos if under(info.filename)]
+        entries = [info for info in all_files if under(info.filename)]
         if not entries:
             raise ArchiveError("empty", f"nothing under {scope}")
     for info in directory_infos:
         raw = info.filename.rstrip("/")
-        if _unsafe(raw, limits, length=False) or _stored_backslash(info) or len(stripped(raw)) > limits.max_path:
+        if _unsafe(raw, limits, length=False) or len(stripped(raw)) > limits.max_path:
             raise ArchiveError("unsafe_path", info.filename, member=info.filename)
     if not entries:  # no file at all: checked after the directory names, as it always was
         raise ArchiveError("empty")
@@ -262,7 +261,7 @@ def unpack_zip(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, *, with_mode
     if len(entries) > limits.max_files:
         raise ArchiveError("too_many_files", str(len(entries)))
     for info in entries:
-        if _unsafe(info.filename, limits, length=False) or _stored_backslash(info):
+        if _unsafe(info.filename, limits, length=False):
             raise ArchiveError("unsafe_path", info.filename, member=info.filename)
         if _is_special(info) and not _is_link(info):
             raise ArchiveError("symlink", info.filename, why="special", member=info.filename)
