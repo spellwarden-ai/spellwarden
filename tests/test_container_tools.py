@@ -736,7 +736,9 @@ def test_s22_a_checksum_field_with_bytes_after_its_nul_is_read_as_tar_reads_it()
             path = os.path.join(directory, "a.tar")
             with open(path, "wb") as handle:
                 handle.write(data)
-            listed = subprocess.run([tar, "-tf", path], capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
+            # a relative name: Git for Windows' tar reads `C:` in a path as a remote host
+            listed = subprocess.run([tar, "-tf", "a.tar"], capture_output=True, stdin=subprocess.DEVNULL, timeout=20,
+                                    cwd=directory)
         assert b"run.sh" in listed.stdout
     assert containers.other_archive(data) == "tar"
     refusal = containers.read_container("notes.txt", data)
@@ -886,6 +888,7 @@ def test_s47_a_flat_document_with_anything_after_its_root_is_refused():
 def test_w25_a_long_document_type_declaration_costs_little_memory():
     """Verification r3 W25: 655,000 element declarations (21 KB deflated) used 1.4 GiB in revision 3's tokenizer; the possessive
     patterns keep no state per character. Measured in a child process (its peak resident size)."""
+    pytest.importorskip("resource", reason="peak resident size is read with the POSIX resource module")
     program = ("import resource, sys\nsys.path[:0] = [sys.argv[1]]\nfrom spellwarden_scan import containers\n"
                "from container_builders import W\n"
                "body = ('<?xml version=\"1.0\"?><!DOCTYPE d [' + '<!ELEMENT a ANY>' * 655000 + ']>'\n"

@@ -164,6 +164,13 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
                    installed=() if git_listed else installed_directories(root, os.environ if env is None else env, platform))
 
 
+def _same_file(one: str, other: str) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
 def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | None = None) -> frozenset[str] | None:
     """1.33.0 (skill recall spec 7.8, the `scan --user` row): the absolute paths git tracks in the work tree at `top`, or None
     when git is missing or cannot list them."""
@@ -255,6 +262,9 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
     `tracked` only when git tracks both the link and its target: shipped content reached through a shipped link."""
     listed = [entry.path for entry in entries]
     known = set(listed) | {link.path for link in links}
+    folded: dict[str, list[str]] = {}  # a case-insensitive file system opens `__pycache__` for `__PYCACHE__`: one file, one unit
+    for known_path in known:
+        folded.setdefault(known_path.lower(), []).append(known_path)
     tracked = {entry.path for entry in entries if entry.tracked} | {link.path for link in links if link.tracked}
     real_root = os.path.realpath(root)
     directories: dict[str, bool] = {}
@@ -312,6 +322,8 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
             if path in known:
                 continue
             full = os.path.join(root, *path.split("/"))
+            if any(_same_file(full, os.path.join(root, *twin.split("/"))) for twin in folded.get(path.lower(), ())):
+                continue
             try:
                 info = os.lstat(full)
             except OSError:
