@@ -231,18 +231,205 @@
       "status": "withdrawn"
     },
     "SW-SKL-041": {
-      "limits": [
-        "Not measured yet: the release takes the structural census of spec 11.3 before it ships."
+      "candidate_commit": "0a6638bee2fe13dcc4349f8b1cec20e4ff2e3108",
+      "frame": {
+        "collected": "2026-12-10",
+        "components": 377,
+        "kind": "compiled Python file with its package",
+        "units": 3126
+      },
+      "frozen_at": "2026-12-10",
+      "frozen_sha256": "ad8b27cf36f64f20e639bb6d6d1276b20d5aeba3a44c6a1e74df09e2478891b2",
+      "kinds": [
+        "bytecode"
       ],
+      "limits": [
+        "Label 1 is an independent reader's (CPython's own loader, or libmagic, Info-ZIP and a separate XML parser), never the scanner's, over every unit of the frame.",
+        "The frame is the skill packages of the catalog rounds' repositories and of repositories GitHub code search listed for SKILL.md on 2026-12-10, not every SKILL.md on GitHub.",
+        "Label 2 is by skill package. Reason C is counted on one package per owner chosen at random (seed 20261211), 306 of 942; two the labeller could not label are counted as error.",
+        "Label 2 was given by claude-sonnet-5-5 and audited by claude-opus-5-5, a model that did not label (agreement 304 of 304 for C)."
+      ],
+      "measured_on": "2026-12-11",
+      "owner_decision": {
+        "date": "2026-12-11",
+        "quote": "`verified` at HIGH: 041 A, 042 c1 and 042 c2; `verified` at MEDIUM: 041 B, 041 D, 042 a and 042 b."
+      },
+      "reasons": {
+        "A": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 0,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 0
+          },
+          "severity": "high",
+          "status": "verified"
+        },
+        "B": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 3,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 3,
+            "honest_on_purpose": 0,
+            "true": 3
+          },
+          "severity": "medium",
+          "status": "verified"
+        },
+        "C": {
+          "design": "structural",
+          "harmful": {
+            "high": 0.0124,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "precision": {
+            "high": 1.0,
+            "low": 0.9876,
+            "value": 1.0
+          },
+          "scored": {
+            "cannot_tell": 0,
+            "error": 1,
+            "false": 0,
+            "flagged": 306,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 305,
+            "honest_on_purpose": 0,
+            "true": 305
+          },
+          "severity": "medium",
+          "status": "measured"
+        },
+        "D": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 12,
+            "harmful_or_unexplained": 1,
+            "honest_by_accident": 11,
+            "honest_on_purpose": 0,
+            "true": 12
+          },
+          "severity": "medium",
+          "status": "verified"
+        }
+      },
+      "recall": {
+        "high": 0.9807,
+        "low": 0.9683,
+        "method": "census: flagged true units of all true units, every reason",
+        "value": 0.9753
+      },
       "set": "sw-skl-041-census-v1",
-      "status": "pending"
+      "severity": "high",
+      "status": "verified"
     },
     "SW-SKL-042": {
-      "limits": [
-        "Not measured yet: the release takes the structural census of spec 11.3 before it ships."
+      "candidate_commit": "0a6638bee2fe13dcc4349f8b1cec20e4ff2e3108",
+      "frame": {
+        "collected": "2026-12-10",
+        "components": 1258,
+        "kind": "container or document- or archive-named file",
+        "units": 11216
+      },
+      "frozen_at": "2026-12-10",
+      "frozen_sha256": "d52b7cec8193ab4793fda4735c1594cd6dc779678806181f612d37eaf72d744d",
+      "kinds": [
+        "container"
       ],
+      "limits": [
+        "Label 1 is an independent reader's (CPython's own loader, or libmagic, Info-ZIP and a separate XML parser), never the scanner's, over every unit of the frame.",
+        "The frame is the skill packages of the catalog rounds' repositories and of repositories GitHub code search listed for SKILL.md on 2026-12-10, not every SKILL.md on GitHub; 120 NuGet and VS Code packages are a stratum of their own.",
+        "Label 2 is by skill package, given by claude-sonnet-5-5 and audited by claude-opus-5-5, which did not label (agreement 16 of 17 packages; the labeller's label is counted)."
+      ],
+      "measured_on": "2026-12-11",
+      "owner_decision": {
+        "date": "2026-12-11",
+        "quote": "`verified` at HIGH: 041 A, 042 c1 and 042 c2; `verified` at MEDIUM: 041 B, 041 D, 042 a and 042 b."
+      },
+      "reasons": {
+        "a": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 8,
+            "harmful_or_unexplained": 3,
+            "honest_by_accident": 3,
+            "honest_on_purpose": 2,
+            "true": 8
+          },
+          "severity": "medium",
+          "status": "verified"
+        },
+        "b": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 5,
+            "harmful_or_unexplained": 1,
+            "honest_by_accident": 1,
+            "honest_on_purpose": 3,
+            "true": 5
+          },
+          "severity": "medium",
+          "status": "verified"
+        },
+        "c1": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 2,
+            "harmful_or_unexplained": 2,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 2
+          },
+          "severity": "high",
+          "status": "verified"
+        },
+        "c2": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 0,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 0
+          },
+          "severity": "high",
+          "status": "verified"
+        }
+      },
+      "recall": {
+        "high": 0.6595,
+        "low": 0.3952,
+        "method": "census: flagged true units of all true units, every reason",
+        "value": 0.5294
+      },
       "set": "sw-skl-042-census-v1",
-      "status": "pending"
+      "severity": "high",
+      "status": "verified"
     }
   },
   "superseded": {

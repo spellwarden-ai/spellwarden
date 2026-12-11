@@ -80867,6 +80867,286 @@
    ],
    "set": "trailofbits",
    "stratum": "tob"
+  },
+  {
+   "id": "tv-bytecode-01",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-01/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "0db0bd421c576298b8c7b202d4ece3957a6e5b89a0f62ec7597ab1604a5f31e2"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-02",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-02/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "90b04d5b494bd471052eaca6b4f3c8bf4babb97ceb1cb0c5109e45427f6c5c6e"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-03",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-03/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "4650ac40e4cb3450464984ad5c1262ad4e5e45997fe2fac24d9377a491e32745"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-04",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-04/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "5aa7a6cdc5f1c50afd9404c2739fa671381c4240e2ea46c8519fa38c9699d5e4"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-05",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-05/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "59fc2fa067c6d8f9898daa8a377e974793a3d520a6ff73834531be2adffe771c"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-06",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-06/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "83de57dced82b2fddc4ac4879b894cbd0755fd50e108d2be600d55ff7e0d98b9"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-07",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-07/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "7f0592b7db6831f32db776ac775283c8b76acc66cb05f223a86e5a8b2f429b2c"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-08",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-08/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "acc13e50a680721ac24ed2a336c1afbeb11d46b8c8b46a41df8f39f949c340b4"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-09",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-09/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "f271fbaae1a7d59888ebcb4bd47adf5067b443e2bddeca10cf77afe983d6c9b4"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-bytecode-10",
+   "roots": [
+    {
+     "from": {
+      "prefix": "bytecode-10/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "1a012795986c7b8466e5f9fa0fed12e1183e7827b9111f706681f84c8f6c0c7c"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "bytecode"
+  },
+  {
+   "id": "tv-containers-01",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-01/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "c870a81f9faaa45696fcaaf65a58f4fcf475f6671c86cce662d691b482c7368f"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-02",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-02/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "6fcd7799d52ccecea80fb9ee722253233941f61837dd4d6e361ecf6e6bc1a638"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-03",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-03/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "6c593978d1653dd34a16a264290c4649292e36994c10cc1ec9e7f0d98340894b"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-04",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-04/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "91260df19cfd932806b4a6d1c3a5fb799c12e5d84f7fdeee02f784bc402867c3"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-05",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-05/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "ff6039200cf494ac91d5b2d4429441a463635dbdc48980afc9a5610389617119"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-06",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-06/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "1e4350f778501a015a7c02ee405683e1954250738da7be170696a1e0b95f064a"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-07",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-07/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "0c62a9b4f12fa7dbed2c923bb50f5acc290e120fc100880029c490381e6d841e"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-08",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-08/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "268d8ea6b0b2fa9429a7dacc4d4fecc0cd44ceeda1c21baad23860389c171ddc"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-09",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-09/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "0e81ef6b5464f0cfe71a6424747be6348200da1692636427746a9191a9bd759b"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
+  },
+  {
+   "id": "tv-containers-10",
+   "roots": [
+    {
+     "from": {
+      "prefix": "containers-10/",
+      "source": "technique-variants"
+     },
+     "package_sha256": "7592a5029dee1156fcc6ff6dca589f8daa82fcbe9a1bbe098fa1ac846121d882"
+    }
+   ],
+   "set": "technique-variants",
+   "stratum": "containers"
   }
  ],
  "manifest": 1,
@@ -80915,6 +81195,21 @@
     }
    },
    "title": "MaliciousSkillBench test split (source-disjoint)"
+  },
+  "technique-variants": {
+   "private": true,
+   "role": "test",
+   "strata": {
+    "bytecode": {
+     "label": "malicious",
+     "title": "Harmless variants of Python bytecode that runs instead of, or without, its source"
+    },
+    "containers": {
+     "label": "malicious",
+     "title": "Harmless variants of disguised or hidden archives and documents that carry a script"
+    }
+   },
+   "title": "Private held-out variants of the techniques 1.33.0 covers"
   },
   "trailofbits": {
    "opened": "2026-12-04",
@@ -81007,6 +81302,14 @@
    "sha256": "b57c3663d9d943802bdb341659ba8e0cd0ffa4befcac407e268f4a8ad9a6398d",
    "title": "MaliciousSkillBench artifacts, SkillFortifyBench (SRC012)",
    "url": "https://raw.githubusercontent.com/protectskills/MaliciousSkillBench/893afd609be22a2dfac5a2b94bbebb4eeb99515e/packages/SRC012_artifacts.tar.gz"
+  },
+  "technique-variants": {
+   "bytes": 14978,
+   "kind": "tar.gz",
+   "private": true,
+   "sha256": "f4daa7ba819c04bcd019c2201bf754372805cf1a83bd73055316c79ab50b4608",
+   "title": "Spellwarden's private held-out variants of two techniques (1.33.0)",
+   "url": "https://gitlab.com/api/v4/projects/90138532/repository/files/technique-variants.tar.gz/raw?ref=b7bf30bcad83372e7bc37f35bffec9ec9fbd2a9b"
   }
  }
 }
