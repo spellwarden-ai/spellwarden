@@ -770,3 +770,74 @@ def test_r5_the_3_15_cache_is_judged_and_its_pre_release_magics_stay_refused():
         refusal = bytecode.read_cache("s/__pycache__/util.cpython-315.pyc", early, "cache", "s/util.py", source("util.py"),
                                       on_disk=False)
         assert isinstance(refusal, bytecode.BytecodeRefusal) and refusal.why == "bytecode_version"
+
+
+# --- patch round 6: the constants CPython 3.15 folds ------------------------------------------------------------------------
+# The measurement's release job judged 3.15 caches of six standard-library files on Python 3.13 by calling `names_test` alone:
+# those sources use 3.15 syntax, so 3.13 cannot parse them and the folded constants (read from the syntax tree) were missing.
+# `read_cache` never asks the names test there (R-SAME: no names answer). These caches, written by CPython 3.15.3 final
+# (`scripts/make_bytecode_fixtures.py`), pin the folding model on 3.15's own output from sources any covered Python parses.
+
+FOLDING = FIXTURES / "3.15-folding"
+
+
+def folding(name: str) -> bytes:
+    return (FOLDING / name).read_bytes()
+
+
+def _judged(cache: str, source_name: str) -> bytecode.Divergence:
+    body = bytecode.read_body(folding(cache), (3, 15))
+    assert body.error is None and body.trailing == 0
+    return bytecode.names_test(body, folding(source_name).decode("utf-8"), (3, 15))
+
+
+def test_r6_the_folding_caches_are_3_15s_and_match_their_sums():
+    sums = dict(reversed(line.split("  ")) for line in (FOLDING / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
+    assert set(sums) == {path.name for path in FOLDING.glob("*.pyc")} == {
+        f"{path.stem}.flags0.pyc" for path in FOLDING.glob("*.py")}
+    for name, digest in sums.items():
+        assert hashlib.sha256(folding(name)).hexdigest() == digest, name
+        assert bytecode.read_header(folding(name)).magic == 3666, name
+
+
+def test_r6_the_six_standard_library_folds_of_3_15_are_not_divergent():
+    """`"*" * 70` (doctest), `'=' * 70` and `'-' * 70` (unittest/runner), `'='*50` in an f-string field (profiling/sampling/
+    sample), and the sums of traceback, ctypes/_layout and difflib: 3.15 folds each in its control-flow graph, the model folds
+    each from the source's syntax tree."""
+    body = bytecode.read_body(folding("folded.flags0.pyc"), (3, 15))
+    held = {text for code in body.codes for text in code.strings}
+    assert {"*" * 70, "=" * 70, "-" * 70, "=" * 50} <= held
+    assert any(text.startswith("_fields_ must be a sequence") and text.endswith("triples") for text in held)
+    assert not _judged("folded.flags0.pyc", "folded.py").found
+
+
+def test_r6_a_3_15_cache_whose_folded_constant_the_source_does_not_hold_is_divergent():
+    """The cache folds `'=' * 71`; the source names `'=' * 70`: the 71 characters are vouched for by nothing (reason B)."""
+    assert _judged("folded_other.flags0.pyc", "folded.py").strings == ("=" * 71,)
+    reading = bytecode.read_cache("s/__pycache__/folded.cpython-315.pyc", folding("folded_other.flags0.pyc"), "cache",
+                                  "s/folded.py", folding("folded.py"), on_disk=True, source_time=0)
+    if RUNNING < (3, 15):  # the source parses here, so the names test runs on the engine's Python too
+        assert reading.divergence is not None and reading.divergence.strings == ("=" * 71,)
+
+
+def test_r6_a_fold_past_4096_characters_is_not_modelled_as_in_cpython():
+    """CPython keeps a folded product only up to `MAX_STR_SIZE`, 4,096 characters (Python/flowgraph.c of 3.15.3): `"ab" * 2048`
+    is folded by both; `"ab" * 2049` by neither, so a cache holding those 4,098 characters is not vouched for by naming it."""
+    assert "ab" * 2048 in {text for code in bytecode.read_body(folding("cap_under.flags0.pyc"), (3, 15)).codes
+                           for text in code.strings}
+    assert not _judged("cap_under.flags0.pyc", "cap_under.py").found
+    assert "ab" * 2049 not in {text for code in bytecode.read_body(folding("cap_over.flags0.pyc"), (3, 15)).codes
+                               for text in code.strings}
+    assert not _judged("cap_over.flags0.pyc", "cap_over.py").found
+    assert _judged("cap_over_literal.flags0.pyc", "cap_over.py").strings == ("ab" * 2049,)
+
+
+def test_r6_an_honest_3_15_cache_of_a_source_this_python_cannot_parse_gets_no_names_answer():
+    """R-SAME: `lazy import` is 3.15 syntax; on an older Python the names are not compared, so its folded constant is never
+    reason B; on 3.15 it is judged and not divergent."""
+    reading = bytecode.read_cache("s/__pycache__/lazy.cpython-315.pyc", folding("lazy.flags0.pyc"), "cache", "s/lazy.py",
+                                  folding("lazy.py"), on_disk=True, source_time=0)
+    if RUNNING < (3, 15):
+        assert reading.divergence is None and reading.body_note.startswith("names not compared")
+    else:
+        assert reading.divergence is not None and not reading.divergence.found

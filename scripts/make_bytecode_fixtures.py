@@ -5,7 +5,8 @@ the releases of `bytecode.MAGIC_RELEASES` whose body the reader walks), with onl
 `uv run --no-project --python 3.9 python scripts/make_bytecode_fixtures.py`; the output is the same bytes on every run. The caches
 are committed (`.gitignore` excepts `fixtures/bytecode/*/*.pyc` from its `*.pyc`) under a `-text` path, and tests/test_bytecode.py
 checks them against SHA256SUMS on every interpreter, checks that git ignores none of them, and checks that each release's magic
-number in `bytecode.MAGIC_RELEASES` is the one that release's own interpreter wrote."""
+number in `bytecode.MAGIC_RELEASES` is the one that release's own interpreter wrote. Under 3.15 it also writes the caches of
+fixtures/bytecode/3.15-folding/ (patch round 6)."""
 from __future__ import annotations
 
 import hashlib
@@ -35,7 +36,24 @@ def main() -> int:
     with open(out / "SHA256SUMS", "w", encoding="utf-8", newline="\n") as handle:  # `write_text(newline=)` is 3.10 and later
         handle.write("\n".join(sums) + "\n")
     print(f"wrote {len(sums)} caches for Python {release} to {out}")
+    if release == "3.15":
+        folding()
     return 0
+
+
+def folding() -> None:
+    """Patch round 6: under CPython 3.15 (3.15.3 final wrote the committed files), a timestamp cache of each source under
+    fixtures/bytecode/3.15-folding/, the constants 3.15 folds and its size cap, with their own SHA256SUMS."""
+    out = ROOT / "3.15-folding"
+    sums = []
+    for source in sorted(out.glob("*.py")):
+        data = source.read_bytes()
+        payload = bytes(_code_to_timestamp_pyc(compile(data, source.name, "exec", dont_inherit=True), 0, len(data)))
+        (out / f"{source.stem}.flags0.pyc").write_bytes(payload)
+        sums.append(f"{hashlib.sha256(payload).hexdigest()}  {source.stem}.flags0.pyc")
+    with open(out / "SHA256SUMS", "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(sums) + "\n")
+    print(f"wrote {len(sums)} folding caches to {out}")
 
 
 if __name__ == "__main__":
