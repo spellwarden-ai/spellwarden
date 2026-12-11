@@ -28,7 +28,7 @@ Anyone can report a miss, a false alarm or a new pattern with an issue form, and
 
 Engine 1.33.0: two skill rules, for Python bytecode (SW-SKL-041) and disguised archives and documents (SW-SKL-042). Each is measured on a set of its own before it ships. The environment printed, written or sent, and package sources and integrity checks, follow in a later release under their own specification.
 
-In 1.34.0, with those text rules: SW-SKL-002 judges a hidden character by what it can do, not by its code point alone, so a character that only another encoding's bytes make in a reading with decoding errors (Shift-JIS read as UTF-8, the UTF-8 reading of a UTF-16 file) is no longer reported at high by chance; 1.33.0 keeps SW-SKL-002's character set and says in the evidence which reading a finding stands in. The normalised reading also takes a run of U+FFFD as one space, so text whose spaces are bad bytes is matched by the text rules.
+In 1.34.0, with those text rules: SW-SKL-002 judges a hidden character by what it can do, not by its code point alone, so a character that only another encoding's bytes make, in any reading, is no longer reported at high by chance; 1.33.0 (owner decision D56) already leaves out, in readings with decoding errors and second readings of files with a byte-order mark only, the signs U+0600 to U+0605, U+06DD and U+070F and a U+034F that is not between two ASCII characters, keeps the rest of SW-SKL-002's character set and says in the evidence which reading a finding stands in. The normalised reading also takes a run of U+FFFD as one space, so text whose spaces are bad bytes is matched by the text rules.
 
 ## Next
 

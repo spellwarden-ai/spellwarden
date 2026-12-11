@@ -289,6 +289,7 @@ def test_z13_the_time_limit_holds_on_one_long_line_of_bytes_under_a_text_name():
 
     rng = random.Random(5)
     data = bytes(rng.randrange(256) for _ in range(9 * 2**20)).replace(b"\n", b"x").replace(b"\r", b"y")
+    data = data.replace(b"\x00", b"z")  # owner decision D56: a NUL is a binary body, read as 1.32.0 read it (not at all)
     files = make_package({"SKILL.md": clean_md() + "Read `data/big.csv`.\n", "data/big.csv": data})
     started = time.monotonic()
     with pytest.raises(TimeLimit):

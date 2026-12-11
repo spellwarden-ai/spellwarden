@@ -294,6 +294,37 @@ def _data_format(content: bytes) -> bool:
     return replaced > 0 and rest.startswith(_REENCODED_MAGIC)
 
 
+# Owner decision D56 (D55 narrowed, 2026-12-11, "binaries keep 1.32.0"): the script names, read whatever their bytes (P-A),
+# with a file of no extension whose first line starts with `#!`. Every other text name whose body is binary (`binary_body`)
+# keeps exactly 1.32.0's reading and is named in the notice `binary_named_as_text` (the release census: D55 gave 340 new
+# findings, nearly all SW-SKL-002 on chance bytes of binary bodies under text names or in readings with decoding errors)
+SCRIPT_NAMES = SCRIPT_EXTENSIONS + (".bat", ".cmd", ".psm1", ".psd1", ".ksh", ".fish", ".csh", ".command", ".cjs", ".jsx", ".tsx",
+                                    ".mts", ".cts", ".php", ".lua", ".awk", ".vbs")
+_WIDE_MARKS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+
+
+def script_named(path: str, head: bytes) -> bool:
+    """D56: a script name (`SCRIPT_NAMES`), or a name with no extension whose first line starts with `#!` (a `bun.lockb`, which
+    starts with `#!/usr/bin/env bun` and goes on in binary, is no script)."""
+    base = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lstrip(".")
+    return path.lower().endswith(SCRIPT_NAMES) or ("." not in base and head.startswith(b"#!"))
+
+
+def binary_body(content: bytes) -> bool:
+    """D56: a binary body: a data format's magic number (`_data_format`, also after a byte order mark or the U+FFFD a re-encoding
+    left) or a program's (`containers.program`: ELF, PE, Mach-O, after the same), or a NUL byte in the first 8 KiB. Text with a
+    UTF-16 or UTF-32 byte order mark is never binary here."""
+    if content.startswith(_WIDE_MARKS):
+        return False
+    if _data_format(content):
+        return True
+    head = content[3:] if content.startswith(b"\xef\xbb\xbf") else content
+    replaced = 0
+    while head.startswith(b"\xef\xbf\xbd", replaced) and replaced < 24:
+        replaced += 3
+    return containers.program(head[replaced:]) or b"\x00" in content[:_NUL_REACH]
+
+
 def _read_as_before(path: str, content: bytes) -> bool:
     """Verification r6 Z9 extension: whether a file that is not text-named keeps exactly 1.32.0's text test: a binary name
     (`BINARY_NAMES`), a data format's magic (`_data_format`), or a NUL byte in its first 8 KiB with no byte order mark."""
@@ -382,8 +413,9 @@ def _read_file(path: str, content: bytes, named: bool) -> _Text | None:
     marked = _read_marked(content, named, utf8, clean, before)
     if marked is not None:
         return marked
-    if not named and _read_as_before(path, content):
-        return None if before else _Text(utf8)
+    if (not named and _read_as_before(path, content)) or (named and not script_named(path, content[:2])
+                                                          and binary_body(content)):
+        return None if before else _Text(utf8)  # D56: a text name that is no script name, with a binary body, as 1.32.0
     if clean or named:
         return _Text(utf8, not clean, held_binary=before)
     return None
@@ -585,10 +617,11 @@ class Package:
         def read(path: str, content: bytes, named: bool) -> _Text | None:
             """`_read_file` of a file or member, its flags noted."""
             found = _read_file(path, content, named)
+            if named and (_data_format(content) or containers.program(content)  # verification r7 AA5: a program too
+                          or (not script_named(path, content[:2]) and binary_body(content))):  # D56: read or not, named
+                binary_named.append(path)
             if found is None:
                 return None
-            if named and (_data_format(content) or containers.program(content)):  # verification r7 AA5: a program too
-                binary_named.append(path)
             if found.damaged or found.second_damaged:
                 damaged.append(path)
             if found.held_binary:
@@ -720,9 +753,10 @@ class Package:
         if binary_named:  # verification r6 Z9: never dropped without a word
             named = [_shown(path) for path in binary_named]
             notices.append(ScanNotice("binary_named_as_text", "", "Files with a text or script name whose bytes start as an "
-                                      "image, font, media, archive, database, model or program file, read as text because "
-                                      "interpreters run past such a header (a finding in them can come from the binary bytes): "
-                                      f"{', '.join(named)}"))
+                                      "image, font, media, archive, database, model or program file, or hold a NUL byte: a "
+                                      "script name is read as text because interpreters run past such a header (a finding in "
+                                      "it can come from the binary bytes); any other name is read as 1.32.0 read it, as binary "
+                                      f"when its bytes do not decode: {', '.join(named)}"))
         if damaged:  # the security review of the patch round: a noisy reading is judged in full and named, never dropped
             noisy = [_shown(path) for path in damaged]
             notices.append(ScanNotice("text_read_with_errors", "", "Files read as text although more than 5% of the bytes of a "
