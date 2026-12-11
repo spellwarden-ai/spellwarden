@@ -132,34 +132,41 @@ def test_everything_that_iterates_lines_ticks_and_hands_out_the_same_lines():
 
 
 def test_lines_are_cut_into_slices_that_each_end_at_the_first_line_that_reaches_the_step():
-    """T9: one tick for each slice, never one for each line."""
+    """T9: one tick for each slice, never one for each line. Fold 6 (verification r5 D4): a line weighs its characters and one
+    more, its line end."""
     meter = CountingMeter(5)
     lines = Lines(("abc", "de", "f", "ghijk", "l"), meter, "a.md")
     assert list(lines) == ["abc", "de", "f", "ghijk", "l"]
-    assert meter.ticks == [(5, "a.md"), (6, "a.md"), (1, "a.md")]  # "abc"+"de", "f"+"ghijk", then the rest
+    assert meter.ticks == [(7, "a.md"), (8, "a.md"), (2, "a.md")]  # "abc"+"de", "f"+"ghijk", then the rest
     meter = CountingMeter(CHECK_STEP)
     short = Lines(tuple(f"line {number}" for number in range(1_000)), meter, "b.md")
     assert len(list(short)) == 1_000
-    assert len(meter.ticks) == 1 and meter.ticks[0][0] == sum(len(line) for line in short)  # 1,000 short lines: one tick
+    assert len(meter.ticks) == 1 and meter.ticks[0][0] == sum(len(line) + 1 for line in short)  # 1,000 short lines: one tick
 
 
 def test_the_first_tick_comes_when_the_first_line_is_asked_for_not_when_the_iteration_starts():
     meter = CountingMeter(5)
     iterator = iter(Lines(("abc", "de", "f"), meter, "a.md"))
     assert meter.ticks == []
-    assert next(iterator) == "abc" and meter.ticks == [(5, "a.md")]
-    assert next(iterator) == "de" and meter.ticks == [(5, "a.md")]  # the same slice
-    assert next(iterator) == "f" and meter.ticks == [(5, "a.md"), (1, "a.md")]
+    assert next(iterator) == "abc" and meter.ticks == [(7, "a.md")]
+    assert next(iterator) == "de" and meter.ticks == [(7, "a.md")]  # the same slice
+    assert next(iterator) == "f" and meter.ticks == [(7, "a.md"), (2, "a.md")]
 
 
-def test_the_weights_of_the_slices_add_up_to_the_characters_of_the_lines_and_empty_lines_weigh_nothing():
+def test_the_weights_of_the_slices_add_up_to_the_lines_and_each_line_weighs_at_least_one():
+    """Fold 6 (verification r5 D4, owner brief): a line weighs its characters and one more, so a unit of millions of empty
+    lines reads the clock as any other unit does (it once ran 13 s past the limit in one slice of weight 0)."""
     meter = CountingMeter(10)
     lines = tuple(["x" * 3, "", "y" * 4, "", "", "z" * 6, "w"] * 20)
     list(Lines(lines, meter, "a.md"))
-    assert sum(weight for weight, _ in meter.ticks) == sum(len(line) for line in lines)
+    assert sum(weight for weight, _ in meter.ticks) == sum(len(line) + 1 for line in lines)
     assert all(weight >= 10 for weight, _ in meter.ticks[:-1])
     empty = CountingMeter(1)
-    assert list(Lines((), empty, "a.md")) == [] and list(Lines(("", ""), empty, "a.md")) == ["", ""] and empty.ticks == [(0, "a.md")]
+    assert list(Lines((), empty, "a.md")) == [] and empty.ticks == []
+    assert list(Lines(("", ""), empty, "a.md")) == ["", ""] and empty.ticks == [(1, "a.md"), (1, "a.md")]
+    many = CountingMeter(CHECK_STEP)
+    list(Lines(("",) * (3 * CHECK_STEP), many, "a.md"))
+    assert len(many.ticks) == 3 and all(weight == CHECK_STEP for weight, _ in many.ticks)
 
 
 def test_once_the_clock_reports_expiry_no_further_line_is_handed_out():
@@ -185,10 +192,11 @@ def test_a_lines_carries_the_path_it_was_made_for():
 
 
 def reference_cuts(lines, step):
-    """The cut of the slices as one loop over the lines: a slice ends at the first line that brings its characters to `step`."""
+    """The cut of the slices as one loop over the lines: a slice ends at the first line that brings its weight to `step`, a line
+    weighing its characters and one more (fold 6)."""
     cuts, start, total = [], 0, 0
     for count, line in enumerate(lines, start=1):
-        total += len(line)
+        total += len(line) + 1
         if total >= step:
             cuts.append((start, count, total))
             start, total = count, 0

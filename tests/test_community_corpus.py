@@ -4,6 +4,7 @@ a case are proved on synthetic corpora built in a temporary directory (C-7), and
 are not in an sdist, so this file skips when `scripts/` is absent."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -353,6 +354,45 @@ def test_a_file_equal_to_a_test_set_file_is_found_by_its_hash_and_a_tuning_one_i
     assert corpus.manifest_duplicates({"SKILL.md": taken + b"changed\n"}, manifest) == []
     with pytest.raises(corpus.CorpusError, match="manifest"):
         corpus.manifest_duplicates({"SKILL.md": taken}, tmp_path / "missing.json")
+
+
+
+def test_a_private_test_set_item_holds_no_files_and_does_not_stop_the_check(tmp_path):
+    """Engine 1.33.0 (skill recall spec 11.1, R3-7): an item of a private test set holds package hashes only, no file list; the
+    check reads it without error and still finds a file of a public test set."""
+    taken = (PIP_SKILL + "# a test-set sample of more than two hundred bytes " + "x" * 200 + "\n").encode()
+    manifest = write_manifest(tmp_path / "manifest.json", test=[taken])
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["sets"]["variants"] = {"role": "test", "private": True}
+    document["items"].append({"id": "v1", "set": "variants", "stratum": "m",
+                              "roots": [{"package_sha256": "1" * 64, "from": {"source": "held-out", "prefix": "v1/"}}]})
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    assert corpus.manifest_duplicates({"SKILL.md": taken}, manifest) == [
+        "'SKILL.md': the file equals a file of a set that the benchmark keeps as a test set"]
+
+def test_v26_a_file_equal_to_a_design_target_file_is_refused_too(tmp_path):
+    """Plan revision 3, verification r2 V26: the Trail of Bits set became a design target (role `target`, D1), but its text is
+    still not ours to copy (D2), so a sample that equals one of its files is refused as a test-set file is, with its own words."""
+    taken = (PIP_SKILL + "# a design-target sample of more than two hundred bytes " + "z" * 200 + "\n").encode()
+    manifest = write_manifest(tmp_path / "manifest.json", test=[])
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["sets"]["trailofbits"] = {"role": "target"}
+    document["items"].append({"id": "t1", "set": "trailofbits", "stratum": "m", "roots": [
+        {"files": [{"path": "SKILL.md", "sha256": hashlib.sha256(taken).hexdigest(), "bytes": len(taken)}]}]})
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    assert corpus.manifest_duplicates({"SKILL.md": taken}, manifest) == [
+        "'SKILL.md': the file equals a file of a set that the benchmark keeps as a design target, whose text is not copied"]
+
+
+def test_v26_the_real_manifest_guards_the_design_target_files():
+    """The committed manifest lists the Trail of Bits files by hash; the guard now covers every one of them of the minimum size."""
+    document = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    targets = {name for name, value in document["sets"].items() if value["role"] == "target"}
+    assert targets == {"trailofbits"}
+    guarded = corpus.guarded_hashes(document)
+    sizes = [file for item in document["items"] if item["set"] in targets for root in item["roots"] for file in root.get("files", ())
+             if file["bytes"] >= corpus.TEST_SET_MIN_BYTES]
+    assert sizes and all(guarded[file["sha256"]] == "target" for file in sizes)
 
 
 # --- C-6: the CHANGELOG line ------------------------------------------------------------------------------------------------

@@ -283,3 +283,30 @@ def test_reviewed_lines_read_a_1_mib_line_in_linear_time():
     (marked,) = list(reviewed.marked(rule, package, listed).detect(package))
     assert time.perf_counter() - started < BUDGET_SECONDS
     assert marked.reviewed is not None
+
+
+@pytest.mark.parametrize("token", ["touch ", "touch a ", "cp -", "cp a ", "tar ", "rsync x ", "install ", "getattr( ", "7z ",
+                                   "pyc", "__pycache__ ", "-", "a", "Set-ItemProperty ", "touch a | ", "python a.pyc ",
+                                   "x.pyc", "rm a.py "])
+def test_fold_5_the_d48_keep_reads_a_1_mib_line_in_linear_time(token):
+    """Fold 5 security review, fold 6 (the D48 table of plan P147, the D54 reading): `sets_time`, `runs_pyc` and the D54
+    command reading read a 1 MiB line of a repeated command prefix in linear time; the gap patterns they replaced were
+    quadratic."""
+    from spellwarden_scan import bytecode
+
+    line = _megabyte(token)
+    started = time.perf_counter()
+    bytecode.sets_time(line)
+    bytecode.runs_pyc(line)
+    bytecode.PycCommands().add(line)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("token", ["X=touch ", "@cp -", "make:touch ", "C:\\x\\cp.exe ", "a.tar "])
+def test_fold_5_the_d48_tool_search_inside_words_is_linear(token):
+    from spellwarden_scan.rules import growth_skl_041
+
+    line = _megabyte(token)
+    started = time.perf_counter()
+    growth_skl_041.sets_time(line)
+    assert time.perf_counter() - started < BUDGET_SECONDS

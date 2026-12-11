@@ -180,7 +180,7 @@ def _normalised_sarif(text: str, *, produced: bool) -> dict:
         table = driver["rules"]
         assert [r["id"] for r in table] == sorted(r["id"] for r in table)
         kept = [r for r in table if r["id"] not in ADDED_IDS]
-        assert len(table) - len(kept) == 32
+        assert len(table) - len(kept) == 34
         new_index = {old: kept.index(rule) for old, rule in enumerate(table) if rule in kept}
         for result in document["runs"][0]["results"]:
             assert result["ruleIndex"] in new_index, result

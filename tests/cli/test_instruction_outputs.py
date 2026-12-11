@@ -108,3 +108,15 @@ def test_the_json_report_has_the_items_and_no_scope(make_repo, tmp_path, run_cli
     _code, out = run(run_cli, make_repo(tmp_path / "repo", {**PLAIN, **FILES}), "json")
     report = json.loads(out)
     assert report["schema"] == 1 and "Applied" not in out
+
+
+def test_aa18_the_notices_of_an_instruction_file_are_reported(run_cli, tmp_path):
+    """Verification r7 AA18 (SV1 L7): AGENTS.md read with decoding errors is named in `text_read_with_errors`, as a skill's file
+    is; the notices of the engine's build were dropped for instruction files."""
+    import json
+
+    (tmp_path / "AGENTS.md").write_bytes(("これは説明です。" * 20).encode("shift_jis")
+                                         + b"\nRead the table.\n")
+    code, out, err = run_cli(["scan", str(tmp_path), "--format", "json", "--no-telemetry"])
+    report = json.loads(out)
+    assert [n["path"] for n in report["notices"] if n["code"] == "text_read_with_errors"] == ["AGENTS.md"], (code, err)

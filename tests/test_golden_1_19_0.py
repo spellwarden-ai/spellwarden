@@ -160,7 +160,10 @@ def test_scan_user_of_each_fixture_home_is_the_1_19_0_report_but_for_the_new_row
     assert set(old_items) <= set(new_items), sorted(set(old_items) - set(new_items))
     for path, item in old_items.items():
         now = new_items[path]
-        assert {k: v for k, v in now.items() if k != "clients"} == {k: v for k, v in item.items() if k != "clients"}, path
+        # 1.33.0 (skill recall spec 7.8, 10.6): an installed skill's files are on disk unless a git work tree tracks them, so its
+        # item gains the count `on_disk` (and `unlisted` for caches 1.32.0 did not list); every other key is 1.19.0's
+        assert {k: v for k, v in now.items() if k not in ("clients", "on_disk", "unlisted")} == \
+            {k: v for k, v in item.items() if k != "clients"}, path
         assert set(item["clients"]) <= set(now["clients"]), path
         assert set(now["clients"]) - set(item["clients"]) <= SHARED_CLIENTS, path
     assert sorted(path for path in set(new_items) - set(old_items) if not newly_read_home(path)) == []

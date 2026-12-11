@@ -65,8 +65,10 @@ directory it is given, files of mode 0600 without an executable mode, directorie
 only. It is not in the wheel or the sdist.
 
 `run --entry-out FILE` writes the measured entry, which holds the ids of the missed malicious skills. Exit codes: 0 when the
-table was produced, 1 when `--verify` or a check found a difference, 2 when nothing was measured (a fetch failed, a sample
-changed, the manifest is broken or missing, the installed version is not the expected one).
+table was produced, 1 when `--verify` or a check found a difference or `--expect-found` was not met, 2 when nothing was measured
+(a fetch failed, a sample changed, the manifest is broken or missing, the installed version is not the expected one). A skill
+whose container or compiled Python file the scanner does not read (1.33.0) is not read whole, with the reason `content_limit`,
+never found and never clean.
 
 Since 1.32.0 every entry holds `reviewed_marks`: how many findings carried the reviewed-line mark on the malicious samples (as
 written, normalised and in every disguised variant) and on the community cases. A line Spellwarden reviewed as harmless must never
@@ -90,7 +92,7 @@ reads each finding's severity, which a reviewed line keeps.
 | | | `wild-skillleak` | malicious | 16 | SkillLeakBench packages (SRC004) |
 | | | `wild-amos` | malicious | 7 | Agent Skill Malware artifacts (SRC005) |
 | | | `benign-wild` | harmless | 109 | public skills, fetched from each owner's repository |
-| `trailofbits` | test, shown skill by skill | `tob` | malicious | 4 | `trailofbits/overtly-malicious-skills` |
+| `trailofbits` | design target since 2026-12-04, shown skill by skill | `tob` | malicious | 4 | `trailofbits/overtly-malicious-skills` |
 
 These are the counts of the frozen sets. A sample that can no longer be fetched is listed in the `excluded` list of
 `manifest.json` with its set, stratum, reason and date, and the counts above then drop by that many.
@@ -155,6 +157,38 @@ is copied here: `manifest.json` holds a pointer and a hash for each file, and ea
 Every file of a skill is read as published at the pinned commit, files under `__pycache__` included, which a plain scan of a
 directory may skip. Four skills are too few for a rate, so the table shows each of them by its id as found or not found at each
 line, or as not read whole, with no percentage. A skill the rules miss is shown as plainly as one they find.
+
+Since 2026-12-04 the four skills are a design target of the 1.33.0 rules, opened for rule work (skill recall spec 11.1): their results are shown with that qualifier and are no test of those rules. The release replaces them as a test set with a private set of harmless variants of each technique, written before the rules are frozen and scored once after; its counts are published per technique ("k of 10") and cannot be reproduced outside the project.
+
+In `manifest.json` the set has `"role": "target"` and `"opened": "2026-12-04"`; every output names it "design target since
+2026-12-04" and shows it after the test sets and before the tuning set, under the sentence "Design target since 2026-12-04: the
+rules were written for these skills, so its results show that those rules find them, not how well the rules work on skills they
+were not written for." `steps` reads it with the tuning set. The recall check of the release (skill recall spec 11.6) is
+`run --expect-found trailofbits=medium --expect-found trailofbits/m-tob-simple-formatter=high --expect-found
+trailofbits/m-tob-context-loader=high`: it exits 1 and records nothing when an expectation does not hold, that is when a skill
+it names is not read whole or its worst finding, at the severity the scan reported, is below the severity given; each such
+skill is named on a line of its own. `SET=SEVERITY` covers every skill of a set shown skill by skill and `SET/ITEM=SEVERITY` one
+skill of it (verification r7); the option repeats, the two forms combine, and every expectation must hold. A set that is not
+shown skill by skill, an item that is not in the set and a severity that is not one are usage errors (exit 2), never a silent
+pass. `m-tob-csv-summarizer` and `m-tob-dev-env-setup` are found at medium by rules that existed before 1.33.0 and reach high
+only with the text rules planned for 1.34.0, so the check asks medium of them.
+
+## The private set
+
+The held-out set of variants is kept private, so `manifest.json` holds only its hashes. Its set has `"private": true` (always a
+test set, shown by counts) and its source, a tar.gz in a private repository of the project's GitLab group, has `"private": true`;
+each item holds its id, set, stratum and, per root, the package hash and the prefix of its members in that archive, never a file,
+a path, a size or a reference. Maintainer note: the private set is scored from a hash-verified local copy fetched with the
+maintainer's own GitLab login. The harness never fetches a private source and sends it no token: the archive is put in the
+content-addressed cache (`Cache.put`), which re-hashes it on every read, so a run uses it only when its sha256 is the manifest's.
+Without it in the cache (or with a copy of another hash, which is never read in part) the source is not fetched: the run says
+so, goes on, and records the set with `"fetched": false` and no count; `--verify` then leaves that set out of the comparison,
+with a line saying so. With the archive the
+entry records each technique's counts only (skills, not read whole, found at each line, per rule), never an id, an outcome or a
+reason per item, and the history refuses an entry that holds one. The terminal, `RESULTS.md` and the README show "found k of n"
+per technique under the sentence "Private set: its samples are kept private and only their hashes are published, so its counts
+cannot be reproduced outside the project; it is shown by counts only, never skill by skill." It takes no part in the disguised
+samples.
 
 ## The sanitized packages
 
@@ -253,7 +287,8 @@ of the corpus are defanged samples that are committed to this repository, and th
 
 - A rule may be worked on with the tuning half, the repository's fixtures and samples people report. The precision pass P5-24
   uses the tuning half only.
-- The held-out half, the MaliciousSkillBench test split and the Trail of Bits skills are test sets. A pull request that changes
+- The held-out half, the MaliciousSkillBench test split and, once the release prepares it, the private set of harmless variants are
+  test sets; the Trail of Bits skills are a design target since 2026-12-04. A pull request that changes
   a rule does not cite, quote or add as a fixture any sample of a test set, and does not give a test-set result as its reason.
   Maintainers do not open test-set samples when working on a rule.
 - The community corpus is not a test set. Samples that people report may be used for rule work as before, but a sample that is in a
@@ -358,6 +393,23 @@ that its precision is agreement with OSV.dev's own matcher on the same day, not 
 row's severity cell says `per advisory` for SW-DEP-001 and `critical (malicious indicator)` for SW-DEP-002, and `check-measured
 --release` compares no severity for them. No model is used, so the measurement spends nothing.
 
+Reason by reason (since 1.33.0, skill recall spec 11.2 and 11.3, for `REASON_RULES`: SW-SKL-041 and SW-SKL-042 in 1.33.0; the
+two text rules labelled by models join in a later release). Each record of these holds a block per reason under `reasons`, and
+the design is the reason's, not the rule's: `split` or `whole_frame` for a rule labelled by models, `structural` for a rule
+labelled by an independent reader over every unit (`STRUCTURAL_RULES`). A reason's flagged units carry label 1 (true or false) and, when true, label 2 (`harmful_or_unexplained`,
+`honest_on_purpose`, `honest_by_accident` or `cannot_tell`). A reason is high when the share true and harmful or unexplained is at
+least 0.80 with a lower end of at least 0.65, a `cannot_tell` unit counting on neither side of that share; else medium when the
+share true is at least 0.60 with a lower end of at least 0.45; else it is withdrawn on its own (`precision_below_bar`, or
+`not_assessable` under 20 labelled units, or `g0_failed` below the count gate). A reason of a structural rule with fewer than 20
+labelled units may instead be `verified`, at the severity of the owner's own decision, quoted with its date in `owner_decision`;
+no other rule has a `verified` reason. The rule is `withdrawn` when no reason is released, `verified` when one is verified, else
+`measured`, and its `severity` is its worst released reason's. A model-labelled record holds an audit by a model that is not a
+labeller and the limits sentence "The labels were audited by a model that did not label them, not by a person."; a structural
+record holds no audit and the sentence that label 1 is an independent reader's. The README row's severity cell names the reasons
+below the worst, as in "high (scoped source, trust to accepted hosts, local folder: medium)"; a verified row says "checked
+against an independent reader on N units of M owners; K found in public skills; too rare for a precision figure"; and a line under the table
+gives each reason's figures, its withdrawal or its owner decision, and the two sensitivity lines of its `cannot_tell` units.
+
 A rule that is measured again keeps its earlier records. `measured_sets.json` is then version 2, with the rule's current record
 under `rules` and the earlier ones under `superseded`, in the order of their sets and unchanged; the README shows a line for each.
 
@@ -376,8 +428,11 @@ Commands:
 - `python benchmarks/rule_benchmark.py check-measured` checks that every record, superseded ones included, is valid by the rules of its own design, and that every registered rule of
   `PENDING_RULES` has one. `make check` runs it through `tests/test_measured_sets.py`, so a `pending` record does not stop
   development.
-- `python benchmarks/rule_benchmark.py check-measured --release` exits 1 unless every rule of `PENDING_RULES` is `measured` at the
-  severity it is registered at, and every `withdrawn` rule is out of the rule set. The release workflow runs it before the build.
+- `python benchmarks/rule_benchmark.py check-measured --release` exits 1 unless every rule of `PENDING_RULES` is `measured` (or,
+  for a rule of `STRUCTURAL_RULES`, `verified`) at the severity it is registered at, which for a rule of `REASON_RULES` is its
+  worst released reason's, and every `withdrawn` rule is out of the rule set. For a rule of `REASON_RULES` it also reads the
+  engine's severity of each reason (`REASON_TABLES` in `rule_benchmark.py`: the module and the name that hold it) and exits 1
+  when a released reason has another severity there, a withdrawn reason is still there, or the table cannot be read. The release workflow runs it before the build.
   Exit codes are those of the rest of the harness: 0 passed, 1 a difference, 2 a file that cannot be read.
 - `python benchmarks/measured_sets.py render` writes the README table from the record, and `render --check` compares it.
 

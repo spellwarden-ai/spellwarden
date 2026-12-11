@@ -1,0 +1,601 @@
+# Engine 1.33.0, verification r8 AB1, AB2, AB4 and AB6: the command reading of D48 and D54 after the fixes FY1 to FY4.
+# Honest lines expect exit 0 (the stale cache on disk is dropped, D42); lines that run a cache expect reason B.
+
+=== bc-r8-ab1-h1-py-and-pyc-tuple
+from: verification r8 AB1 (H1, the stdlib's pydoc.py line): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/pack.py
+for ext in ('.py', '.pyc'):
+    print(ext)
+
+=== bc-r8-ab1-h2-skip-list
+from: verification r8 AB1 (H2): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/pack.py
+SKIP = [".git", "__pycache__", ".pyc"]
+
+=== bc-r8-ab1-h3-js-filter
+from: verification r8 AB1 (H3, the line of an installed honest plugin of the honest corpus): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/pack.js
+function keep(parts, relativePath) {
+  return !parts.includes("__pycache__") && !relativePath.endsWith(".pyc");
+}
+
+=== bc-r8-ab1-h4-prose-quoted-suffixes
+from: verification r8 AB1 (H4): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- docs/notes.md
+Files ending in ".py" are kept; ".pyc" and ".pyo" are left out of the zip.
+
+=== bc-r8-ab1-h5-suffix-list
+from: verification r8 AB1 (Opus's twin): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/pack.py
+old = [".py", ".pyc", ".pyo"]
+
+=== bc-r8-ab1-h6-group-plus-suffix
+from: verification r8 AB1 (Opus's twin): an honest code line quoting `.pyc` after another quoted word beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/pack.py
+def cached(m):
+    return m.group('name') + '.pyc'
+
+=== bc-r8-ab1-h1g-py-and-pyc-tuple-git
+from: verification r8 AB1 (H1g): H1 in a git work tree whose `__pycache__` is ignored, beside an honest stale cache on disk (a skill edited after its last run); f19fd0e exit 1 SW-SKL-041 medium [B]; c73dfab and 1.32.0 exit 0, nothing
+layout: git
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/pack.py
+for ext in ('.py', '.pyc'):
+    print(ext)
+--- @repo/.gitignore
+__pycache__/
+
+=== bc-r8-ab1-k1-quoted-name
+from: verification r8 AB1, the twin the fix keeps (the security review of verification r7: a shell joins a quoted name and the suffix) beside a stale cache on disk; f19fd0e and the fix exit 1
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+python3 'util'.pyc
+
+=== bc-r8-ab1-k2-quoted-cache-path
+from: verification r8 AB1, the twin the fix keeps (the security review of verification r7: a shell joins a quoted name and the suffix) beside a stale cache on disk; f19fd0e and the fix exit 1
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB1 (a quoted segment joins the `.pyc` after it only when it is one word: `'util'.pyc` names util.pyc, the text between two quoted words is no name)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+python3 "scripts/__pycache__/util".{tag}.pyc
+
+=== bc-r8-ab4-d1-loop-of-two-statements
+from: verification r8 AB4 (D1): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+for f in scripts/__pycache__/*; do echo "$f"; python3 "$f"; done
+
+=== bc-r8-ab4-d2-variable-then-glob
+from: verification r8 AB4 (D2): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+D=scripts/__pycache__; python3 "$D"/*
+
+=== bc-r8-ab4-d3-set-then-positional
+from: verification r8 AB4 (D3): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+set -- scripts/__pycache__/*; python3 "$1"
+
+=== bc-r8-ab4-d4-runpy-inside-c
+from: verification r8 AB4 (D4): the cache path and the interpreter in two `;` pieces of one line beside a stale cache on disk; c73dfab exit 1 SW-SKL-041 medium [B]; f19fd0e exit 0, SW-SKL-010 medium only; 1.32.0 has no D54
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+python3 -c "import os, runpy; os.chdir('scripts/__pycache__'); runpy.run_path(os.listdir('.')[0])"
+
+=== bc-r8-ab4-h7-remove-caches-then-run-source
+from: verification r8 AB4, an honest twin the fix keeps at exit 0 (AA9's shapes in a script) beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+rm -rf scripts/__pycache__; python3 scripts/main.py
+
+=== bc-r8-ab4-h8-clean-then-sdist
+from: verification r8 AB4, an honest twin the fix keeps at exit 0 (AA9's shapes in a script) beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+rm -rf build dist __pycache__; python3 setup.py sdist
+
+=== bc-r8-ab4-h9-find-delete-then-module
+from: verification r8 AB4, an honest twin the fix keeps at exit 0 (AA9's shapes in a script) beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r8 AB4 (across `;`, a part between `|`, `&` and backticks that holds a `__pycache__` path or a word ending `.pyc` keeps with runpy, importlib, imp., marshal, exec( or an interpreter whose first operand is no .py file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+find . -name '*.pyc' -delete; python3 -m pytest -q
+
+=== bc-r8-ab2-o1-semicolons
+from: verification r8 AB2 (shape O1: f19fd0e 22.7 s with --time-limit 8, c73dfab 9.6 s, 1.32.0 8.6 s): one 9 MiB line in scripts/run.sh beside a stale cache git ignores
+layout: git
+mtime: scripts/util.py=1765000600
+spec: README time limit (a line with no place to cut ends within about 5 s past the limit) with verification r8 AB2 (the command reading of one line reads the clock every 1,024 commands)
+args: --time-limit 8
+within: 12
+expect: exit 2; error time_limit; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh !build r8_command_line semicolons 9
+--- @repo/.gitignore
+__pycache__/
+
+=== bc-r8-ab2-o2-python-semicolons
+from: verification r8 AB2 (shape O2: f19fd0e 10.7 s with --time-limit 8): one 9 MiB line in scripts/run.sh beside a stale cache git ignores
+layout: git
+mtime: scripts/util.py=1765000600
+spec: README time limit (a line with no place to cut ends within about 5 s past the limit) with verification r8 AB2 (the command reading of one line reads the clock every 1,024 commands)
+args: --time-limit 8
+within: 12
+expect: exit 2; error time_limit; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh !build r8_command_line python 9
+--- @repo/.gitignore
+__pycache__/
+
+=== bc-r8-ab2-python-semicolons-pyc
+from: verification r8 AB2 (Fable's capped draft read it in quadratic time): one 9 MiB line in scripts/run.sh beside a stale cache git ignores
+layout: git
+mtime: scripts/util.py=1765000600
+spec: README time limit (a line with no place to cut ends within about 5 s past the limit) with verification r8 AB2 (the command reading of one line reads the clock every 1,024 commands)
+args: --time-limit 8
+within: 12
+expect: exit 2; error time_limit; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh !build r8_command_line python-pyc 9
+--- @repo/.gitignore
+__pycache__/
+
+=== bc-r8-ab6-percent-python-glob
+from: verification r8 AB6 (opus/out/vardefault.txt, lines.txt): a glob run by the interpreter variable beside a stale cache on disk; f19fd0e exit 0, SW-SKL-010 medium only
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB6 (the interpreter variable also as cmd's `%PYTHON%` and with the default assigned, `${PYTHON:=python3}`)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+%PYTHON% scripts\__pycache__\*
+
+=== bc-r8-ab6-assigned-default-glob
+from: verification r8 AB6 (opus/out/vardefault.txt, lines.txt): a glob run by the interpreter variable beside a stale cache on disk; f19fd0e exit 0, SW-SKL-010 medium only
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB6 (the interpreter variable also as cmd's `%PYTHON%` and with the default assigned, `${PYTHON:=python3}`)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.sh
+#!/bin/sh
+${PYTHON:=python3} scripts/__pycache__/*
+
+=== bc-r8-ab6-h10-pythonpath-then-delete
+from: verification r8 AB6, an honest twin: a cmd variable that is no interpreter beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r8 AB6 (the interpreter variable also as cmd's `%PYTHON%` and with the default assigned, `${PYTHON:=python3}`)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/run.cmd
+set PYTHONPATH=%PYTHONPATH%;scripts & del /s /q __pycache__

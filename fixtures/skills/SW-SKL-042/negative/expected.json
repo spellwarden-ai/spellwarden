@@ -1,0 +1,9 @@
+{
+ "findings": [],
+ "drops": [
+  "declared_member",
+  "junk_member",
+  "format_own_file",
+  "plain_archive"
+ ]
+}

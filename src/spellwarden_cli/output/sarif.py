@@ -81,8 +81,11 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
     }
     if finding.rule_id in index:
         result["ruleIndex"] = index[finding.rule_id]
+    if finding.location.member is not None:  # 1.33.0 (skill recall spec 10.5): a finding inside a container
+        result["properties"] = {"member": escape.message(finding.location.member),
+                                **({"member_line": finding.location.member_line} if finding.location.member_line else {})}
     if item.item in instructions:  # a finding of an instruction file says which format it is and when the agent applies it
-        result["properties"] = {"instructions": instructions[item.item]}
+        result.setdefault("properties", {})["instructions"] = instructions[item.item]
     if clients_of is not None:  # `scan --user` (phase 3 batch 2a spec 11.3): the clients whose configuration holds the item
         result.setdefault("properties", {})["clients"] = clients_of.get(item.item, [])
     if item.preset_from is not None:  # 1.18.0: the severity without the preset

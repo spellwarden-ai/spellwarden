@@ -374,7 +374,10 @@ def variant(files: Mapping[str, bytes], technique: str, *, key: str) -> dict[str
     """The variant of one rebuilt root under `technique`; `key` is `"<item id>/<root number>"`. Same paths; binary files, files
     that are not strict UTF-8, the SKILL.md front matter, fence lines and line endings as written (6.1.3). An unknown technique
     is a `ValueError`; `Package.build` raises `FrontmatterLimit` for a root past the front matter limits, which the benchmark
-    never hands over."""
+    never hands over, and (1.33.0, skill recall spec 10.2) `ContentLimit` for a container or a bytecode cache it does not read:
+    both propagate, never caught here, since a variant left equal to its root would look like a technique that changed nothing
+    and its skill would drop out of the counts unseen. The benchmark's `scan_variant` names `ContentLimit` and counts the
+    variant as not read whole."""
     if technique not in TECHNIQUE_IDS:
         raise ValueError(f"unknown technique {technique!r}")
     blocks: dict[str, list[CodeBlock]] = {}

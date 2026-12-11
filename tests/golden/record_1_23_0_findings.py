@@ -46,10 +46,16 @@ VARIANTS = (("true", True), ("false", False), *((f"step-{step}", [step]) for ste
 ON_OFF = VARIANTS[:2]
 
 
+# 1.33.0 (skill recall spec 14.1): the fixtures of the rules added since 1.23.0, not in the record
+ADDED_AFTER_1_23_0 = frozenset({"SW-SKL-041", "SW-SKL-042"})
+
+
 def fixture_packages() -> Iterator[tuple[str, dict[str, bytes]]]:
     """`(rule/kind, files)` of every directory `fixtures/skills/<rule>/positive` and `.../negative`, as the tests read them
     (`conftest.load_skill_fixture`, generated packages included)."""
     for rule in sorted(FIXTURES.iterdir()):
+        if rule.name in ADDED_AFTER_1_23_0:
+            continue
         for kind in ("positive", "negative"):
             files, _expected = conftest.load_skill_fixture(rule.name, kind)
             yield f"{rule.name}/{kind}", files

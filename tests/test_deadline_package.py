@@ -129,6 +129,9 @@ READ_NO_LINE = {
     "SW-SKL-015": "judges the front matter's metadata, which the package parsed when it was built",
     "SW-SKL-031": "judges the front matter's metadata, which the package parsed when it was built",
     "SW-SKL-036": "judges the front matter's `allowed-tools`, and reads lines only to place an entry it flags",
+    # 1.33.0 (skill recall spec 10.1): the build reads the clock before each container; the rule reads fences only for a
+    # container with a reason, and this package holds none
+    "SW-SKL-042": "judges the containers the package read when it was built",
 }
 
 
@@ -193,9 +196,9 @@ def test_a_small_lines_ticks_once_for_each_iteration_and_raises_at_the_deadline(
     clock = Clock()
     meter = meter_with(clock, step=100)
     small = Lines(("echo 1", "echo 2"), meter, "a.md")
-    assert list(small) == ["echo 1", "echo 2"] and meter.pending == 12
-    assert list(small) == ["echo 1", "echo 2"] and meter.pending == 24
-    assert list(Lines((), meter, "a.md")) == [] and meter.pending == 24
+    assert list(small) == ["echo 1", "echo 2"] and meter.pending == 14  # each line weighs one more than its characters (fold 6)
+    assert list(small) == ["echo 1", "echo 2"] and meter.pending == 28
+    assert list(Lines((), meter, "a.md")) == [] and meter.pending == 28
     meter.pending = 90
     list(small)  # reaches the step: the clock is read and the count starts again
     assert meter.pending == 0

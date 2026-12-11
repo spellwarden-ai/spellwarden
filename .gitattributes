@@ -8,3 +8,5 @@ fixtures/community/** -text
 fixtures/frameworks/** -text
 fixtures/dependencies/** -text
 tests/fixtures/guard/** -text
+fixtures/bytecode/** -text
+fixtures/skills/SW-SKL-041/** -text

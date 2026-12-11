@@ -22,7 +22,11 @@ RECORDED_VERSION = "1.20.0"
 # Fixture roots added after 1.20.0: not in the record. None so far: fixtures/fix-guidance (1.21.0) is not a root of
 # `record_1_17_0.ROOT_GLOBS`, so these digests cover the same roots as the tree's.
 # 1.25.0 adds the fixtures of SW-CFG-015.
-ADDED_AFTER_1_20_0: tuple[str, ...] = ("fixtures/config/SW-CFG-015/positive", "fixtures/config/SW-CFG-015/negative")
+# 1.33.0 adds the fixtures of SW-SKL-041 and SW-SKL-042.
+ADDED_IN_1_33_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side}" for number in ("041", "042")
+                                         for side in ("positive", "negative"))
+ADDED_AFTER_1_20_0: tuple[str, ...] = ("fixtures/config/SW-CFG-015/positive", "fixtures/config/SW-CFG-015/negative",
+                                       *ADDED_IN_1_33_0)
 
 
 def _module(name: str, path: Path):

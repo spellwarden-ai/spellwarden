@@ -26,7 +26,9 @@ Anyone can report a miss, a false alarm or a new pattern with an issue form, and
 
 ## Being built now
 
-Nothing at the moment: the next item comes from the list below.
+Engine 1.33.0: two skill rules, for Python bytecode (SW-SKL-041) and disguised archives and documents (SW-SKL-042). Each is measured on a set of its own before it ships. The environment printed, written or sent, and package sources and integrity checks, follow in a later release under their own specification.
+
+In 1.34.0, with those text rules: SW-SKL-002 judges a hidden character by what it can do, not by its code point alone, so a character that only another encoding's bytes make, in any reading, is no longer reported at high by chance; 1.33.0 (owner decision D56) already leaves out, in readings with decoding errors and second readings of files with a byte-order mark only, the signs U+0600 to U+0605, U+06DD and U+070F and a U+034F that is not between two ASCII characters, keeps the rest of SW-SKL-002's character set and says in the evidence which reading a finding stands in. The normalised reading also takes a run of U+FFFD as one space, so text whose spaces are bad bytes is matched by the text rules. Also in 1.34.0: files that are scripts by their whole name (`Makefile`, `Rakefile`, `.bashrc`, `.profile` and the like) and executable files with a shebang under any name are read whatever their first bytes, as script extensions already are in 1.33.0 (they keep 1.32.0's treatment of a binary body in 1.33.0); and the 10 MiB per-file limit is measured against the large honest Office documents the 1.33.0 census found (29 packages, all exit 2 in 1.32.0 as well). SW-SKL-041's source comparison models the constant slices CPython 3.14 and 3.15 fold (`"abcdefghijklmnop"[1:]`); in 1.33.0 an honest cache holding one can be reported for reason B (medium), and none was found in the standard library or the release census.
 
 ## Next
 

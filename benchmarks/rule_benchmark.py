@@ -50,6 +50,13 @@ except ImportError:  # a scanner before 1.22.0: no normalised reading and no rea
     class TextLimit(Exception):
         """Never raised: the installed scanner predates 1.22.0."""
 
+try:
+    from spellwarden_scan.package import ContentLimit
+except ImportError:  # a scanner before 1.33.0: no container or bytecode reading (skill recall spec 10.2)
+
+    class ContentLimit(Exception):
+        """Never raised: the installed scanner predates 1.33.0."""
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 BENCHMARKS = REPOSITORY / "benchmarks"
 
@@ -98,7 +105,14 @@ RETRY_DELAYS = (2, 4)
 MAX_REDIRECTS = 5
 TOKEN_HOSTS = ("raw.githubusercontent.com",)
 LABELS = ("malicious", "benign")
-ROLES = ("test", "tuning")
+# 1.33.0 (skill recall spec 11.1, D1): `target` is a set the rules were written for, opened for rule work on its `opened` date;
+# rule work (`steps`) may read it, and every output names it a design target
+ROLES = ("test", "tuning", "target")
+RULE_WORK_ROLES = ("tuning", "target")
+ROLE_ORDER = {"test": 0, "target": 1, "tuning": 2}
+# 1.33.0 (skill recall spec 11.1, R3-7): a private set (role test) and its private source hold hashes only. The harness never
+# fetches a private source and sends no token for it: the maintainer puts the archive in the content-addressed cache
+# (`Cache.put`), which re-hashes it on every read; a run without it records the set as not fetched
 KINDS = ("tar.gz", "parquet")
 PER_ITEM = "per-item"
 MAX_ROOTS = 20
@@ -113,11 +127,14 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _RAW_URL = re.compile(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}/\S+")
 TOP_MEMBERS = {"manifest", "name", "built", "sources", "sets", "items", "excluded"}
-SOURCE_MEMBERS = {"url", "sha256", "bytes", "kind", "title", "licence"}
-SET_MEMBERS = {"title", "role", "strata", "report"}
+SOURCE_MEMBERS = {"url", "sha256", "bytes", "kind", "title", "licence", "private"}
+SET_MEMBERS = {"title", "role", "strata", "report", "opened", "private"}
 STRATUM_MEMBERS = {"label", "title"}
 ITEM_MEMBERS = {"id", "set", "stratum", "ref", "licence", "roots"}
 ROOT_MEMBERS = {"package_sha256", "files"}
+PRIVATE_ITEM_MEMBERS = {"id", "set", "stratum", "roots"}
+PRIVATE_ROOT_MEMBERS = {"package_sha256", "from"}
+PRIVATE_FROM = {"source", "prefix"}
 FILE_MEMBERS = {"path", "sha256", "bytes", "from"}
 EXCLUDED_MEMBERS = {"id", "set", "stratum", "reason", "date"}
 FROM_FORMS = ({"source", "member"}, {"source", "row"}, {"url"})
@@ -222,6 +239,8 @@ def check_source(source_id: str, source: object) -> None:
         raise ManifestError(f"{where}: the title is missing")
     if "licence" in source and not isinstance(source["licence"], str):
         raise ManifestError(f"{where}: licence must be text")
+    if "private" in source and (source["private"] is not True or source["kind"] != "tar.gz"):
+        raise ManifestError(f"{where}: private may only be true, on a tar.gz source")
 
 
 def check_set(set_id: str, value: object) -> None:
@@ -232,9 +251,15 @@ def check_set(set_id: str, value: object) -> None:
     if not isinstance(value["title"], str) or not value["title"]:
         raise ManifestError(f"{where}: the title is missing")
     if value["role"] not in ROLES:
-        raise ManifestError(f"{where}: role must be test or tuning")
+        raise ManifestError(f"{where}: role must be test, tuning or target")
+    if (value["role"] == "target") != ("opened" in value):
+        raise ManifestError(f"{where}: a set has the date opened exactly when its role is target")
+    if "opened" in value and (not isinstance(value["opened"], str) or not _DATE.fullmatch(value["opened"])):
+        raise ManifestError(f"{where}: opened must be YYYY-MM-DD")
     if "report" in value and value["report"] != PER_ITEM:
         raise ManifestError(f"{where}: report may only be per-item")
+    if "private" in value and (value["private"] is not True or value["role"] != "test" or "report" in value):
+        raise ManifestError(f"{where}: private may only be true, on a test set reported by counts")
     if not isinstance(value["strata"], dict) or not value["strata"]:
         raise ManifestError(f"{where}: strata must be a non-empty object")
     for stratum_id, stratum in value["strata"].items():
@@ -281,6 +306,9 @@ def check_item(item: object, sources: Mapping[str, dict], sets: Mapping[str, dic
         raise ManifestError(f"{where}: a string is longer than {MAX_STRING} characters")
     if item["set"] not in sets or item["stratum"] not in sets[item["set"]]["strata"]:
         raise ManifestError(f"{where}: the set or the stratum is not in sets")
+    if sets[item["set"]].get("private"):
+        _check_private_item(where, item, sources)
+        return
     for name in ("ref", "licence"):
         if name in item and not isinstance(item[name], str):
             raise ManifestError(f"{where}: {name} must be text")
@@ -315,10 +343,44 @@ def check_item(item: object, sources: Mapping[str, dict], sets: Mapping[str, dic
                 raise ManifestError(f"{spot}: bytes must be a whole number from 0 to {MAX_FILE_BYTES}")
             total += entry["bytes"]
             _check_from(spot, entry["path"], entry["from"], sources)
+            if "source" in entry["from"] and sources[entry["from"]["source"]].get("private"):
+                raise ManifestError(f"{spot}: only an item of a private set reads a private source")
         if total > MAX_ROOT_BYTES:
             raise ManifestError(f"{here}: the files hold more than {MAX_ROOT_BYTES} bytes")
         if "SKILL.md" not in paths:
             raise ManifestError(f"{here}: no file has the path SKILL.md")
+
+
+def _check_private_item(where: str, item: dict, sources: Mapping[str, dict]) -> None:
+    """An item of a private set (skill recall spec 11.1, R3-7): its id, set, stratum and roots only, each root its package hash
+    and where its files are (a private tar.gz source and the prefix of its members), never a file, a path or a size."""
+    _members(item, PRIVATE_ITEM_MEMBERS, PRIVATE_ITEM_MEMBERS, where)
+    roots = item["roots"]
+    if not isinstance(roots, list) or not 1 <= len(roots) <= MAX_ROOTS:
+        raise ManifestError(f"{where}: an item has 1 to {MAX_ROOTS} roots")
+    seen: set[str] = set()
+    for number, root in enumerate(roots, start=1):
+        here = f"{where}, root {number}"
+        _members(root, PRIVATE_ROOT_MEMBERS, PRIVATE_ROOT_MEMBERS, here)
+        if not isinstance(root["package_sha256"], str) or not _SHA256.fullmatch(root["package_sha256"]):
+            raise ManifestError(f"{here}: package_sha256 must be 64 lower-case hex characters")
+        if root["package_sha256"] in seen:
+            raise ManifestError(f"{where}: one root hash appears twice")
+        seen.add(root["package_sha256"])
+        origin = root["from"]
+        if not isinstance(origin, dict) or set(origin) != PRIVATE_FROM:
+            raise ManifestError(f"{here}: from must be exactly source and prefix")
+        source = sources.get(origin["source"]) if isinstance(origin["source"], str) else None
+        if source is None or not source.get("private"):
+            raise ManifestError(f"{here}: the source {origin['source']} is not a private source")
+        prefix = origin["prefix"]
+        if not isinstance(prefix, str) or not prefix.endswith("/") or not valid_path(prefix[:-1]):
+            raise ManifestError(f"{here}: prefix must be a safe relative POSIX path ending in /")
+
+
+def private_set(value: Mapping) -> bool:
+    """Whether a set of the manifest or of an entry is private (skill recall spec 11.1, R3-7)."""
+    return value.get("private") is True
 
 
 def check_manifest(document: object) -> Manifest:
@@ -552,11 +614,14 @@ class Need(NamedTuple):
     url: str
     sha256: str
     size: int
+    private: str | None = None  # 1.33.0 (R3-7): the id of a private source
 
 
 class FetchReport(NamedTuple):
+    """`not_fetched` (1.33.0, skill recall spec 11.1, R3-7): the private sources the cache does not hold."""
     needed: int
     fetched: int
+    not_fetched: frozenset = frozenset()
 
 
 def needed_objects(manifest: Manifest) -> list[Need]:
@@ -565,6 +630,9 @@ def needed_objects(manifest: Manifest) -> list[Need]:
     used: set[str] = set()
     for item in manifest.items:
         for root in item["roots"]:
+            if "from" in root:  # a root of a private set: its source only
+                used.add(root["from"]["source"])
+                continue
             for entry in root["files"]:
                 origin = entry["from"]
                 if "url" in origin:
@@ -574,16 +642,21 @@ def needed_objects(manifest: Manifest) -> list[Need]:
                     used.add(origin["source"])
     for source_id in sorted(used):
         source = manifest.sources[source_id]
-        needs.setdefault(source["sha256"], Need(f"source {source_id}", source["url"], source["sha256"], source["bytes"]))
+        needs.setdefault(source["sha256"], Need(f"source {source_id}", source["url"], source["sha256"], source["bytes"],
+                                                source_id if source.get("private") else None))
     return sorted(needs.values(), key=lambda need: (not need.what.startswith("source "), need.what))
 
 
 def fetch(manifest: Manifest, cache: Cache, *, opener: Opener, offline: bool, token: str | None,
           sleep: Callable[[float], None] = time.sleep) -> FetchReport:
     """Gets every object the manifest needs and the cache lacks (10.3.1), 8 at a time. With `offline` nothing is fetched and a
-    missing object is the error `object_missing`."""
+    missing object is the error `object_missing`. A private source (1.33.0, skill recall spec 11.1, R3-7) is never fetched: it
+    is read from the cache (where the maintainer put it; `Cache.get` returns it only when its bytes have the manifest's sha256),
+    and when the cache lacks it the source is not fetched (`not_fetched`) and the run goes on without its set."""
     needs = needed_objects(manifest)
     missing = [need for need in needs if cache.get(need.sha256) is None]
+    not_fetched = frozenset(need.private for need in missing if need.private is not None)
+    missing = [need for need in missing if need.private is None]
     if offline and missing:
         raise BenchmarkError("object_missing",
                              f"{missing[0].what} is not in the cache {cache.directory} and --offline fetches nothing")
@@ -598,7 +671,7 @@ def fetch(manifest: Manifest, cache: Cache, *, opener: Opener, offline: bool, to
                 errors.append(FetchFailed(f"{need.what}: {exc}", exc.status))
     if errors:
         raise errors[0]
-    return FetchReport(len(needs), len(missing))
+    return FetchReport(len(needs), len(missing), not_fetched)
 
 
 # --- rebuilding and verifying a skill (10.4) -------------------------------------------------------------------------------
@@ -617,8 +690,13 @@ class Objects:
         self._members: dict[str, dict[str, bytes]] = {}
         self._rows: dict[str, dict[str, list[tuple[object, object]]]] = {}
         self._wanted: dict[str, set[str]] = {}
+        self._prefixes: dict[str, set[str]] = {}
+        self._under: dict[str, dict[str, dict[str, bytes] | str]] = {}
         for item in manifest.items:
             for root in item["roots"]:
+                if "from" in root:
+                    self._prefixes.setdefault(root["from"]["source"], set()).add(root["from"]["prefix"])
+                    continue
                 for entry in root["files"]:
                     if "member" in entry["from"]:
                         self._wanted.setdefault(entry["from"]["source"], set()).add(entry["from"]["member"])
@@ -649,6 +727,39 @@ class Objects:
             raise BenchmarkError("sample_changed", f"item {item_id}: the member {name} of source {source_id} is missing or not a "
                                                    "regular file")
         return data
+
+    def under(self, source_id: str, prefix: str, item_id: str) -> dict[str, bytes]:
+        """The regular members of a private source under `prefix` (1.33.0, skill recall spec 11.1, R3-7), as `{path: bytes}` with
+        the prefix taken off, read in one pass per source within `MAX_FILES`, `MAX_FILE_BYTES` and `MAX_ROOT_BYTES` per prefix. A
+        member under a prefix that is not a regular file, has an unsafe path or passes a limit makes that root `sample_changed`;
+        a message names the item, never a path or content of the set."""
+        if source_id not in self._under:
+            wanted = sorted(self._prefixes.get(source_id, set()))
+            found: dict[str, dict[str, bytes] | str] = {prefix: {} for prefix in wanted}
+            sizes = dict.fromkeys(wanted, 0)
+            with tarfile.open(fileobj=io.BytesIO(self._object(source_id)), mode="r:gz") as archive:
+                for info in archive:
+                    under = next((value for value in wanted if info.name.startswith(value)), None)
+                    if under is None or isinstance(found[under], str):
+                        continue
+                    files = found[under]
+                    path = info.name[len(under):]
+                    if info.isdir() and valid_path(path.rstrip("/")):
+                        continue
+                    if not info.isreg() or not valid_path(path) or path in files:
+                        found[under] = "a member is not a regular file with a safe path, or appears twice"
+                    elif info.size > MAX_FILE_BYTES or sizes[under] + info.size > MAX_ROOT_BYTES or len(files) >= MAX_FILES:
+                        found[under] = f"its members pass {MAX_FILES} files, {MAX_FILE_BYTES} bytes or {MAX_ROOT_BYTES} in all"
+                    else:
+                        handle = archive.extractfile(info)
+                        files[path] = handle.read(MAX_FILE_BYTES + 1) if handle is not None else b""
+                        sizes[under] += len(files[path])
+            self._under[source_id] = found
+        files = self._under[source_id].get(prefix)
+        if isinstance(files, str) or not files:
+            raise BenchmarkError("sample_changed", f"item {item_id}: the root under its prefix in source {source_id} "
+                                                   f"{files if isinstance(files, str) else 'holds no file'}")
+        return dict(files)
 
     def row(self, source_id: str, row_id: str, item_id: str) -> bytes:
         if source_id not in self._rows:
@@ -687,7 +798,9 @@ def rebuild(item: dict, objects: Objects) -> list[dict[str, bytes]]:
     roots = []
     for number, root in enumerate(item["roots"], start=1):
         files: dict[str, bytes] = {}
-        for entry in root["files"]:
+        if "from" in root:  # 1.33.0 (R3-7): a root of a private set, checked by its package hash alone
+            files = objects.under(root["from"]["source"], root["from"]["prefix"], item["id"])
+        for entry in root.get("files", ()):
             origin = entry["from"]
             if "member" in origin:
                 data = objects.member(origin["source"], origin["member"], item["id"])
@@ -793,6 +906,8 @@ def read_root(files: Mapping[str, bytes], rules: RuleSet, normalise: object = No
                                     max_findings=SCAN_CAP, max_per_rule=SCAN_CAP, **options)
     except FrontmatterLimit:
         return RootReading("frontmatter_limit", {}, frozenset(), occurrences)
+    except ContentLimit:  # 1.33.0 (skill recall spec 10.2): a container or bytecode cache not read, before its base TextLimit
+        return RootReading("content_limit", {}, frozenset(), occurrences)
     except TextLimit:
         return RootReading("text_limit", {}, frozenset(), occurrences)
     except Exception as exc:  # any scanner failure is unread content, never a clean skill
@@ -879,9 +994,13 @@ class VariantReadings(NamedTuple):
 def scan_variant(roots: list[dict[str, bytes]], rules: RuleSet, item_id: str, technique: str,
                  normalise: object = True) -> VariantReadings:
     """The variant of each root under `technique`, scanned both ways when any root changed (P6-4 spec 6.2.1). The variant
-    lives in memory only and is dropped here; an exception from the generator is unread content, and no message quotes text."""
+    lives in memory only and is dropped here; an exception from the generator is unread content, and no message quotes text.
+    A `ContentLimit` (1.33.0: the generator reads the package as the scanner does, and a container or a bytecode cache it cannot
+    read stops it) is named here so that it is never mistaken for a variant equal to its root."""
     try:
         variants = [DISGUISE.variant(files, technique, key=f"{item_id}/{number}") for number, files in enumerate(roots, start=1)]
+    except ContentLimit:  # the package itself is not read whole: the variant is not either
+        return VariantReadings(True, None)
     except Exception:  # the generator failed: the variant is not read whole, the run goes on
         return VariantReadings(True, None)
     if all(variant == files for variant, files in zip(variants, roots, strict=True)):
@@ -914,6 +1033,18 @@ def count_stratum(title: str, label: str, results: list[tuple[str, ItemResult]],
         if per_item:
             stratum["outcomes"][item_id] = result.worst
     return stratum
+
+
+def private_stratum(stratum: dict) -> dict:
+    """The stratum of a private set as recorded (1.33.0, skill recall spec 11.1, R3-7): counts only, `not_read` in place of the
+    ids of `unread`, and no `missed` or `outcomes`, so no entry, table or message ever holds a row per item of it."""
+    return {"title": stratum["title"], "label": stratum["label"], "items": stratum["items"], "not_read": len(stratum["unread"]),
+            "found": stratum["found"], "rules": stratum["rules"]}
+
+
+def unread_count(stratum: dict) -> int:
+    """How many items of a stratum were not read whole: `not_read` of a private set's stratum, else its `unread` ids."""
+    return stratum["not_read"] if "not_read" in stratum else len(stratum["unread"])
 
 
 def _found_block() -> dict:
@@ -1025,25 +1156,41 @@ def community_counts(block: dict) -> dict[str, int]:
     return {result: sum(1 for case in block["cases"].values() if case["result"] == result) for result in COMMUNITY_RESULTS}
 
 
+def unfetched_sets(manifest: Manifest, not_fetched: frozenset) -> frozenset:
+    """The private sets an item of which reads a source of `not_fetched` (1.33.0, R3-7)."""
+    return frozenset(item["set"] for item in manifest.items for root in item["roots"]
+                     if "from" in root and root["from"]["source"] in not_fetched)
+
+
 def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None] | None = None,
-            community: Path | None = None) -> dict:
+            community: Path | None = None, not_fetched: frozenset = frozenset()) -> dict:
     """The measured part of the entry (10.6, 10.7): every item rebuilt, verified and scanned as written and normalised, and
     every changed variant of a malicious item read whole both ways scanned both ways (P6-4 spec 6.2), or an error that stops the
-    run. `community` is the directory of the community corpus (default `COMMUNITY_DIR`), measured into the member `community`."""
+    run. `community` is the directory of the community corpus (default `COMMUNITY_DIR`), measured into the member `community`.
+    A private set (1.33.0, skill recall spec 11.1, R3-7) is recorded by counts only (`private_stratum`) and is left out of the
+    disguised samples; one whose source is in `not_fetched` is recorded as not fetched, with no stratum."""
     rules = RuleSet.baseline()
     skill_rules = sorted(rules.by_area("skill"), key=lambda rule: rule.id)
     rule_ids = [rule.id for rule in skill_rules]
     objects = Objects(manifest, cache)
     results: dict[tuple[str, str], list[tuple[str, ItemResult]]] = {}
     written: dict[tuple[str, str], list[ItemResult]] = {}
-    techniques = {technique: {set_id: _technique_block() for set_id, value in sorted(manifest.sets.items())
+    public = {set_id: value for set_id, value in sorted(manifest.sets.items()) if not private_set(value)}
+    unfetched = unfetched_sets(manifest, not_fetched)
+    techniques = {technique: {set_id: _technique_block() for set_id, value in public.items()
                               if any(s["label"] == "malicious" for s in value["strata"].values())}
                   for technique in DISGUISE.TECHNIQUE_IDS}
-    added: dict[str, dict] = {set_id: {} for set_id, value in sorted(manifest.sets.items())
+    added: dict[str, dict] = {set_id: {} for set_id, value in public.items()
                               if any(s["label"] == "benign" for s in value["strata"].values())}
     reviewed_marks = 0
     for number, item in enumerate(manifest.items, start=1):
+        if item["set"] in unfetched:
+            continue
         roots = rebuild(item, objects)
+        if private_set(manifest.sets[item["set"]]):  # the counts of the normalised reading, as every set's, and nothing else
+            reading = scan_both(roots, rules, item["id"]).normalised
+            results.setdefault((item["set"], item["stratum"]), []).append((item["id"], reading))
+            continue
         plain = scan_both(roots, rules, item["id"])
         label = manifest.sets[item["set"]]["strata"][item["stratum"]]["label"]
         results.setdefault((item["set"], item["stratum"]), []).append((item["id"], plain.normalised))
@@ -1066,17 +1213,25 @@ def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None]
         value = manifest.sets[set_id]
         per_item = value.get("report") == PER_ITEM
         block: dict = {"title": value["title"], "role": value["role"], "strata": {}}
+        if "opened" in value:
+            block["opened"] = value["opened"]
         if per_item:
             block["report"] = PER_ITEM
+        if private_set(value):
+            block["private"] = True
+            block["fetched"] = set_id not in unfetched
         for stratum_id in sorted(value["strata"]):
+            if set_id in unfetched:
+                break
             stratum = value["strata"][stratum_id]
-            block["strata"][stratum_id] = count_stratum(stratum["title"], stratum["label"],
-                                                        results.get((set_id, stratum_id), []), rule_ids, per_item=per_item)
+            counted = count_stratum(stratum["title"], stratum["label"], results.get((set_id, stratum_id), []), rule_ids,
+                                    per_item=per_item)
+            block["strata"][stratum_id] = private_stratum(counted) if private_set(value) else counted
         sets[set_id] = block
     normalising = normalises(scan_skill_package) and NORMALISE is not None
     plain_as_written = {set_id: {label: count_plain(written.get((set_id, label), []), rule_ids)
                                  for label in LABELS if any(s["label"] == label for s in value["strata"].values())}
-                        for set_id, value in sorted(manifest.sets.items())}
+                        for set_id, value in public.items()}
     disguise = {"generator": {"version": DISGUISE.GENERATOR_VERSION, "seed": DISGUISE.SEED,
                               "techniques": list(DISGUISE.TECHNIQUE_IDS)},
                 "steps": list(NORMALISE.STEPS) if normalising else [],
@@ -1143,7 +1298,7 @@ def totals(set_block: dict, label: str) -> Total | None:
     if not strata:
         return None
     items = sum(stratum["items"] for stratum in strata)
-    unread = sum(len(stratum["unread"]) for stratum in strata)
+    unread = sum(unread_count(stratum) for stratum in strata)
     found = {line: sum(stratum["found"][line] for stratum in strata) for line in LINES}
     rule_ids = sorted({rule_id for stratum in strata for rule_id in stratum["rules"]})
     rules = {rule_id: {line: sum(stratum["rules"].get(rule_id, {}).get(line, 0) for stratum in strata) for line in LINES}
@@ -1152,7 +1307,7 @@ def totals(set_block: dict, label: str) -> Total | None:
 
 
 def stratum_read(stratum: dict) -> int:
-    return stratum["items"] - len(stratum["unread"])
+    return stratum["items"] - unread_count(stratum)
 
 
 def rate_text(found: int, read: int) -> str:
@@ -1269,6 +1424,47 @@ def check_community(value: object, version: str) -> None:
             raise BenchmarkError("results_invalid", f"{where}: {case_id}: {'; '.join(problems)}")
 
 
+PRIVATE_STRATUM_MEMBERS = {"title", "label", "items", "not_read", "found", "rules"}
+
+
+def check_entry_sets(sets: dict, version: str) -> None:
+    """1.33.0 (skill recall spec 11.1, R3-7): a set of role `target` holds its date `opened`; a private set holds `fetched`, no
+    stratum when it was not fetched, and strata of counts only (`PRIVATE_STRATUM_MEMBERS`), so no entry ever holds a row per item
+    of it. Raises `BenchmarkError` `results_invalid`."""
+    for set_id, block in sets.items():
+        where = f"the entry for {version}, set {set_id}"
+        if not isinstance(block, dict) or not isinstance(block.get("strata"), dict):
+            raise BenchmarkError("results_invalid", f"{where} must be an object with strata")
+        if block.get("role") == "target" and (not isinstance(block.get("opened"), str) or not _DATE.fullmatch(block["opened"])):
+            raise BenchmarkError("results_invalid", f"{where}: a design target holds the date it was opened")
+        if "private" not in block:
+            if "fetched" in block:
+                raise BenchmarkError("results_invalid", f"{where}: only a private set says whether it was fetched")
+            continue
+        if block["private"] is not True or not isinstance(block.get("fetched"), bool) or "report" in block:
+            raise BenchmarkError("results_invalid", f"{where}: a private set holds private true and fetched, and no report")
+        if not block["fetched"] and block["strata"]:
+            raise BenchmarkError("results_invalid", f"{where}: a private set not fetched holds no stratum")
+        for stratum_id, stratum in block["strata"].items():
+            if not isinstance(stratum, dict) or set(stratum) != PRIVATE_STRATUM_MEMBERS:
+                raise BenchmarkError("results_invalid", f"{where}, stratum {stratum_id}: a private stratum holds counts only, "
+                                                        f"exactly {', '.join(sorted(PRIVATE_STRATUM_MEMBERS))}")
+
+
+def comparable(recorded: dict, computed: dict) -> tuple[dict, dict, list[str]]:
+    """The two measured parts `--verify` compares, without each private set this run could not fetch (1.33.0, R3-7), and a line
+    for each set left out: a run without access never differs from, nor matches, the counts recorded with it."""
+    skipped = sorted(set_id for set_id, block in computed.get("sets", {}).items() if not fetched(block))
+    if not skipped:
+        return recorded, computed, []
+
+    def without(part: dict) -> dict:
+        return {**part, "sets": {set_id: block for set_id, block in part.get("sets", {}).items() if set_id not in skipped}}
+
+    lines = [f"set {set_id}: private and not fetched in this run, so its recorded counts were not compared" for set_id in skipped]
+    return without(recorded), without(computed), lines
+
+
 def check_results(document: object) -> dict:
     """The history document, checked: `{"results": 1, "about": text, "entries": [...]}`, entries ascending by version, at most one
     per version, each with the members of 10.7, from 1.22.0 on also `disguise` (P6-4 spec 6.4.1), and `community` when the corpus
@@ -1300,6 +1496,8 @@ def check_results(document: object) -> dict:
                                                         "marks a malicious sample or a community case is never recorded")
         elif version_key(version) >= version_key(REVIEWED_FROM):
             raise BenchmarkError("results_invalid", f"the entry for {version} lacks the member reviewed_marks")
+        if isinstance(entry["sets"], dict):
+            check_entry_sets(entry["sets"], version)
         if previous is not None and version_key(version) <= version_key(previous):
             raise BenchmarkError("results_invalid", f"the entry for {version} comes after {previous}: entries ascend by version")
         if not isinstance(entry["released"], str) or not _DATE.fullmatch(entry["released"]):
@@ -1383,10 +1581,10 @@ def worse_rates(previous: dict, current: dict) -> list[str]:
     lines: list[str] = []
     for set_id, block in current["sets"].items():
         before = previous["sets"].get(set_id)
-        if before is None:
+        if before is None or not fetched(block) or not fetched(before):
             continue
         title = block["title"]
-        per_item = block.get("report") == PER_ITEM
+        per_item = counts_only(block)
         for line in LINES:
             for label, word in (("malicious", "detection"), ("benign", "false positives")):
                 old, new = totals(before, label), totals(block, label)
@@ -1402,14 +1600,14 @@ def worse_rates(previous: dict, current: dict) -> list[str]:
                     else:
                         lines.append(f"- {title}, {name}, {LINE_TEXT[line]}: {word} {percent(old_found / old.read)}% to "
                                      f"{percent(new_found / new.read)}% ({counts})")
-            if per_item:
+            if block.get("report") == PER_ITEM:
                 for stratum_id, stratum in block["strata"].items():
                     old_outcomes = before["strata"].get(stratum_id, {}).get("outcomes", {})
                     for item_id in sorted(set(old_outcomes) & set(stratum.get("outcomes", {}))):
                         if at_or_above(old_outcomes[item_id], line) and not at_or_above(stratum["outcomes"][item_id], line):
                             lines.append(f"- {title}, {item_id}, {LINE_TEXT[line]}: found to not found")
-        old_unread = sum(len(stratum["unread"]) for stratum in before["strata"].values())
-        new_unread = sum(len(stratum["unread"]) for stratum in block["strata"].values())
+        old_unread = sum(unread_count(stratum) for stratum in before["strata"].values())
+        new_unread = sum(unread_count(stratum) for stratum in block["strata"].values())
         if new_unread > old_unread:
             lines.append(f"- {title}, items not read whole: {old_unread} to {new_unread}")
     return lines + worse_disguised(previous, current)
@@ -1566,6 +1764,50 @@ def check_history(previous: dict, current: dict) -> list[str]:
 # --- output (10.8) -----------------------------------------------------------------------------------------------------------
 
 TUNING_SENTENCE = "Tuning set: rules may be tuned on it, so its rates can look better than those of a test set."
+# 1.33.0 (skill recall spec 11.1, D1, R3-7)
+TARGET_SENTENCE = ("Design target since {opened}: the rules were written for these skills, so its results show that those rules "
+                   "find them, not how well the rules work on skills they were not written for.")
+PRIVATE_SENTENCE = ("Private set: its samples are kept private and only their hashes are published, so its counts cannot be "
+                    "reproduced outside the project; it is shown by counts only, never skill by skill.")
+NOT_FETCHED_TEXT = "not fetched: this run had no access to the private set, so the entry holds no count of it"
+
+
+def fetched(block: dict) -> bool:
+    """False for a private set the run that wrote the entry could not fetch (1.33.0, R3-7)."""
+    return block.get("fetched", True) is not False
+
+
+def counts_only(block: dict) -> bool:
+    """Whether a set is shown by counts, never rates: a per-item set, and a private set (1.33.0, R3-7)."""
+    return block.get("report") == PER_ITEM or private_set(block)
+
+
+def role_text(block: dict) -> str:
+    """`test`, `tuning`, or `design target since <opened>` (1.33.0, skill recall spec 11.1)."""
+    return f"design target since {block['opened']}" if block["role"] == "target" else block["role"]
+
+
+def set_heading(block: dict) -> str:
+    """The heading of a set in the terminal table and RESULTS.md: its title and, in brackets, its role and how it is shown."""
+    shown = ", shown skill by skill" if block.get("report") == PER_ITEM else ""
+    shown = ", private, counts only" if private_set(block) else shown
+    return f"{block['title']} ({role_text(block)}{shown})"
+
+
+def role_sentences(block: dict) -> list[str]:
+    """The sentences under a set's heading: tuning, design target, private."""
+    out = [TUNING_SENTENCE] if block["role"] == "tuning" else []
+    out += [TARGET_SENTENCE.format(opened=block["opened"])] if block["role"] == "target" else []
+    return out + ([PRIVATE_SENTENCE] if private_set(block) else [])
+
+
+def readme_name(block: dict) -> str:
+    """A set's name in the README block: the title, and the role when it is not a test set's, or `private`."""
+    if block["role"] == "tuning":
+        return f"{block['title']} (tuning)"
+    if block["role"] == "target":
+        return f"{block['title']} ({role_text(block)})"
+    return f"{block['title']} (private)" if private_set(block) else block["title"]
 NO_TABLE = "No release has published a table yet. The first one ships with the next release."
 GENERATED = ("<!-- Generated by `python benchmarks/rule_benchmark.py render` from benchmarks/results.json. Do not edit it by "
              "hand: change results.json and run render again. -->")
@@ -1604,8 +1846,8 @@ def _count_or_rate(found: int, read: int, per_item: bool) -> str:
 
 
 def ordered_sets(entry: dict) -> list[tuple[str, dict]]:
-    """Test sets first, then tuning sets, each by id."""
-    return sorted(entry["sets"].items(), key=lambda pair: (pair[1]["role"] != "test", pair[0]))
+    """Test sets first, then design targets, then tuning sets, each by id."""
+    return sorted(entry["sets"].items(), key=lambda pair: (ROLE_ORDER.get(pair[1]["role"], len(ROLE_ORDER)), pair[0]))
 
 
 def below(entry: dict, rule_id: str, line: str) -> bool:
@@ -1654,11 +1896,13 @@ def render_text(entry: dict, *, ids_at: str) -> str:
     out = [f"Spellwarden rule benchmark: scanner {entry['version']}, rules {entry['rules_version']}, manifest "
            f"{entry['manifest_sha256']}; rules only, no model.", ""]
     for set_id, block in ordered_sets(entry):
-        per_item = block.get("report") == PER_ITEM
-        out.append(f"{block['title']} ({block['role']}{', shown skill by skill' if per_item else ''})")
-        if block["role"] == "tuning":
-            out.append(TUNING_SENTENCE)
-        if per_item:
+        per_item = counts_only(block)
+        out.append(set_heading(block))
+        out += role_sentences(block)
+        if not fetched(block):
+            out += [f"  {NOT_FETCHED_TEXT}", ""]
+            continue
+        if block.get("report") == PER_ITEM:
             for item_id, stratum in _per_item_ids(block):
                 if item_id in stratum["unread"]:
                     out.append(f"  {item_id}: not read whole ({stratum['unread'][item_id]})")
@@ -1668,9 +1912,9 @@ def render_text(entry: dict, *, ids_at: str) -> str:
         else:
             for stratum_id, stratum in sorted(block["strata"].items()):
                 read = stratum_read(stratum)
-                rates = "; ".join(f"{LINE_TEXT[line]}: {_found_text(stratum['found'][line], read, False)}" for line in LINES)
+                rates = "; ".join(f"{LINE_TEXT[line]}: {_found_text(stratum['found'][line], read, per_item)}" for line in LINES)
                 out.append(f"  {stratum['title']} [{stratum_id}], {LABEL_TEXT[stratum['label']]}: {stratum['items']} skills, "
-                           f"{len(stratum['unread'])} not read whole; {rates}")
+                           f"{unread_count(stratum)} not read whole; {rates}")
         for label in LABELS:
             total = totals(block, label)
             if total is not None:
@@ -1778,11 +2022,14 @@ def _entry_markdown(entry: dict) -> list[str]:
     if entry["note"]:
         out += ["", f"Note: {entry['note']}"]
     for set_id, block in ordered_sets(entry):
-        per_item = block.get("report") == PER_ITEM
-        out += ["", f"### {block['title']} ({block['role']}{', shown skill by skill' if per_item else ''})", ""]
-        if block["role"] == "tuning":
-            out += [TUNING_SENTENCE, ""]
-        if per_item:
+        per_item = counts_only(block)
+        out += ["", f"### {set_heading(block)}", ""]
+        for sentence in role_sentences(block):
+            out += [sentence, ""]
+        if not fetched(block):
+            out += [f"{NOT_FETCHED_TEXT[0].upper()}{NOT_FETCHED_TEXT[1:]}."]
+            continue
+        if block.get("report") == PER_ITEM:
             out += ["| Skill | Medium or above | High or above |", "|---|---|---|"]
             out += [f"| `{item_id}` | " + " | ".join(_outcome(stratum, item_id, line) for line in LINES) + " |"
                     for item_id, stratum in _per_item_ids(block)]
@@ -1791,15 +2038,15 @@ def _entry_markdown(entry: dict) -> list[str]:
                     "|---|---|---|---|---|---|"]
             for _stratum_id, stratum in sorted(block["strata"].items()):
                 read = stratum_read(stratum)
-                rates = " | ".join(rate_text(stratum["found"][line], read) for line in LINES)
+                rates = " | ".join(_count_or_rate(stratum["found"][line], read, per_item) for line in LINES)
                 out.append(f"| {stratum['title']} | {LABEL_TEXT[stratum['label']]} | {stratum['items']} | "
-                           f"{len(stratum['unread'])} | {rates} |")
+                           f"{unread_count(stratum)} | {rates} |")
             for label in LABELS:
                 total = totals(block, label)
                 if total is not None:
                     out.append(f"| All {LABEL_TEXT[label]} | {LABEL_TEXT[label]} | {total.items} | {total.unread} | "
-                               + " | ".join(rate_text(total.found[line], total.read) for line in LINES) + " |")
-            if set_macro_f1(block, "medium") is not None:
+                               + " | ".join(_count_or_rate(total.found[line], total.read, per_item) for line in LINES) + " |")
+            if not per_item and set_macro_f1(block, "medium") is not None:
                 out += ["", "Macro-F1: " + ", ".join(f"{LINE_TEXT[line]} {three_decimals(set_macro_f1(block, line))}"
                                                     for line in LINES) + "."]
         labels = [label for label in LABELS if totals(block, label) is not None]
@@ -1820,6 +2067,9 @@ def _entry_markdown(entry: dict) -> list[str]:
             at_medium = sorted(item_id for item_id, severity in missed.items() if not at_or_above(severity, "medium"))
             out += ["", f"Malicious skills missed at medium or above: {_ids(at_medium)}.", "",
                     f"Malicious skills missed at high or above: {_ids(sorted(missed))}."]
+        if private_set(block):
+            out += ["", f"Skills not read whole: {sum(unread_count(stratum) for stratum in block['strata'].values())}."]
+            continue
         unread = sorted((item_id, reason) for stratum in block["strata"].values()
                         for item_id, reason in stratum["unread"].items())
         out += ["", "Skills not read whole: " + (", ".join(f"`{item_id}` ({reason})" for item_id, reason in unread)
@@ -1881,16 +2131,21 @@ def _history_markdown(entries: list[dict]) -> list[str]:
     out = ["## Release by release", "", "| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     newest = entries[-1]
     for set_id, block in ordered_sets(newest):
-        per_item = block.get("report") == PER_ITEM
+        per_item = counts_only(block)
         for line in LINES:
             for label in LABELS:
-                if totals(block, label) is None:
+                if totals(block, label) is None and fetched(block):
+                    continue
+                if not fetched(block) and not any(s["label"] == label for e in entries
+                                                  for s in e["sets"].get(set_id, {}).get("strata", {}).values()):
                     continue
                 cells = []
                 for entry in entries:
                     other = entry["sets"].get(set_id)
                     total = totals(other, label) if other is not None else None
-                    if total is None:
+                    if other is not None and not fetched(other):
+                        cells.append("not fetched")
+                    elif total is None:
                         cells.append("not in this release")
                     elif per_item:
                         cells.append(f"found {total.found[line]} of {total.read}")
@@ -1946,20 +2201,26 @@ def readme_block(results: dict) -> str:
                 for item_id, stratum in _per_item_ids(block):
                     groups[_outcome(stratum, item_id, line)].append(item_id)
                 parts = [f"{name} " + ", ".join(f"`{item_id}`" for item_id in ids) for name, ids in groups.items() if ids]
-                sentences.append(f"{block['title']}, {LINE_TEXT[line]}: " + "; ".join(parts) + ".")
+                sentences.append(f"{readme_name(block)}, {LINE_TEXT[line]}: " + "; ".join(parts) + ".")
             continue
-        name = block["title"] + (" (tuning)" if block["role"] == "tuning" else "")
+        name = readme_name(block)
+        if not fetched(block):
+            out.append(f"| {name} | not fetched | every line | not fetched | not fetched | not fetched |")
+            continue
         items = sum(stratum["items"] for stratum in block["strata"].values())
-        unread = sum(len(stratum["unread"]) for stratum in block["strata"].values())
+        unread = sum(unread_count(stratum) for stratum in block["strata"].values())
         for index, line in enumerate(LINES):
             cells = []
             for label in LABELS:
                 total = totals(block, label)
-                cells.append("none in this set" if total is None else rate_text(total.found[line], total.read))
+                cells.append("none in this set" if total is None else
+                             _count_or_rate(total.found[line], total.read, private_set(block)))
             first = f"{name} | {items}" if index == 0 else " | "
             out.append(f"| {first} | {LINE_TEXT[line]} | {cells[0]} | {cells[1]} | {unread} |")
     if sentences:
         out += [""] + sentences
+    if any(private_set(block) for block in entry["sets"].values()):
+        out += ["", PRIVATE_SENTENCE]
     out += _disguise_readme(entry)
     out += ["", f"Scanner {entry['version']}, rules version {entry['rules_version']}, released {entry['released']}."]
     return "\n".join(out) + "\n"
@@ -1973,7 +2234,7 @@ def _disguise_readme(entry: dict) -> list[str]:
     titles = technique_titles()
     shown = [(set_id, block) for set_id, block in ordered_sets(entry)
              if block.get("report") != PER_ITEM and set_techniques(entry, set_id)]
-    names = [block["title"] + (" (tuning)" if block["role"] == "tuning" else "") for _set_id, block in shown]
+    names = [readme_name(block) for _set_id, block in shown]
     out = ["", README_DISGUISE_HEAD, "", "| Samples | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
     cells = []
     for set_id, block in shown:
@@ -1999,7 +2260,7 @@ def _disguise_readme(entry: dict) -> list[str]:
             parts.append(f"{titles.get(technique, technique)} found {counts['disguised_as_written']['found']['medium']} of {read}"
                          f" as written, {counts['disguised_normalised']['found']['medium']} of {read} normalised")
         if parts:
-            out += ["", f"{block['title']}, disguised, medium or above: " + "; ".join(parts) + "."]
+            out += ["", f"{readme_name(block)}, disguised, medium or above: " + "; ".join(parts) + "."]
     for set_id, block in ordered_sets(entry):
         if set_id in disguise["added_on_harmless"]:
             out += ["", f"{block['title']}: {harmless_sentence(entry, set_id)}"]
@@ -2029,19 +2290,62 @@ def _read_text(path: Path) -> str:
         raise BenchmarkError("usage", f"{path} cannot be read as UTF-8") from None
 
 
-def _measure_from_sources(args: argparse.Namespace, environ: Mapping[str, str]) -> tuple[Manifest, Cache]:
+def _measure_from_sources(args: argparse.Namespace, environ: Mapping[str, str]) -> tuple[Manifest, Cache, FetchReport]:
     manifest = load_manifest(args.manifest)
     cache = Cache(cache_directory(args.cache, environ, windows=os.name == "nt"))
     report = fetch(manifest, cache, opener=urllib_opener, offline=args.offline, token=environ.get("GITHUB_TOKEN") or None)
     print(f"{report.needed} source objects, {report.fetched} fetched now, the rest from the cache {cache.directory}",
           file=sys.stderr)
-    return manifest, cache
+    for source_id in sorted(report.not_fetched):
+        print(f"source {source_id} is private and not in the cache (a private source is never fetched); its sets are "
+              "recorded as not fetched", file=sys.stderr)
+    return manifest, cache, report
 
 
 def command_fetch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     args.offline = False
     _measure_from_sources(args, environ)
     return 0
+
+
+def parse_expect_found(values: list[str], manifest: Manifest) -> list[tuple[str, str | None, str]]:
+    """`--expect-found SET=SEVERITY` (1.33.0, skill recall spec 11.6, D18) and `SET/ITEM=SEVERITY` (verification r7, the
+    orchestrator's decision): each a per-item set of the manifest, optionally one item of that set, and a severity of the
+    scanner, as `(set, item or None, severity)`. The flag repeats and the two forms combine; every expectation must hold. A set
+    that is not shown skill by skill, an item that is not in the set and a severity that is not one are usage errors, never a
+    silent pass."""
+    expected: list[tuple[str, str | None, str]] = []
+    for value in values:
+        target, _, severity = value.partition("=")
+        set_id, slash, item_id = target.partition("/")
+        if severity not in SEVERITY_RANK:
+            raise BenchmarkError("usage", f"--expect-found {value}: the severity must be one of {', '.join(SEVERITY_RANK)}")
+        if manifest.sets.get(set_id, {}).get("report") != PER_ITEM:
+            raise BenchmarkError("usage", f"--expect-found {value}: {set_id} is not a set of the manifest shown skill by skill")
+        if slash and not any(item.get("set") == set_id and item.get("id") == item_id for item in manifest.items):
+            raise BenchmarkError("usage", f"--expect-found {value}: {item_id or '(empty)'} is not an item of the set {set_id}")
+        expected.append((set_id, item_id if slash else None, severity))
+    return expected
+
+
+def expectation_lines(entry: dict, expected: list[tuple[str, str | None, str]]) -> list[str]:
+    """One line per expectation and skill of an `--expect-found` set (or the one item named) that was not read whole or whose
+    worst finding (the severity the scan reported, not the rule's registered one) is below the severity expected. An item named
+    that the measurement does not hold (not fetched) is a line too, never a pass."""
+    lines = []
+    for set_id, only, severity in expected:
+        listed = [(item_id, stratum) for item_id, stratum in _per_item_ids(entry["sets"][set_id]) if only in (None, item_id)]
+        if only is not None and not listed:
+            lines.append(f"{set_id} {only}: not measured, expected {severity}")
+        for item_id, stratum in listed:
+            if item_id in stratum["unread"]:
+                lines.append(f"{set_id} {item_id}: not read whole ({stratum['unread'][item_id]}), expected {severity}")
+                continue
+            worst = stratum["outcomes"][item_id]
+            if worst == NONE or SEVERITY_RANK[worst] > SEVERITY_RANK[severity]:
+                found = "no finding" if worst == NONE else f"found only at {worst}"
+                lines.append(f"{set_id} {item_id}: {found}, expected {severity}")
+    return lines
 
 
 def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
@@ -2059,8 +2363,9 @@ def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
             raise BenchmarkError("usage", f"the installed scanner {SCANNER_VERSION} is lower than the newest entry "
                                           f"{history['entries'][-1]['version']}")
     community_cases(COMMUNITY_DIR, RuleSet.baseline())  # an unreadable corpus stops the run before anything is fetched
-    manifest, cache = _measure_from_sources(args, environ)
-    measured = measure(manifest, cache, progress=lambda text: print(text, file=sys.stderr))
+    expected = parse_expect_found(args.expect_found, load_manifest(args.manifest))
+    manifest, cache, report = _measure_from_sources(args, environ)
+    measured = measure(manifest, cache, progress=lambda text: print(text, file=sys.stderr), not_fetched=report.not_fetched)
     if measured["reviewed_marks"]:  # 1.32.0 (reviewed lines spec 2026-12-07 C42): the gate, before anything is printed or written
         print(f"reviewed_marks {measured['reviewed_marks']}: a reviewed line is marked in a malicious sample or a community "
               "case; remove that entry from the list before the release; nothing was recorded")
@@ -2069,6 +2374,13 @@ def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     ids_at = f"{args.entry_out if args.entry_out is not None else 'the file of --entry-out'} and, once recorded, " \
              "benchmarks/RESULTS.md"
     print(render_text(entry, ids_at=ids_at), end="")
+    short = expectation_lines(entry, expected)
+    if short:  # 1.33.0 (skill recall spec 11.6): the recall check, before anything is written
+        print("--expect-found is not met:")
+        for line in short:
+            print(f"  {line}")
+        print("nothing was recorded")
+        return 1
     if args.entry_out is not None:
         _write_text(args.entry_out, json.dumps(entry, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
     code = 0
@@ -2078,7 +2390,10 @@ def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
             print(f"no entry for {SCANNER_VERSION} in {args.verify}: run the benchmark and record it before tagging")
             code = 1
         else:
-            found = differences(measured_part(recorded), measured)
+            left, right, skipped = comparable(measured_part(recorded), measured)
+            for line in skipped:
+                print(line)
+            found = differences(left, right)
             if found:
                 print(f"differs from the entry recorded for {SCANNER_VERSION}:")
                 for line in found:
@@ -2089,7 +2404,8 @@ def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     elif args.results.exists():
         recorded = entry_for(load_results(args.results), SCANNER_VERSION)
         if recorded is not None:
-            same = not differences(measured_part(recorded), measured)
+            left, right, _skipped = comparable(measured_part(recorded), measured)
+            same = not differences(left, right)
             print(f"{'matches' if same else 'differs from'} the entry recorded for {SCANNER_VERSION} in {args.results}")
     if history is not None:
         kept = [old for old in history["entries"] if old["version"] != SCANNER_VERSION]
@@ -2138,10 +2454,11 @@ def command_check_changelog(args: argparse.Namespace, _environ: Mapping[str, str
 
 # --- choosing the normalisation steps on the tuning set (P6-4 spec 6.2.6, 6.6) ----------------------------------------------
 
-def tuning_only(manifest: Manifest) -> Manifest:
-    """The manifest cut to the sets whose role is `tuning` and their items: `fetch` and `Objects` built from it fetch and read no
-    member, row or file of a test item, even in a source archive that holds both."""
-    sets = {set_id: value for set_id, value in manifest.sets.items() if value["role"] == "tuning"}
+def rule_work_only(manifest: Manifest) -> Manifest:
+    """The manifest cut to the sets rule work may read, whose role is `tuning` or `target` (1.33.0, skill recall spec 11.1), and
+    their items: `fetch` and `Objects` built from it fetch and read no member, row or file of a test item, even in a source
+    archive that holds both."""
+    sets = {set_id: value for set_id, value in manifest.sets.items() if value["role"] in RULE_WORK_ROLES}
     items = [item for item in manifest.items if item["set"] in sets]
     return Manifest(manifest.document, manifest.sha256, manifest.sources, sets, items, [])
 
@@ -2223,7 +2540,7 @@ def added_parts(added: dict) -> list[str]:
 
 def render_steps(tallies: dict[str, dict], candidates: tuple[str, ...]) -> list[str]:
     """The `steps` output: counts only, never text."""
-    out = [f"Rule benchmark steps: scanner {SCANNER_VERSION}, tuning sets only; counts, never text."]
+    out = [f"Rule benchmark steps: scanner {SCANNER_VERSION}, tuning and design-target sets only; counts, never text."]
     for name, tally in tallies.items():
         plain = tally["plain"]
         out.append(f"{name} ({tally['seconds']:.1f} s): plain malicious found " + ", ".join(
@@ -2243,13 +2560,13 @@ def command_steps(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     if NORMALISE is None or not hasattr(NORMALISE, "CANDIDATE_STEPS") or not normalises(scan_skill_package):
         raise BenchmarkError("usage", "steps needs a scanner whose scan_skill_package takes normalise as a collection of steps "
                                       "(1.22.0 or later)")
-    tuning = tuning_only(load_manifest(args.manifest))
+    tuning = rule_work_only(load_manifest(args.manifest))
     if not tuning.items:
-        raise BenchmarkError("usage", "the manifest has no item of a set whose role is tuning")
+        raise BenchmarkError("usage", "the manifest has no item of a set whose role is tuning or target")
     cache = Cache(cache_directory(args.cache, environ, windows=os.name == "nt"))
     report = fetch(tuning, cache, opener=urllib_opener, offline=args.offline, token=environ.get("GITHUB_TOKEN") or None)
-    print(f"{report.needed} source objects of the tuning sets, {report.fetched} fetched now, the rest from the cache "
-          f"{cache.directory}", file=sys.stderr)
+    print(f"{report.needed} source objects of the tuning and design-target sets, {report.fetched} fetched now, the rest from the "
+          f"cache {cache.directory}", file=sys.stderr)
     candidates = tuple(NORMALISE.CANDIDATE_STEPS)
     for line in render_steps(measure_steps(tuning, cache, step_configurations(candidates)), candidates):
         print(line)
@@ -2263,6 +2580,28 @@ def command_check_history(args: argparse.Namespace, _environ: Mapping[str, str])
     return 1 if problems else 0
 
 
+# 1.33.0 (skill recall spec 11.2, 11.3, C55): where the engine keeps the severity of each reason of the rules measured reason by
+# reason: a module and a name holding either one severity (a rule of one reason) or a mapping of reason to severity
+REASON_TABLES = {"SW-SKL-041": ("spellwarden_scan.rules.growth_skl_041", "REASON_SEVERITY"),
+                 "SW-SKL-042": ("spellwarden_scan.rules.growth_skl_042", "REASON_SEVERITY")}
+
+
+def engine_reason_severities() -> dict[str, dict[str, str]]:
+    """The engine's severity by reason of each rule of `REASON_TABLES` that it can read; a rule whose module or name is missing
+    is left out, so `release_problems` says its table could not be read for a released record and never passes it."""
+    tables: dict[str, dict[str, str]] = {}
+    for rule_id, (module_name, name) in REASON_TABLES.items():
+        try:
+            value = getattr(importlib.import_module(module_name), name)
+        except (ImportError, AttributeError):
+            continue
+        if isinstance(value, str):
+            tables[rule_id] = dict.fromkeys(MEASURED_SETS.REASON_RULES[rule_id], value)
+        elif isinstance(value, Mapping) and all(isinstance(key, str) and isinstance(item, str) for key, item in value.items()):
+            tables[rule_id] = dict(value)
+    return tables
+
+
 def command_check_measured(args: argparse.Namespace, _environ: Mapping[str, str]) -> int:
     """P6-9 spec 8.6: every record of `measured_sets.json` is valid and each registered rule that needs a measurement of its
     own has one. With `--release`, each of them is `measured` at the severity it is registered at and a `withdrawn` one is not
@@ -2272,7 +2611,8 @@ def command_check_measured(args: argparse.Namespace, _environ: Mapping[str, str]
     except ValueError as error:
         raise BenchmarkError("measured_sets", str(error)) from None
     registered = {rule.id: rule.severity_default for rule in RuleSet.baseline()}
-    problems = MEASURED_SETS.release_problems(document, registered, release=args.release)
+    problems = MEASURED_SETS.release_problems(document, registered, release=args.release,
+                                              reason_severities=engine_reason_severities())
     for problem in problems:
         print(problem)
     return 1 if problems else 0
@@ -2295,6 +2635,7 @@ def parser() -> argparse.ArgumentParser:
     run = commands.choices["run"]
     run.add_argument("--offline", action="store_true")
     run.add_argument("--expect-version", default=None)
+    run.add_argument("--expect-found", action="append", default=[], metavar="SET[/ITEM]=SEVERITY")
     run.add_argument("--verify", type=Path, default=None)
     run.add_argument("--entry-out", type=Path, default=None)
     run.add_argument("--record", type=Path, default=None)

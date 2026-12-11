@@ -14,7 +14,7 @@ from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
-from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, split_in_tests
+from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, member_text, split_in_tests
 
 _VERDICT = {0: "passed", 2: "incomplete: see the errors above"}
 
@@ -235,7 +235,8 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
                 accepted = f" (accepted: {terminal(rf.baseline['reason'])})" if rf.suppressed and rf.baseline else ""
             moved = (f" ({presets.change_words(rf.preset_from, f.severity, report.preset['name'])})"
                      if rf.preset_from is not None and report.preset is not None else "")
-            lines.append(f"  {f.severity} {f.rule_id} {terminal(f.location.path)}:{line} {terminal(f.title)}{moved}{accepted}")
+            lines.append(f"  {f.severity} {f.rule_id} {terminal(f.location.path)}:{line}{terminal(member_text(f.location))} "
+                         f"{terminal(f.title)}{moved}{accepted}")
             if rf.accepted_by_review:
                 lines.append(f"    {terminal(f.reviewed.note)}")
             note = lowered_note(f, rf.suppressed)

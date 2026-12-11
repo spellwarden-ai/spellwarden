@@ -5,6 +5,7 @@ file). Only skill packages and configuration documents are read (plan P12)."""
 from __future__ import annotations
 
 import bisect
+import functools
 import ntpath
 import os
 import posixpath
@@ -31,7 +32,7 @@ from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_va
 from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import framework_code, instruction_files, manifest_files, paths, userdocs
-from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet
+from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
 SKILL_FILE = "SKILL.md"
@@ -75,6 +76,10 @@ class Item:
     # Written only when set, so a repository report is byte-identical to 1.13.0's.
     clients: tuple[str, ...] = ()
     scope: str | None = None
+    # 1.33.0 (skill recall spec 10.6): skills only, the files of the package that are on disk (R-SHIP) and the files the listing
+    # of 1.32.0 did not list (judged, never hashed). Written only when not zero, so every other report is as 1.32.0 wrote it.
+    on_disk: int = 0
+    unlisted: int = 0
 
     def to_dict(self) -> dict:
         data = {"kind": self.kind, "path": self.path, "name": self.name, "plugin": self.plugin}
@@ -84,6 +89,10 @@ class Item:
             data["clients"] = list(self.clients)
         if self.scope is not None:
             data["scope"] = self.scope
+        if self.on_disk:
+            data["on_disk"] = self.on_disk
+        if self.unlisted:
+            data["unlisted"] = self.unlisted
         return data
 
 
@@ -111,6 +120,14 @@ class SkillPackage:
     # 1.30.1 (engine 1.30.1 spec 5.1.4): for each accepted directory link of `links`, the directory of the file set it names,
     # both scan-root paths (`_Resolution.directory`); `skill_identity.skill_hashes` folds them into the identity
     directories: dict[str, str] = field(default_factory=dict, hash=False)
+    # 1.33.0 (skill recall spec 7.9, 10.6): the `.pyc` files the listing of 1.32.0 did not list (`FileSet.caches`), judged by the
+    # engine and never hashed: not in `files`, so the lock, the identity and the connected gate read what they read in 1.32.0.
+    # `on_disk`: the paths of `files` and `caches` that are on disk (spec 3, R-SHIP)
+    caches: dict[str, bytes] = field(default_factory=dict, hash=False)
+    on_disk: frozenset[str] = frozenset()
+    # 1.33.0 (owner decision D42): the modification time on disk, whole seconds, of the source of each on-disk cache
+    # (`files.source_times`), handed to the engine as `source_times`
+    source_times: dict[str, int] = field(default_factory=dict, hash=False)
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""
@@ -121,6 +138,10 @@ class SkillPackage:
         if self.variant is None:
             return self.files
         return {self.engine_key() if path == self.variant else path: content for path, content in self.files.items()}
+
+    def judged_files(self) -> dict[str, bytes]:
+        """1.33.0: what `scan_skill_package` judges: `engine_files()` and the unlisted caches (passed as `unlisted`)."""
+        return {**self.engine_files(), **self.caches}
 
     def engine_executable(self) -> frozenset[str]:
         if self.variant is None or self.variant not in self.executable:
@@ -1356,7 +1377,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         manifest = builder.documents.get(_join(directory, ".claude-plugin/plugin.json"))
         if manifest is not None:
             _follow_references(builder, manifest, "" if directory == "." else directory, name)
-    skills = _skills(builder, plugin_dirs)
+    skills = _skills(builder, plugin_dirs, deadline)
     # A local plugin whose directory holds no file of the set is listed and locked by its source only; one over the
     # package limits is an item error and is not read whole, like a skill (r0:F8).
     dirs: list[PluginDir] = []
@@ -1859,20 +1880,80 @@ def _read_all(builder: _Builder, files: list[str]) -> dict[str, bytes]:
     return read
 
 
-def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPackage]:
+def _on_disk_path(root: str, path: str) -> str:
+    return os.path.join(root, *path.split("/"))
+
+
+def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[str, bytes] | None:
+    """1.33.0 (skill recall spec 7.9): the unlisted caches of the skill at `directory` (`FileSet.caches`), outside its nested
+    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, README "Limits").
+    Verification r7 AA13: the caches have package limits of their own (2,000 files, 50 MiB), judged from the listing's sizes
+    before any cache is read: None, with the error `package_too_large`, past them. Their own, not the members' limits shared:
+    a skill that vendors 1,500 Python files and holds their caches stays within the limits it had on 1.32.0."""
+    prefix = "" if directory == "." else directory + "/"
+
+    def mine(path: str) -> bool:
+        return path.startswith(prefix) and not any(path.startswith(root + "/") for root in nested)
+
+    own = [entry for entry in builder.fileset.caches if mine(entry.path)]
+    if own and _too_large(builder, directory, len(own), sum(entry.size for entry in own),
+                          "skill package's set of compiled Python caches, counted apart from its files,"):
+        return None
+    for path in builder.fileset.caches_too_large:
+        if mine(path):
+            builder.errors.append(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is "
+                                                             "incomplete: delete the compiled file, or leave it out with "
+                                                             "`exclude` in .spellwarden/config.yml"))
+    read: dict[str, bytes] = {}
+    for entry in own:
+        # verification r2, V1: a cache reached through a link is judged at the link's path and read from its target
+        content = builder.read(builder.fileset.cache_targets.get(entry.path, entry.path))
+        if content is not None:
+            read[entry.path] = content
+    return read
+
+
+# verification r7 AA13: a skill discovery did not read because the time limit had passed
+_SKILL_TIME = ("the scan's time limit was reached before this skill was read; it was not judged, so the scan is incomplete: "
+               "split the content, leave a file out with `exclude` in .spellwarden/config.yml, or raise --time-limit")
+
+
+def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline | None = None) -> list[SkillPackage]:
+    """The skill packages of the set. Verification r7 AA13: the deadline is read before each skill is read and again after its
+    files and caches are read; a skill not read in time is the item error `time_limit`, as the engine words it."""
     entries = builder.entries
     directories = sorted({posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)})
     packages: list[SkillPackage] = []
     for directory in directories:
+        if deadline is not None and deadline.expired():
+            builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
+            continue
         nested = _nested_roots(builder, directory)
         before = len(builder.errors)
         inside = _inside(directory, list(nested))
         members = _package(builder, directory, inside, "skill package")
         if members is None:
             continue
+        caches = _caches(builder, directory, nested)
+        if caches is None:
+            continue
         files = _read_all(builder, members)
         if len(builder.errors) != before:
             continue  # an unreadable member makes the skill an item error, not a partial scan
+        if deadline is not None and deadline.expired():
+            builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
+            continue
+        # spec 3 (R-SHIP), the table of spec 7.8: in git mode an untracked member and every unlisted cache are on disk; outside
+        # git every file ships, except inside an installed-skill location (D34), where every file is on disk
+        if builder.fileset.git_listed:
+            shipped = {entry.path for entry in builder.fileset.caches if entry.tracked}  # V1: through a tracked link
+            on_disk = frozenset(p for p in caches if p not in shipped) | frozenset(p for p in members if not entries[p].tracked)
+        elif inside_installed(directory, builder.fileset.installed):
+            on_disk = frozenset(members) | frozenset(caches)
+        else:
+            on_disk = frozenset()
+        times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches],
+                             functools.partial(_on_disk_path, builder.fileset.root))
         owners = [d for d in plugin_of_dir if _owns(d, directory)]
         plugin = plugin_of_dir[max(owners, key=lambda d: 0 if d == "." else len(d))] if owners else None
         # the root skill is "." and never the checkout directory's name: a lock and a report must not depend on where
@@ -1884,13 +1965,15 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPacka
                                      links=_directory_links(builder, directory, inside),
                                      directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
-                                     targets=frozenset(builder.targets[p] for p in members if p in builder.targets)))
+                                     targets=frozenset(builder.targets[p] for p in members if p in builder.targets),
+                                     caches=caches, on_disk=on_disk, source_times=times))
     return packages
 
 
 def _items(builder: _Builder, skills: list[SkillPackage], plugin_items: list[Item],
            code_documents: Sequence[ConfigDocument] = ()) -> list[Item]:
-    items = [Item("skill", skill.path, skill.name, skill.plugin) for skill in skills]
+    items = [Item("skill", skill.path, skill.name, skill.plugin, on_disk=len(skill.on_disk), unlisted=len(skill.caches))
+             for skill in skills]
     items.extend(plugin_items)
     for path, document in builder.documents.items():
         owner = builder.owners.get(path)

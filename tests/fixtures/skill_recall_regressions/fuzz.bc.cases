@@ -1,0 +1,13 @@
+# Fold 4 fuzz of the BC readers (fold4/fuzz-bc.py): each defect it found, as a case.
+
+=== bc-fuzz-overlapped-zip-entries
+from: fold 4 fuzz (container reader): two directory entries on one local header; Python 3.13's zipfile warned "Overlapped entries" and read the first (the fuzz input read only that one); here the second is read too, so r1-r3 also refused it (the warning itself is pinned by test_container_tools.py::test_fuzz_two_directory_entries_on_one_local_header_are_refused_on_every_release)
+spec: 12 row 2 (disguised PK file whose directory does not parse); R-SAME (OQ-BC-2: refused on every Python)
+expect: exit 2; error unreadable/container_unreadable; none
+--- docs/notes.txt !build overlapped_zip
+
+=== bc-fuzz-overlapped-zip-entries-honest-name
+from: fold 4 fuzz: the same bytes under an honest archive name are not opened (spec 8.3), as any ZIP whose directory does not read
+spec: 8.2 (an honestly named archive is neither a finding nor an error); 8.3 row 4
+expect: exit 0; none
+--- data/bundle.zip !build overlapped_zip

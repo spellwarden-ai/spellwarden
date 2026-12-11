@@ -24,8 +24,11 @@ RELEASE_TAG = "v1.18.0"
 RECORDED_VERSION = "1.18.0"
 # Fixture roots added after 1.18.0: not in the record. 1.20.0 adds `fixtures/selection` (Engine 1.20.0: scan selection, D33).
 # 1.25.0 adds the fixtures of SW-CFG-015.
+# 1.33.0 adds the fixtures of SW-SKL-041 and SW-SKL-042.
+ADDED_IN_1_33_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side}" for number in ("041", "042")
+                                         for side in ("positive", "negative"))
 ADDED_AFTER_1_18_0: tuple[str, ...] = ("fixtures/selection", "fixtures/repos/follow-links/repo", "fixtures/config/SW-CFG-015/positive",
-                                       "fixtures/config/SW-CFG-015/negative")
+                                       "fixtures/config/SW-CFG-015/negative", *ADDED_IN_1_33_0)
 
 
 def _module(name: str, path: Path):

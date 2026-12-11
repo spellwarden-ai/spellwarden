@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002")
+NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-041", "SW-SKL-042")
 
 
 def without_new_rules(name: str, text: str) -> str:

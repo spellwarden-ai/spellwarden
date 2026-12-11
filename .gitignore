@@ -1,6 +1,9 @@
 .venv/
 __pycache__/
 *.pyc
+# the committed bytecode caches of the SW-SKL-041 tests (engine 1.33.0, spec 13 S3): written by
+# scripts/make_bytecode_fixtures.py and checked against SHA256SUMS
+!fixtures/bytecode/*/*.pyc
 dist/
 build/
 *.egg-info/

@@ -1,0 +1,20 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-010",
+   "severity": "medium",
+   "path": "scripts/__pycache__/util.cpython-312.pyc",
+   "line": null
+  },
+  {
+   "rule_id": "SW-SKL-010",
+   "severity": "medium",
+   "path": "scripts/names.pyc",
+   "line": null
+  }
+ ],
+ "drops": [
+  "not_loadable",
+  "never_a_form"
+ ]
+}

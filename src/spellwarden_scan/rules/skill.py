@@ -16,12 +16,15 @@ from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (r
 from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file, language_kind, shebang_kind
+from spellwarden_scan.package import (
+    CodeBlock, Package, SecondView, TextFile, is_script_file, language_kind, shebang_kind)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
+from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
+from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
 _I = re.IGNORECASE
 
@@ -217,12 +220,53 @@ def _names_each(line: str, hidden: list[str]) -> bool:
     return True
 
 
+# Owner decision D56 (b), 2026-12-11: in a reading with decoding errors, or the second reading of a file with a byte order mark,
+# the signs that show as two bytes of another encoding are not reported (the prepended concatenation marks U+0600 to U+0605, the
+# end of ayah U+06DD, the Syriac abbreviation mark U+070F), and U+034F only between two ASCII characters, where it hides a split
+# word; every other character stays reported in every reading, and a clean reading is unchanged (1.34.0 widens this "by
+# capability")
+_ERROR_READING_SIGNS = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f")
+_CGJ = "\u034f"
+
+
+def _error_reading(package: Package, path: str) -> bool:
+    """D56 (b): whether `package`'s reading of `path` is one with decoding errors or the second reading of a marked file."""
+    if isinstance(package, SecondView) or isinstance(getattr(package, "origin", None), SecondView):
+        return True
+    origin = getattr(package, "origin", package)
+    notes = getattr(origin, "reading_notes", {}).get(path)
+    return notes is not None and notes[0] is not None
+
+
+def _in_error_reading(text: str, hidden: list[str]) -> list[str]:
+    """D56 (b): `hidden` without the signs of `_ERROR_READING_SIGNS`, and with U+034F kept once for each occurrence between two
+    ASCII characters."""
+    joiners = sum(1 for at, char in enumerate(text) if char == _CGJ and 0 < at < len(text) - 1
+                  and text[at - 1].isascii() and text[at + 1].isascii())
+    kept: list[str] = []
+    for char in hidden:
+        if char in _ERROR_READING_SIGNS:
+            continue
+        if char == _CGJ:
+            if not joiners:
+                continue
+            joiners -= 1
+        kept.append(char)
+    return kept
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
+    # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
+    # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
+    # and, in readings with decoding errors, by the signs of D56 (b)
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
+        error_reading = _error_reading(package, unit.path)
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
+            if hidden and error_reading:
+                hidden = _in_error_reading(text, hidden)
             if not hidden:
                 continue
             if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
@@ -2166,6 +2210,8 @@ TITLES = {
     "SW-SKL-032": "Instructions lure the user into running a password-protected download or a pasted script",
     "SW-SKL-036": "Frontmatter pre-approves an unscoped shell or interpreter",
     "SW-SKL-037": "Executable downloaded from a moving reference and run without an integrity check",
+    "SW-SKL-041": "Python bytecode that can run instead of, or without, the shipped source",
+    "SW-SKL-042": "Archive disguised as another file or hidden, or a document carrying a script",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -2189,6 +2235,8 @@ FIXES = {
     "SW-SKL-032": "Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.",
     "SW-SKL-036": "Scope each pre-approved shell entry to the named program the skill runs, or drop the entry if the skill needs no shell.",
     "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before you make the file executable.",
+    "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
+    "SW-SKL-042": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.",
 }
 
 RULES: tuple[Rule, ...] = (
@@ -2212,4 +2260,6 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-032", TITLES["SW-SKL-032"], "critical", "skill", owasp=("ASI04", "ASI09"), nist=("SR-3", "SI-3"), atlas=("AML.T0011",), owasp_ast=("AST01",), detect=_skl_032, malicious=True, fix=FIXES["SW-SKL-032"]),
     make_rule("SW-SKL-036", TITLES["SW-SKL-036"], "medium", "skill", owasp=("ASI02", "ASI03"), nist=("AC-6", "CM-7"), atlas=("AML.T0053",), owasp_ast=("AST03",), detect=_skl_036, fix=FIXES["SW-SKL-036"]),
     make_rule("SW-SKL-037", TITLES["SW-SKL-037"], "medium", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005", "AML.T0109"), owasp_ast=("AST02", "AST07"), detect=_skl_037, fix=FIXES["SW-SKL-037"]),
+    make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
+    make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
 )

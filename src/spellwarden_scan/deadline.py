@@ -9,6 +9,7 @@ from __future__ import annotations
 import bisect
 import itertools
 import math
+import operator
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -81,16 +82,19 @@ CUT_BLOCK = 8192  # lines whose running totals `_cuts` holds at once, so that a 
 
 
 def _cuts(lines: tuple[str, ...] | list[str], step: int) -> tuple[tuple[int, int, int], ...]:
-    """The slices a `Lines` hands out, `(start, end, weight)`: a slice ends at the first line that brings its characters to `step`
-    or more, and the last one holds the rest. The lengths are summed and searched in C a block of lines at a time; Python runs
-    once for each slice, not once for each line. Most calls are for a few lines that never reach `step`: one sum answers those."""
-    total = sum(map(len, lines))
+    """The slices a `Lines` hands out, `(start, end, weight)`: a slice ends at the first line that brings its weight to `step` or
+    more, and the last one holds the rest. A line weighs its characters and one more, its line end (engine 1.33.0, verification
+    r5 D4: an empty line weighed nothing, so a unit of millions of them was one slice that never read the clock). The lengths
+    are summed and searched in C a block of lines at a time; Python runs once for each slice, not once for each line. Most calls
+    are for a few lines that never reach `step`: one sum answers those."""
+    total = sum(map(len, lines)) + len(lines)  # each line weighs its characters and one more, its line end
     if total < step:
         return ((0, len(lines), total),) if lines else ()
     cuts: list[tuple[int, int, int]] = []
-    start = held = 0  # held: the characters of the lines from `start` to the block's start
+    start = held = 0  # held: the weight of the lines from `start` to the block's start
     for block_start in range(0, len(lines), CUT_BLOCK):
-        running = list(itertools.accumulate(map(len, lines[block_start:block_start + CUT_BLOCK])))
+        running = list(map(operator.add, itertools.accumulate(map(len, lines[block_start:block_start + CUT_BLOCK])),
+                           itertools.count(1)))
         base = position = 0  # the running total before `position`'s slice, and where the search goes on
         while True:
             at = bisect.bisect_left(running, base + step - held, position)
@@ -115,8 +119,8 @@ class Lines(tuple):
         if not isinstance(lines, (tuple, list)):
             lines = tuple(lines)
         self = super().__new__(cls, lines)
-        total = sum(map(len, lines))
-        # the common case, a few lines that never reach the step, needs no cut: one tick of all their characters, `cuts` is None
+        total = sum(map(len, lines)) + len(lines)
+        # the common case, a few lines that never reach the step, needs no cut: one tick of all their weight, `cuts` is None
         small = 0 < len(lines) and total < meter.step
         self._state = (meter, path, total, None if small else _cuts(lines, meter.step))
         return self

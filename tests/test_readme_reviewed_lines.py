@@ -57,7 +57,7 @@ def test_the_other_sections_name_it():
                    "Since 1.32.0 a finding of a reviewed line is sent open with two more fields, `fingerprint` and `path`",
                    "Since 1.32.0 a finding may hold `reviewed`",
                    "A change to what any rule detects, or to the reviewed lines, bumps both the rules version and the package minor "
-                   "version", '"rules_version": "2026.12.6"'):
+                   "version", '"rules_version": "2026.12.7"'):
         assert needle in text or needle in text.lower(), needle
 
 

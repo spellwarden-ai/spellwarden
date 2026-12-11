@@ -19,7 +19,7 @@ from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why, retried
-from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, split_in_tests
+from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, member_text, split_in_tests
 
 if TYPE_CHECKING:  # a type only: this module never imports `ci` when it runs
     from spellwarden_cli.ci import CiContext
@@ -162,7 +162,7 @@ def _counts(open_findings: Sequence[ReportFinding], accepted: int, in_tests: int
 
 def _location(item: ReportFinding) -> str:
     location = item.finding.location
-    return f"{location.path}:{location.line}" if location.line else location.path
+    return (f"{location.path}:{location.line}" if location.line else location.path) + member_text(location)
 
 
 def _rule_cell(report: Report, rule_id: str, medium: str) -> str:
