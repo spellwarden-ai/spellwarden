@@ -61,6 +61,9 @@ CAPS = {
                                    "refused"),
     ("containers", "EXPANDED_MAX"): (16, lambda: {"docs/guide.docx": docx("Read the table.", extra={"word/a.sh": "echo a\n" * 20})},
                                      "refused"),
+    # owner decision D58: what one call reads of one container, apart from the package's expanded budget
+    ("containers", "READ_MAX"): (16, lambda: {"docs/guide.docx": docx("Read the table.", extra={"word/a.sh": "echo a\n" * 20})},
+                                 "refused"),
     ("containers", "DEPTH_MAX"): (1, _nested, "refused"),
     # fold 6 (verification r5 Y25, pending owner): lines cost expanded budget too
     ("containers", "LINE_COST"): (10**6, lambda: {"docs/guide.docx": docx("Read the table.", extra={"word/a.sh": "echo a\n" * 60})},
@@ -176,7 +179,7 @@ INLINE = {
     ("package", 'replaced < 24'): "how many U+FFFD a re-encoded file's magic may follow (a definition: JPEG's four, and more)",
 }
 # the archive reader's limits are built from these constants when the module loads
-LIMIT_FIELDS = {"CONTAINER_MAX": "max_compressed", "EXPANDED_MAX": "max_uncompressed", "MEMBERS_MAX": "max_files",
+LIMIT_FIELDS = {"CONTAINER_MAX": "max_compressed", "READ_MAX": "max_uncompressed", "MEMBERS_MAX": "max_files",
                 "MEMBER_MAX": "max_file", "DIRECTORY_HEADERS_MAX": "max_entries"}
 
 

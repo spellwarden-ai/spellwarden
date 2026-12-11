@@ -21,7 +21,11 @@ from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_di
 # Spec 12 (provisional values set by the census of spec 11.5).
 CONTAINER_MAX = 10 * 2**20
 MEMBERS_MAX = 10_000  # verification r7: ten times the catalog census's honest maximum (271 members, a .pptx; spec 11.5)
-MEMBER_MAX = 10 * 2**20
+# owner decision D58 (2026-12-11): a member, and what one call reads of one container, up to 72 MiB uncompressed: the 1.33.0
+# census's honest maximum over 9,771 container units is 57.1 MiB (an `.xlsx` worksheet `xl/worksheets/sheet1.xml` of 59,896,866
+# bytes, in a file under the 10 MiB `CONTAINER_MAX`); both were 10 MiB and 50 MiB
+MEMBER_MAX = 72 * 2**20
+READ_MAX = 72 * 2**20
 EXPANDED_MAX = 50 * 2**20
 LINE_COST = 64  # bytes of EXPANDED_MAX one line of a member or text part costs (verification r5 Y25, pending owner)
 MEMBER_COST = 1024  # bytes of EXPANDED_MAX each member read costs, empty or not (verification r7 AA15): 51,200 members a package
@@ -39,7 +43,7 @@ _CENTRAL = b"PK\x01\x02"
 _ZIP64_LOCATOR = b"PK\x06\x07"
 LIMIT_CODES = ("container_unreadable", "container_members", "container_too_large", "container_expanded", "container_nesting",
                "member_encrypted", "member_unsafe", "archive_not_opened", "document_text")
-_LIMITS = ArchiveLimits(max_compressed=CONTAINER_MAX, max_uncompressed=EXPANDED_MAX, max_files=MEMBERS_MAX,
+_LIMITS = ArchiveLimits(max_compressed=CONTAINER_MAX, max_uncompressed=READ_MAX, max_files=MEMBERS_MAX,
                         max_file=MEMBER_MAX, max_path=1024, max_entries=DIRECTORY_HEADERS_MAX)
 
 # Spec 8.1: other archives by magic number, never opened. `(name, offset, magic)`.
