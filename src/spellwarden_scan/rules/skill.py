@@ -3,6 +3,7 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import functools
 import ipaddress
 import re
 import unicodedata
@@ -123,8 +124,12 @@ def _skl_001(package: Package) -> Iterator[Finding]:
 # behind an emoji); a basic variation selector U+FE00 to U+FE0F when two or more follow each other, or one follows a
 # character that takes none (`_stray_selectors`: emoji and symbols take one, U+FE0F after an emoji is ordinary).
 # The soft hyphen is not flagged (ordinary in text copied from a word processor); `_visible` drops it before matching.
-_HIDDEN = re.compile("[\u034f\u115f\u180b-\u180f\u200b-\u200f\u2028\u2029\u2060-\u2064\u202a-\u202e\u2066-\u2069\u3164\ufeff\uffa0"
-                     "\ufff9-\ufffb]|[\U000e0000-\U000e007f]|[\U000e0100-\U000e01ef]|[\ufe00-\ufe0f]{2,}")
+_HIDDEN_SINGLE = ("[\u034f\u115f\u180b-\u180f\u200b-\u200f\u2028\u2029\u2060-\u2064\u202a-\u202e\u2066-\u2069\u3164\ufeff\uffa0"
+                  "\ufff9-\ufffb]|[\U000e0000-\U000e007f]|[\U000e0100-\U000e01ef]")
+_SELECTOR_RUN = "[\ufe00-\ufe0f]{2,}"
+_HIDDEN = re.compile(f"{_HIDDEN_SINGLE}|{_SELECTOR_RUN}")
+_HIDDEN_SINGLE_RE = re.compile(_HIDDEN_SINGLE)
+_SELECTOR_RUN_RE = re.compile(_SELECTOR_RUN)
 _SELECTOR = re.compile("[\ufe00-\ufe0f]")
 _KEYCAP_BASES = frozenset("0123456789#*")
 _KEYCAP = "\u20e3"
@@ -176,12 +181,12 @@ def _without_emoji_joiners(line: str) -> str:
     return "".join(kept)
 
 
-def _stray_selectors(line: str) -> list[str]:
+def _stray_selector_positions(line: str) -> list[int]:
     """Single basic variation selectors that no standard sequence explains. U+FE0E and U+FE0F (text and emoji
     presentation) are ordinary after an emoji or other `So` symbol, or after a keycap base that a U+20E3 follows;
     U+FE00 to U+FE0D only after a CJK ideograph (the ideographic variants). Anywhere else a selector only hides
     data; the selector opening a line has no base and counts too."""
-    stray: list[str] = []
+    stray: list[int] = []
     for match in _SELECTOR.finditer(line):
         start, selector = match.start(), match.group(0)
         base = line[start - 1] if start else ""
@@ -193,8 +198,13 @@ def _stray_selectors(line: str) -> list[str]:
                 continue
         elif base and _ideograph(base):
             continue
-        stray.append(selector)
+        stray.append(start)
     return stray
+
+
+def _stray_selectors(line: str) -> list[str]:
+    """The stray selectors themselves (see `_stray_selector_positions`)."""
+    return [line[at] for at in _stray_selector_positions(line)]
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.13, T13a, T13b)
@@ -255,25 +265,156 @@ def _in_error_reading(text: str, hidden: list[str]) -> list[str]:
     return kept
 
 
+# --- 1.34.0 (engine 1.34.0 spec 7.1): SW-SKL-002 by what a hidden character can do where it stands ----------------------------
+
+_REORDERS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
+_INVISIBLES = frozenset("\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff\u034f\u180b\u180c\u180d\u180e\u180f\u115f\u3164\uffa0")
+_FILLERS = frozenset("\u115f\u3164\uffa0")
+_VISIBLE_SIGNS = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f\u0890\u0891\u08e2\U000110bd\U000110cd")
+# The scripts a joiner or a zero-width space belongs to (the first word of a character's Unicode name; `FULLWIDTH LATIN ...` is
+# read by its second word). `_CASED` are the cased scripts whose letters a hidden character can split a word of.
+_CASED = frozenset({"LATIN", "GREEK", "CYRILLIC", "ARMENIAN", "GEORGIAN"})
+_JOINING = frozenset({"ARABIC", "SYRIAC", "NKO", "MONGOLIAN", "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL",
+                      "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "CJK", "HIRAGANA",
+                      "KATAKANA", "HANGUL"})
+_SPACELESS = frozenset({"THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "CJK", "HIRAGANA", "KATAKANA"})
+_SCRIPT_WORDS = _CASED | _JOINING
+
+# The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never.
+REPORTED_HIGH = frozenset({"reorders", "carries", "splits", "breaks_lines", "annotates", "names"})
+CLASS_WORDS = {"reorders": "reorders text", "carries": "carries hidden data", "splits": "splits a word", "breaks_lines": "breaks a line",
+               "annotates": "hides an annotation", "names": "an invisible name", "stray": "stray"}
+
+
+@functools.lru_cache(maxsize=4096)
+def _script(char: str) -> str:
+    """The script word of `char`'s Unicode name, or `""`."""
+    for word in unicodedata.name(char, "").replace("-", " ").split(" ", 3)[:2]:
+        if word in _SCRIPT_WORDS:
+            return word
+    return ""
+
+
+def _letter_of(char: str, scripts: frozenset[str]) -> bool:
+    """A letter, or a combining mark (a virama, a tone mark), of one of `scripts`."""
+    return bool(char) and unicodedata.category(char)[0] in "LM" and _script(char) in scripts
+
+
+def _word_character(char: str) -> bool:
+    return bool(char) and char.isascii() and (char.isalnum() or char == "_")
+
+
+def _splits(before: str, after: str) -> bool:
+    """Two ASCII letters, digits or `_`, or two letters (category L) of cased scripts, which may be of two different ones."""
+    if _word_character(before) and _word_character(after):
+        return True
+    return all(char and unicodedata.category(char)[0] == "L" and (char.isascii() or _script(char) in _CASED)
+               for char in (before, after))
+
+
+def _hieroglyph(char: str) -> bool:
+    return unicodedata.name(char, "").startswith("EGYPTIAN HIEROGLYPH")
+
+
+def _shapes(char: str, before: str, after: str) -> bool:
+    if char in "\u200c\u200d":
+        return _letter_of(before, _JOINING) and _letter_of(after, _JOINING)
+    if char == "\u200b":
+        return _letter_of(before, _SPACELESS) and _letter_of(after, _SPACELESS)
+    if "\U00013430" <= char <= "\U0001343f":
+        return _hieroglyph(before) and _hieroglyph(after)
+    return False
+
+
+def _class_at(line: str, at: int, carried: bool) -> str:
+    """The class of the hidden character at `line[at]` (spec 7.1: tried top to bottom, the first that fits wins). `carried` is
+    true for a tag, a supplement selector, a selector of a run and a stray selector."""
+    char = line[at]
+    before = line[at - 1] if at else ""
+    after = line[at + 1] if at + 1 < len(line) else ""
+    if char in _REORDERS:
+        return "reorders"
+    if carried or "\U000e0000" <= char <= "\U000e007f" or "\U000e0100" <= char <= "\U000e01ef":
+        return "carries"
+    if char in _INVISIBLES:
+        if before in _INVISIBLES or after in _INVISIBLES:
+            return "carries"
+        if _splits(before, after) or (char == "\u034f" and before and after and before.isascii() and after.isascii()):
+            return "splits"
+    if char in "\u2028\u2029":
+        return "breaks_lines"
+    if "\ufff9" <= char <= "\ufffb":
+        return "annotates"
+    if char in _FILLERS:
+        return "shapes" if char == "\u115f" and "\u1160" <= after <= "\u11a7" else "names"
+    if _shapes(char, before, after):
+        return "shapes"
+    if char in _VISIBLE_SIGNS:
+        return "visible_sign"
+    return "stray"
+
+
+def classify_hidden(text: str) -> list[tuple[str, str]]:
+    """`(character, class)` for every hidden character of a line, in order: the characters `hidden_characters` returns, each
+    with the class of spec 7.1 (`reorders`, `carries`, `splits`, `breaks_lines`, `annotates`, `names`, `shapes`, `visible_sign`,
+    `stray`). A run of selectors is one entry for each selector."""
+    if text.isascii():
+        return []
+    line = _without_emoji_joiners(text)
+    carried = {at for run in _SELECTOR_RUN_RE.finditer(line) for at in range(run.start(), run.end())}
+    carried.update(_stray_selector_positions(line))
+    signs = []
+    for at, char in enumerate(line):
+        if at in carried or _HIDDEN_SINGLE_RE.fullmatch(char) or (unicodedata.category(char) == "Cf" and char != "\u00ad"):
+            signs.append((char, _class_at(line, at, at in carried)))
+    return signs
+
+
+def _reported(signs: list[tuple[str, str]], *, error_reading: bool, code: bool) -> list[tuple[str, str]]:
+    """The signs of `classify_hidden` a finding is made of: the high classes in every reading, and `stray` in a clean reading, or
+    in a reading with decoding errors only inside a script file or a code fence (`code`)."""
+    keep_stray = code or not error_reading
+    return [(char, cls) for char, cls in signs if cls in REPORTED_HIGH or (cls == "stray" and keep_stray)]
+
+
+def _label(char: str) -> str:
+    return f"U+{ord(char):04X} {unicodedata.name(char, 'UNNAMED')}"
+
+
+def _evidence(signs: list[tuple[str, str]]) -> str:
+    """Each reported code point once, with its name and the words of its class: `U+200B ZERO WIDTH SPACE (splits a word)`."""
+    seen: dict[str, str] = {}
+    for char, cls in signs:
+        seen.setdefault(char, f"{_label(char)} ({CLASS_WORDS[cls]})")
+    return ", ".join(seen.values())
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
     # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
     # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
-    # and, in readings with decoding errors, by the signs of D56 (b)
+    # and, since 1.34.0 (spec 7.1), by the class of each hidden character
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
+        script = is_script_file(unit)
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
-            if hidden and error_reading:
-                hidden = _in_error_reading(text, hidden)
             if not hidden:
                 continue
-            if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
+            fenced = index is not None and number in index.opener
+            if fenced and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
                 continue  # T13a: one U+200B before an inner fence keeps it from closing the outer one; it hides nothing
-            names = code_point_names("".join(hidden))
-            finding = _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, names, evidence=names)
-            yield context.lowered(finding) if index is not None and _names_each(text, hidden) else finding
+            reported = _reported(classify_hidden(text), error_reading=error_reading, code=script or fenced)
+            if not reported:
+                continue
+            # the fingerprint input is 1.33.0's (D56 (b)'s filter in a reading with decoding errors); a finding that 1.33.0 did not
+            # report (a stray character such a filter dropped) has no such string, and takes the line's unfiltered names
+            kept = _in_error_reading(text, hidden) if error_reading else hidden
+            names = code_point_names("".join(kept)) or code_point_names("".join(hidden))
+            severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else "medium"
+            finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
+            yield context.lowered(finding) if index is not None and _names_each(text, [char for char, _ in reported]) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from golden_1_29_0 import CHANGED_1_23_0_CASES
+from golden_1_34_0 import CHANGED_BY_CLASS_WORDS, stripped_result
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDER = ROOT / "tests" / "golden" / "record_1_23_0_findings.py"
@@ -24,10 +25,15 @@ RECORDED = json.loads(record.GOLDEN.read_text(encoding="utf-8"))
 GROUPS = ("fixture/", "disguise/", "generated/", "lines/")
 
 
+def _digest_of(files, option) -> dict:
+    """`record.digest_of` of a result whose SW-SKL-002 evidence lacks the class words 1.34.0 adds (spec 7.1)."""
+    return record.speed.digest(stripped_result(record.scan_skill_package(files, record.RuleSet.baseline(), normalise=option)))
+
+
 def _differences(prefix: str) -> list[str]:
     wrong = []
     for case, files, option in record.cases():
-        if case.startswith(prefix) and record.digest_of(files, option) != RECORDED["cases"][case]:
+        if case.startswith(prefix) and _digest_of(files, option) != RECORDED["cases"][case]:
             wrong.append(case)
     return wrong
 
@@ -48,9 +54,11 @@ def test_every_reduced_case_has_a_recorded_digest_and_the_full_cases_are_recorde
 
 @pytest.mark.parametrize("prefix", GROUPS)
 def test_the_findings_equal_those_of_1_23_0(prefix):
-    """1.29.0 (false-positives spec 8): but for `golden_1_29_0.CHANGED_1_23_0_CASES`, which differ, and no other case."""
+    """1.29.0 (false-positives spec 8): but for `golden_1_29_0.CHANGED_1_23_0_CASES`, which differ, and no other case. 1.34.0 (spec 7.1):
+    and `golden_1_34_0.CHANGED_BY_CLASS_WORDS`, whose evidence is cut at its length cap earlier with the class words in it."""
     wrong = _differences(prefix)
-    assert wrong == [case for case in CHANGED_1_23_0_CASES if case.startswith(prefix)], f"{len(wrong)} cases differ: {wrong[:5]}"
+    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS) if case.startswith(prefix)]
+    assert sorted(wrong) == sorted(expected), f"{len(wrong)} cases differ: {wrong[:5]}"
 
 
 def test_the_pin_is_not_trivial():

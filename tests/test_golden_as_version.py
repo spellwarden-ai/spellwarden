@@ -104,6 +104,16 @@ def test_the_older_golden_tests_skip_the_fixture_whose_lint_1_30_0_changes():
         assert set(reports.FIXTURES_CHANGED_IN_1_30_0) <= set(module._recorded()["roots"]), name
 
 
+def test_the_older_golden_tests_skip_the_fixture_whose_hidden_text_1_34_0_grades():
+    """Engine 1.34.0 (spec 7.1): the html-escape skill's one stray zero-width space is reported at medium; the release records of
+    1.18.0 to 1.20.0 keep the root, their tests skip it."""
+    assert reports.FIXTURES_CHANGED_IN_1_34_0 == ("fixtures/html-escape",)
+    for name in ("test_golden_1_18_0", "test_golden_1_19_0", "test_golden_1_20_0"):  # 1.17.0's record predates the root
+        module = _module(f"{name}_for_1_34_0_skip", ROOT / "tests" / f"{name}.py")
+        assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_1_34_0), name
+        assert set(reports.FIXTURES_CHANGED_IN_1_34_0) <= set(module._recorded()["roots"]), name
+
+
 def test_the_selection_fixture_is_a_root_added_after_both_records():
     record = _module("record_1_17_0_for_roots", ROOT / "tests" / "golden" / "record_1_17_0.py")
     release = _module("record_release_1_18_0_for_roots", ROOT / "tests" / "golden" / "record_release_1_18_0.py")

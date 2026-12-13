@@ -53,6 +53,10 @@ FIXTURES_CHANGED_IN_1_29_0 = ("fixtures/config/SW-CFG-009/positive", "fixtures/p
 # organisation rule hold byte-identical SKILL.md files, so their two SW-LINT-004 overlap notes become one note for the group. The
 # records of 1.17.0 to 1.20.0 keep the root; their tests skip it.
 FIXTURES_CHANGED_IN_1_30_0 = ("fixtures/orgrules/skills/raw-ip",)
+# The fixture roots whose reports 1.34.0 changes (engine 1.34.0 spec 7.1): the html-escape skill holds one zero-width space after a
+# word and before a space, which is a stray character: SW-SKL-002 reports it at medium, with the class in its evidence. The records
+# of 1.17.0 to 1.20.0 keep the root; their tests skip it, and tests/golden/1.18.0/html-escape.html is the report as 1.34.0 writes it.
+FIXTURES_CHANGED_IN_1_34_0 = ("fixtures/html-escape",)
 
 
 def clean_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:

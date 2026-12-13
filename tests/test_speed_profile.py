@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from golden_1_29_0 import CHANGED_1_23_0_CASES
+from golden_1_34_0 import CHANGED_BY_CLASS_WORDS
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "benchmarks" / "speed_profile.py"
@@ -41,7 +42,9 @@ def test_run_gives_the_digests_the_pin_recorded_for_the_same_inputs(capsys):
     for name, found in printed["cases"].items():
         case = f"generated/{name}/true"
         # 1.29.0 (false-positives spec 8): a case 1.29.0 changes differs from the pin, for the unit `golden_1_29_0` names
-        assert (found["digest"] != RECORDED[case]) if case in CHANGED_1_23_0_CASES else (found["digest"] == RECORDED[case]), name
+        # 1.34.0 (spec 7.1): and a case whose hidden characters now carry class words in their evidence
+        changed = case in CHANGED_1_23_0_CASES or case in CHANGED_BY_CLASS_WORDS
+        assert (found["digest"] != RECORDED[case]) if changed else (found["digest"] == RECORDED[case]), name
         assert found["bytes"] == 31 + REDUCED and found["on"] >= 0 and found["off"] >= 0
     assert {"python", "system", "machine", "size", "repeat"} <= set(printed)
 

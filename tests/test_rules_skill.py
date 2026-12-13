@@ -54,8 +54,8 @@ def test_001_injection_phrases_fire_once_per_line_with_the_line_as_evidence():
 
 
 def test_002_hidden_characters_name_their_code_points_and_a_leading_bom_is_allowed():
-    found = findings({"SKILL.md": md("Run the\u200b command.")}, "SW-SKL-002")
-    assert found[0].location.line == 11 and found[0].evidence == "U+200B ZERO WIDTH SPACE"
+    found = findings({"SKILL.md": md("Run the\u200bcommand.")}, "SW-SKL-002")
+    assert found[0].location.line == 11 and found[0].evidence == "U+200B ZERO WIDTH SPACE (splits a word)"
     assert findings({"SKILL.md": "\ufeff" + md("Plain.")}, "SW-SKL-002") == []
     assert findings({"notes.txt": "a\u202eb"}, "SW-SKL-002")[0].location.path == "notes.txt"
 

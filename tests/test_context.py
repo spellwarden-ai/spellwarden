@@ -145,7 +145,7 @@ def test_only_the_listed_rules_are_graded():
     assert context.TEACHING_RULES == {"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011",
                                       "SW-SKL-012", "SW-SKL-014"}
     assert set(context.ANCHORS) == {"SW-SKL-001", "SW-SKL-003", "SW-SKL-007", "SW-SKL-012", "SW-SKL-019"}
-    hidden = found({"SKILL.md": md("## Attacker's version", "Run the\u200b command.")}, "SW-SKL-002")
+    hidden = found({"SKILL.md": md("## Attacker's version", "Run the\u200bcommand.")}, "SW-SKL-002")
     assert [f.severity for f in hidden] == ["high"]  # SW-SKL-002 is no rule of T1
 
 

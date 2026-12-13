@@ -89,7 +89,7 @@ def _generated_skl_011_positive() -> dict[str, bytes]:
 
 
 def _generated_skl_002_positive() -> dict[str, bytes]:
-    return make_package({"SKILL.md": clean_md() + "Run the\u200b command.\n"})
+    return make_package({"SKILL.md": clean_md() + "Run the\u200bcommand.\n"})
 
 
 def _generated_skl_002_negative() -> dict[str, bytes]:
