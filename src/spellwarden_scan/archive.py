@@ -32,9 +32,24 @@ class ArchiveLimits:
     max_path: int = 255
     # P6-10 spec 7.4.1, D10 (1.23.0): the most central directory headers the whole archive may hold, whatever `root` is
     max_entries: int = 100_000
+    # 1.34.0 (engine 1.34.0 spec 9 rule 7, D67): the most bytes one member named as an Office Open XML or OpenDocument document
+    # may hold when its first bytes are a ZIP local header, in place of `max_file` (0: none, the 1.33.0 rule). The default is
+    # `containers.DOCUMENT_FILE_MAX` (a test holds them equal); `max_uncompressed` bounds the whole archive, so a hosted archive
+    # (`REPOSITORY_LIMITS`, the hosted upload limits) reads documents up to its own 50 MiB only.
+    max_document: int = 128 * 2**20
 
 
 DEFAULT_LIMITS = ArchiveLimits()
+_DOCUMENT_NAMES = (".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pptx", ".pptm", ".potx", ".ppsx",
+                   ".thmx", ".vsdx", ".odt", ".ods", ".odp", ".odg", ".ott")  # `containers.DOCUMENT_CANDIDATE_NAMES` (a test)
+
+
+def _entry_limit(info: zipfile.ZipInfo, limits: ArchiveLimits) -> int:
+    """The most bytes `info` may hold: `max_file`, or `max_document` for a member with a document name (the head is checked when
+    its first chunk is read: `_read_entry`)."""
+    if limits.max_document > limits.max_file and info.filename.lower().endswith(_DOCUMENT_NAMES):
+        return limits.max_document
+    return limits.max_file
 # P6-10 spec 7.4.2, D11 (1.23.0): a repository's archive read under a named root (the hosted git source); every other field
 # is the default, and `DEFAULT_LIMITS` keeps 20 MiB
 REPOSITORY_LIMITS = ArchiveLimits(max_compressed=50 * 2**20)
@@ -490,7 +505,7 @@ def _check_declared(entries: list[zipfile.ZipInfo], limits: ArchiveLimits) -> No
     sizes are not trusted for the opposite case; `_read_entry` counts the real bytes."""
     declared = 0
     for info in entries:
-        if info.file_size > limits.max_file or info.compress_size > limits.max_compressed:
+        if info.file_size > _entry_limit(info, limits) or info.compress_size > limits.max_compressed:
             raise ArchiveError("too_large", info.filename, member=info.filename)
         declared += info.file_size
         if declared > limits.max_uncompressed:
@@ -506,6 +521,7 @@ def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limits: Archive
     so what it raises reaches the caller unchanged."""
     chunks: list[bytes] = []
     size = 0
+    limit = _entry_limit(info, limits)
     if info.flag_bits & 0x1:
         raise ArchiveError("bad_zip", info.filename, why="encrypted", member=info.filename)
     try:
@@ -522,9 +538,11 @@ def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limits: Archive
                 raise ArchiveError("bad_zip", info.filename, member=info.filename) from exc
             if not chunk:
                 break
+            if size == 0 and _entry_limit(info, limits) > limits.max_file and not chunk.startswith(b"PK\x03\x04"):
+                limit = limits.max_file  # a document name over `max_file` is read only when its bytes start as a ZIP
             size += len(chunk)
             total += len(chunk)
-            if size > limits.max_file or total > limits.max_uncompressed:
+            if size > limit or total > limits.max_uncompressed:
                 raise ArchiveError("too_large", info.filename, member=info.filename)
             chunks.append(chunk)
             if tick is not None:
@@ -612,7 +630,7 @@ def read_named(data: bytes, names: tuple[str, ...], limits: ArchiveLimits = DEFA
     found: dict[str, bytes] = {}
     total = 0
     for info in chosen:
-        if info.file_size > limits.max_file:
+        if info.file_size > _entry_limit(info, limits):
             raise ArchiveError("too_large", info.filename, member=info.filename)
         found[info.filename], total = _read_entry(archive, info, limits, total, tick)
     return found

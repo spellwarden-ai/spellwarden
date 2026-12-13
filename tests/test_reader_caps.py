@@ -110,6 +110,12 @@ NOT_CAPS = {
     ("archive", "_CHUNK"): "the read size of one decompression step (cadence)",
     ("archive", "LINK_MAX"): "1.32.0's link-text bound: past it the archive is refused (test_archive_links.py)",
     ("archive", "MAX_DIRECTORY_LINKS"): "1.32.0's bound: past it a link is refused (test_1_29_1_archive_directory_links.py)",
+    # 1.34.0 (engine 1.34.0 spec 8 and 9)
+    ("package", "_SCRIPT_HEAD"): "how far rule 4 of spec 8 looks for a NUL before the first line end: bash's own `ENOEXEC` test (a "
+                                 "definition; tests/test_1_34_0_whole_name_scripts.py)",
+    ("containers", "DOCUMENT_FILE_MAX"): "the size a document-named file with a ZIP head is read at (spec 9, D67): past it, or for any "
+                                         "other file over `CONTAINER_MAX`, the file is `ContentLimit`, exit 2 (C-D3 in "
+                                         "tests/test_1_34_0_document_limit.py); a cap the cases here cannot patch, as `files.FILE_MAX`",
     ("package", "TEXT_HEAD"): "how much of a file the text test reads before TEXT_MAX refuses it (a definition)",
     ("package", "SEPARATOR_LINES"): "empty lines between laid-out payloads (spec 6.5.5 definition)",
     ("package", "_NUL_REACH"): "where a NUL byte keeps a file that is not text-named on 1.32.0's text test (a definition, "
