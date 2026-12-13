@@ -1,9 +1,14 @@
 """The one grammar of `spellwarden guard` (engine 1.31.0 spec 4.3). Pure (tests/test_pure.py).
 
     spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]...
+    spellwarden guard --org-pins [--report] [--item ITEM] -- COMMAND [ARG]...
 
 `parse_guard_args` reads the words after `guard` for the guard itself: `--item ITEM` and `--item=ITEM`, `--lock PATH` and
-`--lock=PATH`, each at most once, `--help`, then a required `--` and a non-empty command, which is never parsed. `guard_words`
+`--lock=PATH`, each at most once, `--help`, then a required `--` and a non-empty command, which is never parsed. Since 1.34.0
+(engine 1.34.0 spec 12.2 E6) `--org-pins` (the organisation's approved pins, pulled to the workstation, instead of a lock
+file) and, with it only, `--report` (withheld definitions are written to the workstation's guard events) are flags with no
+value, each at most once; `--item` is then optional (it only names the server in the lines and events), and `--lock` is
+refused, since the pins come from one place. `guard_words`
 and `guard_line` answer for a configured launch whether it is a guard line: its program is the guard program
 (`is_spellwarden`: the base name after the last `/` or `\\`, one of the suffixes `.exe`, `.cmd`, `.bat`, `.ps1` and `.com`
 removed in any case, is `spellwarden` exactly as written), its first argument is `guard`, and the rest parses. The
@@ -29,8 +34,10 @@ from dataclasses import dataclass, replace
 
 from spellwarden_scan.shellwords import cmd_tokens, sh_tokens
 
-USAGE = "spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]..."
+USAGE = ("spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]...\n"
+         "       spellwarden guard --org-pins [--report] [--item ITEM] -- COMMAND [ARG]...")
 _OPTIONS = ("--item", "--lock")
+_FLAGS = ("--org-pins", "--report")
 PROGRAM = "spellwarden"
 # The suffixes Windows runs a program by (PATHEXT); one of them, in any case, may end the guard program's name.
 WINDOWS_SUFFIXES = (".exe", ".cmd", ".bat", ".ps1", ".com")
@@ -55,12 +62,15 @@ _SHELL_DEPTH = 3
 
 @dataclass(frozen=True)
 class GuardArgs:
-    """A guard line: the pin's item, the lock file `--lock` names (None: `.spellwarden/lock.json` under the working
-    directory), the command to start, and `offset`, the index in the words given where the command starts."""
-    item: str
+    """A guard line: the pin's item (None only with `--org-pins`, which does not need one), the lock file `--lock` names (None:
+    `.spellwarden/lock.json` under the working directory), the command to start, and `offset`, the index in the words given where
+    the command starts. `org_pins` and `report` (1.34.0) are the two flags of the organisation's mode."""
+    item: str | None
     lock: str | None
     command: tuple[str, ...]
     offset: int
+    org_pins: bool = False
+    report: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,19 +83,34 @@ class GuardUsage:
 def parse_guard_args(words: Sequence[str]) -> GuardArgs | GuardUsage:
     """The guard's own arguments (the words after `guard`); the class docstring of each result says what it holds."""
     values: dict[str, str] = {}
+    flags: set[str] = set()
     index = 0
     while index < len(words):
         word = words[index]
         if word == "--":
             command = tuple(words[index + 1:])
-            if "--item" not in values:
+            org = "--org-pins" in flags
+            if "--item" not in values and not org:
                 return GuardUsage("--item ITEM is required")
+            if "--report" in flags and not org:
+                return GuardUsage("--report needs --org-pins")
+            if org and "--lock" in values:
+                return GuardUsage("--lock cannot be used with --org-pins: the pins come from one place")
             if not command:
                 return GuardUsage("a command to start is required after --")
-            return GuardArgs(item=values["--item"], lock=values.get("--lock"), command=command, offset=index + 1)
+            return GuardArgs(item=values.get("--item"), lock=values.get("--lock"), command=command, offset=index + 1,
+                             org_pins=org, report="--report" in flags)
         if word == "--help":
             return GuardUsage("", help=True)
+        if word in _FLAGS:
+            if word in flags:
+                return GuardUsage(f"{word} is given twice")
+            flags.add(word)
+            index += 1
+            continue
         name, equals, value = word.partition("=")
+        if name in _FLAGS:
+            return GuardUsage(f"{name} takes no value")
         if name not in _OPTIONS:
             return GuardUsage(f"unknown argument: {word}")
         if name in values:

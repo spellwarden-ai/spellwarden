@@ -162,7 +162,7 @@ class InProcessGuard(_Client):
     """`guard.session` run in a thread of this process, with pipes for its stdin and stdout (claims B9 and B11): a test can
     count this process's threads and replace a function the guard calls. Signals are not forwarded (not the main thread)."""
 
-    def __init__(self, args, *, cwd) -> None:
+    def __init__(self, args, *, cwd, state=None, now=None) -> None:
         from spellwarden_cli import guard
 
         guard_in, client_out = os.pipe()
@@ -174,7 +174,7 @@ class InProcessGuard(_Client):
 
         def run() -> None:
             self.code = guard.session(args, stdin=self._guard_stdin, stdout=guard_stdout, stderr=self._stderr_stream,
-                                      cwd=str(cwd))
+                                      cwd=str(cwd), state=state, now=now)
 
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()

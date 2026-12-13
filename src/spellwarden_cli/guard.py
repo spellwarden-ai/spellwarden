@@ -15,9 +15,11 @@ a prompt body or a resource's contents is never stored, logged or changed (spec 
 credential and reads no setting or environment variable of its own (spec section 2).
 
 The checking reads pins through one interface (`PinSource`, implemented by the local lock) and reports through one
-(`Reporter`, implemented by the lines on standard error, the client's MCP log). A later release can add a source that reads an
-organisation's approved pins and a reporter that sends withheld definitions to the workstation inventory, chosen by options that
-do not exist in this release; nothing of that seam is user-visible here (spec 6.8, a forward note only)."""
+(`Reporter`, implemented by the lines on standard error, the client's MCP log). Since 1.34.0 (engine 1.34.0 spec 12.2 E6) the
+guard has the two things that seam was kept for: `--org-pins` reads the pins of the organisation from the workstation's state
+directory (`orgpins.OrgPinSource`, a launch with no pin there has every definition withheld), and `--report` also writes each
+withheld definition to the workstation's guard events (`guardreport.SpoolReporter`). Neither calls the network: the pins are
+pulled by `spellwarden pins pull`, and the events are sent by `scan --user --upload`."""
 from __future__ import annotations
 
 import contextlib
@@ -26,14 +28,15 @@ import os
 import sys
 import threading
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import BinaryIO, Protocol, TextIO
 
 from spellwarden_scan import guardline, mcp_entries, pins, toolhash
 from spellwarden_scan.mcp_entries import NO_CAPS
 
-from spellwarden_cli import escape, lockread, serverproc
+from spellwarden_cli import escape, guardreport, lockread, orgpins, serverproc, statedir
 
 MAX_DEFINITIONS = 10_000
 # The members of a result that carry definitions (spec 6.4): the four arrays, with the toolhash kind each holds, and the
@@ -241,6 +244,11 @@ MAX_REPORTED = 50  # stderr lines per message, and lines about dropped messages 
 NAME_SHOWN = 200
 OVERSIZE = "longer than 16 MiB"
 PINNED, UNPINNED, NO_LOCK = "pinned", "unpinned", "no_lock"
+# 1.34.0 (`--org-pins`): the states of the organisation's pins file a session starts under, besides PINNED (a fresh file with a
+# pin for the launch: nothing is said) and the three of the lock
+ORG_STALE, ORG_EXPIRED, ORG_ABSENT = "org_stale", "org_expired", "org_absent"
+ORG_UNPINNED, ORG_AMBIGUOUS = "org_unpinned", "org_ambiguous"
+ORG_ITEM = "this MCP server"  # what the lines call a server started without `--item`
 KIND_WORDS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource template"}
 KIND_PLURALS = {"tools": "tools", "prompts": "prompts", "resources": "resources", "resource_templates": "resource templates"}
 # What the probe hashes of each kind, and examples of what it does not (the log line of a CHANGED and an OTHER definition).
@@ -254,7 +262,10 @@ HELP = (f"usage: {guardline.USAGE}\n\n"
         "resource, resource template and instructions text whose hash the lock file does not approve for ITEM. It makes no\n"
         "network call and never reads a tool call, a tool result, a prompt body or a resource's contents.\n\n"
         "  --item ITEM   the server's item in the lock file, such as .mcp.json#orders\n"
-        "  --lock PATH   the lock file (default: .spellwarden/lock.json in the working directory)\n\n"
+        "  --lock PATH   the lock file (default: .spellwarden/lock.json in the working directory)\n"
+        "  --org-pins    use the pins your organisation approved (spellwarden pins pull --org SLUG) instead of a lock file;\n"
+        "                --item is then optional and --lock is not allowed\n"
+        "  --report      with --org-pins, write each withheld definition to the guard events the next upload sends\n\n"
         "Approve what a server sends with: spellwarden lock --approve ITEM\n")
 
 
@@ -266,6 +277,21 @@ class Unreadable:
 
 class PinSource(Protocol):
     def pin_for(self, item: str) -> pins.ToolPin | None | Unreadable: ...
+
+
+# `{path}` is the pins file, `{org}` the organisation's slug (or SLUG when the file is absent or invalid)
+ORG_LINES = {
+    ORG_STALE: "the organisation's approved pins in {path} are past their 14 days; they still apply, but a pin the organisation "
+               "approved since is missing: run `spellwarden pins pull --org {org}`.",
+    ORG_EXPIRED: "the organisation's approved pins in {path} are past their 90 days, so no pin applies and every definition the "
+                 "server sends is withheld: run `spellwarden pins pull --org {org}`.",
+    ORG_ABSENT: "there is no organisation pins file at {path}, so every definition the server sends is withheld: run "
+                "`spellwarden pins pull --org {org}`.",
+    ORG_UNPINNED: "the organisation's approved pins hold no pin for this launch, so every definition the server sends is "
+                  "withheld. Ask an administrator of your organisation to approve it.",
+    ORG_AMBIGUOUS: "the organisation's approved pins hold more than one different pin for this launch, so none is used and every "
+                   "definition the server sends is withheld. Ask an administrator of your organisation to approve it once.",
+}
 
 
 class Reporter(Protocol):
@@ -334,20 +360,27 @@ class StderrReporter:
     m2): with no stream (Python sets `sys.stderr` to None when descriptor 2 is closed, and `print` would then write to stdout,
     the client's protocol stream) nothing is written, and after a write fails (the reader went away) nothing more is tried."""
 
-    def __init__(self, stream: TextIO | None, *, where: str, lock_path: str) -> None:
+    def __init__(self, stream: TextIO | None, *, where: str, lock_path: str, org: str = "") -> None:
         self.stream, self.where, self.lock_path = stream, where, lock_path
+        self.org = org or "SLUG"  # 1.34.0: the organisation of the pins file, for the hint of the lines of `--org-pins`
         self.dropped_count = 0
 
     def _line(self, text: str) -> None:
         self.stream = write_line(self.stream, PREFIX + text)
 
     def _approve(self, item: str) -> str:
+        if self.lock_path.endswith(orgpins.FILE_NAME):  # `--org-pins`: an organisation approves definitions, not this user
+            return " Ask an administrator of your organisation to approve what the server sends now."
         return f" To approve what the server sends now, run: spellwarden lock --approve {item} ({self.where})"
 
     def started(self, item: str, pin_state: str) -> None:
         if pin_state == PINNED:
             return
         shown = escape.terminal(item)
+        if pin_state in ORG_LINES:
+            said = ORG_LINES[pin_state].format(path=escape.terminal(self.lock_path), org=escape.terminal(self.org))
+            self._line(f"{shown}: {said}")
+            return
         what = (f"there is no lock file at {escape.terminal(self.lock_path)}" if pin_state == NO_LOCK
                 else "the lock file holds no approved definitions of it")
         self._line(f"{shown}: {what}, so every definition the server sends is withheld.{self._approve(shown)}")
@@ -481,10 +514,18 @@ def relay(process, item: str, pin: pins.ToolPin | None, *, stdin: BinaryIO, stdo
     return serverproc.exit_code(process.wait())
 
 
-def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO | None, cwd: str) -> int:
+def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO | None, cwd: str,
+            state: str | None = None, now: Callable[[], datetime] | None = None) -> int:
     """One guard session (spec 6.2): read the lock (an unusable lock is exit 2 before anything starts; a pin it cannot read is
     never treated as no pin), say at the start when every definition will be withheld, start the server with this process's
-    environment, working directory and stderr, and relay until the server's output ends."""
+    environment, working directory and stderr, and relay until the server's output ends.
+
+    1.34.0 (`--org-pins`): the pins are the organisation's, read from the pins file of the state directory `state` by the launch's
+    identity (`orgpins.OrgPinSource`); a file that does not validate is exit 2 before the server starts, a missing, expired or
+    unmatched pin starts it with every definition withheld, and with `--report` each withheld definition is also written to the
+    guard events of `state` (`guardreport.SpoolReporter`). `now` is the clock of both (tests)."""
+    if args.org_pins:
+        return _org_session(args, stdin=stdin, stdout=stdout, stderr=stderr, state=state or "", now=now)
     source = LocalLock(args.lock, cwd)
     reporter = StderrReporter(stderr, where=source.where(), lock_path=source.path)
     pin = source.pin_for(args.item)
@@ -492,6 +533,10 @@ def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, std
         reporter.fatal(f"{pin.message}; the server was not started")
         return 2
     reporter.started(args.item, PINNED if pin is not None else (UNPINNED if source.found else NO_LOCK))
+    return _start(args, pin, reporter, stdin=stdin, stdout=stdout)
+
+
+def _start(args: guardline.GuardArgs, pin: pins.ToolPin | None, reporter: Reporter, *, stdin: BinaryIO, stdout: BinaryIO) -> int:
     try:
         process = serverproc.start(args.command, env=None, cwd=None, capture_stderr=False)
     except OSError as exc:
@@ -499,7 +544,41 @@ def session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, std
         return 2
     if threading.current_thread() is threading.main_thread():
         serverproc.forward_signals(process)
-    return relay(process, args.item, pin, stdin=stdin, stdout=stdout, reporter=reporter)
+    try:
+        return relay(process, args.item or ORG_ITEM, pin, stdin=stdin, stdout=stdout, reporter=reporter)
+    finally:
+        finish = getattr(reporter, "finish", None)
+        if finish is not None:
+            finish()
+
+
+def _org_pin_state(source: orgpins.OrgPinSource, pin: pins.ToolPin | None) -> str:
+    """The state a `--org-pins` session starts under, for the line it says (`ORG_LINES`): PINNED says nothing."""
+    if pin is not None:
+        return PINNED if source.state == orgpins.ORG else ORG_STALE
+    if source.state == orgpins.EXPIRED:
+        return ORG_EXPIRED
+    if source.state == orgpins.ABSENT:
+        return ORG_ABSENT
+    return ORG_AMBIGUOUS if source.ambiguous else ORG_UNPINNED
+
+
+def _org_session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO, stderr: TextIO | None, state: str,
+                 now: Callable[[], datetime] | None) -> int:
+    clock = now or orgpins.utc_now
+    source = orgpins.OrgPinSource(state, args.command, now=clock)
+    try:
+        pin = source.pin_for(args.item)
+    except orgpins.OrgPinsInvalid as exc:
+        StderrReporter(stderr, where="", lock_path=source.path).fatal(
+            f"{exc}; the server was not started. Run `spellwarden pins pull --org SLUG` to write it again")
+        return 2
+    reporter: Reporter = StderrReporter(stderr, where="", lock_path=source.path, org=source.file.org if source.file else "")
+    reporter.started(args.item or ORG_ITEM, _org_pin_state(source, pin))
+    if args.report:
+        reporter = guardreport.SpoolReporter(reporter, state, identity=source.launch, item=args.item, pin_state=source.state,
+                                             now=clock)
+    return _start(args, pin, reporter, stdin=stdin, stdout=stdout)
 
 
 def _settle_streams() -> None:
@@ -540,4 +619,7 @@ def _main(argv: Sequence[str]) -> int:
     # The client's input is read through the raw file, never the buffered reader: the copying thread may still be waiting
     # on it when the server ends, and a daemon thread holding the buffered reader's lock makes the interpreter abort at exit.
     stdin = getattr(sys.stdin.buffer, "raw", sys.stdin.buffer)
-    return session(parsed, stdin=stdin, stdout=sys.stdout.buffer, stderr=sys.stderr, cwd=os.getcwd())
+    # 1.34.0: the state directory of `--org-pins` comes from the platform's own variables and the home directory, never from a
+    # `SPELLWARDEN_*` variable (the guard reads none)
+    state = statedir.state_directory(sys.platform, os.environ, os.path.expanduser("~")) if parsed.org_pins else None
+    return session(parsed, stdin=stdin, stdout=sys.stdout.buffer, stderr=sys.stderr, cwd=os.getcwd(), state=state)

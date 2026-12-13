@@ -20,7 +20,10 @@ SUBPROCESS_MODULES = {"spellwarden_cli/files.py", "spellwarden_cli/ci.py",
                       "spellwarden_cli/serverproc.py"}
 # 1.31.0 (claim S5): the modules of a `spellwarden guard` process, whose whole `spellwarden_cli` import graph must hold no network
 # module and import no network root.
-GUARD_MODULES = ("spellwarden_cli/guard.py", "spellwarden_cli/serverproc.py", "spellwarden_cli/lockread.py")
+# 1.34.0 (engine 1.34.0 spec 12.2 E6, claims S5 and B12 extended): the organisation's pin source, the events reporter and the state
+# directory of `spellwarden guard --org-pins [--report]`
+GUARD_MODULES = ("spellwarden_cli/guard.py", "spellwarden_cli/serverproc.py", "spellwarden_cli/lockread.py",
+                 "spellwarden_cli/orgpins.py", "spellwarden_cli/guardreport.py", "spellwarden_cli/statedir.py")
 
 
 def modules():

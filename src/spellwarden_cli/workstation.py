@@ -37,6 +37,7 @@ from spellwarden_cli import api, clients
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
+from spellwarden_cli.statedir import state_directory  # noqa: F401  (moved in 1.34.0; the guard reads it without this module)
 
 STATE_FILE = "workstation.json"
 LABEL_MAX = 64
@@ -77,18 +78,6 @@ def clean(text: str) -> str:
     normal = unicodedata.normalize("NFC", text)
     kept = "".join(char for char in normal if unicodedata.category(char) not in ("Cc", "Cf"))
     return kept.strip()[:LABEL_MAX]
-
-
-def state_directory(sys_platform: str, env: Mapping[str, str], home: str) -> str:
-    """`$XDG_CONFIG_HOME/spellwarden` on Linux, `~/Library/Application Support/spellwarden` on macOS, `%APPDATA%\\spellwarden`
-    on Windows (11.4); an unset or relative variable is its default."""
-    system = clients.platform_of(sys_platform)
-    if system == "macos":
-        return os.path.join(home, "Library", "Application Support", "spellwarden")
-    variable, default = ("APPDATA", ("AppData", "Roaming")) if system == "windows" else ("XDG_CONFIG_HOME", (".config",))
-    value = env.get(variable, "")
-    base = value if value and os.path.isabs(value) else os.path.join(home, *default)
-    return os.path.join(base, "spellwarden")
 
 
 def load_state(directory: str) -> dict:
