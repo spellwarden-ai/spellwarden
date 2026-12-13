@@ -136,6 +136,50 @@
   ]
  },
  {
+  "path": "report.dependencies",
+  "type": "object|null"
+ },
+ {
+  "path": "report.dependencies.lookup",
+  "type": "string",
+  "enum": [
+   "osv.dev",
+   "offline"
+  ]
+ },
+ {
+  "path": "report.dependencies.database",
+  "type": "object|null"
+ },
+ {
+  "path": "report.dependencies.files",
+  "type": "integer",
+  "min": 0,
+  "max": 10000000
+ },
+ {
+  "path": "report.dependencies.packages",
+  "type": "integer",
+  "min": 0,
+  "max": 10000000
+ },
+ {
+  "path": "report.dependencies.checked",
+  "type": "integer",
+  "min": 0,
+  "max": 10000000
+ },
+ {
+  "path": "report.dependencies.not_checked",
+  "type": "integer",
+  "min": 0,
+  "max": 10000000
+ },
+ {
+  "path": "report.dependencies.complete",
+  "type": "boolean"
+ },
+ {
   "path": "report.findings",
   "type": "array",
   "max": 500
@@ -143,7 +187,7 @@
  {
   "path": "report.findings[].rule_id",
   "type": "string",
-  "pattern": "^SW-(SKL|MCP|CFG|REG|A2A|ORG)-[0-9]{3}$"
+  "pattern": "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$"
  },
  {
   "path": "report.findings[].severity",
@@ -208,6 +252,87 @@
   "path": "report.findings[].baseline.expires",
   "type": "string",
   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+ },
+ {
+  "path": "report.findings[].advisory",
+  "type": "object|null"
+ },
+ {
+  "path": "report.findings[].advisory.id",
+  "type": "string",
+  "max": 128
+ },
+ {
+  "path": "report.findings[].advisory.aliases",
+  "type": "array",
+  "max": 20
+ },
+ {
+  "path": "report.findings[].advisory.aliases[]",
+  "type": "string",
+  "max": 128
+ },
+ {
+  "path": "report.findings[].advisory.url",
+  "type": "string",
+  "max": 512,
+  "pattern": "^https://"
+ },
+ {
+  "path": "report.findings[].advisory.summary",
+  "type": "string|null",
+  "max": 200
+ },
+ {
+  "path": "report.findings[].advisory.ecosystem",
+  "type": "string",
+  "enum": [
+   "npm",
+   "PyPI"
+  ]
+ },
+ {
+  "path": "report.findings[].advisory.package",
+  "type": "string",
+  "max": 256
+ },
+ {
+  "path": "report.findings[].advisory.version",
+  "type": "string|null",
+  "max": 128
+ },
+ {
+  "path": "report.findings[].advisory.fixed",
+  "type": "string|null",
+  "max": 128
+ },
+ {
+  "path": "report.findings[].advisory.severity_source",
+  "type": "string",
+  "enum": [
+   "database",
+   "cvss_v3",
+   "unrated",
+   "unread"
+  ]
+ },
+ {
+  "path": "report.findings[].advisory.cvss_vector",
+  "type": "string|null",
+  "max": 256
+ },
+ {
+  "path": "report.findings[].advisory.modified",
+  "type": "string|null",
+  "max": 64
+ },
+ {
+  "path": "report.findings[].advisory.lookup",
+  "type": "string",
+  "enum": [
+   "osv.dev",
+   "offline"
+  ]
  },
  {
   "path": "report.items",
@@ -381,6 +506,12 @@
   "max": 300
  },
  {
+  "path": "report.notices[].path",
+  "type": "string|null",
+  "max": 1024,
+  "on_invalid": "null"
+ },
+ {
   "path": "report.notices[].detail",
   "type": "string|null",
   "max": 300
@@ -401,6 +532,12 @@
   "max": 300
  },
  {
+  "path": "report.errors[].path",
+  "type": "string|null",
+  "max": 1024,
+  "on_invalid": "null"
+ },
+ {
   "path": "report.errors[].detail",
   "type": "string|null",
   "max": 300
@@ -408,6 +545,30 @@
  {
   "path": "report.connected",
   "type": "object|null"
+ },
+ {
+  "path": "report.connected.pins",
+  "type": "array|null",
+  "max": 200
+ },
+ {
+  "path": "report.connected.pins[].item",
+  "type": "string",
+  "max": 1024
+ },
+ {
+  "path": "report.connected.pins[].command_identity",
+  "type": "string",
+  "max": 512
+ },
+ {
+  "path": "report.connected.pins[].launch_identity",
+  "type": "string",
+  "max": 512
+ },
+ {
+  "path": "report.connected.pins[].pin",
+  "type": "object"
  },
  {
   "path": "report.upload_truncated",
@@ -418,7 +579,7 @@
  {
   "path": "report.upload_truncated_fields",
   "type": "array|null",
-  "max": 6
+  "max": 7
  },
  {
   "path": "report.upload_truncated_fields[]",
@@ -429,7 +590,8 @@
    "probes",
    "agents",
    "notices",
-   "errors"
+   "errors",
+   "pins"
   ]
  },
  {

@@ -229,9 +229,14 @@ def scan(options: ScanOptions) -> Report:
         # outcome. The upload is a notice; the exit code is what `report` already says.
         # 1.31.0 (spec 5.12): SW-DEP findings stay on the machine; the notice that says so is in the body (review osv m5), so
         # the dashboard shows why a run they failed failed, and in the report when the upload went through
-        held_back = connected.dependency_notice(report)
+        revision = state.ci_policy["revision"]
+        held_back = connected.dependency_notice(report, sent=revision.dependency_findings)
         sent = report if held_back is None else dataclasses.replace(report, notices=(*report.notices, held_back)).sorted()
-        outcome = connected.upload(state, sent, context, options)
+        # 1.34.0 (spec 12.2 E5): the lock's stdio pins travel with the upload of a server that says it takes them, never in the
+        # report written here; None (the lock could not be read) leaves `connected.pins` out
+        pins = connected.lock_pins(options.root, found, options.staged.read if options.staged is not None else None) \
+            if revision.capable else None
+        outcome = connected.upload(state, sent, context, options, pins)
         report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
