@@ -146,7 +146,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.31.0: more framework source than the scan reads
         "framework_code_limit",
         # 1.31.0: more dependency manifests, entries or packages than a lookup reads; an unusable --osv-db directory
-        "dependencies_limit", "osv_db_unusable")
+        "dependencies_limit", "osv_db_unusable",
+        # 1.34.0 (spec 11): a signature that could not be checked, a source file whose parser could not be loaded
+        "signature_check_unavailable", "parser_unavailable")
     assert len(set(NOTICE_CODES)) == len(NOTICE_CODES) and len(set(ERROR_CODES)) == len(ERROR_CODES)
 
 

@@ -176,6 +176,7 @@ def scan(options: ScanOptions) -> Report:
     agent_reports, agent_findings = agents_module.repository_reports(found, rules, a2a, notices, errors, fetched=remote.fetched,
                                                                      trust=remote.trust)
     agent_reports.extend(remote.reports)
+    errors.extend(agents_module.signature_check_errors(agent_reports))  # 1.34.0 (spec 11): unchecked signatures, exit 2
     findings.extend(agent_findings)
     registry = None
     if state is not None and context is not None:

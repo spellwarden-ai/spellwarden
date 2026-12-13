@@ -1,6 +1,8 @@
-"""Key sets and signature verification for A2A agent cards (O4 spec 6.6). The only module of the scanner that imports
-`cryptography`: `tests/test_network_boundary.py` walks the import graph the way it does for the network modules. It exposes
-`load_jwks`, `candidates` and `verify` and nothing that signs.
+"""Key sets and signature verification for A2A agent cards (O4 spec 6.6). Since 1.34.0 (engine 1.34.0 spec 11) this module is
+pure: it imports no `cryptography`, so every command but a signature check runs where that package cannot be imported. The
+checks that need it live in `jws_verify.py`, the only module of the scanner that imports `cryptography`
+(`tests/test_network_boundary.py` walks the import graph for it), and `verify` here imports that module when it is called. It
+exposes `load_jwks`, `candidates` and `verify` and nothing that signs.
 
 A key set is read with the strict JSON reader, at most 64 KiB and 20 keys. A key is kept only when it has a `kid` (keys are
 matched to signatures by `kid` alone) and no private member (a published key set must not hold one); an entry the scanner
@@ -9,12 +11,9 @@ Verification is RFC 7515 over the signing input `spellwarden_scan.a2a_signing` b
 of RFC 7518 3.4, RSASSA-PKCS1-v1_5 and RSASSA-PSS (salt as long as the hash, RFC 7518 3.5) and Ed25519 (RFC 8037)."""
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from spellwarden_scan._json import Obj, Refused, load_json
 from spellwarden_scan.a2a_signing import b64url_decode
 
@@ -24,10 +23,14 @@ RSA_MIN_BITS = 2048
 PRIVATE_MEMBERS = ("d", "p", "q", "dp", "dq", "qi", "oth", "k")
 VERIFIED_ALGS = ("ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "Ed25519", "EdDSA")
 SHARED_SECRET_ALGS = ("HS256", "HS384", "HS512")
-_CURVES = {"P-256": (ec.SECP256R1, 32), "P-384": (ec.SECP384R1, 48), "P-521": (ec.SECP521R1, 66)}
-_EC_ALG = {"ES256": ("P-256", hashes.SHA256), "ES384": ("P-384", hashes.SHA384), "ES512": ("P-521", hashes.SHA512)}
-_HASH = {"256": hashes.SHA256, "384": hashes.SHA384, "512": hashes.SHA512}
+_CURVES = {"P-256": 32, "P-384": 48, "P-521": 66}  # the curve's coordinate size in bytes
+_EC_ALG = {"ES256": "P-256", "ES384": "P-384", "ES512": "P-521"}
+_ED25519_BYTES = 32
 DER_DETAIL = "DER-encoded ECDSA signature; JWS needs the fixed-length R || S form (RFC 7518 3.4)"
+
+
+class CheckUnavailable(Exception):
+    """`jws_verify` could not be imported (`cryptography` is missing or fails to load): `args[0]` is what the import said."""
 
 
 class JwksError(ValueError):
@@ -36,15 +39,20 @@ class JwksError(ValueError):
 
 @dataclass(frozen=True)
 class Jwk:
-    """A public key of a key set. `public` is the `cryptography` key, None for a curve this release does not verify
-    (Ed448). `bits` is the modulus size of an RSA key."""
+    """A public key of a key set as its members say it (1.34.0: no key object, so no `cryptography` here; `jws_verify.public_key`
+    makes one). `x` and `y` are an EC point's coordinates, `n` and `e` an RSA key's numbers, `raw` an Ed25519 key's 32 bytes; an
+    Ed448 key holds none of them (this release does not verify it: `crv == "Ed448"`). `bits` is the modulus size of an RSA key."""
     kid: str
     kty: str
     crv: str | None
     use: str | None
     key_ops: tuple[str, ...] | None
     alg: str | None
-    public: object | None
+    x: int | None = None
+    y: int | None = None
+    n: int | None = None
+    e: int | None = None
+    raw: bytes | None = None
     bits: int | None = None
 
 
@@ -64,31 +72,25 @@ def _number(member: object) -> int | None:
 
 
 def _key(entry: Obj) -> Jwk | None:
+    """The key `entry` holds, or None when it is not one this scanner can use. Only what needs no `cryptography` is checked: the
+    members are present and decode, an Ed25519 key is 32 bytes. Whether an EC point is on its curve is for `public_key`."""
     kid, kty, crv = entry.get("kid"), entry.get("kty"), entry.get("crv")
     ops = entry.get("key_ops")
     common = {"kid": kid, "kty": kty, "crv": crv if isinstance(crv, str) else None,
               "use": entry.get("use") if isinstance(entry.get("use"), str) else None,
               "key_ops": tuple(ops) if isinstance(ops, list) and all(isinstance(op, str) for op in ops) else None,
               "alg": entry.get("alg") if isinstance(entry.get("alg"), str) else None}
-    try:
-        if kty == "EC" and crv in _CURVES:
-            x, y = _number(entry.get("x")), _number(entry.get("y"))
-            if x is None or y is None:
-                return None
-            public = ec.EllipticCurvePublicNumbers(x, y, _CURVES[crv][0]()).public_key()
-            return Jwk(public=public, **common)
-        if kty == "RSA":
-            n, e = _number(entry.get("n")), _number(entry.get("e"))
-            if n is None or e is None:
-                return None
-            return Jwk(public=rsa.RSAPublicNumbers(e, n).public_key(), bits=n.bit_length(), **common)
-        if kty == "OKP" and crv == "Ed25519":
-            raw = b64url_decode(entry.get("x")) if isinstance(entry.get("x"), str) else None
-            return Jwk(public=ed25519.Ed25519PublicKey.from_public_bytes(raw), **common) if raw is not None else None
-        if kty == "OKP" and crv == "Ed448":
-            return Jwk(public=None, **common)  # kept so that the outcome can say Ed448 is not verified by this release
-    except (ValueError, TypeError):
-        return None
+    if kty == "EC" and crv in _CURVES:
+        x, y = _number(entry.get("x")), _number(entry.get("y"))
+        return None if x is None or y is None else Jwk(x=x, y=y, **common)
+    if kty == "RSA":
+        n, e = _number(entry.get("n")), _number(entry.get("e"))
+        return None if n is None or e is None else Jwk(n=n, e=e, bits=n.bit_length(), **common)
+    if kty == "OKP" and crv == "Ed25519":
+        raw = b64url_decode(entry.get("x")) if isinstance(entry.get("x"), str) else None
+        return Jwk(raw=raw, **common) if raw is not None and len(raw) == _ED25519_BYTES else None
+    if kty == "OKP" and crv == "Ed448":
+        return Jwk(**common)  # kept so that the outcome can say Ed448 is not verified by this release
     return None
 
 
@@ -133,7 +135,7 @@ def candidates(keyset: KeySet, alg: str, kid: str) -> tuple[Jwk, ...]:
         if key.key_ops is not None and "verify" not in key.key_ops:
             continue
         if alg in _EC_ALG:
-            fits = key.kty == "EC" and key.crv == _EC_ALG[alg][0]
+            fits = key.kty == "EC" and key.crv == _EC_ALG[alg]
         elif alg.startswith(("RS", "PS")):
             fits = key.kty == "RSA" and (key.bits or 0) >= RSA_MIN_BITS
         elif alg == "Ed25519":
@@ -152,7 +154,7 @@ def ecdsa_problem(alg: str, signature: bytes) -> str | None:
     size; a DER `SEQUENCE` of two integers (what cloud KMS and HSM signing APIs return) is named as such."""
     if alg not in _EC_ALG:
         return None
-    size = _CURVES[_EC_ALG[alg][0]][1]
+    size = _CURVES[_EC_ALG[alg]]
     if len(signature) == 2 * size:
         return None
     if _is_der_pair(signature):
@@ -183,32 +185,29 @@ def _is_der_pair(data: bytes) -> bool:
 
 
 def verify(alg: str, key: Jwk, signing_input: bytes, signature: bytes) -> bool:
-    """Whether `signature` is `alg` over `signing_input` by `key`. Never raises: a key of the wrong type, a signature of the
-    wrong length or a failed check is False. `Ed448` and the `HS*` algorithms are never verified here."""
-    public = key.public
+    """Whether `signature` is `alg` over `signing_input` by `key`. Never raises for a bad key or signature: a key of the wrong
+    type, a point off its curve, a signature of the wrong length or a failed check is False. `Ed448` and the `HS*` algorithms
+    are never verified here. Raises `CheckUnavailable` when `cryptography` cannot be imported (the check could not
+    be made)."""
     try:
-        if alg in _EC_ALG:
-            curve, digest = _EC_ALG[alg]
-            if not isinstance(public, ec.EllipticCurvePublicKey) or ecdsa_problem(alg, signature) is not None:
-                return False
-            size = _CURVES[curve][1]
-            der = encode_dss_signature(int.from_bytes(signature[:size], "big"), int.from_bytes(signature[size:], "big"))
-            public.verify(der, signing_input, ec.ECDSA(digest()))
-        elif alg.startswith("RS") and alg[2:] in _HASH:
-            if not isinstance(public, rsa.RSAPublicKey):
-                return False
-            public.verify(signature, signing_input, padding.PKCS1v15(), _HASH[alg[2:]]())
-        elif alg.startswith("PS") and alg[2:] in _HASH:
-            if not isinstance(public, rsa.RSAPublicKey):
-                return False
-            digest = _HASH[alg[2:]]()
-            public.verify(signature, signing_input, padding.PSS(mgf=padding.MGF1(digest), salt_length=digest.digest_size), digest)
-        elif alg in ("Ed25519", "EdDSA"):
-            if not isinstance(public, ed25519.Ed25519PublicKey):
-                return False
-            public.verify(signature, signing_input)
-        else:
-            return False
-    except (InvalidSignature, ValueError, TypeError):
-        return False
-    return True
+        from spellwarden_cli.jws_verify import verify as checked
+    except ImportError as exc:
+        raise CheckUnavailable(f"{type(exc).__name__}: {exc}") from exc
+    return checked(alg, key, signing_input, signature)
+
+
+def usable(key: Jwk) -> bool:
+    """Whether `key` makes a `cryptography` key (`jws_verify.public_key`): an EC point off its curve does not, and is skipped as a
+    candidate, as 1.33.0 dropped it at load (spec 11). Raises `CheckUnavailable` as `verify` does."""
+    try:
+        from spellwarden_cli.jws_verify import public_key
+    except ImportError as exc:
+        raise CheckUnavailable(f"{type(exc).__name__}: {exc}") from exc
+    return public_key(key) is not None
+
+
+def unavailable_message(reason: str) -> str:
+    """The error `signature_check_unavailable` (spec 11): what to do about a `cryptography` that cannot be imported."""
+    version = ".".join(str(part) for part in sys.version_info[:3])
+    return (f"Checking agent card signatures needs the Python package `cryptography`, which could not be imported on this Python "
+            f"({version}): {reason}. Install a `cryptography` build for this Python, or scan without `a2a.keys` and `--probe`.")

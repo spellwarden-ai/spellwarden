@@ -8,7 +8,7 @@ or merge request) signed the card, `jku` says only that whoever serves the key s
 Nothing here opens a connection: a key set fetched under `--probe` arrives as `fetched` (`a2a_probe.py`)."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
@@ -27,6 +27,9 @@ from spellwarden_cli.settings import A2a
 NO_KEY_SOURCE = "no_key_source"
 SHARED_SECRET_DETAIL = "a shared-secret signature can only be checked by the agent that holds the secret"
 ED448_DETAIL = "Ed448 is not verified by this release"
+# 1.34.0 (spec 11): the outcome detail of a signature checked where `cryptography` could not be imported
+UNAVAILABLE_DETAIL = "signature_check_unavailable"
+_UNAVAILABLE: list[str] = []  # why, the first time (one error for a run: `signature_check_errors`)
 _NOT_A_CARD = {"too_large": "over 1 MiB"}
 
 
@@ -109,6 +112,12 @@ def _from(keyset: jws.KeySet | None, si: SignatureInput, source: str, no_key: st
     """The candidate keys of `si` in `keyset`, or the outcome that says there is none."""
     assert si.alg is not None and si.kid is not None
     found = jws.candidates(keyset, si.alg, si.kid) if keyset is not None else ()
+    if found:  # 1.34.0 (spec 11): an entry that is no key (a point off its curve) is skipped, as 1.33.0 dropped it at load
+        try:
+            found = tuple(key for key in found if key.crv == "Ed448" or jws.usable(key))
+        except jws.CheckUnavailable as exc:  # a check not made is an incomplete scan, never a pass
+            _UNAVAILABLE.append(str(exc))
+            return _outcome(si, "key_unavailable", key_source=source, detail=UNAVAILABLE_DETAIL)
     if not found:
         return _outcome(si, no_key, key_source=source)
     return found
@@ -116,11 +125,16 @@ def _from(keyset: jws.KeySet | None, si: SignatureInput, source: str, no_key: st
 
 def _verify(si: SignatureInput, keys: tuple[jws.Jwk, ...], source: str) -> SignatureOutcome:
     assert si.alg is not None and si.signature is not None
-    if si.alg in ("EdDSA", "Ed25519") and all(key.public is None for key in keys):
+    if si.alg in ("EdDSA", "Ed25519") and all(key.crv == "Ed448" for key in keys):
         return _outcome(si, "unverifiable_alg", detail=ED448_DETAIL)
     for key in keys:
         for form, signing_input, unsigned in si.inputs:
-            if jws.verify(si.alg, key, signing_input, si.signature):
+            try:
+                verified = jws.verify(si.alg, key, signing_input, si.signature)
+            except jws.CheckUnavailable as exc:  # spec 11: a check not made is an incomplete scan, never a pass
+                _UNAVAILABLE.append(str(exc))
+                return _outcome(si, "key_unavailable", key_source=source, detail=UNAVAILABLE_DETAIL)
+            if verified:
                 legacy = tuple(pointer for pointer in unsigned if must_be_signed(pointer))
                 # A legacy member or a proto field-name alias that nobody signed changes what a client does: not verified
                 # (5.6, `must_be_signed`). A plain vendor member, or an empty value the sdk form removed, is only listed.
@@ -165,6 +179,17 @@ def outcome_of(si: SignatureInput, trust: Trust, fetched: Mapping[str, KeyFetch]
     if si.jku is None and (si.has_jwk or si.has_x5c or si.has_x5u):
         return _outcome(si, "embedded_key_only")
     return _outcome(si, "key_unavailable", detail=NO_KEY_SOURCE)
+
+
+def signature_check_errors(reports: Iterable[AgentReport]) -> list[Notice]:
+    """1.34.0 (spec 11): the one error `signature_check_unavailable` of a run (exit 2) when any card's signature could not be
+    checked for want of `cryptography`; none otherwise. The message holds the import's own text."""
+    unchecked = any(signature.get("detail") == UNAVAILABLE_DETAIL
+                    for report in reports for signature in report.to_dict()["signatures"])
+    if not unchecked:
+        return []
+    why = _UNAVAILABLE[0] if _UNAVAILABLE else "ImportError"
+    return [Notice("signature_check_unavailable", "", jws.unavailable_message(why))]
 
 
 def outcomes_of(document: AgentCardDocument, trust: Trust, fetched: Mapping[str, KeyFetch]) -> tuple[SignatureOutcome, ...]:

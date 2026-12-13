@@ -152,3 +152,10 @@ def test_the_osv_modules_reach_the_network_through_net_only():
         names = imported(trees[name])
         assert not reaches(names, NETWORK), name
         assert "spellwarden_cli.net" in names, name
+
+
+def test_only_jws_verify_imports_cryptography():
+    """1.34.0 (engine 1.34.0 spec 11, claim C-F1): `cryptography` is imported by `spellwarden_cli/jws_verify.py` and by no other
+    module of either package, so a command that checks no signature runs where the package cannot be imported."""
+    importers = {name for name, tree in modules() if reaches(imported(tree), ("cryptography",))}
+    assert importers == {"spellwarden_cli/jws_verify.py"}
