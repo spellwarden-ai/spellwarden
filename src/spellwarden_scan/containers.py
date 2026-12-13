@@ -66,10 +66,16 @@ def document_name(path: str) -> bool:
     return path.lower().endswith(DOCUMENT_CANDIDATE_NAMES)
 
 
+def has_local_header(head: bytes) -> bool:
+    """Whether `head`, the first bytes of a file (4 are enough), starts with a ZIP local header (`PK\x03\x04`): the one test of
+    `document_candidate` that needs bytes, for a caller that has not read the file."""
+    return head.startswith(_LOCAL)
+
+
 def document_candidate(path: str, data: bytes) -> bool:
     """1.34.0 (spec 9 rules 2 and 3): a file or member over `CONTAINER_MAX` and within `DOCUMENT_FILE_MAX` that has a document
     name and starts with a ZIP local header (`PK\x03\x04`). Whether it is a document is for `read_container` to say."""
-    return CONTAINER_MAX < len(data) <= DOCUMENT_FILE_MAX and document_name(path) and data.startswith(_LOCAL)
+    return CONTAINER_MAX < len(data) <= DOCUMENT_FILE_MAX and document_name(path) and has_local_header(data)
 
 # Spec 8.1: other archives by magic number, never opened. `(name, offset, magic)`.
 _OTHER_MAGIC = (("tar", 257, b"ustar"), ("gzip", 0, b"\x1f\x8b"), ("bzip2", 0, b"BZh"), ("xz", 0, b"\xfd7zXZ\x00"),

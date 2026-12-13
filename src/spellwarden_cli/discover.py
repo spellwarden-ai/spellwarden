@@ -1461,10 +1461,17 @@ def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin
     repository holds and the scanner leaves unread makes the scan incomplete (exit 2), and `exclude` is the way out. Any other
     file is the notice `file_too_large`, as before. Since 1.31.0 a candidate source file of a framework project
     (`framework_projects`) is agent content too, and so is a dependency manifest of a scan with a lookup option (`manifests`).
-    Returns whether one was agent content."""
+    Returns whether one was agent content.
+
+    1.34.0 (engine 1.34.0 spec 9, D67): a document over `FILE_MAX` that the listing kept as an entry (`FileEntry.document`) is
+    read by the skill that owns it, within the 50 MiB of its package; one that no skill owns is what a file over `FILE_MAX`
+    was."""
     listed = frozenset(listed_cards)
     unread = False
-    for path in sorted(builder.too_large):
+    documents = builder.fileset.documents
+    for path in sorted(builder.too_large | documents):
+        if path in documents and _owned_by_a_skill(path, skill_directories):
+            continue
         agent = (_global_kind(path) is not None or _is_skill_file(path) or _owned_by_a_skill(path, skill_directories)
                  or any(_under(path, directory) for directory in plugin_dirs)
                  or (instructions and instruction_files.format_of(path) is not None)
