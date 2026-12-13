@@ -192,6 +192,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import osv_db  # 1.31.0 (engine 1.31.0 spec 5.11): `spellwarden osv download DIR`
 
     osv_db.add_parser(commands)
+    from spellwarden_cli import pinspull  # 1.34.0 (engine 1.34.0 spec 12.2 E7): `spellwarden pins pull --org SLUG`
+
+    pinspull.add_parser(commands)
     return parser
 
 
