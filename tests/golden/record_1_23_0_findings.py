@@ -42,7 +42,9 @@ conftest = _module("conftest_recorder", ROOT / "tests" / "conftest.py")
 from spellwarden_scan import RuleSet, normalise, scan_skill_package  # noqa: E402
 
 # `normalise=` of every case of the fixtures: on, off and each candidate step alone
-VARIANTS = (("true", True), ("false", False), *((f"step-{step}", [step]) for step in normalise.CANDIDATE_STEPS))
+# the steps of 1.23.0, the release that recorded the pin: 1.34.0's `replacement` (spec 7.2) is no case of it, so the pin keeps its 984
+PINNED_STEPS = tuple(step for step in normalise.CANDIDATE_STEPS if step != "replacement")
+VARIANTS = (("true", True), ("false", False), *((f"step-{step}", [step]) for step in PINNED_STEPS))
 ON_OFF = VARIANTS[:2]
 
 

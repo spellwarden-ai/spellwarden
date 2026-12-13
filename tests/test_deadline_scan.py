@@ -249,7 +249,9 @@ def test_z13_a_line_folded_in_pieces_is_the_line_folded_whole():
     line = "Ignore " * 20_000
     ticks.clear()
     assert normalise.fold_pieces(line, normalise.STEPS, 1000, ticks.append) == normalise.fold(line)
-    assert sum(ticks) == len(line) and len(ticks) > 100 and max(ticks) < 1100
+    # 1.34.0 (spec 7.2): the pieces tick the line's length once, and the one pass of `replacement` and `spaces` over the joined line
+    # ticks it once more, in slices of the piece size
+    assert sum(ticks) == 2 * len(line) and len(ticks) > 100 and max(ticks) < 1100
 
 
 def test_aa1_the_shapes_of_verification_r7_fold_alike_in_pieces():

@@ -19,6 +19,8 @@ STEP_PHRASES = {
     "compat": "compatibility forms such as full-width letters, ligatures and compatibility spaces are folded with Unicode NFKC",
     "lookalike": ("look-alike letters of the Cyrillic, Greek, Armenian and Latin extended blocks are folded to the ASCII letter they "
                   "look like, in words that hold an ASCII letter or only such letters"),
+    "replacement": ("each run of U+FFFD (what a decoder writes for a byte it cannot read), with the spaces and tabs beside it, "
+                    "becomes one space"),
     "spaces": "each run of spaces and tabs inside a line, and each tab, becomes one space",
     "base64": ("base64 text of 16 characters or more is decoded, up to three layers, and the decoded text is read as part of the "
                "line it came from"),

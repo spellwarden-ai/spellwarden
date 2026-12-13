@@ -13,7 +13,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Collection
 
-FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "spaces")
+FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "replacement", "spaces")
 DECODE_STEPS = ("base64",)
 # Every step built, in the order they apply; `STEPS` is the subset the release ships (spec 6.6), the default of
 # `scan_skill_package(normalise=True)`.
@@ -185,7 +185,35 @@ def _spaces(line: str) -> str:
     return line[:indent] + _RUNS.sub(" ", line[indent:])
 
 
-_FOLDERS = {"entities": _entities, "invisible": visible, "compat": _compat, "lookalike": _lookalike, "spaces": _spaces}
+_REPLACEMENT_RUN = re.compile("\ufffd+")
+
+
+def _replacement(line: str) -> str:
+    """1.34.0 (engine 1.34.0 spec 7.2): every maximal run of U+FFFD, with the spaces and tabs on either side of it, becomes one
+    space (a decoder writes one U+FFFD for each bad byte, so `curl`, two bad bytes and `https://...` read as the words `curl
+    https://...` to a reader that skips the bytes). The leading indentation is kept, as `_spaces` keeps it, and a run that starts
+    the line after its indentation becomes nothing. Linear: each run is found once and the spaces beside it are walked once."""
+    if "\ufffd" not in line:
+        return line
+    indent = _INDENT.match(line).end()
+    kept = [line[:indent]]
+    cursor = indent
+    for run in _REPLACEMENT_RUN.finditer(line, indent):
+        start, end = run.start(), run.end()
+        while start > cursor and line[start - 1] in " \t":
+            start -= 1
+        while end < len(line) and line[end] in " \t":
+            end += 1
+        kept.append(line[cursor:start])
+        if start != indent:
+            kept.append(" ")
+        cursor = end
+    kept.append(line[cursor:])
+    return "".join(kept)
+
+
+_FOLDERS = {"entities": _entities, "invisible": visible, "compat": _compat, "lookalike": _lookalike, "replacement": _replacement,
+            "spaces": _spaces}
 
 
 def fold(line: str, steps: Collection[str] = STEPS) -> str:
@@ -203,6 +231,7 @@ def fold(line: str, steps: Collection[str] = STEPS) -> str:
 # in both cases with no `&` in the 34 characters before the cut (a character reference is at most 34 characters and holds no
 # space). No step reads across such a cut: neither character is removed, composed or blank, and the word round an ASCII cut
 # holds an ASCII letter on both sides, so the look-alike step folds it alike in the pieces and whole.
+WHOLE_LINE_STEPS = ("replacement", "spaces")
 _CUT = re.compile("(?<=[A-Za-z])(?=[A-Za-z]{2})|(?<=\ufffd)(?=\ufffd)")
 _REFERENCE_REACH = 34
 
@@ -240,14 +269,17 @@ def fold_pieces(line: str, steps: Collection[str], size: int, tick: Callable[[in
         bounds.append((start, cut.start()))
         start = cut.start()
     bounds.append((start, len(line)))
+    # 1.34.0 (spec 7.2): `replacement` and `spaces` read across a cut (a run of U+FFFD is cut between two of its characters), so
+    # they are left out of the steps of a piece and applied once, to the joined line (`_whole`)
+    steps_of_a_piece = [step for step in steps if step not in WHOLE_LINE_STEPS]
     if "compat" not in steps:
         pieces = []
         for low, high in bounds:
-            pieces.append(fold(line[low:high], steps))
+            pieces.append(fold(line[low:high], steps_of_a_piece))
             tick(high - low)
-        return "".join(pieces)
+        return _whole(pieces, steps, size, tick)
     before = [step for step in FOLD_STEPS[:FOLD_STEPS.index("compat")] if step in steps]
-    after = [step for step in FOLD_STEPS[FOLD_STEPS.index("compat") + 1:] if step in steps]
+    after = [step for step in FOLD_STEPS[FOLD_STEPS.index("compat") + 1:] if step in steps and step not in WHOLE_LINE_STEPS]
     heads: list[str] = []
     total = length = 0
     widths: dict[str, int] = {}
@@ -274,7 +306,21 @@ def fold_pieces(line: str, steps: Collection[str], size: int, tick: Callable[[in
             piece = _FOLDERS[step](piece)
         pieces.append(piece)
         tick(high - low - (high - low) // 2)
-    return "".join(pieces)
+    return _whole(pieces, steps, size, tick)
+
+
+def _whole(pieces: list[str], steps: Collection[str], size: int, tick: Callable[[int], None]) -> str:
+    """The pieces joined, then the steps of `WHOLE_LINE_STEPS` in the order of `FOLD_STEPS`: one linear pass over the line that
+    ticks the meter by the line's length, in slices of `size` before the pass, so a deadline is looked at as often as in the
+    pieces."""
+    line = "".join(pieces)
+    wanted = [step for step in WHOLE_LINE_STEPS if step in steps]
+    if wanted:
+        for low in range(0, len(line), size):
+            tick(min(size, len(line) - low))
+        for step in wanted:
+            line = _FOLDERS[step](line)
+    return line
 
 
 _BREAK = re.compile(r"(\r\n|\r|\n)")

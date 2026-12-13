@@ -239,7 +239,9 @@ def test_the_changelog_has_the_1_22_0_entry_above_1_21_0():
     assert "Rules version 2026.11.9 (66 rules):" in entry and f"{len(normalise.RULES)} skill rules also read" in entry
     for rule_id in normalise.RULES:
         assert rule_id in entry, rule_id
-    assert "The steps, in this order: " + ", ".join(f"`{step}`" for step in normalise.STEPS) + "." in entry
+    # 1.22.0 is history: its entry names the steps of its release, whatever `normalise.STEPS` holds today (1.34.0 adds `replacement`)
+    steps_of_1_22_0 = [step for step in normalise.STEPS if step != "replacement"]
+    assert "The steps, in this order: " + ", ".join(f"`{step}`" for step in steps_of_1_22_0) + "." in entry
     for needle in ("No rule id is added, removed or renamed", "`Matched after normalising:`", "`normalise`",
                    "`spellwarden_scan.normalise`", "Steps left out.", "`findings_truncated`", "`TextLimit`", "10 MiB", "1 MiB",
                    "`unreadable`", "`benchmarks/RESULTS.md`", "`rule_benchmark.py steps`"):
