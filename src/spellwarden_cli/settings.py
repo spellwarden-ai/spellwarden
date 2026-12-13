@@ -86,7 +86,11 @@ class Settings:
     # 1.31.0 (engine 1.31.0 spec 5.1): the online OSV lookup (`--osv`, `SPELLWARDEN_OSV`, the key `osv`; off by default) and the
     # offline database's directory (`--osv-db`, `SPELLWARDEN_OSV_DB`; never a settings key, so the scanned revision cannot choose
     # the database the scan trusts)
-    osv: bool = False
+    # 1.34.0 (engine 1.34.0 spec 12.2 E3, review M15): `osv` is three-valued, None when nothing says (the organisation's policy
+    # may then choose a hosted lookup in a connected run), and `no_osv` is true when `--no-osv` or `SPELLWARDEN_OSV=false` says
+    # no (it wins over `--osv-db`; the repository's key `osv: false` does not)
+    osv: bool | None = None
+    no_osv: bool = False
     osv_db: str | None = None
     # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): accept the findings of the lines on the shipped list of reviewed lines
     # (`--no-reviewed`, `SPELLWARDEN_REVIEWED=false` or the key `reviewed: false` count them); on by default
@@ -140,7 +144,8 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     a2a = A2a(cards=tuple(a2a_mapping.get("cards", ())), keys=keys, agents=tuple(a2a_mapping.get("agents", ())),
               keys_bytes=_read_keys(root, keys, keys_read) if keys else None)
     preset, preset_source = _preset(flags, env, values)
-    osv = _first(flags.osv, _env_flag(env, "SPELLWARDEN_OSV"), values.get("osv"), False)
+    explicit_osv = next((value for value in (flags.osv, _env_flag(env, "SPELLWARDEN_OSV")) if value is not None), None)
+    osv = explicit_osv if explicit_osv is not None else values.get("osv")
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
     return Settings(include=tuple(values.get("include", ())), exclude=tuple(values.get("exclude", ())),
@@ -148,7 +153,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
-                    osv=osv, osv_db=osv_db, reviewed=reviewed)
+                    osv=osv, no_osv=explicit_osv is False, osv_db=osv_db, reviewed=reviewed)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:

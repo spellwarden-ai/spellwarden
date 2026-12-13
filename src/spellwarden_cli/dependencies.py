@@ -11,16 +11,16 @@ remote party answers or fails to answer is a notice, never lowers a judgement an
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import date
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
 from spellwarden_scan.model import Dependency, ManifestRead
-from spellwarden_scan.osv import normalise
+from spellwarden_scan.osv import OsvRecord, normalise
 from spellwarden_scan.rules.dependency import finding_fingerprint
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
 from spellwarden_scan.scan import evaluate_dependencies
@@ -48,11 +48,27 @@ def _forked(options) -> bool:
     return bool(context.is_request and (context.fork or context.dependabot))
 
 
-def active(options) -> bool:
-    """Whether a lookup runs: `--osv-db` is given, or `--osv` is in effect on a run that is no request from a fork or
-    Dependabot. Discovery reads the manifests only then."""
+def choice(options, hosted: bool = False) -> str | None:
+    """1.34.0 (engine 1.34.0 spec 12.2 E3, review M15): which lookup a run makes, by the order of the explicit choices, highest
+    first: `--no-osv` or `SPELLWARDEN_OSV=false` (None); `--osv-db` or `SPELLWARDEN_OSV_DB` (`"database"`); `--osv` or
+    `SPELLWARDEN_OSV=true` (`"online"`, None on a request from a fork or Dependabot); the repository's key `osv` (`false`: None;
+    `true`: as `--osv`). Only when none is given does the policy decide: `"hosted"` when `hosted` (a connected run whose policy
+    answer allows Spellwarden's own lookup), else None."""
     settings = options.settings
-    return settings.osv_db is not None or (settings.osv and not _forked(options))
+    if settings.no_osv:
+        return None
+    if settings.osv_db is not None:
+        return "database"
+    if settings.osv is True:
+        return None if _forked(options) else "online"
+    if settings.osv is False:
+        return None
+    return "hosted" if hosted else None
+
+
+def active(options, hosted: bool = False) -> bool:
+    """Whether a lookup runs (`choice`). Discovery reads the manifests only then."""
+    return choice(options, hosted) is not None
 
 
 def _plural(count: int, one: str, many: str | None = None) -> str:
@@ -414,93 +430,168 @@ def _unpinned_notice(collected: _Collected, unversioned: set[tuple]) -> Notice |
                   f"for records that affect every version, so {'it is' if count == 1 else 'they are'} not counted as checked")
 
 
+class RecordSource(Protocol):
+    """1.34.0 (engine 1.34.0 spec 12.2 E1, added in 1.34.0): where `check_files` gets the records of the packages it looks up:
+    the offline database (`osv_db.OsvDatabase`) or Spellwarden's own copy (`osv_hosted.SpellwardenRecords`). `sources` maps each
+    ecosystem the source holds to its as-of time; `refused` the records of an ecosystem that did not parse when the copy was
+    made; `records_many(keys)` answers each `(ecosystem, normalised name)` of a held ecosystem it could look up with its records
+    (an empty list for none) and leaves a key it could not look up out. `shortfalls` (plain words, one per kind of failure) and
+    `label` and `unheld_code` (how a notice names the source) are optional."""
+    sources: Mapping[str, str]
+    refused: Mapping[str, int]
+
+    def records_many(self, keys: Collection[tuple[str, str]]) -> Mapping[tuple[str, str], Sequence[OsvRecord]]: ...
+
+
+class DependencyCheck(NamedTuple):
+    """`check_files`' answer (added in 1.34.0): the findings with their items, the notices and errors, the report's `dependencies`
+    block (None when nothing was looked up), the files checked in full (as `Phase.checked_files`) and `packages`, the distinct
+    `(ecosystem, normalised name, version)` the files name (`version` None for a package without an exact one)."""
+    findings: list[ReportFinding]
+    notices: list[Notice]
+    errors: list[Notice]
+    block: dict | None
+    checked_files: frozenset[str]
+    packages: frozenset[tuple]
+
+
+def _gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadline: Deadline | None, *, online: bool):
+    """The packages of `found`: `(collected, keys, unversioned)`, or None past the cap of `MAX_PACKAGES` (the error is then in
+    `errors`). Shared by the online lookup and `check_found`."""
+    collected = _Collected()
+    collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
+    launch_files = _launches(found, collected, notices, online=online)
+    _read_manifests(found, collected, notices, errors, deadline, launch_files)
+    for path, words in found.manifests_declared:  # review osv m1: declared, not read
+        collected.unread_sources += 1
+        notices.append(Notice("osv_not_looked_up", path, words))
+    _other_ecosystems(found.manifests_other_ecosystems, collected, notices)
+    for path in found.package_json_without_lock:
+        collected.unread_sources += 1
+        notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "
+                              "looked up"))
+    keys = _keys(collected.dependencies)
+    unversioned = {key for key in keys if len(key) == 2}  # review osv M6: looked up, never counted as checked
+    unpinned = _unpinned_notice(collected, unversioned)
+    notices.extend([unpinned] if unpinned is not None else [])
+    if len(keys) > MAX_PACKAGES:
+        errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
+                             "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
+                             "in .spellwarden/config.yml"))
+        return None
+    return collected, keys, unversioned
+
+
+def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of: date,
+                deadline: Deadline | None = None) -> DependencyCheck:
+    """1.34.0 (added in 1.34.0; engine 1.34.0 spec 12.2 E1): the phase of spec 5.12 over `found` with the records of `source`, the
+    same messages and tiers as `run_phase` (which calls it for every lookup that is not the online one) and `check_files` (which
+    calls it for a file set handed to it), so the three can never answer differently. `found` is a discovery's answer; its
+    manifests are the files named. Never raises for a source's failure: a package it could not look up is not checked and the
+    notice names why."""
+    findings: list[ReportFinding] = []
+    notices: list[Notice] = []
+    errors: list[Notice] = []
+    gathered = _gather(found, notices, errors, deadline, online=False)
+    if gathered is None:
+        return DependencyCheck(findings, notices, errors, None, frozenset(), frozenset())
+    collected, keys, unversioned = gathered
+    records = dict(source.records_many({(key[0], key[1]) for key in keys}))
+    held = set(source.sources)  # after the call: a hosted source learns what it holds from its answers
+    checked = {key for key in keys if (key[0], key[1]) in records} - unversioned
+    label = getattr(source, "label", "the database")
+    shortfalls = tuple(getattr(source, "shortfalls", ()))
+    shortfall = bool(shortfalls)
+    if not shortfalls:  # after a failure the source's own words say why; an ecosystem it never answered is not "not held"
+        for ecosystem in sorted({key[0] for key in keys} - held):
+            count = sum(1 for key in keys if key[0] == ecosystem)
+            notices.append(Notice(getattr(source, "unheld_code", "osv_not_looked_up"), "", f"{_plural(count, 'package')} of "
+                                  f"{ecosystem}: {label} holds no {ecosystem} data; not looked up"))
+    else:
+        unanswered = sum(1 for key in keys if (key[0], key[1]) not in records)
+        notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not looked up "
+                              f"({'; '.join(shortfalls)}); they may have known vulnerabilities"))
+    result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules, lookup=OFFLINE)
+    if getattr(source, "ages", True):
+        ages = ", ".join(f"{ecosystem} {_age(when, as_of)}" for ecosystem, when in sorted(source.sources.items()))
+        refused = "".join(f"; {_plural(count, 'record')} of {ecosystem} did not parse when it was downloaded and "
+                          f"{'is' if count == 1 else 'are'} not in it"
+                          for ecosystem, count in sorted(source.refused.items()))
+        notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}{refused}"))  # review osv m3
+    for identifier in result.unread:  # review osv m7: a range the scanner cannot evaluate is never a silent no
+        shortfall = True
+        notices.append(Notice("osv_record_unread", "", f"the record {identifier} holds a range whose versions the "
+                              "scanner cannot read, so it was not evaluated for every package it names; they may be "
+                              "affected"))
+    block = {"lookup": OFFLINE, "database": dict(sorted(source.sources.items()))}
+    for finding in result.findings:
+        findings.append(ReportFinding(finding, collected.item_of(finding)))
+    if result.truncated:
+        notices.append(Notice("findings_truncated", "", f"{result.truncated} more known-vulnerability findings were not kept"))
+    packages = len(keys) + collected.uncheckable
+    not_checked = packages - len(checked)
+    block.update({"files": len(collected.files), "packages": packages, "checked": len(checked), "not_checked": not_checked,
+                  "complete": not_checked == 0 and not shortfall and collected.unread_sources == 0})
+    distinct = frozenset((key[0], key[1], key[2] if len(key) == 3 else None) for key in keys)
+    return DependencyCheck(findings, notices, errors, block, frozenset() if shortfall else collected.checked_files(checked),
+                           distinct)
+
+
 def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
-              errors: list[Notice], *, deadline: Deadline | None = None) -> Phase:
+              errors: list[Notice], *, deadline: Deadline | None = None, hosted: RecordSource | None = None) -> Phase:
     """The phase of spec 5.12: the report's `dependencies` block (None when no lookup ran) and the files checked in full
-    (`Phase`). Appends to `findings`, `notices` and `errors`."""
+    (`Phase`). Appends to `findings`, `notices` and `errors`. `hosted` (1.34.0) is Spellwarden's own record source of a connected
+    run whose policy allows it; `choice` decides whether it is used."""
     settings = options.settings
     if settings.osv and _forked(options):
         notices.append(Notice("osv_fork_disabled", "", FORK_MESSAGE))
-    if not active(options):
+    mode = choice(options, hosted is not None)
+    if mode is None:
         return Phase(None)
-    from spellwarden_cli import osv_api, osv_db, probing  # here, below the check: a scan without a lookup imports neither
+    if mode != "online":
+        source = hosted
+        database = None
+        if mode == "database":
+            from spellwarden_cli import osv_db  # here, below the check: a scan without a lookup imports neither
 
-    online = settings.osv_db is None
-    database = None
-    if not online:
+            try:
+                database = source = osv_db.OsvDatabase.open(settings.osv_db)
+            except osv_db.OsvDbUnusable as error:
+                errors.append(Notice("osv_db_unusable", "", str(error)))
+                return Phase(None)
         try:
-            database = osv_db.OsvDatabase.open(settings.osv_db)
-        except osv_db.OsvDbUnusable as error:
+            check = check_found(found, rules, source, as_of=options.as_of, deadline=deadline)
+        except _unusable() as error:
             errors.append(Notice("osv_db_unusable", "", str(error)))
             return Phase(None)
-    try:
-        collected = _Collected()
-        collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
-        launch_files = _launches(found, collected, notices, online=online)
-        _read_manifests(found, collected, notices, errors, deadline, launch_files)
-        for path, words in found.manifests_declared:  # review osv m1: declared, not read
-            collected.unread_sources += 1
-            notices.append(Notice("osv_not_looked_up", path, words))
-        _other_ecosystems(found.manifests_other_ecosystems, collected, notices)
-        for path in found.package_json_without_lock:
-            collected.unread_sources += 1
-            notices.append(Notice("osv_not_looked_up", path, "no lock file: the versions npm installs are not known; not "
-                                  "looked up"))
-        keys = _keys(collected.dependencies)
-        unversioned = {key for key in keys if len(key) == 2}  # review osv M6: looked up, never counted as checked
-        unpinned = _unpinned_notice(collected, unversioned)
-        notices.extend([unpinned] if unpinned is not None else [])
-        if len(keys) > MAX_PACKAGES:
-            errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
-                                 "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
-                                 "in .spellwarden/config.yml"))
-            return Phase(None)
-        shortfall = False
-        if online:
-            answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
-            result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE,
-                                           confirmed=answer.confirmed)
-            checked = (keys & answer.checked) - unversioned
-            for identifier in sorted(answer.unread):  # review osv m5: a malicious-package finding is critical whatever is read
-                kept = ("its finding is kept at critical, as every malicious-package finding is" if identifier.startswith("MAL-")
-                        else "its findings are rated medium, the documented default")
-                notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; {kept}"))
-            unanswered = len(keys - answer.checked)
-            if unanswered or answer.shortfalls:
-                shortfall = True
-                reasons = "; ".join(answer.shortfalls) or "the lookup did not answer them"
-                notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not "
-                                      f"looked up at OSV.dev ({reasons}); they may have known vulnerabilities"))
-            block = {"lookup": ONLINE}
-        else:
-            held = set(database.sources)
-            records = {}
-            for key in sorted({(key[0], key[1]) for key in keys if key[0] in held}):
-                records[key] = database.records(*key)
-            checked = {key for key in keys if key[0] in held} - unversioned
-            for ecosystem in sorted({key[0] for key in keys} - held):
-                count = sum(1 for key in keys if key[0] == ecosystem)
-                notices.append(Notice("osv_not_looked_up", "", f"{_plural(count, 'package')} of {ecosystem}: the database holds "
-                                      f"no {ecosystem} data; not looked up"))
-            result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules,
-                                           lookup=OFFLINE)
-            ages = ", ".join(f"{ecosystem} {_age(when, options.as_of)}" for ecosystem, when in sorted(database.sources.items()))
-            refused = "".join(f"; {_plural(count, 'record')} of {ecosystem} did not parse when it was downloaded and "
-                              f"{'is' if count == 1 else 'are'} not in it"
-                              for ecosystem, count in sorted(database.refused.items()))
-            notices.append(Notice("osv_db_age", "", f"OSV database: {ages or 'no ecosystem'}{refused}"))  # review osv m3
-            for identifier in result.unread:  # review osv m7: a range the scanner cannot evaluate is never a silent no
-                shortfall = True
-                notices.append(Notice("osv_record_unread", "", f"the record {identifier} holds a range whose versions the "
-                                      "scanner cannot read, so it was not evaluated for every package it names; they may be "
-                                      "affected"))
-            block = {"lookup": OFFLINE, "database": dict(sorted(database.sources.items()))}
-    except osv_db.OsvDbUnusable as error:
-        errors.append(Notice("osv_db_unusable", "", str(error)))
+        finally:
+            if database is not None:
+                database.close()
+        findings.extend(check.findings)
+        notices.extend(check.notices)
+        errors.extend(check.errors)
+        return Phase(check.block, check.checked_files) if check.block is not None else Phase(None)
+    from spellwarden_cli import osv_api, probing  # here, below the check: a scan without a lookup imports neither
+
+    gathered = _gather(found, notices, errors, deadline, online=True)
+    if gathered is None:
         return Phase(None)
-    finally:
-        if database is not None:
-            database.close()
+    collected, keys, unversioned = gathered
+    shortfall = False
+    answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
+    result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE, confirmed=answer.confirmed)
+    checked = (keys & answer.checked) - unversioned
+    for identifier in sorted(answer.unread):  # review osv m5: a malicious-package finding is critical whatever is read
+        kept = ("its finding is kept at critical, as every malicious-package finding is" if identifier.startswith("MAL-")
+                else "its findings are rated medium, the documented default")
+        notices.append(Notice("osv_record_unread", "", f"the record {identifier} could not be read from OSV.dev; {kept}"))
+    unanswered = len(keys - answer.checked)
+    if unanswered or answer.shortfalls:
+        shortfall = True
+        reasons = "; ".join(answer.shortfalls) or "the lookup did not answer them"
+        notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not "
+                              f"looked up at OSV.dev ({reasons}); they may have known vulnerabilities"))
+    block = {"lookup": ONLINE}
     for finding in result.findings:
         findings.append(ReportFinding(finding, collected.item_of(finding)))
     if result.truncated:
@@ -512,4 +603,46 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
     return Phase(block, frozenset() if shortfall else collected.checked_files(checked))
 
 
-__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "Phase", "active", "run_phase"]
+class _Files:
+    """A file set handed to `check_files`, in the shape `_read_manifests` reads (`FileSet.paths()`, `too_large`, `read`)."""
+
+    def __init__(self, paths: Collection[str], too_large: Collection[str], read: Callable[[str], bytes | None]) -> None:
+        self._paths, self.too_large, self._read = frozenset(paths), tuple(too_large), read
+
+    def paths(self) -> frozenset[str]:
+        return self._paths
+
+    def read(self, path: str) -> bytes:
+        data = self._read(path)
+        if data is None:  # the caller's `read` could not read it: unread, so the lookup is never `complete`
+            raise OSError(f"{path} could not be read")
+        return data
+
+
+def check_files(paths: Collection[str], read: Callable[[str], bytes | None], too_large: Collection[str], rules: RuleSet,
+                source: RecordSource, *, launches: Sequence = (), skills: Sequence[SkillPackage] = (),
+                deadline: Deadline | None = None, as_of: date) -> DependencyCheck:
+    """1.34.0 (added in 1.34.0; engine 1.34.0 spec 12.2 E1): the lookup of a file set handed over as it is, such as the files of a
+    hosted scan. `paths` are the files of the set, `read(path)` their bytes (None for a file it could not read, whose error it
+    records itself, as for `manifest_files.collect`), `too_large` the files over the file cap; `launches` the configuration
+    documents whose servers' launches are looked up (the shape of `Discovery.documents`: `path`, `error`, `servers`), `skills`
+    the skill packages that name the items. The manifests are found as discovery finds them (`manifest_files.collect`), and the
+    answer is `check_found`'s, the function `run_phase` calls with discovery's own answer."""
+    collection = manifest_files.collect(paths, read, too_large, deadline=deadline)
+    found = Discovery(items=(), skills=tuple(skills), documents=tuple(launches), plugin_dirs=(), notices=(), errors=(),
+                      fileset=_Files(paths, too_large, read), manifests=collection.files,
+                      package_json_without_lock=collection.lockless, manifests_unread=collection.unread,
+                      manifests_declared=collection.declared, manifests_other_ecosystems=collection.other_ecosystems)
+    check = check_found(found, rules, source, as_of=as_of, deadline=deadline)
+    return check._replace(errors=[*collection.errors, *check.errors])
+
+
+def _unusable() -> type[Exception]:
+    """`osv_db.OsvDbUnusable` (a database that holds a record that does not read), imported only where a lookup runs."""
+    from spellwarden_cli import osv_db
+
+    return osv_db.OsvDbUnusable
+
+
+__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "DependencyCheck", "Phase", "RecordSource", "active",
+           "check_files", "check_found", "choice", "run_phase"]

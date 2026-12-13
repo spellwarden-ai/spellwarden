@@ -222,9 +222,14 @@ def _ci_policy(value: object) -> dict:
     gate = value.get("gate") if isinstance(value, dict) else None
     if not isinstance(gate, dict) or gate.get("scope") not in GATE_SCOPES:
         raise _bad_answer("has no gate posture")
+    from spellwarden_cli import osv_hosted
+
     return {"gate": {"enabled": _strict_bool(gate.get("enabled"), "gate.enabled"), "scope": gate["scope"],
                      "stdio": _strict_bool(gate.get("stdio"), "gate.stdio"),
-                     "plugins": _strict_bool(gate.get("plugins"), "gate.plugins")}}
+                     "plugins": _strict_bool(gate.get("plugins"), "gate.plugins")},
+            # 1.34.0 (engine 1.34.0 spec 12.2, review M14): what the answer says about the 1.34.0 revision of the contract; a
+            # server that sends no `dependencies` member is a 1.33.0 server in everything it adds
+            "revision": osv_hosted.revision_1_34(value)}
 
 
 def _skipped(value: object) -> list[dict]:

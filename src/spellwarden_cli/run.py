@@ -142,12 +142,15 @@ def scan(options: ScanOptions) -> Report:
             stop = caught
         except connected.ConnectedFail as failed:
             return _stopped(options, early, Notice(failed.code, "", failed.message))
+    # 1.34.0 (engine 1.34.0 spec 12.2 E3): in a connected run whose policy allows it, Spellwarden's own copy of the OSV database
+    # is the record source unless an explicit choice (`dependencies.choice`) says otherwise
+    hosted_lookup = state is not None and state.ci_policy["revision"].hosted_lookup
     fileset = (options.staged.fileset(options.settings) if options.staged is not None
                else files.list_files(options.root, options.settings, env=options.env))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
-                              dependencies=dependencies.active(options))
+                              dependencies=dependencies.active(options, hosted=hosted_lookup))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
@@ -187,7 +190,13 @@ def scan(options: ScanOptions) -> Report:
             errors.append(Notice(failed.code, "", failed.message))
     # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
     # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
-    dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline)
+    hosted_records = None
+    if hosted_lookup and state is not None:
+        from spellwarden_cli import osv_hosted  # here: a scan that is no connected run imports it never
+
+        hosted_records = osv_hosted.SpellwardenRecords(state.client, state.session.org["slug"])
+    dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline,
+                                              hosted=hosted_records)
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
