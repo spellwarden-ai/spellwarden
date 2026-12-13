@@ -872,6 +872,8 @@ def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[objec
         if isinstance(node, ast.BinOp):
             parents[id(node.left)] = node
             parents[id(node.right)] = node
+        elif isinstance(node, ast.Subscript):
+            parents[id(node.value)] = node  # 1.34.0 (spec 10): the subscript keeps the constant it cuts from
         if future:
             for annotation in _annotations(node):
                 try:
@@ -886,8 +888,10 @@ def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[objec
             tick(8 * TOKEN_TICK * TICK_WEIGHT)
         if isinstance(node, ast.BinOp):
             values[id(node)] = _fold_step(node, values)
+        elif isinstance(node, ast.Subscript):
+            values[id(node)] = _fold_subscript(node, values)
     for node in nodes:
-        if isinstance(node, ast.BinOp):
+        if isinstance(node, (ast.BinOp, ast.Subscript)):
             value = values.get(id(node))
             parent = parents.get(id(node))
             if isinstance(value, (str, bytes, _Sum)) and (parent is None or values.get(id(parent)) is None):
@@ -895,6 +899,8 @@ def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[objec
                     if tick is not None:
                         tick(value.length)
                     value = value.kind().join(value.parts)
+                elif tick is not None and isinstance(node, ast.Subscript):
+                    tick(len(value))  # a cut of a long constant is as long as the cut
                 found.append(value)
     return found
 
@@ -959,6 +965,59 @@ def _joined_sum(value: object) -> object:
     if isinstance(value, _Sum):
         return value.kind().join(value.parts) if value.length <= 4096 else value
     return value
+
+
+_NOT_AN_INTEGER = object()
+
+
+def _integer(node: ast.AST | None) -> object:
+    """The `int` an index or a slice bound spells: a constant, or a unary minus or plus on one. A `bool` is no integer here
+    (CPython keeps `True` apart), and anything else is `_NOT_AN_INTEGER`."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        inner = _integer(node.operand) if isinstance(node.operand, ast.Constant) else _NOT_AN_INTEGER
+        if inner is _NOT_AN_INTEGER:
+            return _NOT_AN_INTEGER
+        return -inner if isinstance(node.op, ast.USub) else inner
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    return _NOT_AN_INTEGER
+
+
+def _bound(node: ast.AST | None) -> object:
+    """A slice bound: absent or `None` is `None`; an integer is itself; anything else is `_NOT_AN_INTEGER`."""
+    if node is None or (isinstance(node, ast.Constant) and node.value is None):
+        return None
+    return _integer(node)
+
+
+def _fold_subscript(node: ast.Subscript, values: dict[int, object]) -> object:
+    """CPython's folding of a subscript of a string constant (3.8 to 3.13 fold an integer index, 3.14 and 3.15 a slice too), else
+    None: the value is a `str` or `bytes` constant, or a folded `+` or `*` (never another subscript: chains are not modelled), and
+    the index an integer or a slice of integers with a step that is not 0. Python's own semantics: an out-of-range index does not
+    fold, and indexing `bytes` gives an `int`, which is no constant of the vocabulary."""
+    if not isinstance(node.ctx, ast.Load):
+        return None
+    base = node.value
+    if isinstance(base, ast.Constant):
+        held = base.value
+    elif isinstance(base, ast.BinOp):
+        held = _joined_sum(values.get(id(base)))
+        if isinstance(held, _Sum):
+            held = held.kind().join(held.parts)
+    else:
+        return None
+    if not isinstance(held, (str, bytes)):
+        return None
+    index = node.slice
+    if isinstance(index, ast.Slice):
+        lower, upper, step = _bound(index.lower), _bound(index.upper), _bound(index.step)
+        if _NOT_AN_INTEGER in (lower, upper, step) or step == 0:
+            return None
+        return held[lower:upper:step]
+    position = _integer(index)
+    if position is _NOT_AN_INTEGER or not isinstance(held, str) or not -len(held) <= position < len(held):
+        return None
+    return held[position]
 
 
 @dataclass(frozen=True)
