@@ -158,7 +158,7 @@ def test_c26_only_the_marked_workstation_row_carries_the_fingerprint_and_the_pat
            "SPELLWARDEN_WORKSTATION_KEY": credential("swk")}
     code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "Anna's laptop"], env=env)
     assert code in (0, 1), err
-    body = fake.requests[-1][3]
+    body = [request for request in fake.requests if request[0] == "POST"][-1][3]  # the pins pull follows the upload
     marked = [row for row in body["findings"] if "fingerprint" in row]
     assert len(marked) == 1 and marked[0]["rule_id"] == "SW-SKL-001" and marked[0]["suppressed"] is False
     assert marked[0]["fingerprint"] == fingerprint("SW-SKL-001", marked[0]["path"], LINE)
@@ -185,7 +185,7 @@ def test_c26_a_reviewed_row_with_a_path_over_the_limit_is_sent_open_without_the_
            "SPELLWARDEN_WORKSTATION_KEY": credential("swk")}
     code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "L"], env=env)
     assert code in (0, 1), err
-    body = fake.requests[-1][3]
+    body = [request for request in fake.requests if request[0] == "POST"][-1][3]  # the pins pull follows the upload
     rows = [row for row in body["findings"] if row["rule_id"] == "SW-SKL-001"]
     assert len(rows) == 1 and rows[0]["suppressed"] is False
     assert "fingerprint" not in rows[0] and "path" not in rows[0]
@@ -200,7 +200,7 @@ def test_c26_the_workstation_body_says_when_the_list_is_off(run_cli, tmp_path, m
     env = {**isolate(monkeypatch, home, "linux"), "SPELLWARDEN_WORKSTATION_ORG": "acme",
            "SPELLWARDEN_WORKSTATION_KEY": credential("swk"), "SPELLWARDEN_REVIEWED": "false"}
     run_cli(["scan", "--user", "--upload", "--device-label", "L"], env=env)
-    body = fake.requests[-1][3]
+    body = [request for request in fake.requests if request[0] == "POST"][-1][3]  # the pins pull follows the upload
     assert body["reviewed"] is False and not any("fingerprint" in row for row in body["findings"])
     code, _out, _err = run_cli(["scan", "--user"], env={**env, "SPELLWARDEN_REVIEWED": "perhaps"})
     assert code == 2

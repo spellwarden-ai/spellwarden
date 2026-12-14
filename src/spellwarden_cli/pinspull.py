@@ -31,9 +31,11 @@ KEPT_STATUSES = (403, 404, 429)  # the answers that are a notice: the old file s
 
 @dataclass(frozen=True)
 class Pulled:
-    """`kind` is `pulled`, `current`, `kept` (a notice: the old file stays) or `failed` (an error); `message` is one line."""
+    """`kind` is `pulled`, `current`, `kept` (a notice: the old file stays) or `failed` (an error); `message` is one line;
+    `status` the server's HTTP status when it answered with an error status (`kept` and `current`), else None."""
     kind: str
     message: str
+    status: int | None = None
 
     @property
     def exit_code(self) -> int:
@@ -85,12 +87,12 @@ def pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, log
         answer = client.get(f"/v1/orgs/{org}/registry/pins", {"install_id": install_id})
     except api.ApiError as error:
         if error.status == 304:
-            return Pulled("current", f"the organisation's pins in {directory} are current")
+            return Pulled("current", f"the organisation's pins in {directory} are current", 304)
         if error.status in KEPT_STATUSES:
             why = {403: "this key may not read the pins",
                    404: "the server has no pins for this organisation, or does not serve them",
                    429: "too many requests; try again later"}[error.status]
-            return Pulled("kept", f"the pins were not pulled ({error.status}: {why}); the file you have is kept")
+            return Pulled("kept", f"the pins were not pulled ({error.status}: {why}); the file you have is kept", error.status)
         return Pulled("failed", f"the pins were not pulled: {error.message}")
     except Exception as exc:  # noqa: BLE001 -- a pull never fails a run, whatever it was
         return Pulled("failed", f"the pins were not pulled: internal error: {type(exc).__name__}")

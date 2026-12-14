@@ -42,7 +42,7 @@ def test_the_body_has_the_documented_shape_and_the_key_goes_in_the_header(run_cl
                              env=upload_env(monkeypatch, home))
     assert code == 1, err  # the findings decide the exit code; the upload succeeded
     assert "notice workstation_uploaded: uploaded the inventory of Anna's laptop (2026-11-14T10:00:00Z)" in err
-    (method, path, headers, body), = fake.requests
+    (method, path, headers, body), = [request for request in fake.requests if request[0] == "POST"]  # then the pins pull
     assert (method, path, headers["Authorization"]) == ("POST", UPLOAD, f"Bearer {credential('swk')}")
     assert set(body) == TOP and body["schema"] == 1 and body["os"] == "linux" and body["mode"] == "scan"
     assert body["device_label"] == "Anna's laptop" and len(body["install_id"]) == 32
@@ -81,7 +81,7 @@ def test_the_state_file_keeps_the_install_id_and_the_label(run_cli, tmp_path, mo
         assert stat.S_IMODE(state.stat().st_mode) == 0o600
     code, _, err = run_cli(["scan", "--user", "--upload"], env=env)  # the label is reused
     assert code == 1, err
-    first, second = (request[3] for request in fake.requests)
+    first, second = (request[3] for request in fake.requests if request[0] == "POST")
     assert first["install_id"] == second["install_id"] == saved["install_id"]
 
 

@@ -202,16 +202,41 @@ def test_c_h7_the_pins_member_recomputes_the_digest_from_the_file_and_is_null_wi
 
 # --- the upload ---------------------------------------------------------------------------------------------------------------------
 
-def test_c_h7_without_a_pull_the_upload_has_no_guard_block_no_pull_after_it_and_the_spool_is_left(run_cli, tmp_path, monkeypatch, api_double):
+def test_c_h7_r0_f4_without_a_pull_the_upload_has_no_guard_block_and_an_older_servers_404_is_a_quiet_notice(
+        run_cli, tmp_path, monkeypatch, api_double):
+    """C-H7 (r0:F4, session decision): the upload sends no `guard` block before a pull, and pulls the pins after it; a `404` from
+    a server that serves no pins (an older one), while the device was never served pins, prints nothing without --verbose,
+    leaves `pins_served` unset and the spool in place, and never changes the exit code."""
     fake, _ = api_double
     uploaded(fake)
+    fake.script("GET", PINS, 404, {"error": "not_found"})
     home = make_home(tmp_path, "linux")
     state_dir(home).mkdir(parents=True)
     spool = state_dir(home) / guardreport.FILE_NAME
     spool.write_text(event("2026-12-10T10:00:00Z") + "\n", encoding="utf-8")
-    run_cli(["scan", "--user", "--upload", "--device-label", "L", "--as-of", "2026-12-14"], env=env_for(monkeypatch, home))
-    (_, _, _, body), = fake.requests
+    env = env_for(monkeypatch, home)
+    plain = run_cli(["scan", "--user", "--as-of", "2026-12-14"], env=env)[0]
+    code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "L", "--as-of", "2026-12-14"], env=env)
+    (_, _, _, body), = [request for request in fake.requests if request[0] == "POST"]
     assert "guard" not in body and spool.exists()
+    assert [request[0] for request in fake.requests] == ["POST", "GET"]  # the pull after the upload
+    assert code == plain and "org_pins" not in err
+    assert "pins_served" not in workstation.load_state(str(state_dir(home)))
+
+
+def test_c_h7_r0_f4_the_first_upload_to_a_server_that_serves_pins_pulls_them_and_records_it(run_cli, tmp_path, monkeypatch,
+                                                                                            api_double):
+    """C-H7 (r0:F4): with no earlier `pins pull`, a good upload pulls the pins, writes the file and records `pins_served`, so the
+    next upload sends the `guard` block."""
+    fake, _ = api_double
+    uploaded(fake)
+    fake.script("GET", PINS, 200, document())
+    home = make_home(tmp_path, "linux")
+    _code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "L", "--as-of", "2026-12-14"],
+                               env=env_for(monkeypatch, home))
+    assert "notice org_pins: pulled 1 approved pin of acme" in err
+    assert workstation.load_state(str(state_dir(home)))["pins_served"] is True
+    assert (state_dir(home) / orgpins.FILE_NAME).is_file()
 
 
 @pytest.fixture

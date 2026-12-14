@@ -20,8 +20,9 @@ mode 0600 where modes exist, by an upload run only, before its request, so a fai
 
 1.34.0 (engine 1.34.0 spec 12.2 E7): a successful `spellwarden pins pull` (`pinspull.py`) records `pins_served: true` in the same
 file, and an upload that finds it sends the `guard` block (`guardevents.py`): the withheld definitions the guards of this device
-wrote to the guard events, and the state of its organisation pins file. After a successful upload the run pulls the pins
-again, when the device has pulled before."""
+wrote to the guard events, and the state of its organisation pins file. After every successful upload the run pulls the pins
+(r0:F4), so a device starts sending the block once its server serves pins; a `404` while the device has never been served pins
+(an older server) is a quiet notice (`--verbose` only) and leaves `pins_served` unset."""
 from __future__ import annotations
 
 import argparse
@@ -365,11 +366,14 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
                                  key=credentials.workstation_key, env=env, home=home, log=log, reviewed=reviewed,
                                  pins_served=bool(state.get("pins_served")))
         report = with_outcome(report, outcome, label=label)
-        if outcome.code == "workstation_uploaded" and state.get("pins_served"):  # 1.34.0 (spec 12.2 E7): refresh the pins
+        if outcome.code == "workstation_uploaded":  # 1.34.0 (spec 12.2 E7, r0:F4): pull the pins after every good upload
             from spellwarden_cli import pinspull
 
             pulled = pinspull.pull(credentials.workstation_org, credentials.workstation_key, env, home, platform=_platform(),
                                    log=log)
+            if pulled.status == 404 and not state.get("pins_served"):  # an older server serves no pins: a quiet notice
+                log(f"notice org_pins: {pulled.message}")
+                pulled = None
     # 1.30.1 (spec 5.2): the report line, hidden by --no-invite; no dashboard line on a workstation (`invite` stays False)
     write_outputs(report, outputs, stdout=sys.stdout, links=markdown.MarkdownLinks(report=not getattr(args, "no_invite", False)))
     if not args.quiet:
