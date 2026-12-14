@@ -35,6 +35,7 @@ def drop(shape: str | None) -> str | None:
     return shape if shape is not None and DROPS[shape]() else None
 
 HOLE = "$__interpolated"  # an interpolation of a string handed to a process, read as one unresolved shell word (spec 3.2)
+ELEMENT = "$__element"  # an element of a Node spawn's arguments array that is no literal, or a spread (X12): a word of unknown count and text
 NESTED_DEPTH = 1  # a literal command handed to a process is read one level deep (spec 3.2), no deeper
 PROC_ENVIRON = re.compile(r"^/proc/(?:self|thread-self|[0-9]+|\$\$|\$PPID|\$\{?\w+\}?)/environ$")
 CHILD_CALLS = frozenset(("run", "call", "check_call", "check_output", "Popen", "execve", "execvpe", "execle", "execlpe", "spawnve",
@@ -768,14 +769,14 @@ class PythonAdapter(_Metered, textlink.Adapter):
         return False
 
 
-def command_line(words: list[str | None]) -> str:
+def command_line(words: list[str | None], hole: str = HOLE) -> str:
     """A list of words handed to a process as the command it runs: `["sh", "-c", "env | sort"]` runs `env | sort`, any other list
     is the command line a shell would read from it. A word that is not a literal (None) is one unresolved word, as an
     interpolation is (spec 3.2)."""
     if len(words) >= 3 and words[0] is not None and words[0].rsplit("/", 1)[-1] in SHELL_COMMAND_RUNNERS and words[1] == "-c" \
             and words[2] is not None:
         return words[2]
-    return " ".join(HOLE if word is None else textmap.quote(word) for word in words)
+    return " ".join(hole if word is None else textmap.quote(word) for word in words)
 
 
 # --- JavaScript, TypeScript ----------------------------------------------------------------------------------------------------
@@ -791,6 +792,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
+        self.doubtful: set[tuple[int, int]] = set()  # the nested commands that hold a hole of unknown text (X12): never high
         self.streams: dict[tuple[int, int], Streams] = {}  # see PythonAdapter
         self.imports: dict[str, str] = {}  # the names an import or a `require` binds, to the module and name they stand for (S9)
         self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a variable
@@ -1145,11 +1147,15 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         if value is not None and len(arguments) > 1 and arguments[1].type == "array" \
                 and ((self.callee(function) if function is not None else None) or name).rsplit(".", 1)[-1] in (
                     "spawn", "spawnSync", "execFile", "execFileSync"):
-            # the elements of the arguments array are the words after the command (X12); a spread may hold none or many and is
-            # left out, an element that is no literal is one unresolved word
+            # the elements of the arguments array are the words after the command (X12); an element that is no literal, and a
+            # spread (which may hold none or many words, `-c` and its payload among them), is a hole: the command is read with it
+            # and never passed over, toward U
             words: list[str | None] = [value]
-            words += [textread.js_string(kid) for kid in textread.kids(arguments[1]) if kid.type != "spread_element"]
-            value = command_line(words)
+            words += [None if kid.type == "spread_element" else textread.js_string(kid) for kid in textread.kids(arguments[1])]
+            value = command_line(words, ELEMENT)
+            if None in words and not (len(words) >= 3 and words[0].rsplit("/", 1)[-1] in SHELL_COMMAND_RUNNERS and words[1] == "-c"
+                                      and words[2] is not None):  # a literal payload of `sh -c` is the command: what follows it is $0 and up
+                self.doubtful.add((call.start_byte, call.end_byte))
         elif value is None and arguments[0].type == "template_string":  # each `${...}` is one unresolved word (spec 3.2)
             value = textread.js_template(arguments[0], HOLE)
         if value is None and arguments[0].type == "array":
@@ -1470,6 +1476,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
         operands = [w for w in words if w is None or not w.startswith("-")]
         if cmd.wrapper == "env" and name == "env" and not cmd.args:
             return "whole", None
+        if name in ("printenv", "env") and any(w is None and ELEMENT in textread.text(arg) for w, arg in zip(words, cmd.args, strict=True)):
+            return "whole", None  # X12: an element of a spawn array the reader cannot name may be no name, or an option: the whole form, toward U
         if name == "printenv":
             return ("whole", None) if not operands else ("whole", "named_variable")
         if name == "env" and not operands:

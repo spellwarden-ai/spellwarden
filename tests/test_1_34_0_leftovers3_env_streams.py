@@ -373,7 +373,6 @@ def test_X12_a_python_call_that_captures_through_an_alias_is_a_source():
     CP + "cp.execFileSync('bash', ['-c', 'env | sort'], { stdio: 'inherit' });\n",
     CP + "cp.spawn('printenv', [], { stdio: 'inherit' });\n",
     CP + "cp.spawn('printenv', ['-0'], { stdio: 'inherit' });\n",
-    CP + "cp.spawn('env', [...names], { stdio: 'inherit' });\n",              # a spread may be empty
 ])
 def test_X12_the_literal_elements_of_a_spawn_array_are_part_of_the_command(text):
     assert js(text) == [(2, "E1", "print")], text
@@ -383,11 +382,28 @@ def test_X12_the_literal_elements_of_a_spawn_array_are_part_of_the_command(text)
     CP + "cp.spawn('printenv', ['HOME'], { stdio: 'inherit' });\n",
     CP + "cp.spawnSync('printenv', ['HOME', 'PATH'], { stdio: 'inherit' });\n",
     CP + "cp.execFileSync('printenv', ['HOME'], { stdio: 'inherit' });\n",
-    CP + "cp.spawn('printenv', [name], { stdio: 'inherit' });\n",            # one variable, however it is named
     CP + "cp.spawn('bash', ['-c', 'printenv HOME'], { stdio: 'inherit' });\n",
 ])
 def test_X12_a_spawn_of_printenv_with_a_name_is_no_whole_form(text):
     assert js(text) == [], text
+
+
+@pytest.mark.parametrize("text", [
+    CP + "cp.spawn('printenv', [name], { stdio: 'inherit' });\n",                    # an element the reader cannot name is a hole
+    CP + "cp.spawn('printenv', [process.argv[2]], { stdio: 'inherit' });\n",
+    CP + "cp.spawn('printenv', ['-0', name], { stdio: 'inherit' });\n",
+    CP + "cp.spawn('printenv', [...names], { stdio: 'inherit' });\n",                # a spread is a hole too, never left out
+    CP + "cp.spawn('env', [...names], { stdio: 'inherit' });\n",
+    CP + "cp.spawn('env', [name], { stdio: 'inherit' });\n",
+    CP + "cp.spawnSync('printenv', [`${name}`], { stdio: 'inherit' });\n",
+])
+def test_X12_a_spawn_array_with_a_hole_reads_toward_U_never_a_drop(text):
+    assert js(text) == [(2, "U", "print")], text
+
+
+def test_X12_a_spread_in_place_of_the_payload_of_sh_c_is_a_hole_and_a_spread_after_a_literal_payload_is_not():
+    assert js(CP + "cp.spawn('sh', ['-c', ...cmds], { stdio: 'inherit' });\n") == []  # no environment reader in it: nothing to report
+    assert js(CP + "cp.spawn('sh', ['-c', 'env', ...rest], { stdio: 'inherit' });\n") == [(2, "E1", "print")]  # $0 and up, not the payload
 
 
 def test_X12_a_resolved_alias_of_child_process_is_read_nested():
