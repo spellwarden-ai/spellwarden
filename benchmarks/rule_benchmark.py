@@ -2582,7 +2582,9 @@ def command_check_history(args: argparse.Namespace, _environ: Mapping[str, str])
 
 # 1.33.0 (skill recall spec 11.2, 11.3, C55): where the engine keeps the severity of each reason of the rules measured reason by
 # reason: a module and a name holding either one severity (a rule of one reason) or a mapping of reason to severity
-REASON_TABLES = {"SW-SKL-041": ("spellwarden_scan.rules.growth_skl_041", "REASON_SEVERITY"),
+REASON_TABLES = {"SW-SKL-039": ("spellwarden_scan.rules.growth_skl_039", "REASON_SEVERITY"),
+                 "SW-SKL-040": ("spellwarden_scan.rules.growth_skl_040", "REASON_SEVERITY"),
+                 "SW-SKL-041": ("spellwarden_scan.rules.growth_skl_041", "REASON_SEVERITY"),
                  "SW-SKL-042": ("spellwarden_scan.rules.growth_skl_042", "REASON_SEVERITY")}
 
 

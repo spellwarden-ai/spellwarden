@@ -12,6 +12,7 @@ from spellwarden_scan import lint
 from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
+from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
@@ -301,7 +302,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         package = Package.build(files, root=root, executable_paths=executable_paths, markdown_paths=markdown_paths,
                                 meter=time_meter, on_disk=on_disk, source_times=source_times,
                                 package_sources=tuple(package_sources))
-    except TimeLimit as exc:
+    except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, {}) from None
     meter = BudgetMeter(org_rule_budget)
     ordered = rules.ordered_for_scan("skill")
@@ -317,7 +318,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         views = package.views(steps) if steps else ()
         second = package.second_view()
         second_views = second.views(steps) if second is not None and steps else ()
-    except TimeLimit as exc:
+    except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, package.member_units) from None
     raw = ordered
     if views:
@@ -344,7 +345,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     try:
         retained, truncated = run_rules(ordered, package, max_findings=max_findings,
                                         max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
-    except TimeLimit as exc:
+    except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, package.member_units) from None
     if package.member_units:  # spec 10.1: the one split of internal paths, at the exit
         retained = [split_member(finding, package.member_units) for finding in retained]
@@ -402,16 +403,23 @@ def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
     return dataclasses.replace(finding, location=location, evidence=evidence, reviewed=None)
 
 
-def _outer_limit(error: TimeLimit, units: Mapping[str, MemberUnit]) -> TimeLimit:
-    """A `TimeLimit` reached inside a member names the container and the member (spec 10.1, C46); any other is unchanged."""
+def _outer_limit(error: TimeLimit | ParserUnavailable, units: Mapping[str, MemberUnit]) -> TimeLimit | ParserUnavailable:
+    """A `TimeLimit` reached inside a member names the container and the member (spec 10.1, C46); any other is unchanged. So does
+    a `ParserUnavailable` (review r0:F10): its `path` is the container, never the internal path with its NUL separators."""
     path = error.path
     if path is None or SEPARATOR not in path:
         return error
     unit = units.get(path)
     container, _, rest = path.partition(SEPARATOR)
     member = unit.member if unit is not None else rest.replace(SEPARATOR, "/").removesuffix("/text")
-    outer = TimeLimit(unit.container if unit is not None else container, error.stage)
-    outer.args = (f"the time limit was reached while {error.stage} {outer.path} (member {member})",)
+    outer_path = unit.container if unit is not None else container
+    if isinstance(error, ParserUnavailable):
+        outer = ParserUnavailable(error.grammar, outer_path, error.cause)
+        outer.args = (f"the {error.grammar} grammar could not be loaded (needed to read {outer_path} (member {member})): "
+                      f"{error.cause}",)
+    else:
+        outer = TimeLimit(outer_path, error.stage)
+        outer.args = (f"the time limit was reached while {error.stage} {outer.path} (member {member})",)
     outer.member = member  # type: ignore[attr-defined]
     return outer
 

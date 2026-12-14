@@ -71,6 +71,8 @@ TOLERANCE = 0.0005  # a value differs when it differs in the third decimal
 # Engine 1.33.0 (skill recall spec 11.2, 11.3): the rules measured reason by reason, their reasons, and the words of each reason
 # (owner decision D49: SW-SKL-039 and SW-SKL-040, labelled by models, join with their own spec in 1.34.0)
 REASON_RULES = {
+    "SW-SKL-039": ("E1", "U", "Us"),
+    "SW-SKL-040": ("U",),  # R1p, R1c, R1, R2 to R5 were withdrawn before 1.34.0 (D49), so the rule ships with U only
     "SW-SKL-041": ("A", "B", "C", "D"),
     "SW-SKL-042": ("a", "b", "c1", "c2"),  # c3 is evidence on another reason only, never a finding (spec 8.2)
 }
@@ -78,6 +80,8 @@ REASON_RULES = {
 R1_FALLBACK: dict[str, tuple[str, tuple[str, ...]]] = {}  # SW-SKL-040's in 1.34.0 (D49)
 STRUCTURAL_RULES = ("SW-SKL-041", "SW-SKL-042")  # measured by a census with an independent oracle (spec 11.3)
 REASON_WORDS = {
+    "SW-SKL-039": {"E1": "linked to a print or write", "U": "unproven", "Us": "unproven, in a file that sends"},
+    "SW-SKL-040": {"U": "unproven source"},
     "SW-SKL-041": {"A": "unchecked cache", "B": "loadable, divergent", "C": "loadable", "D": "sourceless"},
     "SW-SKL-042": {"a": "disguised", "b": "hidden", "c1": "undeclared runnable member", "c2": "declared member that is a script"},
 }

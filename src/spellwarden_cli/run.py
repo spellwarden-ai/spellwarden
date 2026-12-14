@@ -340,7 +340,8 @@ def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") 
     grammar did not load. It is Spellwarden's own fault and never a pass: the scan is incomplete (exit 2) and the message says
     what failed and the way out."""
     what = "this instruction file" if kind == "instructions" else "this skill"
-    named = f" to read {error.path}" if error.path else ""
+    member = getattr(error, "member", None)  # r0:F10: the engine names a container member as the container and the member
+    named = f" to read {error.path}" + (f" (member {member})" if member else "") if error.path else ""
     message = (f"the {error.grammar} grammar{named} could not be loaded ({error.cause}); {what} was not judged, so the scan is "
                "incomplete: reinstall the scanner with its dependencies (pip install --force-reinstall spellwarden)")
     return Notice("parser_unavailable", path, message)
