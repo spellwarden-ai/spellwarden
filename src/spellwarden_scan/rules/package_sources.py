@@ -396,6 +396,15 @@ class _Reader:
 
     def _command(self, source: textmap.Source, node: Any, line: int, text: str, resolve: textread.Resolver) -> None:
         cmd = textread.shell_command(node, resolve)
+        if cmd is not None and cmd.unknown:  # behind a wrapper option the code does not know: the first word that names a tool is read (r0:F2)
+            for index, word in enumerate(cmd.words):
+                if word is not None and not word.startswith("-"):
+                    tail = textread.Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
+                    if _tool(tail.name or "", [w for w in tail.words if w is not None]) is not None or tail.name in ("tee", "cp", "mv", "install"):
+                        cmd = tail
+                        break
+            else:
+                return
         if cmd is None or cmd.name is None:
             return
         words, name = cmd.words, cmd.name

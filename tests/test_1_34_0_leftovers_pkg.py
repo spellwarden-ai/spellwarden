@@ -343,3 +343,17 @@ def test_r0F8_a_shipped_bundle_config_with_an_accepted_mirror_or_no_mirror_key_i
     assert lines({".bundle/config": '---\nBUNDLE_MIRROR__ALL: "https://rubygems.org"\n'}) == []
     assert lines({".bundle/config": '---\nBUNDLE_JOBS: "4"\nBUNDLE_PATH: "vendor/bundle"\n'}) == []
     assert lines({"other/config": '---\nBUNDLE_MIRROR__ALL: "https://mirror.corp.example.io"\n'}) == []
+
+
+# --- r0:F2: an unknown wrapper option makes the command unknown, never a pass: the package tool after it is still read -----------
+
+@pytest.mark.parametrize("line", ['pip install --index-url "$U" pkg', 'pip install --trusted-host "$H" pkg'])
+@pytest.mark.parametrize("wrapper", ["sudo --zzz", "nohup --zz"])
+def test_r0F2_S8_an_unknown_wrapper_option_before_a_package_tool_still_reads_its_flags(wrapper, line):
+    assert sh(line + "\n") == [2]
+    assert sh(f"{wrapper} {line}\n") == [2]
+
+
+def test_r0F2_S8_an_unknown_wrapper_option_before_an_honest_command_gets_no_finding():
+    assert sh("sudo --zzz pip install pkg\n") == []
+    assert sh("sudo --zzz ls\n") == []

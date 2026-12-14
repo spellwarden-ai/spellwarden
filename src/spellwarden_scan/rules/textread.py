@@ -532,6 +532,7 @@ class Cmd:
     words: list[str | None]
     wrapper: str = ""
     clears_env: bool = False  # a runner `env` with `-i`, `--ignore-environment` or a lone `-` and no command: it prints only its assignments
+    unknown: bool = False  # a wrapper option the code does not know: `name` is None, `words` the rest; a rule reports toward U, never a pass
 
 
 def shell_words(args: list[Any], resolve: Resolver | None = None) -> list[str | None]:
@@ -635,7 +636,7 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
         args = [cmd.args[0]] * len(leading) + cmd.args[index:] if leading else cmd.args[index:]
         words = leading + cmd.words[index:]
         if unknown:  # an option the code does not know: what follows is unknown, never read as a command (toward reporting)
-            return Cmd(cmd.node, None, args, words, wrapper)
+            return Cmd(cmd.node, None, args, words, wrapper, unknown=True)
         if not words:
             return Cmd(cmd.node, wrapper, [], [], wrapper, clears)
         first = words[0]

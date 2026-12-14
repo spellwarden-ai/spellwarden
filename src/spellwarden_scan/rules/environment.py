@@ -1254,6 +1254,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
 
     def _command(self, node: Any) -> None:
         cmd = self.command(node)
+        if cmd is not None and cmd.unknown:
+            self._unknown(node, cmd)
+            return
         if cmd is None or cmd.name is None:
             return
         form = self._form_of(cmd)
@@ -1286,6 +1289,27 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.sinks.append(Sink(node, "write", "tee"))
         if sends.is_send(textread.text(node)):
             self.sinks.append(Sink(node, "send", cmd.name))
+
+    def _unknown(self, node: Any, cmd: Cmd) -> None:
+        """A command behind a wrapper option the reader does not know (r0:F2): when the words that remain hold a whole form, or are
+        an `env` with no command, the form is kept as an uncertain one (U, or Us in a sending file), never dropped."""
+        form = None
+        for index in range(len(cmd.words)):
+            word = cmd.words[index]
+            if word is None or word.startswith("-"):
+                continue
+            tail = Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
+            form = self._form_of(tail)
+            if form is not None:
+                break
+        if form is None and cmd.wrapper == "env" and all(w is not None and w.startswith("-") for w in cmd.words):
+            form = ("whole", None)
+        if form is None or form[0] != "whole" or form[1] is not None:  # a named variable or the names only is no whole form
+            return
+        self.forms.append(Form(node, "whole", None, "an environment read behind an option the scanner does not know", uncertain=True))
+        state = self._state(node)
+        if state == "print" or (state == "stderr" and self._err == "print"):
+            self.sinks.append(Sink(node, "print", cmd.wrapper))
 
     def _redirect(self, node: Any) -> None:
         operator = next((c for c in node.children if not c.is_named), None)
@@ -1655,7 +1679,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         unit = textread.unit_of(adapter.lang, form.node)
         line = outer or source.line(form.node)
         text = header_text(unit)
-        broken = unit.has_error
+        broken = unit.has_error or form.uncertain
         made.add(line)
         sent = [link for link in resolution.links if link.sink.kind == "send"]
         kept = [link for link in resolution.links if link.sink.kind != "send" and link.narrow is None]

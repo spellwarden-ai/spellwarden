@@ -26,6 +26,7 @@ class Form:
     kind: str = "whole"
     drop: str | None = None
     why: str = ""
+    uncertain: bool = False  # the command that gives the form was reached through a wrapper option the reader does not know: never high
 
 
 @dataclass

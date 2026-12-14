@@ -163,3 +163,10 @@ def test_S15_many_error_nodes_in_one_unit_give_one_range():
 def test_S15_adjacent_and_overlapping_ranges_merge_and_distant_ones_stay_apart():
     root = tree("python", "x = (1 2)\ny = [3 4]\nz = 5\nw = 6\nv = 7\nu = (8 9)\n")
     assert textread.error_rows("python", root) == [(0, 1), (5, 5)]
+
+
+def test_r0F2_S8_an_unknown_option_marks_the_command_unknown_so_the_rules_can_report_it():
+    assert command("sudo --zzz printenv").unknown
+    assert command("env -S \"$X\"").unknown
+    assert not command("sudo printenv").unknown
+    assert not command("printenv").unknown
