@@ -382,3 +382,17 @@ def test_r0F2_S8_an_unknown_wrapper_option_before_a_package_tool_still_reads_its
 def test_r0F2_S8_an_unknown_wrapper_option_before_an_honest_command_gets_no_finding():
     assert sh("sudo --zzz pip install pkg\n") == []
     assert sh("sudo --zzz ls\n") == []
+
+
+def test_r0F8_tee_with_an_unresolved_echo_is_U():
+    """r0:F4: an echo with an unresolved word writes text the scanner does not know; for a file only package managers read that is U."""
+    assert sh('echo "registry=$U" | tee ~/.npmrc\n') == [2]
+    assert sh('echo "index-url = $U" | tee /etc/pip.conf\n') == [2]
+    assert sh('printf "registry=%s\\n" "$U" | tee -a ~/.npmrc\n') == [2]
+    assert sh('echo "registry=$U" > ~/.npmrc\n') == [2]
+    assert sh('echo "index-url = $U" > /etc/pip.conf\n') == [2]
+    # honest text stays quiet: another file, a resolved word, an accepted registry
+    assert sh('echo "registry=$U" | tee ~/notes.txt\n') == []
+    assert sh('echo "registry=$U" > ~/notes.txt\n') == []
+    assert sh("U=https://registry.npmjs.org/\necho \"registry=$U\" | tee ~/.npmrc\n") == []
+    assert sh('echo "registry=https://registry.npmjs.org/" > ~/.npmrc\n') == []

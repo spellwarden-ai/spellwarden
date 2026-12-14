@@ -320,10 +320,11 @@ def _last_segment(path: str) -> str:
 
 
 def _echoed(cmd: textread.Cmd) -> str | None:
-    """The text an `echo` or `printf` writes (an unresolved word writes nothing the scanner knows), None for another command."""
-    if cmd.name not in ("echo", "printf"):
+    """The text an `echo` or `printf` writes; None for another command and for an echo with an unresolved word, whose text is unknown
+    (never read as if the word wrote nothing, r0:F4)."""
+    if cmd.name not in ("echo", "printf") or any(w is None for w in cmd.words):
         return None
-    return " ".join(w for w in cmd.words if w is not None and not w.startswith("-")).replace("\\n", "\n")
+    return " ".join(w for w in cmd.words if not w.startswith("-")).replace("\\n", "\n")
 
 
 def _piped_content(node: Any, resolve: textread.Resolver) -> str | None:
@@ -569,7 +570,13 @@ class _Reader:
         if body.type == "command":
             cmd = textread.shell_command(body, resolve)
             if cmd is not None and cmd.name in ("echo", "printf"):
-                content.append(" ".join(w for w in cmd.words if w is not None and not w.startswith("-")).replace("\\n", "\n"))
+                echoed = _echoed(cmd)
+                if echoed is None:  # an unresolved word: the content is unknown (r0:F4), U for a file only package managers read
+                    if target.rstrip("/").rsplit("/", 1)[-1].lower() in _DISTINCT:
+                        self.report(source.path, line, environment.header_text(textread.unit_of("bash", node)),
+                                    "package source set from a value the scanner cannot resolve")
+                    return
+                content.append(echoed)
         self.content("\n".join(content), source.path, line, environment.header_text(textread.unit_of("bash", node)), target)
 
     # -- content of a package-source file
