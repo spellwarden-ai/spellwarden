@@ -172,7 +172,8 @@ def scan(options: ScanOptions) -> Report:
     time_limited: set[str] = set()  # 1.24.0: the keys of `refused` for a package the time limit stopped
     findings = engine_findings(found, rules, notices, errors, org_budget=org_budget, refused=refused,
                                text_limited=text_limited, deadline=deadline, time_limited=time_limited,
-                               reviewed=options.settings.reviewed, content_limited=content_limited)
+                               reviewed=options.settings.reviewed, content_limited=content_limited,
+                               package_sources=options.settings.package_sources)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote)
     for probe in probes:
@@ -350,8 +351,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
                     text_limited: set[str] | None = None, deadline: Deadline | None = None,
                     time_limited: set[str] | None = None, reviewed: bool = True,
-                    content_limited: dict[str, str] | None = None,
-                    user: bool = False) -> list[ReportFinding]:
+                    content_limited: dict[str, str] | None = None, user: bool = False,
+                    package_sources: tuple[str, ...] = ()) -> list[ReportFinding]:
     """The engine once per skill (only that package's files, under scan-root keys, so finding paths are scan-root
     paths), once per instruction file and once for every configuration document that parsed or was truncated (spec 5.5, 6.5).
     In connected mode `org_budget` gives each package a time budget for the org rules; a rule that did not finish is the error
@@ -364,7 +365,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     section 5.5) is `Settings.reviewed`, passed to every `scan_skill_package` call: False marks no finding. 1.33.0 (skill recall
     spec 10.2): a package with a container or a cache the engine did not read (`ContentLimit`) is not judged; the error names
     the limit and the way out of `scan`, or of `scan --user` with `user`, and `content_limited`, when given, maps the package to
-    the limit (never `text_limited`: the analyzer names each limit in its own words)."""
+    the limit (never `text_limited`: the analyzer names each limit in its own words). 1.34.0 (engine 1.34.0 spec 5):
+    `package_sources` is `Settings.package_sources`, passed to every skill and instruction file scan; a grammar that cannot be
+    loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
@@ -376,6 +379,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             result = scan_skill_package(skill.judged_files(), rules, root="" if skill.path == "." else skill.path,
                                         executable_paths=skill.engine_executable(), nested_roots=skill.nested,
                                         markdown_paths=skill.markdown, reviewed=reviewed, on_disk=skill.on_disk,
+                                        package_sources=package_sources,
                                         unlisted=frozenset(skill.caches),
                                         source_times=skill.source_times,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
@@ -420,7 +424,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             result = scan_skill_package({instruction.path: instruction.content}, rules, root="", kind="instructions",
                                         markdown_paths=frozenset({instruction.path}),
                                         executable_paths=frozenset({instruction.path}) if instruction.executable else frozenset(),
-                                        reviewed=reviewed,
+                                        reviewed=reviewed, package_sources=package_sources,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
         except FrontmatterLimit as exc:

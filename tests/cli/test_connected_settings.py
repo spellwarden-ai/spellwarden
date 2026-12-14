@@ -70,7 +70,8 @@ def test_upload_precedence_flag_env_file_default(tmp_path):
 
 def test_pack_and_required_have_no_flag_or_env_form(tmp_path):
     parser = cli.build_parser()
-    for flag in ("--pack", "--required", "--connected"):
+    # 1.34.0: `--pack` alone is an abbreviation of `--package-source` now (argparse), so the flag of a pack is tried by a longer name
+    for flag in ("--pack-name", "--required", "--connected"):
         with pytest.raises(SystemExit):
             parser.parse_args(["scan", flag, "x"])
     env = {"SPELLWARDEN_PACK": "baseline", "SPELLWARDEN_REQUIRED": "true", "SPELLWARDEN_CONNECTED_REQUIRED": "true"}

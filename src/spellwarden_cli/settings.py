@@ -16,11 +16,12 @@ from urllib.parse import urlsplit
 from spellwarden_cli import paths, presets, safe_yaml
 from spellwarden_scan.glob import glob_match
 from spellwarden_scan.relpath import UnsafePath, contain
+from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
-         "reviewed")
+         "reviewed", "package_sources")
 _A2A_KEYS = ("cards", "keys", "agents")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -48,6 +49,7 @@ class Flags:
     osv: bool | None = None  # --osv / --no-osv (1.31.0)
     osv_db: str | None = None  # --osv-db DIR (1.31.0)
     reviewed: bool | None = None  # --reviewed / --no-reviewed (1.32.0, reviewed lines spec 2026-12-07 section 5.5)
+    package_sources: tuple[str, ...] | None = None  # --package-source URL, repeatable (1.34.0, engine 1.34.0 spec 5)
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,10 @@ class Settings:
     # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): accept the findings of the lines on the shipped list of reviewed lines
     # (`--no-reviewed`, `SPELLWARDEN_REVIEWED=false` or the key `reviewed: false` count them); on by default
     reviewed: bool = True
+    # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040, `https://host` or
+    # `https://host/path-prefix` each: the flag `--package-source` (repeatable), `SPELLWARDEN_PACKAGE_SOURCES` (comma separated),
+    # the key `package_sources` (at most 100 entries), the first that is given, then none
+    package_sources: tuple[str, ...] = ()
 
 
 def env_bool(value: str | None) -> bool | None:
@@ -153,12 +159,14 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     osv = explicit_osv if explicit_osv is not None else values.get("osv")
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
+    package_sources = _package_sources(flags, env, values)
     return Settings(include=tuple(values.get("include", ())), exclude=tuple(values.get("exclude", ())),
                     fail_on=fail_on, probe=probe, probe_private=probe_private, telemetry=not telemetry_off,
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
-                    osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed)
+                    osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed,
+                    package_sources=package_sources)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
@@ -242,6 +250,29 @@ def reviewed_setting(flag: bool | None, env: Mapping[str, str]) -> bool:
     return _first(flag, _env_flag(env, "SPELLWARDEN_REVIEWED"), True)
 
 
+def _package_sources(flags: Flags, env: Mapping[str, str], values: dict) -> tuple[str, ...]:
+    """1.34.0 (engine 1.34.0 spec 5): the flag, then the environment variable (comma separated, blank entries left out), then the
+    key of the file, then none; the first source that is given wins and is checked on its own. An entry that is not
+    `https://host` or `https://host/path-prefix`, or more than `MAX_SOURCES` entries, is a `SettingsError` naming the
+    source."""
+    if flags.package_sources:
+        return _checked_sources(list(flags.package_sources), "--package-source")
+    raw = env.get("SPELLWARDEN_PACKAGE_SOURCES")
+    if raw is not None and raw.strip():
+        return _checked_sources([part.strip() for part in raw.split(",") if part.strip()], "SPELLWARDEN_PACKAGE_SOURCES")
+    return tuple(values.get("package_sources", ()))
+
+
+def _checked_sources(entries: list[str], where: str) -> tuple[str, ...]:
+    if len(entries) > MAX_SOURCES:
+        raise SettingsError(f"{where}: at most {MAX_SOURCES} package sources, not {len(entries)}")
+    for entry in entries:
+        problem = valid_source(entry)
+        if problem is not None:
+            raise SettingsError(f"{where}: {problem}")
+    return tuple(entries)
+
+
 def _env_choice(env: Mapping[str, str], name: str) -> str | None:
     raw = (env.get(name) or "").strip()
     if not raw:
@@ -318,6 +349,11 @@ def _validate(document: object, name: str) -> dict:
     for key in ("probe", "telemetry", "instructions", "osv", "reviewed"):
         if key in document and not isinstance(document[key], bool):
             raise SettingsError(f"{name}: `{key}` must be true or false")
+    if "package_sources" in document:
+        listed = document["package_sources"]
+        if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
+            raise SettingsError(f"{name}: `package_sources` must be a list of strings")
+        _checked_sources(listed, f"{name}: `package_sources`")
     if "connected" in document:
         _validate_connected(document["connected"], name)
     values = dict(document)

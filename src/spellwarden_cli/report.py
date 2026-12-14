@@ -91,7 +91,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.33.0 (verification r6 Z9): a text or script name whose bytes are an image, font, archive or other data file
                 "binary_named_as_text",
                 # 1.33.0 (verification r6, the security review of the patch round): a reading judged whose bytes do not decode
-                "text_read_with_errors")
+                "text_read_with_errors",
+                # 1.34.0 (text reading model spec 5): the hosts the `package_sources` setting accepted for SW-SKL-040
+                "package_sources_accepted")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")
