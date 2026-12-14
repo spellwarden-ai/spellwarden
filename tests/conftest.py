@@ -4,6 +4,7 @@ test builds its package in memory; the fixture directories under
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -289,6 +290,31 @@ class _Sent:
 
     def __exit__(self, *_exc):
         return None
+
+
+@pytest.fixture(autouse=True)
+def account_stand_in(monkeypatch):
+    """Spec 24, E6 amended: the guard and `pins pull` find the organisation directory from the account (the password database,
+    the RoamingAppData known folder), never from a variable. No test may read or write the developer's own, so the account's
+    directories stand in as `HOME` and `USERPROFILE\\AppData\\Roaming` of the moment (the test's home). The fixture's value
+    holds the real lookups (`account_home`, `roaming_app_data`) for the tests of those."""
+    import types
+
+    from spellwarden_cli import statedir
+
+    real = types.SimpleNamespace(account_home=statedir.account_home, roaming_app_data=statedir.roaming_app_data)
+
+    def home() -> str | None:
+        value = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+        return value if value and os.path.isabs(value) else None
+
+    def roaming() -> str | None:
+        value = os.environ.get("USERPROFILE") or os.environ.get("HOME")
+        return os.path.join(value, "AppData", "Roaming") if value and os.path.isabs(value) else None
+
+    monkeypatch.setattr(statedir, "account_home", home)
+    monkeypatch.setattr(statedir, "roaming_app_data", roaming)
+    return real
 
 
 @pytest.fixture(autouse=True)

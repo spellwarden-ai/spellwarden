@@ -625,7 +625,12 @@ def _main(argv: Sequence[str]) -> int:
     # The client's input is read through the raw file, never the buffered reader: the copying thread may still be waiting
     # on it when the server ends, and a daemon thread holding the buffered reader's lock makes the interpreter abort at exit.
     stdin = getattr(sys.stdin.buffer, "raw", sys.stdin.buffer)
-    # 1.34.0: the state directory of `--org-pins` comes from the platform's own variables and the home directory, never from a
-    # `SPELLWARDEN_*` variable (the guard reads none)
-    state = statedir.state_directory(sys.platform, os.environ, os.path.expanduser("~")) if parsed.org_pins else None
-    return session(parsed, stdin=stdin, stdout=sys.stdout.buffer, stderr=sys.stderr, cwd=os.getcwd(), state=state)
+    cwd = os.getcwd()
+    state = None
+    if parsed.org_pins:
+        state, refusal = statedir.org_state(sys.platform, cwd)
+        if refusal is not None:
+            write_line(sys.stderr, f"{PREFIX}error: {escape.terminal(refusal)}; the server was not started")
+            return 2
+    return session(parsed, stdin=stdin, stdout=sys.stdout.buffer, stderr=sys.stderr, cwd=cwd, state=state)
+

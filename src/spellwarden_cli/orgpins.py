@@ -1,12 +1,12 @@
 """The organisation's approved pins as the guard's pin source (engine 1.34.0 spec 12.2 E6, `spellwarden guard --org-pins`).
 
-`spellwarden pins pull --org SLUG` (`pinspull.py`) writes the answer of `GET /api/v1/orgs/{slug}/registry/pins` to
-`<state directory>/org-pins.json`; `OrgPinSource` reads that file when a guard starts. Each entry holds the `command_identity`
-the organisation approved, the `launch_identity` (the identity of the same command without the configuration's `env` names, the
-only one a guard can compute from the command it starts, with no environment variable read) and the pin, a format 2 `mcp-tools`
-item with `definitions`. The source keys by `launch_identity` and looks up `identity.command_identity(COMMAND, ARGS, {})`; the
-definitions are compared with the pin as with a lock pin, so a launch that differs only in its `env` gets approval for nothing
-the pin does not name.
+`spellwarden pins pull --org SLUG` (`pinspull.py`) writes the answer of `GET /api/v1/orgs/{slug}/registry/pins` to `org-pins.json`
+of the organisation directory (`statedir.org_state`); `OrgPinSource` reads that file when a guard starts. Each entry holds the
+`command_identity` the organisation approved, the `launch_identity` (the identity of the same command without the configuration's
+`env` names, the only one a guard can compute from the command it starts, with no environment variable read) and the pin, a format
+2 `mcp-tools` item with `definitions`. The source keys by `launch_identity` and looks up
+`identity.command_identity(COMMAND, ARGS, {})`; the definitions are compared with the pin as with a lock pin, so a launch that
+differs only in its `env` gets approval for nothing the pin does not name.
 
 The file's state, from `generated_at`, `expires_at` (14 days after it) and `hard_expires_at` (90 days after it):
 

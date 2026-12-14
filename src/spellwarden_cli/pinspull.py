@@ -3,9 +3,10 @@ this workstation and keep them where `spellwarden guard --org-pins` reads them.
 
 One `GET /v1/orgs/{slug}/registry/pins?install_id=<id>` with the workstation key (`SPELLWARDEN_WORKSTATION_KEY`, the one a fleet
 shares; the server limits requests per device) and the device's random `install_id` from the workstation state (made and saved
-when the device has none yet). The answer replaces `<state directory>/org-pins.json` atomically (a new file of mode 0600 beside
-it, fsynced, then renamed over it), only after the document validates (`orgpins.parse_document`), names the organisation asked
-for, and its `digest` is the SHA-256 of the JCS of its `pins` member. A `403`, `404` or `429` is a notice and leaves the old
+when the device has none yet). The answer replaces `org-pins.json` of the organisation directory (`statedir.org_state`: from the
+account, never a variable, and never inside the working directory; spec 24, E6 amended) atomically (a new file of mode 0600
+beside it, fsynced, then renamed over it), only after the document validates (`orgpins.parse_document`), names the organisation
+asked for, and its `digest` is the SHA-256 of the JCS of its `pins` member. A `403`, `404` or `429` is a notice and leaves the old
 file; a `304` says it is current; any other failure is an error (exit 2) that leaves it too. A success records `pins_served`
 in the workstation state, which is what lets the next `scan --user --upload` send its `guard` block (an older server would
 answer `200` and drop that field, losing the events)."""
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 
-from spellwarden_cli import api, escape, orgpins, workstation
+from spellwarden_cli import api, escape, orgpins, statedir, workstation
 from spellwarden_cli.secret import Credentials, read_credentials
 from spellwarden_cli.statedir import state_directory
 
@@ -87,7 +88,10 @@ def pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, log
 
 
 def _pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, log: Callable[[str], None]) -> Pulled:
-    directory = state_directory(platform, env, home)
+    pins_directory, refusal = statedir.org_state(platform, os.getcwd())  # the guard's own (spec 24, E6 amended)
+    if refusal is not None:
+        return Pulled("failed", f"the pins were not pulled: {refusal}")
+    directory = state_directory(platform, env, home)  # the install id and the record that the server serves pins
     state = workstation.load_state(directory)
     install_id = state.get("install_id") or secrets.token_hex(16)
     client = workstation.client_for(key, env, log)
@@ -95,7 +99,7 @@ def _pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, lo
         answer = client.get(f"/v1/orgs/{org}/registry/pins", {"install_id": install_id})
     except api.ApiError as error:
         if error.status == 304:
-            return Pulled("current", f"the organisation's pins in {directory} are current", 304)
+            return Pulled("current", f"the organisation's pins in {pins_directory} are current", 304)
         if error.status in KEPT_STATUSES:
             why = {403: "this key may not read the pins",
                    404: "the server has no pins for this organisation, or does not serve them",
@@ -106,12 +110,13 @@ def _pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, lo
         return Pulled("failed", f"the pins were not pulled: internal error: {type(exc).__name__}")
     try:
         document = _validated(answer, org)
-        _write_atomically(directory, json.dumps(answer, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n")
+        _write_atomically(pins_directory, json.dumps(answer, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n")
         workstation.save_state(directory, install_id, state.get("device_label", ""), pins_served=True)
     except orgpins.OrgPinsInvalid as exc:
         return Pulled("failed", f"the pins were not pulled: the answer does not validate: {exc}; the file you have is kept")
     except OSError as exc:
-        return Pulled("failed", f"the pins were not pulled: {directory} cannot be written: {exc.strerror or type(exc).__name__}")
+        return Pulled("failed", f"the pins were not pulled: {pins_directory} cannot be written: "
+                      f"{exc.strerror or type(exc).__name__}")
     count = len(document.pins)
     return Pulled("pulled", f"pulled {count} approved {'pin' if count == 1 else 'pins'} of {org}, current until "
                   f"{document.expires_at.strftime('%Y-%m-%dT%H:%M:%SZ')}")

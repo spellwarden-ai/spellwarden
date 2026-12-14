@@ -131,6 +131,25 @@ def test_c_h7_s_h4_a_hostile_server_message_reaches_no_terminal_raw(run_cli, tmp
     assert "error org_pins: the pins were not pulled" in err and "\x1b" not in err and "\x07" not in err and "\x9b" not in err
 
 
+def test_c_h7_s_h3_the_pull_writes_where_the_guard_reads_from_the_account_and_refuses_inside_the_working_directory(
+        run_cli, tmp_path, monkeypatch, api_double):
+    """C-H7 (S-H3, spec 24 E6 amended): `pins pull` writes the pins file to the guard's directory, which comes from the account
+    (here the suite's stand-in), whatever `XDG_CONFIG_HOME` or `APPDATA` say; started inside that directory, it refuses (exit 2)
+    and writes nothing. The install id stays in the workstation state, where 1.14.0 keeps it."""
+    fake, _ = api_double
+    fake.script("GET", PINS, 200, document(), times=2)
+    home = make_home(tmp_path, "linux")
+    project = tmp_path / "project"
+    project.mkdir()
+    env = {**env_for(monkeypatch, home), "XDG_CONFIG_HOME": str(project / ".cfg"), "APPDATA": str(project / ".cfg")}
+    code, _, err = run_cli(["pins", "pull", "--org", "acme"], cwd=project, env=env)
+    assert code == 0, err
+    assert (state_dir(home) / orgpins.FILE_NAME).is_file() and not list(project.rglob(orgpins.FILE_NAME))
+    code, _, err = run_cli(["pins", "pull", "--org", "acme"], cwd=state_dir(home), env=env)
+    assert code == 2 and "is inside the working directory" in err
+    assert len([request for request in fake.requests if request[0] == "GET"]) == 1  # refused before asking
+
+
 def test_c_h7_the_pull_makes_a_new_install_id_and_keeps_the_label_of_an_existing_state(run_cli, tmp_path, monkeypatch, api_double):
     fake, _ = api_double
     fake.script("GET", PINS, 200, document())

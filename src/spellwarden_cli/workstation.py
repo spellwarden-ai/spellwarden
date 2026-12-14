@@ -251,8 +251,9 @@ def upload_outcome(report: Report, *, install_id: str, label: str, org: str, key
         document = body(report, install_id=install_id, label=label, system=clients.platform_of(_platform()), reviewed=reviewed)
         reason = too_large(document)
         directory = state_directory(_platform(), env, home)
-        if reason is None and pins_served:
-            collected = guardevents.collect(directory)
+        guards = _org_directory()
+        if reason is None and pins_served and guards is not None:
+            collected = guardevents.collect(guards)
             document["guard"] = collected.block
             while len(encoded(document)) > BODY_MAX and guardevents.shrink(collected.block):
                 pass
@@ -296,6 +297,18 @@ def _print_outcome(outcome: Notice, *, quiet: bool) -> None:
 
 
 # --- the command -----------------------------------------------------------------------------------------------------
+
+def _org_directory() -> str | None:
+    """The guards' directory (the pins file and their events), the one `spellwarden guard --org-pins` uses (spec 24, E6 amended):
+    from the account, never from a variable; None when the account has none (then no guard ran and no pull wrote, and the
+    upload carries no `guard` block)."""
+    from spellwarden_cli import statedir
+
+    try:
+        return statedir.org_directory(_platform())
+    except statedir.AccountUnknown:
+        return None
+
 
 def _error_report(as_of: str, fail_on: str, code: str, message: str) -> Report:
     return Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of=as_of, fail_on=fail_on, items=(),

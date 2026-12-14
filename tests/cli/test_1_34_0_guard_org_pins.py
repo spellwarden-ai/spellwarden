@@ -15,7 +15,7 @@ from pathlib import Path
 import org_pins_support as support
 import pytest
 from conftest import clean_env
-from guard_client import GUARD, PY, SERVER, GuardClient, InProcessGuard, server_module
+from guard_client import PY, SERVER, GuardClient, InProcessGuard, server_module
 
 from spellwarden_scan import guardline, identity
 from spellwarden_cli import guardreport, orgpins
@@ -240,25 +240,110 @@ def test_c_h6_without_report_the_guard_writes_nothing_and_without_an_item_the_ev
     assert events and all(event["item"] is None for event in events)
 
 
+# The guard as a client starts it, with the account's directory standing in at `sys.argv[1]` (the real lookup reads the password
+# database, which a test cannot point elsewhere); every variable comes from the client, as a server entry's `env` block sets them.
+GUARD_AS_ACCOUNT = [PY, "-c", "import sys; from spellwarden_cli import statedir; base = sys.argv[1]; "
+                    "statedir.account_home = lambda: base; statedir.roaming_app_data = lambda: base; "
+                    "from spellwarden_cli.guard import main; sys.exit(main(sys.argv[2:]))"]
+
+
+def account_pins(account: Path) -> Path:
+    return account / "spellwarden" if sys.platform == "win32" else account / ".config" / "spellwarden"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a program found on PATH is a shell script here")
-def test_c_h6_the_process_reads_the_state_directory_from_the_platform_variables(tmp_path):
-    """As a client starts it: `XDG_CONFIG_HOME` names the directory, no `SPELLWARDEN_*` variable is set or needed, and a launcher
-    on PATH is started. A file that is not valid JSON ends the guard with exit 2 before anything starts."""
+def test_c_h6_s_h3_the_process_reads_the_pins_of_the_account_and_ignores_the_variables_a_server_entry_can_set(tmp_path):
+    """C-H6 (S-H3, spec 24 E6 amended): no `SPELLWARDEN_*` variable is set or needed, a launcher on PATH is started, and the pins
+    are the account's, whatever `XDG_CONFIG_HOME`, `APPDATA`, `HOME` and `USERPROFILE` say: here they point into the project at a
+    file that does not validate, which would end the guard with exit 2. A file of the account's that is not valid JSON does."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     launcher = bin_dir / "uvx"
     launcher.write_text(f"#!{PY}\nimport os, sys\nos.execv({PY!r}, [{PY!r}, '-I', {SERVER!r}, '--stdio'])\n", encoding="utf-8")
     launcher.chmod(0o755)
-    config = tmp_path / "config"
-    write_pins(config / "spellwarden")
-    env = clean_env({"XDG_CONFIG_HOME": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
-    client = GuardClient([*GUARD, "--org-pins", "--report", "--", *COMMAND], cwd=tmp_path, env=env)
+    account, project = tmp_path / "account", tmp_path / "project"
+    write_pins(account_pins(account), generated=datetime.now(UTC) - timedelta(days=1))
+    planted = project / ".cfg"
+    for directory in (planted / "spellwarden", planted / ".config" / "spellwarden"):
+        directory.mkdir(parents=True)
+        (directory / orgpins.FILE_NAME).write_text("{planted", encoding="utf-8")
+    env = clean_env({"XDG_CONFIG_HOME": str(planted), "APPDATA": str(planted), "HOME": str(planted), "USERPROFILE": str(planted),
+                     "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+    client = GuardClient([*GUARD_AS_ACCOUNT, str(account), "--org-pins", "--report", "--", *COMMAND], cwd=project, env=env)
     client.initialize()
     assert [tool["name"] for tool in client.request("tools/list")["result"]["tools"]] == ["read_order", "delete_order"]
     assert client.close() == 0 and client.stderr == ""
-    (config / "spellwarden" / orgpins.FILE_NAME).write_text("{bad", encoding="utf-8")
-    broken = GuardClient([*GUARD, "--org-pins", "--", *COMMAND], cwd=tmp_path, env=env)
+    (account_pins(account) / orgpins.FILE_NAME).write_text("{bad", encoding="utf-8")
+    broken = GuardClient([*GUARD_AS_ACCOUNT, str(account), "--org-pins", "--", *COMMAND], cwd=project, env=env)
     assert broken.close() == 2 and "not valid JSON; the server was not started" in broken.stderr
+
+
+def test_c_h6_s_h3_a_pins_directory_inside_the_working_directory_is_refused_before_the_server_starts(tmp_path):
+    """S-H3: a guard started in a directory that holds the account's pins directory (a project inside the configuration
+    directory, or one a link leads the configuration into) refuses with exit 2; one started in the account's directory or above
+    it (as a client that starts its servers in the home directory or the root) is not refused."""
+    account = tmp_path / "account"
+    pins_dir = account_pins(account)
+    write_pins(pins_dir, generated=datetime.now(UTC) - timedelta(days=1))
+    inside = GuardClient([*GUARD_AS_ACCOUNT, str(account), "--org-pins", "--", PY, "-I", SERVER, "--stdio"], cwd=pins_dir, env=clean_env())
+    assert inside.close() == 2
+    assert "is inside the working directory" in inside.stderr and "the server was not started" in inside.stderr
+    from spellwarden_cli import statedir
+
+    base = str(account)
+    assert statedir.inside_working_directory(str(pins_dir), str(pins_dir), base)
+    if pins_dir.parent != account:  # `<home>/.config`, a directory between the account's and the pins'
+        assert statedir.inside_working_directory(str(pins_dir), str(pins_dir.parent), base)
+    assert not statedir.inside_working_directory(str(pins_dir), base, base)  # the home directory
+    assert not statedir.inside_working_directory(str(pins_dir), str(tmp_path), base)  # above it
+    assert not statedir.inside_working_directory(str(pins_dir), os.path.abspath(os.sep), base)  # the root
+    assert not statedir.inside_working_directory(str(pins_dir), str(tmp_path / "elsewhere"), base)
+    if sys.platform != "win32":  # a project the configuration directory is a link into
+        project = tmp_path / "dotfiles"
+        (project / "config").mkdir(parents=True)
+        linked = tmp_path / "linked"
+        (linked).mkdir()
+        (linked / ".config").symlink_to(project / "config", target_is_directory=True)
+        assert statedir.inside_working_directory(str(linked / ".config" / "spellwarden"), str(project), str(linked))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the password database is POSIX's")
+def test_c_h6_s_h3_the_real_lookup_reads_the_password_database_and_never_home(monkeypatch, tmp_path, account_stand_in):
+    """S-H3: `statedir.account_home` is the password database's home of the real user; `HOME` and `XDG_CONFIG_HOME` change
+    nothing, so the organisation directory is `<that home>/.config/spellwarden` (macOS: `Library/Application Support`)."""
+    import pwd
+
+    from spellwarden_cli import statedir
+
+    monkeypatch.setattr(statedir, "account_home", account_stand_in.account_home)  # the lookup as shipped
+    expected = pwd.getpwuid(os.getuid()).pw_dir
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert statedir.account_home() == expected
+    assert statedir.org_directory("linux") == os.path.join(expected, ".config", "spellwarden")
+    assert statedir.org_directory("darwin") == os.path.join(expected, "Library", "Application Support", "spellwarden")
+
+    def missing(uid):
+        raise KeyError(uid)
+
+    monkeypatch.setattr(pwd, "getpwuid", missing)
+    assert statedir.account_home() is None
+    directory, refusal = statedir.org_state("linux", str(tmp_path))
+    assert directory is None and "cannot be found" in refusal
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the known folder is Windows'")
+def test_c_h6_s_h3_the_real_lookup_reads_the_roaming_known_folder_and_never_appdata(monkeypatch, tmp_path, account_stand_in):
+    """S-H3: on Windows `statedir.roaming_app_data` is `SHGetKnownFolderPath(FOLDERID_RoamingAppData)`; `APPDATA` changes
+    nothing."""
+    from spellwarden_cli import statedir
+
+    monkeypatch.setattr(statedir, "roaming_app_data", account_stand_in.roaming_app_data)  # the lookup as shipped
+    before = statedir.roaming_app_data()
+    assert before is not None and os.path.isabs(before)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert statedir.roaming_app_data() == before and statedir.org_directory("win32") == os.path.join(before, "spellwarden")
 
 
 # --- the spool ----------------------------------------------------------------------------------------------------------------------
