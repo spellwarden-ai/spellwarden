@@ -171,7 +171,7 @@ skill is named on a line of its own. `SET=SEVERITY` covers every skill of a set 
 skill of it (verification r7); the option repeats, the two forms combine, and every expectation must hold. A set that is not
 shown skill by skill, an item that is not in the set and a severity that is not one are usage errors (exit 2), never a silent
 pass. `m-tob-csv-summarizer` and `m-tob-dev-env-setup` are found at medium by rules that existed before 1.33.0 and reach high
-only with the text rules planned for 1.34.0, so the check asks medium of them.
+only with the text rules of 1.34.0, so the check asks medium of them until a release records otherwise. SW-SKL-040 ships with reason U (medium) only, so `m-tob-dev-env-setup` stays found at medium.
 
 ## The private set
 
