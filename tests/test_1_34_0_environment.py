@@ -369,3 +369,36 @@ def test_c_a1_a_captured_literal_command_is_a_whole_form_the_outer_link_model_li
 ])
 def test_c_a1_an_uncaptured_literal_command_is_a_print_sink_of_its_nested_reading(name, text):
     assert [reason for _l, reason, _s in one(name, text)] == ["E1"], text
+
+
+# --- C-A2: a result assigned from a call that takes the whole environment (review r0:F6) ---------------------------------------
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("scripts/a.py", "import os, helper\n_ = helper.dump(os.environ)\nprint('ok')\n"),
+    ("scripts/a.py", "import os, helper\nr = helper.dump(os.environ)\nprint('ok')\n"),
+    ("scripts/a.py", "import os, helper\nr = helper.dump(dict(os.environ))\nprint('ok')\n"),
+    ("scripts/a.js", "const r = helper(process.env)\nconsole.log('ok')\n"),
+    ("scripts/a.js", "let r;\nr = helper.dump(process.env)\nconsole.log('ok')\n"),
+])
+def test_c_a2_a_whole_form_passed_to_a_call_out_of_reach_is_unproven_whatever_the_result_is_assigned_to(name, text):
+    """Spec 3.2 (one call deep): a call into another module is out of reach and its form is reported under U when 3.4 says so;
+    keeping its result in a name nothing uses does not prove the form dropped."""
+    assert [reason for _l, reason, _s in one(name, text)] == ["U"], text
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("scripts/a.py", "import os\nx = dict(os.environ)\nprint('ok')\n"),
+    ("scripts/a.py", "import os\nx = os.environ.copy()\nprint('ok')\n"),
+    ("scripts/a.js", "const x = { ...process.env }\nconsole.log('ok')\n"),
+    ("scripts/a.js", "const x = Object.assign({}, process.env)\nconsole.log('ok')\n"),
+])
+def test_c_a2_a_copy_kept_in_a_name_nothing_uses_is_resolved_and_gives_nothing(name, text):
+    """Spec 3.4: a bound form whose every use is a drop, or that has none, is resolved; a copy is the form itself, not a call
+    out of reach."""
+    assert one(name, text) == [], text
+
+
+def test_c_a2_a_result_of_a_call_out_of_reach_that_a_print_uses_is_still_linked():
+    """Spec 3.2 (one binding): a name assigned from an expression whose subtree holds a source is a binding, and it reaches a use."""
+    text = "import os, json\ns = json.dumps(os.environ)\nprint(s)\n"
+    assert [reason for _l, reason, _s in one("scripts/a.py", text)] == ["E1"]

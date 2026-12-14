@@ -88,6 +88,7 @@ class Binding:
     unit: Any
     scope: Scope
     kind: str  # "assign", "loop" or "param"
+    passed: bool = False  # an assignment of the result of a call out of reach that took the form (spec 3.2): never proof of a drop
 
 
 @dataclass
@@ -325,6 +326,9 @@ def _classify(adapter: Adapter, bindings: list[Binding], result: Resolution, und
         result.reasons.append("the form is not in the unit of a print, write or send, and is not bound to a name")
         return
     for binding in bindings:
+        if binding.passed:  # the form went into a call the link cannot follow: what the result is kept in proves nothing
+            result.reasons.append(f"the form is passed to a call out of reach and its result is kept in {binding.name}")
+            return
         if binding.name not in undropped:  # one answer for each name, however many forms are bound to it
             undropped[binding.name] = any(drop is None for _use, drop in adapter.uses_of(binding.name))
         if undropped[binding.name]:

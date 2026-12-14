@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Any
 
 from spellwarden_scan.rules import sends, textlink, textmap, textread
@@ -45,6 +46,11 @@ NAMES_BUILTINS = frozenset(("len", "sorted", "list", "set", "tuple", "any", "all
 PY_ENV = frozenset(("os.environ", "os.environb", "posix.environ", "nt.environ", "nt.environb"))
 PY_PRINT_HEADS = frozenset(("logging", "logger", "log", "LOGGER", "LOG", "_logger", "_log"))
 PY_PRINT = frozenset(("print", "pprint", "pprint.pprint", "pp", "sys.stdout.write", "sys.stderr.write", "sys.exit", "exit", "quit"))
+# calls whose result is the form itself or a copy of it (spec 3.2: one binding), so keeping it in a name is the form kept; any other
+# call that takes the form and is not followed into a function of the file is out of reach, and its result proves nothing
+PY_COPIES = frozenset(("dict", "list", "tuple", "set", "frozenset", "str", "repr", "copy", "deepcopy", "sorted", "vars", "iter", "enumerate"))
+JS_COPIES = frozenset(("Object.assign", "Object.entries", "Object.values", "Object.keys", "Object.fromEntries", "structuredClone",
+                       "Array.from", "String"))
 PY_WRITE = frozenset(("json.dump", "yaml.dump", "yaml.safe_dump", "pickle.dump", "toml.dump", "tomli_w.dump"))
 WRITE_METHODS = frozenset(("write", "writelines", "write_text", "write_bytes", "writerow", "writerows"))
 SEND_HEADS = frozenset(("session", "client", "s", "http", "conn", "connection"))
@@ -384,6 +390,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         unit = textread.unit_of("python", form.node)
         found: list[Binding] = []
         child = form.node
+        passed = False  # the form went into a call that is neither a copy nor followed: an assignment above it proves nothing
         for parent in textread.ancestors(form.node):
             if parent is unit.parent:
                 break
@@ -393,13 +400,18 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 names = [textread.py_identifier(n) for n in textread.descendants(target) if n.type == "identifier"] if target else []
                 for name in names:
                     tail = self.tail_after(unit)
-                    found.append(Binding(name, unit, tail, "assign"))
-                    found.extend(self.derived(name, tail))
+                    found.append(Binding(name, unit, tail, "assign", passed))
+                    found.extend(replace(binding, passed=passed) for binding in self.derived(name, tail))
             elif parent.type == "for_statement" and _field(parent, "right") is not None \
                     and textread.within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
             elif parent.type == "argument_list" and parent.parent is not None and parent.parent.type == "call":
-                found.extend(self._param(parent.parent, child))
+                followed = self._param(parent.parent, child)
+                found.extend(followed)
+                function = _field(parent.parent, "function")
+                callee = (self.dotted(function) or "") if function is not None else ""
+                if not followed and callee.rsplit(".", 1)[-1] not in PY_COPIES:
+                    passed = True
             child = parent
         return found
 
@@ -831,6 +843,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         unit = textread.unit_of("javascript", form.node)
         found: list[Binding] = []
         child = form.node
+        passed = False  # the form went into a call that is neither a copy nor followed: an assignment above it proves nothing
         for parent in textread.ancestors(form.node):
             if parent is unit.parent:
                 break
@@ -840,13 +853,18 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 target = _field(parent, "name") or _field(parent, "left")
                 for name in sorted(self.refs(target)) if target is not None else []:
                     tail = self.tail_after(unit)
-                    found.append(Binding(name, unit, tail, "assign"))
-                    found.extend(self.derived(name, tail))
+                    found.append(Binding(name, unit, tail, "assign", passed))
+                    found.extend(replace(binding, passed=passed) for binding in self.derived(name, tail))
             elif parent.type == "for_in_statement" and _field(parent, "right") is not None \
                     and textread.within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
             elif parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression":
-                found.extend(self._param(parent.parent, child))
+                followed = self._param(parent.parent, child)
+                found.extend(followed)
+                function = _field(parent.parent, "function")
+                callee = (self.dotted(function) or "") if function is not None else ""
+                if not followed and callee not in JS_COPIES:
+                    passed = True
             child = parent
         return found
 
