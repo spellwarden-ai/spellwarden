@@ -299,16 +299,49 @@ def _pipx_long(name: str) -> tuple[str, bool]:
     return name, any(option in ("--index-url", "--pip-args") for option in fits)
 
 
-def _flag(tool: str, word: str) -> tuple[str, str, str | None] | None:
+# The one-letter options of pip and `uv pip`, which optparse (pip) and clap (uv) read grouped in one word: `-qi URL`, `-Ui URL`, `-qihttps://u`.
+# A letter with no value goes on; a letter with a value (`-r`, `-c`, `-e`, ...) takes the rest of the word and ends the walk; `-i` and `-f`
+# are the source flags; a letter missing from the list may hide one behind it, so a word it leads is ambiguous, toward U (P2).
+_SHORT_NO_VALUE = {"pip": frozenset("qvUIhVylou"), "uv-pip": frozenset("qvUhVnyl")}
+_SHORT_VALUE = {"pip": frozenset("rcetdbwCP"), "uv-pip": frozenset("rcebPCpow")}
+
+
+def _short_group(tool: str, word: str) -> tuple[str, str, str | None] | None:
+    """The source flag a grouped one-dash word of pip or `uv pip` holds, as `_flag` returns it (kind `source` with the rest of the word as
+    its value, or None when the next word is the value), `ambiguous` when a letter the scanner does not know leads more letters, else None."""
+    for index, letter in enumerate(word[1:], start=1):
+        if letter in "if":
+            return "source", "-" + letter, word[index + 1:] or None
+        if letter in _SHORT_VALUE[tool]:
+            return None
+        if letter not in _SHORT_NO_VALUE[tool]:
+            return ("ambiguous", word, None) if index + 1 < len(word) else None
+    return None
+
+
+def _own_words(tool: str, words: list[str | None]) -> int:
+    """The index of the first word that is pip's own option or operand: `python -Wignore -m pip install` hands `-Wignore` to the
+    interpreter, `uv --quiet pip install` hands `--quiet` to uv (P2)."""
+    if tool == "pip":
+        return next((i + 2 for i, word in enumerate(words) if word == "-m" and i + 1 < len(words) and words[i + 1] == "pip"), 0)
+    if tool == "uv-pip":
+        return next((i + 1 for i, word in enumerate(words[:3]) if word == "pip"), 0)
+    return 0
+
+
+def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | None] | None:
     """`(kind, flag, attached value)` when `word` is a source or integrity flag of `tool`: kind is `source`, `trust`, `insecure`,
     `ambiguous` (a pip prefix that fits a source flag and another option), `strict-ssl` (npm's boolean, whose value says whether the
-    check is off) or `pip-args` (pipx's string of pip options); None otherwise."""
+    check is off) or `pip-args` (pipx's string of pip options); None otherwise. `grouped` is False for a word that belongs to the interpreter
+    in front of `-m pip` (`python -Wignore -m pip`), which is not walked as pip's letters."""
     if len(word) < 2 or word[0] != "-" or word == "--":
         return None
     table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
     if not word.startswith("--"):
         if word in table:
             return "source", word, None
+        if tool in ("pip", "uv-pip") and len(word) > 2 and grouped:  # grouped letters (P2): `-qi URL`
+            return _short_group(tool, word)
         if tool in ("pip", "uv-pip", "uv", "any") and word[:2] in ("-i", "-f") and len(word) > 2:  # the value may follow the letter
             return "source", word[:2], word[2:]
         if tool == "pipx" and word[:2] == "-i" and len(word) > 2:
@@ -557,12 +590,13 @@ class _Reader:
         """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word. A word
         that holds an expansion has no value, but its literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then
         unresolved, never a pass (S14)."""
+        own = _own_words(tool, words)
         for index, word in enumerate(words):
             unresolved = False
             if word is not None:
-                hit = _flag(tool, word)
+                hit = _flag(tool, word, index >= own)
             elif args is not None and (prefix := _prefix(args[index])):
-                hit = _flag(tool, prefix)
+                hit = _flag(tool, prefix, index >= own)
                 unresolved = hit is not None
             else:
                 hit = None
@@ -1005,11 +1039,16 @@ def _region_flag(logical: str) -> bool:
         lowered = word.lower()
         tools.add("npm" if lowered in NPM_FAMILY else "pip" if lowered.startswith("pip") and lowered != "pipx" else
                   "uv" if lowered == "uvx" else lowered)
+    own = True  # a token after `python` and before `-m pip` is the interpreter's (P2)
     for token in logical.split():
         token = token.strip("\"'")
+        if PYTHON_WORD.match(textread.base_name(token)):
+            own = False
+        elif token == "pip":
+            own = True
         if token.startswith("-"):
             for tool in tools:
-                hit = _flag(tool, token)
+                hit = _flag(tool, token, own)
                 if hit is not None:
                     return True
     return False

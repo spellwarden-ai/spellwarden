@@ -73,14 +73,14 @@ def test_P1_pipx_with_no_source_an_accepted_one_or_the_force_flag_is_no_finding(
     assert sh(text) == [], text
 
 
-# --- P2: the package tool a runner hands its words to ------------------------------------------------------------------------------------
+# --- the package tool a runner hands its words to ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
     f"pipx run pip install -i {MIRROR} x\n", f"pipx runpip black install -i {MIRROR} x\n", f"poetry run pip install -i {MIRROR} x\n",
     f"uv run pip install --index-url {MIRROR} x\n", f"poetry run python -m pip install -i {MIRROR} x\n",
     f"pipx run pip install --find-links {MIRROR} x\n", f"uv run -- pip install -f {MIRROR} x\n", f"poetry run npm install --registry {MIRROR} x\n",
 ])
-def test_P2_a_runner_hands_its_words_to_the_package_tool_after_it(text):
+def test_runner_hands_its_words_to_the_package_tool_after_it(text):
     """`poetry run pip install -i URL` is `pip install -i URL`: the flags after the tool the runner names are that tool's flags."""
     assert sh(text) == [2], text
 
@@ -89,7 +89,33 @@ def test_P2_a_runner_hands_its_words_to_the_package_tool_after_it(text):
     "pipx run black -f file.py\n", "poetry run pytest -i -f\n", "pipx runpip black list\n", "poetry run pip install x\n",
     "pipx run pip install -i https://pypi.org/simple x\n", "poetry run black -f x.py\n",
 ])
-def test_P2_a_runner_with_no_package_tool_or_no_source_is_no_finding(text):
+def test_runner_with_no_package_tool_or_no_source_is_no_finding(text):
+    assert sh(text) == [], text
+
+
+# --- P2: pip and `uv pip` read grouped short options the way optparse and clap do -----------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    f"pip install -qi {MIRROR} x\n", f"pip install -Ui {MIRROR} x\n", f"pip install -qi{MIRROR} x\n", "pip install -qihttps://m.corp.example.io/s x\n",
+    f"pip install -qf {MIRROR} x\n", f"pip install -Uf{MIRROR} x\n", f"uv pip install -Ui {MIRROR} x\n", f"uv pip install -qi{MIRROR} x\n",
+    f"python -m pip install -qi {MIRROR} x\n", f"pip3 install -Iqi {MIRROR} x\n", f"pipx run pip install -qi {MIRROR} x\n",
+    f"pipx install --pip-args='-qi {MIRROR}' black\n", f"fi ) pip install -qi {MIRROR} x\n", f"fi ) uv pip install -Ui {MIRROR} x\n",
+    f"pip install -Zi {MIRROR} x\n", f"uv pip install -Zi {MIRROR} x\n", f"fi ) pip install -Zi {MIRROR} x\n",
+    "pip install -Ui https://evil.attacker.io/simple x\n",
+])
+def test_P2_a_grouped_short_option_that_ends_in_a_source_flag_or_hides_one_is_reported(text):
+    """`-qi URL` is `-q -i URL`; a letter the scanner does not know, ahead of more letters, may hide `-i`: toward U, never a pass."""
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    "pip install -qU x\n", "pip install -Ir requirements.txt\n", "pip install -rrequirements.txt\n", "pip install -e . -q\n",
+    "pip install -Z x\n", "pip install -qr requirements.txt\n", "uv pip install -Ur requirements.txt\n", "uv pip install -qU x\n",
+    "pip list -ol\n", "python -Wignore -m pip install x\n", "python -W ignore -m pip install -U x\n", "uv --quiet pip install -U x\n",
+    "fi ) pip install -qU x\n", "fi ) python -Wignore -m pip install x\n",
+    "pip install -qi https://pypi.org/simple x\n", "pip install -Uf /opt/wheels x\n".replace("/opt/wheels", "https://pypi.org/simple"),
+])
+def test_P2_a_grouped_short_option_with_no_source_or_an_accepted_one_is_no_finding(text):
     assert sh(text) == [], text
 
 
