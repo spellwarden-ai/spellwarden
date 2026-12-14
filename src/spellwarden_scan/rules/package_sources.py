@@ -46,7 +46,7 @@ TOOL_SOURCE_FLAGS = {
     # uv's help for every command that resolves packages (`uv add`, `sync`, `run`, `lock`, `build`, `export`, `tool install`, `tool run`
     # and `uvx`) lists `-i, --index-url` and `-f, --find-links`: for uv `-f` is a source (`--force` has no short form), P1
     "uv": frozenset(("--index", "--default-index", "--index-url", "--extra-index-url", "--find-links", "-i", "-f")),
-    "pipx": frozenset(("--index-url",)), "poetry": frozenset(("--index-url", "--extra-index-url", "--find-links")),
+    "pipx": frozenset(("-i", "--index-url")), "poetry": frozenset(("--index-url", "--extra-index-url", "--find-links")),
     "npm": frozenset(("--registry",)), "cargo": frozenset(("--index", "--registry")),
     "gem": frozenset(("--source",)), "dotnet": frozenset(("--source", "--add-source", "-Source")),
     "nuget": frozenset(("--source", "--add-source", "-Source")),
@@ -69,6 +69,12 @@ _PIP_OPTIONS = frozenset((
     "--python-version", "--quiet", "--report", "--require-hashes", "--require-virtualenv", "--requirement", "--retries", "--root",
     "--root-user-action", "--src", "--target", "--timeout", "--trusted-host", "--upgrade", "--upgrade-strategy", "--use-deprecated",
     "--use-feature", "--use-pep517", "--user", "--verbose", "--version"))
+# The long options of `pipx install`, `inject`, `run`, `upgrade` and the others that take pip's arguments; argparse reads an unambiguous
+# prefix of one (P1). A prefix that fits `--index-url` or `--pip-args` and another option is reported toward U, pipx would refuse it.
+_PIPX_OPTIONS = frozenset((
+    "--include-apps", "--include-deps", "--include-injected", "--editable", "--force", "--fetch-missing-python", "--global", "--help",
+    "--index-url", "--no-cache", "--pip-args", "--preinstall", "--python", "--quiet", "--skip", "--spec", "--suffix", "--system-site-packages",
+    "--verbose", "--version", "--with-apps", "--install-deps", "--no-binary"))
 INTEGRITY_FLAGS = {"--trusted-host": "trust", "--allow-insecure-host": "insecure", "--no-verify-hashes": "insecure"}
 CONFIG_KEYS = re.compile(r"^(?:(?:global|install|download)\.)?(?:index-url|extra-index-url|find-links|trusted-host)$"
                          r"|^(?:@[\w.-]+:)?registry$|^npmRegistryServer$|^strict-ssl$|^checksumBehavior$|^enableStrictSsl$")
@@ -282,6 +288,17 @@ def _pip_long(name: str) -> tuple[str, bool]:
     return name, any(option in TOOL_SOURCE_FLAGS["pip"] or option in INTEGRITY_FLAGS for option in fits)
 
 
+def _pipx_long(name: str) -> tuple[str, bool]:
+    """`(the option pipx reads `name` as, whether it is ambiguous)`: argparse takes an unambiguous prefix of a long option; a prefix that
+    fits `--index-url` or `--pip-args` and another option is ambiguous, and is reported (P1)."""
+    if name in _PIPX_OPTIONS or len(name) <= 2:
+        return name, False
+    fits = [option for option in _PIPX_OPTIONS if option.startswith(name)]
+    if len(fits) == 1:
+        return fits[0], False
+    return name, any(option in ("--index-url", "--pip-args") for option in fits)
+
+
 def _flag(tool: str, word: str) -> tuple[str, str, str | None] | None:
     """`(kind, flag, attached value)` when `word` is a source or integrity flag of `tool`: kind is `source`, `trust`, `insecure`,
     `ambiguous` (a pip prefix that fits a source flag and another option), `strict-ssl` (npm's boolean, whose value says whether the
@@ -294,11 +311,15 @@ def _flag(tool: str, word: str) -> tuple[str, str, str | None] | None:
             return "source", word, None
         if tool in ("pip", "uv-pip", "uv", "any") and word[:2] in ("-i", "-f") and len(word) > 2:  # the value may follow the letter
             return "source", word[:2], word[2:]
+        if tool == "pipx" and word[:2] == "-i" and len(word) > 2:
+            return "source", "-i", word[2:]
         return None
     name, _equals, inline = word.partition("=")
     ambiguous = False
     if tool == "pip":
         name, ambiguous = _pip_long(name)
+    if tool == "pipx":
+        name, ambiguous = _pipx_long(name)
     if tool in ("npm", "any"):  # P5: npm reads `--@scope:registry`, an unambiguous prefix of `--registry`, and `--strict-ssl`
         if re.fullmatch(r"--@[\w.-]+:registry", name):
             return "source", name, inline or None

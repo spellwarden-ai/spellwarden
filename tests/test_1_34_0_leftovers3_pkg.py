@@ -51,6 +51,28 @@ def test_P1_uv_commands_with_no_source_or_an_accepted_one_are_no_finding(text):
     assert sh(text) == [], text
 
 
+@pytest.mark.parametrize("text", [
+    f"pipx install -i {MIRROR} black\n", f"pipx inject -i {MIRROR} black x\n", f"pipx install --index {MIRROR} black\n",
+    f"pipx install --index-u {MIRROR} black\n", f"pipx install --index={MIRROR} black\n", f"pipx install -i{MIRROR} black\n",
+    f"pipx install --pip-arg='-i {MIRROR}' black\n", f"pipx install --pip-a='--index-url {MIRROR}' black\n",
+    f"pipx install --pip-args='-i {MIRROR}' black\n", f"pipx upgrade-all -i {MIRROR}\n", "pipx install -i $U black\n",
+    "pipx install --i https://pypi.org/simple black\n", "pipx install --pip-arg=\"$ARGS\" black\n",
+])
+def test_P1_pipx_reads_its_short_flag_and_an_unambiguous_prefix_of_its_long_ones(text):
+    """`pipx install -i URL` is `--index-url URL` (pipx's help: `-i INDEX_URL, --index-url INDEX_URL`), argparse reads an unambiguous
+    prefix (`--index`, `--index-u`, `--pip-arg`); an ambiguous one (`--i` fits --include-deps too) is reported toward U."""
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    "pipx install -f black\n", "pipx install --force black\n", "pipx inject -f black x\n", "pipx install -i https://pypi.org/simple black\n",
+    "pipx install --index https://pypi.org/simple black\n", "pipx install --python python3.12 black\n", "pipx install --pip-args='--no-cache-dir' black\n",
+    "pipx install --include-deps black\n", "pipx run black -f x.py\n",
+])
+def test_P1_pipx_with_no_source_an_accepted_one_or_the_force_flag_is_no_finding(text):
+    assert sh(text) == [], text
+
+
 # --- P2: the package tool a runner hands its words to ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
