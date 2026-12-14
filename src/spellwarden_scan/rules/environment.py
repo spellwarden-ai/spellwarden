@@ -392,8 +392,9 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 target = _field(parent, "left")
                 names = [textread.py_identifier(n) for n in textread.descendants(target) if n.type == "identifier"] if target else []
                 for name in names:
-                    found.append(Binding(name, unit, textread.siblings_after("python", unit), "assign"))
-                    found.extend(self._derived(name, textread.siblings_after("python", unit)))
+                    tail = self.tail_after(unit)
+                    found.append(Binding(name, unit, tail, "assign"))
+                    found.extend(self.derived(name, tail))
             elif parent.type == "for_statement" and _field(parent, "right") is not None \
                     and textread.within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
@@ -406,17 +407,18 @@ class PythonAdapter(_Metered, textlink.Adapter):
         body, target = _field(loop, "body"), _field(loop, "left")
         if body is None or target is None:
             return []
-        return [Binding(textread.py_identifier(n), loop, [body], "loop") for n in textread.descendants(target)
+        return [Binding(textread.py_identifier(n), loop, textlink.scope_of([body]), "loop") for n in textread.descendants(target)
                 if n.type == "identifier"]
 
-    def _derived(self, name: str, scope: list[Any]) -> list[Binding]:
-        """A loop over the bound name in `scope` (`e = os.environ` then `for k, v in e.items()`): its targets are bound too."""
-        found: list[Binding] = []
-        for later in scope:
-            for inner in textread.descendants(later, stop=textread.FUNCTIONS["python"]):
-                if inner.type == "for_statement" and _field(inner, "right") is not None \
-                        and name in self.refs(_field(inner, "right")):
-                    found.extend(self._loop(inner))
+    _loop_binding = _loop
+
+    def _index_loops(self) -> dict[str, list[Any]]:
+        """The `for` statements by the names their iterable references (`e = os.environ` then `for k, v in e.items()`)."""
+        found: dict[str, list[Any]] = {}
+        for node in self._each():
+            if node.type == "for_statement" and _field(node, "right") is not None:
+                for name in self.refs(_field(node, "right")):
+                    found.setdefault(name, []).append(node)
         return found
 
     def _param(self, call: Any, argument: Any) -> list[Binding]:
@@ -443,13 +445,13 @@ class PythonAdapter(_Metered, textlink.Adapter):
         body = _field(target, "body")
         if body is None:
             return []
-        return [Binding(name, target, [body], "param"), *self._derived(name, [body])]
+        scope = textlink.scope_of([body])
+        return [Binding(name, target, scope, "param"), *self.derived(name, scope, "param")]
 
-    def uses_of(self, name: str) -> list[tuple[Any, str | None]]:
-        self._tick()
-        found: list[tuple[Any, str | None]] = []
+    def _index_uses(self) -> dict[str, list[tuple[Any, str | None]]]:
+        found: dict[str, list[tuple[Any, str | None]]] = {}
         for node in self._each():
-            if node.type != "identifier" or textread.py_identifier(node) != name:
+            if node.type != "identifier":
                 continue
             parent = node.parent
             if parent is None or parent.type in ("function_definition", "parameters", "default_parameter") \
@@ -464,7 +466,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 shape = "named_variable"
             elif parent.type == "comparison_operator":
                 shape = "named_variable"
-            found.append((node, drop(shape)))
+            found.setdefault(textread.py_identifier(node), []).append((node, drop(shape)))
         return found
 
     def _child_env(self, node: Any) -> bool:
@@ -833,8 +835,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     is not None and textread.within(child, _field(parent, "value" if parent.type == "variable_declarator" else "right")):
                 target = _field(parent, "name") or _field(parent, "left")
                 for name in sorted(self.refs(target)) if target is not None else []:
-                    found.append(Binding(name, unit, textread.siblings_after("javascript", unit), "assign"))
-                    found.extend(self._derived(name, textread.siblings_after("javascript", unit)))
+                    tail = self.tail_after(unit)
+                    found.append(Binding(name, unit, tail, "assign"))
+                    found.extend(self.derived(name, tail))
             elif parent.type == "for_in_statement" and _field(parent, "right") is not None \
                     and textread.within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
@@ -847,14 +850,16 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         body, target = _field(loop, "body"), _field(loop, "left")
         if body is None or target is None:
             return []
-        return [Binding(name, loop, [body], "loop") for name in sorted(self.refs(target))]
+        return [Binding(name, loop, textlink.scope_of([body]), "loop") for name in sorted(self.refs(target))]
 
-    def _derived(self, name: str, scope: list[Any]) -> list[Binding]:
-        found: list[Binding] = []
-        for later in scope:
-            for inner in textread.descendants(later, stop=textread.FUNCTIONS["javascript"]):
-                if inner.type == "for_in_statement" and _field(inner, "right") is not None and name in self.refs(_field(inner, "right")):
-                    found.extend(self._loop(inner))
+    _loop_binding = _loop
+
+    def _index_loops(self) -> dict[str, list[Any]]:
+        found: dict[str, list[Any]] = {}
+        for node in self._each():
+            if node.type == "for_in_statement" and _field(node, "right") is not None:
+                for name in self.refs(_field(node, "right")):
+                    found.setdefault(name, []).append(node)
         return found
 
     def _param(self, call: Any, argument: Any) -> list[Binding]:
@@ -872,13 +877,13 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         body = _field(target, "body")
         if index is None or index >= len(names) or body is None:
             return []
-        return [Binding(names[index], target, [body], "param"), *self._derived(names[index], [body])]
+        scope = textlink.scope_of([body])
+        return [Binding(names[index], target, scope, "param"), *self.derived(names[index], scope, "param")]
 
-    def uses_of(self, name: str) -> list[tuple[Any, str | None]]:
-        self._tick()
-        found: list[tuple[Any, str | None]] = []
+    def _index_uses(self) -> dict[str, list[tuple[Any, str | None]]]:
+        found: dict[str, list[tuple[Any, str | None]]] = {}
         for node in self._each():
-            if node.type != "identifier" or textread.js_identifier(node) != name:
+            if node.type != "identifier":
                 continue
             parent = node.parent
             if parent is None or (parent.type in ("variable_declarator", "for_in_statement") and _field(parent, "name") == node) \
@@ -886,7 +891,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 continue
             shape = "named_variable" if parent.type in ("member_expression", "subscript_expression") \
                 and _field(parent, "object") == node else None
-            found.append((node, drop(shape)))
+            found.setdefault(textread.js_identifier(node), []).append((node, drop(shape)))
         return found
 
 
@@ -1084,12 +1089,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 break
             if parent.type == "variable_assignment" and _field(parent, "name") is not None:
                 name = textread.text(_field(parent, "name"))
-                found.append(Binding(name, unit, textread.siblings_after("bash", unit), "assign"))
-                found.extend(self._derived(name, textread.siblings_after("bash", unit)))
+                tail = self.tail_after(unit)
+                found.append(Binding(name, unit, tail, "assign"))
+                found.extend(self.derived(name, tail))
             elif parent.type == "for_statement" and _field(parent, "variable") is not None and child != _field(parent, "body"):
                 body = _field(parent, "body")
                 if body is not None:
-                    found.append(Binding(textread.text(_field(parent, "variable")), parent, [body], "loop"))
+                    found.append(Binding(textread.text(_field(parent, "variable")), parent, textlink.scope_of([body]), "loop"))
             elif parent.type == "pipeline":
                 stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
                 if stages and stages[0] == child:
@@ -1108,22 +1114,26 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 cmd = self.command(condition)
                 if cmd is not None and cmd.name == "read":
                     names += [w for w in cmd.words if w and not w.startswith("-")]
-        return [Binding(name, stage, [body], "loop") for name in names] if body is not None else []
+        return [Binding(name, stage, textlink.scope_of([body]), "loop") for name in names] if body is not None else []
 
-    def _derived(self, name: str, scope: list[Any]) -> list[Binding]:
+    def _index_loops(self) -> dict[str, list[Any]]:
         """A later `for v in $x` or `echo "$x" | while read`: its variable is bound in the body."""
-        found: list[Binding] = []
-        for later in scope:
-            for inner in textread.descendants(later):
-                if inner.type == "for_statement" and name in self.refs(inner) and _field(inner, "body") is not None \
-                        and _field(inner, "variable") is not None:
-                    found.append(Binding(textread.text(_field(inner, "variable")), inner, [_field(inner, "body")], "loop"))
+        found: dict[str, list[Any]] = {}
+        for node in self._each():
+            if node.type == "for_statement" and _field(node, "body") is not None and _field(node, "variable") is not None:
+                for name in self.refs(node):
+                    found.setdefault(name, []).append(node)
         return found
 
-    def uses_of(self, name: str) -> list[tuple[Any, str | None]]:
-        self._tick()
-        return [(n, None) for n in self.nodes if n.type == "variable_name" and textread.text(n) == name
-                and n.parent is not None and n.parent.type in ("simple_expansion", "expansion")]
+    def _loop_binding(self, loop: Any) -> list[Binding]:
+        return [Binding(textread.text(_field(loop, "variable")), loop, textlink.scope_of([_field(loop, "body")]), "loop")]
+
+    def _index_uses(self) -> dict[str, list[tuple[Any, str | None]]]:
+        found: dict[str, list[tuple[Any, str | None]]] = {}
+        for node in self._each():
+            if node.type == "variable_name" and node.parent is not None and node.parent.type in ("simple_expansion", "expansion"):
+                found.setdefault(textread.text(node), []).append((node, None))
+        return found
 
     def filtered(self, form: Form) -> bool:
         """Whether a filter stands after the form in its pipeline (a send of part of the environment, spec 5.7)."""

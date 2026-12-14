@@ -325,6 +325,33 @@ TREE_CASES = [
 ]
 
 
+# 1.34.0 (spec 3.6, claim C-A6; review r0:F4): many independent bound forms in one file. Linking each form once scanned the whole
+# tree for the uses of its name and every later unit for its loops and sinks, so a modest script took minutes. Each text is a few
+# thousand statements; the budget is the plain one, and the quadratic reading ran from 9 seconds to several minutes on each.
+BOUND_FORMS = [
+    ("scripts/t.py", "import os\n" + "eI = os.environ.copy()\n" * 1_500 + "print('x')\n"),
+    ("scripts/t.py", "import os\n" + "eI = os.environ.copy()\neI.get('A')\n" * 1_500),
+    ("scripts/t.py", "import os\n" + "".join(f"v{n} = os.environ.copy()\nprint(v{n})\n" for n in range(600))),
+    ("scripts/t.py", "import os\n" + "".join(f"v{n} = os.environ.copy()\nfor k in v{n}:\n    pass\n" for n in range(500))),
+    ("scripts/t.js", "e = process.env;\n" * 1_500 + "console.log('x');\n"),
+    ("scripts/t.js", "".join(f"v{n} = process.env;\nconsole.log(v{n});\n" for n in range(600))),
+    ("scripts/t.js", "".join(f"v{n} = process.env;\nfor (k in v{n}) {{}}\n" for n in range(500))),
+    ("scripts/t.sh", "e=$(env)\n" * 1_500 + "echo x\n"),
+    ("scripts/t.sh", "".join(f"v{n}=$(env)\necho $v{n}\n" for n in range(600))),
+    ("scripts/t.sh", "".join(f"v{n}=$(env)\nfor k in $v{n}; do :; done\n" for n in range(500))),
+]
+
+
+@pytest.mark.parametrize(("name", "text"), BOUND_FORMS, ids=[f"{n}-{i}" for i, (n, _t) in enumerate(BOUND_FORMS)])
+def test_1_34_0_c_a6_many_independent_bound_forms_link_in_linear_time(name, text):
+    from spellwarden_scan.rules import environment
+
+    package = Package.build({name: text.encode()})
+    started = time.perf_counter()
+    environment.occurrences(package)
+    assert time.perf_counter() - started < 2 * BUDGET_SECONDS
+
+
 @pytest.mark.parametrize(("name", "text"), TREE_CASES, ids=[f"{n}-{i}" for i, (n, _t) in enumerate(TREE_CASES)])
 def test_1_34_0_the_parse_and_the_walk_of_a_syntax_tree_are_linear(name, text):
     from spellwarden_scan.rules import environment
