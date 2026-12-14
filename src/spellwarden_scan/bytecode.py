@@ -894,7 +894,11 @@ def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[objec
         if isinstance(node, (ast.BinOp, ast.Subscript)):
             value = values.get(id(node))
             parent = parents.get(id(node))
-            if isinstance(value, (str, bytes, _Sum)) and (parent is None or values.get(id(parent)) is None):
+            # Only a folded `+` or `*` above a `+` or `*` hides the value below it (CPython keeps only the largest constant of a
+            # chain). A folded subscript never hides its base: 3.8 to 3.13 keep the base of a slice as a constant and slice it at
+            # run time, so the base's own folded value stays in the vocabulary (r1:F1); the vocabulary may only widen.
+            hidden = isinstance(parent, ast.BinOp) and values.get(id(parent)) is not None
+            if isinstance(value, (str, bytes, _Sum)) and not hidden:
                 if isinstance(value, _Sum):  # the one constant CPython keeps, joined once (verification r5 Y20)
                     if tick is not None:
                         tick(value.length)

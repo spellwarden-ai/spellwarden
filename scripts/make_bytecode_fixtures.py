@@ -6,10 +6,10 @@ the releases of `bytecode.MAGIC_RELEASES` whose body the reader walks), with onl
 are committed (`.gitignore` excepts `fixtures/bytecode/*/*.pyc` from its `*.pyc`) under a `-text` path, and tests/test_bytecode.py
 checks them against SHA256SUMS on every interpreter, checks that git ignores none of them, and checks that each release's magic
 number in `bytecode.MAGIC_RELEASES` is the one that release's own interpreter wrote. Under 3.15 it also writes the caches of
-fixtures/bytecode/3.15-folding/ (patch round 6). Under 3.14 and 3.15 it also writes
+fixtures/bytecode/3.15-folding/ (patch round 6). Under 3.13, 3.14 and 3.15 it also writes
 fixtures/bytecode/<release>-subscripts/ (1.34.0, engine spec 10): a timestamp cache of each source under
-fixtures/bytecode/source-subscripts/, the constant slices those releases fold, and, for `slices_chain.py`, the cache of a
-hand-made stand-in that holds the literal a chain of two slices would give."""
+fixtures/bytecode/source-subscripts/, the constant slices 3.14 and 3.15 fold (3.13 keeps a slice's folded base instead), and, for
+`slices_chain.py`, the cache of a hand-made stand-in that holds the literal a chain of two slices would give."""
 from __future__ import annotations
 
 import hashlib
@@ -41,7 +41,7 @@ def main() -> int:
     print(f"wrote {len(sums)} caches for Python {release} to {out}")
     if release == "3.15":
         folding()
-    if release in ("3.14", "3.15"):
+    if release in ("3.13", "3.14", "3.15"):
         subscripts(release)
     return 0
 
@@ -66,7 +66,7 @@ STAND_INS = {"slices_chain": 'tail = "bcdefghij"\n'}
 
 
 def subscripts(release: str) -> None:
-    """Under CPython 3.14 and 3.15: a timestamp cache of each source of fixtures/bytecode/source-subscripts/, into
+    """Under CPython 3.13, 3.14 and 3.15: a timestamp cache of each source of fixtures/bytecode/source-subscripts/, into
     fixtures/bytecode/<release>-subscripts/ with its sources and its own SHA256SUMS."""
     out = ROOT / f"{release}-subscripts"
     out.mkdir(parents=True, exist_ok=True)

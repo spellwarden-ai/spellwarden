@@ -1,6 +1,6 @@
 """Engine 1.34.0 (text reading model spec 10; claims C-E1 to C-E3): the constant subscripts and slices CPython folds, so a string a
 3.14 or 3.15 cache holds that no token of its source spells is no divergence when a subscript of a constant makes it. Caches of
-3.14 and 3.15 under fixtures/bytecode/*-subscripts/ are written by those interpreters (`scripts/make_bytecode_fixtures.py`)."""
+3.13, 3.14 and 3.15 under fixtures/bytecode/*-subscripts/ are written by those interpreters (`scripts/make_bytecode_fixtures.py`)."""
 from __future__ import annotations
 
 import hashlib
@@ -13,8 +13,9 @@ from spellwarden_scan import bytecode
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures" / "bytecode"
-MAGICS = {"3.14": 3627, "3.15": 3666}
-RELEASES = {"3.14": (3, 14), "3.15": (3, 15)}
+MAGICS = {"3.13": 3571, "3.14": 3627, "3.15": 3666}
+RELEASES = {"3.13": (3, 13), "3.14": (3, 14), "3.15": (3, 15)}
+SLICING = ("3.14", "3.15")  # the releases that fold a constant slice
 
 
 def _folded(source: str) -> set[object]:
@@ -48,7 +49,7 @@ def test_c_e_the_subscript_caches_are_the_releases_own_and_match_their_sums(rele
     assert done.returncode == 1 and done.stdout == "", f"ignored by .gitignore: {done.stdout.split()}"
 
 
-@pytest.mark.parametrize("release", sorted(RELEASES))
+@pytest.mark.parametrize("release", SLICING)
 def test_c_e1_the_slices_and_the_index_3_14_and_3_15_fold_are_no_divergence(release):
     """C-E1: `"abcdefghijklmnop"[1:]`, `("ab" + "cdefgh")[2:6]` and `"abcdefghijklmnop"[-1]` are held in the cache and spelled by no
     token; `[::-1]` is not folded by CPython, so the cache holds only the base."""
@@ -66,12 +67,24 @@ def test_c_e2_a_chain_of_two_slices_is_not_modelled_so_it_diverges(release):
     assert found.found and found.strings == ("bcdefghij",)
 
 
+def test_c_e1_r1_f1_a_3_13_cache_keeps_the_folded_base_of_a_slice_and_it_is_no_divergence():
+    """C-E1 (r1:F1): 3.13 does not fold a slice; it folds `("ab" + "cdefgh")` to `"abcdefgh"`, keeps that constant and slices it at
+    run time. The fold of the subscript must not hide its base's own folded value from the vocabulary (the vocabulary only widens),
+    or a genuine 3.13 cache of the source diverges."""
+    body = bytecode.read_body((FIXTURES / "3.13-subscripts" / "slices.flags0.pyc").read_bytes(), RELEASES["3.13"])
+    held = {text for code in body.codes for text in code.strings}
+    assert "abcdefgh" in held and "cdef" not in held
+    assert {"abcdefgh", "cdef"} <= _folded('cut_sum = ("ab" + "cdefgh")[2:6]\n')
+    found = _judged("3.13", "slices")
+    assert not found.found, found
+
+
 def test_c_e3_the_model_folds_what_cpython_folds_and_nothing_else():
     """C-E3: slices of integers, an integer index of a `str`, a folded sum as the base; never a chain (only its inner slice), a tuple,
     a boolean index, an index out of range, a step of 0, an index of `bytes`, a name, or a subscript that is stored."""
     assert _folded('a = "abcdef"[1:]\nb = "abcdef"[2:4]\nc = "abcdef"[::2]\nd = "abcdef"[-1]\ne = "abc"[1]\n') == {
         "bcdef", "cd", "ace", "f", "b"}
-    assert _folded('x = ("ab" + "cdef")[2:]\n') == {"cdef"}
+    assert _folded('x = ("ab" + "cdef")[2:]\n') == {"abcdef", "cdef"}  # the base's own fold stays (r1:F1)
     assert _folded('x = b"abcd"[1:3]\n') == {b"bc"}
     assert _folded('x = "abcdef"[::-1]\n') == {"fedcba"}  # CPython keeps a step of -1 unfolded; the model's extra string is harmless
     assert _folded('x = "abcdef"[1:][0:3]\n') == {"bcdef"}  # a chain: the inner slice only, never "bcd"
