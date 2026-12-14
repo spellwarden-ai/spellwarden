@@ -29,6 +29,8 @@ def one(name: str, text: str) -> list[tuple[int, str, str]]:
     "import os\nprint(vars(os)['environ'])\n", "import os\nprint(getattr(os, 'environ'))\n", "import os\nprint(os.__dict__['environ'])\n",
     "print(open('/proc/self/environ').read())\n", "print(open('/proc/' + '1' + '/environ').read())\n",
     "import os\nprint(os.environ._data)\n",
+    "import nt\nprint(nt.environ)\n", "import nt as n\nprint(n.environ)\n", "from nt import environ\nprint(environ)\n",   # spec 4: nt
+    "import nt\nprint(getattr(nt, 'environ'))\n", "import nt\nprint(vars(nt)['environ'])\n", "import nt\nprint(nt.__dict__['environ'])\n",
     "import \uff4f\uff53\nprint(\uff4f\uff53.environ)\n",                   # C-A9: the interpreter reads identifiers in NFKC
     "import os\nfor k in os.environ.keys():\n    print(k, os.environ[k])\n",   # a names-only form whose name indexes the environment
     "import os\nfor k in os.environ:\n    print(k, os.environ.get(k))\n", "import os\nfor k in list(os.environ):\n    print(os.getenv(k))\n",
@@ -84,6 +86,7 @@ def test_a_python_tree_with_a_syntax_error_in_the_unit_is_read_on_the_floor_neve
     "for (const k in process.env) { console.log(k, process.env[k]); }",
     "function show(m) { console.log(m); }\nshow(process.env);",
     "process.stdout.write(JSON.stringify(process.env));", "throw new Error(JSON.stringify(process.env));",
+    "console.log(globalThis.process.env);", "console.log(globalThis['process'].env);", "console.log(globalThis[\"process\"][\"env\"]);",
 ])
 def test_c_a1_javascript_forms_that_print_or_write_the_whole_environment_are_e1(text):
     assert [reason for _l, reason, _s in one("scripts/x.js", text)] == ["E1"], text

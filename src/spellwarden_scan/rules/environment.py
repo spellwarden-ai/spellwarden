@@ -42,7 +42,7 @@ CHILD_CALLS = frozenset(("run", "call", "check_call", "check_output", "Popen", "
 SHELL_CALLS = frozenset(("system", "popen", "run", "call", "check_call", "check_output", "Popen", "exec", "execSync", "spawn",
                          "spawnSync", "execFile", "execFileSync", "getoutput", "getstatusoutput"))
 NAMES_BUILTINS = frozenset(("len", "sorted", "list", "set", "tuple", "any", "all", "bool", "min", "max", "sum", "enumerate"))
-PY_ENV = frozenset(("os.environ", "os.environb", "posix.environ"))
+PY_ENV = frozenset(("os.environ", "os.environb", "posix.environ", "nt.environ", "nt.environb"))
 PY_PRINT_HEADS = frozenset(("logging", "logger", "log", "LOGGER", "LOG", "_logger", "_log"))
 PY_PRINT = frozenset(("print", "pprint", "pprint.pprint", "pp", "sys.stdout.write", "sys.stderr.write", "sys.exit", "exit", "quit"))
 PY_WRITE = frozenset(("json.dump", "yaml.dump", "yaml.safe_dump", "pickle.dump", "toml.dump", "tomli_w.dump"))
@@ -134,11 +134,11 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 for child in textread.kids(node):
                     if child.type == "aliased_import":
                         name, alias = _field(child, "name"), _field(child, "alias")
-                        if name is not None and alias is not None and textread.text(name) in ("os", "posix"):
+                        if name is not None and alias is not None and textread.text(name) in ("os", "posix", "nt"):
                             self.aliases[textread.py_identifier(alias)] = textread.text(name)
             elif node.type == "import_from_statement":
                 module = _field(node, "module_name")
-                if module is None or textread.text(module) not in ("os", "posix"):
+                if module is None or textread.text(module) not in ("os", "posix", "nt"):
                     continue
                 for child in textread.kids(node):
                     if child.type == "dotted_name" and child is not module and textread.text(child) == "environ":
@@ -170,7 +170,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 function, arguments = _field(node, "function"), _field(node, "arguments")
                 if function is not None and arguments is not None and textread.text(function) == "getattr":
                     args = textread.kids(arguments)
-                    if len(args) >= 2 and self.dotted(args[0]) in ("os", "posix") \
+                    if len(args) >= 2 and self.dotted(args[0]) in ("os", "posix", "nt") \
                             and textread.py_string(args[1]) in ("environ", "environb"):
                         yield node, "getattr(os, 'environ')"
             elif kind == "subscript":
@@ -178,7 +178,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 if base is not None and index is not None and textread.py_string(index) in ("environ", "environb"):
                     vars_call = base.type == "call" and _field(base, "function") is not None \
                         and textread.text(_field(base, "function")) == "vars"
-                    if self.dotted(base) in ("os.__dict__", "posix.__dict__") or vars_call:
+                    if self.dotted(base) in ("os.__dict__", "posix.__dict__", "nt.__dict__") or vars_call:
                         yield node, "vars(os)['environ']"
             elif kind in ("string", "concatenated_string", "binary_operator"):
                 parent = node.parent
@@ -205,7 +205,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         for node in self._each():
             if node.type == "call" and self._indexed_by_key(node) and not any(f.node == node for f in self.forms):
                 function = _field(node, "function")
-                if function is not None and self.dotted(function) in ("os.getenv", "posix.getenv", "os.environ.get"):
+                if function is not None and self.dotted(function) in ("os.getenv", "posix.getenv", "nt.getenv", "os.environ.get"):
                     self.forms.append(Form(node, "whole", None, "the environment read by each key"))
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
@@ -645,10 +645,14 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 return None
             if kind == "member_expression":
                 prop = _field(node, "property")
-                return f"{head}.{textread.js_identifier(prop)}" if prop is not None else None
-            index = _field(node, "index")
-            value = textread.js_string(index) if index is not None else None
-            return f"{head}.{value}" if value is not None else None
+                value = textread.js_identifier(prop) if prop is not None else None
+            else:
+                index = _field(node, "index")
+                value = textread.js_string(index) if index is not None else None
+            if value is None:
+                return None
+            # `globalThis.process` is `process` (spec 4's claimed forms): the global object adds no name of its own
+            return "process" if head == "globalThis" and value == "process" else f"{head}.{value}"
         return None
 
     def _forms(self) -> None:
