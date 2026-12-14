@@ -961,6 +961,7 @@ class _Reader:
                 continue
             kind, name, attached = hit
             following = words[index + 1] if index + 1 < len(words) else ""
+            takes = False  # whether the next word is this flag's value: it is skipped only once the hit is accepted (C4)
             if unresolved or kind == "strict-ssl" and attached == "":  # C8: an empty value is not one the scanner can read
                 value_known, value = True, None
             elif attached:
@@ -969,16 +970,18 @@ class _Reader:
                 value_known, value = True, "true"  # a bare `--strict-ssl` is on: the next word is no value but an operand
             elif index + 1 < len(words):
                 value_known, value = True, words[index + 1]
-                if kind in ("source", "trust", "pip-args", "valued", "strict-ssl") or name == "--allow-insecure-host":
-                    taken = index + 1
+                takes = kind in ("source", "trust", "pip-args", "valued", "strict-ssl") or name == "--allow-insecure-host"
             else:
                 value_known, value = False, None
             if kind == "valued":
+                taken = index + 1 if takes else taken
                 continue
             if tool == "any" and kind == "source" and name in ANY_URL_ONLY and not (value is not None and "://" in value):
-                continue  # `$CMD -f file`, `$CMD --source x`: a flag of another tool unless its value is a URL
+                continue  # `$CMD -f file`, `$CMD --source x`: a flag of another tool unless its value is a URL; its next word is read again
             if loose and kind == "source" and name in ("-i", "-f") and value is not None and not re.search(r"[/:]", value):
                 continue  # C2: `make pip -f Makefile.ci`: a package tool found only by a word among another command's: a bare file name is no source
+            if takes:  # C4: a discarded hit never eats the next word (`$CMD -f --index-url URL`)
+                taken = index + 1
             if kind == "source":
                 why = judge(value if value_known else "", self.sources, self.accepted, line=True, scoped=name.startswith("--@"))
             elif kind == "strict-ssl":  # K6: on only when literally true or 1; any other value is off or unresolved
