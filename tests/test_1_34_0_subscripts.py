@@ -79,6 +79,27 @@ def test_c_e1_r1_f1_a_3_13_cache_keeps_the_folded_base_of_a_slice_and_it_is_no_d
     assert not found.found, found
 
 
+def test_c_e_s_e_a_folded_sum_cut_by_a_subscript_is_charged_to_the_time_budget():
+    """Spec 13 (E, bytecode): the joined length of a folded sum that a subscript cuts is charged to the time budget, so a chain of
+    4,096-character products (1,000 times the source's own length) under a one-character cut cannot defeat the deadline."""
+    terms = 200
+    source = "x = (" + " + ".join(["('a' * 4096)"] * terms) + ")[0]\n"
+    charged = []
+    bytecode._folded_and_annotations(source, charged.append)
+    assert sum(charged) >= terms * 4096
+
+    class Spent(Exception):
+        pass
+
+    def tiny(weight: int, budget=[100_000]) -> None:
+        budget[0] -= weight
+        if budget[0] < 0:
+            raise Spent
+
+    with pytest.raises(Spent):
+        bytecode._folded_and_annotations(source, tiny)
+
+
 def test_c_e3_the_model_folds_what_cpython_folds_and_nothing_else():
     """C-E3: slices of integers, an integer index of a `str`, a folded sum as the base; never a chain (only its inner slice), a tuple,
     a boolean index, an index out of range, a step of 0, an index of `bytes`, a name, or a subscript that is stored."""

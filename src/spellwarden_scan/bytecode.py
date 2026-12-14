@@ -889,7 +889,7 @@ def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[objec
         if isinstance(node, ast.BinOp):
             values[id(node)] = _fold_step(node, values)
         elif isinstance(node, ast.Subscript):
-            values[id(node)] = _fold_subscript(node, values)
+            values[id(node)] = _fold_subscript(node, values, tick)
     for node in nodes:
         if isinstance(node, (ast.BinOp, ast.Subscript)):
             value = values.get(id(node))
@@ -994,20 +994,24 @@ def _bound(node: ast.AST | None) -> object:
     return _integer(node)
 
 
-def _fold_subscript(node: ast.Subscript, values: dict[int, object]) -> object:
+def _fold_subscript(node: ast.Subscript, values: dict[int, object], tick: Tick | None = None) -> object:
     """CPython's folding of a subscript of a string constant (3.8 to 3.13 fold an integer index, 3.14 and 3.15 a slice too), else
     None: the value is a `str` or `bytes` constant, or a folded `+` or `*` (never another subscript: chains are not modelled), and
     the index an integer or a slice of integers with a step that is not 0. Python's own semantics: an out-of-range index does not
-    fold, and indexing `bytes` gives an `int`, which is no constant of the vocabulary."""
+    fold, and indexing `bytes` gives an `int`, which is no constant of the vocabulary. A folded sum used as the base is joined
+    here once, its length charged to the time budget (S-E), and kept joined for the vocabulary."""
     if not isinstance(node.ctx, ast.Load):
         return None
     base = node.value
     if isinstance(base, ast.Constant):
         held = base.value
     elif isinstance(base, ast.BinOp):
-        held = _joined_sum(values.get(id(base)))
+        held = values.get(id(base))
         if isinstance(held, _Sum):
+            if tick is not None:
+                tick(held.length)
             held = held.kind().join(held.parts)
+            values[id(base)] = held
     else:
         return None
     if not isinstance(held, (str, bytes)):
