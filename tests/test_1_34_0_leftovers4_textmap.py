@@ -75,3 +75,15 @@ def test_M2_a_make_file_with_no_such_marker_reads_exactly_as_before():
 def test_M2_a_justfile_is_read_as_before_whatever_it_mentions():
     text = f"# include RECIPEPREFIX $(eval x)\nbuild:\n    echo hi\n>{SEND}\n"
     assert _text("justfile", text) == ["", "", "echo hi", "", ""]
+
+
+def test_M2_a_letter_or_digit_prefix_is_read_as_the_command_it_leaves():
+    for prefix in ("x", "1", "X"):
+        assert _found(f".RECIPEPREFIX = {prefix}\nall:\n{prefix}{SEND}\n") == [3], prefix
+        assert _found(f".RECIPEPREFIX = {prefix}\nall:\n{prefix} {SEND}\n") == [3], prefix
+    assert _found(f"include prefix.mk\nall:\nx{SEND}\n") == [3]
+
+
+def test_M2_a_letter_prefix_gives_each_finding_once_and_a_tab_line_is_read_once():
+    text = f".RECIPEPREFIX = x\nall:\n\t{SEND}\nx{SEND}\n"
+    assert _found(text) == [3, 4]

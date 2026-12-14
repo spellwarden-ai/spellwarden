@@ -167,20 +167,27 @@ def _make_rule_recipe(line: str) -> str:
     return line[semicolon + 1:].lstrip("@-+ ").replace("$$", "$")
 
 
-def _recipes(text: str, just: bool = False) -> str:
+def _recipes(text: str, just: bool = False, shifted: bool = False) -> str:
     """A Makefile's or justfile's recipe lines as shell: make's `$$` is `$` and a leading `@`, `-` or `+` is dropped; every other
     line is blanked, so the rows stay. A recipe line that ends in a backslash continues on the next line, which is kept too.
     A make recipe line starts with a tab, and `target: prereqs ; command` has its command on the rule line; a justfile recipe line
     starts with a tab or, after a recipe header or recipe line, with spaces. M2: a make file that mentions `RECIPEPREFIX`, holds
     `$(eval`, an assignment with a computed name or an include cannot be told which lines run, so each of its lines is read as a
-    possible recipe line (`_possible_recipe`), a tab line as it is."""
+    possible recipe line (`_possible_recipe`), a tab line as it is. `shifted` is the second reading of such a file: each line that
+    is no tab line without its first character, whatever it is (a letter or a digit may be the prefix), the tab lines blank."""
     kept: list[str] = []
     continued = False
     in_recipe = False  # justfile: the lines so far since a header are a recipe
     unsure = not just and _MAKE_UNSURE.search(text) is not None
     for line in text.split("\n"):
         if continued:
-            kept.append(line.replace("$$", "$"))
+            kept.append("" if shifted and in_recipe else line.replace("$$", "$"))
+            continued = bool(_CONTINUED.search(line))
+            continue
+        if shifted:
+            in_recipe = line.startswith("\t")  # a tab line, and what it continues, is read once, as it is
+            body = "" if in_recipe else line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION)
+            kept.append(body.replace("$$", "$"))
             continued = bool(_CONTINUED.search(line))
             continue
         if line.startswith("\t") or (just and in_recipe and line[:1] == " "):
@@ -322,9 +329,13 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
 
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
     lang, kind, via = reading
+    second = ""
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
-        text = _recipes(text, just=name in JUST_FILES)
+        just = name in JUST_FILES
+        if not just and _MAKE_UNSURE.search(text) is not None:  # M2: each line also without its first character, whatever it is (add-only)
+            second = _recipes(text, shifted=True)
+        text = _recipes(text, just=just)
     elif via == "procfile":
         text = _procfile(text)
     elif via == "session":
@@ -335,6 +346,8 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
     yield Source(path, lang, kind, text, first_line, meter, via)
+    if second:
+        yield Source(path, lang, kind, second, first_line, meter, via)
     for row, line in long_lines:
         yield Source(path, "floor", "long", line, first_line + row, meter, via)
 
