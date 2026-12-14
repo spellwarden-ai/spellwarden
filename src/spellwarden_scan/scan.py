@@ -10,6 +10,8 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 from spellwarden_scan import lint
 from spellwarden_scan import reviewed as reviewed_lines
+from spellwarden_scan.rules.growth_skl_040 import accepted_notice
+from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
@@ -235,7 +237,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        normalise: bool | Collection[str] = True, directory_links: Sequence[tuple[str, str]] = (),
                        deadline: Deadline | None = None, reviewed: bool = True,
                        on_disk: Collection[str] = frozenset(), unlisted: Collection[str] = frozenset(),
-                       source_times: Mapping[str, int] | None = None) -> SkillScanResult:
+                       source_times: Mapping[str, int] | None = None,
+                       package_sources: Sequence[str] = ()) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -270,12 +273,22 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     and hashed.
     `source_times` (owner decision D42, spec 25) maps source paths of `files` to the whole seconds of their modification time on
     disk, as the command reads them: an on-disk timestamp cache whose recorded source time differs is not loadable, the test
-    CPython makes; shipped caches never compare times. The default (none) leaves every verdict as before. The build
+    CPython makes; shipped caches never compare times. The default (none) leaves every verdict as before.
+    `package_sources` (1.34.0, text reading model spec 5) are the entries `https://host` or `https://host/path-prefix` the
+    caller's organisation accepts as package sources: SW-SKL-040 does not report a source at an accepted host and the
+    result's notices carry `package_sources_accepted` with each host's count; an entry that is not of that form is a
+    `ValueError`. The build
     raises `package.ContentLimit` (a `TextLimit`) for a container or bytecode cache it does not read. A finding inside a
     container comes back with `Location.path` the container, `line` None, `member` and `member_line` set, and never a
     reviewed mark; no path, evidence or exception text holds the internal separator."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
+    if len(package_sources) > MAX_SOURCES:
+        raise ValueError(f"package_sources: at most {MAX_SOURCES} entries, not {len(package_sources)}")
+    for entry in package_sources:
+        problem = valid_source(entry)
+        if problem is not None:
+            raise ValueError(f"package_sources: {problem}")
     nested_roots = tuple(nested_roots)
     left_out = frozenset(unlisted)
     hashed = {path: content for path, content in files.items() if path not in left_out} if left_out else files
@@ -286,7 +299,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         time_meter.check()  # stage `before`: a deadline that has passed raises before any file is read
     try:
         package = Package.build(files, root=root, executable_paths=executable_paths, markdown_paths=markdown_paths,
-                                meter=time_meter, on_disk=on_disk, source_times=source_times)
+                                meter=time_meter, on_disk=on_disk, source_times=source_times,
+                                package_sources=tuple(package_sources))
     except TimeLimit as exc:
         raise _outer_limit(exc, {}) from None
     meter = BudgetMeter(org_rule_budget)
@@ -343,6 +357,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         package_hash = None if identified.unhashable else package_sha256(identified.files)
     else:
         sha256, package_hash = folded.sha256, folded.package_sha256
+    accepted = accepted_notice(package)  # 1.34.0: the hosts the setting accepted, shown and never hidden
     # Phase 4 batch B spec 11.4: the single-skill notes of the description lint; an instruction file has no description to lint
     notes = (tuple(lint.single(SkillMeta(root.strip("/"), package.metadata.name, package.metadata.description)))
              if kind == "skill" else ())
@@ -352,7 +367,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         scanner_version=__version__,
         package_sha256=package_hash,
         org_rules_incomplete=tuple(sorted(meter.incomplete)), lint=notes,
-        notices=package.notices, on_disk=len(frozenset(on_disk) & frozenset(files)),
+        notices=package.notices + ((accepted,) if accepted is not None else ()),
+        on_disk=len(frozenset(on_disk) & frozenset(files)),
         unlisted=len(left_out & frozenset(files)),
     )
 

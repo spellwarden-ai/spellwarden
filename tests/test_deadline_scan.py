@@ -38,9 +38,10 @@ def never(clock: Clock | None = None) -> Deadline:
 def test_the_signature_has_deadline_last_keyword_only_with_the_default_none():
     parameters = inspect.signature(scan_skill_package).parameters
     # 1.32.0 (reviewed lines spec 2026-12-07) adds `reviewed` after it; 1.33.0 (skill recall spec 24 item 2, owner decision D49) its
-    # two new keywords after `reviewed`, and `source_times` (owner decision D42, fold r3) after them
-    assert list(parameters)[-5:] == ["deadline", "reviewed", "on_disk", "unlisted", "source_times"]
-    for name in ("on_disk", "unlisted", "source_times"):
+    # two new keywords after `reviewed`, and `source_times` (owner decision D42, fold r3) after them; 1.34.0 (text reading model
+    # spec 5) `package_sources` after those
+    assert list(parameters)[-6:] == ["deadline", "reviewed", "on_disk", "unlisted", "source_times", "package_sources"]
+    for name in ("on_disk", "unlisted", "source_times", "package_sources"):
         assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY and not parameters[name].default
     assert parameters["reviewed"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["reviewed"].default is True
     assert parameters["deadline"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["deadline"].default is None

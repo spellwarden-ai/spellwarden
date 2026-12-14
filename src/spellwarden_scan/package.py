@@ -568,7 +568,8 @@ class Package:
                  member_units: Mapping[str, MemberUnit] | None = None, file_count: int | None = None,
                  notices: tuple[ScanNotice, ...] = (), second_readings: Mapping[str, str] | None = None,
                  held_binary: Collection[str] = frozenset(),
-                 reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None) -> None:
+                 reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None,
+                 package_sources: tuple[str, ...] = ()) -> None:
         self.root = root
         self.text_files = text_files
         self.binary_files = binary_files
@@ -598,11 +599,15 @@ class Package:
         # verification r7, design point 2: the evidence notes of the first and second readings of each file that has a second
         # reading or a first reading with decoding errors (`reading_notes`)
         self.reading_notes: dict[str, tuple[str | None, str | None]] = dict(reading_notes or {})
+        # 1.34.0 (text reading model spec 5): the hosts the organisation accepts as package sources (SW-SKL-040); a view
+        # reads them from its package
+        self.package_sources = tuple(package_sources)
 
     @classmethod
     def build(cls, files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = (),
               markdown_paths: Collection[str] = frozenset(), meter: Meter | None = None,
-              on_disk: Collection[str] = frozenset(), source_times: Mapping[str, int] | None = None) -> Package:
+              on_disk: Collection[str] = frozenset(), source_times: Mapping[str, int] | None = None,
+              package_sources: tuple[str, ...] = ()) -> Package:
         """`markdown_paths` (1.13.0, Phase 3 batch 1 spec 10.3) are paths read as Markdown whatever their suffix: a Cursor `.mdc`
         rule, `.cursorrules` and `.windsurfrules` hold instructions but do not end in `.md`, so without this no injection or
         concealment check and no code block would reach them. The default leaves every existing call as it was.
@@ -806,7 +811,8 @@ class Package:
         return cls(root, tuple(texts), tuple(binaries), tuple(blocks), metadata_of(files, root),
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,
-                   notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes)
+                   notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes,
+                   package_sources=tuple(package_sources))
 
     def instructions(self) -> tuple[TextFile, ...]:
         return tuple(f for f in self.text_files if f.path.lower().endswith(".md") or f.path in self.markdown_paths)
@@ -985,7 +991,7 @@ class View(Package):
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
-                         held_binary=origin.held_binary)
+                         held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
         self._lines = dict(lines)
 
