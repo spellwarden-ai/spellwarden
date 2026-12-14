@@ -113,3 +113,19 @@ def test_P4_an_honest_uv_letter_group_is_no_finding(text):
 ])
 def test_C3_a_wrapper_behind_a_runner_is_taken_off(text):
     assert sh(text) == [2], text
+
+
+# --- C5 (P6): a word with a brace group and a `-` that the scanner cannot read through is a possible source flag -------------------
+
+@pytest.mark.parametrize("text", [
+    f"pip install $E{{-q,-i}} {MIRROR} z\n", f"pip install ''{{-q,-i}} {MIRROR} z\n", f'pip install ""{{-q,-i}} {MIRROR} z\n',
+    f"pip install {{,x}}--index-url={MIRROR} z\n", f"pip install -q$E{{,i}} {MIRROR} z\n", f'npm install "$P"{{-r,-x}}egistry {MIRROR} z\n',
+])
+def test_C5_a_brace_word_with_a_dash_is_a_possible_source_flag(text):
+    assert sh(text) == [2], text
+    assert reasons(text) == [UNREAD], text
+
+
+@pytest.mark.parametrize("text", ["pip install -{q,v} x\n", "pip install ''-{q,v} x\n", "pip install pkg{a,b} x\n", "pip install $E{a,b} x\n"])
+def test_C5_an_honest_brace_word_is_no_finding(text):
+    assert sh(text) == [], text
