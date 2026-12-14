@@ -137,7 +137,7 @@ def _session(text: str) -> str:
 
 
 _ASSIGNMENT = re.compile(r"^\s*(?:(?:export|override|private|unexport)\s+)*[\w.%$()-]+\s*(?:[:+?!]|::|:::)?=")
-_RECIPEPREFIX = re.compile(r"^\s*\.RECIPEPREFIX\s*:?=\s*(\S?)")
+_RECIPEPREFIX = re.compile(r"^\s*\.RECIPEPREFIX\s*[:+?!]*=\s*(\S?)")
 
 
 def _make_rule_recipe(line: str) -> str:
@@ -155,23 +155,28 @@ def _make_rule_recipe(line: str) -> str:
 def _recipes(text: str, just: bool = False) -> str:
     """A Makefile's or justfile's recipe lines as shell: make's `$$` is `$` and a leading `@`, `-` or `+` is dropped; every other
     line is blanked, so the rows stay. A recipe line that ends in a backslash continues on the next line, which is kept too.
-    A make recipe line starts with a tab (or with the character `.RECIPEPREFIX` sets) and `target: prereqs ; command` has its
+    A make recipe line starts with a tab, or with a character a `.RECIPEPREFIX` line declared before it (M1: a tab always stays a
+    recipe line and every declared character joins, so a declaration, even one in a conditional, a `define` or with an expansion
+    in its value, never makes a line less read; a declaration on a recipe line is recipe text), and `target: prereqs ; command` has its
     command on the rule line; a justfile recipe line starts with a tab or, after a recipe header or recipe line, with spaces."""
     kept: list[str] = []
     continued = False
     in_recipe = False  # justfile: the lines so far since a header are a recipe
-    prefix = "\t"
+    prefixes = ["\t"]
     for line in text.split("\n"):
         if continued:
             kept.append(line.replace("$$", "$"))
             continued = bool(_CONTINUED.search(line))
             continue
-        setting = None if just else _RECIPEPREFIX.match(line)
+        lead = next((p for p in prefixes if line.startswith(p)), None)
+        setting = None if just or lead is not None else _RECIPEPREFIX.match(line)
         if setting is not None:
-            prefix = setting.group(1) or "\t"
+            declared = setting.group(1)
+            if declared and declared != "#" and declared not in prefixes:   # an empty value or a comment is the tab again
+                prefixes.append(declared)
             kept.append("")
-        elif line.startswith(prefix) or (just and in_recipe and line[:1] == " "):
-            body = line.lstrip(prefix) if line.startswith(prefix) else line.lstrip(" \t")
+        elif lead is not None or (just and in_recipe and line[:1] == " "):
+            body = line.lstrip(lead) if lead is not None else line.lstrip(" \t")
             kept.append(body.lstrip("@-+ ").replace("$$", "$"))
             continued = bool(_CONTINUED.search(line))
             in_recipe = True

