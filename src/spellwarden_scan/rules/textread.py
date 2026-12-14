@@ -74,15 +74,34 @@ def ancestors(node: Any) -> Iterator[Any]:
         parent = parent.parent
 
 
-def _after(parent: Any, node: Any, token: str) -> bool:
-    """Whether `node` stands after the first child token of type `token` of `parent` (a bash `if` or `case` body)."""
-    for child in parent.children:
-        if child.type == token:
-            return node.start_byte >= child.end_byte
-    return False
+def _token_end(parent: Any, token: str) -> int | None:
+    """The end byte of the first child token of type `token` of `parent`, None when it has none. The children are walked with a
+    cursor up to that token and not listed whole (a branch of a thousand statements has a thousand children)."""
+    cursor = parent.walk()
+    if cursor.goto_first_child():
+        while True:
+            child = cursor.node
+            if child is not None and child.type == token:
+                return child.end_byte
+            if not cursor.goto_next_sibling():
+                break
+    return None
 
 
-def list_child(lang: str, parent: Any, node: Any) -> bool:
+def _after(parent: Any, node: Any, token: str, memo: dict | None = None) -> bool:
+    """Whether `node` stands after the first child token of type `token` of `parent` (a bash `if` or `case` body). `memo` holds the
+    end of that token for each parent a caller asks about many times (the floor asks for each error node of one branch)."""
+    if memo is None:
+        end = _token_end(parent, token)
+    else:
+        key = (parent.id, token)
+        if key not in memo:
+            memo[key] = _token_end(parent, token)
+        end = memo[key]
+    return end is not None and node.start_byte >= end
+
+
+def list_child(lang: str, parent: Any, node: Any, memo: dict | None = None) -> bool:
     """Spec 3.2: whether `node` is one child of a statement list: a statement of a module, a function body, a block, a shell
     file, a brace group, a `do` group or one branch of a bash `if` or `case`."""
     if not node.is_named or node.type in COMMENTS:
@@ -94,18 +113,18 @@ def list_child(lang: str, parent: Any, node: Any) -> bool:
         return True
     if kind == "bash":
         if parent.type in ("if_statement", "elif_clause"):
-            return _after(parent, node, "then") and node.type != "elif_clause" and node.type != "else_clause"
+            return _after(parent, node, "then", memo) and node.type != "elif_clause" and node.type != "else_clause"
         if parent.type == "case_item":
-            return _after(parent, node, ")")
+            return _after(parent, node, ")", memo)
     return False
 
 
-def unit_of(lang: str, node: Any) -> Any:
+def unit_of(lang: str, node: Any, memo: dict | None = None) -> Any:
     """Spec 3.2: the unit `node` stands in: the child of a statement list that holds it, which for a compound statement is its
     header (the nested lists are units of their own)."""
     while True:
         parent = node.parent
-        if parent is None or list_child(lang, parent, node):
+        if parent is None or list_child(lang, parent, node, memo):
             return node
         node = parent
 
@@ -114,13 +133,14 @@ def error_rows(lang: str, root: Any, meter: Meter | None = None, path: str | Non
     """Spec 3.5: the rows `(first, last)` of every error or missing region of a tree, each widened to the unit it stands in (the
     whole statement list when no unit encloses it), for the floor to read. Only the nodes that hold an error are entered."""
     rows: list[tuple[int, int]] = []
+    memo: dict = {}
     pending = [root]
     while pending:
         node = pending.pop()
         if meter is not None:
             meter.tick(1, path)
         if node.is_error or node.is_missing:
-            unit = unit_of(lang, node)
+            unit = unit_of(lang, node, memo)
             last = unit.end_point[0] if unit.end_point[1] > 0 else max(unit.start_point[0], unit.end_point[0] - 1)
             rows.append((unit.start_point[0], last))
         elif node.has_error:
@@ -540,20 +560,44 @@ def shell_words(args: list[Any], resolve: Resolver | None = None) -> list[str | 
     return [sh_value(arg, resolve) for arg in args]
 
 
-def _take_options(wrapper: str, words: list[str | None]) -> tuple[int, bool, list[str | None], bool]:
-    """`(index, clears, leading, unknown)` for the words after a wrapper: `index` of the first word that is not an option, an
-    operand or an assignment of the wrapper (the command), `clears` for an `env` that ignores the environment, `leading` the words
-    of an `env -S` value (they come before the words from `index`), `unknown` when an option is not one the wrapper is known to have
-    or the value of `-S` is not a literal."""
+def _split(value: str | None) -> list[str] | None:
+    """The words an `env -S` value is split into, None when `env` would do more than split it (an escape, a variable or a comment)
+    or when it is not a literal or has an unclosed quote: the line `env` runs is not read."""
+    if value is None or re.search(r"[$#\\]", value):
+        return None
+    try:
+        return shlex.split(value)
+    except ValueError:
+        return None
+
+
+def _take_options(wrapper: str, args: list[Any], words: list[str | None]) -> tuple[int, bool, list[Any], list[str | None], bool]:
+    """`(index, clears, args, words, unknown)` for the words after a wrapper: `index` of the first word that is not an option, an
+    operand or an assignment of the wrapper (the command), `clears` for an `env` that ignores the environment, `args` and `words`
+    the line after the wrapper in which the value of an `env -S` is spliced in at its own place (its words, each with the node of the
+    `-S` word, are read with the options and assignments of `env` like the rest of the line), `unknown` when an option is not one
+    the wrapper is known to have or the value of `-S` is not a literal."""
     spec = WRAPPER_OPTIONS[wrapper]
+    args, words = list(args), list(words)
     index, operands, clears, done = 0, spec.operands, False, False
-    split: list[str | None] = []
+    splices = 0
     unknown = False
 
     def value_of(attached: str, at: int) -> tuple[str | None, int]:
         if attached:
             return attached, at + 1
         return (words[at + 1] if at + 1 < len(words) else None), at + 2
+
+    def splice(start: int, value: str | None, following: int) -> bool:
+        """Replace the words `start` to `following` (the `-S` and its value) by the split value, to be read again from `start`."""
+        nonlocal splices
+        pieces = _split(value)
+        splices += 1
+        if pieces is None or splices > _WRAPPER_DEPTH:
+            return False
+        words[start:following] = pieces
+        args[start:following] = [args[start]] * len(pieces)
+        return True
 
     while index < len(words):
         word = words[index]
@@ -569,15 +613,18 @@ def _take_options(wrapper: str, words: list[str | None]) -> tuple[int, bool, lis
             elif name in spec.long_values:
                 value, following = value_of(attached if equals else "", index)
                 if wrapper == "env" and name == "split-string":
-                    split.append(value)
-                index = following
+                    if not splice(index, value, following):
+                        index, unknown = following, True
+                        break
+                else:
+                    index = following
             else:
                 unknown = True
                 break
         elif not done and spec.numeric and word.startswith("-") and word[1:].isdigit():  # `nice -5`
             index += 1
         elif not done and word.startswith("-") and word != "-":
-            index += 1
+            start, index = index, index + 1
             for position, letter in enumerate(word[1:], 1):
                 if letter in spec.flags:
                     clears = clears or (wrapper == "env" and letter == "i")
@@ -586,13 +633,15 @@ def _take_options(wrapper: str, words: list[str | None]) -> tuple[int, bool, lis
                 elif letter in spec.values:
                     value, index = value_of(word[position + 1:], index - 1)
                     if wrapper == "env" and letter == "S":
-                        split.append(value)
+                        if splice(start, value, index):
+                            index = start
+                        else:
+                            unknown = True
                     break
-                else:
-                    unknown = True
+                else:  # an option letter the wrapper does not have: what follows starts at that word
+                    index, unknown = start, True
                     break
             if unknown:
-                index -= 1
                 break
         elif wrapper == "env" and word == "-" and not done:  # a lone `-` is `-i`
             clears, index = True, index + 1
@@ -603,17 +652,7 @@ def _take_options(wrapper: str, words: list[str | None]) -> tuple[int, bool, lis
             index += 1
         else:
             break
-    if any(value is None for value in split):
-        return index, clears, [], True
-    leading: list[str | None] = []
-    for value in split:
-        try:
-            if re.search(r"[$#\\]", value or ""):
-                raise ValueError(value)
-            leading.extend(shlex.split(value or ""))
-        except ValueError:  # an `env` escape, variable or comment, or an unclosed quote: the line `env` runs is not read
-            return index, clears, [], True
-    return index, clears, leading, unknown
+    return index, clears, args, words, unknown
 
 
 def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
@@ -632,9 +671,8 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
     while cmd.name in SHELL_WRAPPERS and depth < _WRAPPER_DEPTH:
         depth += 1
         wrapper = cmd.name
-        index, clears, leading, unknown = _take_options(wrapper, cmd.words)
-        args = [cmd.args[0]] * len(leading) + cmd.args[index:] if leading else cmd.args[index:]
-        words = leading + cmd.words[index:]
+        index, clears, spliced_args, spliced_words, unknown = _take_options(wrapper, cmd.args, cmd.words)
+        args, words = spliced_args[index:], spliced_words[index:]
         if unknown:  # an option the code does not know: what follows is unknown, never read as a command (toward reporting)
             return Cmd(cmd.node, None, args, words, wrapper, unknown=True)
         if not words:

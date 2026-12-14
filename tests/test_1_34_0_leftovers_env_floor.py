@@ -19,6 +19,8 @@ SHAPES = {
     "scripts/a.py": lambda n: "import os\nf(\n" + "a b,\n" * n + ")\n",
     "scripts/a.sh": lambda n: "echo ) x\necho ok\n" * n,  # a row of its own for each error node, at the top level of the file
     "scripts/a.js": lambda n: "f(\n" + "a b,\n" * n + ")\n",
+    # an error node for each row inside one `if` branch: the unit of each is found by the `then` token of the same parent
+    "scripts/b.sh": lambda n: "#!/bin/bash\nif true; then\n" + "echo ) x\n" * n + "fi\n",
 }
 
 
@@ -37,6 +39,16 @@ def test_r1F1_floor_linear(name):
     small, big = 600, 2400
     ratio = min(_read(name, SHAPES[name](big)) for _ in range(2)) / max(min(_read(name, SHAPES[name](small)) for _ in range(2)), 1e-3)
     assert ratio < 8 + 4 * FACTOR, f"{name}: x{ratio:.1f} for 4x the rows"
+
+
+@pytest.mark.slow  # a timing test
+def test_r1F1_if_fi_floor_grows_about_linearly():
+    """T1: `list_child` looked for the `then` of an `if` by listing every child of the `if`, for each error node in its branch: a
+    thousand error rows in one `if` cost the square. Four times the rows may cost about four times as long (limit 5, not 16)."""
+    small, big = 1000, 4000
+    ratio = min(_read("scripts/b.sh", SHAPES["scripts/b.sh"](big)) for _ in range(2)) / max(
+        min(_read("scripts/b.sh", SHAPES["scripts/b.sh"](small)) for _ in range(2)), 1e-3)
+    assert ratio < 5 + FACTOR, f"x{ratio:.1f} for 4x the rows"
 
 
 def test_r1F1_the_rows_of_a_source_are_split_once_for_all_its_error_regions(monkeypatch):
