@@ -8,12 +8,13 @@ resolve, or whose integrity check is turned off, is reported at medium with the 
 and counted for the notice `package_sources_accepted`. Pure: no network, file system or environment; every walk iterative."""
 from __future__ import annotations
 
+import posixpath
 import re
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from spellwarden_scan.agentconfig import UrlParts, url_parts
+from spellwarden_scan.agentconfig import UrlParts, _valid_host, url_parts
 from spellwarden_scan.rules import environment, textmap, textread
 from spellwarden_scan.rules.textread import Occurrence
 
@@ -36,16 +37,31 @@ NEVER_READ = frozenset(("publish", "unpublish", "login", "logout", "adduser", "w
 NPM_FAMILY = frozenset(("npm", "pnpm", "yarn", "npx", "pnpx", "corepack"))
 PIP_FAMILY = re.compile(r"^(?:pip(?:3(?:\.\d+)?)?|pipx|uv|uvx|poetry)$")
 PYTHON_WORD = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|py)$")
-SOURCE_FLAGS = {"-i": "source", "--index-url": "source", "--extra-index-url": "source", "--default-index": "source",
-                "--index": "source", "-f": "source", "--find-links": "source", "--registry": "source", "--source": "source",
-                "--add-source": "source", "-Source": "source"}
-# The flags that name a package source differ by tool: -f is --force in npm and --framework in dotnet, -i is --install-dir in gem.
-FAMILY_SOURCE_FLAGS = {
-    "pip": frozenset(("-i", "--index-url", "--extra-index-url", "--default-index", "--index", "-f", "--find-links")),
+# The flags that name a package source belong to a tool, not to a family: `-f` is --force in npm, pipx and `uv tool install`, --format in
+# `poetry export` and --framework in dotnet, `-i` is --install-dir in gem. The tools are `pip` (pip, pip3, pip3.12, `python -m pip`),
+# `uv-pip` (`uv pip`), `uv` (every other uv command and uvx), `pipx`, `poetry`, `npm`, `cargo`, `gem`, `dotnet` and `nuget` (r1:F3).
+_PIP_SOURCE = ("-i", "--index-url", "--extra-index-url", "-f", "--find-links")
+TOOL_SOURCE_FLAGS = {
+    "pip": frozenset(_PIP_SOURCE), "uv-pip": frozenset((*_PIP_SOURCE, "--default-index", "--index")),
+    "uv": frozenset(("--index", "--default-index", "--index-url", "--extra-index-url", "--find-links")),
+    "pipx": frozenset(("--index-url",)), "poetry": frozenset(("--index-url", "--extra-index-url", "--find-links")),
     "npm": frozenset(("--registry",)), "cargo": frozenset(("--index", "--registry")),
     "gem": frozenset(("--source",)), "dotnet": frozenset(("--source", "--add-source", "-Source")),
     "nuget": frozenset(("--source", "--add-source", "-Source")),
 }
+# The long options of pip, which reads an option by any unambiguous prefix (optparse): a prefix that fits a source flag and another
+# option is reported (S14). A name missing from the list can only make a prefix look unambiguous when it is not.
+_PIP_OPTIONS = frozenset((
+    "--abi", "--break-system-packages", "--build-option", "--cache-dir", "--cert", "--check-build-dependencies", "--client-cert",
+    "--compile", "--config-settings", "--constraint", "--debug", "--disable-pip-version-check", "--dry-run", "--editable",
+    "--exists-action", "--extra-index-url", "--find-links", "--force-reinstall", "--global-option", "--hash", "--help",
+    "--ignore-installed", "--ignore-requires-python", "--implementation", "--index-url", "--install-option", "--isolated", "--log",
+    "--no-binary", "--no-build-isolation", "--no-cache-dir", "--no-clean", "--no-color", "--no-compile", "--no-deps", "--no-index",
+    "--no-input", "--no-python-version-warning", "--no-use-pep517", "--no-warn-conflicts", "--no-warn-script-location",
+    "--only-binary", "--platform", "--pre", "--prefer-binary", "--prefix", "--progress-bar", "--proxy", "--python",
+    "--python-version", "--quiet", "--report", "--require-hashes", "--require-virtualenv", "--requirement", "--retries", "--root",
+    "--root-user-action", "--src", "--target", "--timeout", "--trusted-host", "--upgrade", "--upgrade-strategy", "--use-deprecated",
+    "--use-feature", "--use-pep517", "--user", "--verbose", "--version"))
 INTEGRITY_FLAGS = {"--trusted-host": "trust", "--allow-insecure-host": "insecure", "--no-verify-hashes": "insecure"}
 CONFIG_KEYS = re.compile(r"^(?:(?:global|install|download)\.)?(?:index-url|extra-index-url|find-links|trusted-host)$"
                          r"|^(?:@[\w.-]+:)?registry$|^npmRegistryServer$|^strict-ssl$|^checksumBehavior$|^enableStrictSsl$")
@@ -69,6 +85,7 @@ _KEY_LINES = (
     (re.compile(r"^\s*replace-with\s*=\s*[\"'](?P<value>[^\"']+)[\"']"), "replace"),
     (re.compile(r"^\s*-\s*(?P<value>https?://\S+)"), "source"),
     (re.compile(r"<add\s+key=[\"'][^\"']*[\"']\s+value=[\"'](?P<value>https?://[^\"']+)[\"']", re.IGNORECASE), "source"),
+    (re.compile(r"^\s*[\"']?BUNDLE_MIRROR__\S*?[\"']?\s*:\s+[\"']?(?P<value>[^\"'\s]+)"), "source"),  # .bundle/config (D45)
     (re.compile(r"^\s*(?:trusted-host|--trusted-host)\s*[=\s]\s*(?P<value>\S+)"), "trust"),
     (re.compile(r"^\s*(?:strict-ssl\s*[=\s]\s*false|enableStrictSsl\s*:\s*false|checksumBehavior\s*:\s*[\"']?ignore)\b"), "insecure"),
 )
@@ -88,15 +105,35 @@ def valid_source(entry: object) -> str | None:
         return f"{entry!r} is not https://host or https://host/path-prefix"
     if "?" in entry or "#" in entry:
         return f"{entry!r} holds a query or a fragment"
+    if not _plain_path(parts.path or ""):
+        return f"{entry!r} holds a path segment `.` or `..`, a backslash or an encoded separator"
     return None
+
+
+def _plain_path(path: str) -> bool:
+    """S13: False for a path a client reads differently from a prefix match: a segment `.` or `..`, a backslash, or an encoded dot,
+    slash or backslash (`%2e`, `%2f`, `%5c`, any case). Such a path is never inside an accepted prefix."""
+    lowered = path.lower()
+    return not ("\\" in path or "%2e" in lowered or "%2f" in lowered or "%5c" in lowered
+                or any(segment in (".", "..") for segment in path.split("/")))
+
+
+def _hostile(token: str) -> bool:
+    """S12: whether the authority of a value (the part after `://`, or before the first `/` without a scheme) holds userinfo (`@`), a
+    backslash or a percent sign. Clients read the host of such a value differently, so it is never accepted and never dropped."""
+    scheme = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#\s]*)", token)
+    authority = scheme.group(1) if scheme is not None else token.split("/", 1)[0]
+    return any(char in authority for char in "@\\%")
 
 
 def accepted_by(sources: tuple[str, ...], parts: UrlParts) -> str | None:
     """The entry of `sources` that accepts the URL `parts`: the same host exactly (never a suffix) and, when the entry has a path,
     a prefix of whole path segments."""
-    if parts.scheme != "https":
-        return None
+    if parts.scheme != "https" or parts.userinfo is not None or "\\" in parts.host or "%" in parts.host or not _valid_host(parts.host):
+        return None  # S12: a host the clients do not all read the same way is never accepted
     path = parts.path or "/"
+    if not _plain_path(path):
+        return None  # S13: a path with dot segments or encoded separators is no path inside a prefix
     for entry in sources:
         wanted = url_parts(entry)
         if wanted is None or wanted.host != parts.host:
@@ -129,16 +166,20 @@ def _placeholder(token: str) -> bool:
     """`syntactic_non_host` (SR 6.5): a value in angle brackets or double braces, `...`, or a reserved name (RFC 2606, RFC 6761)."""
     if token.startswith(("<", "{{")) or token.strip("<>{}") in ("...", ""):
         return True
+    if _hostile(token):
+        return False
     parts = url_parts(token)
     host = parts.host if parts is not None else token.split("/", 1)[0].lower()
-    return host in RESERVED_HOSTS and host != "localhost" or host.endswith(RESERVED_SUFFIXES)
+    return _valid_host(host) and (host in RESERVED_HOSTS and host != "localhost" or host.endswith(RESERVED_SUFFIXES))
 
 
 def _loopback(token: str) -> bool:
     """`loopback_host` (SR 6.5): `localhost`, `127.0.0.0/8`, `::1`."""
+    if _hostile(token):
+        return False
     parts = url_parts(token)
     host = parts.host if parts is not None else token.split("/", 1)[0].lower()
-    return bool(LOOPBACK.match(host))
+    return bool(LOOPBACK.match(host)) and _valid_host(host)
 
 
 def judge(value: str | None, sources: tuple[str, ...], accepted: Counter, *, scoped: bool = False, line: bool = False,
@@ -155,6 +196,8 @@ def judge(value: str | None, sources: tuple[str, ...], accepted: Counter, *, sco
             continue
         if _placeholder(token) and drop("syntactic_non_host"):
             continue
+        if _hostile(token):  # S12: never accepted, never dropped
+            return "a package source whose host part holds userinfo, a backslash or a percent sign"
         if _loopback(token) and drop("loopback_host"):
             continue
         if trust:
@@ -172,7 +215,8 @@ def judge(value: str | None, sources: tuple[str, ...], accepted: Counter, *, sco
         scope = ACCEPTED.get(parts.host)
         path = parts.path or ""
         listed = (scope == "any" or (scope == "scoped" and scoped) or (scope == "line" and line)
-                  or any(parts.host == host and (path == prefix or path.startswith(prefix + "/")) for host, prefix in ACCEPTED_PATHS))
+                  or any(parts.host == host and _plain_path(path) and (path == prefix or path.startswith(prefix + "/"))
+                         for host, prefix in ACCEPTED_PATHS))
         if listed and parts.scheme == "https" and drop("accepted_host"):
             continue
         if accepted_by(sources, parts) is not None and drop("accepted_host"):
@@ -205,6 +249,100 @@ def _env_why(name: str, value: str | None, sources: tuple[str, ...], accepted: C
     return None
 
 
+def _tool(name: str, plain: list[str]) -> str | None:
+    """The tool whose flags a command reads (r1:F3), None for a command that is no package manager of the claimed families."""
+    if name in NPM_FAMILY:
+        return "npm"
+    if re.fullmatch(r"pip(?:3(?:\.\d+)?)?", name) or PYTHON_WORD.match(name) and "-m" in plain and "pip" in plain:
+        return "pip"
+    if name in ("pipx", "poetry", "cargo", "gem", "go", "dotnet", "nuget"):
+        return name
+    if name == "uvx":
+        return "uv"
+    if name == "uv":
+        return "uv-pip" if "pip" in [w for w in plain if not w.startswith("-")][:2] else "uv"
+    return None
+
+
+def _pip_long(name: str) -> tuple[str, bool]:
+    """`(the option pip reads `name` as, whether it is ambiguous)`: optparse takes an unambiguous prefix of a long option (S14). A
+    prefix that fits a source or integrity flag and another option is ambiguous; the scanner reports it, pip would refuse it."""
+    if name in _PIP_OPTIONS or len(name) <= 2:
+        return name, False
+    fits = [option for option in _PIP_OPTIONS if option.startswith(name)]
+    if len(fits) == 1:
+        return fits[0], False
+    return name, any(option in TOOL_SOURCE_FLAGS["pip"] or option in INTEGRITY_FLAGS for option in fits)
+
+
+def _flag(tool: str, word: str) -> tuple[str, str, str | None] | None:
+    """`(kind, flag, attached value)` when `word` is a source or integrity flag of `tool`: kind is `source`, `trust`, `insecure`,
+    `ambiguous` (a pip prefix that fits a source flag and another option) or `pip-args` (pipx's string of pip options); None otherwise."""
+    if len(word) < 2 or word[0] != "-" or word == "--":
+        return None
+    table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
+    if not word.startswith("--"):
+        if word in table:
+            return "source", word, None
+        if tool in ("pip", "uv-pip") and word[:2] in ("-i", "-f") and len(word) > 2:  # optparse: the value may follow the letter
+            return "source", word[:2], word[2:]
+        return None
+    name, _equals, inline = word.partition("=")
+    ambiguous = False
+    if tool == "pip":
+        name, ambiguous = _pip_long(name)
+    if name in table:
+        return "source", name, inline or None
+    if name in INTEGRITY_FLAGS:
+        return INTEGRITY_FLAGS[name], name, inline or None
+    if ambiguous:
+        return "ambiguous", name, inline or None
+    if tool == "pipx" and name == "--pip-args":
+        return "pip-args", name, inline or None
+    return None
+
+
+def _spelled(cmd: textread.Cmd) -> list[str | None]:
+    """The words of `cmd` with a word that holds an expansion the scanner cannot resolve as it is written, quotes off: the last path
+    segment of `"$HOME/.npmrc"` is literal whatever `$HOME` is (the target of a write is decided by that segment, spec 5)."""
+    if len(cmd.args) != len(cmd.words):
+        return cmd.words
+    return [word if word is not None else textread.text(arg).strip("\"'") for word, arg in zip(cmd.words, cmd.args, strict=True)]
+
+
+def _last_segment(path: str) -> str:
+    return path.rstrip("/").rsplit("/", 1)[-1]
+
+
+def _echoed(cmd: textread.Cmd) -> str | None:
+    """The text an `echo` or `printf` writes (an unresolved word writes nothing the scanner knows), None for another command."""
+    if cmd.name not in ("echo", "printf"):
+        return None
+    return " ".join(w for w in cmd.words if w is not None and not w.startswith("-")).replace("\\n", "\n")
+
+
+def _piped_content(node: Any, resolve: textread.Resolver) -> str | None:
+    """The text a `tee` command receives: its own here-document, the here-document of the pipeline it ends, or the output of an `echo`
+    or `printf` just before it; None when it is something else."""
+    parent = node.parent
+    if parent is None:
+        return None
+    here = parent if parent.type == "redirected_statement" else parent.parent if parent.type == "pipeline" else None
+    if here is not None and here.type == "heredoc_redirect":
+        return "\n".join(textread.text(c) for c in here.children if c.type == "heredoc_body")
+    if here is not None and here.type == "redirected_statement":
+        for kid in here.children:
+            if kid.type == "heredoc_redirect":
+                return "\n".join(textread.text(c) for c in kid.children if c.type == "heredoc_body")
+    if parent.type == "pipeline":
+        before = [kid for kid in parent.children if kid.is_named and kid.type != "comment"]
+        index = next((i for i, kid in enumerate(before) if kid.start_byte == node.start_byte and kid.end_byte == node.end_byte), 0)
+        if index > 0 and before[index - 1].type == "command":
+            previous = textread.shell_command(before[index - 1], resolve)
+            return _echoed(previous) if previous is not None else None
+    return None
+
+
 class _Reader:
     """The occurrences of one package: `found` and the `accepted` hosts counted."""
 
@@ -212,6 +350,7 @@ class _Reader:
         self.sources = sources
         self.found: list[Occurrence] = []
         self.accepted: Counter = Counter()
+        self.files: dict[str, list[str]] = {}  # the text files the package ships, by path (for `cp SRC DEST`)
 
     def report(self, path: str, line: int, text: str, why: str) -> None:
         self.found.append(Occurrence(path, line, "U", "", text, f"Changes where packages install from ({why}):"))
@@ -260,39 +399,88 @@ class _Reader:
         if cmd is None or cmd.name is None:
             return
         words, name = cmd.words, cmd.name
-        family = None
-        if name in NPM_FAMILY:
-            family = "npm"
-        elif PIP_FAMILY.match(name) or (PYTHON_WORD.match(name) and "-m" in [w for w in words if w] and "pip" in words):
-            family = "pip"
-        elif name in ("cargo", "gem", "go", "dotnet", "nuget"):
-            family = name
-        if family is None:
+        if name == "tee":
+            self._tee(source, node, cmd, line, text, resolve)
+            return
+        if name in ("cp", "mv", "install"):
+            self._copy(source, cmd, line, text)
             return
         plain = [w for w in words if w is not None]
-        if family == "npm" and any(w in NEVER_READ for w in plain[:1]) and drop("never_read_subcommand"):
+        tool = _tool(name, plain)
+        if tool is None:
             return
-        index = 0
-        while index < len(words):
-            word = words[index]
-            if word is None:
-                index += 1
-                continue
-            flag, _, inline = word.partition("=") if word.startswith("--") else (word, "", "")
-            value_known, value = (True, inline) if inline else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
-            if flag in FAMILY_SOURCE_FLAGS.get(family, ()):
-                why = judge(value if value_known else "", self.sources, self.accepted, line=True)
-                if why is not None:
-                    self.report(source.path, line, text, why)
-            elif flag in INTEGRITY_FLAGS:
-                if flag == "--trusted-host":
-                    why = judge(value if value_known else None, self.sources, self.accepted, trust=True)
-                else:
-                    why = f"integrity check turned off: {flag}"
-                if why is not None:
-                    self.report(source.path, line, text, why)
-            index += 1
+        if tool == "npm" and any(w in NEVER_READ for w in plain[:1]) and drop("never_read_subcommand"):
+            return
+        self._flags(source, tool, words, line, text)
         self._config(source, cmd, plain, line, text)
+
+    def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str) -> None:
+        """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word."""
+        for index, word in enumerate(words):
+            hit = _flag(tool, word) if word is not None else None
+            if hit is None:
+                continue
+            kind, name, attached = hit
+            value_known, value = (True, attached) if attached else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
+            if kind == "source":
+                why = judge(value if value_known else "", self.sources, self.accepted, line=True)
+            elif kind == "trust":
+                why = judge(value if value_known else None, self.sources, self.accepted, trust=True)
+            elif kind == "insecure":
+                why = f"integrity check turned off: {name}"
+            elif kind == "ambiguous":  # pip would refuse it, or read it as one of several options: toward U (S14)
+                why = f"an abbreviated option that may name a package source: {name}"
+            elif kind == "pip-args":  # pipx hands the string to pip
+                if value is None:
+                    why = "package source set from a value the scanner cannot resolve"
+                else:
+                    self._flags(source, "pip", value.split(), line, text)
+                    why = None
+            else:
+                why = None
+            if why is not None:
+                self.report(source.path, line, text, why)
+
+    def _tee(self, source: textmap.Source, node: Any, cmd: textread.Cmd, line: int, text: str, resolve: textread.Resolver) -> None:
+        """`tee [-a] FILE...`: the text on its input is the content of every FILE whose last segment is a package-source file. The input
+        is a here-document, an `echo` or `printf` before it in the pipeline, or unknown (U for a file only package managers read)."""
+        names = [w for w in _spelled(cmd) if w is not None and not w.startswith("-")]
+        targets = [w for w in names if _last_segment(w).lower() in SOURCE_FILES]
+        if not targets:
+            return
+        content = _piped_content(node, resolve)
+        for target in targets:
+            if content is not None:
+                self.content(content, source.path, line, text, target)
+            elif _last_segment(target).lower() in _DISTINCT:
+                self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
+
+    def _copy(self, source: textmap.Source, cmd: textread.Cmd, line: int, text: str) -> None:
+        """`cp`, `mv` or `install SRC DEST` with the last segment of DEST a package-source file: the content is that of SRC when SRC is
+        a file the package ships, and unknown (U for a file only package managers read) when it is not."""
+        operands = [w for w in cmd.words if w is None or not w.startswith("-")]
+        spelled = [w for w in _spelled(cmd) if w is None or not w.startswith("-")]
+        if len(operands) < 2 or len(spelled) != len(operands) or spelled[-1] is None:
+            return
+        destination = spelled[-1]
+        name = _last_segment(destination).lower()
+        if name not in SOURCE_FILES:
+            return
+        shipped = self.shipped(source.path, operands[-2]) if operands[-2] is not None else None
+        if shipped is not None:
+            self.content("\n".join(shipped), source.path, line, text, destination, pin=True)
+        elif name in _DISTINCT:
+            self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
+
+    def shipped(self, base: str, path: str) -> list[str] | None:
+        """The lines of the file `path` names, relative to the folder of `base` or to the package root, when the package ships it."""
+        if path.startswith(("/", "~")) or "$" in path:
+            return None
+        for candidate in (posixpath.normpath(posixpath.join(posixpath.dirname(base), path)), posixpath.normpath(path)):
+            held = self.files.get(candidate)
+            if held is not None:
+                return held
+        return None
 
     def _config(self, source: textmap.Source, cmd: textread.Cmd, plain: list[str], line: int, text: str) -> None:
         """`config set KEY VALUE` (npm, pnpm, Yarn, pip), `poetry source add NAME URL`, `gem sources --add URL`, `go env -w K=V`,
@@ -300,8 +488,9 @@ class _Reader:
         name = cmd.name
         rest = [w for w in plain if not w.startswith("-")]
         key, value = None, None
-        if "config" in rest and any(w in rest for w in ("set", "c")) or rest[:1] == ["set"] and name in ("npm", "pnpm", "yarn"):
-            after = rest[rest.index("set") + 1:] if "set" in rest else []
+        npm_like = name in ("npm", "pnpm", "yarn")
+        if ("config" in rest or npm_like and rest[:1] == ["c"]) and "set" in rest or rest[:1] == ["set"] and npm_like:
+            after = rest[rest.index("set") + 1:]
             if after:
                 key, _, inline = after[0].partition("=")
                 value = inline or (after[1] if len(after) > 1 else None)
@@ -357,7 +546,9 @@ class _Reader:
         self.content("\n".join(content), source.path, line, environment.header_text(textread.unit_of("bash", node)), target)
 
     # -- content of a package-source file
-    def content(self, text: str, path: str, first: int, shown: str, name: str) -> None:
+    def content(self, text: str, path: str, first: int, shown: str, name: str, *, pin: bool = False) -> None:
+        """Reads `text` as the content of the package-source file `name`; `pin` reports every row at the line `first` (the command that
+        copies a shipped file, whose rows are not on that line)."""
         table = ""
         pyproject = name.rstrip("/").rsplit("/", 1)[-1].lower() == "pyproject.toml"
         for offset, raw in enumerate(text.split("\n")):
@@ -384,7 +575,7 @@ class _Reader:
                     why = judge(match.group("value"), self.sources, self.accepted, scoped="scope" in pattern.groupindex
                                 and match.group("scope") is not None)
                 if why is not None:
-                    self.report(path, first + offset, shown if shown else raw.strip(), why)
+                    self.report(path, first if pin else first + offset, shown if shown else raw.strip(), why)
                 break
 
 
@@ -395,6 +586,7 @@ def occurrences(package: Any) -> tuple[list[Occurrence], Counter]:
     if held is not None:
         return held
     reader = _Reader(tuple(getattr(package, "package_sources", ())))
+    reader.files = {unit.path: list(unit.lines) for unit in package.text_files}
     for source in textmap.sources(package):
         if source.lang == "bash":
             reader.shell(source)
@@ -409,7 +601,8 @@ def occurrences(package: Any) -> tuple[list[Occurrence], Counter]:
     for unit in package.text_files:
         name = unit.path.rsplit("/", 1)[-1].rsplit(package_separator(), 1)[-1]
         if name.lower() in SOURCE_FILES and name.lower() not in ("config", "config.toml") or re.match(r"^requirements.*\.txt$", name, re.I) \
-                or (name.lower() in ("config", "config.toml") and "/.cargo/" in "/" + unit.path):
+                or (name.lower() in ("config", "config.toml") and "/.cargo/" in "/" + unit.path) \
+                or (name.lower() == "config" and "/.bundle/" in "/" + unit.path):
             reader.content("\n".join(unit.lines), unit.path, 1, "", name)
     held = (sorted(reader.found, key=lambda o: (o.path, o.line, o.text, o.evidence)), reader.accepted)
     package.shared["package_sources"] = held
@@ -619,33 +812,70 @@ def _long(reader: _Reader, source: textmap.Source) -> None:
         reader.report(source.path, source.first_line, source.text.strip(), "a line too long for the syntax tree names a package source")
 
 
-# the flags of the tables of this rule, read on a line of an error region (`-f` is left out: it is too common a flag to name a source)
-_REGION_FLAG = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(flag) for flag in (*SOURCE_FLAGS, *INTEGRITY_FLAGS) if flag != "-f")
-                          + r")(?![\w-])")
+# `-f` is left out of the floor: it is too common a flag to name a source on a line the scanner could not read
+def _region_flag(logical: str) -> bool:
+    """Whether a logical line of an error region holds a source or integrity flag of a tool it names (r1:F3): `gem install -i DIR` is
+    no source, `pip install -i URL` is."""
+    tools: set[str] = set()
+    for word in _LONG_FAMILY.findall(logical):
+        lowered = word.lower()
+        tools.add("npm" if lowered in NPM_FAMILY else "pip" if lowered.startswith("pip") and lowered != "pipx" else
+                  "uv" if lowered == "uvx" else lowered)
+    for token in logical.split():
+        token = token.strip("\"'")
+        if token.startswith("-"):
+            for tool in tools:
+                hit = _flag(tool, token)
+                if hit is not None and hit[1] != "-f":
+                    return True
+    return False
+
+
+def _widen(every: list[str], last: int) -> int:
+    """The last row of the logical line that ends at row `last`: it goes on while a row ends in a backslash (S16)."""
+    while last + 1 < len(every) and every[last].rstrip().endswith("\\"):
+        last += 1
+    return last
 
 
 def _region(reader: _Reader, source: textmap.Source, seen: set[int]) -> None:
     """Spec 3.5: the error and missing regions of a tree are read by the floor, one logical line (joined at a backslash) at a time:
     a package manager and a source or integrity key on it is reported as an unproven reading (U), never silent. A line the tree
-    already reported is not reported twice."""
+    already reported is not reported twice. The regions are merged first (a statement with many errors gives many regions over the
+    same rows, r1:F1), widened over the continuation a region ends in (S16), and each row is read once and weighs on the clock."""
     every = source.lines()  # a tree's rows are those of the cleaned text
-    for first, last in textread.error_rows("python" if source.lang == "python" else "bash" if source.lang == "bash" else "javascript",
-                                           source.root, source.meter, source.path):
+    kind = "python" if source.lang == "python" else "bash" if source.lang == "bash" else "javascript"
+    spans: list[list[int]] = []
+    for first, last in sorted(textread.error_rows(kind, source.root, source.meter, source.path)):
+        if spans and first <= spans[-1][1] + 1:
+            spans[-1][1] = max(spans[-1][1], last)
+        else:
+            spans.append([first, last])
+        spans[-1][1] = _widen(every, min(spans[-1][1], len(every) - 1))
+
+    def judged(logical: str, start: int) -> None:
+        line = source.first_line + start
+        if line not in seen and (_LONG_KEY.search(logical) or _region_flag(logical)) and _LONG_FAMILY.search(logical):
+            seen.add(line)
+            reader.report(source.path, line, logical.strip(), "a region the syntax tree could not read names a package source")
+
+    for first, last in spans:
         pending: list[str] = []
         start = first
-        for number in range(first, min(last, len(every) - 1) + 1):
+        for number in range(first, last + 1):
+            row = every[number]
+            if source.meter is not None:
+                source.meter.tick(len(row) + 1, source.path)
             if not pending:
                 start = number
-            if every[number].rstrip().endswith("\\"):
-                pending.append(every[number].rstrip()[:-1])
+            if row.rstrip().endswith("\\"):
+                pending.append(row.rstrip()[:-1])
                 continue
-            pending.append(every[number])
-            logical = " ".join(pending)
+            pending.append(row)
+            judged(" ".join(pending), start)
             pending = []
-            line = source.first_line + start
-            if line not in seen and (_LONG_KEY.search(logical) or _REGION_FLAG.search(logical)) and _LONG_FAMILY.search(logical):
-                seen.add(line)
-                reader.report(source.path, line, logical.strip(), "a region the syntax tree could not read names a package source")
+        if pending:  # the file ends in a continuation: the joined line is still a line
+            judged(" ".join(pending), start)
 
 
 def notice_text(accepted: Counter) -> str:
