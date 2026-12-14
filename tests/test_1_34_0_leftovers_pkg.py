@@ -182,6 +182,31 @@ def test_S14_uv_reads_its_long_flags_exactly_as_written():
     assert sh("uv pip install --ind https://m.corp.example.io/s x\n") == []
 
 
+@pytest.mark.parametrize("text", [
+    "npm install --registry=$R x\n", 'npm install --registry="$R" x\n', "pip install --index-url=$U pkg\n",
+    'pip install --index-url="$U" pkg\n', "pip install --trusted-host=$H pkg\n", "cargo install --index=$I x\n",
+    'pip install -i"$U" pkg\n', "pip install -i$U pkg\n", 'pipx install --pip-args="--index-url $U" black\n',
+    "pipx install --pip-args=$A black\n", "pip install --extra-index-url=https://$H/simple pkg\n",
+])
+def test_S14_a_flag_whose_attached_value_is_not_a_literal_is_reported_toward_u(text):
+    """The whole word has no value, but its literal prefix names a source or integrity flag of the tool: the value is unresolved (U),
+    as for the spaced form `--registry "$R"`, never a pass."""
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    'npm install --save-dev="$X" x\n', 'pip install --no-deps="$X" pkg\n', 'pipx install --python="$P" black\n',
+    'pip install -r"$F" pkg\n', 'pip install --index-url=https://pypi.org/simple "$X"\n',
+])
+def test_S14_a_non_literal_word_that_is_no_source_flag_is_no_finding(text):
+    assert sh(text) == [], text
+
+
+@pytest.mark.parametrize("text", ['npm install --registry "$R" x\n', 'pip install -i "$U" pkg\n'])
+def test_S14_the_spaced_forms_stay_reported_toward_u(text):
+    assert sh(text) == [2], text
+
+
 # --- S12: a value whose authority is read differently by different clients is never accepted or dropped ----------------------------
 
 def test_S12_url_parts_of_the_authority_shapes():

@@ -310,6 +310,11 @@ def _spelled(cmd: textread.Cmd) -> list[str | None]:
     return [word if word is not None else textread.text(arg).strip("\"'") for word, arg in zip(cmd.words, cmd.args, strict=True)]
 
 
+def _prefix(arg: Any) -> str:
+    """The literal text a word starts with, up to its first expansion, quote, escape or glob character: the part the shell cannot change."""
+    return re.split(r"[$`\"'\\*?\[{]", textread.text(arg), maxsplit=1)[0]
+
+
 def _last_segment(path: str) -> str:
     return path.rstrip("/").rsplit("/", 1)[-1]
 
@@ -420,17 +425,30 @@ class _Reader:
             return
         if tool == "npm" and any(w in NEVER_READ for w in plain[:1]) and drop("never_read_subcommand"):
             return
-        self._flags(source, tool, words, line, text)
+        self._flags(source, tool, words, line, text, cmd.args if len(cmd.args) == len(words) else None)
         self._config(source, cmd, plain, line, text)
 
-    def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str) -> None:
-        """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word."""
+    def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
+               args: list[Any] | None = None) -> None:
+        """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word. A word
+        that holds an expansion has no value, but its literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then
+        unresolved, never a pass (S14)."""
         for index, word in enumerate(words):
-            hit = _flag(tool, word) if word is not None else None
+            unresolved = False
+            if word is not None:
+                hit = _flag(tool, word)
+            elif args is not None and (prefix := _prefix(args[index])):
+                hit = _flag(tool, prefix)
+                unresolved = hit is not None
+            else:
+                hit = None
             if hit is None:
                 continue
             kind, name, attached = hit
-            value_known, value = (True, attached) if attached else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
+            if unresolved:
+                value_known, value = True, None
+            else:
+                value_known, value = (True, attached) if attached else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
             if kind == "source":
                 why = judge(value if value_known else "", self.sources, self.accepted, line=True)
             elif kind == "trust":
