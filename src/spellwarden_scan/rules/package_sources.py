@@ -422,27 +422,39 @@ def _fed(node: Any, resolve: textread.Resolver) -> bool:
     return False
 
 
-def _echoed(cmd: textread.Cmd) -> str | None:
-    """The text an `echo` or `printf` writes; None for another command and for an echo with an unresolved word, whose text is unknown
-    (never read as if the word wrote nothing, r0:F4)."""
-    if cmd.name not in ("echo", "printf") or any(w is None for w in cmd.words):
+def _echoed(cmd: textread.Cmd) -> tuple[str, bool] | None:
+    """`(text, hole)` for the text an `echo` or `printf` writes, None for another command. A word that holds an expansion the scanner
+    cannot resolve writes unknown text: its literal part up to the expansion stays in the text (so a host written before the hole is
+    judged), and `hole` is True so the caller reports toward U what the literal part does not (r0:F4)."""
+    if cmd.name not in ("echo", "printf"):
         return None
-    return " ".join(w for w in cmd.words if not w.startswith("-")).replace("\\n", "\n")
+    hole = any(w is None for w in cmd.words)
+    paired = len(cmd.args) == len(cmd.words)
+    parts = []
+    for index, word in enumerate(cmd.words):
+        if word is None:
+            literal = re.split(r"[$`]", textread.text(cmd.args[index]).strip("\"'"), maxsplit=1)[0] if paired else ""
+            if literal:
+                parts.append(literal)
+        elif not word.startswith("-"):
+            parts.append(word)
+    return " ".join(parts).replace("\\n", "\n"), hole
 
 
-def _piped_content(node: Any, resolve: textread.Resolver) -> str | None:
-    """The text a `tee` command receives: its own here-document, the here-document of the pipeline it ends, or the output of an `echo`
-    or `printf` just before it; None when it is something else."""
+def _piped_content(node: Any, resolve: textread.Resolver) -> tuple[str, bool] | None:
+    """`(text, hole)`: the text a `tee` command receives (its own here-document, the here-document of the pipeline it ends, or the
+    output of an `echo` or `printf` just before it) and whether an unresolved word of that echo makes it incomplete; None when the
+    input is something else."""
     parent = node.parent
     if parent is None:
         return None
     here = parent if parent.type == "redirected_statement" else parent.parent if parent.type == "pipeline" else None
     if here is not None and here.type == "heredoc_redirect":
-        return "\n".join(textread.text(c) for c in here.children if c.type == "heredoc_body")
+        return "\n".join(textread.text(c) for c in here.children if c.type == "heredoc_body"), False
     if here is not None and here.type == "redirected_statement":
         for kid in here.children:
             if kid.type == "heredoc_redirect":
-                return "\n".join(textread.text(c) for c in kid.children if c.type == "heredoc_body")
+                return "\n".join(textread.text(c) for c in kid.children if c.type == "heredoc_body"), False
     if parent.type == "pipeline":
         before = [kid for kid in parent.children if kid.is_named and kid.type != "comment"]
         index = next((i for i, kid in enumerate(before) if kid.start_byte == node.start_byte and kid.end_byte == node.end_byte), 0)
@@ -640,10 +652,10 @@ class _Reader:
         targets = [w for w in names if _last_segment(w).lower() in SOURCE_FILES]
         if not targets:
             return
-        content = _piped_content(node, resolve)
+        piped = _piped_content(node, resolve)
         for target in targets:
-            if content is not None:
-                self.content(content, source.path, line, text, target)
+            if piped is not None:
+                self._judged(piped[0], piped[1], source.path, line, text, target)
             elif _last_segment(target).lower() in _DISTINCT:
                 self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
@@ -733,16 +745,15 @@ class _Reader:
             return
         shown = environment.header_text(textread.unit_of("bash", node))
         distinct = _last_segment(target).lower() in _DISTINCT
+        hole = False
         unread = "package source set from a value the scanner cannot resolve"
         if body.type == "command":
             cmd = textread.shell_command(body, resolve)
             if cmd is not None and cmd.name in ("echo", "printf"):
                 echoed = _echoed(cmd)
-                if echoed is None:  # an unresolved word: the content is unknown (r0:F4), U for a file only package managers read
-                    if distinct:
-                        self.report(source.path, line, shown, unread)
-                    return
-                content.append(echoed)
+                assert echoed is not None
+                content.append(echoed[0])
+                hole = echoed[1]
             elif not content and distinct and (cmd is None or cmd.unknown or cmd.name not in (":", "true", "false") or cmd.words):
                 # a command the scanner does not read writes the file (an unresolved name, `curl URL >`): U; `cat SHIPPED >` is read
                 held = self._cat(source, cmd)
@@ -753,7 +764,15 @@ class _Reader:
         elif not content and distinct:  # a pipeline, a group: the text that reaches the file is not followed (X2)
             self.report(source.path, line, shown, unread)
             return
-        self.content("\n".join(content), source.path, line, environment.header_text(textread.unit_of("bash", node)), target)
+        self._judged("\n".join(content), hole, source.path, line, shown, target)
+
+    def _judged(self, text: str, hole: bool, path: str, line: int, shown: str, target: str) -> None:
+        """Reads `text` as the content of `target`; with a `hole` (a word of the echo the scanner cannot resolve) a line the literal part
+        gives no finding for is U, for any package-source file (r0:F4: never a silent return)."""
+        before = len(self.found)
+        self.content(text, path, line, shown, target)
+        if hole and len(self.found) == before:
+            self.report(path, line, shown, "package source set from a value the scanner cannot resolve")
 
     def _cat(self, source: textmap.Source, cmd: textread.Cmd | None) -> str | None:
         """The text `cat FILE...` writes when every FILE is one the package ships, None for any other command or a file it does not hold."""

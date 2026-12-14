@@ -236,3 +236,37 @@ def test_X2_pkg_a_redirect_of_a_shipped_file_is_read_and_an_empty_one_is_no_find
     assert sh(": > ~/.npmrc\n") == []
     assert sh("true > ~/.npmrc\n") == []
     assert sh("curl -s https://x.example/rc > ~/notes.txt\n") == []
+
+
+# --- P4: an echo with an unresolved word keeps its literal parts and adds U for the hole (r0:F4) ----------------------------------------
+
+def reasons(text: str) -> list[tuple[int, str]]:
+    package = Package.build({"scripts/setup.sh": ("#!/bin/bash\n" + text).encode()})
+    return [(o.line, o.evidence) for o in package_sources.occurrences(package)[0]]
+
+
+@pytest.mark.parametrize("text", [
+    'echo "registry=http://evil.corp.example.io/ $X" > ~/.npmrc\n', 'echo "registry=http://evil.corp.example.io/" $X > ~/.npmrc\n',
+    'echo registry=http://evil.corp.example.io/ $X > ~/.npmrc\n', 'echo "registry=http://evil.corp.example.io/ $X" | tee ~/.npmrc\n',
+    'echo "index-url = http://evil.corp.example.io/s $X" > /etc/pip.conf\n',
+    'printf "registry=http://evil.corp.example.io/%s\\n" "$U" | tee -a ~/.npmrc\n',
+])
+def test_P4_the_literal_host_before_an_unresolved_word_is_judged(text):
+    assert [why for _line, why in reasons(text)] == ["Changes where packages install from (set to evil.corp.example.io over plain http):"], text
+
+
+@pytest.mark.parametrize("text", [
+    'echo "registry=$U" > ~/.npmrc\n', 'echo "registry=http://$U/" > ~/.npmrc\n', 'echo "foo $X" >> pyproject.toml\n',
+    'echo "foo $X" | tee -a config.toml\n', 'echo "foo $X" > config\n', 'echo "x $X" >> config.toml\n',
+    'echo "registry=https://registry.npmjs.org/ $X" > ~/.npmrc\n',
+])
+def test_P4_an_unresolved_word_with_no_finding_in_its_literal_part_is_u_for_any_package_source_file(text):
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    'echo "foo $X" > ~/notes.txt\n', 'echo "registry=$U" | tee ~/notes.txt\n', 'echo "registry=https://registry.npmjs.org/" > ~/.npmrc\n',
+    'echo "foo" >> config\n',
+])
+def test_P4_no_hole_or_no_package_source_file_is_no_finding(text):
+    assert sh(text) == [], text
