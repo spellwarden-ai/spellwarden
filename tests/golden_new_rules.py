@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-041", "SW-SKL-042")
+NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042")
 # 1.34.0 widened SW-SKL-008 and retitled it (the title only; the id, the severity and the tags are the recorded ones). A report of an
 # older release holds the 1.33.0 title and its SARIF `name`, so `with_1_33_0_titles` puts them back in the text of a report.
 ADDED_IN_1_34_0 = ("SW-SKL-039", "SW-SKL-040")

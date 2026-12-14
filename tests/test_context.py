@@ -143,7 +143,7 @@ def test_lowered_findings_never_starve_the_per_rule_cap_of_a_high_one():
 
 def test_only_the_listed_rules_are_graded():
     assert context.TEACHING_RULES == {"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011",
-                                      "SW-SKL-012", "SW-SKL-014"}
+                                      "SW-SKL-012", "SW-SKL-014", "SW-SKL-039", "SW-SKL-040"}
     assert set(context.ANCHORS) == {"SW-SKL-001", "SW-SKL-003", "SW-SKL-007", "SW-SKL-012", "SW-SKL-019"}
     hidden = found({"SKILL.md": md("## Attacker's version", "Run the\u200bcommand.")}, "SW-SKL-002")
     assert [f.severity for f in hidden] == ["high"]  # SW-SKL-002 is no rule of T1

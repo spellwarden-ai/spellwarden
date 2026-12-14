@@ -1,0 +1,10 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-039",
+   "severity": "high",
+   "path": "scripts/diagnose.py",
+   "line": 2
+  }
+ ]
+}

@@ -1,4 +1,5 @@
-"""Engine 1.33.0 (skill recall spec 3, R-FREE, claim C10): every drop a negative fixture of SW-SKL-041 and SW-SKL-042 names in its
+"""Engine 1.33.0 (skill recall spec 3, R-FREE, claim C10), widened in 1.34.0 to SW-SKL-039 and SW-SKL-040 (text reading model spec
+3.3): every drop a negative fixture of SW-SKL-039, SW-SKL-040, SW-SKL-041 and SW-SKL-042 names in its
 `expected.json` is a named predicate, and that fixture's own rule fires once the predicate is patched to drop nothing. A drop that
 changes nothing when patched is a drop the fixture does not exercise, and the test fails for it. Review r1 F25: every predicate of
 every `DROPS` table is exercised, by a negative fixture or, for a drop that needs provenance a fixture cannot carry
@@ -9,16 +10,21 @@ import pytest
 from conftest import FIXTURES, clean_md, load_skill_fixture, make_package
 
 from spellwarden_scan import containers
-from spellwarden_scan.rules import RuleSet, growth_skl_041
+from spellwarden_scan.rules import RuleSet, environment, growth_skl_041, package_sources
 from spellwarden_scan.scan import scan_skill_package
 
 RULES = RuleSet.baseline()
 TABLES = {
+    "SW-SKL-039": environment.DROPS,
+    "SW-SKL-040": package_sources.DROPS,
     "SW-SKL-041": growth_skl_041.DROPS,
     "SW-SKL-042": containers.DROPS,
 }
-# Spec 3's closed list, the part 1.33.0 ships (owner decision D49: the drops of SW-SKL-039 and SW-SKL-040 move to 1.34.0)
-CLOSED_LIST = {"faithful_on_disk", "not_loadable", "plain_archive", "declared_member", "format_own_file", "junk_member"}
+# Spec 3's closed list: the six of 1.33.0 and the drops of SW-SKL-039 and SW-SKL-040 (owner decision D49: they move to 1.34.0)
+CLOSED_LIST = {"faithful_on_disk", "not_loadable", "plain_archive", "declared_member", "format_own_file", "junk_member",
+               "named_variable", "keys_only", "child_env", "template_substitute", "runner_env", "literal_filter",
+               "literal_key_guard", "to_null", "accepted_host", "loopback_host", "syntactic_non_host", "package_local_path",
+               "never_read_subcommand"}
 CASES = [(rule_id, name) for rule_id in TABLES for name in load_skill_fixture(rule_id, "negative")[1]["drops"]
          if name != "never_a_form"]
 CACHE = "scripts/__pycache__/util.cpython-312.pyc"
@@ -46,7 +52,7 @@ def _own(rule_id: str, name: str | None = None) -> list:
     return [finding for finding in scan_skill_package(files, RULES, on_disk=on_disk).findings if finding.rule_id == rule_id]
 
 
-def test_every_drop_of_the_two_rules_is_on_the_closed_list():
+def test_every_drop_of_the_four_rules_is_on_the_closed_list():
     """R-FREE: no rule drops through a predicate the spec does not name."""
     names = {name for table in TABLES.values() for name in table}
     assert names <= CLOSED_LIST

@@ -17,7 +17,8 @@ from container_builders import docx, zip_bytes
 from spellwarden_cli import files
 from spellwarden_scan import RuleSet, archive, bytecode, containers, deadline, normalise, package
 from spellwarden_scan.package import ContentLimit, TextLimit
-from spellwarden_scan.rules import growth_skl_041, growth_skl_042
+from spellwarden_scan.rules import (environment, growth_skl_041, growth_skl_042, package_sources, sends, textlink, textmap, textparse,
+                                    textread)
 from spellwarden_scan.scan import scan_skill_package
 
 RULES = RuleSet.baseline()
@@ -87,6 +88,9 @@ CAPS = {
     ("growth_skl_042", "GLOBS_MAX"): (0, lambda: _hidden_archive(), "SW-SKL-042"),
     ("growth_skl_042", "FACTS_SHOWN"): (0, lambda: _hidden_archive(), "SW-SKL-042"),
     ("growth_skl_042", "FACT_MAX"): (4, lambda: _hidden_archive(), "SW-SKL-042"),
+    # 1.34.0 (text reading model spec 3.2, 3.4): what lies deeper than a bound is reported (reason U), never passed
+    ("textread", "_WRAPPER_DEPTH"): (1, lambda: {"scripts/a.sh": "#!/bin/sh\nsudo nice time ls\n"}, "SW-SKL-039"),
+    ("environment", "NESTED_DEPTH"): (0, lambda: {"scripts/x.py": "import os\nos.system('env')\n"}, "SW-SKL-039"),
 }
 NOT_CAPS = {
     ("bytecode", "HEADER_SIZE"): "the size of a CPython 3.7+ cache header (format)",
@@ -144,6 +148,16 @@ NOT_CAPS = {
     ("normalise", "_REFERENCE_REACH"): "how far back from a cut `&` is looked for: the longest reference, `&` + 32 + `;` (a definition, "
                                        "test_aa4_*)",
     ("deadline", "CHECK_STEP"): "characters between two clock reads (cadence)",
+    # 1.34.0 (text reading model spec 3.6)
+    ("textparse", "_CHUNK"): "bytes handed to the parser between two reads of the deadline: the parse is cancelled at the next one "
+                             "(cadence, tests/test_1_34_0_parsers.py)",
+    ("textmap", "LINE_MAX"): "characters of a line a tree reads: a longer line is not cut or skipped, the floor reads it whole and reports "
+                             "a form on it at medium (reading boundary, tests/test_1_34_0_reading_map.py)",
+    ("textparse", "PARSE_SECONDS"): "seconds one parse may run when the scan has no deadline: past it the scan ends `time_limit` at the "
+                                    "stage `syntax_trees`, never a pass (a time budget, tests/test_1_34_0_parsers.py)",
+    ("package_sources", "MAX_SOURCES"): "entries of the `package_sources` setting: past it the setting is the error `settings_invalid` "
+                                        "(exit 2) and `scan_skill_package` raises `ValueError`, never a silent cut "
+                                        "(tests/cli/test_1_34_0_package_sources.py); a cap the engine's cases cannot patch",
     ("deadline", "CUT_BLOCK"): "lines whose running totals are held at once (a memory reuse, never a cut)",
     # verification r7 AA6 (FX6)
     ("bytecode", "MAGIC_NUL_REACH"): "where a NUL byte must lie for a file that is no .pyc but starts with a known magic to be "
@@ -152,7 +166,8 @@ NOT_CAPS = {
 # verification r6 Z20: the listing (`spellwarden_cli.files`) too, and float constants as well as integers
 MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,
            "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042, "files": files,
-           "normalise": normalise, "deadline": deadline}  # verification r7 AA19: where AA1 and AA4 sat
+           "normalise": normalise, "deadline": deadline, "textparse": textparse, "textmap": textmap, "textread": textread,
+           "textlink": textlink, "environment": environment, "package_sources": package_sources, "sends": sends}  # verification r7 AA19: where AA1 and AA4 sat
 # Verification r5 Y26: the bounds written inline, each with the source text that holds it (a changed bound fails
 # `test_every_inline_bound_is_in_the_table`) and why it is no silent cut: a format or a definition, or a refusal.
 INLINE = {
@@ -189,6 +204,15 @@ INLINE = {
     ("normalise", '[ \\t]{2,}|\\t'): "a run of two or more spaces or a tab (a definition of the spacing step)",
     ("normalise", '[A-Za-z0-9+/_-]{16,}={0,2}'): "a base64 token is 16 characters or more with at most two pads (a definition)",
     ("package", 'replaced < 24'): "how many U+FFFD a re-encoded file's magic may follow (a definition: JPEG's four, and more)",
+    # 1.34.0 (text reading model spec 3.3, 3.8): definitions of a literal filter word and of the escapes the shell and JavaScript read
+    ("environment", 'LITERAL_PATTERN = re.compile(r"^\\^?[A-Za-z0-9_]{3,}$")'): "a filter word of three or more name characters is a "
+        "literal (the drop `literal_filter`'s definition: a shorter word matches too much to narrow anything)",
+    ("package_sources", '127(?:\\.\\d{1,3}){3}'): "the loopback addresses 127.0.0.0/8 (format, the drop `loopback_host`)",
+    ("package_sources", '[a-z]{2,}'): "a domain name ends in two or more letters (format: a path with no such name is a folder)",
+    ("textread", "_JS_ESCAPE = re.compile("): "the escapes of a JavaScript string: `\\u{1 to 6 hex}`, `\\uXXXX`, `\\xXX` (format, ECMAScript)",
+    ("textread", "_ANSI_C = re.compile("): "the escapes of a Bash `$'...'` string: one to eight hex digits, one to three octal digits (format, "
+        "the Bash manual)",
+    ("textread", "return chr(int(octal, 8) % 256)"): "an octal escape wraps at 256 as Bash reads it (format)",
 }
 # the archive reader's limits are built from these constants when the module loads
 LIMIT_FIELDS = {"CONTAINER_MAX": "max_compressed", "READ_MAX": "max_uncompressed", "MEMBERS_MAX": "max_files",

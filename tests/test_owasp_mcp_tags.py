@@ -31,6 +31,10 @@ MCP_TAGS = {
     "SW-SKL-007": ("MCP04",),
     "SW-SKL-009": ("MCP04",),
     "SW-SKL-037": ("MCP04",),
+    # MCP01 also: the whole environment printed, written or sent exposes every token in it (SW-SKL-039, 1.34.0); MCP04 also: a
+    # package source changed or an integrity check turned off (SW-SKL-040, 1.34.0).
+    "SW-SKL-039": ("MCP01",),
+    "SW-SKL-040": ("MCP04",),
     "SW-CFG-003": ("MCP04",),
     "SW-CFG-009": ("MCP04",),
     # MCP04 also: a dependency with a known vulnerability or a malicious-package record (SW-DEP-001, SW-DEP-002, 1.31.0).

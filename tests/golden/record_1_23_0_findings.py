@@ -48,8 +48,8 @@ VARIANTS = (("true", True), ("false", False), *((f"step-{step}", [step]) for ste
 ON_OFF = VARIANTS[:2]
 
 
-# 1.33.0 (skill recall spec 14.1): the fixtures of the rules added since 1.23.0, not in the record
-ADDED_AFTER_1_23_0 = frozenset({"SW-SKL-041", "SW-SKL-042"})
+# 1.33.0 (skill recall spec 14.1) and 1.34.0: the fixtures of the rules added since 1.23.0, not in the record
+ADDED_AFTER_1_23_0 = frozenset({"SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042"})
 
 
 def fixture_packages() -> Iterator[tuple[str, dict[str, bytes]]]:
