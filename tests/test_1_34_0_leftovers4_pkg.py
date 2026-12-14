@@ -267,6 +267,17 @@ def test_K9_a_word_with_more_than_thirty_two_expansions_is_still_read():
 
 
 @pytest.mark.parametrize("text", [
+    f"pip install {{,x}}{{-,y}}-index-url {MIRROR} z\n", "pip install {-q,-v} x\n", f"pip install {{,-}}{{-,y}}index-url {MIRROR} z\n",
+    f"pip install {{x,}}{{-,y}}{{-,z}}index-url {MIRROR} z\n", f"npm i {{,x}}{{-,y}}-registry {MIRROR}\n",
+    f"pip install -{{,x}}{{-,y}}index-url {MIRROR} z\n", f"pip install {{-..-}}i {MIRROR} z\n",
+])
+def test_K9_a_flag_assembled_across_groups_with_a_dash_in_a_group_is_u(text):
+    """A word that starts with a brace group and holds a `-` inside any group can expand to a flag whatever the other groups hold
+    (`{,x}{-,y}-index-url` is `--index-url`): U before any variant is matched."""
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
     "pip install {a,b} z\n", "pip install {x,y}.whl\n", "pip install -r{a,b}.txt z\n", "pip install --no-{cache-dir,deps} z\n",
     "pip install -{q,v} z\n", "pip install file{1,2}.whl\n", "npm i {a,b}\n", "pip install {a..c} z\n",
 ])

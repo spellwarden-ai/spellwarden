@@ -556,6 +556,18 @@ def _variants(pattern: str) -> set[str]:
     return done
 
 
+def _dash_in_group(pattern: str) -> bool:
+    """K9: a brace group of `pattern` (a comma group, or a `..` sequence that is not just numbers) holds a `-` anywhere inside it."""
+    at = pattern.find("{")
+    while at != -1:
+        cuts, end = _group(pattern, at)
+        inside = pattern[at + 1:end] if end != -1 else ""
+        if end != -1 and "-" in inside and (cuts or ".." in inside and not re.fullmatch(r"-?\d+\.\.-?\d+(\.\.-?\d+)?", inside)):
+            return True
+        at = pattern.find("{", at + 1)
+    return False
+
+
 def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str | None] | None:
     """P5 (r0:F5), K9: a word that holds a glob or a brace group (`-{i,x}`, `-[i]`, `--ind{ex,ex-url}`, `-*i`, `{-i,x}`,
     `{--index-url=URL,x}`) can expand to a source or integrity flag of `tool`; the scanner cannot say which words it becomes, so it is read
@@ -578,6 +590,8 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
     plain, _valued, source, _lenient = _SHORT.get(tool, (frozenset(), frozenset(), frozenset(), True))
     grouped_flags = [f"-{head}{letter}" for head in ("", *plain, *(a + b for a in plain for b in plain)) for letter in source] \
         if grouped and source else []
+    if pattern.startswith("{") and _dash_in_group(pattern):  # K9: a flag made across groups (`{,x}{-,y}-index-url`) is U, whatever the rest holds
+        return "source", next(flag for flag in flags if flag not in ANY_URL_ONLY), None
     found: str | None = None
     for word in sorted(_variants(pattern)):
         if not word.startswith("-"):
