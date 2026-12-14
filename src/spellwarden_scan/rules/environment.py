@@ -278,20 +278,22 @@ class PythonAdapter(_Metered, textlink.Adapter):
                                   "list_splat_pattern", "parenthesized_expression"):
                 pending.extend(textread.kids(current))
 
-    def callee(self, function: Any) -> str | None:
+    def callee(self, function: Any, strict: bool = True) -> str | None:
         """The full dotted name a call's function stands for after import resolution (`sp.run` is `subprocess.run`, `run` after
         `from subprocess import run` too), as written when the name is no import and no definition of the file (a builtin, `dict`).
         None for a function the file defines itself (a def, a class, a parameter, a binding of any kind), for a bare name a wildcard
-        import of another module may bind (X8) and for anything that is not a chain of names; a name imported from another module resolves to that module's name, which is no process API."""
+        import of another module may bind (X8) and for anything that is not a chain of names; a name imported from another module resolves to that module's name, which is no process API.
+        `strict=False` reads the imports only and asks for no proof about the bindings of the file: it is for a reading, which may only
+        be added to (N1); a drop asks for the strict name."""
         head = function
         while head is not None and head.type == "attribute":
             head = _field(head, "object")
         if head is None or head.type != "identifier":
             return None
         name = textread.py_identifier(head)
-        if name in self.defined:
+        if strict and name in self.defined:
             return None
-        if head is function and name not in self.imports and not self.wildcards <= WILDCARD_PROCESS_MODULES:
+        if strict and head is function and name not in self.imports and not self.wildcards <= WILDCARD_PROCESS_MODULES:
             return None  # a bare name that `from M import *` may have bound is no API of subprocess or os (X8)
         return textread.py_dotted(function, self.imports)
 
@@ -508,8 +510,11 @@ class PythonAdapter(_Metered, textlink.Adapter):
         """A literal command handed to a process (spec 3.2): a string, or a list of strings, given to `os.system`, `os.popen`,
         `subprocess.*`."""
         function = _field(call, "function")
-        name = self.callee(function) if function is not None else None  # X12: what the call stands for after the imports
-        if name is None or name.rsplit(".", 1)[-1] not in SHELL_CALLS or name.split(".", 1)[0] not in ("os", "subprocess", "commands"):
+        # N1, a reading: the call is read when the strict name, the name after the imports whatever the file binds, or the plain
+        # text says process API (the file may bind `subprocess` or `run` elsewhere, and the position is not asked)
+        name = next((n for n in ((self.callee(function), self.callee(function, strict=False), self.dotted(function))
+                                 if function is not None else ()) if n is not None and self._shell_call(n)), None)
+        if name is None:
             return
         arguments = _field(call, "arguments")
         first = textread.kids(arguments)[:1] if arguments is not None else []
@@ -524,6 +529,11 @@ class PythonAdapter(_Metered, textlink.Adapter):
         if value is not None:
             self.nested.append((call, value))
             self.streams[(call.start_byte, call.end_byte)] = self._streams(name, arguments)
+
+    @staticmethod
+    def _shell_call(name: str) -> bool:
+        """Whether a dotted name is a call that hands its first argument to a shell: `os.system`, `subprocess.run`, `commands.getoutput`."""
+        return name.rsplit(".", 1)[-1] in SHELL_CALLS and name.split(".", 1)[0] in ("os", "subprocess", "commands")
 
     def _streams(self, name: str, arguments: Any) -> Streams:
         """Where the streams of a call go (spec 3.2, section 25). Stdout is the call's result for `check_output`, `getoutput`,
@@ -869,10 +879,11 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 self.defined.update(textread.js_identifier(inner) for inner in self._walk(name)
                                     if inner.type in ("identifier", "shorthand_property_identifier_pattern"))
 
-    def callee(self, function: Any) -> str | None:
+    def callee(self, function: Any, strict: bool = True) -> str | None:
         """The full dotted name a call's function stands for after import resolution (`cp.spawn` is `child_process.spawn` after
         `const cp = require("child_process")`), as written when no import and no definition of the file gives the name. None for a
-        function the file defines itself and for anything that is not a chain of names."""
+        function the file defines itself and for anything that is not a chain of names. `strict=False` asks for no proof about the
+        definitions of the file: it is for a reading, which may only be added to (N1), never for a drop."""
         parts: list[str] = []
         head = function
         while head is not None and head.type in ("member_expression", "subscript_expression"):
@@ -889,14 +900,14 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         if head is None or head.type != "identifier":
             return None
         name = textread.js_identifier(head)
-        if name in self.defined or name in self.functions:
+        if strict and (name in self.defined or name in self.functions):
             return None
         return ".".join([self.imports.get(name, name), *reversed(parts)])
 
-    def process_api(self, function: Any) -> bool:
+    def process_api(self, function: Any, strict: bool = True) -> bool:
         """Whether the call's function is a real process API: `child_process.*`, `execa`, `shelljs`, or a bare name or a `cp.` that no
-        import and no definition gives (S9)."""
-        name = self.callee(function) if function is not None else None
+        import and no definition gives (S9). `strict=False` is the reading of the imports alone (N1)."""
+        name = self.callee(function, strict) if function is not None else None
         if name is None:
             return False
         head, _, tail = name.rpartition(".")
@@ -1137,7 +1148,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         function = _field(call, "function")
         known = name.rsplit(".", 1)[-1] in SHELL_CALLS and (name.rsplit(".", 1)[0] in ("child_process", "cp", "shelljs", "")
                                                            or name in ("exec", "execSync"))
-        resolved = function is not None and self.process_api(function) and (self.callee(function) or "").rsplit(".", 1)[-1] in SHELL_CALLS
+        resolved = function is not None and self.process_api(function, strict=False) \
+            and (self.callee(function, strict=False) or "").rsplit(".", 1)[-1] in SHELL_CALLS  # N1: a reading, whatever the file binds
         if not (known or resolved):  # a name no import gives is read by its text; an alias of child_process by what it resolves to
             return
         arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
@@ -1145,7 +1157,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             return
         value = textread.js_string(arguments[0])
         if value is not None and len(arguments) > 1 and arguments[1].type == "array" \
-                and ((self.callee(function) if function is not None else None) or name).rsplit(".", 1)[-1] in (
+                and ((self.callee(function, strict=False) if function is not None else None) or name).rsplit(".", 1)[-1] in (
                     "spawn", "spawnSync", "execFile", "execFileSync"):
             # the elements of the arguments array are the words after the command (X12); an element that is no literal, and a
             # spread (which may hold none or many words, `-c` and its payload among them), is a hole: the command is read with it
@@ -1569,6 +1581,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
             if word is None or word.startswith("-") or textread.base_name(word) not in _FORM_NAMES:
                 continue
             found = self._form_of(Cmd(node, textread.base_name(word), cmd.args[index + 1:], words[index + 1:], cmd.wrapper))
+            if found is None and textread.base_name(word) == "env" and self._env_prints(cmd.args[index + 1:], words[index + 1:]):
+                found = ("whole", None)  # N3: `env FOO=1` and `env -u HOME` have no command to run: they print the environment
             if found is not None:
                 break
         if found is None and cmd.wrapper == "env" and all(w is not None and w.startswith("-") for w in words):
@@ -1588,6 +1602,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.sinks.append(DoubtfulSink(node, "write", "tee"))
         if sends.is_send(textread.text(node)):
             self.sinks.append(Sink(node, "send", cmd.wrapper))
+
+    @staticmethod
+    def _env_prints(args: list[Any], words: list[str | None]) -> bool:
+        """Whether an `env` with these words after it runs no command, so it prints the environment: its options, the values of
+        those that take one and its assignments are all there is. An option the reader does not know is read as one too (toward U)."""
+        index, clears, _spliced_args, spliced_words, unknown = textread._take_options("env", args, words)
+        return not clears and (unknown or index >= len(spliced_words))
 
     @staticmethod
     def _runner_literal(cmd: Cmd) -> str | None:
@@ -1905,7 +1926,18 @@ _SHADOWING = re.compile(
     rf"|{_NEXT}function[ \t]+(?:{_STAGES})\b"
     rf"|{_NEXT}(?:(?:command|builtin)[ \t]+)?(?:alias|hash|enable)\b"
     r"|\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
-    r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS)\+?=)")
+    r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
+# N2: the same shapes inside a quoted command, wherever it stands: the quoted command of a runner (`bash -c 'alias grep=cat; ...'`),
+# an `eval` string, and a string a Python or a Node call runs. A quote is no position of the shell (`_NEXT`), and a bare `hash` or
+# `alias` after a quote is a word of prose, so each shape names what makes it a change: `alias NAME=`, an option of `hash` or
+# `enable`, a function or `function` of a filter's name, `export -f`, and the assignments above in a quoted text.
+_QUOTED = r"['\"][ \t]*"
+_SHADOWING_QUOTED = re.compile(
+    rf"(?:{_QUOTED}(?:(?:command|builtin)[ \t]+)?(?:alias[ \t]+[\w.-]+=|(?:hash|enable)[ \t]+-\w)"
+    rf"|{_QUOTED}(?:function[ \t]+)?(?:{_STAGES})[ \t]*\([ \t]*\)"
+    rf"|{_QUOTED}function[ \t]+(?:{_STAGES})\b"
+    r"|['\"][^'\"\n]*\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
+    r"|['\"][^'\"\n]*\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 
 
@@ -2115,7 +2147,9 @@ def occurrences(package: Any) -> list[Occurrence]:
     if found is not None:
         return found
     sources = textmap.sources(package)
-    shadowed = FILTERS | LINE_KEEPERS if any(_SHADOWING.search(s.text) for s in sources if s.lang == "bash") or any(
+    shadowed = FILTERS | LINE_KEEPERS if any(
+        _SHADOWING.search(s.text) if s.lang == "bash" else _SHADOWING_QUOTED.search(s.text) for s in sources
+    ) or any(_SHADOWING_QUOTED.search(s.text) for s in sources if s.lang == "bash") or any(
         unit.path.rsplit("/", 1)[-1] in FILTERS for unit in package.text_files) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
