@@ -100,3 +100,16 @@ def test_P4_a_uv_letter_whose_value_depends_on_the_subcommand_is_ambiguous(text)
 ])
 def test_P4_an_honest_uv_letter_group_is_no_finding(text):
     assert sh(text) == [], text
+
+
+# --- C3 (P5): a wrapper behind a runner is taken off with its options and NAME=value words ------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    f"uv run env FOO=1 pip install -i {MIRROR} x\n", f"uvx sudo pip install -i {MIRROR} x\n",
+    f"pipx run --spec foo env A=1 pip install -i {MIRROR} x\n", f"uv run env -i FOO=1 pip install -i {MIRROR} x\n",
+    f"uv run sudo -u bob pip install -i {MIRROR} x\n", f"uv run nice -n 5 pip install -i {MIRROR} x\n",
+    f"uv run timeout 5 pip install -i {MIRROR} x\n", f"uvx sudo -E env A=1 pip install -i {MIRROR} x\n",
+    f"poetry run env A=1 B=2 pip install -i {MIRROR} x\n", f"uv run env A=1 python -m pip install -i {MIRROR} x\n",
+])
+def test_C3_a_wrapper_behind_a_runner_is_taken_off(text):
+    assert sh(text) == [2], text
