@@ -1508,10 +1508,10 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.forms.append(Form(node, "whole", drop("runner_env"), "env as a runner"))
         state = self._state(node)
         literal = None
-        if cmd.name in SHELL_COMMAND_RUNNERS and "-c" in [w for w in cmd.words if w]:
-            index = [w for w in cmd.words].index("-c")
-            if index + 1 < len(cmd.args):
-                literal = textread.sh_value(cmd.args[index + 1])
+        c_option = next((i for i, w in enumerate(cmd.words) if w is not None and re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)
+        if cmd.name in SHELL_COMMAND_RUNNERS and c_option is not None:  # `-c` or a cluster that holds it, `-ec` (as `_runner_literal`)
+            if c_option + 1 < len(cmd.args):
+                literal = textread.sh_value(cmd.args[c_option + 1])
         elif cmd.name == "eval" and cmd.args:
             literal = " ".join(w for w in cmd.words if w is not None) if all(w is not None for w in cmd.words) else None
         if literal is not None:

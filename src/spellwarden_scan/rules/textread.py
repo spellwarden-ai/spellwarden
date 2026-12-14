@@ -571,6 +571,22 @@ def _split(value: str | None) -> list[str] | None:
         return None
 
 
+class _SplitWord:
+    """The word `env -S` makes of a piece of its value, standing in the argument list in place of a tree node: a raw string of the
+    piece (so `sh_value` gives the piece itself, whatever characters it holds) that takes every other attribute from the node of the
+    `-S` word it came from. A consumer reading `sh_value(arg)` therefore reads the piece, never the text of the option."""
+    type = "raw_string"
+    children: list[Any] = []
+    named_children: list[Any] = []
+
+    def __init__(self, origin: Any, word: str) -> None:
+        self._origin = origin
+        self.text = ("'" + word + "'").encode("utf-8")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._origin, name)
+
+
 def _take_options(wrapper: str, args: list[Any], words: list[str | None]) -> tuple[int, bool, list[Any], list[str | None], bool]:
     """`(index, clears, args, words, unknown)` for the words after a wrapper: `index` of the first word that is not an option, an
     operand or an assignment of the wrapper (the command), `clears` for an `env` that ignores the environment, `args` and `words`
@@ -596,7 +612,7 @@ def _take_options(wrapper: str, args: list[Any], words: list[str | None]) -> tup
         if pieces is None or splices > _WRAPPER_DEPTH:
             return False
         words[start:following] = pieces
-        args[start:following] = [args[start]] * len(pieces)
+        args[start:following] = [_SplitWord(args[start], piece) for piece in pieces]
         return True
 
     while index < len(words):
