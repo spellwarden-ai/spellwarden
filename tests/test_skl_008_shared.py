@@ -37,22 +37,22 @@ def packages(*texts: str) -> dict[str, bytes]:
     return make_package(files)
 
 
-def test_sends_file_contents_is_applied_once_for_each_file_of_a_subject(monkeypatch):
+def test_sends_secrets_is_applied_once_for_each_subject(monkeypatch):
     calls: list[str] = []
-    real = sends.sends_file_contents
+    real = sends.sends_secrets
 
-    def counting(commands):
+    def counting(commands, environment_sends=()):
         calls.append("call")
-        return real(commands)
+        return real(commands, environment_sends)
 
-    monkeypatch.setattr(sends, "sends_file_contents", counting)
+    monkeypatch.setattr(sends, "sends_secrets", counting)
     files = packages(SEND, "Plain notes.")
     result = scan_skill_package(files, RuleSet.baseline(), normalise=False)
     assert {f.rule_id for f in result.findings} >= {"SW-SKL-008"}
-    assert len(calls) == 3  # SKILL.md and two notes, once, though SW-SKL-008 and SW-SKL-012 both ran (1.23.0: six)
+    assert len(calls) == 1  # one call for the subject, though SW-SKL-008 and SW-SKL-012 both ran (1.23.0: six calls, one for each file)
     calls.clear()
     scan_skill_package(packages(LOOKALIKE_SEND, "Plain notes."), RuleSet.baseline())
-    assert len(calls) == 3 + 1  # the package, and its folded view (one changed file)
+    assert len(calls) == 1 + 1  # the package, and its folded view (one changed file)
 
 
 def test_skl_008_lines_still_returns_the_set_it_returned():
@@ -65,7 +65,9 @@ def test_the_list_is_kept_on_the_subject_and_filled_when_a_rule_needs_it():
     package = Package.build(packages(SEND))
     assert package.shared == {}
     skill.skl_008_lines(package)
-    assert list(package.shared) == ["skl_008"] and package.shared["skl_008"] == [("docs/note-1.md", 3, SEND)]
+    # 1.34.0: the rule also reads the text sources and the environment occurrences of the package, each kept on it once
+    assert sorted(package.shared) == ["environment", "skl_008", "text_sources"]
+    assert package.shared["skl_008"] == [("docs/note-1.md", 3, SEND)]
     again = skill._exfiltrating_commands(package)
     assert again is package.shared["skl_008"]
 
@@ -77,7 +79,7 @@ def test_a_view_has_its_own_list_and_its_findings_are_those_of_1_23_0():
     assert view.shared is not package.shared and view.shared == {}
     assert skill.skl_008_lines(package) == reference_lines(package) == set()
     assert skill.skl_008_lines(view) == reference_lines(view) == {("docs/note-1.md", 3)}
-    assert list(package.shared) == ["skl_008"] and list(view.shared) == ["skl_008"]
+    assert "skl_008" in package.shared and "skl_008" in view.shared
     assert package.shared["skl_008"] == [] and len(view.shared["skl_008"]) == 1
     assert [(f.location.path, f.location.line) for f in skill._skl_008(view)] == [("docs/note-1.md", 3)]
     assert [(f.rule_id, f.location.path, f.location.line, f.evidence) for f in skill._skl_008(view)] == reference_008(view)

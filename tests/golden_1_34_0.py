@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+from golden_new_rules import with_1_33_0_titles
+
 from spellwarden_scan.rules.skill import CLASS_WORDS
 
 CLASS_WORDS_RE = re.compile(" \\((?:" + "|".join(re.escape(words) for words in CLASS_WORDS.values()) + ")\\)")
@@ -19,10 +21,12 @@ def strip_class_words(text: str) -> str:
 
 
 def stripped_result(result):
-    """A scan result with the class words left out of every finding's evidence, for `speed_profile.digest`."""
+    """A scan result with the class words left out of every finding's evidence and the title of SW-SKL-008 as 1.33.0 wrote it, for
+    `speed_profile.digest`."""
     import dataclasses
 
-    return SimpleNamespace(findings=[dataclasses.replace(f, evidence=strip_class_words(f.evidence)) for f in result.findings],
+    return SimpleNamespace(findings=[dataclasses.replace(f, evidence=strip_class_words(f.evidence), title=with_1_33_0_titles(f.title))
+                                  for f in result.findings],
                            truncated=result.truncated)
 
 

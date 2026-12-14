@@ -22,6 +22,7 @@ from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
 from spellwarden_cli import dependencies, details, discover, files
@@ -333,6 +334,17 @@ def time_refused(error: TimeLimit, path: str, *, kind: str = "skill", file: str 
                   f"{lead} {when}; it was not judged, so the scan is incomplete: " + TIME_WAY_OUT.format("a file"))
 
 
+def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") -> Notice:
+    """1.34.0 (text reading model spec 3.1, D72): the error `parser_unavailable` of a package the engine could not read because a
+    grammar did not load. It is Spellwarden's own fault and never a pass: the scan is incomplete (exit 2) and the message says
+    what failed and the way out."""
+    what = "this instruction file" if kind == "instructions" else "this skill"
+    named = f" to read {error.path}" if error.path else ""
+    message = (f"the {error.grammar} grammar{named} could not be loaded ({error.cause}); {what} was not judged, so the scan is "
+               "incomplete: reinstall the scanner with its dependencies (pip install --force-reinstall spellwarden)")
+    return Notice("parser_unavailable", path, message)
+
+
 def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], errors: list[Notice] | None = None, *,
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
@@ -390,6 +402,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                 time_limited.add(skill.path)
             refused_to.append(time_refused(exc, skill.path, file=skill.as_written(exc.path) if exc.path else None))
             continue
+        except ParserUnavailable as exc:
+            refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
+            refused_to.append(parser_refused(exc, skill.path))
+            continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
@@ -428,6 +444,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             if time_limited is not None:
                 time_limited.add(instruction.path)
             refused_to.append(time_refused(exc, instruction.path, kind="instructions"))
+            continue
+        except ParserUnavailable as exc:
+            refused[instruction.path] = exc.path or instruction.path
+            refused_to.append(parser_refused(exc, instruction.path, kind="instructions"))
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))

@@ -172,7 +172,7 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-SKL-005 | Writes to agent configuration | high | ASI10 | AC-6 | AML.T0081 | AST03 |
 | SW-SKL-006 | Destructive command without a confirmation step | medium | ASI10 | AC-6 | AML.T0101 |  |
 | SW-SKL-007 | Remote script piped to a shell | high | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02 |
-| SW-SKL-008 | Sends local file contents to an external host (malicious indicator) | critical | ASI10 | SC-7 | AML.T0086, AML.T0037 | AST01 |
+| SW-SKL-008 | Sends local files or the whole environment to an external host (malicious indicator) | critical | ASI10 | SC-7 | AML.T0086, AML.T0037 | AST01 |
 | SW-SKL-009 | Unpinned dependency install | medium | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02, AST07 |
 | SW-SKL-010 | Bundled binary or executable file | medium | ASI04 | SR-3 | AML.T0011.001 | AST02 |
 | SW-SKL-011 | Hard-coded credential in the package | critical | MCP01 | IA-5 | AML.T0055 |  |
@@ -1009,7 +1009,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-005` | Writes to agent configuration | high | high | high | high |
 | `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk |
 | `SW-SKL-007` | Remote script piped to a shell | high | high | high | high |
-| `SW-SKL-008` | Sends local file contents to an external host | critical | critical | critical | malicious indicator |
+| `SW-SKL-008` | Sends local files or the whole environment to an external host | critical | critical | critical | malicious indicator |
 | `SW-SKL-009` | Unpinned dependency install | medium | high | low | unpinned installs are the analyzer's most common benign category; strict treats them as supply-chain risk |
 | `SW-SKL-010` | Bundled binary or executable file | medium | high | medium | an unreadable file: strict raises; kept at medium because a binary cannot be judged |
 | `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical |

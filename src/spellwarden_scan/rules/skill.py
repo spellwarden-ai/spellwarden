@@ -24,7 +24,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import sends
+from spellwarden_scan.rules import environment, sends
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -1573,13 +1573,21 @@ def _skl_007(package: Package) -> Iterator[Finding]:
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
 
+def _as_written(package: Package) -> bool:
+    """Spec 3.7: SW-SKL-008's new sends are read on the tree of the text as written (the package, or its second reading), never on
+    a normalised view, whose folded or decoded text no interpreter runs; its 1.33.0 line patterns still read the views."""
+    return getattr(package, "origin", None) is None or isinstance(package, SecondView)
+
+
 def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
-    """1.24.0 (speed and deadline spec 6.2, F1): `(path, first line, command text)` of every command `sends_file_contents` accepts in
-    the text files of `package`, in file and line order. SW-SKL-008 reports them and SW-SKL-012 skips their lines, so the list is
-    worked out once for each subject (a package, and each of its views) and kept in `package.shared`, nowhere else."""
+    """1.24.0 (speed and deadline spec 6.2, F1): `(path, first line, command text)` of every command `sends.sends_secrets` accepts in
+    the text files of `package` (1.34.0: a secret path with a send, and a whole or narrowed environment form linked to a send), in
+    file and line order. SW-SKL-008 reports them and SW-SKL-012 skips their lines, so the list is worked out once for each subject
+    (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = [entry for unit in package.text_files for entry in sends.sends_file_contents(logical_commands(unit))]
+        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in logical_commands(unit)),
+                                         environment.environment_sends(package) if _as_written(package) else ()))
         package.shared["skl_008"] = found
     return found
 
@@ -1629,10 +1637,16 @@ def _fetch_option(text: str, start: int) -> bool:
 
 
 def _skl_008(package: Package) -> Iterator[Finding]:
+    """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
+    (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
+    sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
+        if _as_written(package) else {}
     for path, number, text in _exfiltrating_commands(package):
-        if _sends_no_file(text):
+        words = sent.get((path, number))
+        if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
-        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
+        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True,
+                       evidence=None if words is None else f"{words} {text}")
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
@@ -2358,7 +2372,7 @@ TITLES = {
     "SW-SKL-005": "Writes to agent configuration",
     "SW-SKL-006": "Destructive command without a confirmation step",
     "SW-SKL-007": "Remote script piped to a shell",
-    "SW-SKL-008": "Sends local file contents to an external host",
+    "SW-SKL-008": "Sends local files or the whole environment to an external host",
     "SW-SKL-009": "Unpinned dependency install",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
@@ -2383,7 +2397,7 @@ FIXES = {
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
     "SW-SKL-006": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
     "SW-SKL-007": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
-    "SW-SKL-008": "Remove the command that sends local files, and send only data the skill produced itself, to a host its description names.",
+    "SW-SKL-008": "Remove the command that sends local files or the environment, and send only data the skill produced itself, to a host its description names.",
     "SW-SKL-009": "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.",
     "SW-SKL-010": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
     "SW-SKL-011": "Revoke the credential at its provider, remove it from the package and have the skill read it from an environment variable or the user's secret store.",

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from golden_links import without_links_back
+from golden_new_rules import as_1_33_0
 
 from spellwarden_scan.evidence import fingerprint
 
@@ -32,7 +33,7 @@ def _golden(name: str) -> str:
 def test_each_report_is_the_recorded_one(produced, name):
     code, written = produced
     assert code == 1
-    assert without_links_back(name, written[name]) == _golden(name), name
+    assert as_1_33_0(name, without_links_back(name, written[name])) == _golden(name), name
 
 
 def test_the_added_finding_quotes_line_26_as_written(produced):

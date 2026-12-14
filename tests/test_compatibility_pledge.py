@@ -120,8 +120,11 @@ def test_the_frozen_file_holds_the_72_rules_released_up_to_1_33_0():
                                                                               "1.25.0", "1.31.0", "1.33.0"}
     assert baseline["rules"]["SW-DEP-002"] == {"first_released": "1.31.0", "title": "Known malicious package"}
     assert baseline["rules"]["SW-MCP-011"] == {"first_released": "1.0.0", "title": "Tool description contains instruction-like text"}
-    assert baseline["renamed"] == [{"from": "Tool description contains instruction-like text", "id": "SW-MCP-011",
-                                    "release": "1.13.0", "to": "MCP server text contains instruction-like text"}]
+    assert baseline["renamed"] == [
+        {"from": "Tool description contains instruction-like text", "id": "SW-MCP-011", "release": "1.13.0",
+         "to": "MCP server text contains instruction-like text"},
+        {"from": "Sends local file contents to an external host", "id": "SW-SKL-008", "release": "1.34.0",
+         "to": "Sends local files or the whole environment to an external host"}]
     text = BASELINE_FILE.read_text(encoding="utf-8")
     assert text == json.dumps(baseline, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 

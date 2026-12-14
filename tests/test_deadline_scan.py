@@ -109,8 +109,10 @@ def test_whichever_read_finds_the_deadline_passed_the_error_names_the_place_and_
     assert total > 100
     found = [stop_after(reads) for reads in range(total)]
     assert all(error is not None for error in found)
-    stages = [error.stage for error in found]
+    # 1.34.0 (text reading model spec 3.6): a parse or a tree walk inside a rule is the stage `syntax_trees`, a part of judging
+    stages = ["judging" if error.stage == "syntax_trees" else error.stage for error in found]
     assert stages == sorted(stages, key=STAGE_ORDER.index) and set(stages) == set(STAGE_ORDER)
+    assert any(error.stage == "syntax_trees" for error in found)  # scripts/run.sh is parsed
     assert (found[0].path, found[0].stage) == (None, "before")
     assert all(error.path is not None for error in found if error.stage in ("reading", "normalising"))
     assert {"SKILL.md", "docs/guide.md", "scripts/run.sh"} >= {error.path for error in found if error.path}
@@ -146,13 +148,30 @@ def test_the_cadence_is_counted_a_read_before_each_file_view_and_rule_and_one_fo
             tick_reads.append(clock.reads - before)
 
     monkeypatch.setattr(Meter, "tick", counting_tick)
+    # 1.34.0 (text reading model spec 3.6): the reader of the trees reads the clock at each form it links, in the stage
+    # `syntax_trees`, with `Meter.check` and no tick: those reads are counted apart from the ticks
+    linking_reads: list[int] = []
+    real_check = Meter.check
+
+    def counting_check(self, path=None):
+        before = clock.reads
+        try:
+            real_check(self, path)
+        finally:
+            if self.stage == "syntax_trees" and not ticking:
+                linking_reads.append(clock.reads - before)
+
+    ticking: list[int] = []
+    monkeypatch.setattr(Meter, "check", counting_check)
+    monkeypatch.setattr(Meter, "tick", lambda self, weight, path=None: (ticking.append(1), counting_tick(self, weight, path),
+                                                                          ticking.pop())[1])
     scan_skill_package(FILES, RULES, deadline=Deadline(math.inf, clock))
     package = Package.build(FILES)
     views = package.views(normalise.STEPS)
     ordered = RULES.ordered_for_scan("skill")
     explicit = 1 + len(package.text_files) + len(package.text_files) + len(ordered) + len(views) * sum(
         rule.id in normalise.RULES for rule in ordered)
-    assert len(views) == 2 and sum(tick_reads) == clock.reads - explicit
+    assert len(views) == 2 and sum(tick_reads) + sum(linking_reads) == clock.reads - explicit and sum(linking_reads) > 0
     assert sum(tick_reads) >= 1 and sum(tick_reads) * step <= sum(weights)  # a read for each `step` characters, never more
     assert sum(weights) > 10 * step
 

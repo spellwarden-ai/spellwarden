@@ -6,6 +6,12 @@
       "id": "SW-MCP-011",
       "release": "1.13.0",
       "to": "MCP server text contains instruction-like text"
+    },
+    {
+      "from": "Sends local file contents to an external host",
+      "id": "SW-SKL-008",
+      "release": "1.34.0",
+      "to": "Sends local files or the whole environment to an external host"
     }
   ],
   "retired": [],
