@@ -120,3 +120,21 @@ def test_c_e3_the_model_folds_what_cpython_folds_and_nothing_else():
                    'x = "abcdef"[+1:]\n', 'x = "abcdef"[1:3:+1]\n'):
         assert _folded(source) == set(), source
     assert _folded('x = "abcdef"[1:3]\nx[1:2] = "q"\n') == {"bc"}
+
+
+@pytest.mark.parametrize("signs", [1_000, 3_000, 20_000])
+def test_c_e3_item_19_a_deep_chain_of_signs_is_no_crash_and_no_widening(signs):
+    """C-E3 (item 19): an index under thousands of unary signs once recursed in the fold and raised `RecursionError` out of the
+    source comparison. It now folds nothing (no widening), and the vocabulary of the source is still read from its tokens."""
+    source = 'x = "abcdef"[' + "-" * signs + "1]\ny = 'kept'\n"
+    assert _folded(source) == set()
+    words = bytecode.vocabulary(source)
+    assert words is not None and "kept" in words.strings
+
+
+def test_c_e3_item_19_signs_up_to_the_cap_fold_as_cpython_folds_them():
+    """C-E3 (item 19): up to `SIGNS_MAX` signs the index folds with the sign applied once (`--...-1`, an even count, is 1)."""
+    even, odd = bytecode.SIGNS_MAX, bytecode.SIGNS_MAX - 1
+    assert _folded('x = "abcdef"[' + "-" * even + "1]\n") == {"b"}
+    assert _folded('x = "abcdef"[' + "-" * odd + "1]\n") == {"f"}
+    assert _folded('x = "abcdef"[' + "-" * (even + 2) + "1]\n") == set()

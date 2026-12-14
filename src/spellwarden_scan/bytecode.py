@@ -883,13 +883,16 @@ def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[objec
     # Verification r3 W18: each operation folded once, children first (reversed breadth-first order), and only the largest
     # folded value of a chain kept, as CPython keeps only that constant: linear in the source, never one copy per step
     values: dict[int, object] = {}
-    for count, node in enumerate(reversed(nodes)):
-        if tick is not None and count % (8 * TOKEN_TICK) == 0:
-            tick(8 * TOKEN_TICK * TICK_WEIGHT)
-        if isinstance(node, ast.BinOp):
-            values[id(node)] = _fold_step(node, values)
-        elif isinstance(node, ast.Subscript):
-            values[id(node)] = _fold_subscript(node, values, tick)
+    try:
+        for count, node in enumerate(reversed(nodes)):
+            if tick is not None and count % (8 * TOKEN_TICK) == 0:
+                tick(8 * TOKEN_TICK * TICK_WEIGHT)
+            if isinstance(node, ast.BinOp):
+                values[id(node)] = _fold_step(node, values)
+            elif isinstance(node, ast.Subscript):
+                values[id(node)] = _fold_subscript(node, values, tick)
+    except (RecursionError, MemoryError):  # as the other paths of the tree: a fold that cannot run widens nothing (item 19)
+        return found
     for node in nodes:
         if isinstance(node, (ast.BinOp, ast.Subscript)):
             value = values.get(id(node))
@@ -974,16 +977,22 @@ def _joined_sum(value: object) -> object:
 _NOT_AN_INTEGER = object()
 
 
+SIGNS_MAX = 64  # the unary signs `_integer` reads through; past them an index is not folded (no widening, never a recursion)
+
+
 def _integer(node: ast.AST | None) -> object:
-    """The `int` an index spells as CPython folds it: an `int` or `bool` constant (3.8 to 3.15 fold `"ab"[True]` to `"b"`), or any
-    nesting of unary minus and plus on one (`-1`, `--1`, `-+1`); anything else is `_NOT_AN_INTEGER`."""
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-        inner = _integer(node.operand)
-        if inner is _NOT_AN_INTEGER:
-            return _NOT_AN_INTEGER
-        return -inner if isinstance(node.op, ast.USub) else +inner
-    if isinstance(node, ast.Constant) and type(node.value) in (int, bool):
-        return int(node.value)
+    """The `int` an index spells as CPython folds it: an `int` or `bool` constant (3.8 to 3.15 fold `"ab"[True]` to `"b"`), or a
+    nesting of unary minus and plus on one (`-1`, `--1`, `-+1`); anything else, or more than `SIGNS_MAX` signs, is
+    `_NOT_AN_INTEGER`. A loop, not a recursion: a source of thousands of signs must not exhaust the stack (item 19)."""
+    negative = False
+    for _ in range(SIGNS_MAX + 1):
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            negative ^= isinstance(node.op, ast.USub)
+            node = node.operand
+            continue
+        if isinstance(node, ast.Constant) and type(node.value) in (int, bool):
+            return -int(node.value) if negative else int(node.value)
+        return _NOT_AN_INTEGER
     return _NOT_AN_INTEGER
 
 
