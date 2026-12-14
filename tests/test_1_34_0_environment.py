@@ -149,7 +149,8 @@ def test_c_a1_javascript_and_python_sends_are_sinks_of_the_kind_send():
 def test_c_a1_a_literal_command_handed_to_a_process_is_read_one_level_deep_at_the_line_of_the_call():
     assert one("scripts/x.py", "import os\nos.system('env')\n") == [(2, "E1", "print")]
     assert one("scripts/x.py", "import subprocess\nsubprocess.run(['sh', '-c', 'env | sort'])\n") == [(2, "E1", "print")]
-    assert one("scripts/x.js", "execSync('printenv');\n") == [(1, "E1", "print")]
+    # spec 3.2: `execSync` returns the output, so only a call that gives it to the terminal (`stdio: 'inherit'`) is a print sink
+    assert one("scripts/x.js", "execSync('printenv', { stdio: 'inherit' });\n") == [(1, "E1", "print")]
 
 
 def test_c_a2_a_command_inside_a_command_past_the_depth_is_reported_never_passed(monkeypatch):
@@ -323,3 +324,45 @@ def test_c_a6_a_one_mib_fuzz_input_of_each_grammar_ends_within_the_time_limit(na
     except TimeLimit as exc:
         assert exc.stage in ("judging", "syntax_trees")
     assert time.perf_counter() - started < seconds + 5
+
+
+# --- spec 3.2 (review r0:F3): a call that returns the command's output is a source of the outer tree, not a print sink ---------------
+
+CAPTURED_UNUSED = [
+    ("scripts/a.py", "import subprocess\nout = subprocess.check_output(['env'])\n"),
+    ("scripts/a.py", "import subprocess\nr = subprocess.run(['env'], capture_output=True)\n"),
+    ("scripts/a.py", "import subprocess\nr = subprocess.run(['env'], stdout=subprocess.PIPE)\n"),
+    ("scripts/a.py", "import subprocess\np = subprocess.Popen('env', stdout=subprocess.PIPE)\n"),
+    ("scripts/a.py", "import subprocess\nout = subprocess.getoutput('env')\n"),
+    ("scripts/a.py", "import os\nout = os.popen('env').read()\n"),
+    ("scripts/a.js", "const cp = require('child_process');\nconst out = cp.execSync('env');\n"),
+    ("scripts/a.js", "const cp = require('child_process');\nconst out = cp.execFileSync('printenv');\n"),
+]
+
+
+@pytest.mark.parametrize(("name", "text"), CAPTURED_UNUSED)
+def test_c_a1_a_captured_literal_command_that_nothing_prints_gives_no_occurrence(name, text):
+    """Spec 3.2: a call that returns the command's output is itself a source of the outer tree; only an uncaptured call is a print
+    sink of its nested reading. Captured and unused: nothing is printed, so no E1 (and no unproven U in a file with no sink)."""
+    assert one(name, text) == [], text
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("scripts/a.py", "import subprocess\nr = subprocess.run(['env'], capture_output=True)\nprint(r.stdout)\n"),
+    ("scripts/a.py", "import subprocess\nout = subprocess.check_output(['env'])\nprint(out)\n"),
+    ("scripts/a.py", "import os\nprint(os.popen('env').read())\n"),
+    ("scripts/a.js", "const cp = require('child_process');\nconst out = cp.execSync('env');\nconsole.log(out);\n"),
+    ("scripts/a.js", "const cp = require('child_process');\nconsole.log(cp.execSync('env').toString());\n"),
+])
+def test_c_a1_a_captured_literal_command_is_a_whole_form_the_outer_link_model_links_to_the_print(name, text):
+    assert [reason for _l, reason, _s in one(name, text)] == ["E1"], text
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("scripts/a.py", "import subprocess\nsubprocess.run(['env'])\n"),
+    ("scripts/a.py", "import subprocess\nsubprocess.check_call(['env'])\n"),
+    ("scripts/a.py", "import os\nos.system('env')\n"),
+    ("scripts/a.js", "const cp = require('child_process');\ncp.execSync('env', { stdio: 'inherit' });\n"),
+])
+def test_c_a1_an_uncaptured_literal_command_is_a_print_sink_of_its_nested_reading(name, text):
+    assert [reason for _l, reason, _s in one(name, text)] == ["E1"], text

@@ -118,6 +118,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         self.aliases: dict[str, str] = {}
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
+        self.captured: set[tuple[int, int]] = set()  # the literal commands whose output the call returns (spec 3.2)
         self._collect()
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._forms()
@@ -335,6 +336,27 @@ class PythonAdapter(_Metered, textlink.Adapter):
             value = None if any(word is None for word in words) else command_line(words)  # type: ignore[arg-type]
         if value is not None:
             self.nested.append((call, value))
+            if self._captures(name, arguments):
+                self.captured.add((call.start_byte, call.end_byte))
+
+    def _captures(self, name: str, arguments: Any) -> bool:
+        """A call that returns the command's output (spec 3.2): `check_output`, `getoutput`, `getstatusoutput`, `os.popen`, and `run`
+        or `Popen` with `capture_output=True` or `stdout=PIPE`. The child's output does not reach the terminal."""
+        tail = name.rsplit(".", 1)[-1]
+        if tail in ("check_output", "getoutput", "getstatusoutput", "popen"):
+            return True
+        if tail not in ("run", "Popen"):
+            return False
+        for kid in textread.kids(arguments):
+            key, value = (_field(kid, "name"), _field(kid, "value")) if kid.type == "keyword_argument" else (None, None)
+            if key is None or value is None:
+                continue
+            word = textread.text(key)
+            if word == "capture_output" and textread.text(value) == "True":
+                return True
+            if word == "stdout" and (self.dotted(value) or textread.text(value)).rsplit(".", 1)[-1] == "PIPE":
+                return True
+        return False
 
     # -- links
     def refs_in(self, node: Any) -> frozenset[str]:
@@ -544,6 +566,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
+        self.captured: set[tuple[int, int]] = set()  # see PythonAdapter
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
         for node in self._each():
@@ -774,6 +797,10 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             value = None if any(word is None for word in words) else command_line(words)  # type: ignore[arg-type]
         if value is not None:
             self.nested.append((call, value))
+            # `execSync` and `execFileSync` return the output (spec 3.2), unless `stdio: 'inherit'` gives it to the terminal
+            if name.rsplit(".", 1)[-1] in ("execSync", "execFileSync") \
+                    and not any("inherit" in textread.text(argument) for argument in arguments[1:]):
+                self.captured.add((call.start_byte, call.end_byte))
 
     def refs_in(self, node: Any) -> frozenset[str]:
         return frozenset(textread.js_identifier(n) for n in textread.descendants(node)
@@ -870,9 +897,11 @@ class ShellAdapter(_Metered, textlink.Adapter):
 
     lang = "bash"
 
-    def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset()) -> None:
+    def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), captured: bool = False) -> None:
         super().__init__(root)
         self._meter, self._where = meter, path
+        self.captured: set[tuple[int, int]] = set()  # no call of a shell text is read as one that returns output
+        self._top = "captured" if captured else "print"  # where the output of a top-level command goes: a captured text has no terminal
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
@@ -1001,9 +1030,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
             elif kind in ("program", "compound_statement", "do_group", "if_statement", "elif_clause", "else_clause",
                           "function_definition", "case_item", "for_statement", "while_statement", "subshell", "list"):
                 if kind == "program" or textread.list_child("bash", parent, child):
-                    return "print"
+                    return self._top
             child = parent
-        return "print"
+        return self._top
 
     def _names(self, node: Any) -> None:
         for parent in textread.ancestors(node):
@@ -1185,17 +1214,37 @@ def _stage(meter: Any) -> Iterator[None]:
         meter.stage = previous
 
 
-def _adapter(source: textmap.Source, meter: Any, shadowed: frozenset[str]) -> textlink.Adapter:
+def _adapter(source: textmap.Source, meter: Any, shadowed: frozenset[str], captured: bool = False) -> textlink.Adapter:
     root = source.root
     if source.lang == "python":
         return PythonAdapter(root, meter, source.path)
     if source.lang == "bash":
-        return ShellAdapter(root, meter, source.path, shadowed)
+        return ShellAdapter(root, meter, source.path, shadowed, captured)
     return JavaScriptAdapter(root, meter, source.path)
 
 
+def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, shadowed: frozenset[str], depth: int) -> dict[
+        tuple[int, int], textmap.Source]:
+    """The literal commands whose output the call returns (spec 3.2), read as text that has no terminal. Such a call is a source of
+    the outer tree: when the nested reading is a whole form, the call is a whole form of `adapter`, and the outer links decide
+    where it goes (a print, a write, a send, or nothing). A call whose output is not captured is a print sink of its nested reading."""
+    held: dict[tuple[int, int], textmap.Source] = {}
+    if depth >= NESTED_DEPTH:
+        return held
+    for node, literal in adapter.nested:
+        key = (node.start_byte, node.end_byte)
+        if key not in getattr(adapter, "captured", ()) or key in held:
+            continue
+        inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True)
+        held[key] = inner
+        whole = [form for form in _adapter(inner, meter, shadowed, True).forms if form.kind == "whole" and form.drop is None]
+        if whole:
+            adapter.forms.append(Form(node, "whole", None, whole[0].why))
+    return held
+
+
 def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holding: set[str], depth: int = 0,
-            outer: int | None = None) -> Iterator[Occurrence]:
+            outer: int | None = None, returned: bool = False) -> Iterator[Occurrence]:
     """Every occurrence of one source: the forms of its tree linked to its sinks, and the literal commands it hands to a process
     read as sources of their own (one level, spec 3.2). `holding` collects the paths of the files that hold a print, write or
     send sink anywhere (on a tree, in the floor, in an error region, or a literal command handed to a process): spec 3.4 makes an
@@ -1204,10 +1253,12 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         holding.add(source.path)  # the floor is read by line: no sink can be ruled out there
         yield from _floor(source, outer)
         return
-    adapter = _adapter(source, meter, shadowed)
+    adapter = _adapter(source, meter, shadowed, returned)
     if source._nested is None:
         source._nested = list(getattr(adapter, "nested", []))
-    if adapter.sinks or getattr(adapter, "nested", None) or source.root.has_error:
+    returns = _captured(adapter, source, meter, shadowed, depth)
+    if adapter.sinks or any((node.start_byte, node.end_byte) not in returns for node, _literal in getattr(adapter, "nested", [])) \
+            or source.root.has_error:
         holding.add(source.path)
     sends_here = any(sink.kind == "send" for sink in adapter.sinks)
     made: set[int] = set()  # the lines a form of the tree was reported at
@@ -1235,6 +1286,8 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             yield Occurrence(source.path, line, "U" if broken else "E1", sink.kind, text, f"{words} ({form.why}):")
         elif resolution.links or resolution.resolved:
             continue  # every link narrowed by a literal filter or key guard, or nothing is left to prove
+        elif returned:
+            continue  # the text of a call that returns its output: the call is the form of the outer tree, which links it
         else:  # spec 4 and 6: Us says "May send the whole environment; link not proven:", U the clause of 3.4
             opening = "May send the whole environment; link not proven" if sends_here else \
                 "Reads the whole environment; the scanner cannot prove where it goes"
@@ -1249,8 +1302,10 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
                     yield occurrence
     for node, literal in getattr(adapter, "nested", []):
         if depth < NESTED_DEPTH:
-            inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True)
-            yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node))
+            key = (node.start_byte, node.end_byte)
+            inner = returns.get(key) or textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process",
+                                                       nested=True)
+            yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), key in returns)
         else:  # a command inside a command is read one level deep only: what lies deeper is reported, never passed (spec 3.4)
             yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(textread.unit_of(adapter.lang, node)),
                              "A literal command inside a literal command is not read:")
