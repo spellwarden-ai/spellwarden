@@ -19,6 +19,7 @@ from spellwarden_scan import parse_agent_card
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.agentconfig import MAX_PLUGINS, ConfigDocument, parse_document, reference_kind
 from spellwarden_scan.archive import DEFAULT_LIMITS
+from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.codeservers import is_candidate as _code_candidate
 from spellwarden_scan.deadline import Deadline
 # The skill-file rule and the folding of names live in the engine (O3 plan P52): the gate's package identity and this
@@ -1835,12 +1836,15 @@ def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], w
     regular = [p for p in candidates if p in builder.paths and inside(p)]
     pending = [p for p in candidates if p in builder.links and p not in builder.paths and inside(p)]
     count = len(regular) + len(pending)
-    size = sum(builder.entries[p].size for p in regular)
-    if _too_large(builder, directory, count, size, what):
+    size = sum(builder.entries[p].size for p in regular if not document_name(p))
+    documents = sum(builder.entries[p].size for p in regular if document_name(p))  # r1:F5: a bound of their own
+    if _too_large(builder, directory, count, size, what, documents):
         return None
     resolved = {link: resolution for link in pending if (resolution := builder.member(link, inside)) is not None}
     targets = {link: r.target for link, r in resolved.items() if r.target is not None}
-    if _too_large(builder, directory, count, size + sum(builder.entries[t].size for t in targets.values()), what):
+    size += sum(builder.entries[t].size for t in targets.values() if not document_name(t))
+    documents += sum(builder.entries[t].size for t in targets.values() if document_name(t))
+    if _too_large(builder, directory, count, size, what, documents):
         return None
     from spellwarden_cli.lockfile import LOCK_PATH  # lockfile imports this module
 
@@ -1867,14 +1871,17 @@ def _link_directories(builder: _Builder, directory: str, inside: Callable[[str],
             if path in builder.directory_links and inside(path)}
 
 
-def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str) -> bool:
+def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str, documents: int = 0) -> bool:
     """A package over the `ArchiveLimits` totals (spec 6.5) is the item error `package_too_large`, judged from
-    the listing's sizes before any member is read."""
-    if count <= DEFAULT_LIMITS.max_files and size <= DEFAULT_LIMITS.max_uncompressed:
+    the listing's sizes before any member is read. Since 1.34.0 (r1:F5, D67 extended) `size` holds the files without a document
+    name and `documents` those with one, which count against `containers.DOCUMENTS_MAX` instead of the 50 MiB."""
+    over = package_over(count, size, documents, DEFAULT_LIMITS.max_files, DEFAULT_LIMITS.max_uncompressed)
+    if over is None:
         return False
-    builder.errors.append(Notice("package_too_large", directory,
-                                 f"{what} of {count} files and {size} bytes is over the limits "
-                                 f"({DEFAULT_LIMITS.max_files} files, {DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"))
+    if not documents:  # the words of 1.33.0 for a package without documents
+        over = f"{count} files and {size} bytes is over the limits ({DEFAULT_LIMITS.max_files} files, " \
+               f"{DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"
+    builder.errors.append(Notice("package_too_large", directory, f"{what} of {over}"))
     return True
 
 

@@ -45,6 +45,19 @@ _ZIP64_LOCATOR = b"PK\x06\x07"
 # Open XML or OpenDocument document whose bytes start as a ZIP (`document_candidate`). Provisional (128 MiB; the cap is 256 MiB):
 # task M-D measures the document files over 10 MiB in the 1.33.0 frame and sets it here and in `ArchiveLimits.max_document`
 DOCUMENT_FILE_MAX = 128 * 2**20  # the default of `archive.ArchiveLimits.max_document`, held equal by a test
+# r1:F5, r0:F5 (session decision, D67 extended): the files of a package with a document name count against a bound of their own,
+# each up to `DOCUMENT_FILE_MAX` and all of them together up to `DOCUMENTS_MAX`, while every other file keeps the package's 50 MiB
+# (`archive.ArchiveLimits.max_uncompressed`); a member of a container gets the document allowance within `MEMBER_MAX` (D58)
+DOCUMENTS_MAX = 256 * 2**20
+
+
+def package_over(count: int, size: int, documents: int, max_files: int, max_size: int) -> str | None:
+    """The words of the limits a package of `count` files is over, `size` the bytes of its files without a document name and
+    `documents` those of its files with one (`document_name`), or None within them."""
+    if count <= max_files and size <= max_size and documents <= DOCUMENTS_MAX:
+        return None
+    return (f"{count} files, {size} bytes and {documents} bytes of documents is over the limits ({max_files} files, "
+            f"{max_size // 2**20} MiB, and {DOCUMENTS_MAX // 2**20} MiB of documents)")
 DOCUMENT_CANDIDATE_NAMES = (".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pptx", ".pptm", ".potx",
                             ".ppsx", ".thmx", ".vsdx", ".odt", ".ods", ".odp", ".odg", ".ott")
 LIMIT_CODES = ("container_unreadable", "container_members", "container_too_large", "container_expanded", "container_nesting",

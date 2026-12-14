@@ -40,6 +40,7 @@ from datetime import date
 from spellwarden_scan import RULES_VERSION, RuleSet, __version__
 from spellwarden_scan.agentconfig import MAX_PLUGINS
 from spellwarden_scan.archive import DEFAULT_LIMITS
+from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.relpath import UnsafePath, contain
 
@@ -741,7 +742,7 @@ class _Home:
         if not claimed and not self.once(real, client):
             return
         members: list[tuple[str, str, bool]] = []  # (shown path, real path, executable)
-        size = 0
+        size = documents = 0
         def unlisted(exc: OSError) -> None:  # `os.walk` would skip it silently: unread content is an error (README "Limits")
             self.errors.append(Notice("unreadable", shown, "a directory of the skill cannot be listed "
                                       f"({exc.strerror or type(exc).__name__}); not read, so the scan is incomplete"))
@@ -790,13 +791,18 @@ class _Home:
                     self.errors.append(Notice("unreadable", prefix + name, f"larger than {FILE_MAX // 2**20} MiB; not read, so "
                                               f"the scan is incomplete; {_WAY_OUT}"))
                     continue
-                size += info.st_size
+                if document_name(name):  # r1:F5 (D67 extended): documents count against a bound of their own
+                    documents += info.st_size
+                else:
+                    size += info.st_size
                 members.append((prefix + name, target, os.name != "nt" and bool(info.st_mode & 0o111)))
                 walked[prefix + name] = os.path.join(directory, name)
-        if len(members) > DEFAULT_LIMITS.max_files or size > DEFAULT_LIMITS.max_uncompressed:
-            self.errors.append(Notice("package_too_large", shown, f"skill package of {len(members)} files and {size} bytes is "
-                                      f"over the limits ({DEFAULT_LIMITS.max_files} files, "
-                                      f"{DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"))
+        over = package_over(len(members), size, documents, DEFAULT_LIMITS.max_files, DEFAULT_LIMITS.max_uncompressed)
+        if over is not None:
+            if not documents:  # the words of 1.33.0 for a package without documents
+                over = (f"{len(members)} files and {size} bytes is over the limits ({DEFAULT_LIMITS.max_files} files, "
+                        f"{DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)")
+            self.errors.append(Notice("package_too_large", shown, f"skill package of {over}"))
             return
         before = len(self.errors)
         files = {path: content for path, target, _ in members if (content := self.read(target, path)) is not None}
