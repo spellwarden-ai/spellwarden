@@ -166,21 +166,28 @@ def _shifted_recipe(line: str) -> str:
     return line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION).replace("$$", "$")
 
 
-def _doubtful_recipes(text: str, certain: str) -> tuple[str, str]:
-    """D1, D2: the two doubtful readings of a make file that cannot tell its recipe lines, each a text of the same rows: every row the
+def _doubtful_recipes(text: str, certain: str) -> tuple[str, ...]:
+    """D1, D2: the doubtful readings of a make file that cannot tell its recipe lines, each a text of the same rows: every row the
     certain reading (`_recipes`: a tab line, a rule's `; command`, what they continue) does not read is read as possible recipe
     text, once as it is written (`_possible_recipe`) and once without its first character (`_shifted_recipe`), the other rows blank.
-    A continuation line passes through the same strip as the line it continues. A row of the second reading that equals the first
-    and is no part of a continued line is blank (D3), so a row is read once."""
+    A line a backslash continues is read three ways, add-only: as it is written (a continuation may start with `|` or `>`, which
+    no strip may take), stripped like the line it continues, and without its first character; the middle reading is a text of its
+    own that holds only the rows of continued lines. A row of the second reading that equals the first and is no part of a continued
+    line is blank (D3), so a row is read once."""
     written: list[str] = []
     shifted: list[str] = []
+    stripped: list[str] = []
     for line, held in zip(text.split("\n"), certain.split("\n"), strict=True):
-        first = "" if held else _possible_recipe(line)
-        second = "" if held else _shifted_recipe(line)
         chained = bool(written) and written[-1].rstrip().endswith("\\")  # the row goes on a line of its own reading: its pair stays
+        first = "" if held else line.replace("$$", "$") if chained else _possible_recipe(line)
+        second = "" if held else _shifted_recipe(line)
+        third = "" if held or not chained and not first.rstrip().endswith("\\") else _possible_recipe(line)
         shifted.append("" if second == first and not chained and not first.rstrip().endswith("\\") else second)
+        stripped.append(third)
         written.append(first)
-    return "\n".join(written), "\n".join(shifted)
+    alike = all(not third or third == first for third, first in zip(stripped, written, strict=True))  # nothing the third adds
+    readings = ("\n".join(written), "\n".join(shifted))
+    return readings if alike else (*readings, "\n".join(stripped))
 
 
 def _make_rule_recipe(line: str) -> str:

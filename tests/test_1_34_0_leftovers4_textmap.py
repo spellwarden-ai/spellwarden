@@ -63,7 +63,7 @@ def test_M2_an_include_is_read():
 
 def test_M2_a_continuation_with_a_doubled_dollar_in_a_would_be_recipe_is_read():
     text = f"include prefix.mk\nall:\n>echo $$HOME \\\n  && {SEND} $$X\n"
-    assert _text("Makefile", text)[2:4] == ["echo $HOME \\", f"{SEND} $X"]   # D2: the continuation line passes through the same strip
+    assert _text("Makefile", text)[2:4] == ["echo $HOME \\", f"  && {SEND} $X"]   # r0:F2: the continuation line is kept as written here (strip readings are texts of their own)
     assert _found(text) == [4]
 
 
