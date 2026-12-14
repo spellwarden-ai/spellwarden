@@ -394,6 +394,8 @@ def occurrences(package: Any) -> tuple[list[Occurrence], Counter]:
             reader.shell(source)
         elif source.lang in ("python", "javascript", "typescript", "tsx"):
             _assignments(reader, source)
+        if source.is_tree and source.root.has_error:
+            _region(reader, source, {o.line for o in reader.found if o.path == source.path})
         elif source.kind in ("powershell", "batch"):
             _floor(reader, source)
         elif source.kind == "long":
@@ -609,6 +611,35 @@ def _long(reader: _Reader, source: textmap.Source) -> None:
     unproven reading (U), never silent (spec 3.4, 3.5)."""
     if _LONG_KEY.search(source.text) and _LONG_FAMILY.search(source.text):
         reader.report(source.path, source.first_line, source.text.strip(), "a line too long for the syntax tree names a package source")
+
+
+# the flags of the tables of this rule, read on a line of an error region (`-f` is left out: it is too common a flag to name a source)
+_REGION_FLAG = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(flag) for flag in (*SOURCE_FLAGS, *INTEGRITY_FLAGS) if flag != "-f")
+                          + r")(?![\w-])")
+
+
+def _region(reader: _Reader, source: textmap.Source, seen: set[int]) -> None:
+    """Spec 3.5: the error and missing regions of a tree are read by the floor, one logical line (joined at a backslash) at a time:
+    a package manager and a source or integrity key on it is reported as an unproven reading (U), never silent. A line the tree
+    already reported is not reported twice."""
+    every = source.lines()  # a tree's rows are those of the cleaned text
+    for first, last in textread.error_rows("python" if source.lang == "python" else "bash" if source.lang == "bash" else "javascript",
+                                           source.root, source.meter, source.path):
+        pending: list[str] = []
+        start = first
+        for number in range(first, min(last, len(every) - 1) + 1):
+            if not pending:
+                start = number
+            if every[number].rstrip().endswith("\\"):
+                pending.append(every[number].rstrip()[:-1])
+                continue
+            pending.append(every[number])
+            logical = " ".join(pending)
+            pending = []
+            line = source.first_line + start
+            if line not in seen and (_LONG_KEY.search(logical) or _REGION_FLAG.search(logical)) and _LONG_FAMILY.search(logical):
+                seen.add(line)
+                reader.report(source.path, line, logical.strip(), "a region the syntax tree could not read names a package source")
 
 
 def notice_text(accepted: Counter) -> str:

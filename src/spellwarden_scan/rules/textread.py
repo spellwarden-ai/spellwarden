@@ -109,6 +109,24 @@ def unit_of(lang: str, node: Any) -> Any:
         node = parent
 
 
+def error_rows(lang: str, root: Any, meter: Meter | None = None, path: str | None = None) -> list[tuple[int, int]]:
+    """Spec 3.5: the rows `(first, last)` of every error or missing region of a tree, each widened to the unit it stands in (the
+    whole statement list when no unit encloses it), for the floor to read. Only the nodes that hold an error are entered."""
+    rows: list[tuple[int, int]] = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if meter is not None:
+            meter.tick(1, path)
+        if node.is_error or node.is_missing:
+            unit = unit_of(lang, node)
+            last = unit.end_point[0] if unit.end_point[1] > 0 else max(unit.start_point[0], unit.end_point[0] - 1)
+            rows.append((unit.start_point[0], last))
+        elif node.has_error:
+            pending.extend(reversed(node.children))
+    return rows
+
+
 def list_of(lang: str, unit: Any) -> Any | None:
     """The statement-list node `unit` is a child of (None for a root)."""
     parent = unit.parent

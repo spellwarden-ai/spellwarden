@@ -1143,16 +1143,19 @@ _SHADOWING = re.compile(r"(?m)(?:^\s*(?:function\s+)?(?:grep|rg|findstr)\s*(?:\(
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 
 
-def _floor(source: textmap.Source, outer: int | None = None) -> Iterator[Occurrence]:
+def _floor(source: textmap.Source, outer: int | None = None, rows: tuple[int, int] | None = None) -> Iterator[Occurrence]:
     """The lines of a text with no tree: a logical line (joined at its continuation character) that holds a whole form is one
-    occurrence, reason `Us` with a send on it, otherwise `U`."""
-    pattern = _FLOOR_FORMS.get(source.kind)
+    occurrence, reason `Us` with a send on it, otherwise `U`. `rows` is the error region of a tree (spec 3.5): only those rows
+    are read, with the loose pattern of every language."""
+    pattern = _FLOOR_FORMS.get("long" if rows is not None else source.kind)
     if pattern is None:
         return
     join = _FLOOR_JOIN.get(source.kind, "\\")
     pending: list[str] = []
     start = 0
-    for number, line in enumerate(source.text.split("\n")):
+    every = source.lines() if rows is not None else source.text.split("\n")  # a tree's rows are those of the cleaned text
+    first = rows[0] if rows is not None else 0
+    for number, line in enumerate(every[first:rows[1] + 1] if rows is not None else every, first):
         if not pending:
             start = number
         if line.rstrip().endswith(join):
@@ -1205,6 +1208,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
     if adapter.sinks or getattr(adapter, "nested", None) or source.root.has_error:
         holding.add(source.path)
     sends_here = any(sink.kind == "send" for sink in adapter.sinks)
+    made: set[int] = set()  # the lines a form of the tree was reported at
     for resolution in textlink.resolve(adapter):
         if meter is not None:
             meter.check(source.path)
@@ -1215,6 +1219,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         line = outer or source.line(form.node)
         text = header_text(unit)
         broken = unit.has_error
+        made.add(line)
         sent = [link for link in resolution.links if link.sink.kind == "send"]
         kept = [link for link in resolution.links if link.sink.kind != "send" and link.narrow is None]
         if sent:
@@ -1233,6 +1238,13 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
                 "Reads the whole environment; the scanner cannot prove where it goes"
             yield Occurrence(source.path, line, "Us" if sends_here else "U", "", text,
                              f"{opening} ({form.why}): " + "; ".join(resolution.reasons))
+    if source.root.has_error:  # spec 3.5: an error region has no tree to read, so the floor reads its lines
+        seen = set(made)
+        for rows in textread.error_rows(adapter.lang, source.root, meter, source.path):
+            for occurrence in _floor(source, outer, rows):
+                if occurrence.line not in seen:
+                    seen.add(occurrence.line)
+                    yield occurrence
     for node, literal in getattr(adapter, "nested", []):
         if depth < NESTED_DEPTH:
             inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True)
