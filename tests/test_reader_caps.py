@@ -116,6 +116,12 @@ NOT_CAPS = {
     ("containers", "DOCUMENT_FILE_MAX"): "the size a document-named file with a ZIP head is read at (spec 9, D67): past it, or for any "
                                          "other file over `CONTAINER_MAX`, the file is `ContentLimit`, exit 2 (C-D3 in "
                                          "tests/test_1_34_0_document_limit.py); a cap the cases here cannot patch, as `files.FILE_MAX`",
+    ("containers", "DOCUMENTS_MAX"): "the bytes all document-named files of a package may hold together (spec 24, D67 extended): "
+                                     "past it `files` and `userscan` give `package_too_large`, exit 2 (r1:F5 in "
+                                     "tests/cli/test_1_34_0_document_files.py); a listing cap the engine's cases cannot patch",
+    ("bytecode", "SIGNS_MAX"): "unary signs before an index the fold reads (item 19): past it the index is no integer and the "
+                               "subscript is not folded: the source's vocabulary stays narrower, so a pathological cache "
+                               "can only be reported more, never pass (tests/test_1_34_0_subscripts.py)",
     ("package", "TEXT_HEAD"): "how much of a file the text test reads before TEXT_MAX refuses it (a definition)",
     ("package", "SEPARATOR_LINES"): "empty lines between laid-out payloads (spec 6.5.5 definition)",
     ("package", "_NUL_REACH"): "where a NUL byte keeps a file that is not text-named on 1.32.0's text test (a definition, "
