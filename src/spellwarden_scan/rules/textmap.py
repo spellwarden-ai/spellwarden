@@ -137,7 +137,8 @@ def _session(text: str) -> str:
 
 
 _ASSIGNMENT = re.compile(r"^\s*(?:(?:export|override|private|unexport)\s+)*[\w.%$()-]+\s*(?:[:+?!]|::|:::)?=")
-_RECIPEPREFIX = re.compile(r"^\s*\.RECIPEPREFIX\s*[:+?!]*=\s*(\S?)")
+_RECIPEPREFIX = re.compile(r"^\s*(?:(?:export|override|private)\s+)*\.RECIPEPREFIX\s*[:+?!]*=\s*(\S?)")
+_RECIPEPREFIX_NAME = re.compile(r"\.RECIPEPREFIX(?!\w)")
 
 
 def _make_rule_recipe(line: str) -> str:
@@ -152,14 +153,17 @@ def _make_rule_recipe(line: str) -> str:
     return line[semicolon + 1:].lstrip("@-+ ").replace("$$", "$")
 
 
-def _recipes(text: str, just: bool = False) -> str:
+def _recipes(text: str, just: bool = False, unread: list[tuple[int, str]] | None = None) -> str:
     """A Makefile's or justfile's recipe lines as shell: make's `$$` is `$` and a leading `@`, `-` or `+` is dropped; every other
     line is blanked, so the rows stay. A recipe line that ends in a backslash continues on the next line, which is kept too.
     A make recipe line starts with a tab, or with a character a `.RECIPEPREFIX` line declared before it (M1: a tab always stays a
     recipe line and every declared character joins, so a declaration, even one in a conditional, a `define` or with an expansion
     in its value, never makes a line less read; a declaration on a recipe line is recipe text), and `target: prereqs ; command` has its
-    command on the rule line; a justfile recipe line starts with a tab or, after a recipe header or recipe line, with spaces."""
+    command on the rule line; a justfile recipe line starts with a tab or, after a recipe header or recipe line, with spaces.
+    A prefix the reader cannot read (r0:F8: a value that starts with an expansion, or `.RECIPEPREFIX` in any other form, `$(eval ...)`)
+    leaves it unable to tell which later lines run: each of them is added to `unread` as `(row, line)`, to be read toward U."""
     kept: list[str] = []
+    doubt = False  # a declaration the reader cannot read has been met: the lines after it may be recipe lines
     continued = False
     in_recipe = False  # justfile: the lines so far since a header are a recipe
     prefixes = ["\t"]
@@ -172,7 +176,9 @@ def _recipes(text: str, just: bool = False) -> str:
         setting = None if just or lead is not None else _RECIPEPREFIX.match(line)
         if setting is not None:
             declared = setting.group(1)
-            if declared and declared != "#" and declared not in prefixes:   # an empty value or a comment is the tab again
+            if declared == "$":   # `$(P)`, `${P}`: the character is the expansion's, not the prefix's
+                doubt = True
+            elif declared and declared != "#" and declared not in prefixes:   # an empty value or a comment is the tab again
                 prefixes.append(declared)
             kept.append("")
         elif lead is not None or (just and in_recipe and line[:1] == " "):
@@ -182,6 +188,10 @@ def _recipes(text: str, just: bool = False) -> str:
             in_recipe = True
         else:
             rule = "" if just else _make_rule_recipe(line)
+            if not just and unread is not None:
+                doubt = doubt or (_RECIPEPREFIX_NAME.search(line) is not None and not line.lstrip().startswith("#"))
+                if doubt and line.strip() and not line.lstrip().startswith("#"):
+                    unread.append((len(kept), line))
             kept.append(rule)
             continued = bool(rule) and bool(_CONTINUED.search(line))
             if just and line.strip():
@@ -311,9 +321,10 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
 
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
     lang, kind, via = reading
+    unread: list[tuple[int, str]] = []
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
-        text = _recipes(text, just=name in JUST_FILES)
+        text = _recipes(text, just=name in JUST_FILES, unread=unread)
     elif via == "procfile":
         text = _procfile(text)
     elif via == "session":
@@ -326,6 +337,23 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
     yield Source(path, lang, kind, text, first_line, meter, via)
     for row, line in long_lines:
         yield Source(path, "floor", "long", line, first_line + row, meter, via)
+    for row, line in unread:
+        yield from _possible_recipe(path, row, line, first_line, meter, via)
+
+
+def _possible_recipe(path: str, row: int, line: str, first_line: int, meter: Meter | None, via: str) -> Iterator[Source]:
+    """A line that may be a recipe line under a prefix the reader cannot read (r0:F8), as the floor reads a line too long for a tree: a
+    whole form on it is reported at medium, never silent. A line that starts with a character that is no letter, digit, blank or
+    shell start (`$ ( { " ' ` !`) is read without it, as the prefix it may be; one that starts with a shell start is read as it is
+    and without its first character; any other line as it is."""
+    body = line.strip()
+    first = body[:1]
+    shell_start = first in ("$", "(", "{", '"', "'", "`", "!")
+    if first and not first.isalnum() and body[1:].strip():
+        yield Source(path, "floor", "long", body[1:].strip(), first_line + row, meter, via)
+        if not shell_start:
+            return
+    yield Source(path, "floor", "long", body, first_line + row, meter, via)
 
 
 def _without_long_lines(text: str) -> tuple[str, list[tuple[int, str]]]:
