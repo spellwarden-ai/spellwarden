@@ -38,3 +38,19 @@ def test_C4_a_discarded_flag_never_eats_the_next_word(text):
 @pytest.mark.parametrize("text", ["$CMD -f Makefile x\n", "$CMD -i input.txt x\n", "$CMD --source dir x\n"])
 def test_C4_a_flag_of_another_tool_with_no_url_is_still_no_finding(text):
     assert sh(text) == [], text
+
+
+# --- C2 (P2): a package tool found loosely reads its flags normally; nothing is dropped ---------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "uv run make pip -f Makefile.ci\n", "poetry run tox -e pip -i x\n", "uvx mytool npm --registry x\n",
+    "uv run mycli pip -i input.txt\n", "uvx make pip -f Makefile.ci\n", "uv run make pip -i input.txt\n",
+])
+def test_C2_a_loosely_found_tool_is_read_never_dropped(text):
+    # C2 replaced: a loosely found tool is read, never dropped (one U finding, medium, accepted on this unusual honest text)
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", ["uv run make pip\n", "uv run make all\n", "uvx mytool -i input.txt\n", "uv run grep -f patterns.txt x\n"])
+def test_C2_a_command_with_no_package_tool_named_is_no_finding(text):
+    assert sh(text) == [], text

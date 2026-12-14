@@ -838,12 +838,13 @@ class _Reader:
         self._config(source, cmd, plain, line, text)
 
     def _tool_words(self, source: textmap.Source, name: str, tool: str, words: list[str | None], args: list[Any] | None, line: int,
-                    text: str, loose: bool = False) -> None:
+                    text: str) -> None:
         """The flags among the `words` that follow the command `name` of `tool`. A runner's own flags end at the command it runs (K2); the
-        words after that command are its own, and are read only when it is a package tool (`poetry run pip install -i URL`, P2)."""
+        words after that command are its own, and are read only when it is a package tool (`poetry run pip install -i URL`, P2). A tool
+        found loosely (behind an unknown command or an unresolved runner position) reads its flags as any tool does: nothing is dropped (C2)."""
         run = _runner(name, tool, words) if tool in RUNNERS else None
         if run is None:
-            self._flags(source, tool, words, line, text, args, _own_words(name, tool, words), loose)
+            self._flags(source, tool, words, line, text, args, _own_words(name, tool, words))
             return
         module = _module(words, len(words) if run[0] == "unsure" else run[1]) if name == "uv" else None
         if module is not None:  # C1: `uv run -m pip install -i URL`: the words before `-m` are uv's, the module and the words after it are its
@@ -851,7 +852,7 @@ class _Reader:
             self._flags(source, tool, words[:flag], line, text, args[:flag] if args is not None else None)
             rest_args = args[start:] if args is not None else None
             if given is None:  # a module the scanner cannot resolve may be pip: its words are read as pip's, toward U
-                self._flags(source, "pip", words[start:], line, text, rest_args, 0, True)
+                self._flags(source, "pip", words[start:], line, text, rest_args)
             else:
                 self._handed(source, [given, *words[start:]], [None, *rest_args] if rest_args is not None else None, 0, line, text)
             return
@@ -867,10 +868,10 @@ class _Reader:
             self._flags(source, tool, words, line, text, args)
             found = _loose_inner(tool, words, at)
             if found is not None:
-                self._handed(source, words, args, found[0], line, text, True)
+                self._handed(source, words, args, found[0], line, text)
 
     def _handed(self, source: textmap.Source, words: list[str | None], args: list[Any] | None, at: int, line: int,
-                text: str, loose: bool = False) -> None:
+                text: str) -> None:
         """The words after the command `words[at]` that a runner runs: read as that command's flags when it is a package tool, nothing
         when it is another command (`uv run grep -f patterns.txt x`). The command is a resolved word: an unresolved one is no operand."""
         tail = words[at + 1:]
@@ -887,18 +888,18 @@ class _Reader:
                 found = _loose_inner("", spliced_words, 0)
                 if found is not None:
                     rest = spliced_args if tail_args is not None else None
-                    self._handed(source, spliced_words, rest, found[0], line, text, True)
+                    self._handed(source, spliced_words, rest, found[0], line, text)
                 return
             name = textread.base_name(spliced_words[index])
             tail = spliced_words[index + 1:]
             tail_args = spliced_args[index + 1:] if tail_args is not None else None
         inner = _tool(name, tail)
         if inner is not None:
-            self._tool_words(source, name, inner, tail, tail_args, line, text, loose)
+            self._tool_words(source, name, inner, tail, tail_args, line, text)
         else:  # an unknown command may run a package tool among its words (add-only): the first one named is read
             found = _loose_inner("", tail, 0)
             if found is not None:
-                self._handed(source, tail, tail_args, found[0], line, text, True)
+                self._handed(source, tail, tail_args, found[0], line, text)
 
     def _wrapper_assignments(self, source: textmap.Source, node: Any, line: int, resolve: textread.Resolver) -> None:
         """`env PIP_INDEX_URL=URL pip install x`: a wrapper's own `NAME=value` words are an environment assignment for the command after
@@ -938,7 +939,7 @@ class _Reader:
             self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
     def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
-               args: list[Any] | None = None, own: int = 0, loose: bool = False) -> None:
+               args: list[Any] | None = None, own: int = 0) -> None:
         """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word, and a
         word taken as the value of a flag is never read as a flag itself (K1). A word that holds an expansion has no value, but its
         literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then unresolved, never a pass (S14). The first `own`
@@ -978,8 +979,6 @@ class _Reader:
                 continue
             if tool == "any" and kind == "source" and name in ANY_URL_ONLY and not (value is not None and "://" in value):
                 continue  # `$CMD -f file`, `$CMD --source x`: a flag of another tool unless its value is a URL; its next word is read again
-            if loose and kind == "source" and name in ("-i", "-f") and value is not None and not re.search(r"[/:]", value):
-                continue  # C2: `make pip -f Makefile.ci`: a package tool found only by a word among another command's: a bare file name is no source
             if takes:  # C4: a discarded hit never eats the next word (`$CMD -f --index-url URL`)
                 taken = index + 1
             if kind == "source":
