@@ -90,11 +90,26 @@ def test_P4_a_uv_letter_group_ending_in_m_names_a_module(text):
 
 
 @pytest.mark.parametrize("text", [
-    f"uv venv -ci {MIRROR}\n", "uv add -rreq.txt\n", "uv pip install -e.\n", f"uv pip list -ef {MIRROR}\n",
+    f"uv venv -ci {MIRROR}\n", "uv run -rreq.txt x\n", "uv pip sync -e.\n", f"uv pip list -ef {MIRROR}\n",
 ])
 def test_P4_a_uv_letter_whose_value_depends_on_the_subcommand_is_ambiguous(text):
     assert sh(text) == [2], text
     assert "may name a package source" in reasons(text)[0], text
+
+
+@pytest.mark.parametrize("text", [
+    "uv pip install -e.\n", "uv pip install -e./pkg\n", "uv pip install -rreq.txt -cc.txt\n", "uv -q pip install -e.\n",
+    "uv add -rreq.txt\n", "uv add -cc.txt x\n",
+])
+def test_P4_an_attached_editable_path_is_no_finding(text):
+    """Where the subcommand is known its own help decides: `uv pip install` takes a value after `-e`, `-r` and `-c`, `uv add` after `-r`
+    and `-c` (attached or as the next word)."""
+    assert sh(text) == [], text
+
+
+@pytest.mark.parametrize("text", [f"uv pip install -e. -i {MIRROR}\n", f"uv add -cc.txt -i {MIRROR} x\n", f"uv pip install -e . -f {MIRROR}\n"])
+def test_P4_a_source_flag_after_an_attached_value_is_still_read(text):
+    assert sh(text) == [2], text
 
 
 @pytest.mark.parametrize("text", [

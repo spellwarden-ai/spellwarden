@@ -326,6 +326,10 @@ _SHORT = {
     "pip": (frozenset("qvUIhVylou"), frozenset("rcetdbwCP"), frozenset("if"), False),
     "uv-pip": (frozenset("qvUhVnyl"), frozenset("rcbPCpowt"), frozenset("if"), False),
     "uv": (frozenset("nqvhVUesm"), frozenset("bCPpwt"), frozenset("if"), False),
+    # P4 follow-up: where the subcommand is known, its own help decides (`uv pip install --help`: `-r`, `-e`, `-c` take a value; `uv add
+    # --help`: `-r`, `-c`); a key `tool/subcommand` is read by `_walk` only, every other lookup takes the tool before the `/`
+    "uv-pip/install": (frozenset("qvUhVnyl"), frozenset("rcebPCpowt"), frozenset("if"), False),
+    "uv/add": (frozenset("nqvhVUesm"), frozenset("rcbCPpwt"), frozenset("if"), False),
     "pipx": (frozenset("hvqfe"), frozenset("pr"), frozenset("i"), False),
     "poetry": (frozenset("hqvVn"), frozenset("CP"), frozenset(), True),
     "npm": (frozenset(), frozenset("w"), frozenset(), True),
@@ -488,6 +492,21 @@ def _module(words: list[str | None], end: int) -> tuple[int, str | None, int] | 
     return None
 
 
+def _subcommand(tool: str, words: list[str | None]) -> str:
+    """P4 follow-up: `tool/subcommand` when the letter table of that subcommand is known (`uv pip install`, `uv add`): the word right
+    after `pip`, or uv's command word; `tool` itself when the subcommand cannot be determined, where a letter whose value depends on it
+    stays ambiguous (U)."""
+    if tool not in ("uv", "uv-pip"):
+        return tool
+    at = _uv_command(words)
+    if at is None:
+        return tool
+    if tool == "uv-pip":
+        at += 1
+    key = f"{tool}/{words[at]}" if at < len(words) and words[at] is not None else tool
+    return key if key in _SHORT else tool
+
+
 def _own_words(name: str, tool: str, words: list[str | None]) -> int:
     """The index of the first word that is the package tool's own option or operand: `python -Wignore -m pip install` hands `-Wignore` to
     the interpreter, `uv --quiet pip install` hands `--quiet` to uv (P2). A word before it is not walked as pip's letters; every other
@@ -508,13 +527,14 @@ def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | N
     for a word that belongs to the interpreter in front of `-m pip` (`python -Wignore -m pip`), which is not walked as pip's letters."""
     if len(word) < 2 or word[0] != "-" or word == "--":
         return None
+    short, tool = tool, tool.split("/", 1)[0]  # `uv-pip/install`: the letters of that subcommand, the flags of the tool
     table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
     if not word.startswith("--"):
         if word in table:  # `-Source` of dotnet and nuget, and a bare `-i` or `-f`
             return "source", word, None
         if not grouped:
             return None
-        kind, flag, rest = _walk(tool, word)
+        kind, flag, rest = _walk(short, word)
         return None if kind in ("plain", "unknown") else (kind, flag, rest)
     name, _equals, inline = word.partition("=")
     ambiguous = False
@@ -623,6 +643,7 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
     letter too, see `_variants`); a pattern with `*?[` is matched against the flags of the tool, as a whole or as an abbreviation of a long
     one. A part after a quote or an expansion is any text. None when no flag of the tool fits: `-{q,v}`, `-r*`, `--no-{cache-dir,deps}`
     are no finding."""
+    short, tool = tool, tool.split("/", 1)[0]  # `uv-pip/install`: the letters of that subcommand, the flags of the tool
     raw = textread.text(arg)
     pattern = re.split(r"[$`\"'\\]", raw, maxsplit=1)[0]
     if not _GLOB.search(pattern) and raw != pattern:  # C5: quotes with no glob or expansion inside are removed after the braces: `''{-q,-i}` is `-q -i`
@@ -641,7 +662,7 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
         flags += ["--strict-ssl", "--no-strict-ssl", "--@scope:registry"]
     if tool in ("pipx", "any"):
         flags.append("--pip-args")
-    plain, _valued, source, _lenient = _SHORT.get(tool, (frozenset(), frozenset(), frozenset(), True))
+    plain, _valued, source, _lenient = _SHORT.get(short, (frozenset(), frozenset(), frozenset(), True))
     grouped_flags = [f"-{head}{letter}" for head in ("", *plain, *(a + b for a in plain for b in plain)) for letter in source] \
         if grouped and source else []
     if pattern.startswith("{") and _dash_in_group(pattern):  # K9: a flag made across groups (`{,x}{-,y}-index-url`) is U, whatever the rest holds
@@ -651,7 +672,7 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
         if not word.startswith("-"):
             continue
         if not _GLOB.search(word):
-            hit = _flag(tool, word, grouped)
+            hit = _flag(short, word, grouped)
             if hit is not None and hit[0] != "valued":
                 found = found or hit[1]
                 if hit[1] not in ANY_URL_ONLY:  # for a command of unresolved name those flags count only with a URL: look for a better one
@@ -884,7 +905,7 @@ class _Reader:
             return
         run = _runner(name, tool, words) if tool in RUNNERS else None
         if run is None:
-            self._flags(source, tool, words, line, text, args, _own_words(name, tool, words))
+            self._flags(source, _subcommand(tool, words), words, line, text, args, _own_words(name, tool, words))
             return
         module = _module(words, len(words) if run[0] == "unsure" else run[1]) if name == "uv" else None
         if module is not None:  # C1: `uv run -m pip install -i URL`: the words before `-m` are uv's, the module and the words after it are its
