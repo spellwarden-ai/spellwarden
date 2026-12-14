@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.rules import sends, textlink, textmap, textread
@@ -42,13 +42,19 @@ CHILD_CALLS = frozenset(("run", "call", "check_call", "check_output", "Popen", "
                          "spawnSync", "fork", "execa"))
 SHELL_CALLS = frozenset(("system", "popen", "run", "call", "check_call", "check_output", "Popen", "exec", "execSync", "spawn",
                          "spawnSync", "execFile", "execFileSync", "getoutput", "getstatusoutput"))
+NAMED_READS = frozenset(("get", "setdefault", "pop", "__getitem__", "__contains__"))
 NAMES_BUILTINS = frozenset(("len", "sorted", "list", "set", "tuple", "any", "all", "bool", "min", "max", "sum", "enumerate"))
 PY_ENV = frozenset(("os.environ", "os.environb", "posix.environ", "nt.environ", "nt.environb"))
 PY_PRINT_HEADS = frozenset(("logging", "logger", "log", "LOGGER", "LOG", "_logger", "_log"))
 PY_PRINT = frozenset(("print", "pprint", "pprint.pprint", "pp", "sys.stdout.write", "sys.stderr.write", "sys.exit", "exit", "quit"))
 # calls whose result is the form itself or a copy of it (spec 3.2: one binding), so keeping it in a name is the form kept; any other
-# call that takes the form and is not followed into a function of the file is out of reach, and its result proves nothing
-PY_COPIES = frozenset(("dict", "list", "tuple", "set", "frozenset", "str", "repr", "copy", "deepcopy", "sorted", "vars", "iter", "enumerate"))
+# call that takes the form and is not followed into a function of the file is out of reach, and its result proves nothing. Full
+# names after import resolution (S20): the builtin that the file does not define, and the copy module's two functions
+PY_COPIES = frozenset(("dict", "list", "tuple", "set", "frozenset", "str", "repr", "copy.copy", "copy.deepcopy", "sorted", "vars", "iter",
+                       "enumerate"))
+# the Python calls whose `env=` option is the environment given to a child, and the modules a JavaScript script gets them from (S9)
+PY_PROCESS_TAILS = frozenset(("posix_spawn", "posix_spawnp", "create_subprocess_exec", "create_subprocess_shell"))
+JS_PROCESS_MODULES = frozenset(("child_process", "shelljs", "execa"))
 JS_COPIES = frozenset(("Object.assign", "Object.entries", "Object.values", "Object.keys", "Object.fromEntries", "structuredClone",
                        "Array.from", "String"))
 PY_WRITE = frozenset(("json.dump", "yaml.dump", "yaml.safe_dump", "pickle.dump", "toml.dump", "tomli_w.dump"))
@@ -65,6 +71,19 @@ FILTERS = frozenset(("grep", "rg", "findstr", "Select-String"))
 FILTER_OPTIONS = frozenset(("-i", "-F", "-w", "-n", "-h", "--color", "-SimpleMatch", "-CaseSensitive", "-Pattern", "/i"))
 LITERAL_PATTERN = re.compile(r"^\^?[A-Za-z0-9_]{3,}$")
 _REASONS = {"E1": "high", "U": "medium", "Us": "medium"}
+
+
+@dataclass(frozen=True)
+class Streams:
+    """Where the two output streams of a literal command handed to a process go (spec 3.2, section 25). `stdout` is `captured` (the
+    call returns it: a source of the outer tree, never a print), `discarded` (no sink at all) or `inherited` (the terminal);
+    `stderr` is `print` (inherited), `captured` or `discarded`. An option that is not a literal is read as inherited, so the
+    default is what a call with no knowledge of its options does: it prints."""
+    stdout: str = "inherited"
+    stderr: str = "print"
+
+
+INHERITED = Streams()
 
 
 # --- shared helpers ------------------------------------------------------------------------------------------------------------
@@ -128,7 +147,9 @@ class PythonAdapter(_Metered, textlink.Adapter):
         self.aliases: dict[str, str] = {}
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
-        self.captured: set[tuple[int, int]] = set()  # the literal commands whose output the call returns (spec 3.2)
+        self.streams: dict[tuple[int, int], Streams] = {}  # where the streams of each literal command go (spec 3.2)
+        self.imports: dict[str, str] = {}  # every name an import statement binds, to the full dotted name it stands for (S9, S20)
+        self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, an assignment target
         self._collect()
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._forms()
@@ -140,6 +161,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     def _collect(self) -> None:
         for node in self._each():
+            self._import(node)
             if node.type == "import_statement":
                 for child in textread.kids(node):
                     if child.type == "aliased_import":
@@ -161,6 +183,69 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 name = _field(node, "name")
                 if name is not None:
                     self.functions.setdefault(textread.py_identifier(name), node)
+                    self.defined.add(textread.py_identifier(name))
+            elif node.type == "class_definition":
+                name = _field(node, "name")
+                if name is not None:
+                    self.defined.add(textread.py_identifier(name))
+            elif node.type in ("parameters", "lambda_parameters"):
+                for kid in textread.kids(node):
+                    holder = kid if kid.type == "identifier" else (_field(kid, "name") or next(
+                        (c for c in textread.kids(kid) if c.type == "identifier"), None))
+                    if holder is not None and holder.type == "identifier":
+                        self.defined.add(textread.py_identifier(holder))
+            elif node.type in ("assignment", "augmented_assignment", "for_statement", "for_in_clause", "named_expression"):
+                target = _field(node, "name" if node.type == "named_expression" else "left")
+                held = [target] if target is not None and target.type == "identifier" else \
+                    [kid for kid in textread.kids(target) if kid.type == "identifier"] if target is not None \
+                    and target.type in ("pattern_list", "tuple_pattern", "list_pattern", "tuple", "list") else []
+                self.defined.update(textread.py_identifier(name) for name in held)
+
+    def _import(self, node: Any) -> None:
+        """`self.imports`: `import subprocess as sp` binds `sp` to `subprocess`, `from subprocess import run as r` binds `r` to
+        `subprocess.run`, `from mylib import run` binds `run` to `mylib.run` (a name that is no API of a process)."""
+        if node.type == "import_statement":
+            for child in textread.kids(node):
+                if child.type == "aliased_import" and _field(child, "name") is not None and _field(child, "alias") is not None:
+                    self.imports[textread.py_identifier(_field(child, "alias"))] = textread.text(_field(child, "name"))
+        elif node.type == "import_from_statement" and _field(node, "module_name") is not None:
+            module = textread.text(_field(node, "module_name"))
+            for child in textread.kids(node):
+                if child.type == "dotted_name" and child != _field(node, "module_name"):
+                    self.imports[textread.py_identifier(child)] = f"{module}.{textread.text(child)}"
+                elif child.type == "aliased_import" and _field(child, "name") is not None and _field(child, "alias") is not None:
+                    self.imports[textread.py_identifier(_field(child, "alias"))] = f"{module}.{textread.text(_field(child, 'name'))}"
+
+    def callee(self, function: Any) -> str | None:
+        """The full dotted name a call's function stands for after import resolution (`sp.run` is `subprocess.run`, `run` after
+        `from subprocess import run` too), as written when the name is no import and no definition of the file (a builtin, `dict`).
+        None for a function the file defines itself (a def, a class, a parameter, an assignment target) and for anything that is not
+        a chain of names; a name imported from another module resolves to that module's name, which is no process API."""
+        head = function
+        while head is not None and head.type == "attribute":
+            head = _field(head, "object")
+        if head is None or head.type != "identifier":
+            return None
+        name = textread.py_identifier(head)
+        if name in self.defined:
+            return None
+        return textread.py_dotted(function, self.imports)
+
+    def process_api(self, function: Any) -> bool:
+        """Whether the call's function is a real process API: `subprocess.*`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`, asyncio's
+        subprocess calls, or a bare name no import and no definition gives (S9)."""
+        name = self.callee(function) if function is not None else None
+        if name is None:
+            return False
+        head, _, tail = name.rpartition(".")
+        root = name.split(".", 1)[0]
+        if not head:
+            return name in CHILD_CALLS
+        if root in ("subprocess", "commands"):
+            return tail in CHILD_CALLS or tail in ("getoutput", "getstatusoutput")
+        if root in ("os", "posix", "nt"):
+            return tail in CHILD_CALLS or tail in PY_PROCESS_TAILS
+        return root == "asyncio" and tail in PY_PROCESS_TAILS
 
     # -- forms
     def _value_nodes(self) -> Iterator[tuple[Any, str]]:
@@ -228,7 +313,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                     and textread.text(_field(parent, "name")) == "env":
                 call = parent.parent.parent if parent.parent is not None else None
                 function = _field(call, "function") if call is not None and call.type == "call" else None
-                if function is not None and (self.dotted(function) or "").rsplit(".", 1)[-1] in CHILD_CALLS:
+                if function is not None and self.process_api(function):
                     return "whole", "child_env", node
         parent = node.parent
         if parent is None:
@@ -238,11 +323,11 @@ class PythonAdapter(_Metered, textlink.Adapter):
             call = parent.parent if parent.parent is not None and parent.parent.type == "call" \
                 and _field(parent.parent, "function") == parent else None
             value = call if call is not None else parent
-            if attribute in ("items", "values", "copy", "_data"):
-                return "whole", None, value
+            if attribute in NAMED_READS:  # S10: only a read of one name is a drop; every other attribute is the whole mapping
+                return "whole", "named_variable", value
             if attribute == "keys":
                 return "names", "keys_only", value
-            return "whole", "named_variable", value
+            return "whole", None, value
         if parent.type == "subscript" and _field(parent, "value") == node:
             return "whole", "named_variable", parent
         if parent.type in ("for_statement", "for_in_clause") and _field(parent, "right") == node:
@@ -252,7 +337,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         if parent.type == "argument_list" and parent.parent is not None and parent.parent.type == "call":
             call = parent.parent
             function = _field(call, "function")
-            name = self.dotted(function) if function is not None else None
+            name = self.callee(function) if function is not None else None
             if name in NAMES_BUILTINS:
                 return "names", "keys_only", call
             if function is not None and function.type == "attribute" \
@@ -346,27 +431,42 @@ class PythonAdapter(_Metered, textlink.Adapter):
             value = None if any(word is None for word in words) else command_line(words)  # type: ignore[arg-type]
         if value is not None:
             self.nested.append((call, value))
-            if self._captures(name, arguments):
-                self.captured.add((call.start_byte, call.end_byte))
+            self.streams[(call.start_byte, call.end_byte)] = self._streams(name, arguments)
 
-    def _captures(self, name: str, arguments: Any) -> bool:
-        """A call that returns the command's output (spec 3.2): `check_output`, `getoutput`, `getstatusoutput`, `os.popen`, and `run`
-        or `Popen` with `capture_output=True` or `stdout=PIPE`. The child's output does not reach the terminal."""
+    def _streams(self, name: str, arguments: Any) -> Streams:
+        """Where the streams of a call go (spec 3.2, section 25). Stdout is the call's result for `check_output`, `getoutput`,
+        `getstatusoutput` and `os.popen`, and for `run` or `Popen` with `capture_output=True` or `stdout=PIPE`; `stdout=DEVNULL`
+        is no sink. Stderr is a print unless `stderr` is PIPE or DEVNULL, is STDOUT while stdout does not reach the terminal, or
+        the call captures it (`capture_output=True`, `getoutput`). An option that is not a literal (`**options`, a name) is read as not
+        captured: it is absent here."""
         tail = name.rsplit(".", 1)[-1]
+        kids = textread.kids(arguments)
+        options = {textread.text(_field(kid, "name")): _field(kid, "value") for kid in kids if kid.type == "keyword_argument"}
+
+        def word(key: str) -> str | None:
+            value = options.get(key)
+            return None if value is None else (self.dotted(value) or textread.text(value)).rsplit(".", 1)[-1]
+
+        both = options.get("capture_output") is not None and textread.text(options["capture_output"]) == "True"
         if tail in ("check_output", "getoutput", "getstatusoutput", "popen"):
-            return True
-        if tail not in ("run", "Popen"):
-            return False
-        for kid in textread.kids(arguments):
-            key, value = (_field(kid, "name"), _field(kid, "value")) if kid.type == "keyword_argument" else (None, None)
-            if key is None or value is None:
-                continue
-            word = textread.text(key)
-            if word == "capture_output" and textread.text(value) == "True":
-                return True
-            if word == "stdout" and (self.dotted(value) or textread.text(value)).rsplit(".", 1)[-1] == "PIPE":
-                return True
-        return False
+            out = "captured"
+        elif tail not in ("run", "Popen", "call", "check_call"):
+            out = "inherited"
+        elif both or (tail in ("run", "Popen") and word("stdout") == "PIPE"):
+            out = "captured"
+        else:
+            out = "discarded" if word("stdout") == "DEVNULL" else "inherited"
+        if tail in ("getoutput", "getstatusoutput") or both:
+            err = "captured"
+        elif word("stderr") == "PIPE":
+            err = "captured"
+        elif word("stderr") == "DEVNULL":
+            err = "discarded"
+        elif word("stderr") == "STDOUT":
+            err = {"captured": "captured", "discarded": "discarded"}.get(out, "print")
+        else:
+            err = "print"
+        return Streams(out, err)
 
     # -- links
     def refs_in(self, node: Any) -> frozenset[str]:
@@ -413,8 +513,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 followed = self._param(parent.parent, child)
                 found.extend(followed)
                 function = _field(parent.parent, "function")
-                callee = (self.dotted(function) or "") if function is not None else ""
-                if not followed and callee.rsplit(".", 1)[-1] not in PY_COPIES:
+                callee = (self.callee(function) or "") if function is not None else ""
+                if not followed and callee not in PY_COPIES:
                     passed = True
             child = parent
         return found
@@ -478,7 +578,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 shape = "child_env"
             elif parent.type == "subscript" and _field(parent, "value") == node:
                 shape = "named_variable"
-            elif parent.type == "attribute" and textread.text(_field(parent, "attribute")) in ("get", "setdefault", "pop"):
+            elif parent.type == "attribute" and textread.text(_field(parent, "attribute")) in NAMED_READS:
                 shape = "named_variable"
             elif parent.type == "comparison_operator":
                 shape = "named_variable"
@@ -494,7 +594,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                     and textread.text(_field(parent, "name")) == "env":
                 call = parent.parent.parent if parent.parent is not None else None
                 function = _field(call, "function") if call is not None and call.type == "call" else None
-                return function is not None and (self.dotted(function) or "").rsplit(".", 1)[-1] in CHILD_CALLS
+                return function is not None and self.process_api(function)
         return False
 
     def narrowing(self, form: Form, sink: Sink) -> str | None:
@@ -584,10 +684,13 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
-        self.captured: set[tuple[int, int]] = set()  # see PythonAdapter
+        self.streams: dict[tuple[int, int], Streams] = {}  # see PythonAdapter
+        self.imports: dict[str, str] = {}  # the names an import or a `require` binds, to the module and name they stand for (S9)
+        self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a variable
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
         for node in self._each():
+            self._bound(node)
             if node.type == "import_statement":
                 self._import(node)
             elif node.type == "variable_declarator":
@@ -601,6 +704,97 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 self.functions.setdefault(textread.js_identifier(_field(node, "name")), _field(node, "value"))
         self._forms()
         self._sinks()
+
+    @staticmethod
+    def _module(node: Any | None) -> str | None:
+        """The module a string names, without the `node:` prefix; None when the node is not a plain string."""
+        value = textread.js_string(node) if node is not None else None
+        return None if value is None else value.removeprefix("node:")
+
+    def _require_of(self, node: Any | None) -> str | None:
+        """The module of `require("m")`, None for any other expression."""
+        if node is None or node.type != "call_expression" or _field(node, "function") is None \
+                or textread.text(_field(node, "function")) != "require":
+            return None
+        arguments = textread.kids(_field(node, "arguments")) if _field(node, "arguments") is not None else []
+        return self._module(arguments[0]) if len(arguments) == 1 else None
+
+    def _bound(self, node: Any) -> None:
+        """`self.imports` and `self.defined` (S9): what each name of the file stands for. `import cp from "child_process"`, `import
+        { execSync as ex } from "node:child_process"`, `const cp = require("child_process")` and `const { spawn: s } = require(...)`
+        are imports; a function, a class, a parameter and any other declarator define their names."""
+        kind = node.type
+        if kind == "import_statement":
+            module = self._module(_field(node, "source"))
+            for inner in self._walk(node):
+                if inner.type == "import_specifier" and _field(inner, "name") is not None:
+                    local = _field(inner, "alias") or _field(inner, "name")
+                    self.imports[textread.js_identifier(local)] = f"{module}.{textread.js_identifier(_field(inner, 'name'))}"
+                elif inner.type == "identifier" and inner.parent is not None and inner.parent.type in ("import_clause", "namespace_import"):
+                    self.imports[textread.js_identifier(inner)] = module or ""
+        elif kind in ("function_declaration", "generator_function_declaration", "class_declaration"):
+            name = _field(node, "name")
+            if name is not None:
+                self.defined.add(textread.js_identifier(name))
+        elif kind in ("formal_parameters", "required_parameter", "optional_parameter"):
+            for inner in self._walk(node):
+                if inner.type in ("identifier", "shorthand_property_identifier_pattern"):
+                    self.defined.add(textread.js_identifier(inner))
+        elif kind == "arrow_function" and _field(node, "parameter") is not None:
+            self.defined.add(textread.js_identifier(_field(node, "parameter")))
+        elif kind == "variable_declarator":
+            name, value = _field(node, "name"), _field(node, "value")
+            module = self._require_of(value)
+            if name is not None and module is not None and name.type == "identifier":
+                self.imports[textread.js_identifier(name)] = module
+            elif name is not None and module is not None and name.type == "object_pattern":
+                for pair in textread.kids(name):
+                    if pair.type == "shorthand_property_identifier_pattern":
+                        self.imports[textread.js_identifier(pair)] = f"{module}.{textread.js_identifier(pair)}"
+                    elif pair.type == "pair_pattern" and _field(pair, "key") is not None and _field(pair, "value") is not None:
+                        self.imports[textread.js_identifier(_field(pair, "value"))] = \
+                            f"{module}.{textread.js_identifier(_field(pair, 'key'))}"
+            elif name is not None:
+                self.defined.update(textread.js_identifier(inner) for inner in self._walk(name)
+                                    if inner.type in ("identifier", "shorthand_property_identifier_pattern"))
+
+    def callee(self, function: Any) -> str | None:
+        """The full dotted name a call's function stands for after import resolution (`cp.spawn` is `child_process.spawn` after
+        `const cp = require("child_process")`), as written when no import and no definition of the file gives the name. None for a
+        function the file defines itself and for anything that is not a chain of names."""
+        parts: list[str] = []
+        head = function
+        while head is not None and head.type in ("member_expression", "subscript_expression"):
+            if head.type == "member_expression":
+                prop = _field(head, "property")
+                value = textread.js_identifier(prop) if prop is not None else None
+            else:
+                index = _field(head, "index")
+                value = textread.js_string(index) if index is not None else None
+            if value is None:
+                return None
+            parts.append(value)
+            head = _field(head, "object")
+        if head is None or head.type != "identifier":
+            return None
+        name = textread.js_identifier(head)
+        if name in self.defined or name in self.functions:
+            return None
+        return ".".join([self.imports.get(name, name), *reversed(parts)])
+
+    def process_api(self, function: Any) -> bool:
+        """Whether the call's function is a real process API: `child_process.*`, `execa`, `shelljs`, or a bare name or a `cp.` that no
+        import and no definition gives (S9)."""
+        name = self.callee(function) if function is not None else None
+        if name is None:
+            return False
+        head, _, tail = name.rpartition(".")
+        root = name.split(".", 1)[0]
+        if not head:
+            return name in CHILD_CALLS
+        if root == "execa":
+            return True
+        return (root in JS_PROCESS_MODULES or root == "cp") and tail in CHILD_CALLS
 
     @staticmethod
     def _process_module(node: Any) -> bool:
@@ -717,12 +911,17 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 if key is not None and (textread.js_identifier(key) if key.type != "string" else textread.js_string(key)) == "env":
                     call = next((a for a in textread.ancestors(parent) if a.type == "call_expression"), None)
                     function = _field(call, "function") if call is not None else None
-                    if function is not None and (self.dotted(function) or "").rsplit(".", 1)[-1] in CHILD_CALLS:
+                    if function is not None and self.process_api(function):
                         return "whole", "child_env", node
         parent = node.parent
         if parent is None:
             return "whole", None, node
         if parent.type == "member_expression" and _field(parent, "object") == node:
+            prop = _field(parent, "property")
+            if prop is not None and textread.js_identifier(prop) == "valueOf":  # S10: `valueOf()` returns the environment object itself
+                call = parent.parent if parent.parent is not None and parent.parent.type == "call_expression" \
+                    and _field(parent.parent, "function") == parent else None
+                return "whole", None, call if call is not None else parent
             return "whole", "named_variable", parent
         if parent.type == "subscript_expression" and _field(parent, "object") == node:
             return "whole", "named_variable", parent
@@ -819,10 +1018,62 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             value = None if any(word is None for word in words) else command_line(words)  # type: ignore[arg-type]
         if value is not None:
             self.nested.append((call, value))
-            # `execSync` and `execFileSync` return the output (spec 3.2), unless `stdio: 'inherit'` gives it to the terminal
-            if name.rsplit(".", 1)[-1] in ("execSync", "execFileSync") \
-                    and not any("inherit" in textread.text(argument) for argument in arguments[1:]):
-                self.captured.add((call.start_byte, call.end_byte))
+            self.streams[(call.start_byte, call.end_byte)] = self._streams(call, name, arguments)
+
+    def _streams(self, call: Any, name: str, arguments: list[Any]) -> Streams:
+        """Where the streams of a Node call go (spec 3.2, section 25). `exec` and `execFile` buffer both: their stdout is the
+        call's result and their stderr is captured when a callback takes it, a print otherwise. `execSync`, `execFileSync`, `spawn`
+        and `spawnSync` follow their `stdio` option: absent, or a literal object that gives none, means a piped stdout (and a stderr
+        the synchronous calls inherit, the asynchronous ones pipe); `'pipe'` or `'ignore'`, or an array whose element 1 is one of
+        them, is captured or discarded; anything else (`'inherit'`, a number, `process.stdout`, a name, a spread, options that are
+        not an object literal) is not captured. `shelljs.exec` echoes the output unless it is silent: not captured."""
+        function = _field(call, "function")
+        callee = (self.callee(function) if function is not None else None) or name
+        tail = callee.rsplit(".", 1)[-1]
+        if callee.split(".", 1)[0] == "shelljs":
+            return INHERITED
+        rest = arguments[1:]
+        callback = bool(rest) and (rest[-1].type in ("arrow_function", "function_expression", "function")
+                                   or (rest[-1].type == "identifier" and textread.js_identifier(rest[-1]) in self.functions))
+        if tail in ("exec", "execFile"):
+            return Streams("captured", "captured" if callback else "print")
+        fallback = "print" if tail in ("execSync", "execFileSync") else "captured"  # what the stderr of no stdio option does
+        options: Any = None  # the options argument; None when the call has none
+        if tail == "execSync":
+            options = rest[0] if rest else None
+        elif rest and rest[0].type == "array":
+            options = rest[1] if len(rest) > 1 else None
+        elif rest and rest[0].type == "object":
+            options = rest[0]
+        elif rest and rest[0].type in ("arrow_function", "function_expression", "function"):
+            options = None
+        elif rest:
+            return INHERITED  # `spawn(cmd, args)` with a name for the arguments: the options are not read
+        if options is None:
+            return Streams("captured", fallback)
+        if options.type != "object":
+            return INHERITED
+        stdio = None
+        for pair in textread.kids(options):
+            if pair.type == "pair":
+                key = _field(pair, "key")
+                if key is not None and (textread.js_identifier(key) if key.type != "string" else textread.js_string(key)) == "stdio":
+                    stdio = _field(pair, "value")
+            elif pair.type in ("spread_element", "shorthand_property_identifier") and (
+                    pair.type == "spread_element" or textread.js_identifier(pair) == "stdio"):
+                return INHERITED
+        if stdio is None:
+            return Streams("captured", fallback)
+        if stdio.type == "array":
+            items = textread.kids(stdio)
+            if any(item.type == "spread_element" for item in items):
+                return INHERITED
+            fds = [textread.js_string(items[i]) if i < len(items) else None for i in (1, 2)]
+        else:
+            fds = [textread.js_string(stdio)] * 2
+        out = {"pipe": "captured", "ignore": "discarded"}.get(fds[0] or "", "inherited")
+        err = {"pipe": "captured", "ignore": "discarded"}.get(fds[1] or "", "print")
+        return Streams(out, err)
 
     def refs_in(self, node: Any) -> frozenset[str]:
         return frozenset(textread.js_identifier(n) for n in self._walk(node)
@@ -928,11 +1179,14 @@ class ShellAdapter(_Metered, textlink.Adapter):
 
     lang = "bash"
 
-    def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), captured: bool = False) -> None:
+    def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), streams: Streams = INHERITED) -> None:
         super().__init__(root)
         self._meter, self._where = meter, path
-        self.captured: set[tuple[int, int]] = set()  # no call of a shell text is read as one that returns output
-        self._top = "captured" if captured else "print"  # where the output of a top-level command goes: a captured text has no terminal
+        self.streams: dict[tuple[int, int], Streams] = {}  # `sh -c`, `bash -c`, `eval`: where the streams of the literal command go
+        # where the output of a top-level command goes: `print` (the terminal), or `captured` or `discarded` when the text is a
+        # literal command of a call whose stdout does not reach the terminal; and what the stderr of the text is
+        self._top = {"captured": "captured", "discarded": "discarded"}.get(streams.stdout, "print")
+        self._err = streams.stderr
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
@@ -990,7 +1244,10 @@ class ShellAdapter(_Metered, textlink.Adapter):
         """`to_null` (spec 3.3): a form whose output is redirected to `/dev/null` and nowhere else."""
         for form in self.forms:
             statement = form.node.parent
-            if form.drop is None and statement is not None and statement.type == "redirected_statement":
+            if form.drop is None and statement is not None and statement.type == "redirected_statement" \
+                    and self._err == "discarded" and self._to_stderr(statement):  # its output goes to the stderr nobody reads
+                form.drop = drop("to_null")
+            elif form.drop is None and statement is not None and statement.type == "redirected_statement":
                 targets = [textread.sh_value(_field(kid, "destination")) for kid in statement.children
                            if kid.type == "file_redirect" and _field(kid, "destination") is not None
                            and not textread.text(next((c for c in kid.children if not c.is_named), kid)).startswith("<")]
@@ -1010,18 +1267,20 @@ class ShellAdapter(_Metered, textlink.Adapter):
         elif cmd.wrapper == "env" and cmd.name != "env":
             # `env NAME=value cmd` runs `cmd`: `env` is a runner and gives the environment to the command, not to a sink
             self.forms.append(Form(node, "whole", drop("runner_env"), "env as a runner"))
+        state = self._state(node)
+        literal = None
         if cmd.name in SHELL_COMMAND_RUNNERS and "-c" in [w for w in cmd.words if w]:
             index = [w for w in cmd.words].index("-c")
             if index + 1 < len(cmd.args):
                 literal = textread.sh_value(cmd.args[index + 1])
-                if literal is not None:
-                    self.nested.append((node, literal))
         elif cmd.name == "eval" and cmd.args:
             literal = " ".join(w for w in cmd.words if w is not None) if all(w is not None for w in cmd.words) else None
-            if literal is not None:
-                self.nested.append((node, literal))
-        state = self._state(node)
-        if state == "print":
+        if literal is not None:
+            self.nested.append((node, literal))
+            # the stdout of a command in a substitution or in a pipeline stage that is not the last goes to the shell, not the terminal
+            if state in ("captured", "piped"):
+                self.streams[(node.start_byte, node.end_byte)] = Streams("captured", self._err)
+        if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
         if cmd.name in SHELL_PRINT:
             self.sinks.append(Sink(node, "print", cmd.name))
@@ -1036,14 +1295,36 @@ class ShellAdapter(_Metered, textlink.Adapter):
         if operator is None or destination is None or textread.text(operator).startswith("<"):
             return
         target = textread.sh_value(destination) or textread.text(destination)
+        if destination.type == "number" and textread.text(operator) == ">&":  # `2>&1`, `>&2`: a descriptor copied, no file is written
+            return
         if target.startswith(("/dev/tcp/", "/dev/udp/")):
             self.sinks.append(Sink(node, "send", "redirect"))
         elif target not in ("/dev/null", "/dev/stderr", "/dev/stdout") and not target.startswith("&"):
             self.sinks.append(Sink(node, "write", "redirect"))
 
+    @staticmethod
+    def _stdout_redirects(statement: Any) -> list[tuple[Any, Any]]:
+        """`(file_redirect, destination)` of each output redirect of a statement that takes stdout: no descriptor, or `1`."""
+        found = []
+        for kid in statement.children:
+            if kid.type != "file_redirect":
+                continue
+            operator = next((c for c in kid.children if not c.is_named), None)
+            descriptor = next((c for c in kid.children if c.type == "file_descriptor"), None)
+            if operator is not None and not textread.text(operator).startswith("<") \
+                    and (descriptor is None or textread.text(descriptor) == "1") and _field(kid, "destination") is not None:
+                found.append((kid, _field(kid, "destination")))
+        return found
+
+    def _to_stderr(self, statement: Any) -> bool:
+        """Whether a redirected statement sends its stdout to stderr: `>&2`, `1>&2`, `> /dev/stderr` (S19)."""
+        return any((destination.type == "number" and textread.text(destination) == "2" and textread.text(
+            next(c for c in redirect.children if not c.is_named)) == ">&") or textread.sh_value(destination) == "/dev/stderr"
+            for redirect, destination in self._stdout_redirects(statement))
+
     def _state(self, node: Any) -> str:
         """Where a command's output goes: `print` (the terminal), `piped` (into a later stage), `captured` (a substitution or an
-        assignment) or `file` (a redirect, judged by `_redirect`)."""
+        assignment), `stderr` (a redirect to the standard error) or `file` (a redirect, judged by `_redirect`)."""
         child = node
         for parent in textread.ancestors(node):
             kind = parent.type
@@ -1052,6 +1333,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 if stages and stages[-1] != child:
                     return "piped"
             elif kind == "redirected_statement" and _field(parent, "body") == child:
+                if self._to_stderr(parent):
+                    return "stderr"
                 if any(kid.type == "file_redirect" and (lambda o: o is not None and not textread.text(o).startswith("<"))(
                         next((c for c in kid.children if not c.is_named), None)) for kid in parent.children):
                     return "file"
@@ -1181,14 +1464,35 @@ class ShellAdapter(_Metered, textlink.Adapter):
         stages = [kid for kid in textread.kids(pipeline) if kid.type != "|"]
         if form.node not in stages or stages.index(form.node) != len(stages) - 2 or stages[-1] != sink.node:
             return None
-        cmd = self.command(stages[-1]) if stages[-1].type == "command" else None
+        return drop("literal_filter") if self._literal_filter(stages[-1]) else None
+
+    def _literal_filter(self, stage: Any) -> bool:
+        """Whether a pipeline stage is exactly one filter with one literal pattern and only the closed list of options, and no
+        function, alias or `PATH` change of the package may replace the filter (spec 5.4)."""
+        cmd = self.command(stage) if stage.type == "command" else None
         if cmd is None or cmd.name not in FILTERS or cmd.name in self.shadowed or cmd.wrapper:
-            return None
+            return False
         patterns = [w for w in cmd.words if w is not None and not w.startswith("-")]
         options = [w for w in cmd.words if w is not None and w.startswith("-")]
         if len(patterns) != 1 or len(cmd.words) != len(patterns) + len(options) or not LITERAL_PATTERN.match(patterns[0]):
-            return None
-        return drop("literal_filter") if all(o in FILTER_OPTIONS for o in options) else None
+            return False
+        return all(o in FILTER_OPTIONS for o in options)
+
+    def reaches_stdout(self, form: Form) -> bool:
+        """Whether a whole form's output reaches the stdout of the text un-narrowed (r1:F2): no literal filter stands after it in its
+        pipeline, and no redirect of the statement that holds it takes the stdout elsewhere."""
+        self._tick()
+        child = form.node
+        for parent in textread.ancestors(form.node):
+            if parent.type == "pipeline":
+                stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
+                if child in stages and any(self._literal_filter(stage) for stage in stages[stages.index(child) + 1:]) \
+                        and drop("literal_filter"):
+                    return False
+            elif parent.type == "redirected_statement" and _field(parent, "body") == child and self._stdout_redirects(parent):
+                return False
+            child = parent
+        return True
 
 
 # --- the floor and the driver --------------------------------------------------------------------------------------------------
@@ -1288,37 +1592,43 @@ def _stage(meter: Any) -> Iterator[None]:
         meter.stage = previous
 
 
-def _adapter(source: textmap.Source, meter: Any, shadowed: frozenset[str], captured: bool = False) -> textlink.Adapter:
+def _adapter(source: textmap.Source, meter: Any, shadowed: frozenset[str], streams: Streams = INHERITED) -> textlink.Adapter:
     root = source.root
     if source.lang == "python":
         return PythonAdapter(root, meter, source.path)
     if source.lang == "bash":
-        return ShellAdapter(root, meter, source.path, shadowed, captured)
+        return ShellAdapter(root, meter, source.path, shadowed, streams)
     return JavaScriptAdapter(root, meter, source.path)
 
 
 def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, shadowed: frozenset[str], depth: int) -> dict[
-        tuple[int, int], textmap.Source]:
-    """The literal commands whose output the call returns (spec 3.2), read as text that has no terminal. Such a call is a source of
-    the outer tree: when the nested reading is a whole form, the call is a whole form of `adapter`, and the outer links decide
-    where it goes (a print, a write, a send, or nothing). A call whose output is not captured is a print sink of its nested reading."""
-    held: dict[tuple[int, int], textmap.Source] = {}
+        tuple[int, int], tuple[textmap.Source, Streams]]:
+    """The literal commands whose stdout does not reach the terminal (spec 3.2, section 25), read as text that has no terminal on
+    its stdout. A command whose stdout the call returns is a source of the outer tree: when the nested reading holds a whole form that
+    reaches that stdout un-narrowed (no literal filter after it in its pipeline, no redirect, no drop), the call is a whole form of
+    `adapter`, and the outer links decide where it goes (a print, a write, a send, or nothing). A command whose stdout is discarded
+    is no sink and no source. A command whose stdout is inherited is a print sink of its nested reading."""
+    held: dict[tuple[int, int], tuple[textmap.Source, Streams]] = {}
     if depth >= NESTED_DEPTH:
         return held
     for node, literal in adapter.nested:
         key = (node.start_byte, node.end_byte)
-        if key not in getattr(adapter, "captured", ()) or key in held:
+        streams = getattr(adapter, "streams", {}).get(key, INHERITED)
+        if streams.stdout == "inherited" or key in held:
             continue
         inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True)
-        held[key] = inner
-        whole = [form for form in _adapter(inner, meter, shadowed, True).forms if form.kind == "whole" and form.drop is None]
-        if whole:
-            adapter.forms.append(Form(node, "whole", None, whole[0].why))
+        held[key] = (inner, streams)
+        if streams.stdout == "captured":
+            reading = _adapter(inner, meter, shadowed, streams)
+            whole = [form for form in reading.forms if form.kind == "whole" and form.drop is None
+                     and reading.reaches_stdout(form)]  # type: ignore[attr-defined]
+            if whole:
+                adapter.forms.append(Form(node, "whole", None, whole[0].why))
     return held
 
 
 def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holding: set[str], depth: int = 0,
-            outer: int | None = None, returned: bool = False) -> Iterator[Occurrence]:
+            outer: int | None = None, streams: Streams = INHERITED) -> Iterator[Occurrence]:
     """Every occurrence of one source: the forms of its tree linked to its sinks, and the literal commands it hands to a process
     read as sources of their own (one level, spec 3.2). `holding` collects the paths of the files that hold a print, write or
     send sink anywhere (on a tree, in the floor, in an error region, or a literal command handed to a process): spec 3.4 makes an
@@ -1327,7 +1637,8 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         holding.add(source.path)  # the floor is read by line: no sink can be ruled out there
         yield from _floor(source, outer)
         return
-    adapter = _adapter(source, meter, shadowed, returned)
+    returned = streams.stdout != "inherited"  # the text of a call whose stdout is not the terminal's
+    adapter = _adapter(source, meter, shadowed, streams)
     if source._nested is None:
         source._nested = list(getattr(adapter, "nested", []))
     returns = _captured(adapter, source, meter, shadowed, depth)
@@ -1378,9 +1689,10 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
     for node, literal in getattr(adapter, "nested", []):
         if depth < NESTED_DEPTH:
             key = (node.start_byte, node.end_byte)
-            inner = returns.get(key) or textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process",
-                                                       nested=True)
-            yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), key in returns)
+            held = returns.get(key)
+            inner = held[0] if held is not None else textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter,
+                                                                    via="process", nested=True)
+            yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), held[1] if held is not None else INHERITED)
         else:  # a command inside a command is read one level deep only: what lies deeper is reported, never passed (spec 3.4)
             yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(textread.unit_of(adapter.lang, node)),
                              "A literal command inside a literal command is not read:")
