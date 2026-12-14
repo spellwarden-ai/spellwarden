@@ -223,6 +223,24 @@ def test_c_h5_lock_pins_counts_over_200_and_keeps_200_sorted(tmp_path):
     assert cut == ["pins"] and body["upload_truncated_fields"] == ["pins"] and len(body["connected"]["pins"]) == 200
 
 
+def test_c_h5_r0_f6_an_entry_past_the_item_or_identity_rows_is_left_out_counted_and_names_pins(tmp_path):
+    """C-H5 (r0:F6): an entry whose identity is over 512 characters (or whose item is over 1,024) is past the rows of the upload
+    table, so it is left out, never sent cut; it is counted, so the body names `pins` in `upload_truncated_fields`."""
+    from conftest import write_tree
+
+    named = "n" * 1100  # the item `.mcp.json#nnn...` is over 1,024 characters
+    servers = {"short": {"command": "npx", "args": ["-y", "@sw-fixture/short@1.0.0"]},
+               "long": {"command": "npx", "args": ["-y", "@sw-fixture/" + "l" * 600 + "@1.0.0"]},  # an identity over 512
+               named: {"command": "npx", "args": ["-y", "@sw-fixture/named@1.0.0"]}}
+    write_tree(tmp_path, {".mcp.json": json.dumps({"mcpServers": servers}),
+                          ".spellwarden/lock.json": support.lock_text(*(support.pin_item(f".mcp.json#{name}") for name in servers))})
+    entries, total = connected.lock_pins(str(tmp_path), found_with(tmp_path))
+    assert [entry["item"] for entry in entries] == [".mcp.json#short"] and total == 3
+    assert all(len(entry["launch_identity"]) <= 512 and len(entry["command_identity"]) <= 512 for entry in entries)
+    body, _, cut = connected.reduce_report(report_dict(), LIMITS, pins=(entries, total))
+    assert cut == ["pins"] and body["upload_truncated_fields"] == ["pins"] and len(body["connected"]["pins"]) == 1
+
+
 def test_c_h5_over_the_byte_budget_the_pins_go_whole_before_the_items_and_are_named():
     pin = {"item": support.ITEM, "command_identity": "c", "launch_identity": "l", "pin": support.pin_item()}
     items = [{"kind": "skill", "path": f"s{n}", "name": "s", "plugin": None} for n in range(40)]

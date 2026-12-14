@@ -818,6 +818,7 @@ AGENT_FIELDS = ("item", "source", "status", "skip_reason", "fail_reason", "card_
 AGENTS_MAX = 200
 # 1.34.0 (engine 1.34.0 spec 12.2 E5): the stdio pins of the lock a connected run sends, at most this many
 PINS_MAX = 200
+PIN_ITEM_MAX, PIN_IDENTITY_MAX = 1024, 512  # the rows of `connected.pins[].item` and its two identities (r0:F6)
 PATH_MAX = 1024              # a notice or error `path` in the body (spec 12.1); `null` when longer
 # 1.34.0 (spec 12.2 E2): the longest value of each string member of `report.findings[].advisory`, the rows of the shared table; a
 # longer value is cut here so a record with a very long package name never makes the whole upload refused
@@ -944,7 +945,9 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
     is `{item, command_identity, launch_identity, pin}` for each pin of format 2 with `definitions` whose item is a stdio server
     of a judged document or framework declaration and whose launch has a command identity; `launch_identity` is the identity of
     the same command without the configuration's `env` (all the guard can compute), `pin` the lock's item unchanged. Sorted by
-    item; at most `PINS_MAX` entries, `total` counts all of them. An absent lock file is a lock that holds no pins: `([], 0)`."""
+    item; at most `PINS_MAX` entries, `total` counts all of them. An absent lock file is a lock that holds no pins: `([], 0)`.
+    An entry whose item is over `PIN_ITEM_MAX` characters or an identity over `PIN_IDENTITY_MAX` (past the rows of the upload
+    table, so the server would refuse the body) is left out and counted in `total`, so the upload names `pins` as cut (r0:F6)."""
     try:
         stored = lockread.read_lock(root, read)
     except lockread.LockUnreadable:
@@ -955,6 +958,7 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
                if document.error in (None, "truncated") for server in document.servers
                if server.transport == "stdio" and server.command is not None}
     entries = []
+    too_long = 0
     for item in stored["items"]:
         server = servers.get(item["path"]) if item["kind"] == lockread.PIN_KIND else None
         if server is None:
@@ -963,9 +967,12 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
         command = ident.command_identity(server.command, server.args, server.env).identity
         launch = ident.command_identity(server.command, server.args, {}).identity
         if pin.format == 2 and pin.definitions is not None and command is not None and launch is not None:
+            if len(item["path"]) > PIN_ITEM_MAX or len(command) > PIN_IDENTITY_MAX or len(launch) > PIN_IDENTITY_MAX:
+                too_long += 1
+                continue
             entries.append({"item": item["path"], "command_identity": command, "launch_identity": launch, "pin": item})
     entries.sort(key=lambda entry: entry["item"])
-    return entries[:PINS_MAX], len(entries)
+    return entries[:PINS_MAX], len(entries) + too_long
 
 
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
