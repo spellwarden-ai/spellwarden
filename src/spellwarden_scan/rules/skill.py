@@ -328,8 +328,20 @@ def _hieroglyph(char: str) -> bool:
     return unicodedata.name(char, "").startswith("EGYPTIAN HIEROGLYPH")
 
 
+# Arabic-script letters that never join the letter after them (Unicode Joining_Type R or U in the Arabic blocks used by Arabic,
+# Persian, Urdu and Kurdish text): a ZWNJ or ZWJ right after one changes nothing on screen, so it shapes nothing and can hide data
+# (session decision, 14 December 2026, after the `crowded` rule was withdrawn).
+_ARABIC_NON_LEFT_JOINING = frozenset(
+    "\u0621\u0622\u0623\u0624\u0625\u0627\u0629\u062f\u0630\u0631\u0632\u0648\u0671\u0672\u0673\u0675\u0676\u0677"
+    + "".join(chr(c) for c in range(0x0688, 0x069A))
+    + "\u06c0\u06c3\u06c4\u06c5\u06c6\u06c7\u06c8\u06c9\u06ca\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef"
+    + "\u08aa\u08ab\u08ac\u08ae\u08b1\u08b2\u08b9")
+
+
 def _shapes(char: str, before: str, after: str) -> bool:
     if char in "\u200c\u200d":
+        if before in _ARABIC_NON_LEFT_JOINING:
+            return False   # no join to break or force: an invisible character with no effect is `stray`
         return _letter_of(before, _JOINING) and _letter_of(after, _JOINING)
     if char == "\u200b":
         return _letter_of(before, _SPACELESS) and _letter_of(after, _SPACELESS)

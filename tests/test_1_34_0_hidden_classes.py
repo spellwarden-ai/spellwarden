@@ -216,3 +216,12 @@ def test_c_b1_a_mixed_line_whose_zwnj_is_no_longer_reported_keeps_the_fingerprin
     finding = next(f for f in result.findings if f.rule_id == "SW-SKL-002")
     assert finding.severity == "medium" and finding.evidence == "U+200B ZERO WIDTH SPACE (stray)"
     assert finding.fingerprint == fingerprint("SW-SKL-002", "docs/notes.md", skill.code_point_names("\u200c\u200b"))
+
+def test_c_b1_a_joiner_after_an_arabic_letter_that_never_joins_onward_shapes_nothing_so_it_is_stray():
+    """Session decision of 14 December 2026: a ZWNJ or ZWJ right after an Arabic-script letter that never joins the next letter
+    (alef, dal, reh, waw and the like) changes nothing on screen, so it is `stray` (medium); between two letters that join it
+    breaks or forces a visible join and stays `shapes`."""
+    for joiner in ("\u200c", "\u200d"):
+        found = findings_of(clean("docs/notes.md", "\u0631" + joiner + "\u0628"), "docs/notes.md")
+        assert [(line, severity) for line, severity, _ in found] == [(2, "medium")]
+    assert findings_of(clean("docs/notes.md", "\u0628\u200c\u0628"), "docs/notes.md") == []
