@@ -43,6 +43,12 @@ CHILD_CALLS = frozenset(("run", "call", "check_call", "check_output", "Popen", "
 SHELL_CALLS = frozenset(("system", "popen", "run", "call", "check_call", "check_output", "Popen", "exec", "execSync", "spawn",
                          "spawnSync", "execFile", "execFileSync", "getoutput", "getstatusoutput"))
 NAMED_READS = frozenset(("get", "setdefault", "pop", "__getitem__", "__contains__"))
+# the environment's methods that change it and give nothing back (X13): called, they read no value, so they are no form
+MUTATING_METHODS = frozenset(("update", "clear", "__setitem__", "__delitem__"))
+# the modules whose `from M import *` is read as subprocess's or os's own names; any other module may bind a bare name (X8)
+WILDCARD_PROCESS_MODULES = frozenset(("subprocess", "os"))
+# the modules whose plain import the reader needs by name to resolve what a call stands for (`subprocess.run`, `copy.copy`)
+MODULE_HEADS = frozenset(("subprocess", "os", "posix", "nt", "commands", "asyncio", "copy"))
 NAMES_BUILTINS = frozenset(("len", "sorted", "list", "set", "tuple", "any", "all", "bool", "min", "max", "sum", "enumerate"))
 PY_ENV = frozenset(("os.environ", "os.environb", "posix.environ", "nt.environ", "nt.environb"))
 PY_PRINT_HEADS = frozenset(("logging", "logger", "log", "LOGGER", "LOG", "_logger", "_log"))
@@ -70,7 +76,12 @@ JS_WRITE = frozenset(("Bun.write", "Deno.writeTextFile", "Deno.writeFile"))
 JS_SEND_FUNCS = frozenset(("axios.post", "axios.put", "axios.patch", "navigator.sendBeacon", "axios"))
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
 SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh"))
+# the names `_form_of` can read a whole form from (a command whose name the reader cannot resolve is tried under each word)
+_FORM_NAMES = frozenset(("printenv", "env", "export", "declare", "typeset", "set", "compgen"))
 FILTERS = frozenset(("grep", "rg", "findstr", "Select-String"))
+# the stages that pass the lines of a pipeline on whole (X6): a literal filter behind them still narrows the output; behind any
+# other stage (`base64`, `tr`, `sed`, `cut`) it does not
+LINE_KEEPERS = frozenset(("grep", "head", "tail", "sort", "uniq", "cat"))
 FILTER_OPTIONS = frozenset(("-i", "-F", "-w", "-n", "-h", "--color", "-SimpleMatch", "-CaseSensitive", "-Pattern", "/i"))
 LITERAL_PATTERN = re.compile(r"^\^?[A-Za-z0-9_]{3,}$")
 _REASONS = {"E1": "high", "U": "medium", "Us": "medium"}
@@ -103,6 +114,12 @@ class CallForm(Form):
     of a spawned process) is the whole form, and whatever the outer tree does with it links as it would for the environment itself.
     A use of a name bound to it is never a named read (`child.stdout`, `out.toString()` read the value, not one variable): where it
     cannot be followed it is reported toward U, never dropped (X3, X4)."""
+
+
+@dataclass
+class DoubtfulSink(Sink):
+    """A print or a write of a command whose name the reader cannot resolve (an unknown wrapper option, an expansion in the name
+    position, X2): the command may print nothing at all, so a form linked only to it is never high (U), and never dropped."""
 
 
 # --- shared helpers ------------------------------------------------------------------------------------------------------------
@@ -168,7 +185,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
         self.nested: list[tuple[Any, str]] = []
         self.streams: dict[tuple[int, int], Streams] = {}  # where the streams of each literal command go (spec 3.2)
         self.imports: dict[str, str] = {}  # every name an import statement binds, to the full dotted name it stands for (S9, S20)
-        self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, an assignment target
+        self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a binding of any kind
+        self.wildcards: set[str] = set()  # the modules of every `from M import *` (X8)
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._collect()
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
@@ -184,12 +202,18 @@ class PythonAdapter(_Metered, textlink.Adapter):
             self._import(node)
             if node.type == "import_statement":
                 for child in textread.kids(node):
-                    if child.type == "aliased_import":
+                    if child.type == "dotted_name":  # `import run` binds `run`, `import a.b` binds `a` (X8)
+                        head = textread.text(child).split(".", 1)[0].strip()
+                        if head not in MODULE_HEADS:
+                            self.defined.add(head)
+                    elif child.type == "aliased_import":
                         name, alias = _field(child, "name"), _field(child, "alias")
                         if name is not None and alias is not None and textread.text(name) in ("os", "posix", "nt"):
                             self.aliases[textread.py_identifier(alias)] = textread.text(name)
             elif node.type == "import_from_statement":
                 module = _field(node, "module_name")
+                if module is not None and any(kid.type == "wildcard_import" for kid in textread.kids(node)):
+                    self.wildcards.add(textread.text(module))
                 if module is None or textread.text(module) not in ("os", "posix", "nt"):
                     continue
                 for child in textread.kids(node):
@@ -214,6 +238,10 @@ class PythonAdapter(_Metered, textlink.Adapter):
                         (c for c in textread.kids(kid) if c.type == "identifier"), None))
                     if holder is not None and holder.type == "identifier":
                         self.defined.add(textread.py_identifier(holder))
+            elif node.type == "as_pattern_target":  # `with open(f) as run`, `except E as run` (X8)
+                self.defined.update(textread.py_identifier(kid) for kid in self._targets(node))
+            elif node.type == "global_statement":
+                self.defined.update(textread.py_identifier(kid) for kid in textread.kids(node) if kid.type == "identifier")
             elif node.type in ("assignment", "augmented_assignment", "for_statement", "for_in_clause", "named_expression"):
                 target = _field(node, "name" if node.type == "named_expression" else "left")
                 held = [target] if target is not None and target.type == "identifier" else \
@@ -236,11 +264,23 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 elif child.type == "aliased_import" and _field(child, "name") is not None and _field(child, "alias") is not None:
                     self.imports[textread.py_identifier(_field(child, "alias"))] = f"{module}.{textread.text(_field(child, 'name'))}"
 
+    def _targets(self, target: Any) -> Iterator[Any]:
+        """The names a binding target holds: the identifier itself, or those of a tuple or list; an attribute or subscript target
+        binds no name."""
+        pending = [target]
+        while pending:
+            current = pending.pop()
+            if current.type == "identifier":
+                yield current
+            elif current.type in ("as_pattern_target", "tuple", "list", "pattern_list", "tuple_pattern", "list_pattern",
+                                  "list_splat_pattern", "parenthesized_expression"):
+                pending.extend(textread.kids(current))
+
     def callee(self, function: Any) -> str | None:
         """The full dotted name a call's function stands for after import resolution (`sp.run` is `subprocess.run`, `run` after
         `from subprocess import run` too), as written when the name is no import and no definition of the file (a builtin, `dict`).
-        None for a function the file defines itself (a def, a class, a parameter, an assignment target) and for anything that is not
-        a chain of names; a name imported from another module resolves to that module's name, which is no process API."""
+        None for a function the file defines itself (a def, a class, a parameter, a binding of any kind), for a bare name a wildcard
+        import of another module may bind (X8) and for anything that is not a chain of names; a name imported from another module resolves to that module's name, which is no process API."""
         head = function
         while head is not None and head.type == "attribute":
             head = _field(head, "object")
@@ -249,6 +289,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
         name = textread.py_identifier(head)
         if name in self.defined:
             return None
+        if head is function and name not in self.imports and not self.wildcards <= WILDCARD_PROCESS_MODULES:
+            return None  # a bare name that `from M import *` may have bound is no API of subprocess or os (X8)
         return textread.py_dotted(function, self.imports)
 
     def process_api(self, function: Any) -> bool:
@@ -306,6 +348,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
     def _forms(self) -> None:
         indexed: list[Any] = []
         for node, why in self._value_nodes():
+            if self._mutation(node):
+                continue
             kind, shape, value = self._classify(node)
             if kind == "names":
                 self._names(value)
@@ -322,6 +366,20 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 function = _field(node, "function")
                 if function is not None and self.dotted(function) in ("os.getenv", "posix.getenv", "nt.getenv", "os.environ.get"):
                     self.forms.append(Form(node, "whole", None, "the environment read by each key"))
+
+    def _mutation(self, node: Any) -> bool:
+        """Whether the environment at `node` is only the object of a call that changes it and reads no value (X13): `update`,
+        `clear`, `__setitem__`, `__delitem__`, and `popitem` whose result is unused. The method itself, named and not called
+        (`print(os.environ.update)`), is not this: the repr of a bound method holds the mapping. A `pop` or a `setdefault` is a
+        named read (`named_variable`)."""
+        method = node.parent
+        if method is None or method.type != "attribute" or _field(method, "object") != node:
+            return False
+        call = method.parent
+        if call is None or call.type != "call" or _field(call, "function") != method:
+            return False
+        name = textread.text(_field(method, "attribute"))
+        return name in MUTATING_METHODS or (name == "popitem" and call.parent is not None and call.parent.type == "expression_statement")
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         """`(kind, drop, value node)` of an environment value: the expression that is the form (a method call, a builtin call),
@@ -1363,6 +1421,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
+        self.doubtful: set[tuple[int, int]] = set()  # the nested commands read behind a name the reader cannot resolve (X2)
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._captured: dict[int, str] = {}
         self._routing: dict[int, tuple[dict[int, str], dict[int, tuple[str, str]]]] = {}
@@ -1370,9 +1429,16 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self._net_fds = frozenset(int(number) for number in _NET_FD.findall(text))  # descriptors the text opens on the network (X1)
         self._net_named = _NET_NAMED_FD.search(text) is not None  # `exec {fd}<>/dev/tcp/...`: a descriptor chosen at run time
         self._holder: dict[int, Any] = {}  # the node that holds each redirect, read going down: `node.parent` walks up from the root
+        self._proc_holders: set[int] = set()  # the holders of a redirect that reads `/proc/.../environ`, found once going down
         for node in self._each():
             if node.type in _REDIRECT_HOLDERS:
-                self._holder.update((kid.id, node) for kid in node.children if kid.type == "file_redirect")
+                for kid in node.children:
+                    if kid.type == "file_redirect":
+                        self._holder[kid.id] = node
+                        destination = _field(kid, "destination")
+                        if destination is not None and PROC_ENVIRON.match(textread.sh_value(destination) or ""):
+                            body = _field(node, "body") if node.type == "redirected_statement" else None
+                            self._proc_holders.update((node.id,) if body is None else (node.id, body.id))  # and the command it holds
             if node.type in ("command", "declaration_command"):
                 self._command(node)
             elif node.type == "file_redirect":
@@ -1412,13 +1478,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
 
     def _proc_redirect(self, node: Any) -> bool:
         """A redirect that reads `/proc/.../environ`, on the command or on the statement that holds it."""
-        holders = [node] + ([node.parent] if node.parent is not None and node.parent.type == "redirected_statement" else [])
-        for holder in holders:
-            for kid in holder.children:
-                destination = _field(kid, "destination") if kid.type == "file_redirect" else None
-                if destination is not None and PROC_ENVIRON.match(textread.sh_value(destination) or ""):
-                    return True
-        return False
+        return node.id in self._proc_holders
 
     def _nulls(self) -> None:
         """`to_null` (spec 3.3): a form whose output, once the redirects of its statement are applied left to right, ends in
@@ -1432,10 +1492,10 @@ class ShellAdapter(_Metered, textlink.Adapter):
 
     def _command(self, node: Any) -> None:
         cmd = self.command(node)
-        if cmd is not None and cmd.unknown:
-            self._unknown(node, cmd)
+        if cmd is None:
             return
-        if cmd is None or cmd.name is None:
+        if cmd.unknown or cmd.name is None:  # X2: a name the reader cannot resolve is still read, toward U
+            self._opaque(node, cmd)
             return
         form = self._form_of(cmd)
         if form is not None:
@@ -1455,10 +1515,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         elif cmd.name == "eval" and cmd.args:
             literal = " ".join(w for w in cmd.words if w is not None) if all(w is not None for w in cmd.words) else None
         if literal is not None:
-            self.nested.append((node, literal))
-            # the stdout of a command in a substitution or in a pipeline stage that is not the last goes to the shell, not the terminal
-            if state in ("captured", "piped"):
-                self.streams[(node.start_byte, node.end_byte)] = Streams("captured", self._err)
+            self._nest(node, literal, state)
         if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
         if cmd.name in SHELL_PRINT:
@@ -1468,26 +1525,66 @@ class ShellAdapter(_Metered, textlink.Adapter):
         if sends.is_send(textread.text(node)):
             self.sinks.append(Sink(node, "send", cmd.name))
 
-    def _unknown(self, node: Any, cmd: Cmd) -> None:
-        """A command behind a wrapper option the reader does not know (r0:F2): when the words that remain hold a whole form, or are
-        an `env` with no command, the form is kept as an uncertain one (U, or Us in a sending file), never dropped."""
-        form = None
-        for index in range(len(cmd.words)):
-            word = cmd.words[index]
-            if word is None or word.startswith("-"):
+    def _nest(self, node: Any, literal: str, state: str, doubtful: bool = False) -> None:
+        """A literal command handed to a shell runner: it is read as a source of its own (one level), and where its stdout goes
+        into the shell (a substitution, a pipeline stage that is not the last) it is the whole call's stream, not the terminal's."""
+        self.nested.append((node, literal))
+        if doubtful:
+            self.doubtful.add((node.start_byte, node.end_byte))
+        if state in ("captured", "piped"):
+            self.streams[(node.start_byte, node.end_byte)] = Streams("captured", self._err)
+
+    def _opaque(self, node: Any, cmd: Cmd) -> None:
+        """A command whose name the reader cannot resolve: behind a wrapper option it does not know (`sudo --zzz ...`, r0:F2), or
+        an expansion in the name position (`$X ...`, X2). What remains of it is still read, and never passed over:
+        - the words that follow are tried as commands for a whole environment form, which is kept as an uncertain one (U, or Us
+          in a sending file), and a shell runner among them (`sh -c`, `bash -c`, `eval`) hands its literal command to the nested
+          reading, which reports toward U for the same reason;
+        - the sinks of the node are found as for any command: a send is whatever its text says it is, a print or a write is
+          doubtful (it may be a command that prints nothing), so a form linked only to it is never high."""
+        words, state = cmd.words, self._state(node)
+        literal = self._runner_literal(cmd)
+        found = None
+        for index, word in enumerate(words if literal is None else ()):  # the words of a runner's command are read as its own text
+            self._tick()
+            if word is None or word.startswith("-") or textread.base_name(word) not in _FORM_NAMES:
                 continue
-            tail = Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
-            form = self._form_of(tail)
-            if form is not None:
+            found = self._form_of(Cmd(node, textread.base_name(word), cmd.args[index + 1:], words[index + 1:], cmd.wrapper))
+            if found is not None:
                 break
-        if form is None and cmd.wrapper == "env" and all(w is not None and w.startswith("-") for w in cmd.words):
-            form = ("whole", None)
-        if form is None or form[0] != "whole" or form[1] is not None:  # a named variable or the names only is no whole form
-            return
-        self.forms.append(Form(node, "whole", None, "an environment read behind an option the scanner does not know", uncertain=True))
-        state = self._state(node)
-        if state == "print" or (state == "stderr" and self._err == "print"):
-            self.sinks.append(Sink(node, "print", cmd.wrapper))
+        if found is None and cmd.wrapper == "env" and all(w is not None and w.startswith("-") for w in words):
+            found = ("whole", None)
+        if found is None and literal is None and any(PROC_ENVIRON.match(w) for w in words if w is not None):
+            found = ("whole", None)
+        if found is None and self._proc_redirect(node):
+            found = ("whole", None)
+        if found is not None and found[0] == "whole" and found[1] is None:  # a named variable or the names only is no whole form
+            self.forms.append(Form(node, "whole", None, "an environment read behind a name the scanner cannot resolve", uncertain=True))
+        if literal is not None:
+            self._nest(node, literal, state, doubtful=True)
+        names = {textread.base_name(w) for w in words if w is not None and not w.startswith("-")}
+        if state == "print" or (state == "stderr" and self._err == "print") or names & SHELL_PRINT:
+            self.sinks.append(DoubtfulSink(node, "print", cmd.wrapper))
+        if "tee" in names and [w for w in words if w and not w.startswith("-")][1:]:
+            self.sinks.append(DoubtfulSink(node, "write", "tee"))
+        if sends.is_send(textread.text(node)):
+            self.sinks.append(Sink(node, "send", cmd.wrapper))
+
+    @staticmethod
+    def _runner_literal(cmd: Cmd) -> str | None:
+        """The literal command of the first shell runner among the words of a command the reader cannot resolve: the operand of its
+        `-c` (a cluster of short options that holds a `c` counts, `-ec`), or what `eval` is given joined by spaces."""
+        for index, word in enumerate(cmd.words):
+            name = textread.base_name(word) if word is not None else ""
+            if name in SHELL_COMMAND_RUNNERS:
+                for after, option in enumerate(cmd.words[index + 1:], index + 1):
+                    if option is not None and re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", option):
+                        return textread.sh_value(cmd.args[after + 1]) if after + 1 < len(cmd.args) else None
+                return None
+            if name == "eval":
+                rest = cmd.words[index + 1:]
+                return " ".join(rest) if rest and all(w is not None for w in rest) else None  # type: ignore[arg-type]
+        return None
 
     def _redirect(self, node: Any) -> None:
         """The sink a redirect makes (spec 3.2, section 25): a write when it opens a file or copies onto a descriptor of 3 or more
@@ -1714,6 +1811,19 @@ class ShellAdapter(_Metered, textlink.Adapter):
             return False
         return all(o in FILTER_OPTIONS for o in options)
 
+    def _narrowed_by(self, stages: list[Any]) -> bool:
+        """Whether the stages that follow a form narrow it (X6): a literal filter stands right after it, or after stages that keep
+        the lines intact (`LINE_KEEPERS`, none of them a function, alias or program of the package's own). A stage that changes
+        the lines ends the search: what a filter behind it keeps is no part of the environment's lines."""
+        for stage in stages:
+            self._tick()
+            if self._literal_filter(stage):
+                return True
+            cmd = self.command(stage) if stage.type == "command" else None
+            if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown:
+                return False
+        return False
+
     def reaches_stdout(self, form: Form) -> bool:
         """Whether a whole form's output reaches the stdout of the text un-narrowed (r1:F2): no literal filter stands after it in its
         pipeline, and no redirect of the statement that holds it takes the stdout elsewhere."""
@@ -1722,8 +1832,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         for parent in textread.ancestors(form.node):
             if parent.type == "pipeline":
                 stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
-                if child in stages and any(self._literal_filter(stage) for stage in stages[stages.index(child) + 1:]) \
-                        and drop("literal_filter"):
+                if child in stages and self._narrowed_by(stages[stages.index(child) + 1:]) and drop("literal_filter"):
                     return False
             elif parent.type == "redirected_statement" and _field(parent, "body") == child and self._routes(parent)[0][1] != "out":
                 return False
@@ -1766,7 +1875,18 @@ _FLOOR_FORMS = {
                        r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
 }
 _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
-_SHADOWING = re.compile(r"(?m)(?:^\s*(?:function\s+)?(?:grep|rg|findstr)\s*(?:\(\s*\))?\s*\{|\balias\s+(?:grep|rg)=|\bPATH=|\bPATH\+=)")
+# Shell text that may replace the filter a pipeline names (X11), each read as "every filter may be something else here": a function
+# of any body (`grep() { ...; }`, `grep() ( ... )`, `grep() [[ ... ]]`, `grep() (( ... ))`, `function grep ...`), the builtins that
+# change what a name runs (`hash`, `enable`, `export -f`, any `alias`), and an assignment to what picks the program or its options
+_NEXT = r"(?:^|[;&|({`]|\b(?:then|do|else)\b)[ \t]*"  # horizontal blanks only: a run of blank lines must not be rescanned from each
+_STAGES = "|".join(sorted(FILTERS - {"Select-String"} | LINE_KEEPERS))  # the names of the filters and of the stages that keep lines
+_SHADOWING = re.compile(
+    rf"(?m)(?:{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*(?:\([ \t]*\))?[ \t]*\{{"
+    rf"|{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*\([ \t]*\)"
+    rf"|{_NEXT}function[ \t]+(?:{_STAGES})\b"
+    rf"|{_NEXT}(?:(?:command|builtin)[ \t]+)?(?:alias|hash|enable)\b"
+    r"|\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
+    r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS)\+?=)")
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 
 
@@ -1880,21 +2000,23 @@ def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, sha
             whole = [form for form in reading.forms if form.kind == "whole" and form.drop is None and (
                 (streams.stdout == "captured" and reading.reaches_stdout(form))  # type: ignore[attr-defined]
                 or (streams.stderr == "captured" and reading.reaches_stderr(form)))]  # type: ignore[attr-defined]
+            doubtful = key in getattr(adapter, "doubtful", ())  # read behind a name the reader cannot resolve (X2): never high
             if whole and isinstance(adapter, (PythonAdapter, JavaScriptAdapter)):
                 call = CallForm(node, "whole", None, whole[0].why)
                 adapter.forms.append(call)
                 adapter.value_names.update(binding.name for binding in adapter.bindings_of(call))
             elif whole:
-                adapter.forms.append(Form(node, "whole", None, whole[0].why))
+                adapter.forms.append(Form(node, "whole", None, whole[0].why, uncertain=doubtful))
     return held
 
 
 def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holding: set[str], depth: int = 0,
-            outer: int | None = None, streams: Streams = INHERITED) -> Iterator[Occurrence]:
+            outer: int | None = None, streams: Streams = INHERITED, doubt: bool = False) -> Iterator[Occurrence]:
     """Every occurrence of one source: the forms of its tree linked to its sinks, and the literal commands it hands to a process
     read as sources of their own (one level, spec 3.2). `holding` collects the paths of the files that hold a print, write or
     send sink anywhere (on a tree, in the floor, in an error region, or a literal command handed to a process): spec 3.4 makes an
-    unlinked form unproven only in such a file (`occurrences` applies it)."""
+    unlinked form unproven only in such a file (`occurrences` applies it). `doubt` is a source read behind a name the reader cannot
+    resolve (X2): none of its forms is high."""
     if not source.is_tree:
         holding.add(source.path)  # the floor is read by line: no sink can be ruled out there
         yield from _floor(source, outer)
@@ -1918,7 +2040,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         unit = textread.unit_of(adapter.lang, form.node)
         line = outer or source.line(form.node)
         text = header_text(unit)
-        broken = unit.has_error or form.uncertain
+        broken = unit.has_error or form.uncertain or doubt
         made.add(line)
         sent = [link for link in resolution.links if link.sink.kind == "send"]
         kept = [link for link in resolution.links if link.sink.kind != "send" and link.narrow is None]
@@ -1928,9 +2050,11 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
                              "Sends part of the environment:" if part else "Sends the whole environment:")
         elif kept:
             sink = kept[0].sink
+            # a print or a write by a command the reader cannot resolve proves nothing (X2): U, unless another sink is certain
+            doubtful = all(isinstance(link.sink, DoubtfulSink) for link in kept)
             # spec 4, "Evidence": "Prints every environment variable:" or "Writes every environment variable to FILE:"
             words = "Prints every environment variable" if sink.kind == "print" else "Writes every environment variable to a file"
-            yield Occurrence(source.path, line, "U" if broken else "E1", sink.kind, text, f"{words} ({form.why}):")
+            yield Occurrence(source.path, line, "U" if broken or doubtful else "E1", sink.kind, text, f"{words} ({form.why}):")
         elif resolution.links or resolution.resolved:
             continue  # every link narrowed by a literal filter or key guard, or nothing is left to prove
         elif returned or (streams.stderr == "captured" and isinstance(adapter, ShellAdapter) and adapter.reaches_stderr(form)):
@@ -1956,7 +2080,8 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             held = returns.get(key)
             inner = held[0] if held is not None else textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter,
                                                                     via="process", nested=True)
-            yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), held[1] if held is not None else INHERITED)
+            yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), held[1] if held is not None else INHERITED,
+                               doubt or key in getattr(adapter, "doubtful", ()))
         else:  # a command inside a command is read one level deep only: what lies deeper is reported, never passed (spec 3.4)
             yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(textread.unit_of(adapter.lang, node)),
                              "A literal command inside a literal command is not read:")
@@ -1971,7 +2096,7 @@ def occurrences(package: Any) -> list[Occurrence]:
     if found is not None:
         return found
     sources = textmap.sources(package)
-    shadowed = frozenset(FILTERS) if any(_SHADOWING.search(s.text) for s in sources if s.lang == "bash") or any(
+    shadowed = FILTERS | LINE_KEEPERS if any(_SHADOWING.search(s.text) for s in sources if s.lang == "bash") or any(
         unit.path.rsplit("/", 1)[-1] in FILTERS for unit in package.text_files) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
