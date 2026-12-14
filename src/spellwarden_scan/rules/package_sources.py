@@ -43,12 +43,19 @@ PYTHON_WORD = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|py)$")
 _PIP_SOURCE = ("-i", "--index-url", "--extra-index-url", "-f", "--find-links")
 TOOL_SOURCE_FLAGS = {
     "pip": frozenset(_PIP_SOURCE), "uv-pip": frozenset((*_PIP_SOURCE, "--default-index", "--index")),
-    "uv": frozenset(("--index", "--default-index", "--index-url", "--extra-index-url", "--find-links")),
+    # uv's help for every command that resolves packages (`uv add`, `sync`, `run`, `lock`, `build`, `export`, `tool install`, `tool run`
+    # and `uvx`) lists `-i, --index-url` and `-f, --find-links`: for uv `-f` is a source (`--force` has no short form), P1
+    "uv": frozenset(("--index", "--default-index", "--index-url", "--extra-index-url", "--find-links", "-i", "-f")),
     "pipx": frozenset(("--index-url",)), "poetry": frozenset(("--index-url", "--extra-index-url", "--find-links")),
     "npm": frozenset(("--registry",)), "cargo": frozenset(("--index", "--registry")),
     "gem": frozenset(("--source",)), "dotnet": frozenset(("--source", "--add-source", "-Source")),
     "nuget": frozenset(("--source", "--add-source", "-Source")),
+    # a command whose name is unresolved (X2): the long flags that name a source in any of the tools above
+    "any": frozenset(("--index-url", "--extra-index-url", "--find-links", "--index", "--default-index", "--registry", "--source",
+                      "--add-source", "-Source", "-i", "-f")),
 }
+# Flags of the tool `any` that are common in other tools: they count only with a value that is a URL (X2).
+ANY_URL_ONLY = frozenset(("--index", "--source", "-Source", "-i", "-f"))
 # The long options of pip, which reads an option by any unambiguous prefix (optparse): a prefix that fits a source flag and another
 # option is reported (S14). A name missing from the list can only make a prefix look unambiguous when it is not.
 _PIP_OPTIONS = frozenset((
@@ -277,27 +284,37 @@ def _pip_long(name: str) -> tuple[str, bool]:
 
 def _flag(tool: str, word: str) -> tuple[str, str, str | None] | None:
     """`(kind, flag, attached value)` when `word` is a source or integrity flag of `tool`: kind is `source`, `trust`, `insecure`,
-    `ambiguous` (a pip prefix that fits a source flag and another option) or `pip-args` (pipx's string of pip options); None otherwise."""
+    `ambiguous` (a pip prefix that fits a source flag and another option), `strict-ssl` (npm's boolean, whose value says whether the
+    check is off) or `pip-args` (pipx's string of pip options); None otherwise."""
     if len(word) < 2 or word[0] != "-" or word == "--":
         return None
     table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
     if not word.startswith("--"):
         if word in table:
             return "source", word, None
-        if tool in ("pip", "uv-pip") and word[:2] in ("-i", "-f") and len(word) > 2:  # optparse: the value may follow the letter
+        if tool in ("pip", "uv-pip", "uv", "any") and word[:2] in ("-i", "-f") and len(word) > 2:  # the value may follow the letter
             return "source", word[:2], word[2:]
         return None
     name, _equals, inline = word.partition("=")
     ambiguous = False
     if tool == "pip":
         name, ambiguous = _pip_long(name)
+    if tool in ("npm", "any"):  # P5: npm reads `--@scope:registry`, an unambiguous prefix of `--registry`, and `--strict-ssl`
+        if re.fullmatch(r"--@[\w.-]+:registry", name):
+            return "source", name, inline or None
+        if len(name) >= 5 and "--registry".startswith(name):
+            return "source", "--registry", inline or None
+        if name == "--no-strict-ssl":
+            return "insecure", name, None
+        if name == "--strict-ssl":
+            return "strict-ssl", name, inline or None
     if name in table:
         return "source", name, inline or None
     if name in INTEGRITY_FLAGS:
         return INTEGRITY_FLAGS[name], name, inline or None
     if ambiguous:
         return "ambiguous", name, inline or None
-    if tool == "pipx" and name == "--pip-args":
+    if tool in ("pipx", "any") and name == "--pip-args":
         return "pip-args", name, inline or None
     return None
 
@@ -317,6 +334,38 @@ def _prefix(arg: Any) -> str:
 
 def _last_segment(path: str) -> str:
     return path.rstrip("/").rsplit("/", 1)[-1]
+
+
+RUNNERS = frozenset(("pipx", "poetry", "uv"))  # tools that run another command: the package tool they name takes the flags after it (P2)
+
+
+def _runs(tool: str, words: list[str | None]) -> tuple[int, str] | None:
+    """`(index of the word that names a package tool, that tool)` for a runner's words (`poetry run pip install ...`, `pipx run pip
+    ...`, `uv run python -m pip ...`, `pipx runpip PKG install ...`), None when no word names one. The first such word wins."""
+    for index, word in enumerate(words):
+        if word is None or word.startswith("-"):
+            continue
+        if tool == "pipx" and word in ("runpip", "run-pip"):
+            package = next((i for i in range(index + 1, len(words)) if words[i] is not None and not words[i].startswith("-")), None)
+            if package is not None:
+                return package, "pip"
+            continue
+        inner = _tool(textread.base_name(word), [w for w in words[index + 1:] if w is not None])
+        if inner is not None and inner != tool:
+            return index, inner
+    return None
+
+
+def _fed(node: Any, resolve: textread.Resolver) -> bool:
+    """Whether a command has input the scanner can see is there: a here-document, an `echo` before it, or a pipeline stage that is not
+    the first."""
+    if _piped_content(node, resolve) is not None:
+        return True
+    parent = node.parent
+    if parent is not None and parent.type == "pipeline":
+        named = [kid for kid in parent.children if kid.is_named and kid.type != "comment"]
+        return bool(named) and named[0].start_byte != node.start_byte
+    return False
 
 
 def _echoed(cmd: textread.Cmd) -> str | None:
@@ -401,17 +450,26 @@ class _Reader:
                 self.shell(inner, source.line(nested_node))
 
     def _command(self, source: textmap.Source, node: Any, line: int, text: str, resolve: textread.Resolver) -> None:
+        self._wrapper_assignments(source, node, line, resolve)
         cmd = textread.shell_command(node, resolve)
-        if cmd is not None and cmd.unknown:  # behind a wrapper option the code does not know: the first word that names a tool is read (r0:F2)
+        if cmd is None:
+            return
+        if cmd.unknown:  # behind a wrapper option the code does not know: the first word that names a tool is read (r0:F2)
             for index, word in enumerate(cmd.words):
                 if word is not None and not word.startswith("-"):
                     tail = textread.Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
-                    if _tool(tail.name or "", [w for w in tail.words if w is not None]) is not None or tail.name in ("tee", "cp", "mv", "install"):
+                    if _tool(tail.name or "", [w for w in tail.words if w is not None]) is not None:
+                        cmd = tail
+                        break
+                    if tail.name in ("tee", "cp", "mv", "install"):  # `install` may be a word of an unresolved package tool: read both (X2)
+                        self._opaque(source, node, cmd, line, text, resolve, writes=False)
                         cmd = tail
                         break
             else:
+                self._opaque(source, node, cmd, line, text, resolve)
                 return
-        if cmd is None or cmd.name is None:
+        if cmd.name is None:  # a name the scanner cannot resolve (`$PM install --registry URL`): the words after it are still read (X2)
+            self._opaque(source, node, cmd, line, text, resolve)
             return
         words, name = cmd.words, cmd.name
         if name == "tee":
@@ -426,8 +484,52 @@ class _Reader:
             return
         if tool == "npm" and any(w in NEVER_READ for w in plain[:1]) and drop("never_read_subcommand"):
             return
-        self._flags(source, tool, words, line, text, cmd.args if len(cmd.args) == len(words) else None)
+        args = cmd.args if len(cmd.args) == len(words) else None
+        nested = _runs(tool, words) if tool in RUNNERS else None
+        if nested is None:
+            self._flags(source, tool, words, line, text, args)
+        else:  # `poetry run pip install -i URL`: the flags after the tool a runner names are that tool's (P2)
+            index, inner = nested
+            self._flags(source, tool, words[:index], line, text, args[:index] if args is not None else None)
+            self._flags(source, inner, words[index + 1:], line, text, args[index + 1:] if args is not None else None)
         self._config(source, cmd, plain, line, text)
+
+    def _wrapper_assignments(self, source: textmap.Source, node: Any, line: int, resolve: textread.Resolver) -> None:
+        """`env PIP_INDEX_URL=URL pip install x`: a wrapper's own `NAME=value` words are an environment assignment for the command after
+        them, and the reading of the command drops them (P4). A value with an expansion is unresolved (U)."""
+        name_node = node.child_by_field_name("name")
+        first = textread.sh_value(name_node, resolve) if name_node is not None else None
+        if not first or textread.base_name(first) not in textread.SHELL_WRAPPERS:
+            return
+        args = [kid for kid in textread.kids(node) if kid.type not in ("command_name", "file_redirect", "heredoc_redirect",
+                                                                    "herestring_redirect", "variable_assignment") and kid != name_node]
+        for arg in args:
+            raw = textread.text(arg).lstrip("\"'")
+            match = textread.ASSIGNMENT_WORD.match(raw)
+            if match is None:
+                continue
+            name = match.group(0)[:-1]
+            if not (ENV_SOURCES.match(name) or name.upper() in ENV_INTEGRITY or name.upper() in ("GOFLAGS", *CONFIG_REDIRECTS)):
+                continue
+            word = textread.sh_value(arg, resolve)
+            value = word.partition("=")[2] if word is not None else None
+            why = _env_why(name, value, self.sources, self.accepted, True)
+            if why is not None:
+                self.report(source.path, line, environment.header_text(textread.unit_of("bash", node)), why)
+
+    def _opaque(self, source: textmap.Source, node: Any, cmd: textread.Cmd, line: int, text: str, resolve: textread.Resolver, *,
+                writes: bool = True) -> None:
+        """A command whose name the scanner cannot resolve (`$PM install ...`, or behind a wrapper option it does not know): it may be a
+        package tool, so a source or integrity flag among its words is read as the flags of any tool, and a package-source file named
+        as the last operand of a command with two operands or with input is written to: toward U, never a pass (X2). Behind an unknown
+        wrapper option the first word may be the command or the value of that option, so one more operand is asked for."""
+        words = cmd.words
+        self._flags(source, "any", words, line, text, cmd.args if len(cmd.args) == len(words) else None)
+        self._config(source, cmd, [w for w in words if w is not None], line, text)
+        operands = [w for w in _spelled(cmd) if w is None or not w.startswith("-")]
+        if writes and operands and operands[-1] is not None and _last_segment(operands[-1]).lower() in _DISTINCT \
+                and (len(operands) >= (3 if cmd.unknown else 2) or _fed(node, resolve)):
+            self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
     def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
                args: list[Any] | None = None) -> None:
@@ -450,8 +552,15 @@ class _Reader:
                 value_known, value = True, None
             else:
                 value_known, value = (True, attached) if attached else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
+            if tool == "any" and kind == "source" and name in ANY_URL_ONLY and not (value is not None and "://" in value):
+                continue  # `$CMD -f file`, `$CMD --source x`: a flag of another tool unless its value is a URL
             if kind == "source":
-                why = judge(value if value_known else "", self.sources, self.accepted, line=True)
+                why = judge(value if value_known else "", self.sources, self.accepted, line=True, scoped=name.startswith("--@"))
+            elif kind == "strict-ssl":
+                if value_known and value is None:
+                    why = "integrity check turned off: --strict-ssl from a value the scanner cannot resolve"
+                else:
+                    why = f"integrity check turned off: {name}" if value_known and value.lower() in ("false", "0") else None
             elif kind == "trust":
                 why = judge(value if value_known else None, self.sources, self.accepted, trust=True)
             elif kind == "insecure":
@@ -567,17 +676,37 @@ class _Reader:
                 content.append("\n".join(textread.text(c) for c in kid.children if c.type == "heredoc_body"))
         if target is None or target.rstrip("/").rsplit("/", 1)[-1].lower() not in SOURCE_FILES or body is None:
             return
+        shown = environment.header_text(textread.unit_of("bash", node))
+        distinct = _last_segment(target).lower() in _DISTINCT
+        unread = "package source set from a value the scanner cannot resolve"
         if body.type == "command":
             cmd = textread.shell_command(body, resolve)
             if cmd is not None and cmd.name in ("echo", "printf"):
                 echoed = _echoed(cmd)
                 if echoed is None:  # an unresolved word: the content is unknown (r0:F4), U for a file only package managers read
-                    if target.rstrip("/").rsplit("/", 1)[-1].lower() in _DISTINCT:
-                        self.report(source.path, line, environment.header_text(textread.unit_of("bash", node)),
-                                    "package source set from a value the scanner cannot resolve")
+                    if distinct:
+                        self.report(source.path, line, shown, unread)
                     return
                 content.append(echoed)
+            elif not content and distinct and (cmd is None or cmd.unknown or cmd.name not in (":", "true", "false") or cmd.words):
+                # a command the scanner does not read writes the file (an unresolved name, `curl URL >`): U; `cat SHIPPED >` is read
+                held = self._cat(source, cmd)
+                if held is None:
+                    self.report(source.path, line, shown, unread)
+                    return
+                content.append(held)
+        elif not content and distinct:  # a pipeline, a group: the text that reaches the file is not followed (X2)
+            self.report(source.path, line, shown, unread)
+            return
         self.content("\n".join(content), source.path, line, environment.header_text(textread.unit_of("bash", node)), target)
+
+    def _cat(self, source: textmap.Source, cmd: textread.Cmd | None) -> str | None:
+        """The text `cat FILE...` writes when every FILE is one the package ships, None for any other command or a file it does not hold."""
+        if cmd is None or cmd.unknown or cmd.name != "cat":
+            return None
+        operands = [w for w in _spelled(cmd) if w is None or not w.startswith("-")]
+        held = [self.shipped(source.path, w) if w is not None else None for w in operands]
+        return "\n".join("\n".join(rows) for rows in held) if operands and all(rows is not None for rows in held) else None
 
     # -- content of a package-source file
     def content(self, text: str, path: str, first: int, shown: str, name: str, *, pin: bool = False) -> None:
@@ -846,7 +975,7 @@ def _long(reader: _Reader, source: textmap.Source) -> None:
         reader.report(source.path, source.first_line, source.text.strip(), "a line too long for the syntax tree names a package source")
 
 
-# `-f` is left out of the floor: it is too common a flag to name a source on a line the scanner could not read
+# `-f` is read in the floor only for a tool whose table has it (pip, uv): `poetry export -f` and `pipx install -f` are not sources (P3)
 def _region_flag(logical: str) -> bool:
     """Whether a logical line of an error region holds a source or integrity flag of a tool it names (r1:F3): `gem install -i DIR` is
     no source, `pip install -i URL` is."""
@@ -860,7 +989,7 @@ def _region_flag(logical: str) -> bool:
         if token.startswith("-"):
             for tool in tools:
                 hit = _flag(tool, token)
-                if hit is not None and hit[1] != "-f":
+                if hit is not None:
                     return True
     return False
 

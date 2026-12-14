@@ -101,10 +101,11 @@ def test_r1F3_uv_without_pip_and_uvx_read_their_long_flags(text):
 
 @pytest.mark.parametrize("text", [
     "poetry export -f requirements.txt --output requirements.txt\n", "poetry export -f requirements.txt -o r.txt --without-hashes\n",
-    "pipx install -f black\n", "uv tool install -f ruff\n", "pipx install --force black\n", "uvx -f ruff\n",
+    "pipx install -f black\n", "pipx install --force black\n", "uv tool install --force ruff\n",
 ])
 def test_r1F3_a_short_f_that_is_not_find_links_names_no_source(text):
-    """`poetry export -f` is the format, `pipx install -f` and `uv tool install -f` are `--force`."""
+    """`poetry export -f` is the format and `pipx install -f` is `--force`. (`uv tool install -f` is NOT `--force`: uv's own help
+    lists `-f, --find-links <FIND_LINKS>` for it, so it is read as a source, see test_P1 in test_1_34_0_leftovers3_pkg.py.)"""
     assert sh(text) == [], text
 
 
