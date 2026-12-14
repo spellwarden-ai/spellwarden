@@ -238,3 +238,30 @@ def test_S10_a_bound_name_follows_the_same_list():
 def test_S10_javascript_valueOf_returns_the_environment_object_itself():
     assert one("scripts/x.js", "console.log(process.env.valueOf());\n") == [(1, "E1", "print")]
     assert one("scripts/x.js", "console.log(process.env.HOME, process.env['PATH']);\n") == []
+
+
+# --- r0:F1: a redirect that moves no stdout to a file leaves the form on the terminal --------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "env 2>&1\n",
+    "printenv 2>&1\n",
+    "env >&1\n",
+    "env 3>&1\n",
+    "env 2>/dev/null\n",
+    "env 2>err.txt\n",
+])
+def test_r0F1_a_redirect_that_leaves_fd_1_alone_or_copies_onto_it_is_still_a_print_sink(text):
+    assert one("scripts/x.sh", text) == [(1, "E1", "print")], text
+
+
+def test_r0F1_a_fenced_block_with_env_2_to_1_is_a_print_sink():
+    assert one("SKILL.md", "# Skill\n\n```bash\nenv 2>&1\n```\n") == [(4, "E1", "print")]
+
+
+def test_r0F1_python_os_system_env_2_to_1_is_a_print_sink():
+    assert one("scripts/x.py", "import os\nos.system('env 2>&1')\n") == [(2, "E1", "print")]
+
+
+def test_r0F1_a_redirect_of_fd_1_to_a_file_is_still_no_print_sink():
+    assert one("scripts/x.sh", "env > /dev/null\n") == []
+    assert one("scripts/x.sh", "env 1>/dev/null 2>&1\n") == []

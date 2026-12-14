@@ -1248,9 +1248,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
                     and self._err == "discarded" and self._to_stderr(statement):  # its output goes to the stderr nobody reads
                 form.drop = drop("to_null")
             elif form.drop is None and statement is not None and statement.type == "redirected_statement":
-                targets = [textread.sh_value(_field(kid, "destination")) for kid in statement.children
-                           if kid.type == "file_redirect" and _field(kid, "destination") is not None
-                           and not textread.text(next((c for c in kid.children if not c.is_named), kid)).startswith("<")]
+                targets = [textread.sh_value(destination) for _redirect, destination in self._stdout_redirects(statement)]
                 if targets and all(target == "/dev/null" for target in targets):
                     form.drop = drop("to_null")
 
@@ -1311,9 +1309,11 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 continue
             operator = next((c for c in kid.children if not c.is_named), None)
             descriptor = next((c for c in kid.children if c.type == "file_descriptor"), None)
+            destination = _field(kid, "destination")
             if operator is not None and not textread.text(operator).startswith("<") \
-                    and (descriptor is None or textread.text(descriptor) == "1") and _field(kid, "destination") is not None:
-                found.append((kid, _field(kid, "destination")))
+                    and (descriptor is None or textread.text(descriptor) == "1") and destination is not None \
+                    and not (destination.type == "number" and textread.text(destination) == "1" and textread.text(operator) == ">&"):
+                found.append((kid, destination))  # `>&1` copies fd 1 onto itself: it takes the stdout nowhere
         return found
 
     def _to_stderr(self, statement: Any) -> bool:
@@ -1335,8 +1335,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             elif kind == "redirected_statement" and _field(parent, "body") == child:
                 if self._to_stderr(parent):
                     return "stderr"
-                if any(kid.type == "file_redirect" and (lambda o: o is not None and not textread.text(o).startswith("<"))(
-                        next((c for c in kid.children if not c.is_named), None)) for kid in parent.children):
+                if self._stdout_redirects(parent):  # a redirect of fd 2 or higher, or a copy onto fd 1, leaves the stdout on the terminal
                     return "file"
             elif kind in ("command_substitution", "process_substitution", "variable_assignment", "herestring_redirect",
                           "declaration_command"):
