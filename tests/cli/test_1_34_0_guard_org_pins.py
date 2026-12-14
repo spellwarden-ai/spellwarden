@@ -153,6 +153,18 @@ def test_c_h6_a_stale_file_still_applies_and_says_how_to_pull_once(tmp_path):
     assert [tool["name"] for tool in client.request("tools/list")["result"]["tools"]] == ["delete_order"]  # still enforced
     assert client.close() == 0
     assert client.stderr.count("past their 14 days") == 1 and "spellwarden pins pull --org acme" in client.stderr
+    assert "are 20 days old, past their 14 days" in client.stderr and "may be missing" in client.stderr  # r0:F9
+
+
+def test_c_h6_r0_f9_a_stale_file_without_a_pin_for_the_launch_says_its_age_and_that_a_pin_may_be_missing(tmp_path):
+    """C-H6 (r0:F9): when the stale file has no pin for the launch, the guard still says the file is stale, with its age in days,
+    beside the line that every definition is withheld: the pin may be one the organisation approved since."""
+    write_pins(tmp_path / "state", launch="cmd:uvx other==1.0.0")
+    client = run_session(tmp_path, now=GENERATED + timedelta(days=30, hours=5))
+    client.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+    assert client.request("tools/list")["result"]["tools"] == [] and client.close() == 0
+    assert client.stderr.count("are 30 days old, past their 14 days") == 1 and "may be missing" in client.stderr
+    assert client.stderr.count("hold no pin for this launch") == 1
 
 
 @pytest.mark.parametrize(("setup", "words"), [

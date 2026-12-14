@@ -279,10 +279,11 @@ class PinSource(Protocol):
     def pin_for(self, item: str) -> pins.ToolPin | None | Unreadable: ...
 
 
-# `{path}` is the pins file, `{org}` the organisation's slug (or SLUG when the file is absent or invalid)
+# `{path}` is the pins file, `{org}` the organisation's slug (or SLUG when the file is absent or invalid), `{age}` the file's
+# age in whole days (r0:F9)
 ORG_LINES = {
-    ORG_STALE: "the organisation's approved pins in {path} are past their 14 days; they still apply, but a pin the organisation "
-               "approved since is missing: run `spellwarden pins pull --org {org}`.",
+    ORG_STALE: "the organisation's approved pins in {path} are {age} days old, past their 14 days; they still apply, but a pin "
+               "the organisation approved since may be missing: run `spellwarden pins pull --org {org}`.",
     ORG_EXPIRED: "the organisation's approved pins in {path} are past their 90 days, so no pin applies and every definition the "
                  "server sends is withheld: run `spellwarden pins pull --org {org}`.",
     ORG_ABSENT: "there is no organisation pins file at {path}, so every definition the server sends is withheld: run "
@@ -360,9 +361,10 @@ class StderrReporter:
     m2): with no stream (Python sets `sys.stderr` to None when descriptor 2 is closed, and `print` would then write to stdout,
     the client's protocol stream) nothing is written, and after a write fails (the reader went away) nothing more is tried."""
 
-    def __init__(self, stream: TextIO | None, *, where: str, lock_path: str, org: str = "") -> None:
+    def __init__(self, stream: TextIO | None, *, where: str, lock_path: str, org: str = "", age: int = 0) -> None:
         self.stream, self.where, self.lock_path = stream, where, lock_path
         self.org = org or "SLUG"  # 1.34.0: the organisation of the pins file, for the hint of the lines of `--org-pins`
+        self.age = age  # 1.34.0 (r0:F9): the pins file's age in whole days, for the line of a stale file
         self.dropped_count = 0
 
     def _line(self, text: str) -> None:
@@ -378,7 +380,7 @@ class StderrReporter:
             return
         shown = escape.terminal(item)
         if pin_state in ORG_LINES:
-            said = ORG_LINES[pin_state].format(path=escape.terminal(self.lock_path), org=escape.terminal(self.org))
+            said = ORG_LINES[pin_state].format(path=escape.terminal(self.lock_path), org=escape.terminal(self.org), age=self.age)
             self._line(f"{shown}: {said}")
             return
         what = (f"there is no lock file at {escape.terminal(self.lock_path)}" if pin_state == NO_LOCK
@@ -573,7 +575,11 @@ def _org_session(args: guardline.GuardArgs, *, stdin: BinaryIO, stdout: BinaryIO
         StderrReporter(stderr, where="", lock_path=source.path).fatal(
             f"{exc}; the server was not started. Run `spellwarden pins pull --org SLUG` to write it again")
         return 2
-    reporter: Reporter = StderrReporter(stderr, where="", lock_path=source.path, org=source.file.org if source.file else "")
+    age = max(0, (clock() - source.file.generated_at).days) if source.file is not None else 0
+    reporter: Reporter = StderrReporter(stderr, where="", lock_path=source.path, org=source.file.org if source.file else "",
+                                        age=age)
+    if pin is None and source.state == orgpins.STALE:  # r0:F9: the pin a stale file lacks may be one approved since
+        reporter.started(args.item or ORG_ITEM, ORG_STALE)
     reporter.started(args.item or ORG_ITEM, _org_pin_state(source, pin))
     if args.report:
         reporter = guardreport.SpoolReporter(reporter, state, identity=source.launch, item=args.item, pin_state=source.state,
