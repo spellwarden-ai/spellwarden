@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 import unicodedata
 import warnings
 from collections.abc import Callable, Iterator
@@ -124,7 +125,18 @@ def error_rows(lang: str, root: Any, meter: Meter | None = None, path: str | Non
             rows.append((unit.start_point[0], last))
         elif node.has_error:
             pending.extend(reversed(node.children))
-    return rows
+    return _coalesced(rows)
+
+
+def _coalesced(rows: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The row ranges sorted, with identical, overlapping and adjacent ranges merged, so the floor reads each row once."""
+    merged: list[tuple[int, int]] = []
+    for first, last in sorted(rows):
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+        else:
+            merged.append((first, last))
+    return merged
 
 
 def list_of(lang: str, unit: Any) -> Any | None:
@@ -350,7 +362,9 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
     """The value of a shell word as the shell reads it after quote removal (spec 3.8): `e""nv`, `'env'`, `\\env` and `$'\\x65nv'`
     are `env`. A word with an expansion has a value only when `resolve` gives one (one binding, spec 3.2); None otherwise."""
     kind = node.type
-    if kind in ("word", "number", "extglob_pattern", "regex"):
+    if kind in ("word", "number", "extglob_pattern"):  # a glob or a brace expansion is a set of words, not a literal (S7)
+        return None if _is_pattern(text(node)) else _unslash(text(node))
+    if kind == "regex":
         return _unslash(text(node))
     if kind == "raw_string":
         return text(node)[1:-1]
@@ -372,7 +386,12 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
         return "".join(parts)
     if kind == "concatenation":
         pieces = [sh_value(child, resolve) for child in node.children]
-        return None if any(piece is None for piece in pieces) else "".join(pieces)  # type: ignore[arg-type]
+        if any(piece is None for piece in pieces):
+            return None
+        # a brace expansion is split over several words (`{`, `b,c`, `}`): the unquoted text is read as one, a quoted piece masked
+        unquoted = "".join(text(child) if child.type in ("word", "number", "extglob_pattern") else "x" * len(piece or "")
+                           for child, piece in zip(node.children, pieces, strict=True))
+        return None if _is_pattern(unquoted) else "".join(pieces)  # type: ignore[arg-type]
     if kind == "simple_expansion":
         name = next((text(child) for child in node.children if child.type in ("variable_name", "special_variable_name")), "")
         return resolve(name) if resolve is not None and name else None
@@ -382,6 +401,16 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
         inner = kids(node)
         return sh_value(inner[0], resolve) if len(inner) == 1 else None
     return None
+
+
+_GLOB_META = re.compile(r"[*?\[]")
+_BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+
+
+def _is_pattern(raw: str) -> bool:
+    """An unquoted word with a glob metacharacter (`*`, `?`, `[`) or a brace expansion (`{a,b}`, `{1..3}`) that no backslash escapes."""
+    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL)
+    return _GLOB_META.search(bare) is not None or _BRACE_EXPANSION.search(bare) is not None
 
 
 def _unslash(raw: str) -> str:
@@ -438,9 +467,55 @@ class Occurrence:
 
 # --- shell commands after their wrappers (spec 5.2: a runner `env`, `sudo`, `exec`, ... is not the command) -------------------
 
-SHELL_WRAPPERS = frozenset(("env", "exec", "command", "builtin", "time", "nohup", "nice", "sudo", "doas"))
-SHELL_WRAPPER_VALUE_OPTIONS = {"env": ("-u", "--unset", "-C", "--chdir", "-S"), "sudo": ("-u", "-g", "-h", "-p", "-U", "-C", "-D"),
-                               "doas": ("-u", "-C"), "nice": ("-n",), "time": ("-f", "-o")}
+SHELL_WRAPPERS = frozenset(("env", "exec", "command", "builtin", "time", "nohup", "nice", "sudo", "doas", "timeout", "xargs", "setsid",
+                            "stdbuf", "ionice", "taskset", "chroot"))
+
+
+@dataclass(frozen=True)
+class WrapperOptions:
+    """The options a wrapper is known to have (S8). `flags` and `values` are short option letters (a value option takes the rest of
+    its word or the next word), `optional` short letters whose value is only ever attached (`xargs -i`); `long_flags`, `long_values`
+    (`--name=VALUE` or `--name VALUE`) and `long_optional` (`--name[=VALUE]`) are long names; `operands` the words after the options
+    that are not the command (`timeout DURATION`); `numeric` an option `-5` (`nice -5`); `assignments` `NAME=value` words before the
+    command. An option not listed here leaves the command unknown."""
+    flags: str = ""
+    values: str = ""
+    optional: str = ""
+    long_flags: tuple[str, ...] = ()
+    long_values: tuple[str, ...] = ()
+    long_optional: tuple[str, ...] = ()
+    operands: int = 0
+    numeric: bool = False
+    assignments: bool = False
+
+
+WRAPPER_OPTIONS = {
+    "env": WrapperOptions("i0v", "uCSa", "", ("ignore-environment", "null", "debug", "list-signal-handling"),
+                          ("unset", "chdir", "split-string", "argv0"), ("block-signal", "default-signal", "ignore-signal"),
+                          assignments=True),
+    "exec": WrapperOptions("cl", "a"),
+    "command": WrapperOptions("pvV"),
+    "builtin": WrapperOptions(),
+    "time": WrapperOptions("apvVq", "fo", "", ("append", "portability", "verbose", "quiet"), ("format", "output")),
+    "nohup": WrapperOptions(),
+    "nice": WrapperOptions("", "n", "", (), ("adjustment",), numeric=True),
+    "sudo": WrapperOptions("AbEeHiKklnPSsVvB", "ugpUCDhrtRTac", "",
+                           ("askpass", "background", "bell", "edit", "list", "login", "non-interactive", "preserve-groups",
+                            "remove-timestamp", "reset-timestamp", "set-home", "shell", "stdin", "validate"),
+                           ("chdir", "chroot", "close-from", "command-timeout", "group", "host", "other-user", "prompt", "role",
+                            "type", "user"), ("preserve-env",), assignments=True),
+    "doas": WrapperOptions("nsL", "uC"),
+    "timeout": WrapperOptions("v", "sk", "", ("foreground", "preserve-status", "verbose"), ("signal", "kill-after"), operands=1),
+    "xargs": WrapperOptions("0oprtx", "ILnPdEsa", "iel", ("null", "open-tty", "interactive", "no-run-if-empty", "verbose", "exit",
+                                                          "show-limits"),
+                            ("max-args", "max-procs", "delimiter", "max-chars", "arg-file", "process-slot-var"),
+                            ("replace", "eof", "max-lines")),
+    "setsid": WrapperOptions("cfw", "", "", ("ctty", "fork", "wait")),
+    "stdbuf": WrapperOptions("", "ioe", "", (), ("input", "output", "error")),
+    "ionice": WrapperOptions("t", "cnpPu", "", ("ignore",), ("class", "classdata", "pid", "pgid", "uid")),
+    "taskset": WrapperOptions("acp", "", "", ("all-tasks", "cpu-list", "pid"), operands=1),
+    "chroot": WrapperOptions("", "", "", ("skip-chdir",), ("userspec", "groups"), operands=1),
+}
 ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _CLEARS_ENV = re.compile(r"^-[0iv]*i[0iv]*$")  # a short option cluster of `env` that holds `-i`
 _WRAPPER_DEPTH = 8  # `sudo nice env env ...`: at most this many wrappers are taken off
@@ -464,6 +539,82 @@ def shell_words(args: list[Any], resolve: Resolver | None = None) -> list[str | 
     return [sh_value(arg, resolve) for arg in args]
 
 
+def _take_options(wrapper: str, words: list[str | None]) -> tuple[int, bool, list[str | None], bool]:
+    """`(index, clears, leading, unknown)` for the words after a wrapper: `index` of the first word that is not an option, an
+    operand or an assignment of the wrapper (the command), `clears` for an `env` that ignores the environment, `leading` the words
+    of an `env -S` value (they come before the words from `index`), `unknown` when an option is not one the wrapper is known to have
+    or the value of `-S` is not a literal."""
+    spec = WRAPPER_OPTIONS[wrapper]
+    index, operands, clears, done = 0, spec.operands, False, False
+    split: list[str | None] = []
+    unknown = False
+
+    def value_of(attached: str, at: int) -> tuple[str | None, int]:
+        if attached:
+            return attached, at + 1
+        return (words[at + 1] if at + 1 < len(words) else None), at + 2
+
+    while index < len(words):
+        word = words[index]
+        if word is None:
+            break
+        if not done and word == "--":
+            index, done = index + 1, True
+        elif not done and word.startswith("--"):
+            name, equals, attached = word[2:].partition("=")
+            if name in spec.long_flags or name in spec.long_optional:
+                clears = clears or (wrapper == "env" and name == "ignore-environment")
+                index += 1
+            elif name in spec.long_values:
+                value, following = value_of(attached if equals else "", index)
+                if wrapper == "env" and name == "split-string":
+                    split.append(value)
+                index = following
+            else:
+                unknown = True
+                break
+        elif not done and spec.numeric and word.startswith("-") and word[1:].isdigit():  # `nice -5`
+            index += 1
+        elif not done and word.startswith("-") and word != "-":
+            index += 1
+            for position, letter in enumerate(word[1:], 1):
+                if letter in spec.flags:
+                    clears = clears or (wrapper == "env" and letter == "i")
+                elif letter in spec.optional:
+                    break
+                elif letter in spec.values:
+                    value, index = value_of(word[position + 1:], index - 1)
+                    if wrapper == "env" and letter == "S":
+                        split.append(value)
+                    break
+                else:
+                    unknown = True
+                    break
+            if unknown:
+                index -= 1
+                break
+        elif wrapper == "env" and word == "-" and not done:  # a lone `-` is `-i`
+            clears, index = True, index + 1
+        elif spec.assignments and ASSIGNMENT_WORD.match(word):
+            index += 1
+        elif operands:
+            operands -= 1
+            index += 1
+        else:
+            break
+    if any(value is None for value in split):
+        return index, clears, [], True
+    leading: list[str | None] = []
+    for value in split:
+        try:
+            if re.search(r"[$#\\]", value or ""):
+                raise ValueError(value)
+            leading.extend(shlex.split(value or ""))
+        except ValueError:  # an `env` escape, variable or comment, or an unclosed quote: the line `env` runs is not read
+            return index, clears, [], True
+    return index, clears, leading, unknown
+
+
 def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
     """The command of a `command` or `declaration_command` node with the wrappers taken off. A runner `env` with no command after
     it is returned as the command `env` (it prints the environment); `env A=1 cmd` is `cmd` with the wrapper `env`."""
@@ -479,27 +630,16 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
     depth = 0
     while cmd.name in SHELL_WRAPPERS and depth < _WRAPPER_DEPTH:
         depth += 1
-        wrapper, options = cmd.name, SHELL_WRAPPER_VALUE_OPTIONS.get(cmd.name, ())
-        index = 0
-        clears = False
-        while index < len(cmd.words):
-            word = cmd.words[index]
-            if word is None:
-                break
-            if word in options:
-                index += 2
-            elif word.startswith("-") and word != "-":
-                clears = clears or (wrapper == "env" and (_CLEARS_ENV.match(word) is not None or word == "--ignore-environment"))
-                index += 1
-            elif wrapper == "env" and ASSIGNMENT_WORD.match(word):
-                index += 1
-            else:
-                break
-        rest = cmd.args[index:]
-        if not rest:
+        wrapper = cmd.name
+        index, clears, leading, unknown = _take_options(wrapper, cmd.words)
+        args = [cmd.args[0]] * len(leading) + cmd.args[index:] if leading else cmd.args[index:]
+        words = leading + cmd.words[index:]
+        if unknown:  # an option the code does not know: what follows is unknown, never read as a command (toward reporting)
+            return Cmd(cmd.node, None, args, words, wrapper)
+        if not words:
             return Cmd(cmd.node, wrapper, [], [], wrapper, clears)
-        first = sh_value(rest[0], resolve)
-        cmd = Cmd(cmd.node, base_name(first) if first else None, rest[1:], shell_words(rest[1:], resolve), wrapper)
+        first = words[0]
+        cmd = Cmd(cmd.node, base_name(first) if first else None, args[1:], words[1:], wrapper)
     if cmd.name in SHELL_WRAPPERS:  # more wrappers than `_WRAPPER_DEPTH`: read as the environment, toward reporting, never a pass
         return Cmd(cmd.node, "env", [], [], "depth")
     return cmd
