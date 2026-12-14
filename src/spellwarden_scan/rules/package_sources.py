@@ -101,8 +101,12 @@ _KEY_LINES = (
     (re.compile(r"<add\s+key=[\"'][^\"']*[\"']\s+value=[\"'](?P<value>https?://[^\"']+)[\"']", re.IGNORECASE), "source"),
     (re.compile(r"^\s*[\"']?BUNDLE_MIRROR__\S*?[\"']?\s*:\s+[\"']?(?P<value>[^\"'\s]+)"), "source"),  # .bundle/config (D45)
     (re.compile(r"^\s*(?:trusted-host|--trusted-host)\s*[=\s]\s*(?P<value>\S+)"), "trust"),
-    (re.compile(r"^\s*(?:strict-ssl\s*[=\s]\s*false|enableStrictSsl\s*:\s*false|checksumBehavior\s*:\s*[\"']?ignore)\b"), "insecure"),
+    (re.compile(r"^\s*strict-ssl\s*[=\s]\s*[\"']?(?P<value>[^\"'\s#;]*)"), "strict"),  # K6
+    (re.compile(r"^\s*(?:enableStrictSsl\s*:\s*false|checksumBehavior\s*:\s*[\"']?ignore)\b"), "insecure"),
 )
+_BOOLEANS = frozenset(("true", "false", "yes", "no", "on", "off", "1", "0"))  # the words npm's parser reads as the value of a boolean option
+_CAT_SHORT = frozenset("AbeEnstTuv")  # the options of `cat` (GNU and BSD): any other word that starts with `-` makes its output unknown
+_CAT_LONG = frozenset(("--show-all", "--number-nonblank", "--show-ends", "--number", "--squeeze-blank", "--show-tabs", "--show-nonprinting"))
 _TABLE = re.compile(r"^\s*\[+([^\]]+)\]+\s*$")
 _PYPROJECT_SOURCE_TABLE = re.compile(r"tool\.(?:uv\.index|poetry\.source)|source\.")
 
@@ -245,6 +249,10 @@ def judge(value: str | None, sources: tuple[str, ...], accepted: Counter, *, sco
 def _env_why(name: str, value: str | None, sources: tuple[str, ...], accepted: Counter, line: bool) -> str | None:
     """Why an assignment of the environment variable `name` is reported, or None."""
     upper = name.upper()
+    if upper == "NPM_CONFIG_STRICT_SSL":  # K6: on only when literally true or 1; any other value is off or unresolved
+        if value is None:
+            return f"integrity check turned off: {name} from a value the scanner cannot resolve"
+        return None if value.strip().lower() in ("true", "1") else f"integrity check turned off: {name}"
     if upper in ENV_INTEGRITY and upper not in ("PIP_TRUSTED_HOST",):
         wanted = ENV_INTEGRITY[upper]
         if value is None:
@@ -263,18 +271,21 @@ def _env_why(name: str, value: str | None, sources: tuple[str, ...], accepted: C
     return None
 
 
-def _tool(name: str, plain: list[str]) -> str | None:
-    """The tool whose flags a command reads (r1:F3), None for a command that is no package manager of the claimed families."""
+def _tool(name: str, words: list[str | None]) -> str | None:
+    """The tool whose flags a command reads (r1:F3), None for a command that is no package manager of the claimed families. `words` are
+    the words after the name; for `python` the tool is pip only when they are an interpreter prefix and `-m pip` (K8), for `uv` it is
+    `uv pip` only when `pip` is uv's command word past its global options (K3)."""
     if name in NPM_FAMILY:
         return "npm"
-    if re.fullmatch(r"pip(?:3(?:\.\d+)?)?", name) or PYTHON_WORD.match(name) and "-m" in plain and "pip" in plain:
+    if re.fullmatch(r"pip(?:3(?:\.\d+)?)?", name) or PYTHON_WORD.match(name) and _interpreter(words) is not None:
         return "pip"
     if name in ("pipx", "poetry", "cargo", "gem", "go", "dotnet", "nuget"):
         return name
     if name == "uvx":
         return "uv"
     if name == "uv":
-        return "uv-pip" if "pip" in [w for w in plain if not w.startswith("-")][:2] else "uv"
+        at = _uv_command(words)
+        return "uv-pip" if at is not None and words[at] == "pip" else "uv"
     return None
 
 
@@ -300,54 +311,163 @@ def _pipx_long(name: str) -> tuple[str, bool]:
     return name, any(option in ("--index-url", "--pip-args") for option in fits)
 
 
-# The one-letter options of pip and `uv pip`, which optparse (pip) and clap (uv) read grouped in one word: `-qi URL`, `-Ui URL`, `-qihttps://u`.
-# A letter with no value goes on; a letter with a value (`-r`, `-c`, `-e`, ...) takes the rest of the word and ends the walk; `-i` and `-f`
-# are the source flags; a letter missing from the list may hide one behind it, so a word it leads is ambiguous, toward U (P2).
-_SHORT_NO_VALUE = {"pip": frozenset("qvUIhVylou"), "uv-pip": frozenset("qvUhVnyl")}
-_SHORT_VALUE = {"pip": frozenset("rcetdbwCP"), "uv-pip": frozenset("rcebPCpow")}
+# K7: ONE walker for the one-letter options of every tool, and a table per tool of its letters: `plain` take no value, `valued` take the
+# rest of the word or the next word, `source` are `-i` and `-f` (the rest of the word or the next word is the source), and a letter in
+# none of the three is unknown. `lenient` tools (no source letter, or a command whose name is unresolved) read an unknown letter as one
+# without a value; every other tool reports a word that an unknown letter leads, ahead of more letters, as ambiguous: it may hide a source
+# flag behind it, so toward U, never a pass (P2). pip reads them as optparse does, `uv` and `uv pip` as clap, pipx as argparse.
+_SHORT = {
+    "pip": (frozenset("qvUIhVylou"), frozenset("rcetdbwCP"), frozenset("if"), False),
+    "uv-pip": (frozenset("qvUhVnyl"), frozenset("rcebPCpow"), frozenset("if"), False),
+    "uv": (frozenset("nqvhVUes"), frozenset("rcmbCPpwt"), frozenset("if"), False),
+    "pipx": (frozenset("hvqfe"), frozenset("pr"), frozenset("i"), False),
+    "poetry": (frozenset("hqvVn"), frozenset("CP"), frozenset(), True),
+    "npm": (frozenset(), frozenset("w"), frozenset(), True),
+    "any": (frozenset(), frozenset(), frozenset("if"), True),
+}
 
 
-def _short_group(tool: str, word: str) -> tuple[str, str, str | None] | None:
-    """The source flag a grouped one-dash word of pip or `uv pip` holds, as `_flag` returns it (kind `source` with the rest of the word as
-    its value, or None when the next word is the value), `ambiguous` when a letter the scanner does not know leads more letters, else None."""
+def _walk(tool: str, word: str) -> tuple[str, str, str | None]:
+    """K7, the one cluster walker: `(kind, flag, rest of the word)` of a one-dash word of `tool`. Kind `source` (a source letter: the rest
+    of the word, or the next word when there is none, is the value), `valued` (a letter that takes a value, which is no source), `ambiguous`
+    (an unknown letter ahead of more letters), `unknown` (an unknown letter that ends the word: it may take the next word), or `plain`."""
+    plain, valued, source, lenient = _SHORT.get(tool, (frozenset(), frozenset(), frozenset(), True))
     for index, letter in enumerate(word[1:], start=1):
-        if letter in "if":
-            return "source", "-" + letter, word[index + 1:] or None
-        if letter in _SHORT_VALUE[tool]:
+        rest = word[index + 1:]
+        if letter in source:
+            return "source", "-" + letter, rest or None
+        if letter in valued:
+            return "valued", "-" + letter, rest or None
+        if letter not in plain and not lenient:
+            return ("ambiguous", word, None) if rest else ("unknown", word, None)
+    return "plain", word, None
+
+
+# The long options before the command a runner runs (`uv run`, `uvx`, `uv tool run`, `pipx run`, `poetry run`): the ones that take a value
+# (`--from X`) and the ones that do not. An option in neither table may take the next word, so the runner's words are then all read as its own.
+_UV_VALUE = frozenset((
+    "--allow-insecure-host --build-constraints --cache-dir --color --config-file --config-setting --config-settings-package --constraints "
+    "--default-index --directory --env-file --exclude-newer --exclude-newer-package --extra --extra-index-url --find-links --fork-strategy "
+    "--from --group --index --index-strategy --index-url --keyring-provider --link-mode --no-binary-package --no-build-isolation-package "
+    "--no-build-package --no-editable-package --no-extra --no-group --no-sources-package --only-group --overrides --package --prerelease "
+    "--project --python --python-platform --python-preference --refresh-package --reinstall-package --resolution --torch-backend "
+    "--upgrade-group --upgrade-package --with --with-editable --with-requirements").split())
+_UV_PLAIN = frozenset((
+    "--active --all-extras --all-groups --all-packages --compile-bytecode --exact --frozen --gui-script --help --isolated --lfs --locked "
+    "--managed-python --module --native-tls --no-binary --no-build --no-build-isolation --no-cache --no-config --no-default-groups --no-dev "
+    "--no-editable --no-env-file --no-index --no-managed-python --no-progress --no-project --no-python-downloads --no-sources --no-sync "
+    "--no-verify-hashes --offline --only-dev --quiet --refresh --reinstall --script --system-certs --upgrade --verbose --version").split())
+_PIPX_VALUE = frozenset(("--index-url", "--pip-args", "--preinstall", "--python", "--spec"))
+_PIPX_PLAIN = frozenset(("--editable", "--fetch-missing-python", "--global", "--help", "--no-cache", "--pypackages", "--quiet",
+                         "--system-site-packages", "--verbose", "--version"))
+_POETRY_VALUE = frozenset(("--directory", "--project"))
+_POETRY_PLAIN = frozenset(("--ansi", "--help", "--no-ansi", "--no-cache", "--no-interaction", "--no-plugins", "--quiet", "--verbose",
+                           "--version"))
+_RUNNER_OPTIONS = {"uv": (_UV_VALUE, _UV_PLAIN), "pipx": (_PIPX_VALUE, _PIPX_PLAIN), "poetry": (_POETRY_VALUE, _POETRY_PLAIN)}
+
+
+def _first_operand(tool: str, words: list[str | None], start: int = 0) -> int | None:
+    """The index of the first word from `start` on that is no option of `tool` and no value of one (`len(words)` when there is none; the
+    word after `--`), None when the first operand is unknown: an option that the table of `tool` does not know could take the next word,
+    or a word the scanner cannot resolve (`$OPTS`, `-{i,x}`, `-i"$U"`) stands where an option or the command is, and may be either."""
+    valued, plain = _RUNNER_OPTIONS[tool]
+    index = start
+    while index < len(words):
+        word = words[index]
+        if word is None:
             return None
-        if letter not in _SHORT_NO_VALUE[tool]:
-            return ("ambiguous", word, None) if index + 1 < len(word) else None
+        if not word.startswith("-") or word == "-":
+            return index
+        if word == "--":
+            return index + 1
+        if word.startswith("--"):
+            name, equals, _value = word.partition("=")
+            if tool == "pipx":
+                name, vague = _pipx_long(name)
+                if vague:
+                    return None
+            if equals or name in plain:
+                index += 1
+            elif name in valued:
+                index += 2
+            else:
+                return None
+            continue
+        kind, _flag_name, rest = _walk(tool, word)
+        if kind in ("ambiguous", "unknown"):
+            return None
+        index += 2 if kind in ("source", "valued") and rest is None else 1
+    return index
+
+
+def _uv_command(words: list[str | None]) -> int | None:
+    """K3: the index of the command word of `uv` (`pip`, `run`, `add`...) after its global options and their values (`uv --directory x
+    --cache-dir y pip install -i URL`). When an option the scanner does not know could take the next word, the first `pip` among the
+    first words is the command; None when there is no command word."""
+    at = _first_operand("uv", words)
+    if at is None:
+        at = next((i for i, word in enumerate(words[:6]) if word == "pip"), None)
+    return at if at is not None and at < len(words) else None
+
+
+def _interpreter(words: list[str | None]) -> int | None:
+    """K8: the index of the first word after `-m pip` when `words` (what follows `python`, `python3.12` or `py`) are the interpreter's own
+    options and then `-m pip`: `-Wignore`, `-W ignore`, `-X dev`, `-Im pip`, `-mpip`. A word that is no option (a script) or a `-c` ends it
+    with None: that `-m pip` is not the interpreter's, and no word before it is skipped."""
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word is None:
+            index += 1
+            continue
+        if not word.startswith("-") or word == "-" or word == "--":
+            return None
+        if word == "--check-hash-based-pycs":
+            index += 2
+            continue
+        if not word.startswith("--"):
+            for at, letter in enumerate(word[1:], start=1):
+                rest = word[at + 1:]
+                if letter == "m":
+                    module = rest or (words[index + 1] if index + 1 < len(words) else None)
+                    return index + (1 if rest else 2) if module == "pip" else None
+                if letter == "c":
+                    return None
+                if letter in "WXQ":
+                    index += 0 if rest else 1
+                    break
+        index += 1
     return None
 
 
-def _own_words(tool: str, words: list[str | None]) -> int:
-    """The index of the first word that is pip's own option or operand: `python -Wignore -m pip install` hands `-Wignore` to the
-    interpreter, `uv --quiet pip install` hands `--quiet` to uv (P2)."""
-    if tool == "pip":
-        return next((i + 2 for i, word in enumerate(words) if word == "-m" and i + 1 < len(words) and words[i + 1] == "pip"), 0)
+def _own_words(name: str, tool: str, words: list[str | None]) -> int:
+    """The index of the first word that is the package tool's own option or operand: `python -Wignore -m pip install` hands `-Wignore` to
+    the interpreter, `uv --quiet pip install` hands `--quiet` to uv (P2). A word before it is not walked as pip's letters; every other
+    word is (K8: `pip install -qi URL -m pip` is not an interpreter prefix)."""
+    if tool == "pip" and PYTHON_WORD.match(name):
+        return _interpreter(words) or 0
     if tool == "uv-pip":
-        return next((i + 1 for i, word in enumerate(words[:3]) if word == "pip"), 0)
+        at = _uv_command(words)
+        return at + 1 if at is not None else 0
     return 0
 
 
 def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | None] | None:
     """`(kind, flag, attached value)` when `word` is a source or integrity flag of `tool`: kind is `source`, `trust`, `insecure`,
-    `ambiguous` (a pip prefix that fits a source flag and another option), `strict-ssl` (npm's boolean, whose value says whether the
-    check is off) or `pip-args` (pipx's string of pip options); None otherwise. `grouped` is False for a word that belongs to the interpreter
-    in front of `-m pip` (`python -Wignore -m pip`), which is not walked as pip's letters."""
+    `ambiguous` (a pip prefix or a grouped word that may hide a source flag), `strict-ssl` (npm's boolean, whose value says whether the
+    check is on), `pip-args` (pipx's string of pip options) or `valued` (a flag that is no source but takes the next word as its value,
+    so that word is never read as a flag, K1); None otherwise. A one-dash word is read by the one walker `_walk` (K7). `grouped` is False
+    for a word that belongs to the interpreter in front of `-m pip` (`python -Wignore -m pip`), which is not walked as pip's letters."""
     if len(word) < 2 or word[0] != "-" or word == "--":
         return None
     table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
     if not word.startswith("--"):
-        if word in table:
+        if word in table:  # `-Source` of dotnet and nuget, and a bare `-i` or `-f`
             return "source", word, None
-        if tool in ("pip", "uv-pip") and len(word) > 2 and grouped:  # grouped letters (P2): `-qi URL`
-            return _short_group(tool, word)
-        if tool in ("pip", "uv-pip", "uv", "any") and word[:2] in ("-i", "-f") and len(word) > 2:  # the value may follow the letter
-            return "source", word[:2], word[2:]
-        if tool == "pipx" and word[:2] == "-i" and len(word) > 2:
-            return "source", "-i", word[2:]
-        return None
+        if not grouped:
+            return None
+        kind, flag, rest = _walk(tool, word)
+        return None if kind in ("plain", "unknown") else (kind, flag, rest)
     name, _equals, inline = word.partition("=")
     ambiguous = False
     if tool == "pip":
@@ -359,10 +479,9 @@ def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | N
             return "source", name, inline or None
         if len(name) >= 5 and "--registry".startswith(name):
             return "source", "--registry", inline or None
-        if name == "--no-strict-ssl":
-            return "insecure", name, None
-        if name == "--strict-ssl":
-            return "strict-ssl", name, inline or None
+        strict = _strict_ssl(name)
+        if strict is not None:
+            return strict[0], strict[1], inline or None
     if name in table:
         return "source", name, inline or None
     if name in INTEGRITY_FLAGS:
@@ -372,6 +491,18 @@ def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | N
     if tool in ("pipx", "any") and name == "--pip-args":
         return "pip-args", name, inline or None
     return None
+
+
+def _strict_ssl(name: str) -> tuple[str, str] | None:
+    """K6: `(kind, flag)` when the long option `name` is npm's `strict-ssl` or an abbreviation of it or of `no-strict-ssl` (npm takes any
+    prefix of an option that names one option; `strict-peer-deps` shares the others). A prefix that fits more than one is ambiguous."""
+    negated = name.startswith("--no-")
+    core = "--" + name[5:] if negated else name
+    if len(core) < 5 or not "--strict-ssl".startswith(core):
+        return None
+    if len(core) < len("--strict-s"):
+        return "ambiguous", name
+    return ("insecure", name) if negated else ("strict-ssl", "--strict-ssl")
 
 
 _GLOB = re.compile(r"[*?\[{]")
@@ -393,40 +524,48 @@ def _group(pattern: str, start: int) -> tuple[list[int], int]:
     return cuts, -1
 
 
-def _braces(pattern: str) -> list[str]:
-    """The words the shell makes of `pattern`: `{a,b}` is two words, a group with no top-level comma is left as it is (`{a}`) unless it is a
-    sequence (`{a..c}`, read as `*`). When there are more than 32 words, the rest of them are one word with its groups read as `*`."""
-    done: list[str] = []
+def _variants(pattern: str) -> set[str]:
+    """K9: the words in which one alternative of one brace group is read and every other group is `*`: `-{i,x}` gives `-i` and `-x`,
+    `{-i,x}{a,b}` gives `-i*`, `x*`, `*a` and `*b`; a group that is a sequence (`{a..c}`) is `*`, and a group with no top-level comma and
+    no `..` (`{a}`) is no group, as in the shell. The words are never multiplied (there is no expansion, so there is no cap to defeat):
+    a word that could be a flag in any expansion is a word that one variant reads as that flag, or as a glob that matches it. A nested
+    group is read by the same rule on its own text."""
+    done: set[str] = set()
     work = [pattern]
     while work:
         word = work.pop()
-        start = word.find("{")
-        while start != -1:
-            cuts, end = _group(word, start)
-            if end != -1 and (cuts or ".." in word[start + 1:end]):
-                break
-            start = word.find("{", start + 1)
-        if start == -1 or end == -1:
-            done.append(word)
-        elif len(work) + len(done) >= 32:
-            done.append(re.sub(r"\{.*\}", "*", word))
-        elif cuts:
+        groups: list[tuple[int, int, list[int]]] = []  # start, end and top-level commas of each top-level group, left to right
+        at = word.find("{")
+        while at != -1:
+            cuts, end = _group(word, at)
+            if end != -1 and (cuts or ".." in word[at + 1:end]):
+                groups.append((at, end, cuts))
+                at = word.find("{", end + 1)
+            else:
+                at = word.find("{", at + 1)
+        if not groups:
+            done.add(word)
+            continue
+        # the text between the groups: groups[i] sits between texts[i] and texts[i + 1]
+        texts = [word[:groups[0][0]], *(word[groups[i][1] + 1:groups[i + 1][0]] for i in range(len(groups) - 1)), word[groups[-1][1] + 1:]]
+        for index, (start, end, cuts) in enumerate(groups):
+            head, tail = "*".join(texts[:index + 1]), "*".join(texts[index + 1:])
             bounds = [start, *cuts, end]
-            work.extend(word[:start] + word[bounds[i] + 1:bounds[i + 1]] + word[end + 1:] for i in range(len(bounds) - 1))
-        else:
-            work.append(word[:start] + "*" + word[end + 1:])
+            alternatives = [word[bounds[i] + 1:bounds[i + 1]] for i in range(len(bounds) - 1)] if cuts else ["*"]
+            work.extend(head + alternative + tail for alternative in alternatives)
     return done
 
 
 def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str | None] | None:
-    """P5 (r0:F5): a word that starts with `-` and holds a glob or brace character (`-{i,x}`, `-[i]`, `--ind{ex,ex-url}`, `-*i`) can expand to
-    a source or integrity flag of `tool`; the scanner cannot say which words it becomes, so it is read as such a flag with an unresolved
-    value, toward U. Each brace word is read as a flag (an abbreviation or a grouped letter too); a pattern with `*?[` is matched against
-    the flags of the tool, as a whole or as an abbreviation of a long one. A part after a quote or an expansion is any text. None when
-    no flag of the tool fits: `-{q,v}`, `-r*`, `--no-{cache-dir,deps}` are no finding."""
+    """P5 (r0:F5), K9: a word that holds a glob or a brace group (`-{i,x}`, `-[i]`, `--ind{ex,ex-url}`, `-*i`, `{-i,x}`,
+    `{--index-url=URL,x}`) can expand to a source or integrity flag of `tool`; the scanner cannot say which words it becomes, so it is read
+    as such a flag with an unresolved value, toward U. Each alternative of a brace group is read as a word (an abbreviation or a grouped
+    letter too, see `_variants`); a pattern with `*?[` is matched against the flags of the tool, as a whole or as an abbreviation of a long
+    one. A part after a quote or an expansion is any text. None when no flag of the tool fits: `-{q,v}`, `-r*`, `--no-{cache-dir,deps}`
+    are no finding."""
     raw = textread.text(arg)
     pattern = re.split(r"[$`\"'\\]", raw, maxsplit=1)[0]
-    if not pattern.startswith("-") or not _GLOB.search(pattern):
+    if not _GLOB.search(pattern):
         return None
     if pattern != raw:
         pattern += "*"
@@ -436,19 +575,24 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
         flags += ["--strict-ssl", "--no-strict-ssl", "--@scope:registry"]
     if tool in ("pipx", "any"):
         flags.append("--pip-args")
-    letters = _SHORT_NO_VALUE.get(tool, frozenset())
-    grouped_flags = [f"-{head}{letter}" for head in ("", *letters, *(a + b for a in letters for b in letters)) for letter in "if"] \
-        if tool in ("pip", "uv-pip") and grouped else []
-    for word in _braces(pattern):
+    plain, _valued, source, _lenient = _SHORT.get(tool, (frozenset(), frozenset(), frozenset(), True))
+    grouped_flags = [f"-{head}{letter}" for head in ("", *plain, *(a + b for a in plain for b in plain)) for letter in source] \
+        if grouped and source else []
+    found: str | None = None
+    for word in sorted(_variants(pattern)):
+        if not word.startswith("-"):
+            continue
         if not _GLOB.search(word):
             hit = _flag(tool, word, grouped)
-            if hit is not None:
-                return "source", hit[1], None
+            if hit is not None and hit[0] != "valued":
+                found = found or hit[1]
+                if hit[1] not in ANY_URL_ONLY:  # for a command of unresolved name those flags count only with a URL: look for a better one
+                    return "source", hit[1], None
             continue
         for flag in (*flags, *grouped_flags):
             if fnmatchcase(flag, word) or flag.startswith("--") and any(fnmatchcase(flag[:size], word) for size in range(3, len(flag))):
                 return "source", flag, None
-    return None
+    return ("source", found, None) if found is not None else None
 
 
 def _spelled(cmd: textread.Cmd) -> list[str | None]:
@@ -471,18 +615,46 @@ def _last_segment(path: str) -> str:
 RUNNERS = frozenset(("pipx", "poetry", "uv"))  # tools that run another command: the package tool they name takes the flags after it (P2)
 
 
-def _runs(tool: str, words: list[str | None]) -> tuple[int, str] | None:
-    """`(index of the word that names a package tool, that tool)` for a runner's words (`poetry run pip install ...`, `pipx run pip
-    ...`, `uv run python -m pip ...`, `pipx runpip PKG install ...`), None when no word names one. The first such word wins."""
-    for index, word in enumerate(words):
+def _runner(name: str, tool: str, words: list[str | None]) -> tuple[str, int] | None:
+    """K2, K4: where a runner's own words end, for a run subcommand only (`uv run`, `uvx`, `uv tool run`, `pipx run`, `pipx runpip`,
+    `poetry run`); None for every other subcommand (`pipx install npm --index-url URL` is pipx's, whatever package it names).
+    `("at", k)`: the words before `k` are the runner's flags, `words[k]` is the command it runs and the words after it are that command's
+    (`uvx mytool -i input.txt`); `k` is `len(words)` when no command is named. `("unsure", k)`: a flag the tables do not know could take the
+    next word, so every word is the runner's and the first package tool from `k` on is read too. `("runpip", k)`: `pipx runpip PKG ...`,
+    the words after the package `k` are pip's."""
+    if name == "uvx":
+        start = 0
+    else:
+        at = _first_operand(tool, words)
+        if at is None:  # a flag the table does not know: the first run word among the first words
+            at = next((i for i, word in enumerate(words[:6]) if word in ("run", "runpip", "run-pip")), None)
+        if at is None or at >= len(words):
+            return None
+        sub = words[at]
+        if tool == "pipx" and sub in ("runpip", "run-pip"):
+            package = next((i for i in range(at + 1, len(words)) if words[i] is not None and not words[i].startswith("-")), None)
+            return ("runpip", package) if package is not None else None
+        if sub == "tool" and tool == "uv":
+            nxt = _first_operand(tool, words, at + 1)
+            if nxt is None or nxt >= len(words) or words[nxt] != "run":
+                return None
+            start = nxt + 1
+        elif sub == "run":
+            start = at + 1
+        else:
+            return None
+    command = _first_operand(tool, words, start)
+    return ("at", command) if command is not None else ("unsure", start)
+
+
+def _loose_inner(tool: str, words: list[str | None], start: int) -> tuple[int, str] | None:
+    """`(index of the first word from `start` on that names a package tool, that tool)`: the reading of a runner whose command position is
+    unknown (`_runner` says `unsure`)."""
+    for index in range(start, len(words)):
+        word = words[index]
         if word is None or word.startswith("-"):
             continue
-        if tool == "pipx" and word in ("runpip", "run-pip"):
-            package = next((i for i in range(index + 1, len(words)) if words[i] is not None and not words[i].startswith("-")), None)
-            if package is not None:
-                return package, "pip"
-            continue
-        inner = _tool(textread.base_name(word), [w for w in words[index + 1:] if w is not None])
+        inner = _tool(textread.base_name(word), words[index + 1:])
         if inner is not None and inner != tool:
             return index, inner
     return None
@@ -602,7 +774,7 @@ class _Reader:
             for index, word in enumerate(cmd.words):
                 if word is not None and not word.startswith("-"):
                     tail = textread.Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
-                    if _tool(tail.name or "", [w for w in tail.words if w is not None]) is not None:
+                    if _tool(tail.name or "", tail.words) is not None:
                         cmd = tail
                         break
                     if tail.name in ("tee", "cp", "mv", "install"):  # `install` may be a word of an unresolved package tool: read both (X2)
@@ -623,20 +795,50 @@ class _Reader:
             self._copy(source, cmd, line, text)
             return
         plain = [w for w in words if w is not None]
-        tool = _tool(name, plain)
+        tool = _tool(name, words)
         if tool is None:
             return
         if tool == "npm" and any(w in NEVER_READ for w in plain[:1]) and drop("never_read_subcommand"):
             return
         args = cmd.args if len(cmd.args) == len(words) else None
-        nested = _runs(tool, words) if tool in RUNNERS else None
-        if nested is None:
-            self._flags(source, tool, words, line, text, args)
-        else:  # `poetry run pip install -i URL`: the flags after the tool a runner names are that tool's (P2)
-            index, inner = nested
-            self._flags(source, tool, words[:index], line, text, args[:index] if args is not None else None)
-            self._flags(source, inner, words[index + 1:], line, text, args[index + 1:] if args is not None else None)
+        self._tool_words(source, name, tool, words, args, line, text)
         self._config(source, cmd, plain, line, text)
+
+    def _tool_words(self, source: textmap.Source, name: str, tool: str, words: list[str | None], args: list[Any] | None, line: int,
+                    text: str) -> None:
+        """The flags among the `words` that follow the command `name` of `tool`. A runner's own flags end at the command it runs (K2); the
+        words after that command are its own, and are read only when it is a package tool (`poetry run pip install -i URL`, P2)."""
+        run = _runner(name, tool, words) if tool in RUNNERS else None
+        if run is None:
+            self._flags(source, tool, words, line, text, args, _own_words(name, tool, words))
+            return
+        kind, at = run
+        if kind == "runpip":  # `pipx runpip PKG install -i URL`: the words after the package are pip's
+            self._flags(source, tool, words[:at], line, text, args[:at] if args is not None else None)
+            self._flags(source, "pip", words[at + 1:], line, text, args[at + 1:] if args is not None else None)
+        elif kind == "at":
+            self._flags(source, tool, words[:at], line, text, args[:at] if args is not None else None)
+            if at < len(words):
+                self._handed(source, words, args, at, line, text)
+        else:  # a flag the tables do not know could take the next word: every word is read as the runner's, and a package tool as its own
+            self._flags(source, tool, words, line, text, args)
+            found = _loose_inner(tool, words, at)
+            if found is not None:
+                self._handed(source, words, args, found[0], line, text)
+
+    def _handed(self, source: textmap.Source, words: list[str | None], args: list[Any] | None, at: int, line: int,
+                text: str) -> None:
+        """The words after the command `words[at]` that a runner runs: read as that command's flags when it is a package tool, nothing
+        when it is another command (`uv run grep -f patterns.txt x`). The command is a resolved word: an unresolved one is no operand."""
+        tail = words[at + 1:]
+        tail_args = args[at + 1:] if args is not None else None
+        word = words[at]
+        if word is None:
+            return
+        name = textread.base_name(word)
+        inner = _tool(name, tail)
+        if inner is not None:
+            self._tool_words(source, name, inner, tail, tail_args, line, text)
 
     def _wrapper_assignments(self, source: textmap.Source, node: Any, line: int, resolve: textread.Resolver) -> None:
         """`env PIP_INDEX_URL=URL pip install x`: a wrapper's own `NAME=value` words are an environment assignment for the command after
@@ -676,12 +878,15 @@ class _Reader:
             self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
     def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
-               args: list[Any] | None = None) -> None:
-        """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word. A word
-        that holds an expansion has no value, but its literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then
-        unresolved, never a pass (S14)."""
-        own = _own_words(tool, words)
+               args: list[Any] | None = None, own: int = 0) -> None:
+        """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word, and a
+        word taken as the value of a flag is never read as a flag itself (K1). A word that holds an expansion has no value, but its
+        literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then unresolved, never a pass (S14). The first `own`
+        words are the interpreter's or the runner's, not the tool's letters (P2, K8)."""
+        taken = -1  # the index of the word that is the value of the flag before it
         for index, word in enumerate(words):
+            if index == taken:
+                continue
             unresolved = False
             if word is not None:
                 hit = _flag(tool, word, index >= own)
@@ -691,23 +896,34 @@ class _Reader:
             else:
                 hit = None
             if hit is None and word is None and args is not None and (glob := _glob_flag(tool, args[index], index >= own)) is not None:
-                hit, unresolved = glob, True  # P5: a glob or brace word that could expand to a source flag
+                hit, unresolved = glob, True  # P5, K9: a glob or brace word that could expand to a source flag
             if hit is None:
                 continue
             kind, name, attached = hit
+            following = words[index + 1] if index + 1 < len(words) else ""
             if unresolved:
                 value_known, value = True, None
+            elif attached:
+                value_known, value = True, attached
+            elif kind == "strict-ssl" and following is not None and following.lower() not in _BOOLEANS:
+                value_known, value = True, "true"  # a bare `--strict-ssl` is on: the next word is no value but an operand
+            elif index + 1 < len(words):
+                value_known, value = True, words[index + 1]
+                if kind in ("source", "trust", "pip-args", "valued", "strict-ssl") or name == "--allow-insecure-host":
+                    taken = index + 1
             else:
-                value_known, value = (True, attached) if attached else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
+                value_known, value = False, None
+            if kind == "valued":
+                continue
             if tool == "any" and kind == "source" and name in ANY_URL_ONLY and not (value is not None and "://" in value):
                 continue  # `$CMD -f file`, `$CMD --source x`: a flag of another tool unless its value is a URL
             if kind == "source":
                 why = judge(value if value_known else "", self.sources, self.accepted, line=True, scoped=name.startswith("--@"))
-            elif kind == "strict-ssl":
-                if value_known and value is None:
+            elif kind == "strict-ssl":  # K6: on only when literally true or 1; any other value is off or unresolved
+                if value is None:
                     why = "integrity check turned off: --strict-ssl from a value the scanner cannot resolve"
                 else:
-                    why = f"integrity check turned off: {name}" if value_known and value.lower() in ("false", "0") else None
+                    why = None if value.strip().lower() in ("true", "1") else f"integrity check turned off: {name}"
             elif kind == "trust":
                 why = judge(value if value_known else None, self.sources, self.accepted, trust=True)
             elif kind == "insecure":
@@ -797,7 +1013,9 @@ class _Reader:
                     key, value = "source", word.split("=", 1)[1]
         if key is None or not CONFIG_KEYS.match(key) and key != "source":
             return
-        if key in ("strict-ssl", "enableStrictSsl"):
+        if key == "strict-ssl":  # K6: on only when literally true or 1; any other value is off or unresolved
+            why = None if value is not None and value.lower() in ("true", "1") else "integrity check turned off: " + key
+        elif key == "enableStrictSsl":
             why = "integrity check turned off: " + key if value is not None and value.lower() == "false" else None
         elif key == "checksumBehavior":
             why = "integrity check turned off: checksumBehavior" if value == "ignore" else None
@@ -836,7 +1054,7 @@ class _Reader:
                 hole = echoed[1]
             elif not content and distinct and (cmd is None or cmd.unknown or cmd.name not in (":", "true", "false") or cmd.words):
                 # a command the scanner does not read writes the file (an unresolved name, `curl URL >`): U; `cat SHIPPED >` is read
-                held = self._cat(source, cmd)
+                held = self._cat(source, cmd, _fed(body, resolve) or _fed(node, resolve))
                 if held is None:
                     self.report(source.path, line, shown, unread)
                     return
@@ -854,12 +1072,26 @@ class _Reader:
         if hole and len(self.found) == before:
             self.report(path, line, shown, "package source set from a value the scanner cannot resolve")
 
-    def _cat(self, source: textmap.Source, cmd: textread.Cmd | None) -> str | None:
-        """The text `cat FILE...` writes when every FILE is one the package ships, None for any other command or a file it does not hold."""
-        if cmd is None or cmd.unknown or cmd.name != "cat":
+    def _cat(self, source: textmap.Source, cmd: textread.Cmd | None, fed: bool = False) -> str | None:
+        """K5: the text `cat FILE...` writes when every FILE is one the package ships, None for any other command and for a file it does not
+        hold. None (so U) too when any of that is unknown: an operand `-`, `/dev/stdin` or `/dev/fd/N`, input that is piped or a
+        here-document (`fed`), an option `cat` does not have, or a word the scanner cannot resolve. Only `cat`'s own options are
+        stripped, and `--` ends them."""
+        if cmd is None or cmd.unknown or cmd.name != "cat" or fed:
             return None
-        operands = [w for w in _spelled(cmd) if w is None or not w.startswith("-")]
-        held = [self.shipped(source.path, w) if w is not None else None for w in operands]
+        operands: list[str | None] = []
+        options = True
+        for word in _spelled(cmd):
+            if word is not None and options and word == "--":
+                options = False
+            elif word is not None and options and word.startswith("-") and word != "-":
+                if word.startswith("--") and word not in _CAT_LONG or not word.startswith("--") and not set(word[1:]) <= _CAT_SHORT:
+                    return None
+            elif word is None or word == "-" or word == "/dev/stdin" or word.startswith(("/dev/fd/", "/proc/self/fd/")):
+                return None
+            else:
+                operands.append(word)
+        held = [self.shipped(source.path, word) for word in operands if word is not None]
         return "\n".join("\n".join(rows) for rows in held) if operands and all(rows is not None for rows in held) else None
 
     # -- content of a package-source file
@@ -884,6 +1116,8 @@ class _Reader:
                     continue
                 if kind in ("insecure",):
                     why = "integrity check turned off: " + stripped.split()[0]
+                elif kind == "strict":  # K6: npm's strict-ssl is on only when literally true or 1
+                    why = None if match.group("value").lower() in ("true", "1") else "integrity check turned off: strict-ssl"
                 elif kind == "trust":
                     why = judge(match.group("value"), self.sources, self.accepted, trust=True)
                 elif kind == "replace":
@@ -1148,7 +1382,7 @@ def _region_flag(logical: str) -> bool:
         if token.startswith("-"):
             for tool in tools:
                 hit = _flag(tool, token, own)
-                if hit is not None:
+                if hit is not None and hit[0] != "valued":  # the one walker `_flag` reads the tokens, as it reads a tree's words (K7)
                     return True
     return False
 

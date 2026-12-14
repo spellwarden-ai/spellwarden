@@ -157,7 +157,7 @@ NOT_CAPS = {
                                     "stage `syntax_trees`, never a pass (a time budget, tests/test_1_34_0_parsers.py)",
     ("package_sources", "MAX_SOURCES"): "entries of the `package_sources` setting: past it the setting is the error `settings_invalid` "
                                         "(exit 2) and `scan_skill_package` raises `ValueError`, never a silent cut "
-                                        "(tests/cli/test_1_34_0_package_sources.py); a cap the engine's cases cannot patch",
+                                        "(tests/cli/test_cli_1_34_0_package_sources.py); a cap the engine's cases cannot patch",
     ("deadline", "CUT_BLOCK"): "lines whose running totals are held at once (a memory reuse, never a cut)",
     # verification r7 AA6 (FX6)
     ("bytecode", "MAGIC_NUL_REACH"): "where a NUL byte must lie for a file that is no .pyc but starts with a known magic to be "
