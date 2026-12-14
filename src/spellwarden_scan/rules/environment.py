@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
@@ -71,6 +72,9 @@ SEND_METHODS = frozenset(("post", "put", "patch"))
 JS_ENV = frozenset(("process.env", "Bun.env"))
 JS_PRINT = frozenset(("process.stdout.write", "process.stderr.write"))
 JS_TERMINAL = frozenset(("process.stdout", "process.stderr"))  # what a stream is piped to to be printed (X4)
+JS_NET_MODULES = frozenset(("net", "tls", "http", "https", "http2"))  # the modules whose connect and request calls open a connection (N4)
+JS_NET_CALLS = frozenset(("connect", "createConnection", "request"))
+JS_PIPELINES = frozenset(("pipeline", "stream.pipeline", "stream.promises.pipeline", "streamPromises.pipeline", "promises.pipeline"))
 JS_EVENT_METHODS = frozenset(("on", "once", "addListener", "prependListener"))  # the calls that give a stream's data to a handler
 PY_STREAM_CONSTANTS = {"subprocess.PIPE": "PIPE", "subprocess.DEVNULL": "DEVNULL", "subprocess.STDOUT": "STDOUT"}  # X9
 JS_WRITE = frozenset(("Bun.write", "Deno.writeTextFile", "Deno.writeFile"))
@@ -92,6 +96,9 @@ _STREAM_NAMES = {"/dev/stdin": 0, "/dev/stdout": 1, "/dev/stderr": 2}
 _FD_PATH = re.compile(r"^/(?:dev|proc/self)/fd/(\d+)$")
 _NET_FD = re.compile(r"(?<![\w$])(\d+)[ \t]*(?:<>|>>|>|<)[ \t]*[\"']?/dev/(?:tcp|udp)/")
 _REDIRECT_HOLDERS = frozenset(("redirected_statement", "command", "function_definition", "heredoc_redirect"))
+# a descriptor that is a copy of another one (`exec 4>&3`, `4<&3`, `4>&3-`, `4>/dev/fd/3`, `4>/proc/self/fd/3`): it is on the network when
+# the one it copies is, whatever the order of the lines (N6)
+_FD_COPY = re.compile(r"(?<![\w$])(\d+)[ \t]*(?:[<>]&[ \t]*(\d+)-?|(?:<>|>>|>|<)[ \t]*[\"']?/(?:dev|proc/self)/fd/(\d+))(?![\w$/])")
 _NET_NAMED_FD = re.compile(r"\{\w+\}[ \t]*(?:<>|>>|>|<)[ \t]*[\"']?/dev/(?:tcp|udp)/")
 
 
@@ -1106,24 +1113,47 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     kind = "send"
                 if kind is not None:
                     self.sinks.append(Sink(node, kind, name))
+                self.sinks.extend(self._pipeline_sinks(name, node))
                 self._nested(node, name)
 
     def _piped_to(self, function: Any, call: Any) -> str | None:
-        """`print` for `STREAM.pipe(process.stdout)` or `process.stderr`, `write` for `STREAM.pipe(fs.createWriteStream(...))` (X4);
-        None for any other call, and for a pipe into a destination the reader cannot name, which it cannot follow."""
+        """What `STREAM.pipe(DESTINATION)` makes of the stream (N4, X4): see `_destination`; None for any other call, and for a pipe
+        into a destination the reader cannot name, which it cannot follow."""
         if function is None or function.type != "member_expression" or _field(function, "property") is None \
                 or textread.js_identifier(_field(function, "property")) != "pipe":
             return None
         arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
-        if not arguments:
-            return None
-        if self.dotted(arguments[0]) in JS_TERMINAL:
+        return self._destination(arguments[0]) if arguments else None
+
+    def _destination(self, node: Any) -> str | None:
+        """`print` for `process.stdout` or `process.stderr`, `write` for `fs.createWriteStream(...)`, `send` for a connection that
+        `net`, `tls`, `http` or `https` opens in place (`net.connect(...)`, `https.request(...)`, also on `require('net')`); None for
+        anything else, a stream bound to a name included (it cannot be followed)."""
+        if self.dotted(node) in JS_TERMINAL:
             return "print"
-        inner = _field(arguments[0], "function") if arguments[0].type == "call_expression" else None
-        if inner is not None and inner.type == "member_expression" and _field(inner, "property") is not None \
-                and textread.js_identifier(_field(inner, "property")) == "createWriteStream":
+        inner = _field(node, "function") if node.type == "call_expression" else None
+        if inner is None or inner.type != "member_expression" or _field(inner, "property") is None:
+            return None
+        method = textread.js_identifier(_field(inner, "property"))
+        if method == "createWriteStream":
             return "write"
+        base = _field(inner, "object")
+        if method in JS_NET_CALLS and base is not None:
+            module = self.dotted(base)
+            if base.type == "call_expression" and _field(base, "function") is not None \
+                    and textread.text(_field(base, "function")) == "require":
+                held = textread.kids(_field(base, "arguments")) if _field(base, "arguments") is not None else []
+                module = (textread.js_string(held[0]) or "").removeprefix("node:") if len(held) == 1 else None
+            if module in JS_NET_MODULES:
+                return "send"
         return None
+
+    def _pipeline_sinks(self, name: str, call: Any) -> list[Sink]:
+        """`pipeline(SOURCE, ...DESTINATIONS, callback)` of `stream` or `stream/promises` pipes into each destination it names (N4)."""
+        if name not in JS_PIPELINES or _field(call, "arguments") is None:
+            return []
+        found = {self._destination(argument) for argument in textread.kids(_field(call, "arguments"))[1:]}
+        return [Sink(call, kind, name) for kind in ("print", "write", "send") if kind in found]
 
     def narrowing(self, form: Form, sink: Sink) -> str | None:  # noqa: ARG002
         """JavaScript has no narrowing (spec 5.4 names `literal_filter` for the shell and `literal_key_guard` for Python)."""
@@ -1455,7 +1485,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self._captured: dict[int, str] = {}
         self._routing: dict[int, tuple[dict[int, str], dict[int, tuple[str, str]]]] = {}
         text = textread.text(root)
-        self._net_fds = frozenset(int(number) for number in _NET_FD.findall(text))  # descriptors the text opens on the network (X1)
+        self._net_fds = self._net_closure(text)  # descriptors the text opens on the network, and each copy of one (X1, N6)
         self._net_named = _NET_NAMED_FD.search(text) is not None  # `exec {fd}<>/dev/tcp/...`: a descriptor chosen at run time
         self._holder: dict[int, Any] = {}  # the node that holds each redirect, read going down: `node.parent` walks up from the root
         self._proc_holders: set[int] = set()  # the holders of a redirect that reads `/proc/.../environ`, found once going down
@@ -1474,6 +1504,24 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 self._redirect(node)
         self._nulls()
         self._upgrade()
+        self._carry()
+
+    def _net_closure(self, text: str) -> frozenset[int]:
+        """The descriptors the text opens on `/dev/tcp` or `/dev/udp` and the descriptors it copies from one of those, however long the
+        chain and in whatever order its lines stand (a copy only adds: a descriptor that is not named here is a write)."""
+        copies: dict[int, list[int]] = {}
+        for target, dup, path in _FD_COPY.findall(text):
+            self._tick()
+            copies.setdefault(int(dup or path), []).append(int(target))
+        found = {int(number) for number in _NET_FD.findall(text)}
+        pending = list(found)
+        while pending:
+            self._tick()
+            for target in copies.get(pending.pop(), ()):
+                if target not in found:
+                    found.add(target)
+                    pending.append(target)
+        return frozenset(found)
 
     # -- reading one command
     def command(self, node: Any) -> Cmd | None:
@@ -1511,14 +1559,54 @@ class ShellAdapter(_Metered, textlink.Adapter):
         """A redirect that reads `/proc/.../environ`, on the command or on the statement that holds it."""
         return node.id in self._proc_holders
 
+    def _carry(self) -> None:
+        """N5: a form inside a group, a loop or a branch is in a unit of its own, so the sinks of the statement that encloses it (the
+        redirects of `{ env; } > f`, the other stages of `{ env; } | curl`, the command that holds `$( { env; } )`) are not in its
+        unit. Each of them is added as a sink of the form too, so the two are linked as they are for a form that stands alone in
+        the statement. The walk ends at the function whose body holds the form: the reader does not follow a call into it. The
+        sinks are indexed once by position, before any is added, so each form costs the length of the walk and not the file."""
+        at: dict[tuple[int, int], list[Sink]] = {}
+        for sink in self.sinks:
+            at.setdefault((sink.node.start_byte, sink.node.end_byte), []).append(sink)
+        order = sorted(at)
+        starts = [start for start, _end in order]
+        for form in [form for form in self.forms if form.drop is None]:
+            self._tick()
+            crossed, child, carried = False, form.node, []
+            for parent in textread.ancestors(form.node):
+                kind = parent.type
+                if kind in ("program", "function_definition"):
+                    break
+                if textread.list_child("bash", parent, child):
+                    crossed = True
+                elif crossed and kind == "pipeline":
+                    for key in order[bisect_left(starts, parent.start_byte):bisect_right(starts, parent.end_byte)]:
+                        self._tick()
+                        if key[1] <= parent.end_byte and not (child.start_byte <= key[0] and key[1] <= child.end_byte):
+                            carried += at[key]
+                elif crossed and kind == "redirected_statement" and _field(parent, "body") == child:
+                    for kid in parent.children:
+                        if kid.type == "file_redirect":
+                            carried += at.get((kid.start_byte, kid.end_byte), [])
+                elif crossed and kind == "command":
+                    carried += at.get((parent.start_byte, parent.end_byte), [])
+                child = parent
+            if not carried:
+                continue
+            have = {sink.kind for sink in at.get((form.node.start_byte, form.node.end_byte), [])}
+            for sink in sorted(carried, key=lambda kept: isinstance(kept, DoubtfulSink)):  # a certain sink before a doubtful one
+                if sink.kind not in have:
+                    have.add(sink.kind)
+                    self.sinks.append(replace(sink, node=form.node))
+
     def _nulls(self) -> None:
-        """`to_null` (spec 3.3): a form whose output, once the redirects of its statement are applied left to right, ends in
-        `/dev/null`, or in the stderr nobody reads (X5)."""
+        """`to_null` (spec 3.3): a form whose output, once the redirects of the statements that enclose it are applied left to right
+        (its own, then those of the group, the loop or the branch it stands in, N5), ends in `/dev/null`, or in the stderr nobody
+        reads (X5)."""
         for form in self.forms:
-            statement = form.node.parent
-            if form.drop is None and statement is not None and statement.type == "redirected_statement":
-                where = self._routes(statement)[0][1]
-                if where == "null" or (where == "err" and self._err == "discarded"):
+            if form.drop is None:
+                state = self._state(form.node)
+                if state == "null" or (state == "stderr" and self._err == "discarded"):
                     form.drop = drop("to_null")
 
     def _command(self, node: Any) -> None:
@@ -1697,7 +1785,10 @@ class ShellAdapter(_Metered, textlink.Adapter):
 
     def _state(self, node: Any) -> str:
         """Where a command's output goes: `print` (the terminal), `piped` (into a later stage), `captured` (a substitution or an
-        assignment), `stderr` (a redirect to the standard error) or `file` (a redirect, judged by `_redirect`)."""
+        assignment), `stderr` (a redirect to the standard error), `null` (a redirect to /dev/null) or `file` (any other redirect,
+        judged by `_redirect`). The walk goes up through every group, loop and branch that encloses the command (N5): its output is
+        the output of the statement it stands in, whatever redirect or pipe that statement has. A function body is the exception: it
+        runs where it is called, and the reader does not follow the call."""
         child = node
         for parent in textread.ancestors(node):
             kind = parent.type
@@ -1710,14 +1801,12 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 if where == "err":                   # or a copy onto fd 1 itself leaves the stdout on the terminal
                     return "stderr"
                 if where != "out":
-                    return "file"
+                    return "null" if where == "null" else "file"
             elif kind in ("command_substitution", "process_substitution", "variable_assignment", "herestring_redirect",
                           "declaration_command"):
                 return "captured"
-            elif kind in ("program", "compound_statement", "do_group", "if_statement", "elif_clause", "else_clause",
-                          "function_definition", "case_item", "for_statement", "while_statement", "subshell", "list"):
-                if kind == "program" or textread.list_child("bash", parent, child):
-                    return self._top
+            elif kind in ("program", "function_definition"):
+                return self._top
             child = parent
         return self._top
 
@@ -1767,8 +1856,11 @@ class ShellAdapter(_Metered, textlink.Adapter):
         found: list[Binding] = []
         child = form.node
         for parent in textread.ancestors(form.node):
-            if parent is unit.parent:
-                break
+            if parent == unit.parent:  # the list that holds the unit: a group, a loop body or a branch is left for the statement that holds it
+                outer = textread.unit_of("bash", parent) if parent.type != "program" else parent
+                if outer == parent or outer.type == "function_definition":  # (N5), but never into the function that holds a body
+                    break
+                unit = outer
             if parent.type == "variable_assignment" and _field(parent, "name") is not None:
                 name = textread.text(_field(parent, "name"))
                 tail = self.tail_after(unit)
