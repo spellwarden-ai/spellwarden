@@ -41,8 +41,11 @@ print(len(loaded))
 """
 
 
-def _blocked(argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-c", BLOCKED.format(src=str(ROOT / "src"), argv=argv)], cwd=cwd, capture_output=True,
+def _blocked(argv: list[str], cwd: Path, *, block: bool = True) -> subprocess.CompletedProcess:
+    code = BLOCKED.format(src=str(ROOT / "src"), argv=argv)
+    if not block:
+        code = code.replace('sys.modules["cryptography"] = None', "pass")
+    return subprocess.run([sys.executable, "-c", code], cwd=cwd, capture_output=True,
                           text=True, env={"PATH": "", "HOME": str(cwd), "SYSTEMROOT": "", "PYTHONDONTWRITEBYTECODE": "1"})
 
 
@@ -55,14 +58,18 @@ def test_c_f1_every_module_but_jws_verify_imports_without_cryptography(tmp_path)
 
 
 def test_c_f1_the_commands_that_check_no_signature_run_without_cryptography(tmp_path):
-    """C-F1: `version`, `rules`, and `scan` (text and JSON) of a fixture exit as normal, with `cryptography` blocked."""
+    """C-F1: `version`, `--version`, `rules`, `scan` (text and JSON) and `baseline list` of a fixture exit as they do with
+    `cryptography` loadable, with it blocked, and never with a traceback (r0:F11 added `--version` and `baseline`; `--version` is
+    no option of the command, so both exit 2 with the usage line)."""
     repo = tmp_path / "repo"
     (repo / "skills" / "demo").mkdir(parents=True)
     (repo / "skills" / "demo" / "SKILL.md").write_text("---\nname: demo\ndescription: A demo skill for the tests.\n---\n\nRead it.\n")
-    for argv in (["version"], ["rules"], ["scan", str(repo), "--no-telemetry"],
-                 ["scan", str(repo), "--format", "json", "--no-telemetry"]):
+    for argv in (["version"], ["--version"], ["rules"], ["scan", str(repo), "--no-telemetry"],
+                 ["scan", str(repo), "--format", "json", "--no-telemetry"], ["baseline", "list", str(repo)]):
         done = _blocked(argv, tmp_path)
-        assert done.returncode in (0, 1), (argv, done.stderr[-1500:])
+        assert done.returncode == _blocked(argv, tmp_path, block=False).returncode, (argv, done.stderr[-1500:])
+        assert done.returncode in ((2,) if argv == ["--version"] else (0, 1)), (argv, done.stderr[-1500:])
+        assert "Traceback" not in done.stderr and "cryptography" not in done.stderr, argv
     assert "SW-" in _blocked(["rules"], tmp_path).stdout
 
 
