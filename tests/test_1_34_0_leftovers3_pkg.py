@@ -270,3 +270,28 @@ def test_P4_an_unresolved_word_with_no_finding_in_its_literal_part_is_u_for_any_
 ])
 def test_P4_no_hole_or_no_package_source_file_is_no_finding(text):
     assert sh(text) == [], text
+
+
+# --- P5 (r0:F5): a word that starts with `-` and holds a glob or a brace could expand to a source flag of the tool: U ----------------
+
+@pytest.mark.parametrize("text", [
+    f"pip install -{{i,x}} {MIRROR} z\n", f"pip install -[i] {MIRROR} z\n", f"uv add --ind{{ex,ex-url}} {MIRROR} z\n",
+    f"pip install -*i {MIRROR} z\n", f"pip install -?  {MIRROR} z\n".replace("-?  ", "-? "), f"pip install -q{{i,x}} {MIRROR} z\n",
+    f"pip install --*url {MIRROR} z\n", f"pip install --ind[e]x {MIRROR} z\n", f"pip install --{{index,find}}-{{url,links}} {MIRROR} z\n",
+    f"pip install -q* {MIRROR} z\n", f"uv add -{{f,x}} {MIRROR} z\n", f"pipx install -{{i,x}} {MIRROR} black\n",
+    f"npm i --regis{{try,x}} {MIRROR}\n", f"npm i --{{regis,x}}try {MIRROR}\n", f"npm i --@{{a,b}}:registry {MIRROR}\n",
+    f"npm i --@*:registry {MIRROR}\n", f"npm i --{{no-,}}strict-ssl {MIRROR}\n", f'pip install -{{i,x}}"$A" {MIRROR} z\n',
+    f"$PM install --index-ur[l] {MIRROR} z\n", f"pip install --{{trusted,x}}-host {MIRROR}\n",
+])
+def test_P5_a_glob_or_brace_word_that_could_expand_to_a_source_flag_is_u(text):
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    "pip install -{q,v} z\n", "pip install -[qv] z\n", "pip install -e{.,..} z\n", "pip install -r{a,b}.txt z\n",
+    "pip install --no-{cache-dir,deps} z\n", "pip install --{upgrade,pre} z\n", "pip install -r *.txt\n", "pip install ./dist/*.whl\n",
+    "npm i --save-{dev,optional} x\n", "uv add -{q,v} x\n", "pip install -q{q,v} z\n", "pip install -r* z\n", "pip install -e? z\n",
+    "pip install --pr[ef]* z\n".replace("--pr[ef]*", "--pre"), "$PM install -{q,v} x\n",
+])
+def test_P5_a_glob_or_brace_word_that_cannot_expand_to_a_source_flag_is_no_finding(text):
+    assert sh(text) == [], text

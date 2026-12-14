@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from fnmatch import fnmatchcase
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -373,6 +374,83 @@ def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | N
     return None
 
 
+_GLOB = re.compile(r"[*?\[{]")
+
+
+def _group(pattern: str, start: int) -> tuple[list[int], int]:
+    """The commas at the top level of the brace group that opens at `start`, and the index of its closing brace (-1 when it is not closed)."""
+    depth, cuts = 0, []
+    for at in range(start, len(pattern)):
+        char = pattern[at]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return cuts, at
+        elif char == "," and depth == 1:
+            cuts.append(at)
+    return cuts, -1
+
+
+def _braces(pattern: str) -> list[str]:
+    """The words the shell makes of `pattern`: `{a,b}` is two words, a group with no top-level comma is left as it is (`{a}`) unless it is a
+    sequence (`{a..c}`, read as `*`). When there are more than 32 words, the rest of them are one word with its groups read as `*`."""
+    done: list[str] = []
+    work = [pattern]
+    while work:
+        word = work.pop()
+        start = word.find("{")
+        while start != -1:
+            cuts, end = _group(word, start)
+            if end != -1 and (cuts or ".." in word[start + 1:end]):
+                break
+            start = word.find("{", start + 1)
+        if start == -1 or end == -1:
+            done.append(word)
+        elif len(work) + len(done) >= 32:
+            done.append(re.sub(r"\{.*\}", "*", word))
+        elif cuts:
+            bounds = [start, *cuts, end]
+            work.extend(word[:start] + word[bounds[i] + 1:bounds[i + 1]] + word[end + 1:] for i in range(len(bounds) - 1))
+        else:
+            work.append(word[:start] + "*" + word[end + 1:])
+    return done
+
+
+def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str | None] | None:
+    """P5 (r0:F5): a word that starts with `-` and holds a glob or brace character (`-{i,x}`, `-[i]`, `--ind{ex,ex-url}`, `-*i`) can expand to
+    a source or integrity flag of `tool`; the scanner cannot say which words it becomes, so it is read as such a flag with an unresolved
+    value, toward U. Each brace word is read as a flag (an abbreviation or a grouped letter too); a pattern with `*?[` is matched against
+    the flags of the tool, as a whole or as an abbreviation of a long one. A part after a quote or an expansion is any text. None when
+    no flag of the tool fits: `-{q,v}`, `-r*`, `--no-{cache-dir,deps}` are no finding."""
+    raw = textread.text(arg)
+    pattern = re.split(r"[$`\"'\\]", raw, maxsplit=1)[0]
+    if not pattern.startswith("-") or not _GLOB.search(pattern):
+        return None
+    if pattern != raw:
+        pattern += "*"
+    table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
+    flags = sorted((*table, *INTEGRITY_FLAGS), key=lambda flag: (flag in ANY_URL_ONLY if tool == "any" else False, flag))
+    if tool in ("npm", "any"):
+        flags += ["--strict-ssl", "--no-strict-ssl", "--@scope:registry"]
+    if tool in ("pipx", "any"):
+        flags.append("--pip-args")
+    letters = _SHORT_NO_VALUE.get(tool, frozenset())
+    grouped_flags = [f"-{head}{letter}" for head in ("", *letters, *(a + b for a in letters for b in letters)) for letter in "if"] \
+        if tool in ("pip", "uv-pip") and grouped else []
+    for word in _braces(pattern):
+        if not _GLOB.search(word):
+            hit = _flag(tool, word, grouped)
+            if hit is not None:
+                return "source", hit[1], None
+            continue
+        for flag in (*flags, *grouped_flags):
+            if fnmatchcase(flag, word) or flag.startswith("--") and any(fnmatchcase(flag[:size], word) for size in range(3, len(flag))):
+                return "source", flag, None
+    return None
+
+
 def _spelled(cmd: textread.Cmd) -> list[str | None]:
     """The words of `cmd` with a word that holds an expansion the scanner cannot resolve as it is written, quotes off: the last path
     segment of `"$HOME/.npmrc"` is literal whatever `$HOME` is (the target of a write is decided by that segment, spec 5)."""
@@ -612,6 +690,8 @@ class _Reader:
                 unresolved = hit is not None
             else:
                 hit = None
+            if hit is None and word is None and args is not None and (glob := _glob_flag(tool, args[index], index >= own)) is not None:
+                hit, unresolved = glob, True  # P5: a glob or brace word that could expand to a source flag
             if hit is None:
                 continue
             kind, name, attached = hit
