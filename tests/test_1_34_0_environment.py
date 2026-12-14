@@ -235,6 +235,15 @@ def test_a_line_that_a_grammar_reads_in_quadratic_time_is_scanned_in_linear_time
     assert found({"scripts/x.sh": "&#110;" * 200_000 + "\n"}) == []
     assert time.perf_counter() - started < 5
 
+@pytest.mark.parametrize("text", [
+    "env -i\n", "env --ignore-environment\n", "env -i A=1\n", "env --ignore-environment A=1 B=2\n", "env -\n", "env - A=1\n",
+    "sudo env -i\n", "env -i | sort\n", "env -i > /tmp/out\n",
+])
+def test_c_a1_env_that_clears_the_environment_prints_only_its_assignments_and_is_no_whole_form(text):
+    """Spec 4 names `env -i` (and `--ignore-environment`, a lone `-`) as the exception that prints only the assignments."""
+    assert one("scripts/x.sh", text) == [], text
+
+
 
 # --- spec 16, C-A9: one case for each cell of 3.8 and the shapes of review M7 -----------------------------------------------------
 

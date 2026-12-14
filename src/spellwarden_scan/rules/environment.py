@@ -894,6 +894,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
     def _form_of(self, cmd: Cmd) -> tuple[str, str | None] | None:
         """`(kind, drop)` of a command that gives the environment, or None. `kind` is `whole` or `names`."""
         name, words = cmd.name, cmd.words
+        if cmd.clears_env:  # spec 4: `env -i` prints only the assignments it was given
+            return None
         operands = [w for w in words if w is None or not w.startswith("-")]
         if cmd.wrapper == "env" and name == "env" and not cmd.args:
             return "whole", None

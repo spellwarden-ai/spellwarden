@@ -442,6 +442,7 @@ SHELL_WRAPPERS = frozenset(("env", "exec", "command", "builtin", "time", "nohup"
 SHELL_WRAPPER_VALUE_OPTIONS = {"env": ("-u", "--unset", "-C", "--chdir", "-S"), "sudo": ("-u", "-g", "-h", "-p", "-U", "-C", "-D"),
                                "doas": ("-u", "-C"), "nice": ("-n",), "time": ("-f", "-o")}
 ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_CLEARS_ENV = re.compile(r"^-[0iv]*i[0iv]*$")  # a short option cluster of `env` that holds `-i`
 _WRAPPER_DEPTH = 8  # `sudo nice env env ...`: at most this many wrappers are taken off
 
 
@@ -455,6 +456,7 @@ class Cmd:
     args: list[Any]
     words: list[str | None]
     wrapper: str = ""
+    clears_env: bool = False  # a runner `env` with `-i`, `--ignore-environment` or a lone `-` and no command: it prints only its assignments
 
 
 def shell_words(args: list[Any], resolve: Resolver | None = None) -> list[str | None]:
@@ -479,6 +481,7 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
         depth += 1
         wrapper, options = cmd.name, SHELL_WRAPPER_VALUE_OPTIONS.get(cmd.name, ())
         index = 0
+        clears = False
         while index < len(cmd.words):
             word = cmd.words[index]
             if word is None:
@@ -486,6 +489,7 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
             if word in options:
                 index += 2
             elif word.startswith("-") and word != "-":
+                clears = clears or (wrapper == "env" and (_CLEARS_ENV.match(word) is not None or word == "--ignore-environment"))
                 index += 1
             elif wrapper == "env" and ASSIGNMENT_WORD.match(word):
                 index += 1
@@ -493,7 +497,7 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
                 break
         rest = cmd.args[index:]
         if not rest:
-            return Cmd(cmd.node, wrapper, [], [], wrapper)
+            return Cmd(cmd.node, wrapper, [], [], wrapper, clears)
         first = sh_value(rest[0], resolve)
         cmd = Cmd(cmd.node, base_name(first) if first else None, rest[1:], shell_words(rest[1:], resolve), wrapper)
     if cmd.name in SHELL_WRAPPERS:  # more wrappers than `_WRAPPER_DEPTH`: read as the environment, toward reporting, never a pass
