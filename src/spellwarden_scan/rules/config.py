@@ -26,10 +26,8 @@ from spellwarden_scan.rules.patterns import name_tokens, secret_named
 from spellwarden_scan.shellwords import SEPARATOR as _SEPARATOR
 from spellwarden_scan.shellwords import cmd_tokens as _cmd_tokens
 from spellwarden_scan.shellwords import sh_tokens as _sh_tokens
-from spellwarden_scan.rules.skill import (
-    _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, runs_remote_in_hook,
-    sends_file_contents,
-)
+from spellwarden_scan.rules.sends import sends_file_contents
+from spellwarden_scan.rules.skill import _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, runs_remote_in_hook
 
 TITLES = {
     "SW-CFG-001": "Remote MCP server over plain HTTP",

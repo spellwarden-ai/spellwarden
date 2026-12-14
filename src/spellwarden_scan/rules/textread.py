@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import re
 import unicodedata
+import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -155,6 +156,13 @@ def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:
     return None
 
 
+def _literal(source: str) -> Any:
+    """`ast.literal_eval` of one string literal; an escape Python warns about (`\\d` in a string) reads as itself, quietly."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ast.literal_eval(source)
+
+
 def py_string(node: Any) -> str | None:
     """The value of a Python string expression, None when it is not a constant: a string or bytes literal with its escapes
     decoded, adjacent literals, and `+` of constants."""
@@ -165,7 +173,7 @@ def py_string(node: Any) -> str | None:
         if "f" in prefix or any(child.type == "interpolation" for child in node.children):
             return None
         try:
-            value = ast.literal_eval(literal)
+            value = _literal(literal)
         except (ValueError, SyntaxError, MemoryError, RecursionError):
             return None
         return value if isinstance(value, str) else value.decode("latin-1") if isinstance(value, bytes) else None
@@ -202,7 +210,7 @@ def py_string_part(node: Any) -> str:
     """The text of one `string_content` with its escapes decoded."""
     raw = text(node)
     try:
-        return ast.literal_eval('"""' + raw.replace('"""', '\\"""') + '"""') if "\\" in raw else raw
+        return _literal('"""' + raw.replace('"""', '\\"""') + '"""') if "\\" in raw else raw
     except (ValueError, SyntaxError, MemoryError, RecursionError):
         return raw
 

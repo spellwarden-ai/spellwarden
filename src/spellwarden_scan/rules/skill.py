@@ -24,6 +24,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
+from spellwarden_scan.rules import sends
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -1572,27 +1573,13 @@ def _skl_007(package: Package) -> Iterator[Finding]:
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
 
-_SEND = P.AnyOf(
-    re.compile(r"(\bnc\b|\bncat\b|\bnetcat\b|requests\.(post|put)\(|axios\.(post|put)\()", _I),
-    P.Then(r"curl ", r"(-d|--data|--data-binary|-F|--form|-T|--upload-file)\b"), P.Then(r"wget ", r"--post-(data|file)"),
-    P.Then(r"fetch\(", r"method:\s*[\"'](POST|PUT)"), P.Then(r"\bscp ", r" [^ @]+@"), P.Then(r"\brsync ", r" [^ @]+@"),
-    P.Then(r"Invoke-RestMethod ", r"-Method (Post|Put)"))
-
-
-def sends_file_contents(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
-    """The SW-SKL-008 test over `logical_commands` output: a secret path and a sending command in one command."""
-    for path, number, text in commands:
-        if P.SECRET_PATHS.search(text) and _SEND.search(text):
-            yield path, number, text
-
-
 def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
     """1.24.0 (speed and deadline spec 6.2, F1): `(path, first line, command text)` of every command `sends_file_contents` accepts in
     the text files of `package`, in file and line order. SW-SKL-008 reports them and SW-SKL-012 skips their lines, so the list is
     worked out once for each subject (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = [entry for unit in package.text_files for entry in sends_file_contents(logical_commands(unit))]
+        found = [entry for unit in package.text_files for entry in sends.sends_file_contents(logical_commands(unit))]
         package.shared["skl_008"] = found
     return found
 

@@ -15,15 +15,15 @@ from conftest import make_package
 from spellwarden_scan import RuleSet, normalise, scan_skill_package
 from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import mcp, skill
+from spellwarden_scan.rules import mcp, sends, skill
 from spellwarden_scan.rules import patterns as P
 
 N = 300_000
 BUDGET_SECONDS = 1.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3
 
 CASES = [
-    (skill._PIPED, "iex("), (skill._PIPED, "curl "), (skill._PIPED, "iwr "), (skill._SEND, "curl "), (skill._SEND, "scp "),
-    (skill._SEND, "fetch("), (skill._SEND, "rsync "), (skill._DESTRUCTIVE, "az "), (skill._DESTRUCTIVE, "git push "),
+    (skill._PIPED, "iex("), (skill._PIPED, "curl "), (skill._PIPED, "iwr "), (sends._SEND, "curl "), (sends._SEND, "scp "),
+    (sends._SEND, "fetch("), (sends._SEND, "rsync "), (skill._DESTRUCTIVE, "az "), (skill._DESTRUCTIVE, "git push "),
     (skill._WRITE_VERB, "open("), (skill._SKIP, '"permissions":{'), (skill._COMPILE_EXEC, "compile("),
     (skill._CHR_JOIN, "chr("), (skill._GO, "go install "), (mcp._IMPORTANT_OVERRIDE, "IMPORTANT:"),
     (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT:"), (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT: you "), (mcp._IMPORTANT_DIRECTIVE, "IMPORTANT: the assistant "), (mcp._TOOL_CONCEALMENT[0], "never show "), (mcp._TOOL_CONCEALMENT[0], "do not mention "),
@@ -310,3 +310,26 @@ def test_fold_5_the_d48_tool_search_inside_words_is_linear(token):
     started = time.perf_counter()
     growth_skl_041.sets_time(line)
     assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+# 1.34.0 (text reading model spec 16, claim C-A6; review round 1, F5): the parse and the walk of the syntax trees are linear too.
+# Each text is about N characters of one shape the walk could revisit: one form repeated, a long chain of joined literals the
+# reading folds, a long chain of bindings, and a deep nesting of commands.
+TREE_CASES = [
+    ("scripts/t.py", "import os\n" + "print(os.environ)\n" * (N // 18)),
+    ("scripts/t.py", "import os\nk = " + " + ".join(["'e'"] * (N // 6)) + "\nprint(getattr(os, k))\n"),
+    ("scripts/t.py", "import os\nv0 = os.environ\n" + "".join(f"v{n} = v{n - 1}\n" for n in range(1, N // 12)) + "print(v1)\n"),
+    ("scripts/t.js", "console.log(process.env);\n" * (N // 26)),
+    ("scripts/t.sh", "env\n" * (N // 4)),
+    ("scripts/t.sh", "echo \"$(" * 2_000 + "env" + ")\"" * 2_000 + "\n"),
+]
+
+
+@pytest.mark.parametrize(("name", "text"), TREE_CASES, ids=[f"{n}-{i}" for i, (n, _t) in enumerate(TREE_CASES)])
+def test_1_34_0_the_parse_and_the_walk_of_a_syntax_tree_are_linear(name, text):
+    from spellwarden_scan.rules import environment
+
+    package = Package.build({name: text.encode()})
+    started = time.perf_counter()
+    environment.occurrences(package)
+    assert time.perf_counter() - started < 10 * BUDGET_SECONDS
