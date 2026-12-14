@@ -199,6 +199,21 @@ def test_c_h6_report_writes_one_event_for_each_withheld_definition_and_the_stder
     assert 'withheld tool "read_order"' in client.stderr
 
 
+@pytest.mark.parametrize("setup", ["absent", "expired"])
+def test_c_h6_events_written_under_absent_and_expired_carry_the_launch_identity(tmp_path, setup):
+    """Spec 12.2 E6: `identity` of an event is the launch identity, also while the pins file is absent or expired."""
+    now = GENERATED
+    if setup == "expired":
+        write_pins(tmp_path / "state")
+        now = GENERATED + timedelta(days=91)
+    client = run_session(tmp_path, "--report", now=now)
+    client.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+    client.request("tools/list")
+    assert client.close() == 0
+    events = [json.loads(line) for line in (tmp_path / "state" / guardreport.FILE_NAME).read_text(encoding="utf-8").splitlines()]
+    assert events and all(e["identity"] == LAUNCH and e["pin"] == setup for e in events)
+
+
 def test_c_h6_without_report_the_guard_writes_nothing_and_without_an_item_the_event_item_is_null(tmp_path):
     write_pins(tmp_path / "state")
     quiet = run_session(tmp_path, server=("--stdio", "--changed"))

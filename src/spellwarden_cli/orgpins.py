@@ -152,6 +152,7 @@ class OrgPinSource:
         self.ambiguous = False
 
     def pin_for(self, item: str | None = None) -> pins.ToolPin | None:  # noqa: ARG002 -- the pin is the launch's, not the item's
+        self.launch = identity.command_identity(self._command[0], self._command[1:], {}).identity
         self.file = read_file(self.directory)
         if self.file is None:
             self.state = ABSENT
@@ -160,7 +161,6 @@ class OrgPinSource:
         self.state = ORG if now < self.file.expires_at else STALE if now < self.file.hard_expires_at else EXPIRED
         if self.state == EXPIRED:
             return None
-        self.launch = identity.command_identity(self._command[0], self._command[1:], {}).identity
         matching = [entry for entry in self.file.pins if entry.launch_identity == self.launch] if self.launch else []
         if not matching:
             return None
