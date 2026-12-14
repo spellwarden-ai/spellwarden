@@ -1637,6 +1637,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self._nest(node, literal, state)
         if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
+        if state == "print" and 1 in self._net_fds:  # N6: the text opened fd 1 on the network (`exec 1<>/dev/tcp/...`): the terminal is the peer
+            self.sinks.append(Sink(node, "send", cmd.name))
         if cmd.name in SHELL_PRINT:
             self.sinks.append(Sink(node, "print", cmd.name))
         if cmd.name == "tee" and [w for w in cmd.words if w and not w.startswith("-")]:
@@ -1761,7 +1763,10 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 how, tag = "dup", "fd?"
             elif number is not None:
                 how = "dup"
-                tag = fds.get(int(number.group(1)), f"fd{number.group(1)}")
+                source = int(number.group(1))
+                tag = fds.get(source, f"fd{source}")
+                if source <= 2 and source in self._net_fds and tag == ("in", "out", "err")[source]:
+                    tag = f"fd{source}"  # N6: a standard descriptor the text opened on the network (`exec 2>/dev/tcp/...`), copied as it stands
             else:
                 how, tag = "open", self._target(value, fds)
             for fd in targets:
