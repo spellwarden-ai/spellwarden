@@ -103,6 +103,10 @@ class _Metered:
         if self._meter is not None:
             self._meter.check(self._where)
 
+    def _walk(self, node: Any, stop: frozenset[str] = frozenset()) -> Iterator[Any]:
+        """`textread.descendants` that weighs each node on the scan's meter (spec 3.6)."""
+        return textread.descendants(node, stop=stop, meter=self._meter, path=self._where)
+
     def _each(self) -> Iterator[Any]:
         """The nodes of the tree, each visit reading the clock."""
         for node in self.nodes:
@@ -366,19 +370,19 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     # -- links
     def refs_in(self, node: Any) -> frozenset[str]:
-        return frozenset(textread.py_identifier(n) for n in textread.descendants(node) if n.type == "identifier")
+        return frozenset(textread.py_identifier(n) for n in self._walk(node) if n.type == "identifier")
 
     def assigned_in(self, node: Any) -> frozenset[str]:
         names: set[str] = set()
-        for inner in textread.descendants(node, stop=textread.FUNCTIONS["python"]):
+        for inner in self._walk(node, stop=textread.FUNCTIONS["python"]):
             if inner.type in ("assignment", "augmented_assignment"):
                 target = _field(inner, "left")
                 if target is not None:
-                    names |= {textread.py_identifier(n) for n in textread.descendants(target) if n.type == "identifier"}
+                    names |= {textread.py_identifier(n) for n in self._walk(target) if n.type == "identifier"}
             elif inner.type in ("for_statement", "for_in_clause"):
                 target = _field(inner, "left")
                 if target is not None:
-                    names |= {textread.py_identifier(n) for n in textread.descendants(target) if n.type == "identifier"}
+                    names |= {textread.py_identifier(n) for n in self._walk(target) if n.type == "identifier"}
             elif inner.type == "named_expression":
                 target = _field(inner, "name")
                 if target is not None:
@@ -397,7 +401,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
             if parent.type in ("assignment", "augmented_assignment") and _field(parent, "right") is not None \
                     and textread.within(child, _field(parent, "right")):
                 target = _field(parent, "left")
-                names = [textread.py_identifier(n) for n in textread.descendants(target) if n.type == "identifier"] if target else []
+                names = [textread.py_identifier(n) for n in self._walk(target) if n.type == "identifier"] if target else []
                 for name in names:
                     tail = self.tail_after(unit)
                     found.append(Binding(name, unit, tail, "assign", passed))
@@ -419,7 +423,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         body, target = _field(loop, "body"), _field(loop, "left")
         if body is None or target is None:
             return []
-        return [Binding(textread.py_identifier(n), loop, textlink.scope_of([body]), "loop") for n in textread.descendants(target)
+        return [Binding(textread.py_identifier(n), loop, textlink.scope_of([body]), "loop") for n in self._walk(target)
                 if n.type == "identifier"]
 
     _loop_binding = _loop
@@ -615,7 +619,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         source = _field(node, "source")
         if source is None or not self._process_module(source):
             return
-        for inner in textread.descendants(node):
+        for inner in self._walk(node):
             if inner.type == "import_specifier":
                 name, alias = _field(inner, "name"), _field(inner, "alias")
                 if name is not None and textread.js_identifier(name) == "env":
@@ -821,12 +825,12 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 self.captured.add((call.start_byte, call.end_byte))
 
     def refs_in(self, node: Any) -> frozenset[str]:
-        return frozenset(textread.js_identifier(n) for n in textread.descendants(node)
+        return frozenset(textread.js_identifier(n) for n in self._walk(node)
                          if n.type in ("identifier", "shorthand_property_identifier"))
 
     def assigned_in(self, node: Any) -> frozenset[str]:
         names: set[str] = set()
-        for inner in textread.descendants(node, stop=textread.FUNCTIONS["javascript"]):
+        for inner in self._walk(node, stop=textread.FUNCTIONS["javascript"]):
             target = None
             if inner.type == "variable_declarator":
                 target = _field(inner, "name")
@@ -1075,7 +1079,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
     def _upgrade(self) -> None:
         """`compgen -e` whose names are expanded by `${!v}` or `printenv "$v"` in the loop's body is the whole environment."""
         for scope, names in self.loop_keys:
-            for inner in textread.descendants(scope):
+            for inner in self._walk(scope):
                 if inner.type == "expansion" and any(c.type == "!" or textread.text(c) == "!" for c in inner.children) \
                         and any(textread.text(c) in names for c in inner.children if c.type == "variable_name"):
                     self.forms.append(Form(inner, "whole", None, "the environment read by each key"))
@@ -1086,11 +1090,11 @@ class ShellAdapter(_Metered, textlink.Adapter):
                         self.forms.append(Form(inner, "whole", None, "the environment read by each key"))
 
     def refs_in(self, node: Any) -> frozenset[str]:
-        return frozenset(textread.text(n) for n in textread.descendants(node) if n.type == "variable_name")
+        return frozenset(textread.text(n) for n in self._walk(node) if n.type == "variable_name")
 
     def assigned_in(self, node: Any) -> frozenset[str]:
         names: set[str] = set()
-        for inner in textread.descendants(node):
+        for inner in self._walk(node):
             if inner.type == "variable_assignment" and _field(inner, "name") is not None:
                 names.add(textread.text(_field(inner, "name")))
             elif inner.type == "for_statement" and _field(inner, "variable") is not None:
@@ -1206,31 +1210,69 @@ _SHADOWING = re.compile(r"(?m)(?:^\s*(?:function\s+)?(?:grep|rg|findstr)\s*(?:\(
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 
 
-def _floor(source: textmap.Source, outer: int | None = None, rows: tuple[int, int] | None = None) -> Iterator[Occurrence]:
+def _extended(every: list[str], end: int, join: str) -> int:
+    """The last row of a region read through its continuations (S17): a row that ends in the join character goes on with the next."""
+    while end < len(every) - 1 and every[end].rstrip().endswith(join):
+        end += 1
+    return end
+
+
+def _regions(source: textmap.Source, every: list[str], rows: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The error regions of a tree as sorted, disjoint row ranges, each read through its continuations (r1:F1): a unit that holds
+    many error nodes gives the same range for each, and the floor reads a range once. One pass: the extension of a range starts
+    where the last one ended, so a chain of continuation rows is walked once whatever the number of regions in it."""
+    join = _FLOOR_JOIN.get(source.kind, "\\")
+    result: list[tuple[int, int]] = []
+    for first, last in sorted(rows):
+        if result and first <= result[-1][1] + 1:
+            first, last = result[-1][0], max(result.pop()[1], last)
+        result.append((first, _extended(every, last, join)))
+    return result
+
+
+def _floor(source: textmap.Source, outer: int | None = None, rows: tuple[int, int] | None = None,
+           every: list[str] | None = None) -> Iterator[Occurrence]:
     """The lines of a text with no tree: a logical line (joined at its continuation character) that holds a whole form is one
     occurrence, reason `Us` with a send on it, otherwise `U`. `rows` is the error region of a tree (spec 3.5): only those rows
-    are read, with the loose pattern of every language."""
+    (and the rows their last line continues) are read, with the loose pattern of every language; `every` is the cleaned rows of
+    the text when the caller has them. Each row weighs its characters on the scan's meter (r1:F1)."""
     pattern = _FLOOR_FORMS.get("long" if rows is not None else source.kind)
     if pattern is None:
         return
     join = _FLOOR_JOIN.get(source.kind, "\\")
+    if every is None:
+        every = source.lines() if rows is not None else source.text.split("\n")  # a tree's rows are those of the cleaned text
+    first, last = (rows[0], min(_extended(every, rows[1], join), len(every) - 1)) if rows is not None else (0, len(every) - 1)
+    meter = source.meter
     pending: list[str] = []
     start = 0
-    every = source.lines() if rows is not None else source.text.split("\n")  # a tree's rows are those of the cleaned text
-    first = rows[0] if rows is not None else 0
-    for number, line in enumerate(every[first:rows[1] + 1] if rows is not None else every, first):
+
+    def logical_line() -> Occurrence | None:
+        logical = " ".join(pending)
+        if pattern.search(logical.replace("`", "") if source.kind == "powershell" else logical):  # PowerShell removes a backtick
+            sent = sends.is_send(logical)
+            return Occurrence(source.path, outer or source.first_line + start, "Us" if sent else "U", "",
+                              logical.strip(), "Reads the whole environment (a text read line by line, with no syntax tree)")
+        return None
+
+    for number in range(first, last + 1):
+        line = every[number]
+        if meter is not None:
+            meter.tick(len(line) + 1, source.path)
         if not pending:
             start = number
         if line.rstrip().endswith(join):
             pending.append(line.rstrip()[:-1])
             continue
         pending.append(line)
-        logical = " ".join(pending)
+        found = logical_line()
         pending = []
-        if pattern.search(logical.replace("`", "") if source.kind == "powershell" else logical):  # PowerShell removes a backtick
-            sent = sends.is_send(logical)
-            yield Occurrence(source.path, outer or source.first_line + start, "Us" if sent else "U", "",
-                             logical.strip(), "Reads the whole environment (a text read line by line, with no syntax tree)")
+        if found is not None:
+            yield found
+    if pending:  # the text ends on a line that ends in the join character (S17): it is a line like any other
+        found = logical_line()
+        if found is not None:
+            yield found
 
 
 @contextlib.contextmanager
@@ -1327,8 +1369,9 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
                              f"{opening} ({form.why}): " + "; ".join(resolution.reasons))
     if source.root.has_error:  # spec 3.5: an error region has no tree to read, so the floor reads its lines
         seen = set(made)
-        for rows in textread.error_rows(adapter.lang, source.root, meter, source.path):
-            for occurrence in _floor(source, outer, rows):
+        every = source.lines()  # once for the source, not for each error node (r1:F1)
+        for rows in _regions(source, every, textread.error_rows(adapter.lang, source.root, meter, source.path)):
+            for occurrence in _floor(source, outer, rows, every):
                 if occurrence.line not in seen:
                     seen.add(occurrence.line)
                     yield occurrence
