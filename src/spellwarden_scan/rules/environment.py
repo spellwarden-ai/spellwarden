@@ -2012,24 +2012,24 @@ _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
 # change what a name runs (`hash`, `enable`, `export -f`, any `alias`), and an assignment to what picks the program or its options
 _NEXT = r"(?:^|[;&|({`]|\b(?:then|do|else)\b)[ \t]*"  # horizontal blanks only: a run of blank lines must not be rescanned from each
 _STAGES = "|".join(sorted(FILTERS - {"Select-String"} | LINE_KEEPERS))  # the names of the filters and of the stages that keep lines
+_QUOTE = r"['\"][ \t]*"
 _SHADOWING = re.compile(
     rf"(?m)(?:{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*(?:\([ \t]*\))?[ \t]*\{{"
-    rf"|{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*\([ \t]*\)"
-    rf"|{_NEXT}function[ \t]+(?:{_STAGES})\b"
-    rf"|{_NEXT}(?:(?:command|builtin)[ \t]+)?(?:alias|hash|enable)\b"
+    rf"|{_NEXT}(?:(?:command|builtin)[ \t]+)?(?:alias|hash|enable|unalias)\b"
+    # N2: no position is asked of what follows, so it is found after a quote, an assignment, `eval` or an escape too, in a quoted
+    # command of any language. A word alone (`hash`, `alias`, `source`) is prose outside a command position, so each shape names
+    # what makes it a change: `alias NAME=`, `unalias` of a filter or with an option, an option of `hash` or `enable`, a function (or `function`) of a
+    # filter's name with its parentheses plain or escaped, `export -f`, a file or a substitution that `source` or `.` runs (any
+    # at a command position, a path or `<(` after a quote), and the assignments that pick the program or its options.
+    r"|\balias[ \t]+(?:-\S+[ \t]+)*[\w.-]+="
+    rf"|\bunalias[ \t]+(?:-\w|(?:{_STAGES})\b)"
+    r"|\b(?:hash|enable)[ \t]+-\w"
+    rf"|(?<![\w.$-])(?:function[ \t]+)?(?:{_STAGES})[ \t]*\\?\([ \t]*\\?\)"
+    rf"|(?<![\w.$-])function[ \t]+(?:{_STAGES})\b"
+    rf"|{_NEXT}(?:source|\.)[ \t]+\S"
+    rf"|{_QUOTE}(?:source|\.)[ \t]+[./~$<]"
     r"|\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
     r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
-# N2: the same shapes inside a quoted command, wherever it stands: the quoted command of a runner (`bash -c 'alias grep=cat; ...'`),
-# an `eval` string, and a string a Python or a Node call runs. A quote is no position of the shell (`_NEXT`), and a bare `hash` or
-# `alias` after a quote is a word of prose, so each shape names what makes it a change: `alias NAME=`, an option of `hash` or
-# `enable`, a function or `function` of a filter's name, `export -f`, and the assignments above in a quoted text.
-_QUOTED = r"['\"][ \t]*"
-_SHADOWING_QUOTED = re.compile(
-    rf"(?:{_QUOTED}(?:(?:command|builtin)[ \t]+)?(?:alias[ \t]+[\w.-]+=|(?:hash|enable)[ \t]+-\w)"
-    rf"|{_QUOTED}(?:function[ \t]+)?(?:{_STAGES})[ \t]*\([ \t]*\)"
-    rf"|{_QUOTED}function[ \t]+(?:{_STAGES})\b"
-    r"|['\"][^'\"\n]*\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
-    r"|['\"][^'\"\n]*\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 
 
@@ -2239,9 +2239,7 @@ def occurrences(package: Any) -> list[Occurrence]:
     if found is not None:
         return found
     sources = textmap.sources(package)
-    shadowed = FILTERS | LINE_KEEPERS if any(
-        _SHADOWING.search(s.text) if s.lang == "bash" else _SHADOWING_QUOTED.search(s.text) for s in sources
-    ) or any(_SHADOWING_QUOTED.search(s.text) for s in sources if s.lang == "bash") or any(
+    shadowed = FILTERS | LINE_KEEPERS if any(_SHADOWING.search(s.text) for s in sources) or any(
         unit.path.rsplit("/", 1)[-1] in FILTERS for unit in package.text_files) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
