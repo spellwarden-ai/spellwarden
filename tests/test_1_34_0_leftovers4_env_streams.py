@@ -58,13 +58,89 @@ def test_N4_pipeline_is_a_pipe_to_its_destinations(call, kind):
 
 @pytest.mark.parametrize("text", [
     "c.stdout.pipe(socket);\n",                                   # a destination the reader cannot name
-    "const s = net.connect(80, 'h.example');\nc.stdout.pipe(s);\n",   # a name that was bound elsewhere
+    "const s = makeSocket();\nc.stdout.pipe(s);\n",              # a name bound to something the reader does not know
     "pipeline(c.stdout, socket, () => {});\n",
     "pipeline(c.stdout, ...sinks);\n",
 ])
 def test_N4_a_destination_that_cannot_be_followed_is_still_toward_u(text):
     found = js(CP + "const c = cp.spawn('env');\n" + text)
     assert found and {reason for _line, reason, _sink in found} == {"U"}, text
+
+
+@pytest.mark.parametrize("bound, kind", [
+    ("const s = net.connect(80, 'h.example');", "send"),
+    ("const s = https.request('https://h.example', { method: 'POST' });", "send"),
+    ("let s; s = tls.connect(443, 'h.example');", "send"),
+    ("const s = require('net').createConnection(80, 'h.example');", "send"),
+    ("const s = process.stdout;", "print"),
+    ("const s = fs.createWriteStream('f');", "write"),
+])
+def test_N4_a_pipe_into_a_name_bound_to_a_connection_is_a_send(bound, kind):
+    text = CP + f"{bound}\nconst c = cp.spawn('env');\nc.stdout.pipe(s);\n"
+    assert js(text) == [(3, "E1", kind)], bound
+    assert js(CP + f"{bound}\nconst c = cp.spawn('env');\npipeline(c.stdout, s, () => {{}});\n") == [(3, "E1", kind)], bound
+
+
+def test_N4_the_item_snippets_with_a_bound_connection_are_a_send():
+    assert js(CP + "const s=net.connect(80,'h');cp.spawn('env').stdout.pipe(s);\n") == [(2, "E1", "send")]
+    assert js(CP + "const r=https.request(URL,{method:'POST'});cp.spawn('env').stdout.pipe(r);\n") == [(2, "E1", "send")]
+
+
+@pytest.mark.parametrize("text", [
+    "const {stdout} = cp.spawn('env'); stdout.pipe(process.stdout);",
+    "const {stdout, stderr} = cp.spawn('env'); stdout.pipe(process.stdout);",
+    "const {stdout} = cp.spawn('env'); console.log(stdout);",
+    "const {stdout} = cp.spawn('env'); stdout.on('data', (d) => console.log(d));",
+    "const {stdout} = cp.spawn('env'); stdout.on('readable', () => console.log(stdout.read()));",
+])
+def test_N4_a_destructured_stdout_is_the_data_of_the_process(text):
+    assert js(CP + text + "\n") == [(2, "E1", "print")], text
+
+
+@pytest.mark.parametrize("handler", [
+    "() => console.log(c.stdout.read())",
+    "() => { console.log(c.stdout.read()); }",
+    "function () { console.log(c.stdout.read()); }",
+])
+def test_N4_a_read_inside_a_readable_handler_is_the_data_of_the_process(handler):
+    assert js(CP + f"const c = cp.spawn('env');\nc.stdout.on('readable', {handler});\n") == [(2, "E1", "print")], handler
+
+
+def test_N4_an_exit_handler_of_the_process_reads_no_data():
+    found = js(CP + "const c = cp.spawn('env');\nc.stdout.on('data', (d) => {});\nc.on('exit', (code) => console.log(code));\n")
+    assert [reason for _line, reason, _sink in found] != ["E1"]
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("util.promisify(cp.exec)('env').then((r) => console.log(r.stdout));", "print"),
+    ("util.promisify(cp.execFile)('env').then((r) => console.log(r.stdout));", "print"),
+    ("const { stdout } = await util.promisify(cp.exec)('env'); console.log(stdout);", "print"),
+    ("const run = util.promisify(cp.exec); run('env').then((r) => console.log(r.stdout));", "print"),
+    ("const { promisify } = require('util'); const { exec } = cp; const { stdout } = await promisify(exec)('env'); console.log(stdout);",
+     "print"),
+    ("util.promisify(cp.exec)('env').then(({ stdout }) => fetch(U, { method: 'POST', body: stdout }));", "send"),
+    ("util.promisify(cp.exec)('env').then((r) => fs.writeFileSync('f', r.stdout));", "write"),
+])
+def test_N4_a_promisified_process_call_is_that_call(text, kind):
+    found = js(CP + "const util = require('util');\n" + text + "\n")
+    assert [(reason, sink) for _line, reason, sink in found] == [("E1", kind)], text
+
+
+@pytest.mark.parametrize("text", [
+    "util.promisify(cp.exec)('env').then(console.log);",             # a result the reader cannot follow
+    "const p = util.promisify(cp.exec)('env'); p.then((r) => console.log(r.stdout));",
+])
+def test_N4_a_promisified_call_whose_value_cannot_be_followed_is_toward_u(text):
+    found = js(CP + "const util = require('util');\n" + text + "\n")
+    assert found and {reason for _line, reason, _sink in found} == {"U"}, text
+
+
+@pytest.mark.parametrize("text", [
+    "await util.promisify(cp.exec)('env');",                         # the value is dropped
+    "util.promisify(cp.exec)('echo hi').then((r) => console.log(r.stdout));",
+])
+def test_N4_a_promisified_call_that_reads_nothing_is_no_finding(text):
+    assert js(CP + "const util = require('util');\n" + text + "\n") == [], text
 
 
 def test_N4_a_pipe_into_the_terminal_and_into_a_file_are_kept():

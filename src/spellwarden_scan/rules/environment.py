@@ -816,7 +816,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
-        self._streamed: dict[str, list[Any]] | None = None
+        self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
+        self._values: dict[str, list[Any]] | None = None  # the values each name is bound to (N4)
         for node in self._each():
             self._bound(node)
             if node.type == "import_statement":
@@ -1125,12 +1126,32 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
         return self._destination(arguments[0]) if arguments else None
 
-    def _destination(self, node: Any) -> str | None:
+    def _bound_values(self) -> dict[str, list[Any]]:
+        """Each name the file binds with `const NAME = VALUE`, `let` or `var` or `NAME = VALUE`, to the values it is bound to."""
+        if self._values is None:
+            self._values = {}
+            for node in self._each():
+                if node.type == "variable_declarator":
+                    target, value = _field(node, "name"), _field(node, "value")
+                elif node.type == "assignment_expression":
+                    target, value = _field(node, "left"), _field(node, "right")
+                else:
+                    continue
+                if target is not None and value is not None and target.type == "identifier":
+                    self._values.setdefault(textread.js_identifier(target), []).append(value)
+        return self._values
+
+    def _destination(self, node: Any, depth: int = 0) -> str | None:
         """`print` for `process.stdout` or `process.stderr`, `write` for `fs.createWriteStream(...)`, `send` for a connection that
-        `net`, `tls`, `http` or `https` opens in place (`net.connect(...)`, `https.request(...)`, also on `require('net')`); None for
-        anything else, a stream bound to a name included (it cannot be followed)."""
+        `net`, `tls`, `http` or `https` opens (`net.connect(...)`, `https.request(...)`, also on `require('net')`), in place or in a name
+        the file binds to one; None for anything else, a name that is bound to nothing the reader knows included (it cannot be
+        followed)."""
         if self.dotted(node) in JS_TERMINAL:
             return "print"
+        if node.type == "identifier":  # a name the file binds to a destination (N4): read where it is bound, wherever that is
+            found = {self._destination(value, depth + 1) for value in self._bound_values().get(textread.js_identifier(node), ())} \
+                if depth < 3 else set()
+            return next((kind for kind in ("send", "write", "print") if kind in found), None)
         inner = _field(node, "function") if node.type == "call_expression" else None
         if inner is None or inner.type != "member_expression" or _field(inner, "property") is None:
             return None
@@ -1174,8 +1195,29 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 return True
         return False
 
+    def _promisified(self, function: Any) -> Any | None:
+        """The function `promisify(F)` makes a promise of, for a call of it written in place (`util.promisify(cp.exec)('env')`) or of
+        a name the file binds to it (`const run = promisify(exec)`), None for any other function (N4). A reading only: nothing is
+        dropped for it."""
+        if function is None:
+            return None
+        if function.type == "identifier":
+            for value in self._bound_values().get(textread.js_identifier(function), ()):
+                if value.type == "call_expression" and (inner := self._promisified(value)) is not None:
+                    return inner
+            return None
+        if function.type != "call_expression":
+            return None
+        maker = _field(function, "function")
+        arguments = textread.kids(_field(function, "arguments")) if _field(function, "arguments") is not None else []
+        name = (self.callee(maker, strict=False) or self.dotted(maker) or "") if maker is not None else ""
+        return arguments[0] if name.rsplit(".", 1)[-1] == "promisify" and len(arguments) == 1 else None
+
     def _nested(self, call: Any, name: str) -> None:
         function = _field(call, "function")
+        promisified = self._promisified(function)
+        if promisified is not None:  # `promisify(exec)('env')` reads the call `exec('env')`, whose output is the promise's value (N4)
+            function, name = promisified, self.dotted(promisified) or ""
         known = name.rsplit(".", 1)[-1] in SHELL_CALLS and (name.rsplit(".", 1)[0] in ("child_process", "cp", "shelljs", "")
                                                            or name in ("exec", "execSync"))
         resolved = function is not None and self.process_api(function, strict=False) \
@@ -1205,18 +1247,21 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             value = None if any(word is None for word in words) else command_line(words)
         if value is not None:
             self.nested.append((call, value))
-            self.streams[(call.start_byte, call.end_byte)] = self._streams(call, name, arguments)
+            self.streams[(call.start_byte, call.end_byte)] = self._streams(call, name, arguments, promisified)
 
-    def _streams(self, call: Any, name: str, arguments: list[Any]) -> Streams:
+    def _streams(self, call: Any, name: str, arguments: list[Any], function: Any = None) -> Streams:
         """Where the streams of a Node call go (spec 3.2, section 25). `exec` and `execFile` buffer both: their stdout is the
         call's result and their stderr is captured when a callback takes it, a print otherwise. `execSync`, `execFileSync`, `spawn`
         and `spawnSync` follow their `stdio` option: absent, or a literal object that gives none, means a piped stdout (and a stderr
         the synchronous calls inherit, the asynchronous ones pipe); `'pipe'` or `'ignore'`, or an array whose element 1 is one of
         them, is captured or discarded; anything else (`'inherit'`, a number, `process.stdout`, a name, a spread, options that are
         not an object literal) is not captured. `shelljs.exec` echoes the output unless it is silent: not captured."""
-        function = _field(call, "function")
+        promisified = function is not None  # the function a promise is made of: the stdout and the stderr are its value
+        function = function if promisified else _field(call, "function")
         callee = (self.callee(function) if function is not None else None) or name
         tail = callee.rsplit(".", 1)[-1]
+        if promisified:
+            return Streams("captured", "captured") if tail in ("exec", "execFile") else INHERITED
         if callee.split(".", 1)[0] not in ("child_process", "execa"):  # shelljs echoes; a bare or unresolved name is not known to capture (r0:F5)
             return INHERITED
         rest = arguments[1:]
@@ -1269,7 +1314,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def refs_in(self, node: Any) -> frozenset[str]:
         return frozenset(textread.js_identifier(n) for n in self._walk(node)
-                         if n.type in ("identifier", "shorthand_property_identifier"))
+                         if n.type in ("identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern"))
 
     def assigned_in(self, node: Any) -> frozenset[str]:
         names: set[str] = set()
@@ -1328,25 +1373,30 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         return found
 
     def _handlers(self, binding: Binding) -> list[Binding]:
-        """`NAME.stdout.on("data", (chunk) => ...)` and `NAME.stderr.once(...)` of a name that holds a spawned process: the first
-        parameter of the handler (an inline function, or a function of the file) holds the stream's data (X4)."""
+        """`NAME.stdout.on("data", (chunk) => ...)` and `NAME.stderr.once(...)` of a name that holds a spawned process, and `stdout.on(...)`
+        of the name `stdout` or `stderr` that holds it (a destructured stream): the first parameter of the handler (an inline function,
+        or a function of the file) holds the stream's data (X4). A handler with no parameter, and a `readable` handler, read the data
+        with `.read()`: the name is bound over the handler's body too, where a read of it is the data (N4)."""
         found: list[Binding] = []
         if self._streamed is None:  # one pass for every name: the identifiers that are the object of `.stdout` or `.stderr`
             self._streamed = {}
             for node in self._each():
                 if node.type == "identifier" and node.parent is not None and node.parent.type == "member_expression" \
-                        and _field(node.parent, "object") == node and _field(node.parent, "property") is not None \
-                        and textread.js_identifier(_field(node.parent, "property")) in ("stdout", "stderr"):
-                    self._streamed.setdefault(textread.js_identifier(node), []).append(node)
-        for use in self._streamed.get(binding.name, ()):
+                        and _field(node.parent, "object") == node and _field(node.parent, "property") is not None:
+                    member = textread.js_identifier(_field(node.parent, "property"))
+                    if member in ("stdout", "stderr"):
+                        self._streamed.setdefault(textread.js_identifier(node), []).append((node, False))
+                    elif member in JS_EVENT_METHODS and textread.js_identifier(node) in ("stdout", "stderr"):
+                        self._streamed.setdefault(textread.js_identifier(node), []).append((node, True))
+        for use, direct in self._streamed.get(binding.name, ()):
             self._tick()
             if binding.scope.unit_at(use.start_byte, use.end_byte) is None:
                 continue
-            stream = use.parent
+            stream = use if direct else use.parent
             method = stream.parent if stream is not None else None
             call = method.parent if method is not None else None
-            if stream is None or stream.type != "member_expression" or _field(stream, "object") != use \
-                    or textread.js_identifier(_field(stream, "property")) not in ("stdout", "stderr") \
+            if stream is None or (not direct and (stream.type != "member_expression" or _field(stream, "object") != use
+                                                  or textread.js_identifier(_field(stream, "property")) not in ("stdout", "stderr"))) \
                     or method is None or method.type != "member_expression" or _field(method, "object") != stream \
                     or textread.js_identifier(_field(method, "property")) not in JS_EVENT_METHODS \
                     or call is None or call.type != "call_expression" or _field(call, "function") != method:
@@ -1359,10 +1409,13 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             first = _field(handler, "parameter") if handler is not None else None  # an arrow function of one bare parameter
             first = first if first is not None else (textread.kids(parameters)[:1] or [None])[0] if parameters is not None else None
             body = _field(handler, "body") if handler is not None else None
-            if first is None or body is None:
+            if body is None:
                 continue
             scope = textlink.scope_of([body])
-            for name in sorted(self.refs(first)):
+            event = textread.js_string(arguments[0]) if arguments else None
+            if first is None or event == "readable":
+                found.append(Binding(binding.name, handler, scope, "param"))
+            for name in sorted(self.refs(first)) if first is not None else []:
                 found.extend([Binding(name, handler, scope, "param"), *self.derived(name, scope, "param")])
         return found
 
