@@ -129,3 +129,53 @@ def test_C5_a_brace_word_with_a_dash_is_a_possible_source_flag(text):
 @pytest.mark.parametrize("text", ["pip install -{q,v} x\n", "pip install ''-{q,v} x\n", "pip install pkg{a,b} x\n", "pip install $E{a,b} x\n"])
 def test_C5_an_honest_brace_word_is_no_finding(text):
     assert sh(text) == [], text
+
+
+# --- C7 (P7): uv's -t takes a value -------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["uv pip install -tdir x\n", "uv pip install -t dir x\n", "uv pip install -qtdir x\n"])
+def test_C7_uv_pip_install_dash_tdir_is_no_finding(text):
+    """The short-option tables were checked against the help of the tools installed here on 2026-12-15.
+
+    `uv pip install --help` (uv 0.11.25)::
+
+        -r, --requirements <REQUIREMENTS>
+        -e, --editable <EDITABLE>
+        -c, --constraints <CONSTRAINTS>
+        -b, --build-constraints <BUILD_CONSTRAINTS>
+        -t, --target <TARGET>
+        -i, --index-url <INDEX_URL>
+        -f, --find-links <FIND_LINKS>
+        -U, --upgrade
+        -P, --upgrade-package <UPGRADE_PACKAGE>
+        -C, --config-setting <CONFIG_SETTING>
+        -n, --no-cache
+        -p, --python <PYTHON>
+        -q, --quiet...
+        -v, --verbose...
+        -h, --help
+
+    `pip install --help` (pip 24.0)::
+
+        -r, --requirement <file>
+        -c, --constraint <file>
+        -e, --editable <path/url>
+        -t, --target <dir>
+        -U, --upgrade
+        -I, --ignore-installed
+        -C, --config-settings <settings>
+        -i, --index-url <url>
+        -f, --find-links <url>
+        -h, --help
+        -v, --verbose
+        -V, --version
+        -q, --quiet
+
+    `pipx install --help`: pipx is not installed on this machine (`command -v pipx` finds nothing), so its table was not checked
+    against its help here."""
+    assert sh(text) == [], text
+
+
+@pytest.mark.parametrize("text", [f"uv pip install -tdir -i {MIRROR} x\n", f"uv pip install -qtdir -f {MIRROR} x\n"])
+def test_C7_a_source_flag_after_a_target_is_still_read(text):
+    assert sh(text) == [2], text
