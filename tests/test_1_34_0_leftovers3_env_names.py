@@ -218,3 +218,21 @@ def test_X13_a_mutating_call_whose_result_is_unused_is_no_form(call):
 ])
 def test_X13_a_value_that_is_read_stays_a_form(text):
     assert py(text) != [], text
+
+
+# --- r0:F6 (X8): a builtin under a foreign wildcard import may be rebound, so the form is doubtful (U), never a high -------------
+
+@pytest.mark.parametrize("call", ["len(os.environ)", "sorted(os.environ)", "list(os.environ)", "'n', len(os.environ)"])
+def test_X8_a_builtin_under_a_foreign_wildcard_prints_toward_U_not_E1(call):
+    text = f"from tkinter import *\nimport os\nprint({call})\n"
+    assert py(text) == [(3, "U", "print")], call
+    # without the wildcard the builtin is the builtin: a names-only or count form is dropped
+    assert py(f"import os\nprint({call})\n") == []
+
+
+def test_X8_a_wildcard_of_subprocess_or_os_keeps_the_builtins():
+    assert py("from os import *\nimport os\nprint(len(os.environ))\n") == []
+
+
+def test_X8_an_unknown_function_under_a_wildcard_still_prints_the_environment():
+    assert py("from tkinter import *\nimport os\nprint(foo(os.environ))\n") == [(3, "E1", "print")]

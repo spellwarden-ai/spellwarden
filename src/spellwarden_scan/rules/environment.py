@@ -186,6 +186,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         self.streams: dict[tuple[int, int], Streams] = {}  # where the streams of each literal command go (spec 3.2)
         self.imports: dict[str, str] = {}  # every name an import statement binds, to the full dotted name it stands for (S9, S20)
         self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a binding of any kind
+        self.wildcard_calls: set[tuple[int, int]] = set()  # the forms handed to a builtin that a foreign wildcard import may rebind (r0:F6)
         self.wildcards: set[str] = set()  # the modules of every `from M import *` (X8)
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._collect()
@@ -293,6 +294,14 @@ class PythonAdapter(_Metered, textlink.Adapter):
             return None  # a bare name that `from M import *` may have bound is no API of subprocess or os (X8)
         return textread.py_dotted(function, self.imports)
 
+    def _wildcard_builtin(self, function: Any) -> bool:
+        """Whether `function` is a bare builtin name that the file does not define or import and that only a foreign wildcard import
+        keeps `callee` from resolving (r0:F6): the call may be the builtin or a name the other module binds, so it is doubtful."""
+        if function.type != "identifier":
+            return False
+        name = textread.py_identifier(function)
+        return name in NAMES_BUILTINS and name not in self.defined and name not in self.imports
+
     def process_api(self, function: Any) -> bool:
         """Whether the call's function is a real process API: `subprocess.*`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`, asyncio's
         subprocess calls, or a bare name no import and no definition gives (S9)."""
@@ -355,7 +364,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                 self._names(value)
             if shape == "named_variable":
                 indexed.append(value)
-            self.forms.append(Form(value, kind, drop(shape), why))
+            self.forms.append(Form(value, kind, drop(shape), why, uncertain=(value.start_byte, value.end_byte) in self.wildcard_calls))
         # a names-only form whose name then indexes the environment (spec 5.2): the index is the whole form
         for read in indexed:
             if self._indexed_by_key(read):
@@ -418,6 +427,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
             name = self.callee(function) if function is not None else None
             if name in NAMES_BUILTINS:
                 return "names", "keys_only", call
+            if name is None and function is not None and self._wildcard_builtin(function):
+                self.wildcard_calls.add((node.start_byte, node.end_byte))  # r0:F6: handed to a builtin a foreign wildcard may rebind, toward U
             if function is not None and function.type == "attribute" \
                     and textread.text(_field(function, "attribute")) in ("substitute", "safe_substitute"):
                 return "whole", "template_substitute", node
