@@ -39,6 +39,13 @@ PYTHON_WORD = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|py)$")
 SOURCE_FLAGS = {"-i": "source", "--index-url": "source", "--extra-index-url": "source", "--default-index": "source",
                 "--index": "source", "-f": "source", "--find-links": "source", "--registry": "source", "--source": "source",
                 "--add-source": "source", "-Source": "source"}
+# The flags that name a package source differ by tool: -f is --force in npm and --framework in dotnet, -i is --install-dir in gem.
+FAMILY_SOURCE_FLAGS = {
+    "pip": frozenset(("-i", "--index-url", "--extra-index-url", "--default-index", "--index", "-f", "--find-links")),
+    "npm": frozenset(("--registry",)), "cargo": frozenset(("--index", "--registry")),
+    "gem": frozenset(("--source",)), "dotnet": frozenset(("--source", "--add-source", "-Source")),
+    "nuget": frozenset(("--source", "--add-source", "-Source")),
+}
 INTEGRITY_FLAGS = {"--trusted-host": "trust", "--allow-insecure-host": "insecure", "--no-verify-hashes": "insecure"}
 CONFIG_KEYS = re.compile(r"^(?:(?:global|install|download)\.)?(?:index-url|extra-index-url|find-links|trusted-host)$"
                          r"|^(?:@[\w.-]+:)?registry$|^npmRegistryServer$|^strict-ssl$|^checksumBehavior$|^enableStrictSsl$")
@@ -273,8 +280,7 @@ class _Reader:
                 continue
             flag, _, inline = word.partition("=") if word.startswith("--") else (word, "", "")
             value_known, value = (True, inline) if inline else ((True, words[index + 1]) if index + 1 < len(words) else (False, None))
-            if flag in SOURCE_FLAGS and (flag not in ("--source", "--add-source", "-Source") or family in ("gem", "dotnet", "nuget")) \
-                    or flag == "--index" and family == "cargo":
+            if flag in FAMILY_SOURCE_FLAGS.get(family, ()):
                 why = judge(value if value_known else "", self.sources, self.accepted, line=True)
                 if why is not None:
                     self.report(source.path, line, text, why)
