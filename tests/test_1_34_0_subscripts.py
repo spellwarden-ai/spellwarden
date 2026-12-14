@@ -101,15 +101,22 @@ def test_c_e_s_e_a_folded_sum_cut_by_a_subscript_is_charged_to_the_time_budget()
 
 
 def test_c_e3_the_model_folds_what_cpython_folds_and_nothing_else():
-    """C-E3: slices of integers, an integer index of a `str`, a folded sum as the base; never a chain (only its inner slice), a tuple,
-    a boolean index, an index out of range, a step of 0, an index of `bytes`, a name, or a subscript that is stored."""
+    """C-E3: what CPython 3.8 to 3.15 fold, checked against each interpreter's `compile` (the evidence is in the commit that set
+    it): an integer index of a `str`, the integer an `int` or `bool` constant or any nesting of unary minus and plus on one spells
+    (all releases); a slice whose bounds are absent, `None`, or `int` or `bool` constants with a step that is not 0 (3.14 and
+    3.15, which never fold a bound under a unary minus or plus, so never a negative step); a folded sum as the base. Never a
+    chain (only its inner slice), a tuple, an index out of range, a step of 0, an index of `bytes`, a name, or a stored
+    subscript."""
     assert _folded('a = "abcdef"[1:]\nb = "abcdef"[2:4]\nc = "abcdef"[::2]\nd = "abcdef"[-1]\ne = "abc"[1]\n') == {
         "bcdef", "cd", "ace", "f", "b"}
     assert _folded('x = ("ab" + "cdef")[2:]\n') == {"abcdef", "cdef"}  # the base's own fold stays (r1:F1)
     assert _folded('x = b"abcd"[1:3]\n') == {b"bc"}
-    assert _folded('x = "abcdef"[::-1]\n') == {"fedcba"}  # CPython keeps a step of -1 unfolded; the model's extra string is harmless
+    assert _folded('x = "abcdef"[True:3]\ny = "abcdef"[None:2]\nz = "abcdef"[1:5:True]\n') == {"bc", "ab", "bcde"}
+    assert _folded('a = "abcdef"[True]\nb = "abcdef"[False]\nc = "abcdef"[--1]\nd = "abcdef"[-+1]\ne = "abcdef"[+2]\n') == {
+        "b", "a", "f", "c"}
     assert _folded('x = "abcdef"[1:][0:3]\n') == {"bcdef"}  # a chain: the inner slice only, never "bcd"
-    for source in ('x = ("abc", "def")[0]\n', 'x = "abcdef"[True]\n', 'x = "abcdef"[9]\n', 'x = "abcdef"[::0]\n',
-                   'x = b"abcd"[1]\n', 'x = y[1:]\n'):
+    for source in ('x = ("abc", "def")[0]\n', 'x = "abcdef"[9]\n', 'x = "abcdef"[::0]\n', 'x = b"abcd"[1]\n', 'x = y[1:]\n',
+                   'x = "abcdef"[::-1]\n', 'x = "abcdef"[3:1:-1]\n', 'x = "abcdef"[-3:]\n', 'x = "abcdef"[:-1]\n',
+                   'x = "abcdef"[+1:]\n', 'x = "abcdef"[1:3:+1]\n'):
         assert _folded(source) == set(), source
     assert _folded('x = "abcdef"[1:3]\nx[1:2] = "q"\n') == {"bc"}

@@ -975,31 +975,38 @@ _NOT_AN_INTEGER = object()
 
 
 def _integer(node: ast.AST | None) -> object:
-    """The `int` an index or a slice bound spells: a constant, or a unary minus or plus on one. A `bool` is no integer here
-    (CPython keeps `True` apart), and anything else is `_NOT_AN_INTEGER`."""
+    """The `int` an index spells as CPython folds it: an `int` or `bool` constant (3.8 to 3.15 fold `"ab"[True]` to `"b"`), or any
+    nesting of unary minus and plus on one (`-1`, `--1`, `-+1`); anything else is `_NOT_AN_INTEGER`."""
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-        inner = _integer(node.operand) if isinstance(node.operand, ast.Constant) else _NOT_AN_INTEGER
+        inner = _integer(node.operand)
         if inner is _NOT_AN_INTEGER:
             return _NOT_AN_INTEGER
-        return -inner if isinstance(node.op, ast.USub) else inner
-    if isinstance(node, ast.Constant) and type(node.value) is int:
-        return node.value
+        return -inner if isinstance(node.op, ast.USub) else +inner
+    if isinstance(node, ast.Constant) and type(node.value) in (int, bool):
+        return int(node.value)
     return _NOT_AN_INTEGER
 
 
 def _bound(node: ast.AST | None) -> object:
-    """A slice bound: absent or `None` is `None`; an integer is itself; anything else is `_NOT_AN_INTEGER`."""
+    """A slice bound as CPython 3.14 and 3.15 fold it: absent or a `None` constant is `None`; an `int` or `bool` constant is its
+    integer. A unary minus or plus is no constant when 3.14's compiler builds the slice (`"ab"[-1:]`, `"ab"[+1:]`, `"ab"[::-1]` stay
+    unfolded), so it, like anything else, is `_NOT_AN_INTEGER`."""
     if node is None or (isinstance(node, ast.Constant) and node.value is None):
         return None
-    return _integer(node)
+    if isinstance(node, ast.Constant) and type(node.value) in (int, bool):
+        return int(node.value)
+    return _NOT_AN_INTEGER
 
 
 def _fold_subscript(node: ast.Subscript, values: dict[int, object], tick: Tick | None = None) -> object:
-    """CPython's folding of a subscript of a string constant (3.8 to 3.13 fold an integer index, 3.14 and 3.15 a slice too), else
-    None: the value is a `str` or `bytes` constant, or a folded `+` or `*` (never another subscript: chains are not modelled), and
-    the index an integer or a slice of integers with a step that is not 0. Python's own semantics: an out-of-range index does not
-    fold, and indexing `bytes` gives an `int`, which is no constant of the vocabulary. A folded sum used as the base is joined
-    here once, its length charged to the time budget (S-E), and kept joined for the vocabulary."""
+    """CPython's folding of a subscript of a string constant, else None: the value is a `str` or `bytes` constant, or a folded `+`
+    or `*` (never another subscript: chains are not modelled, spec 10), and the index an integer (3.8 to 3.15) or a slice of
+    constant bounds with a step that is not 0 (3.14 and 3.15). Python's own semantics: an out-of-range index does not fold, and
+    indexing `bytes` gives an `int`, which is no constant of the vocabulary.
+
+    Both kinds fold whatever the scanner's Python (spec D68): the vocabulary only says what the source vouches for, so a fold
+    one release does not make can only widen it, and every Python gives one answer (R-SAME). A folded sum used as the base is
+    joined here once, its length charged to the time budget (S-E), and kept joined for the vocabulary."""
     if not isinstance(node.ctx, ast.Load):
         return None
     base = node.value
