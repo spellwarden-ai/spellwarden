@@ -91,7 +91,9 @@ def test_c_e_s_e_a_folded_sum_cut_by_a_subscript_is_charged_to_the_time_budget()
     class Spent(Exception):
         pass
 
-    def tiny(weight: int, budget=[100_000]) -> None:
+    budget = [100_000]
+
+    def tiny(weight: int) -> None:
         budget[0] -= weight
         if budget[0] < 0:
             raise Spent

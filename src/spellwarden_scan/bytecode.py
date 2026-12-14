@@ -998,8 +998,8 @@ def _integer(node: ast.AST | None) -> object:
 
 def _bound(node: ast.AST | None) -> object:
     """A slice bound as CPython 3.14 and 3.15 fold it: absent or a `None` constant is `None`; an `int` or `bool` constant is its
-    integer. A unary minus or plus is no constant when 3.14's compiler builds the slice (`"ab"[-1:]`, `"ab"[+1:]`, `"ab"[::-1]` stay
-    unfolded), so it, like anything else, is `_NOT_AN_INTEGER`."""
+    integer. A unary minus or plus is no constant when 3.14's compiler builds the slice (`"ab"[-1:]`, `"ab"[+1:]` and
+    `"ab"[::-1]` stay unfolded), so it, like anything else, is `_NOT_AN_INTEGER`."""
     if node is None or (isinstance(node, ast.Constant) and node.value is None):
         return None
     if isinstance(node, ast.Constant) and type(node.value) in (int, bool):
