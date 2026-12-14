@@ -318,7 +318,7 @@ def _pipx_long(name: str) -> tuple[str, bool]:
 # flag behind it, so toward U, never a pass (P2). pip reads them as optparse does, `uv` and `uv pip` as clap, pipx as argparse.
 _SHORT = {
     "pip": (frozenset("qvUIhVylou"), frozenset("rcetdbwCP"), frozenset("if"), False),
-    "uv-pip": (frozenset("qvUhVnyl"), frozenset("rcebPCpow"), frozenset("if"), False),
+    "uv-pip": (frozenset("qvUhVnyl"), frozenset("rcebPCpowt"), frozenset("if"), False),
     "uv": (frozenset("nqvhVUes"), frozenset("rcmbCPpwt"), frozenset("if"), False),
     "pipx": (frozenset("hvqfe"), frozenset("pr"), frozenset("i"), False),
     "poetry": (frozenset("hqvVn"), frozenset("CP"), frozenset(), True),
@@ -412,8 +412,9 @@ def _uv_command(words: list[str | None]) -> int | None:
 
 def _interpreter(words: list[str | None]) -> int | None:
     """K8: the index of the first word after `-m pip` when `words` (what follows `python`, `python3.12` or `py`) are the interpreter's own
-    options and then `-m pip`: `-Wignore`, `-W ignore`, `-X dev`, `-Im pip`, `-mpip`. A word that is no option (a script) or a `-c` ends it
-    with None: that `-m pip` is not the interpreter's, and no word before it is skipped."""
+    options and then `-m pip`: `-Wignore`, `-W ignore`, `-X dev`, `-Im pip`, `-mpip`. A word that is no option (a script) ends it with
+    None: that `-m pip` is not the interpreter's, and no word before it is skipped. The code of `-c` is skipped as the value of `-W` is
+    (C6): `python -c CODE -m pip install -i URL` is still read, toward the flags after pip."""
     index = 0
     while index < len(words):
         word = words[index]
@@ -431,12 +432,26 @@ def _interpreter(words: list[str | None]) -> int | None:
                 if letter == "m":
                     module = rest or (words[index + 1] if index + 1 < len(words) else None)
                     return index + (1 if rest else 2) if module == "pip" else None
-                if letter == "c":
-                    return None
-                if letter in "WXQ":
+                if letter in "WXQc":  # C6: the code of `-c` is the interpreter's word like the value of `-W`; an `-m pip` after it is read
                     index += 0 if rest else 1
                     break
         index += 1
+    return None
+
+
+def _module(words: list[str | None], end: int) -> tuple[int, str | None, int] | None:
+    """C1: `(index of the module flag, the module it names (None when unresolved), index of the first word after it)` for the first `-m X`,
+    `-mX`, `--module X` or `--module=X` among `words[:end]` of `uv run`: the module and the words after it are its own, not uv's."""
+    for index in range(end):
+        word = words[index]
+        if word is None:
+            continue
+        if word in ("-m", "--module"):
+            return (index, words[index + 1], index + 2) if index + 1 < len(words) else None
+        if word.startswith("--module="):
+            return index, word[len("--module="):] or None, index + 1
+        if word.startswith("-m") and not word.startswith("--"):
+            return index, word[2:], index + 1
     return None
 
 
@@ -480,8 +495,8 @@ def _flag(tool: str, word: str, grouped: bool = True) -> tuple[str, str, str | N
         if len(name) >= 5 and "--registry".startswith(name):
             return "source", "--registry", inline or None
         strict = _strict_ssl(name)
-        if strict is not None:
-            return strict[0], strict[1], inline or None
+        if strict is not None:  # C8: `--strict-ssl=` has an empty value, which is not the bare flag: the attached value stays ""
+            return strict[0], strict[1], inline if _equals else None
     if name in table:
         return "source", name, inline or None
     if name in INTEGRITY_FLAGS:
@@ -577,6 +592,10 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
     are no finding."""
     raw = textread.text(arg)
     pattern = re.split(r"[$`\"'\\]", raw, maxsplit=1)[0]
+    if not _GLOB.search(pattern) and raw != pattern:  # C5: quotes with no glob or expansion inside are removed after the braces: `''{-q,-i}` is `-q -i`
+        plain = re.sub(r"'([^'$*?\[{]*)'|\"([^\"$`*?\[{\\]*)\"", lambda quoted: quoted.group(1) or quoted.group(2) or "", raw)
+        if plain != raw:
+            raw, pattern = plain, re.split(r"[$`\"'\\]", plain, maxsplit=1)[0]
     if not _GLOB.search(pattern):
         return None
     if pattern != raw:
@@ -819,12 +838,22 @@ class _Reader:
         self._config(source, cmd, plain, line, text)
 
     def _tool_words(self, source: textmap.Source, name: str, tool: str, words: list[str | None], args: list[Any] | None, line: int,
-                    text: str) -> None:
+                    text: str, loose: bool = False) -> None:
         """The flags among the `words` that follow the command `name` of `tool`. A runner's own flags end at the command it runs (K2); the
         words after that command are its own, and are read only when it is a package tool (`poetry run pip install -i URL`, P2)."""
         run = _runner(name, tool, words) if tool in RUNNERS else None
         if run is None:
-            self._flags(source, tool, words, line, text, args, _own_words(name, tool, words))
+            self._flags(source, tool, words, line, text, args, _own_words(name, tool, words), loose)
+            return
+        module = _module(words, len(words) if run[0] == "unsure" else run[1]) if name == "uv" else None
+        if module is not None:  # C1: `uv run -m pip install -i URL`: the words before `-m` are uv's, the module and the words after it are its
+            flag, given, start = module
+            self._flags(source, tool, words[:flag], line, text, args[:flag] if args is not None else None)
+            rest_args = args[start:] if args is not None else None
+            if given is None:  # a module the scanner cannot resolve may be pip: its words are read as pip's, toward U
+                self._flags(source, "pip", words[start:], line, text, rest_args, 0, True)
+            else:
+                self._handed(source, [given, *words[start:]], [None, *rest_args] if rest_args is not None else None, 0, line, text)
             return
         kind, at = run
         if kind == "runpip":  # `pipx runpip PKG install -i URL`: the words after the package are pip's
@@ -838,10 +867,10 @@ class _Reader:
             self._flags(source, tool, words, line, text, args)
             found = _loose_inner(tool, words, at)
             if found is not None:
-                self._handed(source, words, args, found[0], line, text)
+                self._handed(source, words, args, found[0], line, text, True)
 
     def _handed(self, source: textmap.Source, words: list[str | None], args: list[Any] | None, at: int, line: int,
-                text: str) -> None:
+                text: str, loose: bool = False) -> None:
         """The words after the command `words[at]` that a runner runs: read as that command's flags when it is a package tool, nothing
         when it is another command (`uv run grep -f patterns.txt x`). The command is a resolved word: an unresolved one is no operand."""
         tail = words[at + 1:]
@@ -858,18 +887,18 @@ class _Reader:
                 found = _loose_inner("", spliced_words, 0)
                 if found is not None:
                     rest = spliced_args if tail_args is not None else None
-                    self._handed(source, spliced_words, rest, found[0], line, text)
+                    self._handed(source, spliced_words, rest, found[0], line, text, True)
                 return
             name = textread.base_name(spliced_words[index])
             tail = spliced_words[index + 1:]
             tail_args = spliced_args[index + 1:] if tail_args is not None else None
         inner = _tool(name, tail)
         if inner is not None:
-            self._tool_words(source, name, inner, tail, tail_args, line, text)
+            self._tool_words(source, name, inner, tail, tail_args, line, text, loose)
         else:  # an unknown command may run a package tool among its words (add-only): the first one named is read
             found = _loose_inner("", tail, 0)
             if found is not None:
-                self._handed(source, tail, tail_args, found[0], line, text)
+                self._handed(source, tail, tail_args, found[0], line, text, True)
 
     def _wrapper_assignments(self, source: textmap.Source, node: Any, line: int, resolve: textread.Resolver) -> None:
         """`env PIP_INDEX_URL=URL pip install x`: a wrapper's own `NAME=value` words are an environment assignment for the command after
@@ -909,7 +938,7 @@ class _Reader:
             self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
     def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
-               args: list[Any] | None = None, own: int = 0) -> None:
+               args: list[Any] | None = None, own: int = 0, loose: bool = False) -> None:
         """The source and integrity flags among `words` of one command of `tool`; the value is the attached one, or the next word, and a
         word taken as the value of a flag is never read as a flag itself (K1). A word that holds an expansion has no value, but its
         literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then unresolved, never a pass (S14). The first `own`
@@ -932,7 +961,7 @@ class _Reader:
                 continue
             kind, name, attached = hit
             following = words[index + 1] if index + 1 < len(words) else ""
-            if unresolved:
+            if unresolved or kind == "strict-ssl" and attached == "":  # C8: an empty value is not one the scanner can read
                 value_known, value = True, None
             elif attached:
                 value_known, value = True, attached
@@ -948,6 +977,8 @@ class _Reader:
                 continue
             if tool == "any" and kind == "source" and name in ANY_URL_ONLY and not (value is not None and "://" in value):
                 continue  # `$CMD -f file`, `$CMD --source x`: a flag of another tool unless its value is a URL
+            if loose and kind == "source" and name in ("-i", "-f") and value is not None and not re.search(r"[/:]", value):
+                continue  # C2: `make pip -f Makefile.ci`: a package tool found only by a word among another command's: a bare file name is no source
             if kind == "source":
                 why = judge(value if value_known else "", self.sources, self.accepted, line=True, scoped=name.startswith("--@"))
             elif kind == "strict-ssl":  # K6: on only when literally true or 1; any other value is off or unresolved
