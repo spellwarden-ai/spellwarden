@@ -100,6 +100,25 @@ def test_c_h3_the_choice_goes_no_osv_then_the_database_then_osv_then_the_key_the
     assert dependencies.active(Options(tmp_path, flags, env, config), hosted) is (wanted is not None)
 
 
+@pytest.mark.parametrize(("flags", "env"), [
+    (Flags(osv=False), {}),
+    (Flags(), {"SPELLWARDEN_OSV": "false"}),
+    (Flags(osv=True), {"SPELLWARDEN_OSV": "false"}),  # --osv with the variable off
+    (Flags(osv_db="db"), {"SPELLWARDEN_OSV": "false"}),  # --osv-db with the variable off
+    (Flags(osv=True, osv_db="db"), {"SPELLWARDEN_OSV": "false"}),
+    (Flags(osv=False), {"SPELLWARDEN_OSV": "true", "SPELLWARDEN_OSV_DB": "db"}),
+    (Flags(osv=False, osv_db="db"), {"SPELLWARDEN_OSV": "true"}),
+], ids=["no_osv", "env_false", "osv_and_env_false", "osv_db_and_env_false", "both_and_env_false", "no_osv_and_env_on",
+        "no_osv_osv_db_and_env_on"])
+@pytest.mark.parametrize("config", [None, "version: 1\nosv: true\n"])
+def test_c_h3_r0_f10_an_explicit_off_always_wins(tmp_path, flags, env, config):
+    """C-H3 (r0:F10, spec 24, D82 amended): privacy first: `--no-osv` or `SPELLWARDEN_OSV=false` beats `--osv`, `--osv-db`, the
+    variables that turn them on, the repository's key and the policy, so no lookup runs at all."""
+    options = Options(tmp_path, flags, env, config)
+    assert options.settings.no_osv is True and options.settings.osv is not True
+    assert dependencies.choice(options, True) is None and dependencies.active(options, True) is False
+
+
 # --- the source (D83) --------------------------------------------------------------------------------------------------------------
 
 class Service:

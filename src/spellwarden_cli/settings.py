@@ -88,7 +88,8 @@ class Settings:
     # the database the scan trusts)
     # 1.34.0 (engine 1.34.0 spec 12.2 E3, review M15): `osv` is three-valued, None when nothing says (the organisation's policy
     # may then choose a hosted lookup in a connected run), and `no_osv` is true when `--no-osv` or `SPELLWARDEN_OSV=false` says
-    # no (it wins over `--osv-db`; the repository's key `osv: false` does not)
+    # no (it wins over `--osv`, `--osv-db` and the policy, whichever says it: spec 24, D82 amended; the repository's key `osv:
+    # false` does not)
     osv: bool | None = None
     no_osv: bool = False
     osv_db: str | None = None
@@ -144,7 +145,11 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     a2a = A2a(cards=tuple(a2a_mapping.get("cards", ())), keys=keys, agents=tuple(a2a_mapping.get("agents", ())),
               keys_bytes=_read_keys(root, keys, keys_read) if keys else None)
     preset, preset_source = _preset(flags, env, values)
-    explicit_osv = next((value for value in (flags.osv, _env_flag(env, "SPELLWARDEN_OSV")) if value is not None), None)
+    # 1.34.0 (spec 24, D82 amended, r0:F10): an explicit off wins, privacy first: `--no-osv` or `SPELLWARDEN_OSV=false` beats
+    # `--osv` and `SPELLWARDEN_OSV=true` whichever of the two says it, and (`dependencies.choice`) `--osv-db` and the policy
+    env_osv = _env_flag(env, "SPELLWARDEN_OSV")
+    no_osv = flags.osv is False or env_osv is False
+    explicit_osv = False if no_osv else next((value for value in (flags.osv, env_osv) if value is not None), None)
     osv = explicit_osv if explicit_osv is not None else values.get("osv")
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
@@ -153,7 +158,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
-                    osv=osv, no_osv=explicit_osv is False, osv_db=osv_db, reviewed=reviewed)
+                    osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
