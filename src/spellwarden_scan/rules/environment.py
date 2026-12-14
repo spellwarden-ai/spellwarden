@@ -1180,13 +1180,18 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def _named_destination(self, name: str) -> str | None:
         """What the values a name is bound to are as destinations, following the names among them once each (a visited set), the
-        first `JS_BOUND_VALUES` values of each; the strongest of `send`, `write` and `print` that any of them is, else None."""
+        first `JS_BOUND_VALUES` values of each; the strongest of `send`, `write` and `print` that any of them is, else None. When a
+        name has more values than that and one past them may be a destination (see `_past_cap`), only a send found among those
+        followed is an answer: anything else is None (E2), so a truncated reading is never kept as a definite print or write."""
         if name in self._destinations:
             return self._destinations[name]
         found: set[str | None] = set()
-        seen, todo = {name}, [name]
+        seen, todo, truncated = {name}, [name], False
         while todo:
             bound = self._bound_values().get(todo.pop(), ())
+            # E2: a value past the cap may be any destination: a name bound to something, or a destination in place, is unsure (each
+            # is looked at once and never followed, so the cost stays the length of the list)
+            truncated = truncated or any(self._past_cap(value, seen) for value in bound[JS_BOUND_VALUES:])
             for value in bound[:JS_BOUND_VALUES]:
                 self._tick()
                 if value.type == "identifier":
@@ -1197,8 +1202,19 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 else:
                     found.add(self._destination(value))
         kind = next((kind for kind in ("send", "write", "print") if kind in found), None)
+        if truncated and kind != "send":  # E2: past the cap only a send, the strongest, is certain; anything weaker is unsure (U)
+            kind = None
         self._destinations[name] = kind
         return kind
+
+    def _past_cap(self, value: Any, seen: set[str]) -> bool:
+        """E2: whether a value of a name past `JS_BOUND_VALUES` may be a destination: a name the file binds to anything, not one
+        already followed, or a value that is a destination in place. A name bound to nothing is no destination."""
+        self._tick()
+        if value.type == "identifier":
+            held = textread.js_identifier(value)
+            return held not in seen and bool(self._bound_values().get(held))
+        return self._destination(value) is not None
 
     def _pipeline_sinks(self, name: str, call: Any) -> list[Sink]:
         """`pipeline(SOURCE, ...DESTINATIONS, callback)` of `stream` or `stream/promises` pipes into each destination it names (N4)."""
@@ -1511,8 +1527,13 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             event = textread.js_string(arguments[0]) if arguments else None
             if first is None or event == "readable":
                 if event is None or event in ("readable", "data"):
-                    if event is None:  # an event the reader cannot read may be any: the name is the data, as before
+                    if event is None or not self._only_reads(body, binding.name, direct):
+                        # an event the reader cannot read may be any: the name is the data, as before; and so is a handler that
+                        # reaches the process by any other way than a read it knows (E7: `c['stdout'].read()`, `s = c.stdout`)
                         found.append(Binding(binding.name, handler, scope, "param"))
+                        for alias, stream in self._aliases(body, binding.name, direct):  # `const s = c.stdout`: s and s.read()
+                            held = [alias, f"{alias}.read"] if stream else [alias, f"{alias}.stdout.read", f"{alias}.stderr.read"]
+                            found.extend(Binding(name, handler, scope, "param") for name in held)
                     reads = [f"{binding.name}.read"] if direct else [f"{binding.name}.stdout.read", f"{binding.name}.stderr.read"]
                     for read in reads:  # B3: a handler without a parameter reads its data with `.read()`, and that read is the data
                         found.extend([Binding(read, handler, scope, "param"), *self.derived(read, scope, "param")])
@@ -1520,6 +1541,55 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             for name in sorted(self.refs(first)) if first is not None else []:
                 found.extend([Binding(name, handler, scope, "param"), *self.derived(name, scope, "param")])
         return found
+
+    def _aliases(self, body: Any, name: str, direct: bool) -> list[tuple[str, bool]]:
+        """E7: `(alias, stream)` for each name a handler's body binds to the process held in `name` (`const p = c`) or to one of
+        its streams (`const s = c.stdout`, or `const s = stdout` of a destructured stream): `stream` says which, one level only."""
+        found: list[tuple[str, bool]] = []
+        for inner in self._walk(body):
+            if inner.type == "variable_declarator":
+                target, value = _field(inner, "name"), _field(inner, "value")
+            elif inner.type == "assignment_expression":
+                target, value = _field(inner, "left"), _field(inner, "right")
+            else:
+                continue
+            if target is None or value is None or target.type != "identifier":
+                continue
+            if value.type == "identifier" and textread.js_identifier(value) == name:
+                found.append((textread.js_identifier(target), direct))
+            elif not direct and value.type == "member_expression" and _field(value, "object") is not None \
+                    and _field(value, "object").type == "identifier" and textread.js_identifier(_field(value, "object")) == name \
+                    and _field(value, "property") is not None and textread.js_identifier(_field(value, "property")) in ("stdout", "stderr"):
+                found.append((textread.js_identifier(target), True))
+        return found
+
+    def _only_reads(self, body: Any, name: str, direct: bool) -> bool:
+        """E7: whether every reference to `name` in a handler's body is a read the reader knows (`NAME.stdout.read()`,
+        `NAME.stderr.read()`, or `NAME.read()` of a stream held in the name) or a member of the process that holds no data
+        (`pid`, `exitCode`, `killed`, `signalCode`, `connected`). Only then does the read alone stand for the data."""
+        for inner in self._walk(body):
+            if inner.type not in ("identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern") \
+                    or textread.js_identifier(inner) != name:
+                continue
+            member = inner.parent
+            if inner.type != "identifier" or member is None or member.type != "member_expression" or _field(member, "object") != inner \
+                    or _field(member, "property") is None:
+                return False
+            prop = textread.js_identifier(_field(member, "property"))
+            if not direct and prop in ("pid", "exitCode", "killed", "signalCode", "connected"):
+                continue
+            read = member if direct else member.parent
+            if not direct and prop not in ("stdout", "stderr"):
+                return False
+            if direct and prop != "read":
+                return False
+            if not direct and (read is None or read.type != "member_expression" or _field(read, "object") != member
+                               or _field(read, "property") is None or textread.js_identifier(_field(read, "property")) != "read"):
+                return False
+            call = read.parent
+            if call is None or call.type != "call_expression" or _field(call, "function") != read:
+                return False
+        return True
 
     def value_unused(self, form: Form) -> bool:
         """Whether nothing is done with the value of the call that is `form`: it stands alone as a statement, and it has no callback
@@ -1642,6 +1712,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._captured: dict[int, str] = {}
         self._routing: dict[int, tuple[dict[int, str], dict[int, tuple[str, str]]]] = {}
+        self._call_sites: dict[str, list[Any]] | None = None  # E5: the commands that may call each name, found once
+        self._call_unknown = False  # E5: a command whose name the reader cannot resolve stands in the text
         text = textread.text(root)
         self._net_fds = self._net_closure(text)  # descriptors the text opens on the network, and each copy of one (X1, N6)
         self._net_named = _NET_NAMED_FD.search(text) is not None  # `exec {fd}<>/dev/tcp/...`: a descriptor chosen at run time
@@ -1734,18 +1806,38 @@ class ShellAdapter(_Metered, textlink.Adapter):
         starts = [start for start, _end in order]
         piped: dict[tuple[int, int], list[Sink]] = {}    # (pipeline, the stage that holds the form) -> the sinks of the other stages
         redirected: dict[int, list[Sink]] = {}            # redirected statement -> the sinks of its redirects
+        referenced: dict[int, frozenset[str]] = {}        # E1: a group -> the names its text expands (`$x`, `${x`)
         for form in [form for form in self.forms if form.drop is None]:
             self._tick()
             crossed, child, carried = False, form.node, []
+            # E1 (add-only): the walk stops at an assignment (A3), and goes on past it only for the groups that read the name it
+            # binds; a form whose output a redirect puts on fd 2 inside the substitution leaves the substitution, as before A3
+            descriptor, leaves, bound = 1, False, None
             for parent in textread.ancestors(form.node):
                 kind = parent.type
                 if kind == "function_definition":  # A5: what the definition redirects is what its body writes, at every call
                     carried += [sink for kid in parent.children if kid.type == "file_redirect"
                                 for sink in at.get((kid.start_byte, kid.end_byte), [])]
-                if kind in ("program", "function_definition", "variable_assignment", "declaration_command"):
+                if kind in ("program", "function_definition"):
                     break
+                if kind in ("command_substitution", "process_substitution") and bound is None and not leaves:
+                    leaves = descriptor == 2
+                elif kind == "redirected_statement" and bound is None and _field(parent, "body") == child:
+                    where = self._routes(parent)[0][descriptor]
+                    descriptor = 2 if where == "err" else 1 if where == "out" else descriptor
+                if kind in ("variable_assignment", "declaration_command") and not leaves:
+                    if bound is not None:
+                        child = parent
+                        continue
+                    name = _field(parent, "name") if kind == "variable_assignment" else None
+                    if name is None:
+                        break
+                    bound = textread.text(name)
                 if textread.list_child("bash", parent, child):
                     crossed = True
+                elif bound is not None and kind in ("pipeline", "redirected_statement") \
+                        and not self._expands(parent, bound, referenced):
+                    pass  # E1: a group that never reads the variable takes nothing of the form
                 elif crossed and kind == "pipeline":
                     held = piped.get((parent.id, child.id))
                     if held is None:
@@ -1761,7 +1853,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
                         held = redirected[parent.id] = [sink for kid in parent.children if kid.type == "file_redirect"
                                                         for sink in at.get((kid.start_byte, kid.end_byte), [])]
                     carried += held
-                elif crossed and kind == "command":
+                elif crossed and kind == "command" and bound is None:
                     carried += at.get((parent.start_byte, parent.end_byte), [])
                 child = parent
             if not carried:
@@ -1771,6 +1863,14 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 if sink.kind not in have:
                     have.add(sink.kind)
                     self.sinks.append(replace(sink, node=form.node))
+
+    def _expands(self, group: Any, name: str, memo: dict[int, frozenset[str]]) -> bool:
+        """E1: whether the text of `group` expands the variable `name` anywhere (`$x`, `${x`, `${#x`, `${!x`), read once per group."""
+        names = memo.get(group.id)
+        if names is None:
+            self._tick()
+            names = memo[group.id] = frozenset(re.findall(r"\$(?:\{[#!]?)?([A-Za-z_]\w*)", textread.text(group)))
+        return name in names
 
     def _calls(self) -> None:
         """A5 (add-only): the redirects of a statement that calls a function by its plain name (`f > /dev/tcp/h/80`) are sinks of
@@ -1811,8 +1911,49 @@ class ShellAdapter(_Metered, textlink.Adapter):
         for form in self.forms:
             if form.drop is None:
                 state = self._state(form.node)
+                if state == "stderr" and self._err == "discarded" and self._called_elsewhere(form.node):
+                    continue  # E5: a call of the function that holds the form may route its stderr anywhere: the calls come first
                 if state == "null" or (state == "stderr" and self._err == "discarded"):
                     form.drop = drop("to_null")
+
+    def _called_elsewhere(self, node: Any) -> bool:
+        """E5: whether `node` stands in the body of a function that the text calls in a statement whose stderr does not end in the
+        stderr nobody reads or in `/dev/null` (`f 2>/dev/tcp/h/80`, `f 2>&1`, `{ f; } 2>log`): the redirects of the calls are
+        applied before those of the definition and of the body, so the stderr state of the text alone proves nothing there. A
+        call inside a function body, or one the reader cannot place, is never proof of a drop. It fails closed: a call is found by
+        its plain name and by the name a wrapper runs (`command f`, `exec f`, `sudo f`, ...), a word of what `eval` or a shell
+        runner is given counts as a call of that name, and a command whose name the reader cannot resolve (`$x`, `"$(...)"`) may
+        be any function, so none is proven dropped."""
+        function = next((parent for parent in textread.ancestors(node) if parent.type == "function_definition"), None)
+        name = _field(function, "name") if function is not None else None
+        if name is None:
+            return False
+        if self._call_sites is None:
+            self._call_sites = {}
+            for inner in self._each():
+                if inner.type != "command":
+                    continue
+                word = _field(inner, "name")
+                found = {textread.sh_value(word) if word is not None else None}
+                cmd = self.command(inner)
+                if cmd is None or cmd.unknown or cmd.name is None or None in found:
+                    self._call_unknown = True  # a name the reader cannot resolve may be the function
+                    continue
+                found.add(cmd.name)
+                if cmd.name == "eval" or cmd.name in SHELL_COMMAND_RUNNERS:  # `eval f`, `sh -c 'f'`: each word may be a call
+                    found.update(re.findall(r"[^\s;&|()<>'\"`$]+", " ".join(w if w is not None else textread.text(a)
+                                                                           for w, a in zip(cmd.words, cmd.args, strict=True))))
+                for value in found:
+                    self._call_sites.setdefault(value or "", []).append(inner)
+        if self._call_unknown:
+            return True
+        for call in self._call_sites.get(textread.text(name), ()):
+            self._tick()
+            if any(parent.type == "function_definition" for parent in textread.ancestors(call)):
+                return True
+            if self._state(call, 2) not in ("stderr", "null"):
+                return True
+        return False
 
     def _command(self, node: Any) -> None:
         cmd = self.command(node)
@@ -2006,15 +2147,16 @@ class ShellAdapter(_Metered, textlink.Adapter):
         number = int(named.group(1)) if named is not None else _STREAM_NAMES.get(path)
         return self._standard(number, fds) if number is not None else "file"
 
-    def _state(self, node: Any) -> str:
+    def _state(self, node: Any, descriptor: int = 1) -> str:
         """Where a command's output goes: `print` (the terminal), `piped` (into a later stage), `captured` (a substitution or an
         assignment), `stderr` (a redirect to the standard error), `null` (a redirect to /dev/null) or `file` (any other redirect,
         judged by `_redirect`). The walk goes up through every group, loop and branch that encloses the command (N5): its output is
         the output of the statement it stands in, whatever redirect or pipe that statement has. A function body is the exception: it
         runs where it is called, and the reader does not follow the call; the redirects of its definition are applied to it (A5).
         An output that a redirect put on the standard error goes on as the standard error of the statements around it (A6): it
-        is what `2>&1` makes of it, a pipe does not take it, and only the outermost route of descriptor 2 decides where it ends."""
-        child, descriptor = node, 1
+        is what `2>&1` makes of it, a pipe does not take it, and only the outermost route of descriptor 2 decides where it ends.
+        `descriptor` 2 walks the stderr of `node` instead (E5: where a call sends the stderr of the function it calls)."""
+        child = node
         for parent in textread.ancestors(node):
             kind = parent.type
             if kind == "pipeline" and descriptor == 1:
@@ -2251,6 +2393,7 @@ _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
 # change what a name runs (`hash`, `enable`, `export -f`, any `alias`), and an assignment to what picks the program or its options
 _NEXT = r"(?:^|[;&|({`]|\b(?:then|do|else)\b)[ \t]*"  # horizontal blanks only: a run of blank lines must not be rescanned from each
 _STAGES = "|".join(sorted(FILTERS - {"Select-String"} | LINE_KEEPERS))  # the names of the filters and of the stages that keep lines
+_PROSE = "of|code|codes|and|or|for|from|to|in|on|at|by|is|are|was|were|be|the|a|an|that|this|which|with|control|tree|files|available"
 _SHADOWING = re.compile(
     rf"(?m)(?:{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*(?:\([ \t]*\))?[ \t]*\{{"
     # A1: no position is asked of what follows, so it is found after a quote, an assignment, `eval`, `command`, `builtin` or an
@@ -2264,10 +2407,23 @@ _SHADOWING = re.compile(
     rf"|(?<![\w.$-])function[ \t]+(?:{_STAGES})\b"
     rf"|{_NEXT}(?:source|\.)[ \t]+\S"
     r"|(?<![\w.$/-])(?:source|\.)[ \t]+[./~$<]"
+    # E3: `source` or `.` and any word after it, a quote included, after any blank, quote, `eval`, `command`, `builtin` or
+    # assignment prefix; only the plain prose of `source of`, `source code` and their like is left out, and for `.` an option or an
+    # operator after it (`find . -name`, `ls . | wc`: the current directory, no word that `.` could run)
+    rf"|(?<![\w.$/-])source[ \t]+(?!(?:{_PROSE})(?:[ \t,;:!?)]|\.(?:[ \t]|$)|$))\S"
+    r"|(?<![^\s'\"`;&|(){}=])\.[ \t]+[^\s|&;)<>#-]"
     r"|\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
     r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
 _SHIPPED = FILTERS | LINE_KEEPERS  # A2: a file of the package, of any kind, with one of these names may be what a pipeline stage runs
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
+_SHIPPED_NAMES = frozenset(name.lower() for name in _SHIPPED)
+_RUNNABLE_SUFFIX = re.compile(r"(?i)\.(?:exe|bat|cmd|com|ps1)$")
+
+
+def _shipped(path: str) -> bool:
+    """E6: whether a file of the package may be what a pipeline stage runs for a filter or a line keeper: its base name is one of
+    their names in any case, with a trailing `.exe`, `.bat`, `.cmd`, `.com` or `.ps1` taken off (`GREP.exe`, `bin/sort.cmd`)."""
+    return _RUNNABLE_SUFFIX.sub("", path.rsplit("/", 1)[-1]).lower() in _SHIPPED_NAMES
 
 
 def _extended(every: list[str], end: int, join: str) -> int:
@@ -2478,7 +2634,7 @@ def occurrences(package: Any) -> list[Occurrence]:
         return found
     sources = textmap.sources(package)
     shadowed = FILTERS | LINE_KEEPERS if any(_SHADOWING.search(s.text) for s in sources) or any(
-        unit.path.rsplit("/", 1)[-1] in _SHIPPED for unit in (*package.text_files, *package.binary_files)) else frozenset()
+        _shipped(unit.path) for unit in (*package.text_files, *package.binary_files)) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
     for source in sources:
