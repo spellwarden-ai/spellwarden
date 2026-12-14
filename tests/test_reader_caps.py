@@ -91,6 +91,9 @@ CAPS = {
     # 1.34.0 (text reading model spec 3.2, 3.4): what lies deeper than a bound is reported (reason U), never passed
     ("textread", "_WRAPPER_DEPTH"): (1, lambda: {"scripts/a.sh": "#!/bin/sh\nsudo nice time ls\n"}, "SW-SKL-039"),
     ("environment", "NESTED_DEPTH"): (0, lambda: {"scripts/x.py": "import os\nos.system('env')\n"}, "SW-SKL-039"),
+    # fifth leftovers B4: the values of one name that a pipe's destination follows; past it the destination is unsure (U)
+    ("environment", "JS_BOUND_VALUES"): (0, lambda: {"scripts/x.js": "const cp = require('child_process');\nlet s = process.stdout;\n"
+                                                                    "cp.spawn('env').stdout.pipe(s);\n"}, "SW-SKL-039"),
 }
 NOT_CAPS = {
     ("bytecode", "HEADER_SIZE"): "the size of a CPython 3.7+ cache header (format)",

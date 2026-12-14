@@ -62,6 +62,7 @@ PY_COPIES = frozenset(("dict", "list", "tuple", "set", "frozenset", "str", "repr
                        "enumerate"))
 # the Python calls whose `env=` option is the environment given to a child, and the modules a JavaScript script gets them from (S9)
 PY_PROCESS_TAILS = frozenset(("posix_spawn", "posix_spawnp", "create_subprocess_exec", "create_subprocess_shell"))
+JS_BOUND_VALUES = 16  # the values of one name that a pipe's destination follows; past it the destination is unsure (B4)
 JS_PROCESS_MODULES = frozenset(("child_process", "shelljs", "execa"))
 JS_COPIES = frozenset(("Object.assign", "Object.entries", "Object.values", "Object.keys", "Object.fromEntries", "structuredClone",
                        "Array.from", "String"))
@@ -817,6 +818,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
+        self._destinations: dict[str, str | None] = {}  # what each name is as the destination of a pipe, read once (B4)
         self._values: dict[str, list[Any]] | None = None  # the values each name is bound to (N4)
         for node in self._each():
             self._bound(node)
@@ -905,6 +907,12 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 return None
             parts.append(value)
             head = _field(head, "object")
+        if head is not None and not strict:  # a reading: `require("child_process").exec` is `child_process.exec` in place (B1)
+            while head.type == "parenthesized_expression" and len(textread.kids(head)) == 1:
+                head = textread.kids(head)[0]
+            module = self._require_of(head)
+            if module is not None:
+                return ".".join([module, *reversed(parts)])
         if head is None or head.type != "identifier":
             return None
         name = textread.js_identifier(head)
@@ -1141,17 +1149,18 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     self._values.setdefault(textread.js_identifier(target), []).append(value)
         return self._values
 
-    def _destination(self, node: Any, depth: int = 0) -> str | None:
+    def _destination(self, node: Any) -> str | None:
         """`print` for `process.stdout` or `process.stderr`, `write` for `fs.createWriteStream(...)`, `send` for a connection that
         `net`, `tls`, `http` or `https` opens (`net.connect(...)`, `https.request(...)`, also on `require('net')`), in place or in a name
         the file binds to one; None for anything else, a name that is bound to nothing the reader knows included (it cannot be
-        followed)."""
+        followed). Each call reads the clock; a name is read once, over the names it leads to (a visited set breaks `s = s`), and at
+        most `JS_BOUND_VALUES` values of a name are followed: past that, or on a cycle that holds no destination, the answer is None,
+        which is U."""
+        self._tick()
         if self.dotted(node) in JS_TERMINAL:
             return "print"
         if node.type == "identifier":  # a name the file binds to a destination (N4): read where it is bound, wherever that is
-            found = {self._destination(value, depth + 1) for value in self._bound_values().get(textread.js_identifier(node), ())} \
-                if depth < 3 else set()
-            return next((kind for kind in ("send", "write", "print") if kind in found), None)
+            return self._named_destination(textread.js_identifier(node))
         inner = _field(node, "function") if node.type == "call_expression" else None
         if inner is None or inner.type != "member_expression" or _field(inner, "property") is None:
             return None
@@ -1168,6 +1177,28 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             if module in JS_NET_MODULES:
                 return "send"
         return None
+
+    def _named_destination(self, name: str) -> str | None:
+        """What the values a name is bound to are as destinations, following the names among them once each (a visited set), the
+        first `JS_BOUND_VALUES` values of each; the strongest of `send`, `write` and `print` that any of them is, else None."""
+        if name in self._destinations:
+            return self._destinations[name]
+        found: set[str | None] = set()
+        seen, todo = {name}, [name]
+        while todo:
+            bound = self._bound_values().get(todo.pop(), ())
+            for value in bound[:JS_BOUND_VALUES]:
+                self._tick()
+                if value.type == "identifier":
+                    held = textread.js_identifier(value)
+                    if held not in seen:
+                        seen.add(held)
+                        todo.append(held)
+                else:
+                    found.add(self._destination(value))
+        kind = next((kind for kind in ("send", "write", "print") if kind in found), None)
+        self._destinations[name] = kind
+        return kind
 
     def _pipeline_sinks(self, name: str, call: Any) -> list[Sink]:
         """`pipeline(SOURCE, ...DESTINATIONS, callback)` of `stream` or `stream/promises` pipes into each destination it names (N4)."""
@@ -1195,29 +1226,71 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 return True
         return False
 
-    def _promisified(self, function: Any) -> Any | None:
-        """The function `promisify(F)` makes a promise of, for a call of it written in place (`util.promisify(cp.exec)('env')`) or of
-        a name the file binds to it (`const run = promisify(exec)`), None for any other function (N4). A reading only: nothing is
-        dropped for it."""
+    def _promise_of(self, function: Any) -> Any | None:
+        """The call `promisify(F)` that `function` is, written in place (`util.promisify(cp.exec)`) or in the one name the file binds
+        it to (`const run = promisify(exec)`); a maker is any function whose last member is `promisify`, whatever its object
+        (`require("util").promisify`, `(0, util.promisify)`); None for any other function."""
         if function is None:
             return None
         if function.type == "identifier":
             for value in self._bound_values().get(textread.js_identifier(function), ()):
-                if value.type == "call_expression" and (inner := self._promisified(value)) is not None:
+                if value.type == "call_expression" and (inner := self._promise_of(value)) is not None:
                     return inner
             return None
         if function.type != "call_expression":
             return None
         maker = _field(function, "function")
+        while maker is not None and maker.type in ("parenthesized_expression", "sequence_expression") and textread.kids(maker):
+            maker = textread.kids(maker)[-1]  # the value of a parenthesis or a sequence is its last member
+        if maker is None:
+            return None
+        if maker.type == "member_expression":
+            last = _field(maker, "property")
+            last = textread.js_identifier(last) if last is not None else None
+        elif maker.type == "subscript_expression":
+            last = _field(maker, "index")
+            last = textread.js_string(last) if last is not None else None
+        else:
+            last = (self.callee(maker, strict=False) or self.dotted(maker) or "").rsplit(".", 1)[-1]
         arguments = textread.kids(_field(function, "arguments")) if _field(function, "arguments") is not None else []
-        name = (self.callee(maker, strict=False) or self.dotted(maker) or "") if maker is not None else ""
-        return arguments[0] if name.rsplit(".", 1)[-1] == "promisify" and len(arguments) == 1 else None
+        return function if last == "promisify" and len(arguments) == 1 else None
+
+    def _promisified(self, function: Any) -> Any | None:
+        """The function `promisify(F)` makes a promise of, for a call of it written in place (`util.promisify(cp.exec)('env')`) or of
+        a name the file binds to it (`const run = promisify(exec)`), None for any other function (N4). A reading only: nothing is
+        dropped for it."""
+        made = self._promise_of(function)
+        return textread.kids(_field(made, "arguments"))[0] if made is not None else None
+
+    def _promisified_proven(self, function: Any) -> bool:
+        """Whether the file's own imports prove `function` to be `promisify(exec)` of `util` and `child_process` (B2): the maker is
+        `promisify` of the module `util` and the function it promisifies is `exec` or `execFile` of `child_process`, each by an
+        import or a `require` that gives the name, and the name `function` is bound to nothing else. Only then is a promisified call
+        whose value is kept nowhere a value that was read by nobody; any other is unsure."""
+        if function is not None and function.type == "identifier":
+            if len(self._bound_values().get(textread.js_identifier(function), ())) != 1:
+                return False
+        made = self._promise_of(function)
+        if made is None:
+            return False
+        maker, inner = _field(made, "function"), textread.kids(_field(made, "arguments"))[0]
+        made_by, run = self.callee(maker) if maker is not None else None, self.callee(inner)
+        return made_by == "util.promisify" and run is not None and run.rsplit(".", 1)[-1] in ("exec", "execFile") \
+            and run.split(".", 1)[0] == "child_process" and self._imported(maker) and self._imported(inner)
+
+    def _imported(self, function: Any) -> bool:
+        """Whether the head name of a chain of members is one an import or a `require` of the file gives."""
+        head = function
+        while head is not None and head.type in ("member_expression", "subscript_expression"):
+            head = _field(head, "object")
+        return head is not None and head.type == "identifier" and textread.js_identifier(head) in self.imports
 
     def _nested(self, call: Any, name: str) -> None:
         function = _field(call, "function")
+        name = name or (self.callee(function, strict=False) if function is not None else None) or ""  # `require("child_process").exec` (B1)
         promisified = self._promisified(function)
         if promisified is not None:  # `promisify(exec)('env')` reads the call `exec('env')`, whose output is the promise's value (N4)
-            function, name = promisified, self.dotted(promisified) or ""
+            function, name = promisified, self.dotted(promisified) or self.callee(promisified, strict=False) or ""
         known = name.rsplit(".", 1)[-1] in SHELL_CALLS and (name.rsplit(".", 1)[0] in ("child_process", "cp", "shelljs", "")
                                                            or name in ("exec", "execSync"))
         resolved = function is not None and self.process_api(function, strict=False) \
@@ -1313,8 +1386,31 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         return Streams(out, err)
 
     def refs_in(self, node: Any) -> frozenset[str]:
-        return frozenset(textread.js_identifier(n) for n in self._walk(node)
-                         if n.type in ("identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern"))
+        names: set[str] = set()
+        for inner in self._walk(node):
+            if inner.type in ("identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern"):
+                names.add(textread.js_identifier(inner))
+            elif inner.type == "member_expression":
+                read = self._stream_read(inner)
+                if read is not None:
+                    names.add(read)
+        return frozenset(names)
+
+    @staticmethod
+    def _stream_read(node: Any) -> str | None:
+        """The name under which `NAME.stdout.read` or `NAME.stderr.read` (and `NAME.read`, of a stream held in a name) is the data a
+        process handler reads (B3): the reference of a read is one more name beside the identifiers of the node, so a binding of the
+        data of a handler can be the read and not the whole process; None for any other member."""
+        prop, base = _field(node, "property"), _field(node, "object")
+        if prop is None or base is None or textread.js_identifier(prop) != "read":
+            return None
+        if base.type == "identifier":
+            return f"{textread.js_identifier(base)}.read"
+        stream, owner = _field(base, "property") if base.type == "member_expression" else None, _field(base, "object") \
+            if base.type == "member_expression" else None
+        if stream is None or owner is None or owner.type != "identifier" or textread.js_identifier(stream) not in ("stdout", "stderr"):
+            return None
+        return f"{textread.js_identifier(owner)}.{textread.js_identifier(stream)}.read"
 
     def assigned_in(self, node: Any) -> frozenset[str]:
         names: set[str] = set()
@@ -1414,7 +1510,13 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             scope = textlink.scope_of([body])
             event = textread.js_string(arguments[0]) if arguments else None
             if first is None or event == "readable":
-                found.append(Binding(binding.name, handler, scope, "param"))
+                if event is None or event in ("readable", "data"):
+                    if event is None:  # an event the reader cannot read may be any: the name is the data, as before
+                        found.append(Binding(binding.name, handler, scope, "param"))
+                    reads = [f"{binding.name}.read"] if direct else [f"{binding.name}.stdout.read", f"{binding.name}.stderr.read"]
+                    for read in reads:  # B3: a handler without a parameter reads its data with `.read()`, and that read is the data
+                        found.extend([Binding(read, handler, scope, "param"), *self.derived(read, scope, "param")])
+                # any other event of a handler with no parameter (`end`, `close`, `error`) holds no data of the process
             for name in sorted(self.refs(first)) if first is not None else []:
                 found.extend([Binding(name, handler, scope, "param"), *self.derived(name, scope, "param")])
         return found
@@ -1427,6 +1529,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             parent = parent.parent
         if parent is None or parent.type != "expression_statement":
             return False
+        function = _field(form.node, "function")
+        if self._promisified(function) is not None and not self._promisified_proven(function):
+            return False  # a promisified call that the imports do not prove is unsure: an `await` that keeps nothing is no proof (B2)
         function, given = self._callback(form.node)
         return not self._callback_bindings(form.node) if function is not None else not given
 
