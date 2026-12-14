@@ -355,3 +355,29 @@ def test_c_h6_the_new_modules_read_no_spellwarden_variable_and_the_guard_names_n
         text = (ROOT / "src" / "spellwarden_cli" / f"{name}.py").read_text(encoding="utf-8")
         assert "SPELLWARDEN_" not in text.replace("`SPELLWARDEN_*`", ""), name
         assert "os.environ" not in text.replace("os.environ, os.path", ""), name
+
+
+WRITER = """
+import sys
+from spellwarden_cli import guardreport
+reporter = guardreport.SpoolReporter(None, sys.argv[1], identity="cmd:writer", item=None, pin_state="org")
+for number in range(int(sys.argv[3])):
+    line = guardreport.line_of({"v": 1, "at": "2026-12-14T10:00:00Z", "identity": "cmd:writer", "item": None, "kind": "tools",
+                                "key": sys.argv[2] + ":" + str(number) + ":" + "k" * 800, "reason": "changed", "pin": "org"})
+    assert reporter._write(line), number
+"""
+
+
+def test_c_h6_r0_f7_concurrent_guards_append_whole_lines_that_never_mix(tmp_path):
+    """C-H6 (r0:F7): several guard processes append to one events file at once. POSIX appends atomically; on Windows the C
+    runtime's `O_APPEND` is a seek and a write, so the reporter writes under a lock (this test runs on the Windows CI job): every
+    line of every writer is in the file once, whole, and parses."""
+    import subprocess
+
+    writers, lines = 6, 150  # about 0.8 MiB of lines of about 900 bytes, under the 2 MiB of the file
+    directory = tmp_path / "state"
+    running = [subprocess.Popen([sys.executable, "-c", WRITER, str(directory), f"w{n}", str(lines)]) for n in range(writers)]
+    assert [process.wait(timeout=120) for process in running] == [0] * writers
+    keys = [json.loads(line)["key"].rsplit(":", 1)[0] for line in
+            (directory / guardreport.FILE_NAME).read_bytes().decode("utf-8").split("\n") if line]
+    assert sorted(keys) == sorted(f"w{n}:{number}" for n in range(writers) for number in range(lines))
