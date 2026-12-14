@@ -37,6 +37,7 @@ from spellwarden_scan.rules.config import launched_packages
 from spellwarden_scan.archive import REPOSITORY_LIMITS, ArchiveError, ArchiveLimits, list_zip, unpack_zip
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.deadline import Deadline, TimeLimit
+from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.exports import EXPORT_MODES, EXPORT_TARGETS, PLANNED_TARGETS
 from spellwarden_scan.exports import build as build_export
@@ -91,7 +92,7 @@ __all__ = [
     # P6-10 spec 7.4.2 and 7.5: added in 1.23.0
     "REPOSITORY_LIMITS", "list_zip",
     # speed and deadline spec 7.1: added in 1.24.0
-    "Deadline", "TimeLimit",
+    "Deadline", "TimeLimit", "ParserUnavailable",
     # scan feedback fixes spec 4: added in 1.27.0
     "in_tests_or_fixtures",
     # engine 1.31.0 spec 6.2: added in 1.31.0

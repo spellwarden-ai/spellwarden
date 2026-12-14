@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 CHECK_STEP = 64 * 1024  # characters of line text between two clock reads
-STAGES = ("before", "reading", "normalising", "judging")
+STAGES = ("before", "reading", "normalising", "judging", "syntax_trees")
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,8 @@ class TimeLimit(Exception):
     """The scan's time limit was reached before the package was judged. Nothing is returned for that package: the findings
     gathered so far are dropped with it. `path` is the file being read when the limit was reached, None when it was reached
     between files, views or rules; `stage` is `before` (the deadline had passed when the call began), `reading` (building the
-    package), `normalising` (building the normalised views) or `judging` (the rules)."""
+    package), `normalising` (building the normalised views), `judging` (the rules) or, since 1.34.0,
+    `syntax_trees` (parsing a script and walking its tree inside a rule)."""
 
     def __init__(self, path: str | None, stage: str) -> None:
         if stage not in STAGES:
