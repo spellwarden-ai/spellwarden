@@ -1,7 +1,8 @@
 """Engine 1.34.0 third-pass leftover M1 of the reading map (textmap.py): `.RECIPEPREFIX` fails closed. A tab-prefixed line is a make
-recipe line whatever `.RECIPEPREFIX` says, a line that starts with any prefix a `.RECIPEPREFIX` line declares is one too, and a
-declaration never makes a line less read. Each test checks the text a tool runs is in the reading map and SW-SKL-039 finds the
-`printenv` there."""
+recipe line whatever `.RECIPEPREFIX` says, and a declaration never makes a line less read. Since the fourth pass (M2) a make file
+that mentions `RECIPEPREFIX` has every line read as possible recipe text, so the lines of these cases are read the simpler way
+(and a certain read, E1, where the older reading said Us); each test checks the text a tool runs is in the reading map and
+SW-SKL-039 finds the `printenv` there."""
 from __future__ import annotations
 
 from conftest import make_package
@@ -24,22 +25,22 @@ def _found(text: str) -> list[int]:
 
 def test_M1_a_tab_line_is_still_a_recipe_line_after_a_recipeprefix_declaration():
     text = f".RECIPEPREFIX = >\nall:\n\t{SEND}\n> echo hi\n"
-    assert _text(text) == ["", "", SEND, "echo hi", ""]
+    assert _text(text)[2:4] == [SEND, "echo hi"]
     assert _found(text) == [3]
 
 
 def test_M1_a_line_with_any_prefix_declared_so_far_is_a_recipe_line():
     text = f".RECIPEPREFIX = >\n.RECIPEPREFIX = +\nall:\n> echo one\n+ {SEND}\n"
-    assert _text(text) == ["", "", "", "echo one", SEND, ""]
+    assert _text(text)[3:5] == ["echo one", SEND]
     assert _found(text) == [5]
 
 
 def test_M1_a_recipeprefix_line_that_is_itself_a_recipe_line_stays_recipe_text():
     text = f"all:\n\t.RECIPEPREFIX = +\n\t{SEND}\n+ echo not a recipe yet\n"
-    assert _text(text) == ["", ".RECIPEPREFIX = +", SEND, "", ""]   # nothing declared: `+` starts no recipe
+    assert _text(text)[1:4] == [".RECIPEPREFIX = +", SEND, "echo not a recipe yet"]   # every line is read as possible recipe text (M2)
     assert _found(text) == [3]
     after = f".RECIPEPREFIX = >\nall:\n>.RECIPEPREFIX = +\n> {SEND}\n+ echo hi\n"   # a recipe line sets no prefix
-    assert _text(after) == ["", "", ".RECIPEPREFIX = +", SEND, "", ""]   # `+` was never declared
+    assert _text(after)[2:5] == [".RECIPEPREFIX = +", SEND, "echo hi"]
     assert _found(after) == [4]
 
 
@@ -49,7 +50,7 @@ def test_M1_a_declared_value_with_a_comment_or_an_expansion_never_makes_a_line_l
         assert _text(text)[2] == SEND, value
         assert _found(text) == [3], value
     assert _text(".RECIPEPREFIX = >  # c\nall:\n> echo hi\n")[2] == "echo hi"   # the value is the character before the comment
-    assert _text(".RECIPEPREFIX = # none\nall:\n# not a recipe\n")[2] == ""   # an empty value is the tab again, a comment stays one
+    assert _text(".RECIPEPREFIX = # none\nall:\n# not a recipe\n")[2] == "not a recipe"   # M2: a comment line may be a recipe line
 
 
 def test_M1_a_declaration_inside_a_conditional_or_define_never_makes_a_line_less_read():
@@ -71,10 +72,10 @@ def _reasons(text: str) -> list[tuple[int, str]]:
     return sorted({(o.line, o.reason) for o in environment.occurrences(package)})
 
 
-def test_M1_a_prefix_set_from_a_variable_is_read_toward_U():
+def test_M1_a_prefix_set_from_a_variable_is_read():
     text = f"P := >\n.RECIPEPREFIX := $(P)\nall:\n>{HOST}\n"
-    assert _reasons(text) == [(4, "Us")]
-    assert _reasons(f"P := >\n.RECIPEPREFIX := ${{P}}\nall:\n> {HOST}\n") == [(4, "Us")]
+    assert _reasons(text) == [(4, "E1")]
+    assert _reasons(f"P := >\n.RECIPEPREFIX := ${{P}}\nall:\n> {HOST}\n") == [(4, "E1")]
 
 
 def test_M1_a_prefix_set_with_override_export_or_private_is_read():
@@ -84,18 +85,18 @@ def test_M1_a_prefix_set_with_override_export_or_private_is_read():
         assert _found(text) == [3], modifier
 
 
-def test_M1_a_prefix_set_by_eval_is_read_toward_U():
+def test_M1_a_prefix_set_by_eval_is_read():
     for head in ("$(eval .RECIPEPREFIX = >)", "$(eval .RECIPEPREFIX := >)", "$(eval override .RECIPEPREFIX = >)"):
         text = f"{head}\nall:\n>{HOST}\n"
-        assert (3, "Us") in _reasons(text), head
+        assert (3, "E1") in _reasons(text), head
     define = f"define SET\n.RECIPEPREFIX = >\nendef\n$(eval $(SET))\nall:\n>{HOST}\n"   # the declaration inside is read as it is
     assert _found(define) == [6]
-    assert _found(f"X := 1\n.RECIPEPREFIX_OF := 1\nall:\n>{HOST}\n") == []   # another name is not the variable
+    assert _found(f"X := 1\n.RECIPEPREFIX_OF := 1\nall:\n>{HOST}\n") == [4]   # M2: a name that holds the word is read too
 
 
-def test_M1_a_prefix_the_reader_cannot_read_reads_only_the_lines_after_it_and_no_honest_line_is_high():
+def test_M1_a_prefix_the_reader_cannot_read_reads_every_line_and_no_honest_line_is_high():
     unread = "P := >\n.RECIPEPREFIX := $(P)\nall:\n>echo hi\n"
     assert _found(unread) == []
-    assert _found(f"{HOST}\nP := >\n.RECIPEPREFIX := $(P)\nall:\n>echo hi\n") == []   # a line before the declaration is no recipe line
+    assert _found(f"{HOST}\nP := >\n.RECIPEPREFIX := $(P)\nall:\n>echo hi\n") == [1]   # M2: every line is read, a line before the declaration too
     assert _found(f"all:\n\t{HOST}\n$(eval .RECIPEPREFIX = >)\n") == [2]   # the tab line stays a certain read, found once
     assert _reasons(f"all:\n\t{HOST}\n$(eval .RECIPEPREFIX = >)\n") == [(2, "E1")]
