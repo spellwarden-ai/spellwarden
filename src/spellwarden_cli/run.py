@@ -150,7 +150,8 @@ def scan(options: ScanOptions) -> Report:
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
-                              dependencies=dependencies.active(options, hosted=hosted_lookup))
+                              dependencies=dependencies.active(options, hosted=hosted_lookup),
+                              lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")

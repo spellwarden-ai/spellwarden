@@ -553,6 +553,18 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
     mode = choice(options, hosted is not None)
     if mode is None:
         return Phase(None)
+    if mode == "hosted":  # spec 24 (D83 extended, r0:F8): the server chose the lookup, so a limit of it is a notice
+        own: list[Notice] = []
+        phase = _run_phase(options, found, rules, findings, notices, own, deadline=deadline, mode=mode, hosted=hosted)
+        notices.extend(manifest_files.remote_tier(error) for error in own if manifest_files.is_limit(error))
+        errors.extend(error for error in own if not manifest_files.is_limit(error))
+        return phase
+    return _run_phase(options, found, rules, findings, notices, errors, deadline=deadline, mode=mode, hosted=hosted)
+
+
+def _run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
+               errors: list[Notice], *, deadline: Deadline | None, mode: str, hosted: RecordSource | None) -> Phase:
+    settings = options.settings
     if mode != "online":
         source = hosted
         database = None

@@ -1311,7 +1311,7 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
              instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
-             dependencies: bool = False) -> Discovery:
+             dependencies: bool = False, lookup_chosen_by_server: bool = False) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
@@ -1319,7 +1319,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     its files are instruction files under the link's path; without it, such a link is the notice `symlink_skipped`, as on
     1.19.0. Since 1.31.0 the MCP servers declared in framework code are read too (`framework_code`, always on); `deadline` is the
     scan's `--time-limit`, read before each framework source file. `dependencies` (1.31.0, a scan with `--osv` or `--osv-db`)
-    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`)."""
+    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`).
+    `lookup_chosen_by_server` (1.34.0, spec 24, D83 extended): the lookup is the hosted default no option of the user's chose, so
+    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1434,9 +1436,18 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                                         links=tuple(builder.links))
                  if dependencies
                  else manifest_files.ManifestCollection())
-    builder.errors.extend(manifests.errors)
+    oversize = manifests.oversize
+    if lookup_chosen_by_server:  # spec 24 (D83 extended, r0:F8): a lookup limit is a notice of the remote tier
+        builder.notices.extend(manifest_files.remote_tier(error) for error in manifests.errors if manifest_files.is_limit(error))
+        builder.errors.extend(error for error in manifests.errors if not manifest_files.is_limit(error))
+        builder.notices.extend(manifest_files.remote_tier(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not "
+                                                                 "looked up, so the scan is incomplete"))
+                               for path in sorted(oversize))
+        oversize = frozenset()  # not agent content for being a manifest: whatever else it is decides
+    else:
+        builder.errors.extend(manifests.errors)
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions,
-                             frozenset(code.projects), manifests.oversize)
+                             frozenset(code.projects), oversize)
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))

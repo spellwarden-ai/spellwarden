@@ -238,6 +238,45 @@ def test_c_h3_a_not_held_ecosystem_is_the_notice_osv_lookup_incomplete(make_repo
     assert "osv_lookup_incomplete" in {n["code"] for n in report["notices"]}
 
 
+@pytest.mark.parametrize("limit", ["packages", "manifests"])
+def test_c_h3_r0_f8_under_the_hosted_default_a_lookup_limit_is_a_notice_and_the_exit_code_stays(make_repo, run_cli, tmp_path,
+                                                                                                  api_double, monkeypatch, limit):
+    """C-H3 (r0:F8, spec 24, D83 extended): the server chose the lookup (no option of the user's), so a dependency file past a
+    lookup limit (here the packages a scan looks up, in the phase, or the manifests a scan reads, in discovery) is the notice
+    `osv_lookup_incomplete` of the remote tier: the exit code is the one the findings give."""
+    fake, _ = api_double
+    connect(fake)
+    fake.script("POST", RECORDS_PATH, 200, answer_for())
+    if limit == "packages":
+        monkeypatch.setattr(dependencies, "MAX_PACKAGES", 0)
+    else:
+        from spellwarden_cli import manifest_files
+
+        monkeypatch.setattr(manifest_files, "MAX_MANIFESTS", 0)
+    code, report, err = scan(make_repo, run_cli, tmp_path)
+    assert code == 0 and report["errors"] == [], err
+    (notice,) = [n for n in report["notices"] if n["code"] == "osv_lookup_incomplete"]
+    assert "never an exit code" in notice["message"] and "so the scan is incomplete" not in notice["message"]
+
+
+@pytest.mark.parametrize("limit", ["packages", "manifests"])
+def test_c_h3_r0_f8_with_an_explicit_osv_db_a_lookup_limit_stays_an_error(make_repo, run_cli, tmp_path, api_double, monkeypatch,
+                                                                           database, limit):  # noqa: F811
+    """C-H3 (r0:F8): an explicit `--osv-db` (or `--osv`) is the user's own choice, so a lookup limit stays the error
+    `dependencies_limit` (exit 2)."""
+    fake, _ = api_double
+    connect(fake)
+    if limit == "packages":
+        monkeypatch.setattr(dependencies, "MAX_PACKAGES", 0)
+    else:
+        from spellwarden_cli import manifest_files
+
+        monkeypatch.setattr(manifest_files, "MAX_MANIFESTS", 0)
+    code, report, _ = scan(make_repo, run_cli, tmp_path, "--osv-db", str(database))
+    assert code == 2 and [e["code"] for e in report["errors"]] == ["dependencies_limit"]
+    assert not [n for n in report["notices"] if n["code"] == "osv_lookup_incomplete"]
+
+
 def test_c_h3_an_explicit_osv_db_beats_the_policy(make_repo, run_cli, tmp_path, api_double):
     fake, _ = api_double
     connect(fake)
