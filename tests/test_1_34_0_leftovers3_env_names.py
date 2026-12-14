@@ -188,7 +188,9 @@ def test_X11_text_that_may_replace_a_filter_leaves_the_output_whole(prelude):
 
 def test_X11_a_script_with_none_of_it_keeps_its_filter():
     assert sh("env | grep SECRET\n") == []
-    assert sh("echo hash of the file\n# alias and enable notes\nenv | grep SECRET\n") == []
+    assert sh("echo sum of the file\n# notes\nenv | grep SECRET\n") == []
+    # fifth pass, A1: a word of it in prose shadows too, wherever it stands (broad, no position)
+    assert sh("echo hash of the file\n# alias and enable notes\nenv | grep SECRET\n") == [(3, "E1", "print")]
 
 
 # --- X13: the environment's mutating methods read no values ---------------------------------------------------------------------

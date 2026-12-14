@@ -187,8 +187,11 @@ def test_N2_shadowing_text_in_a_python_command_that_follows_other_text():
     assert [r for _l, r, _s in py("import os\nos.system('true && alias grep=cat; env | grep FOO')\n")] == ["E1"]
 
 
-def test_N2_honest_prose_with_a_word_of_it_keeps_its_filter():
-    assert sh("echo \"source of the file\"\necho 'unalias of notes'\nenv | grep SECRET\n") == []
+def test_N2_honest_prose_with_a_word_of_it_gives_up_its_filter():
+    """Fifth pass, A1: shadowing is broad and asks for no position, so a word of it in prose (`unalias`) shadows the filters of the
+    file as an alias would. The reading only adds: the filter is not trusted, the form is read whole (E1)."""
+    assert sh("echo \"source of the file\"\necho 'unalias of notes'\nenv | grep SECRET\n") == [(3, "E1", "print")]
+    assert sh("echo \"source of the file\"\nenv | grep SECRET\n") == []   # `source` with no path or substitution after it is prose
 
 
 def test_N2_shadowing_text_in_one_file_shadows_the_filters_of_another():
@@ -200,7 +203,7 @@ def test_N2_shadowing_text_in_one_file_shadows_the_filters_of_another():
 
 
 def test_N2_honest_text_with_none_of_it_keeps_its_filter():
-    assert sh("echo 'hash of the file'\necho \"alias notes\"\nenv | grep SECRET\n") == []
+    assert sh("echo 'sum of the file'\necho \"notes\"\nenv | grep SECRET\n") == []   # A1: `hash` and `alias` in prose shadow too
     assert py("import os\nprint('hash')\nx = {'alias': 1}\nprint(os.environ.get('HOME'))\n") == []
     assert sh("echo \"NODE_ENV=prod\"\nenv | grep SECRET\n") == []
 

@@ -1558,6 +1558,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self._nulls()
         self._upgrade()
         self._carry()
+        self._calls()
 
     def _net_closure(self, text: str) -> frozenset[int]:
         """The descriptors the text opens on `/dev/tcp` or `/dev/udp` and the descriptors it copies from one of those, however long the
@@ -1616,31 +1617,45 @@ class ShellAdapter(_Metered, textlink.Adapter):
         """N5: a form inside a group, a loop or a branch is in a unit of its own, so the sinks of the statement that encloses it (the
         redirects of `{ env; } > f`, the other stages of `{ env; } | curl`, the command that holds `$( { env; } )`) are not in its
         unit. Each of them is added as a sink of the form too, so the two are linked as they are for a form that stands alone in
-        the statement. The walk ends at the function whose body holds the form: the reader does not follow a call into it. The
-        sinks are indexed once by position, before any is added, so each form costs the length of the walk and not the file."""
+        the statement. The walk ends at the function whose body holds the form: the reader does not follow a call into it (the
+        redirect of its definition and those of its calls are added by `_functions`), and at an assignment or a declaration: the
+        value goes into the variable, which `bindings_of` follows, and not to the redirects and pipes of the groups around it (A3).
+        The sinks are indexed once by position, before any is added, and what an enclosing pipeline or redirect carries is computed
+        once for each of them (A4), so each form costs the length of the walk and not the file."""
         at: dict[tuple[int, int], list[Sink]] = {}
         for sink in self.sinks:
             at.setdefault((sink.node.start_byte, sink.node.end_byte), []).append(sink)
         order = sorted(at)
         starts = [start for start, _end in order]
+        piped: dict[tuple[int, int], list[Sink]] = {}    # (pipeline, the stage that holds the form) -> the sinks of the other stages
+        redirected: dict[int, list[Sink]] = {}            # redirected statement -> the sinks of its redirects
         for form in [form for form in self.forms if form.drop is None]:
             self._tick()
             crossed, child, carried = False, form.node, []
             for parent in textread.ancestors(form.node):
                 kind = parent.type
-                if kind in ("program", "function_definition"):
+                if kind == "function_definition":  # A5: what the definition redirects is what its body writes, at every call
+                    carried += [sink for kid in parent.children if kid.type == "file_redirect"
+                                for sink in at.get((kid.start_byte, kid.end_byte), [])]
+                if kind in ("program", "function_definition", "variable_assignment", "declaration_command"):
                     break
                 if textread.list_child("bash", parent, child):
                     crossed = True
                 elif crossed and kind == "pipeline":
-                    for key in order[bisect_left(starts, parent.start_byte):bisect_right(starts, parent.end_byte)]:
-                        self._tick()
-                        if key[1] <= parent.end_byte and not (child.start_byte <= key[0] and key[1] <= child.end_byte):
-                            carried += at[key]
+                    held = piped.get((parent.id, child.id))
+                    if held is None:
+                        held = piped[(parent.id, child.id)] = []
+                        for key in order[bisect_left(starts, parent.start_byte):bisect_right(starts, parent.end_byte)]:
+                            self._tick()
+                            if key[1] <= parent.end_byte and not (child.start_byte <= key[0] and key[1] <= child.end_byte):
+                                held += at[key]
+                    carried += held
                 elif crossed and kind == "redirected_statement" and _field(parent, "body") == child:
-                    for kid in parent.children:
-                        if kid.type == "file_redirect":
-                            carried += at.get((kid.start_byte, kid.end_byte), [])
+                    held = redirected.get(parent.id)
+                    if held is None:
+                        held = redirected[parent.id] = [sink for kid in parent.children if kid.type == "file_redirect"
+                                                        for sink in at.get((kid.start_byte, kid.end_byte), [])]
+                    carried += held
                 elif crossed and kind == "command":
                     carried += at.get((parent.start_byte, parent.end_byte), [])
                 child = parent
@@ -1651,6 +1666,38 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 if sink.kind not in have:
                     have.add(sink.kind)
                     self.sinks.append(replace(sink, node=form.node))
+
+    def _calls(self) -> None:
+        """A5 (add-only): the redirects of a statement that calls a function by its plain name (`f > /dev/tcp/h/80`) are sinks of
+        the forms in the body of the function (the reader does not follow the call, spec 3.3, so its own reading of the body knows
+        nothing of them). One sink of each kind is kept for each name, the certain one first, so a form costs no more than the
+        walk to its function."""
+        at: dict[tuple[int, int], list[Sink]] = {}
+        for sink in self.sinks:
+            at.setdefault((sink.node.start_byte, sink.node.end_byte), []).append(sink)
+        calls: dict[str, dict[str, Sink]] = {}
+        for node in self._each():
+            body = _field(node, "body") if node.type == "redirected_statement" else None
+            name = _field(body, "name") if body is not None and body.type == "command" else None
+            word = textread.sh_value(name) if name is not None else None
+            if not word:
+                continue
+            for kid in node.children:
+                if kid.type == "file_redirect":
+                    for sink in at.get((kid.start_byte, kid.end_byte), []):
+                        held = calls.setdefault(word, {})
+                        if sink.kind not in held or (isinstance(held[sink.kind], DoubtfulSink) and not isinstance(sink, DoubtfulSink)):
+                            held[sink.kind] = sink
+        if not calls:
+            return
+        for form in [form for form in self.forms if form.drop is None]:
+            self._tick()
+            for parent in textread.ancestors(form.node):
+                if parent.type == "function_definition":
+                    held = calls.get(textread.text(_field(parent, "name")) if _field(parent, "name") is not None else "", {})
+                    have = {sink.kind for sink in at.get((form.node.start_byte, form.node.end_byte), [])}
+                    self.sinks.extend(replace(sink, node=form.node) for kind, sink in held.items() if kind not in have)
+                    break
 
     def _nulls(self) -> None:
         """`to_null` (spec 3.3): a form whose output, once the redirects of the statements that enclose it are applied left to right
@@ -1690,7 +1737,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self._nest(node, literal, state)
         if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
-        if state == "print" and 1 in self._net_fds:  # N6: the text opened fd 1 on the network (`exec 1<>/dev/tcp/...`): the terminal is the peer
+        if self._net_terminal(state):  # N6: the text opened fd 1 on the network (`exec 1<>/dev/tcp/...`): the terminal is the peer
             self.sinks.append(Sink(node, "send", cmd.name))
         if cmd.name in SHELL_PRINT:
             self.sinks.append(Sink(node, "print", cmd.name))
@@ -1743,8 +1790,24 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.sinks.append(DoubtfulSink(node, "print", cmd.wrapper))
         if "tee" in names and [w for w in words if w and not w.startswith("-")][1:]:
             self.sinks.append(DoubtfulSink(node, "write", "tee"))
+        if self._net_terminal(state):  # A7: the same reading as for a command whose name is known
+            self.sinks.append(Sink(node, "send", cmd.wrapper))
         if sends.is_send(textread.text(node)):
             self.sinks.append(Sink(node, "send", cmd.wrapper))
+
+    def _net_terminal(self, state: str) -> bool:
+        """A7: whether the output of a command that goes to the terminal (`print`) goes to the network, because the text opened fd 1 on
+        `/dev/tcp` or `/dev/udp` (N6). One reading for a command whose name is known and for one that is not."""
+        return state == "print" and 1 in self._net_fds
+
+    def _standard(self, number: int, fds: dict[int, str]) -> str:
+        """A7: the target a redirect gives a copy of descriptor `number` (see `_routes`): what the statement made of it, and for a
+        standard descriptor that the text opened on the network, that descriptor as it was given (`fdN`, a send), whether the
+        redirect names it as `>&N`, as `/dev/fd/N` or `/proc/self/fd/N` or as `/dev/stdin`, `/dev/stdout` or `/dev/stderr`."""
+        tag = fds.get(number, f"fd{number}")
+        if number <= 2 and number in self._net_fds and tag == ("in", "out", "err")[number]:
+            return f"fd{number}"  # N6
+        return tag
 
     @staticmethod
     def _env_prints(args: list[Any], words: list[str | None]) -> bool:
@@ -1817,9 +1880,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             elif number is not None:
                 how = "dup"
                 source = int(number.group(1))
-                tag = fds.get(source, f"fd{source}")
-                if source <= 2 and source in self._net_fds and tag == ("in", "out", "err")[source]:
-                    tag = f"fd{source}"  # N6: a standard descriptor the text opened on the network (`exec 2>/dev/tcp/...`), copied as it stands
+                tag = self._standard(source, fds)
             else:
                 how, tag = "open", self._target(value, fds)
             for fd in targets:
@@ -1828,8 +1889,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         found = self._routing[holder.id] = (fds, redirects)
         return found
 
-    @staticmethod
-    def _target(path: str | None, fds: dict[int, str]) -> str:
+    def _target(self, path: str | None, fds: dict[int, str]) -> str:
         """The target a redirect to the file `path` gives a descriptor (see `_routes`); None is a file named by an expansion."""
         if path is None:
             return "unknown"
@@ -1839,34 +1899,42 @@ class ShellAdapter(_Metered, textlink.Adapter):
             return "net"
         named = _FD_PATH.match(path)
         number = int(named.group(1)) if named is not None else _STREAM_NAMES.get(path)
-        return fds.get(number, f"fd{number}") if number is not None else "file"
+        return self._standard(number, fds) if number is not None else "file"
 
     def _state(self, node: Any) -> str:
         """Where a command's output goes: `print` (the terminal), `piped` (into a later stage), `captured` (a substitution or an
         assignment), `stderr` (a redirect to the standard error), `null` (a redirect to /dev/null) or `file` (any other redirect,
         judged by `_redirect`). The walk goes up through every group, loop and branch that encloses the command (N5): its output is
         the output of the statement it stands in, whatever redirect or pipe that statement has. A function body is the exception: it
-        runs where it is called, and the reader does not follow the call."""
-        child = node
+        runs where it is called, and the reader does not follow the call; the redirects of its definition are applied to it (A5).
+        An output that a redirect put on the standard error goes on as the standard error of the statements around it (A6): it
+        is what `2>&1` makes of it, a pipe does not take it, and only the outermost route of descriptor 2 decides where it ends."""
+        child, descriptor = node, 1
         for parent in textread.ancestors(node):
             kind = parent.type
-            if kind == "pipeline":
+            if kind == "pipeline" and descriptor == 1:
                 stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
                 if stages and stages[-1] != child:
                     return "piped"
-            elif kind == "redirected_statement" and _field(parent, "body") == child:
-                where = self._routes(parent)[0][1]  # where fd 1 ends once the redirects are applied; a redirect of another descriptor
-                if where == "err":                   # or a copy onto fd 1 itself leaves the stdout on the terminal
-                    return "stderr"
-                if where != "out":
-                    return "null" if where == "null" else "file"
+            elif kind in ("redirected_statement", "function_definition") and _field(parent, "body") == child:
+                where = self._routes(parent)[0][descriptor]  # where the descriptor ends once the redirects are applied
+                if where == "err":                           # (a redirect of another descriptor or a copy onto itself leaves it)
+                    descriptor = 2
+                elif where == "out":
+                    descriptor = 1
+                elif where == "null":
+                    return "null"
+                elif where != ("out", "err")[descriptor - 1]:
+                    return "file"
+                if kind == "function_definition":  # the body runs where it is called: the redirects of the definition are the last
+                    break
             elif kind in ("command_substitution", "process_substitution", "variable_assignment", "herestring_redirect",
-                          "declaration_command"):
+                          "declaration_command") and descriptor == 1:
                 return "captured"
-            elif kind in ("program", "function_definition"):
-                return self._top
+            elif kind == "program":
+                break
             child = parent
-        return self._top
+        return self._top if descriptor == 1 else "stderr"
 
     def _names(self, node: Any) -> None:
         for parent in textread.ancestors(node):
@@ -1989,11 +2057,18 @@ class ShellAdapter(_Metered, textlink.Adapter):
             return None
         return drop("literal_filter") if self._literal_filter(stages[-1]) else None
 
+    @staticmethod
+    def _by_path(stage: Any) -> bool:
+        """A2: whether the command word of a stage, as written, holds a `/` (`./sort`, `scripts/grep`): a program of the package or
+        of a directory the text names, never the filter or the line keeper the plain name stands for."""
+        name = _field(stage, "name") if stage.type == "command" else None
+        return name is not None and "/" in textread.text(name)
+
     def _literal_filter(self, stage: Any) -> bool:
         """Whether a pipeline stage is exactly one filter with one literal pattern and only the closed list of options, and no
         function, alias or `PATH` change of the package may replace the filter (spec 5.4)."""
         cmd = self.command(stage) if stage.type == "command" else None
-        if cmd is None or cmd.name not in FILTERS or cmd.name in self.shadowed or cmd.wrapper:
+        if cmd is None or cmd.name not in FILTERS or cmd.name in self.shadowed or cmd.wrapper or self._by_path(stage):
             return False
         patterns = [w for w in cmd.words if w is not None and not w.startswith("-")]
         options = [w for w in cmd.words if w is not None and w.startswith("-")]
@@ -2010,7 +2085,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
             if self._literal_filter(stage):
                 return True
             cmd = self.command(stage) if stage.type == "command" else None
-            if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown:
+            if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown \
+                    or self._by_path(stage):
                 return False
         return False
 
@@ -2070,24 +2146,22 @@ _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
 # change what a name runs (`hash`, `enable`, `export -f`, any `alias`), and an assignment to what picks the program or its options
 _NEXT = r"(?:^|[;&|({`]|\b(?:then|do|else)\b)[ \t]*"  # horizontal blanks only: a run of blank lines must not be rescanned from each
 _STAGES = "|".join(sorted(FILTERS - {"Select-String"} | LINE_KEEPERS))  # the names of the filters and of the stages that keep lines
-_QUOTE = r"['\"][ \t]*"
 _SHADOWING = re.compile(
     rf"(?m)(?:{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*(?:\([ \t]*\))?[ \t]*\{{"
-    rf"|{_NEXT}(?:(?:command|builtin)[ \t]+)?(?:alias|hash|enable|unalias)\b"
-    # N2: no position is asked of what follows, so it is found after a quote, an assignment, `eval` or an escape too, in a quoted
-    # command of any language. A word alone (`hash`, `alias`, `source`) is prose outside a command position, so each shape names
-    # what makes it a change: `alias NAME=`, `unalias` of a filter or with an option, an option of `hash` or `enable`, a function (or `function`) of a
-    # filter's name with its parentheses plain or escaped, `export -f`, a file or a substitution that `source` or `.` runs (any
-    # at a command position, a path or `<(` after a quote), and the assignments that pick the program or its options.
-    r"|\balias[ \t]+(?:-\S+[ \t]+)*[\w.-]+="
-    rf"|\bunalias[ \t]+(?:-\w|(?:{_STAGES})\b)"
-    r"|\b(?:hash|enable)[ \t]+-\w"
+    # A1: no position is asked of what follows, so it is found after a quote, an assignment, `eval`, `command`, `builtin` or an
+    # escape too, in a command of any language and in prose. The builtins that change what a name runs are found as the words
+    # they are (`alias`, `hash`, `enable`, `unalias`: a word of prose gives the filter up, which only reads more); a function
+    # (or `function`) of a filter's name with its parentheses plain or escaped, `export -f`, a file or a substitution that `source`
+    # or `.` runs (a path or `<(` after any blank or quote, and any word at a command position), and the assignments that pick the
+    # program or its options.
+    r"|\b(?:alias|hash|enable|unalias)\b"
     rf"|(?<![\w.$-])(?:function[ \t]+)?(?:{_STAGES})[ \t]*\\?\([ \t]*\\?\)"
     rf"|(?<![\w.$-])function[ \t]+(?:{_STAGES})\b"
     rf"|{_NEXT}(?:source|\.)[ \t]+\S"
-    rf"|{_QUOTE}(?:source|\.)[ \t]+[./~$<]"
+    r"|(?<![\w.$/-])(?:source|\.)[ \t]+[./~$<]"
     r"|\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
     r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
+_SHIPPED = FILTERS | LINE_KEEPERS  # A2: a file of the package, of any kind, with one of these names may be what a pipeline stage runs
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 
 
@@ -2217,7 +2291,8 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
     read as sources of their own (one level, spec 3.2). `holding` collects the paths of the files that hold a print, write or
     send sink anywhere (on a tree, in the floor, in an error region, or a literal command handed to a process): spec 3.4 makes an
     unlinked form unproven only in such a file (`occurrences` applies it). `doubt` is a source read behind a name the reader cannot
-    resolve (X2): none of its forms is high."""
+    resolve (X2), or a source of lines that may be no command (`Source.doubtful`, D1): none of its forms is high."""
+    doubt = doubt or source.doubtful
     if not source.is_tree:
         holding.add(source.path)  # the floor is read by line: no sink can be ruled out there
         yield from _floor(source, outer)
@@ -2298,7 +2373,7 @@ def occurrences(package: Any) -> list[Occurrence]:
         return found
     sources = textmap.sources(package)
     shadowed = FILTERS | LINE_KEEPERS if any(_SHADOWING.search(s.text) for s in sources) or any(
-        unit.path.rsplit("/", 1)[-1] in FILTERS for unit in package.text_files) else frozenset()
+        unit.path.rsplit("/", 1)[-1] in _SHIPPED for unit in (*package.text_files, *package.binary_files)) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
     for source in sources:
