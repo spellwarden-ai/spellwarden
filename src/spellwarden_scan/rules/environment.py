@@ -1675,8 +1675,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 break
         if found is None and cmd.wrapper == "env" and all(w is not None and w.startswith("-") for w in words):
             found = ("whole", None)
-        if found is None and literal is None and any(PROC_ENVIRON.match(w) for w in words if w is not None):
-            found = ("whole", None)
+        if found is None and any(PROC_ENVIRON.match(w if w is not None else textread.text(arg)) for w, arg in zip(words, cmd.args, strict=True)):
+            found = ("whole", None)  # N3: the path may hold an expansion (`/proc/$PID/environ`) and stands beside a runner's literal too
         if found is None and self._proc_redirect(node):
             found = ("whole", None)
         if found is not None and found[0] == "whole" and found[1] is None:  # a named variable or the names only is no whole form
