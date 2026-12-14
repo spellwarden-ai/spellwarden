@@ -1465,8 +1465,8 @@ def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin
     Returns whether one was agent content.
 
     1.34.0 (engine 1.34.0 spec 9, D67): a document over `FILE_MAX` that the listing kept as an entry (`FileEntry.document`) is
-    read by the skill that owns it, within the 50 MiB of its package; one that no skill owns is what a file over `FILE_MAX`
-    was."""
+    read by the skill that owns it, within the bound of its documents (r1:F5); one that no skill owns is what a file over
+    `FILE_MAX` was."""
     listed = frozenset(listed_cards)
     unread = False
     documents = builder.fileset.documents
