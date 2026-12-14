@@ -12,6 +12,7 @@ answer `200` and drop that field, losing the events)."""
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -78,7 +79,14 @@ def _validated(answer: Mapping, org: str) -> orgpins.OrgPinsFile:
 
 def pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, log: Callable[[str], None] = lambda _line: None
          ) -> Pulled:
-    """One pull; never raises. `platform` is `sys.platform` (the state directory depends on it)."""
+    """One pull; never raises. `platform` is `sys.platform` (the state directory depends on it). The message is already through
+    `escape.terminal` (S-H4): it can quote the server (an error message, an organisation or launch identity of an answer that
+    does not validate), and every caller prints it to a terminal, `scan --user --upload` included."""
+    result = _pull(org, key, env, home, platform=platform, log=log)
+    return dataclasses.replace(result, message=escape.terminal(result.message))
+
+
+def _pull(org: str, key, env: Mapping[str, str], home: str, *, platform: str, log: Callable[[str], None]) -> Pulled:
     directory = state_directory(platform, env, home)
     state = workstation.load_state(directory)
     install_id = state.get("install_id") or secrets.token_hex(16)

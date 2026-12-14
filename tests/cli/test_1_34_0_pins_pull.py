@@ -112,6 +112,25 @@ def test_c_h7_a_server_error_is_an_error_that_keeps_the_file_and_an_unusable_key
     assert code == 2 and "--org" in err
 
 
+HOSTILE = "\x1b]8;;https://evil.example\x07click\x1b]8;;\x07 \x1b[2J\x9b31m"
+
+
+def test_c_h7_s_h4_a_hostile_server_message_reaches_no_terminal_raw(run_cli, tmp_path, monkeypatch, api_double):
+    """C-H7 (S-H4): a pull's message can quote the server; `pinspull.pull` gives it through `escape.terminal`, so neither
+    `pins pull` nor the pull after `scan --user --upload` writes an escape sequence (OSC 8 link, CSI, C1 CSI) to the terminal."""
+    fake, _ = api_double
+    home = make_home(tmp_path, "linux")
+    env = env_for(monkeypatch, home)
+    fake.script("GET", PINS, 500, {"error": "boom", "message": HOSTILE}, times=2)
+    code, _, err = run_cli(["pins", "pull", "--org", "acme"], env=env)
+    assert code == 2 and "\\x1b]8;;https://evil.example\\x07click" in err
+    assert "\x1b" not in err and "\x07" not in err and "\x9b" not in err
+    fake.script("GET", PINS, 500, {"error": "boom", "message": HOSTILE}, times=2)
+    uploaded(fake)
+    code, _, err = run_cli(["scan", "--user", "--upload", "--device-label", "L", "--as-of", "2026-12-14"], env=env)
+    assert "error org_pins: the pins were not pulled" in err and "\x1b" not in err and "\x07" not in err and "\x9b" not in err
+
+
 def test_c_h7_the_pull_makes_a_new_install_id_and_keeps_the_label_of_an_existing_state(run_cli, tmp_path, monkeypatch, api_double):
     fake, _ = api_double
     fake.script("GET", PINS, 200, document())
