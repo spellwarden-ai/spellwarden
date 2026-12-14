@@ -5,20 +5,40 @@ run; with a key the policy request names the repository and the scan root; the C
 fingerprint and the path to marked rows only."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, datetime, time, timedelta
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 from conftest import CHECK_PATH, KEY_PATH, POLICY_PATH, admit_all, connected_github, credential, orgs_answer, policy_answer, scan_json
 from homes import isolate, make_home
 from reviewed_lines_helpers import LINE, NOTES, SKILL_PATH, use
 from test_connected_upload import DROPPED_BY_THE_SERVER, env_of, posts, serve, unlisted_fields, validate_fields
 
+from spellwarden_cli import main
 from spellwarden_scan.evidence import fingerprint
 
 UPLOAD = "/api/v1/orgs/acme/workstations/inventory"
+# r0:F3: one evaluation date for the baseline written here and the scans that read it. The scanner evaluates on today's date in
+# UTC; `date.today()` is the local date, a day ahead of UTC after local midnight east of Greenwich (and a scan may cross a
+# midnight), so the module freezes the scanner's clock on this date (`--as-of` is refused in connected mode).
+TODAY = datetime.now(UTC).date()
+
+
+@pytest.fixture(autouse=True)
+def _frozen_today(monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            noon = datetime.combine(TODAY, time(12), UTC)
+            return noon.astimezone(tz) if tz is not None else noon.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", Frozen)
+
+
 BASELINE = ("version: 1\naccepted:\n"
             f"  - fingerprint: {fingerprint('SW-SKL-001', SKILL_PATH, LINE)}\n    rule: SW-SKL-001\n    path: {SKILL_PATH}\n"
-            f"    reason: Accepted in a test.\n    added: {date.today()}\n    expires: {date.today() + timedelta(days=300)}\n")
+            f"    reason: Accepted in a test.\n    added: {TODAY}\n    expires: {TODAY + timedelta(days=300)}\n")
 
 
 def repo(make_repo, tmp_path, extra: dict | None = None):
@@ -115,8 +135,8 @@ def test_c25_an_expired_entry_is_uploaded_with_the_baselines_own_notice(make_rep
     fake, _ = api_double
     use(monkeypatch, LINE)
     serve(fake)
-    expired = BASELINE.replace(f"added: {date.today()}", f"added: {date.today() - timedelta(days=30)}").replace(
-        f"expires: {date.today() + timedelta(days=300)}", f"expires: {date.today() - timedelta(days=1)}")
+    expired = BASELINE.replace(f"added: {TODAY}", f"added: {TODAY - timedelta(days=30)}").replace(
+        f"expires: {TODAY + timedelta(days=300)}", f"expires: {TODAY - timedelta(days=1)}")
     code, report, _out, err = scan_json(run_cli, repo(make_repo, tmp_path, {".spellwarden/baseline.yml": expired}), env_of())
     assert code == 0, err
     assert any("stays accepted by Spellwarden's review" in n["message"] for n in report["notices"] if n["code"] == "baseline_expired")
