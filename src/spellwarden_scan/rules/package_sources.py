@@ -836,9 +836,26 @@ class _Reader:
         if word is None:
             return
         name = textread.base_name(word)
+        for _depth in range(textread._WRAPPER_DEPTH):  # F6: `uv run env pip install -i URL`, a wrapper is taken off as the top level takes it
+            if name not in textread.SHELL_WRAPPERS:
+                break
+            index, _clears, spliced_args, spliced_words, unknown = textread._take_options(name, tail_args or [None] * len(tail), tail)
+            if unknown or index >= len(spliced_words) or spliced_words[index] is None:  # no command behind it that is known: the tool is looked for
+                found = _loose_inner("", spliced_words, 0)
+                if found is not None:
+                    rest = spliced_args if tail_args is not None else None
+                    self._handed(source, spliced_words, rest, found[0], line, text)
+                return
+            name = textread.base_name(spliced_words[index])
+            tail = spliced_words[index + 1:]
+            tail_args = spliced_args[index + 1:] if tail_args is not None else None
         inner = _tool(name, tail)
         if inner is not None:
             self._tool_words(source, name, inner, tail, tail_args, line, text)
+        else:  # an unknown command may run a package tool among its words (add-only): the first one named is read
+            found = _loose_inner("", tail, 0)
+            if found is not None:
+                self._handed(source, tail, tail_args, found[0], line, text)
 
     def _wrapper_assignments(self, source: textmap.Source, node: Any, line: int, resolve: textread.Resolver) -> None:
         """`env PIP_INDEX_URL=URL pip install x`: a wrapper's own `NAME=value` words are an environment assignment for the command after

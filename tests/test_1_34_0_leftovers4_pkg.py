@@ -76,6 +76,25 @@ def test_K2_the_flags_before_the_command_and_a_package_tool_it_runs_are_still_re
     assert sh(text) == [2], text
 
 
+@pytest.mark.parametrize("wrapper", [
+    "env", "/usr/bin/env", "sudo", "nice", "nice -n 5", "time", "xargs", "env A=1", "sudo -u root", "sudo env", "nohup", "timeout 10",
+    "env -Z", "sudo --some-new-option", "env -i FOO=1",
+])
+@pytest.mark.parametrize("runner", ["uv run", "uvx", "pipx run", "poetry run", "uv tool run"])
+def test_K2_a_wrapper_between_a_runner_and_a_package_tool_hands_the_words_on(runner, wrapper):
+    """`uv run env pip install -i URL` installs from the mirror: the wrapper words are taken off the way the top-level reader takes them,
+    and a wrapper option the table does not know leaves the tool to be found among the words (toward a reading, never a drop)."""
+    assert sh(f"{runner} {wrapper} pip install -i {MIRROR} x\n") == [2], (runner, wrapper)
+
+
+@pytest.mark.parametrize("text", [
+    "uv run env grep -f patterns.txt x\n", "uv run sudo tar -f a.tar\n", "uv run nice pytest -x -f tests\n", "uv run /usr/bin/env python -i app.py\n",
+    "uv run env A=1 mytool -i input.txt\n", "uv run time pip install -r requirements.txt\n", "uv run xargs pip install x\n",
+])
+def test_K2_a_wrapper_before_another_command_is_still_no_finding(text):
+    assert sh(text) == [], text
+
+
 # --- K3: uv's command word comes after its global options and their values -------------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
