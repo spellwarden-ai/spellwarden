@@ -274,11 +274,22 @@ _VISIBLE_SIGNS = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f\u08
 # The scripts a joiner or a zero-width space belongs to (the first word of a character's Unicode name; `FULLWIDTH LATIN ...` is
 # read by its second word). `_CASED` are the cased scripts whose letters a hidden character can split a word of.
 _CASED = frozenset({"LATIN", "GREEK", "CYRILLIC", "ARMENIAN", "GEORGIAN"})
-_JOINING = frozenset({"ARABIC", "SYRIAC", "NKO", "MONGOLIAN", "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL",
-                      "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "CJK", "HIRAGANA",
-                      "KATAKANA", "HANGUL"})
-_SPACELESS = frozenset({"THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "CJK", "HIRAGANA", "KATAKANA"})
-_SCRIPT_WORDS = _CASED | _JOINING
+# r0:F12, S-B1 (spec 24, D65 amended): a joiner (ZWNJ, ZWJ) shapes text only between letters of a joining (cursive) script or of a
+# Brahmic one, where it picks a joined, half or conjunct form; CJK, kana and Hangul have none, so a joiner there is `stray`
+_JOINING = frozenset({
+    # joining (cursive) scripts
+    "ARABIC", "SYRIAC", "NKO", "MONGOLIAN", "MANDAIC", "MANICHAEAN", "PSALTER", "HANIFI", "SOGDIAN", "UYGHUR", "CHORASMIAN",
+    "ADLAM", "PHAGS",
+    # Brahmic scripts (and Kharoshthi, which shapes the same way)
+    "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL", "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "THAI", "LAO",
+    "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE", "SUNDANESE", "BUGINESE", "TAI", "LIMBU", "TAKRI", "SHARADA", "GRANTHA",
+    "BRAHMI", "KHAROSHTHI", "KAITHI", "CHAKMA", "SAURASHTRA", "LEPCHA", "REJANG", "BATAK", "MAKASAR", "MODI", "MAHAJANI", "KHOJKI",
+    "KHUDAWADI", "TIRHUTA", "SIDDHAM", "DOGRA", "NANDINAGARI", "ZANABAZAR", "SOYOMBO", "BHAIKSUKI", "MARCHEN", "MASARAM",
+    "GUNJALA", "DIVES", "AHOM", "CHAM", "KAWI", "NEWA", "TAGALOG", "HANUNOO", "BUHID", "TAGBANWA", "SYLOTI", "MEETEI", "TULU"})
+# a zero-width space marks a word break only in the scripts written without spaces between words that use it; CJK, kana and Hangul
+# text does not need it, so there it is `stray`
+_SPACELESS = frozenset({"THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE", "BUGINESE", "TAI"})
+_SCRIPT_WORDS = _CASED | _JOINING | _SPACELESS
 
 # The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never.
 REPORTED_HIGH = frozenset({"reorders", "carries", "splits", "breaks_lines", "annotates", "names"})

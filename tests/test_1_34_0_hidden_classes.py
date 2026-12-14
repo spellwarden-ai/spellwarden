@@ -49,12 +49,48 @@ def damaged(path: str, *lines: str) -> dict[str, bytes]:
     ("a \u3164 b", ["names"]), ("a \uffa0 b", ["names"]), ("a\u3164b", ["splits"]), (" \u115f ", ["names"]), ("\u3164", ["names"]),
     ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", ["shapes"]),  # a Persian ZWNJ between two Arabic letters
     ("\u0e2a\u200b\u0e27", ["shapes"]),  # a Thai ZWSP between two Thai letters
-    ("\u3042\u200d\u3044", ["shapes"]), ("\u115f\u1161", ["shapes"]),
+    ("\u115f\u1161", ["shapes"]),
     ("\U00013000\U00013430\U00013001", ["shapes"]),
     ("a\u0600b\u06ddc\u070fd", ["visible_sign"] * 3),
     (" \u200b ", ["stray"]), ("x \u200b", ["stray"]), ("\u3042\u034f", ["stray"]), ("a\u2061 b", ["stray"]),
     ("a \u180e b", ["stray"]), ("a\u00adb", [])])
 def test_c_b1_each_hidden_character_has_the_class_of_what_it_can_do_where_it_stands(line, expected):
+    assert classes(line) == expected
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    # ZWNJ and ZWJ shape between letters of joining and Brahmic scripts
+    ("\u0915\u094d\u200d\u0937", ["shapes"]),  # Devanagari: a virama, then ZWJ (a half form)
+    ("\u0720\u200c\u0721", ["shapes"]),  # Syriac
+    ("\u07ca\u200d\u07cb", ["shapes"]),  # N'Ko
+    ("\u1820\u200d\u1821", ["shapes"]),  # Mongolian
+    ("\ua98f\u200c\ua990", ["shapes"]),  # Javanese
+    ("\u1b13\u200d\u1b14", ["shapes"]),  # Balinese
+    ("\u1b8a\u200c\u1b8b", ["shapes"]),  # Sundanese
+    ("\u1a00\u200d\u1a01", ["shapes"]),  # Buginese
+    ("\u1a20\u200d\u1a21", ["shapes"]),  # Tai Tham
+    ("\u1980\u200c\u1981", ["shapes"]),  # New Tai Lue
+    ("\u1901\u200d\u1902", ["shapes"]),  # Limbu
+    ("\U00011680\u200d\U00011681", ["shapes"]),  # Takri
+    ("\U00011183\u200c\U00011184", ["shapes"]),  # Sharada
+    ("\U00011305\u200d\U00011306", ["shapes"]),  # Grantha
+    ("\u0f40\u200c\u0f41", ["shapes"]),  # Tibetan
+    # never between CJK, kana or Hangul letters: there they are stray (medium)
+    ("\u3042\u200d\u3044", ["stray"]), ("\u30a2\u200c\u30a4", ["stray"]), ("\u65e5\u200d\u672c", ["stray"]),
+    ("\uac00\u200c\uac01", ["stray"]),
+    # ZWSP shapes only between letters of the spaceless scripts that use it
+    ("\u0e81\u200b\u0e82", ["shapes"]),  # Lao
+    ("\u1780\u200b\u1781", ["shapes"]),  # Khmer
+    ("\u1000\u200b\u1001", ["shapes"]),  # Myanmar
+    ("\u0f40\u200b\u0f41", ["shapes"]),  # Tibetan
+    ("\ua98f\u200b\ua990", ["shapes"]),  # Javanese
+    ("\u1b13\u200b\u1b14", ["shapes"]),  # Balinese
+    ("\u65e5\u200b\u672c", ["stray"]), ("\u3042\u200b\u3044", ["stray"]), ("\u30a2\u200b\u30a4", ["stray"]),
+    ("\uac00\u200b\uac01", ["stray"]), ("\u0915\u200b\u0916", ["stray"]),  # CJK, kana, Hangul; Devanagari has spaces
+], ids=lambda value: value if isinstance(value, str) and value.isascii() else None)
+def test_c_b1_r0_f12_s_b1_joiners_shape_only_joining_and_brahmic_scripts_and_zwsp_only_spaceless_ones(line, expected):
+    """C-B1 (r0:F12, S-B1, spec 24 D65 amended): `shapes` for ZWNJ and ZWJ only between letters of joining or Brahmic scripts, for
+    ZWSP only between letters of the spaceless scripts that use it; between CJK, kana or Hangul letters they are `stray`."""
     assert classes(line) == expected
 
 
