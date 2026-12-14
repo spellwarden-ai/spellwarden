@@ -318,10 +318,14 @@ def _pipx_long(name: str) -> tuple[str, bool]:
 # none of the three is unknown. `lenient` tools (no source letter, or a command whose name is unresolved) read an unknown letter as one
 # without a value; every other tool reports a word that an unknown letter leads, ahead of more letters, as ambiguous: it may hide a source
 # flag behind it, so toward U, never a pass (P2). pip reads them as optparse does, `uv` and `uv pip` as clap, pipx as argparse.
+# P4: a uv letter whose value behaviour depends on the subcommand is in neither set, so a group it leads is ambiguous (U): `-c` (`uv venv
+# --clear`, `--constraints` elsewhere), `-r` (`uv python install --reinstall`, `uv add --requirements`), `-e` of `uv pip` (`uv pip list
+# --editable`, `uv pip install --editable E`). `-m` of uv is a plain letter that names a module (`uv run -qm pip`, `_module`); `-f` and
+# `-i` stay source letters wherever another subcommand reads them as a plain flag or another value (toward a finding).
 _SHORT = {
     "pip": (frozenset("qvUIhVylou"), frozenset("rcetdbwCP"), frozenset("if"), False),
-    "uv-pip": (frozenset("qvUhVnyl"), frozenset("rcebPCpowt"), frozenset("if"), False),
-    "uv": (frozenset("nqvhVUes"), frozenset("rcmbCPpwt"), frozenset("if"), False),
+    "uv-pip": (frozenset("qvUhVnyl"), frozenset("rcbPCpowt"), frozenset("if"), False),
+    "uv": (frozenset("nqvhVUesm"), frozenset("bCPpwt"), frozenset("if"), False),
     "pipx": (frozenset("hvqfe"), frozenset("pr"), frozenset("i"), False),
     "poetry": (frozenset("hqvVn"), frozenset("CP"), frozenset(), True),
     "npm": (frozenset(), frozenset("w"), frozenset(), True),
@@ -460,17 +464,27 @@ def _dash_m_pip(words: list[str | None]) -> int | None:
 
 def _module(words: list[str | None], end: int) -> tuple[int, str | None, int] | None:
     """C1: `(index of the module flag, the module it names (None when unresolved), index of the first word after it)` for the first `-m X`,
-    `-mX`, `--module X` or `--module=X` among `words[:end]` of `uv run`: the module and the words after it are its own, not uv's."""
+    `-mX`, `--module X` or `--module=X` among `words[:end]` of `uv run`: the module and the words after it are its own, not uv's. P4: `-m`
+    is found in a letter group too (`-qm pip`, `-vmpip`), behind any letter that takes no value of its own (an unknown letter too, add-only)."""
+    _plain, valued, source, _lenient = _SHORT["uv"]
     for index in range(end):
         word = words[index]
         if word is None:
             continue
-        if word in ("-m", "--module"):
+        if word == "--module":
             return (index, words[index + 1], index + 2) if index + 1 < len(words) else None
         if word.startswith("--module="):
             return index, word[len("--module="):] or None, index + 1
-        if word.startswith("-m") and not word.startswith("--"):
-            return index, word[2:], index + 1
+        if len(word) < 2 or word[0] != "-" or word.startswith("--"):
+            continue
+        for at, letter in enumerate(word[1:], start=1):
+            if letter == "m":
+                rest = word[at + 1:]
+                if rest:
+                    return index, rest, index + 1
+                return (index, words[index + 1], index + 2) if index + 1 < len(words) else None
+            if letter in valued or letter in source:
+                break  # the rest of the word is that letter's value
     return None
 
 

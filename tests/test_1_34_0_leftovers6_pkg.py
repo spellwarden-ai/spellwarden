@@ -74,3 +74,29 @@ def test_C6_dash_m_pip_anywhere_in_a_python_command_is_read(text):
 ])
 def test_C6_a_python_command_with_no_source_flag_after_dash_m_pip_is_no_finding(text):
     assert sh(text) == [], text
+
+
+# --- P4: uv letter groups ---------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    f"uv run -qm pip install -i {MIRROR} x\n", f"uv run -vm pip install -i {MIRROR} x\n", f"uv run -qmpip install -i {MIRROR} x\n",
+    f"uv run -qvm pip install --index-url {MIRROR} x\n",
+])
+def test_P4_a_uv_letter_group_ending_in_m_names_a_module(text):
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    f"uv venv -ci {MIRROR}\n", "uv add -rreq.txt\n", "uv pip install -e.\n", f"uv pip list -ef {MIRROR}\n",
+])
+def test_P4_a_uv_letter_whose_value_depends_on_the_subcommand_is_ambiguous(text):
+    assert sh(text) == [2], text
+    assert "may name a package source" in reasons(text)[0], text
+
+
+@pytest.mark.parametrize("text", [
+    "uv run -qm pytest -f x\n", "uv run -qm pip install x\n", "uv add -r requirements.txt\n", "uv venv -c\n",
+    "uv pip install -e .\n", "uv run -pm pip install x\n",
+])
+def test_P4_an_honest_uv_letter_group_is_no_finding(text):
+    assert sh(text) == [], text
