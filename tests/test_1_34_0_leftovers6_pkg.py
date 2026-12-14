@@ -6,6 +6,8 @@ taken off as at the top level (C3), a brace word with a `-` the scanner cannot r
 takes a value (C7), and no two test files share a basename (C9)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from spellwarden_scan.package import Package
@@ -13,6 +15,7 @@ from spellwarden_scan.rules import package_sources
 
 MIRROR = "https://m.corp.example.io/s"
 UNREAD = "Changes where packages install from (package source set from a value the scanner cannot resolve):"
+TESTS = Path(__file__).resolve().parent
 
 
 def sh(text: str) -> list[int]:
@@ -179,3 +182,19 @@ def test_C7_uv_pip_install_dash_tdir_is_no_finding(text):
 @pytest.mark.parametrize("text", [f"uv pip install -tdir -i {MIRROR} x\n", f"uv pip install -qtdir -f {MIRROR} x\n"])
 def test_C7_a_source_flag_after_a_target_is_still_read(text):
     assert sh(text) == [2], text
+
+
+# --- C9 (P8): no two test files share a basename ------------------------------------------------------------------------------------
+
+def test_C9_no_two_test_files_share_a_basename():
+    seen: dict[str, list[str]] = {}
+    for path in TESTS.rglob("*.py"):
+        if path.name in ("__init__.py", "conftest.py") or "__pycache__" in path.parts:
+            continue
+        seen.setdefault(path.name, []).append(str(path.relative_to(TESTS)))
+    assert {name: where for name, where in seen.items() if len(where) > 1} == {}
+
+
+def test_C9_the_cli_package_sources_test_has_its_own_name():
+    assert not (TESTS / "cli" / "test_1_34_0_package_sources.py").exists()
+    assert (TESTS / "cli" / "test_cli_1_34_0_package_sources.py").exists()
