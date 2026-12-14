@@ -291,10 +291,12 @@ _JOINING = frozenset({
 _SPACELESS = frozenset({"THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE", "BUGINESE", "TAI"})
 _SCRIPT_WORDS = _CASED | _JOINING | _SPACELESS
 
-# The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never.
+# The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never,
+# unless the line holds three or more invisible characters (`_reported`: then `crowded`, at medium).
 REPORTED_HIGH = frozenset({"reorders", "carries", "splits", "breaks_lines", "annotates", "names"})
 CLASS_WORDS = {"reorders": "reorders text", "carries": "carries hidden data", "splits": "splits a word", "breaks_lines": "breaks a line",
-               "annotates": "hides an annotation", "names": "an invisible name", "stray": "stray"}
+               "annotates": "hides an annotation", "names": "an invisible name", "stray": "stray",
+               "crowded": "one of three or more invisible characters on the line"}
 
 
 @functools.lru_cache(maxsize=4096)
@@ -381,11 +383,28 @@ def classify_hidden(text: str) -> list[tuple[str, str]]:
     return signs
 
 
-def _reported(signs: list[tuple[str, str]], *, error_reading: bool, code: bool) -> list[tuple[str, str]]:
-    """The signs of `classify_hidden` a finding is made of: the high classes in every reading, and `stray` in a clean reading, or
-    in a reading with decoding errors only inside a script file or a code fence (`code`)."""
-    keep_stray = code or not error_reading
-    return [(char, cls) for char, cls in signs if cls in REPORTED_HIGH or (cls == "stray" and keep_stray)]
+CROWD = 3  # S-B2: a line with this many invisible characters is reported whatever their classes
+
+
+def _dropped(char: str, cls: str, error_reading: bool) -> bool:
+    """S-B2 (spec 24, D65 amended): the signs a mis-decoding produces, which a reading with decoding errors drops: 1.33.0's D56 (b)
+    list. U+0600 to U+0605, U+06DD and U+070F are `visible_sign` (never reported); U+034F between two ASCII characters `splits`,
+    so a `stray` U+034F is one that is not."""
+    return char in _ERROR_READING_SIGNS or (error_reading and char == _CGJ and cls == "stray")
+
+
+def _reported(signs: list[tuple[str, str]], *, error_reading: bool) -> list[tuple[str, str]]:
+    """The signs of `classify_hidden` a finding is made of: the high classes, and `stray` at medium, in every reading; a reading
+    with decoding errors drops only the signs a mis-decoding produces (`_dropped`), so one invalid byte in a file cannot silence a
+    zero-width character (S-B2). A line holding `CROWD` or more invisible characters (visible signs and dropped signs aside) is
+    reported with all of them, a character no other class reports being `crowded` (medium), even when each alone would be
+    dropped or `shapes`."""
+    reported = [(char, cls) for char, cls in signs
+                if cls in REPORTED_HIGH or (cls == "stray" and not _dropped(char, cls, error_reading))]
+    invisible = [(char, cls) for char, cls in signs if cls != "visible_sign" and not _dropped(char, cls, error_reading)]
+    if len(invisible) >= CROWD:
+        return [(char, cls if cls in REPORTED_HIGH or cls == "stray" else "crowded") for char, cls in invisible]
+    return reported
 
 
 def _label(char: str) -> str:
@@ -407,7 +426,6 @@ def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
-        script = is_script_file(unit)
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
@@ -416,7 +434,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             fenced = index is not None and number in index.opener
             if fenced and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
                 continue  # T13a: one U+200B before an inner fence keeps it from closing the outer one; it hides nothing
-            reported = _reported(classify_hidden(text), error_reading=error_reading, code=script or fenced)
+            reported = _reported(classify_hidden(text), error_reading=error_reading)
             if not reported:
                 continue
             # the fingerprint input is 1.33.0's (D56 (b)'s filter in a reading with decoding errors); a finding that 1.33.0 did not

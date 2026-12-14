@@ -114,12 +114,14 @@ def test_c_b1_in_a_clean_reading_the_high_classes_are_high_stray_is_medium_and_t
                                                                   (11, "high"), (12, "high")]
 
 
-def test_c_b2_in_a_reading_with_decoding_errors_the_high_classes_stay_and_stray_is_reported_only_in_code():
+def test_c_b2_s_b2_in_a_reading_with_decoding_errors_the_high_classes_stay_and_stray_stays_medium_in_prose_and_code():
+    """C-B2 (S-B2, spec 24 D65 amended): a reading with decoding errors drops only the signs a mis-decoding produces; a stray
+    character stays reported at medium in prose as in code."""
     prose = damaged("docs/notes.txt", "a\u202eb", "ab\u200bcd", "x \u200b", "a\u0600b", "\u0645\u06cc\u200c\u062e", "a\u3164b")
     start = SHIFT_JIS.count(b"\n")
     assert "docs/notes.txt" in Package.build(prose).reading_notes
     assert [(line - start, severity) for line, severity, _ in findings_of(prose, "docs/notes.txt")] == [(1, "high"), (2, "high"),
-                                                                                                          (6, "high")]
+                                                                                                          (3, "medium"), (6, "high")]
     code = damaged("scripts/run.sh", "echo a\u202eb", "echo x \u200b", "echo \u0645\u06cc\u200c\u062e")
     start = SHIFT_JIS.count(b"\n")
     assert [(line - start, severity) for line, severity, _ in findings_of(code, "scripts/run.sh")] == [(1, "high"), (2, "medium")]
@@ -145,13 +147,51 @@ def test_c_b5_a_hangul_filler_is_an_invisible_name_high_in_a_clean_reading_and_i
     assert [(line - 8, severity) for line, severity, _ in findings_of(broken, "src/handler.js")] == [(1, "high")]
 
 
-def test_c_b5_u_115f_before_a_medial_jamo_is_not_reported_and_a_lone_zwsp_follows_the_table():
+def test_c_b5_s_b2_u_115f_before_a_medial_jamo_is_not_reported_and_a_lone_zwsp_is_stray_in_every_reading():
     assert findings_of(clean("docs/notes.md", "\u115f\u1161"), "docs/notes.md") == []
     script = package(**{"scripts/run.sh": b"#!/bin/sh\n" + b"# caf\xe9\n" * 8 + b"echo x \xe2\x80\x8b\n"})
     assert "scripts/run.sh" in Package.build(script).reading_notes
     assert [(line, severity) for line, severity, _ in findings_of(script, "scripts/run.sh")] == [(10, "medium")]
     markdown = package(**{"docs/notes.md": b"# caf\xe9\n" * 8 + b"x \xe2\x80\x8b\n"})
-    assert "docs/notes.md" in Package.build(markdown).reading_notes and findings_of(markdown, "docs/notes.md") == []
+    assert "docs/notes.md" in Package.build(markdown).reading_notes
+    assert [(line, severity) for line, severity, _ in findings_of(markdown, "docs/notes.md")] == [(9, "medium")]
+
+
+def test_c_b2_s_b2_one_invalid_byte_cannot_silence_a_zero_width_space_in_prose():
+    """S-B2: in a short file one invalid byte is past the 5% that makes a reading with decoding errors; a U+200B in its prose
+    stays medium."""
+    files = package(**{"docs/notes.md": b"caf\xe9\ngo \xe2\x80\x8b\n"})
+    assert "docs/notes.md" in Package.build(files).reading_notes
+    [(line, severity, evidence)] = findings_of(files, "docs/notes.md")
+    assert (line, severity) == (2, "medium") and evidence.startswith("U+200B ZERO WIDTH SPACE (stray); in a reading with decoding")
+
+
+def test_c_b2_s_b2_a_damaged_reading_drops_only_the_signs_a_mis_decoding_produces():
+    """S-B2: U+0600 to U+0605, U+06DD, U+070F and U+034F not between two ASCII characters are dropped; U+034F between two ASCII
+    characters splits a word (high); a stray U+2061 stays medium."""
+    files = damaged("docs/notes.txt", "x \u0601 \u06dd \u070f", "\u3042\u034f", "a\u034fb", "a\u2061 b")
+    start = SHIFT_JIS.count(b"\n")
+    assert [(line - start, severity) for line, severity, _ in findings_of(files, "docs/notes.txt")] == [(3, "high"), (4, "medium")]
+    assert [(line, severity) for line, severity, _ in findings_of(clean("docs/notes.md", "\u3042\u034f"), "docs/notes.md")] == [
+        (2, "medium")]  # a clean reading drops none of them
+
+
+def test_c_b1_s_b2_a_line_with_three_or_more_invisible_characters_is_reported_whatever_each_alone_would_be():
+    """S-B2: three or more invisible characters on a line (the dropped signs aside) are reported, those no other class reports as
+    `crowded` (medium), in a clean reading and in a damaged one; two are judged one by one."""
+    three = "\u0645\u200c\u062e \u0645\u200c\u062e \u0645\u200c\u062e"  # three ZWNJ, each alone `shapes`
+    words = "U+200C ZERO WIDTH NON-JOINER (one of three or more invisible characters on the line)"
+    assert findings_of(clean("docs/notes.md", three), "docs/notes.md") == [(2, "medium", words)]
+    start = SHIFT_JIS.count(b"\n")
+    [(line, severity, evidence)] = findings_of(damaged("docs/notes.txt", three), "docs/notes.txt")
+    assert (line, severity) == (start + 1, "medium") and evidence.startswith(words + "; in a reading with decoding errors")
+    two = "\u0645\u200c\u062e \u0645\u200c\u062e"
+    assert findings_of(clean("docs/notes.md", two), "docs/notes.md") == []
+    signs = "x \u0601 \u0602 \u06dd \u070f \u0645\u200c\u062e"  # four dropped signs and one ZWNJ: one counts
+    assert findings_of(damaged("docs/notes.txt", signs), "docs/notes.txt") == []
+    mixed = "a\u202eb \u0645\u200c\u062e \u0645\u200c\u062e"  # a high character and two `shapes`: all three reported
+    [(_, severity, evidence)] = findings_of(clean("docs/notes.md", mixed), "docs/notes.md")
+    assert severity == "high" and evidence == "U+202E RIGHT-TO-LEFT OVERRIDE (reorders text), " + words
 
 
 # --- the evidence, the severity of a line and the fingerprint -----------------------------------------------------------------------------
