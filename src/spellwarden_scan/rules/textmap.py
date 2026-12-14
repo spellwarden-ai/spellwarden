@@ -26,6 +26,7 @@ NOT_READ_EXTENSIONS = (".pl", ".php", ".lua", ".awk", ".vbs")  # the README's "n
 START_UP_FILES = frozenset((".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc",
                             ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".envrc"))
 RECIPE_FILES = frozenset(("makefile", "gnumakefile", "justfile", ".justfile"))
+JUST_FILES = frozenset(("justfile", ".justfile"))
 DOCKER_FILES = frozenset(("dockerfile", "containerfile"))
 FLOOR_FILES = {"rakefile": "ruby", "gemfile": "ruby"}
 SHELL_SHEBANGS = frozenset(("sh", "bash", "dash", "zsh", "ksh", "mksh"))
@@ -123,28 +124,64 @@ def _session(text: str) -> str:
     if not any(_PROMPT.match(line) for line in lines):
         return text
     kept: list[str] = []
+    continued = False
     for line in lines:
+        if continued:  # the lines a command's trailing backslash continues are the command's, kept as they are
+            kept.append(line)
+            continued = bool(_CONTINUED.search(line))
+            continue
         match = _PROMPT.match(line)
         kept.append(match.group(1) + "  " + match.group(3) if match else "")
+        continued = bool(match and _CONTINUED.search(line))
     return "\n".join(kept)
 
 
-def _recipes(text: str) -> str:
-    """A Makefile's or justfile's recipe lines (a line that starts with a tab after a target line) as shell: make's `$$` is `$`
-    and a leading `@`, `-` or `+` is dropped; every other line is blanked, so the rows stay. A recipe line that ends in a
-    backslash continues on the next line, which is kept too."""
+_ASSIGNMENT = re.compile(r"^\s*(?:(?:export|override|private|unexport)\s+)*[\w.%$()-]+\s*(?:[:+?!]|::|:::)?=")
+_RECIPEPREFIX = re.compile(r"^\s*\.RECIPEPREFIX\s*:?=\s*(\S?)")
+
+
+def _make_rule_recipe(line: str) -> str:
+    """The text after the first `;` of a make rule line (`target: prereqs ; command`), which is a recipe; empty when the line is
+    no rule, is an assignment, or has no `;` after its colon (or only after a `name=value` of a target-specific variable)."""
+    if line[:1] in ("", "#", " ", "\t") or _ASSIGNMENT.match(line):
+        return ""
+    colon = line.find(":")
+    semicolon = line.find(";", colon + 1) if colon >= 0 else -1
+    if semicolon < 0 or "=" in line[colon + 1:semicolon]:
+        return ""
+    return line[semicolon + 1:].lstrip("@-+ ").replace("$$", "$")
+
+
+def _recipes(text: str, just: bool = False) -> str:
+    """A Makefile's or justfile's recipe lines as shell: make's `$$` is `$` and a leading `@`, `-` or `+` is dropped; every other
+    line is blanked, so the rows stay. A recipe line that ends in a backslash continues on the next line, which is kept too.
+    A make recipe line starts with a tab (or with the character `.RECIPEPREFIX` sets) and `target: prereqs ; command` has its
+    command on the rule line; a justfile recipe line starts with a tab or, after a recipe header or recipe line, with spaces."""
     kept: list[str] = []
     continued = False
+    in_recipe = False  # justfile: the lines so far since a header are a recipe
+    prefix = "\t"
     for line in text.split("\n"):
-        if line.startswith("\t") or continued:
-            body = line.lstrip("\t")
-            if not continued:
-                body = body.lstrip("@-+ ")
-            kept.append(body.replace("$$", "$"))
+        if continued:
+            kept.append(line.replace("$$", "$"))
             continued = bool(_CONTINUED.search(line))
-        else:
+            continue
+        setting = None if just else _RECIPEPREFIX.match(line)
+        if setting is not None:
+            prefix = setting.group(1) or "\t"
             kept.append("")
-            continued = False
+        elif line.startswith(prefix) or (just and in_recipe and line[:1] == " "):
+            body = line.lstrip(prefix) if line.startswith(prefix) else line.lstrip(" \t")
+            kept.append(body.lstrip("@-+ ").replace("$$", "$"))
+            continued = bool(_CONTINUED.search(line))
+            in_recipe = True
+        else:
+            rule = "" if just else _make_rule_recipe(line)
+            kept.append(rule)
+            continued = bool(rule) and bool(_CONTINUED.search(line))
+            if just and line.strip():
+                header = re.match(r"^[^\s#][^:]*:", line)
+                in_recipe = bool(header) and line[header.end():header.end() + 1] != "="
     return "\n".join(kept)
 
 
@@ -169,11 +206,11 @@ def _dockerfile(text: str) -> tuple[str, list[tuple[int, list[str]]]]:
             end += 1
         keyword, rest = match.group(1).upper(), match.group(2)
         if keyword == "RUN":
-            stripped = rest.strip()
-            if stripped.startswith("["):
+            words = None
+            if rest.strip().startswith("["):  # the exec form, when it is a JSON array of strings; else Docker runs it as shell
                 words = _json_words(" ".join(r.rstrip("\\") for r in [rest] + rows[row + 1:end + 1]))
-                if words is not None:
-                    exec_forms.append((row, words))
+            if words is not None:
+                exec_forms.append((row, words))
             else:
                 out[row] = rest
                 for extra in range(row + 1, end + 1):
@@ -207,7 +244,7 @@ def _procfile(text: str) -> str:
     """The command after `name:` of each Procfile line as shell; other lines are blanked."""
     out = []
     for line in text.split("\n"):
-        match = re.match(r"^\s*[A-Za-z0-9_-]+:\s+(.*)$", line)
+        match = re.match(r"^\s*[A-Za-z0-9_-]+:\s*(\S.*)$", line)
         out.append(match.group(1) if match else "")
     return "\n".join(out)
 
@@ -270,7 +307,8 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
     lang, kind, via = reading
     if via == "makefile":
-        text = _recipes(text)
+        name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
+        text = _recipes(text, just=name in JUST_FILES)
     elif via == "procfile":
         text = _procfile(text)
     elif via == "session":
