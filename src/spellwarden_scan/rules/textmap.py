@@ -59,6 +59,7 @@ class Source:
     meter: Meter | None = field(default=None, compare=False, repr=False)
     via: str = ""
     nested: bool = False  # a literal command handed to a process, read one level deep (spec 3.2)
+    doubtful: bool = False  # a reading of lines that may be no command at all (D1): none of its forms is high, whatever the tree proves
     _root: Any = field(default=None, compare=False, repr=False)
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
@@ -137,22 +138,49 @@ def _session(text: str) -> str:
 
 
 _ASSIGNMENT = re.compile(r"^\s*(?:(?:export|override|private|unexport)\s+)*[\w.%$()-]+\s*(?:[:+?!]|::|:::)?=")
-# M2: what can change which lines of a make file are recipe lines: `RECIPEPREFIX` named anywhere, `$(eval`, an assignment whose name is
-# computed, an include. A file with one has every line read as possible recipe text, never one declared prefix's regex.
+# M2, D4: what can change which lines of a make file are recipe lines: `RECIPEPREFIX` named anywhere, `$(eval`, an assignment whose name is
+# computed (after blanks or a tab, with or without `export`, `override`, `private`, `unexport`, `define`: `$(N) := x`, `X$(Y) ?= x`), a
+# `define` or `undefine` of a computed name, a target-specific assignment of a computed name (`all: export $(N) = x`), an include (after
+# blanks or a tab). The span of a name is read to the first `=`, `:` or tab, over a backslash-newline and never past a line, so the search
+# is linear. A file with one has every line that is not a tab line read as possible recipe text, never one declared prefix's regex.
 _MAKE_UNSURE = re.compile(
     r"RECIPEPREFIX|\$[({]\s*eval\b"
-    r"|^[ ]*(?:(?:export|override|private|unexport)[ \t]+)*[^\s=:#]*\$[({][^=:\t]*?[:+?!]*="
-    r"|^[ ]*(?:-?include|sinclude)(?![\w.-])", re.MULTILINE)
+    r"|^[ \t]*(?:(?:export|override|private|unexport|define|undefine)[ \t]+)*[^\s=:#]*\$[({](?:\\\n|[^=:\t\n])*+[:+?!]*="
+    r"|^[ \t]*(?:(?:export|override)[ \t]+)*(?:define|undefine)[ \t]+[^\n]*?\$[({]"
+    r"|^[^#=\n]*?:[ \t]*(?:(?:export|override|private|unexport)[ \t]+)*[^\s=:#]*\$[({](?:\\\n|[^=:\t\n])*+[:+?!]*="
+    r"|^[ \t]*(?:-?include|sinclude)(?![\w.-])", re.MULTILINE)
 _RECIPE_PUNCTUATION = "@-+ \t"
 
 
 def _possible_recipe(line: str) -> str:
-    """M2: a line of a make file that may be a recipe line under a prefix the reader cannot tell, as shell: a leading `@`, `-` or `+`
+    """M2: a line of a make file that may be a recipe line under a prefix the reader cannot tell, as written: a leading `@`, `-` or `+`
     dropped, the first character too when it is no letter or digit (the prefix it may be, with a run of the same character), `$$` as `$`."""
     body = line.lstrip(_RECIPE_PUNCTUATION)
     if body and not body[0].isalnum():
         body = body.lstrip(body[0]).lstrip(_RECIPE_PUNCTUATION)
     return body.replace("$$", "$")
+
+
+def _shifted_recipe(line: str) -> str:
+    """D2: the line without its first character, whatever it is (a letter or a digit may be the prefix), `$$` as `$`."""
+    return line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION).replace("$$", "$")
+
+
+def _doubtful_recipes(text: str, certain: str) -> tuple[str, str]:
+    """D1, D2: the two doubtful readings of a make file that cannot tell its recipe lines, each a text of the same rows: every row the
+    certain reading (`_recipes`: a tab line, a rule's `; command`, what they continue) does not read is read as possible recipe
+    text, once as it is written (`_possible_recipe`) and once without its first character (`_shifted_recipe`), the other rows blank.
+    A continuation line passes through the same strip as the line it continues. A row of the second reading that equals the first
+    and is no part of a continued line is blank (D3), so a row is read once."""
+    written: list[str] = []
+    shifted: list[str] = []
+    for line, held in zip(text.split("\n"), certain.split("\n"), strict=True):
+        first = "" if held else _possible_recipe(line)
+        second = "" if held else _shifted_recipe(line)
+        chained = bool(written) and written[-1].rstrip().endswith("\\")  # the row goes on a line of its own reading: its pair stays
+        shifted.append("" if second == first and not chained and not first.rstrip().endswith("\\") else second)
+        written.append(first)
+    return "\n".join(written), "\n".join(shifted)
 
 
 def _make_rule_recipe(line: str) -> str:
@@ -167,27 +195,18 @@ def _make_rule_recipe(line: str) -> str:
     return line[semicolon + 1:].lstrip("@-+ ").replace("$$", "$")
 
 
-def _recipes(text: str, just: bool = False, shifted: bool = False) -> str:
+def _recipes(text: str, just: bool = False) -> str:
     """A Makefile's or justfile's recipe lines as shell: make's `$$` is `$` and a leading `@`, `-` or `+` is dropped; every other
     line is blanked, so the rows stay. A recipe line that ends in a backslash continues on the next line, which is kept too.
     A make recipe line starts with a tab, and `target: prereqs ; command` has its command on the rule line; a justfile recipe line
-    starts with a tab or, after a recipe header or recipe line, with spaces. M2: a make file that mentions `RECIPEPREFIX`, holds
-    `$(eval`, an assignment with a computed name or an include cannot be told which lines run, so each of its lines is read as a
-    possible recipe line (`_possible_recipe`), a tab line as it is. `shifted` is the second reading of such a file: each line that
-    is no tab line without its first character, whatever it is (a letter or a digit may be the prefix), the tab lines blank."""
+    starts with a tab or, after a recipe header or recipe line, with spaces. This is the certain reading: a make file that cannot tell
+    which other lines are recipe lines has them read apart, by the floor (`_doubtful_recipes`)."""
     kept: list[str] = []
     continued = False
     in_recipe = False  # justfile: the lines so far since a header are a recipe
-    unsure = not just and _MAKE_UNSURE.search(text) is not None
     for line in text.split("\n"):
         if continued:
-            kept.append("" if shifted and in_recipe else line.replace("$$", "$"))
-            continued = bool(_CONTINUED.search(line))
-            continue
-        if shifted:
-            in_recipe = line.startswith("\t")  # a tab line, and what it continues, is read once, as it is
-            body = "" if in_recipe else line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION)
-            kept.append(body.replace("$$", "$"))
+            kept.append(line.replace("$$", "$"))
             continued = bool(_CONTINUED.search(line))
             continue
         if line.startswith("\t") or (just and in_recipe and line[:1] == " "):
@@ -195,9 +214,6 @@ def _recipes(text: str, just: bool = False, shifted: bool = False) -> str:
             kept.append(body.lstrip("@-+ ").replace("$$", "$"))
             continued = bool(_CONTINUED.search(line))
             in_recipe = True
-        elif unsure:
-            kept.append(_possible_recipe(line))
-            continued = bool(_CONTINUED.search(line))
         else:
             rule = "" if just else _make_rule_recipe(line)
             kept.append(rule)
@@ -329,13 +345,14 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
 
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
     lang, kind, via = reading
-    second = ""
+    doubtful: list[str] = []
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
         just = name in JUST_FILES
-        if not just and _MAKE_UNSURE.search(text) is not None:  # M2: each line also without its first character, whatever it is (add-only)
-            second = _recipes(text, shifted=True)
-        text = _recipes(text, just=just)
+        certain = _recipes(text, just=just)
+        if not just and _MAKE_UNSURE.search(text) is not None:  # D1, D2: the other lines, as written and shifted, are doubtful
+            doubtful = [part for part in _doubtful_recipes(text, certain) if part.strip("\n ")]
+        text = certain
     elif via == "procfile":
         text = _procfile(text)
     elif via == "session":
@@ -346,8 +363,10 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
     yield Source(path, lang, kind, text, first_line, meter, via)
-    if second:
-        yield Source(path, lang, kind, second, first_line, meter, via)
+    for part in doubtful:  # D3: through the long-line floor like the first reading, a long row once
+        part, long_part = _without_long_lines(part)
+        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=True)
+        long_lines.extend(found for found in long_part if found not in long_lines)
     for row, line in long_lines:
         yield Source(path, "floor", "long", line, first_line + row, meter, via)
 
