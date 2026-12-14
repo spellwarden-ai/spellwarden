@@ -286,3 +286,24 @@ def test_r0F2_S8_an_unknown_wrapper_option_before_a_printed_whole_form_is_report
 def test_r0F2_S8_an_unknown_wrapper_option_before_a_named_variable_or_other_command_is_no_form():
     assert one("scripts/x.sh", "sudo --zzz printenv HOME\n") == []
     assert one("scripts/x.sh", "sudo --zzz ls\n") == []
+
+
+# --- r0:F5: an unresolved bare exec is not child_process.exec ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "require('shelljs/global');\nexec('env');\n",                # shelljs/global puts an echoing exec in scope
+    "exec('env');\n",                                           # no import gives the name: not known to capture
+    "import 'shelljs/global';\nexec('env');\n",
+    "execSync('env');\n",
+])
+def test_r1F4_an_unresolved_bare_exec_is_not_captured(text):
+    assert one("scripts/x.js", text) == [(len(text.splitlines()), "E1", "print")], text
+
+
+@pytest.mark.parametrize("text", [
+    "const { exec } = require('child_process');\nexec('env');\n",
+    "import { execSync } from 'node:child_process';\nexecSync('env');\n",
+    CP + "cp.exec('env');\n",
+])
+def test_r1F4_a_resolved_child_process_exec_stays_captured(text):
+    assert one("scripts/x.js", text) == [], text

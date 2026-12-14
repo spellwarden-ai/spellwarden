@@ -1030,7 +1030,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         function = _field(call, "function")
         callee = (self.callee(function) if function is not None else None) or name
         tail = callee.rsplit(".", 1)[-1]
-        if callee.split(".", 1)[0] == "shelljs":
+        if callee.split(".", 1)[0] not in ("child_process", "execa"):  # shelljs echoes; a bare or unresolved name is not known to capture (r0:F5)
             return INHERITED
         rest = arguments[1:]
         callback = bool(rest) and (rest[-1].type in ("arrow_function", "function_expression", "function")
