@@ -273,11 +273,13 @@ def _env_why(name: str, value: str | None, sources: tuple[str, ...], accepted: C
 
 def _tool(name: str, words: list[str | None]) -> str | None:
     """The tool whose flags a command reads (r1:F3), None for a command that is no package manager of the claimed families. `words` are
-    the words after the name; for `python` the tool is pip only when they are an interpreter prefix and `-m pip` (K8), for `uv` it is
-    `uv pip` only when `pip` is uv's command word past its global options (K3)."""
+    the words after the name; for `python` the tool is pip when `-m pip` stands anywhere among them (K8, C6), for `uv` it is `uv pip`
+    only when `pip` is uv's command word past its global options (K3)."""
     if name in NPM_FAMILY:
         return "npm"
-    if re.fullmatch(r"pip(?:3(?:\.\d+)?)?", name) or PYTHON_WORD.match(name) and _interpreter(words) is not None:
+    if re.fullmatch(r"pip(?:3(?:\.\d+)?)?", name):
+        return "pip"
+    if PYTHON_WORD.match(name) and (_interpreter(words) is not None or _dash_m_pip(words) is not None):
         return "pip"
     if name in ("pipx", "poetry", "cargo", "gem", "go", "dotnet", "nuget"):
         return name
@@ -436,6 +438,23 @@ def _interpreter(words: list[str | None]) -> int | None:
                     index += 0 if rest else 1
                     break
         index += 1
+    return None
+
+
+def _dash_m_pip(words: list[str | None]) -> int | None:
+    """C6: the index of the first word after the first `-m pip`, `-mpip` or a letter group that ends in them (`-Im pip`) anywhere among
+    `words` (what follows `python`): the words after it are read with pip's table, add-only, whether or not the words before it are the
+    interpreter's (`python script.py -m pip install -i URL` is read too). `_interpreter` only decides which words are not pip's letters."""
+    for index, word in enumerate(words):
+        if word is None or len(word) < 2 or word[0] != "-" or word.startswith("--"):
+            continue
+        at = word.find("m", 1)
+        if at == -1:
+            continue
+        rest = word[at + 1:]
+        module = rest or (words[index + 1] if index + 1 < len(words) else None)
+        if module == "pip":
+            return index + (1 if rest else 2)
     return None
 
 
@@ -842,6 +861,11 @@ class _Reader:
         """The flags among the `words` that follow the command `name` of `tool`. A runner's own flags end at the command it runs (K2); the
         words after that command are its own, and are read only when it is a package tool (`poetry run pip install -i URL`, P2). A tool
         found loosely (behind an unknown command or an unresolved runner position) reads its flags as any tool does: nothing is dropped (C2)."""
+        if tool == "pip" and PYTHON_WORD.match(name) and _interpreter(words) is None:
+            after = _dash_m_pip(words)  # C6: `python script.py -m pip ...`: the words after `-m pip` are pip's (add-only)
+            if after is not None:
+                self._flags(source, tool, words[after:], line, text, args[after:] if args is not None else None)
+            return
         run = _runner(name, tool, words) if tool in RUNNERS else None
         if run is None:
             self._flags(source, tool, words, line, text, args, _own_words(name, tool, words))

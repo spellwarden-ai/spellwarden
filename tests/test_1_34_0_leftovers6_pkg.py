@@ -54,3 +54,23 @@ def test_C2_a_loosely_found_tool_is_read_never_dropped(text):
 @pytest.mark.parametrize("text", ["uv run make pip\n", "uv run make all\n", "uvx mytool -i input.txt\n", "uv run grep -f patterns.txt x\n"])
 def test_C2_a_command_with_no_package_tool_named_is_no_finding(text):
     assert sh(text) == [], text
+
+
+# --- C6 (P3): `-m pip` anywhere in a python command reads the words after it with pip's table ---------------------------------------
+
+@pytest.mark.parametrize("text", [
+    f"python script.py -m pip -i {MIRROR}\n", f"python script.py -m pip install -i {MIRROR} y\n",
+    f"python -W ignore script.py -m pip install -i {MIRROR} y\n", f"python -c 'x' -m pip install -i {MIRROR} y\n",
+    f"python3.12 script.py -mpip install --index-url {MIRROR} y\n", f"py script.py -m pip install -qi {MIRROR} y\n",
+    f"uv run python script.py -m pip install -i {MIRROR} y\n",
+])
+def test_C6_dash_m_pip_anywhere_in_a_python_command_is_read(text):
+    assert sh(text) == [2], text
+
+
+@pytest.mark.parametrize("text", [
+    "python -c 'print(1)'\n", "python script.py -m pip install y\n", "python script.py -i x\n", "python -m pytest -f x\n",
+    "python script.py -m pytest -f x\n",
+])
+def test_C6_a_python_command_with_no_source_flag_after_dash_m_pip_is_no_finding(text):
+    assert sh(text) == [], text

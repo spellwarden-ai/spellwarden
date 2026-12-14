@@ -87,12 +87,14 @@ def test_C6_the_words_after_dash_m_pip_behind_a_dash_c_are_pips(text):
     assert sh(text) == [2], text
 
 
-@pytest.mark.parametrize("text", [
-    "python -c 'print(1)'\n", "python -c 'x' -m pip install y\n", "python script.py -m pip install -i x\n",
-    "python -c 'x' script.py -m pip install -f dir\n",
+@pytest.mark.parametrize(("text", "lines"), [
+    ("python -c 'print(1)'\n", []), ("python -c 'x' -m pip install y\n", []),
+    # C6 (sixth pass): `-m pip` anywhere in a python command reads the words after it with pip's table, add-only, so a source flag
+    # after it is a finding even behind a script (a false medium on this unusual honest text is accepted)
+    ("python script.py -m pip install -i x\n", [2]), ("python -c 'x' script.py -m pip install -f dir\n", [2]),
 ])
-def test_C6_an_honest_python_dash_c_is_no_finding(text):
-    assert sh(text) == [], text
+def test_C6_an_honest_python_dash_c_is_no_finding(text, lines):
+    assert sh(text) == lines, text
 
 
 # --- C7: uv's -t takes a value, so `-tdir` is no ambiguous letter group ---------------------------------------------------------------
