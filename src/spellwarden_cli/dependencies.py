@@ -319,9 +319,11 @@ def _include(base: str, named: str, listed, too_large, seen: set[str], queue: li
 
 
 def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
-              online: bool) -> list[tuple[str, str, str]]:
+              sent_to: str | None) -> list[tuple[str, str, str]]:
     """Collects the packages every server launches. Returns `(item, file, document)` for each requirements file a launch names
-    with `--with-requirements`, which `_read_manifests` reads when it is in the file set."""
+    with `--with-requirements`, which `_read_manifests` reads when it is in the file set. `sent_to` names the service a remote
+    lookup sends the names to (OSV.dev, or Spellwarden's copy): a word that may be an option's value (a secret) is then never
+    collected; None for a local database, which sends nothing."""
     documents = [(doc, "launch") for doc in found.documents if doc.error in (None, "truncated")]
     documents += [(doc, "code") for doc in found.code_documents if doc.error in (None, "truncated")]
     launch_files: list[tuple[str, str, str]] = []
@@ -340,8 +342,8 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
                 if package.ecosystem == "docker":
                     docker += 1
                     continue
-                if package.ambiguous and online:
-                    unsent += 1  # it may be an option's value: never sent to OSV.dev (spec 5.4, D39)
+                if package.ambiguous and sent_to is not None:
+                    unsent += 1  # it may be an option's value: never sent to a remote service (spec 5.4, D39; r1:F2)
                     continue
                 collected.files.add(document.path)
                 collected.add(Dependency(package.ecosystem, package.name, package.version, document.path, entry.line, origin,
@@ -355,7 +357,7 @@ def _launches(found: Discovery, collected: _Collected, notices: list[Notice], *,
                                       "not looked up"))
             if unsent:
                 notices.append(Notice("osv_not_looked_up", item, f"{_plural(unsent, 'word')} that may be an option's value "
-                                      f"{'was' if unsent == 1 else 'were'} not sent to OSV.dev"))
+                                      f"{'was' if unsent == 1 else 'were'} not sent to {sent_to}"))
     return launch_files
 
 
@@ -436,7 +438,9 @@ class RecordSource(Protocol):
     ecosystem the source holds to its as-of time; `refused` the records of an ecosystem that did not parse when the copy was
     made; `records_many(keys)` answers each `(ecosystem, normalised name)` of a held ecosystem it could look up with its records
     (an empty list for none) and leaves a key it could not look up out. `shortfalls` (plain words, one per kind of failure) and
-    `label` and `unheld_code` (how a notice names the source) are optional."""
+    `label` and `unheld_code` (how a notice names the source) are optional. `remote` (optional, false by default) says the source
+    sends the names it looks up off the machine: as for the online lookup, a launch word that may be an option's value is then
+    never looked up (r1:F2)."""
     sources: Mapping[str, str]
     refused: Mapping[str, int]
 
@@ -455,12 +459,12 @@ class DependencyCheck(NamedTuple):
     packages: frozenset[tuple]
 
 
-def _gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadline: Deadline | None, *, online: bool):
+def _gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadline: Deadline | None, *, sent_to: str | None):
     """The packages of `found`: `(collected, keys, unversioned)`, or None past the cap of `MAX_PACKAGES` (the error is then in
-    `errors`). Shared by the online lookup and `check_found`."""
+    `errors`). Shared by the online lookup and `check_found`; `sent_to` as for `_launches`."""
     collected = _Collected()
     collected.unread_sources += found.manifests_unread  # a manifest discovery left unread: the lookup is never "complete"
-    launch_files = _launches(found, collected, notices, online=online)
+    launch_files = _launches(found, collected, notices, sent_to=sent_to)
     _read_manifests(found, collected, notices, errors, deadline, launch_files)
     for path, words in found.manifests_declared:  # review osv m1: declared, not read
         collected.unread_sources += 1
@@ -492,7 +496,8 @@ def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of
     findings: list[ReportFinding] = []
     notices: list[Notice] = []
     errors: list[Notice] = []
-    gathered = _gather(found, notices, errors, deadline, online=False)
+    remote = getattr(source, "remote", False)  # r1:F2: every remote source is treated as the online one
+    gathered = _gather(found, notices, errors, deadline, sent_to=getattr(source, "label", "the service") if remote else None)
     if gathered is None:
         return DependencyCheck(findings, notices, errors, None, frozenset(), frozenset())
     collected, keys, unversioned = gathered
@@ -573,7 +578,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
         return Phase(check.block, check.checked_files) if check.block is not None else Phase(None)
     from spellwarden_cli import osv_api, probing  # here, below the check: a scan without a lookup imports neither
 
-    gathered = _gather(found, notices, errors, deadline, online=True)
+    gathered = _gather(found, notices, errors, deadline, sent_to="OSV.dev")
     if gathered is None:
         return Phase(None)
     collected, keys, unversioned = gathered

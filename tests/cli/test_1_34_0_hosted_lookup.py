@@ -198,6 +198,26 @@ def test_c_h3_the_repository_key_osv_false_sends_no_request(make_repo, run_cli, 
     assert posts(fake) == [] and "dependencies" not in json.loads(out)
 
 
+def test_c_h3_r1_f2_an_ambiguous_launch_word_is_never_sent_to_spellwardens_copy(make_repo, run_cli, tmp_path, api_double):
+    """C-H3 (r1:F2): every remote record source, the hosted one included, is treated as the online lookup: a launch word that may
+    be an option's value (possibly a secret) is never sent, and a notice says so."""
+    fake, _ = api_double
+    connect(fake)
+    fake.script("POST", RECORDS_PATH, 200, answer_for())
+    mcp = {"mcpServers": {"s": {"command": "npx", "args": ["--unknown-flag", "s3cr3tTokenValue", "sw-fixture-left@1.2.0"]}}}
+    repo = make_repo(tmp_path / "repo", {"skills/deploy/SKILL.md": SKILL, "package-lock.json": LOCK,
+                                         ".mcp.json": json.dumps(mcp, indent=2)})
+    code, out, err = run_cli(["scan", str(repo), "--format", "json", "--no-telemetry"], env=env_of())
+    report = json.loads(out)
+    assert code == 1, err
+    sent = json.dumps([request[3] for request in posts(fake)])
+    assert posts(fake) and "s3cr3t" not in sent and "sw-fixture-left" in sent
+    assert "2 words that may be an option's value were not sent to Spellwarden's copy of the OSV database" in [
+        n["message"] for n in report["notices"] if n["code"] == "osv_not_looked_up"]
+    assert report["dependencies"]["complete"] is False
+    assert osv_hosted.SpellwardenRecords.remote is True and not getattr(osv_db.OsvDatabase, "remote", False)
+
+
 def test_c_h3_a_failing_service_is_a_notice_and_never_a_different_exit_code(make_repo, run_cli, tmp_path, api_double):
     fake, _ = api_double
     connect(fake)

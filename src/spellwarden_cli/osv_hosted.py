@@ -56,6 +56,7 @@ class SpellwardenRecords:
     answers' `database` members said, `refused` is empty, `shortfalls` holds one sentence for each kind of failure."""
 
     label = "Spellwarden's copy of the OSV database"
+    remote = True  # the names leave the machine: an ambiguous launch word (a possible secret) is never sent (r1:F2)
     unheld_code = "osv_lookup_incomplete"
     ages = False  # the age of the copy is the server's own notice
 
