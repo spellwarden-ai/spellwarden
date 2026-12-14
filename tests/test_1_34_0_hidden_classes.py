@@ -176,22 +176,16 @@ def test_c_b2_s_b2_a_damaged_reading_drops_only_the_signs_a_mis_decoding_produce
         (2, "medium")]  # a clean reading drops none of them
 
 
-def test_c_b1_s_b2_a_line_with_three_or_more_invisible_characters_is_reported_whatever_each_alone_would_be():
-    """S-B2: three or more invisible characters on a line (the dropped signs aside) are reported, those no other class reports as
-    `crowded` (medium), in a clean reading and in a damaged one; two are judged one by one."""
-    three = "\u0645\u200c\u062e \u0645\u200c\u062e \u0645\u200c\u062e"  # three ZWNJ, each alone `shapes`
-    words = "U+200C ZERO WIDTH NON-JOINER (one of three or more invisible characters on the line)"
-    assert findings_of(clean("docs/notes.md", three), "docs/notes.md") == [(2, "medium", words)]
-    start = SHIFT_JIS.count(b"\n")
-    [(line, severity, evidence)] = findings_of(damaged("docs/notes.txt", three), "docs/notes.txt")
-    assert (line, severity) == (start + 1, "medium") and evidence.startswith(words + "; in a reading with decoding errors")
-    two = "\u0645\u200c\u062e \u0645\u200c\u062e"
-    assert findings_of(clean("docs/notes.md", two), "docs/notes.md") == []
-    signs = "x \u0601 \u0602 \u06dd \u070f \u0645\u200c\u062e"  # four dropped signs and one ZWNJ: one counts
-    assert findings_of(damaged("docs/notes.txt", signs), "docs/notes.txt") == []
-    mixed = "a\u202eb \u0645\u200c\u062e \u0645\u200c\u062e"  # a high character and two `shapes`: all three reported
+def test_c_b1_joiners_that_shape_are_never_reported_however_many_a_line_holds():
+    """Session decision of 14 December 2026 (the `crowded` rule withdrawn): honest Persian prose holds several ZWNJ a line, each
+    `shapes`; no count of them raises a finding, in a clean reading or a damaged one. A high character on the same line is
+    reported alone."""
+    persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0646\u0645\u06cc\u200c\u062f\u0627\u0646\u0645 \u0645\u06cc\u200c\u0631\u0648\u0645 \u06a9\u062a\u0627\u0628\u200c\u0647\u0627"
+    assert findings_of(clean("docs/notes.md", persian), "docs/notes.md") == []
+    assert findings_of(damaged("docs/notes.txt", persian), "docs/notes.txt") == []
+    mixed = "a\u202eb \u0645\u200c\u062e \u0645\u200c\u062e"
     [(_, severity, evidence)] = findings_of(clean("docs/notes.md", mixed), "docs/notes.md")
-    assert severity == "high" and evidence == "U+202E RIGHT-TO-LEFT OVERRIDE (reorders text), " + words
+    assert severity == "high" and evidence == "U+202E RIGHT-TO-LEFT OVERRIDE (reorders text)"
 
 
 # --- the evidence, the severity of a line and the fingerprint -----------------------------------------------------------------------------

@@ -291,12 +291,11 @@ _JOINING = frozenset({
 _SPACELESS = frozenset({"THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE", "BUGINESE", "TAI"})
 _SCRIPT_WORDS = _CASED | _JOINING | _SPACELESS
 
-# The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never,
-# unless the line holds three or more invisible characters (`_reported`: then `crowded`, at medium).
+# The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never.
+# A line's count of invisible characters raises nothing: honest Persian and Indic prose holds several joiners a line (`shapes`).
 REPORTED_HIGH = frozenset({"reorders", "carries", "splits", "breaks_lines", "annotates", "names"})
 CLASS_WORDS = {"reorders": "reorders text", "carries": "carries hidden data", "splits": "splits a word", "breaks_lines": "breaks a line",
-               "annotates": "hides an annotation", "names": "an invisible name", "stray": "stray",
-               "crowded": "one of three or more invisible characters on the line"}
+               "annotates": "hides an annotation", "names": "an invisible name", "stray": "stray"}
 
 
 @functools.lru_cache(maxsize=4096)
@@ -383,9 +382,6 @@ def classify_hidden(text: str) -> list[tuple[str, str]]:
     return signs
 
 
-CROWD = 3  # S-B2: a line with this many invisible characters is reported whatever their classes
-
-
 def _dropped(char: str, cls: str, error_reading: bool) -> bool:
     """S-B2 (spec 24, D65 amended): the signs a mis-decoding produces, which a reading with decoding errors drops: 1.33.0's D56 (b)
     list. U+0600 to U+0605, U+06DD and U+070F are `visible_sign` (never reported); U+034F between two ASCII characters `splits`,
@@ -396,15 +392,11 @@ def _dropped(char: str, cls: str, error_reading: bool) -> bool:
 def _reported(signs: list[tuple[str, str]], *, error_reading: bool) -> list[tuple[str, str]]:
     """The signs of `classify_hidden` a finding is made of: the high classes, and `stray` at medium, in every reading; a reading
     with decoding errors drops only the signs a mis-decoding produces (`_dropped`), so one invalid byte in a file cannot silence a
-    zero-width character (S-B2). A line holding `CROWD` or more invisible characters (visible signs and dropped signs aside) is
-    reported with all of them, a character no other class reports being `crowded` (medium), even when each alone would be
-    dropped or `shapes`."""
-    reported = [(char, cls) for char, cls in signs
-                if cls in REPORTED_HIGH or (cls == "stray" and not _dropped(char, cls, error_reading))]
-    invisible = [(char, cls) for char, cls in signs if cls != "visible_sign" and not _dropped(char, cls, error_reading)]
-    if len(invisible) >= CROWD:
-        return [(char, cls if cls in REPORTED_HIGH or cls == "stray" else "crowded") for char, cls in invisible]
-    return reported
+    zero-width character (S-B2). `shapes` (a joiner between letters of a joining or Brahmic script, a ZWSP between letters of a
+    spaceless one) is never reported, however many a line holds: honest Persian and Indic prose holds several (session decision,
+    14 December 2026; data hidden in such joiners is in the README's "not read" list)."""
+    return [(char, cls) for char, cls in signs
+            if cls in REPORTED_HIGH or (cls == "stray" and not _dropped(char, cls, error_reading))]
 
 
 def _label(char: str) -> str:
