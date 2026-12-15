@@ -83,7 +83,7 @@ PY_STREAM_CONSTANTS = {"subprocess.PIPE": "PIPE", "subprocess.DEVNULL": "DEVNULL
 JS_WRITE = frozenset(("Bun.write", "Deno.writeTextFile", "Deno.writeFile"))
 JS_SEND_FUNCS = frozenset(("axios.post", "axios.put", "axios.patch", "navigator.sendBeacon", "axios"))
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
-SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh"))
+SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh", "mksh"))
 # the names `_form_of` can read a whole form from (a command whose name the reader cannot resolve is tried under each word)
 _FORM_NAMES = frozenset(("printenv", "env", "export", "declare", "typeset", "set", "compgen"))
 FILTERS = frozenset(("grep", "rg", "findstr", "Select-String"))
@@ -1796,6 +1796,24 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
 # --- shell ---------------------------------------------------------------------------------------------------------------------
 
+# A shell fed its script on standard input (spec 5.2): the option walk of a shell runner. Short letters that take no value, the
+# letters that take the next word, the long options with and without a value; anything else is read as standard input (fail closed).
+_STDIN_FLAGS = frozenset("abefhiklmnprstuvxBCDEHILPTZ")
+_STDIN_VALUE_LETTERS = frozenset("oO")
+_STDIN_LONG_FLAGS = frozenset(("norc", "noprofile", "login", "posix", "restricted", "verbose", "debugger", "dump-strings",
+                               "dump-po-strings", "noediting", "nolineediting", "pretty-print", "no-rcs", "no-profile"))
+_STDIN_LONG_VALUES = frozenset(("rcfile", "init-file"))
+_STDIN_OPERANDS = frozenset(("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"))
+_HEREDOC_ESCAPE = re.compile(r"\\([$`\\\n])")  # what an unquoted heredoc resolves: `\$`, `` \` ``, `\\` and `\<newline>`
+_ECHO_OPTIONS = re.compile(r"-[neE]+")
+_PRINTF_PARTS = re.compile(r"(%%|%[sb])")
+
+
+def _has_expansion(node: Any) -> bool:
+    """Whether a double-quoted string holds an expansion or a substitution (anything but its text and escapes)."""
+    return any(kid.type not in ('"', "string_content", "escape_sequence") for kid in node.children)
+
+
 class ShellAdapter(_Metered, textlink.Adapter):
     """The bash tree (also zsh, ksh and `sh` text, and every fenced shell block, Makefile recipe and Dockerfile `RUN`)."""
 
@@ -2085,6 +2103,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
             literal = " ".join(w for w in cmd.words if w is not None) if all(w is not None for w in cmd.words) else None
         if literal is not None:
             self._nest(node, literal, state)
+        else:  # spec 5.2: the script comes on standard input, from a literal producer or a literal process substitution
+            for script in self._script_texts(node, cmd, c_option):
+                self._nest(node, script, state)
         if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
         if self._net_terminal(state):  # N6: the text opened fd 1 on the network (`exec 1<>/dev/tcp/...`): the terminal is the peer
@@ -2104,6 +2125,246 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.doubtful.add((node.start_byte, node.end_byte))
         if state in ("captured", "piped"):
             self.streams[(node.start_byte, node.end_byte)] = Streams("captured", self._err)
+
+    # -- spec 5.2: a shell fed its script on standard input
+    def _script_texts(self, node: Any, cmd: Cmd, c_option: int | None) -> list[str]:
+        """The literal scripts a command hands to a shell that the reader can read (spec 5.2), each read one level as `sh -c` is: the
+        text of a heredoc or a here-string on a shell runner, the literal output of the producer piped into it, a literal process
+        substitution it or `source` is given, and the literal output of the `$(P)` of `eval "$(P)"` and `sh -c "$(P)"`. A script that
+        is not literal (a file, `curl -s URL`, a variable) is not read here and not claimed."""
+        self._tick()
+        name = cmd.name
+        if name == "eval":
+            return self._substituted(cmd.args[0], True) if len(cmd.args) == 1 else []
+        if name in ("source", "."):
+            return self._process_texts(cmd.args[0]) if cmd.args else []
+        if name not in SHELL_COMMAND_RUNNERS:
+            return []
+        if c_option is not None:  # `-c "$(P)"`
+            return self._substituted(cmd.args[c_option + 1], False) if c_option + 1 < len(cmd.args) else []
+        kind, index = self._stdin_walk(cmd.words, cmd.args)
+        if kind == "operand":
+            return self._process_texts(cmd.args[index]) if index < len(cmd.args) else []
+        redirect = self._stdin_redirect(node)
+        if redirect is not None:
+            text = self._redirect_text(redirect)
+            return [] if text is None else [text]
+        previous = self._previous_stage(node)
+        return self._produced(previous) if previous is not None else []
+
+    @staticmethod
+    def _stdin_walk(words: list[str | None], args: list[Any]) -> tuple[str, int]:
+        """`("stdin", index)` when the runner reads its script from standard input, `("operand", index)` when the first operand
+        (the script file or a process substitution) is at `index`: the options are walked as the shell walks them, an option that
+        is not known or a word that cannot be resolved before the operands reads standard input (spec 5.2)."""
+        index, count, positional = 0, len(words), False
+        while index < count:
+            word = words[index]
+            if word is None:
+                if args[index].type == "process_substitution":
+                    break
+                return "stdin", index
+            if word == "--":
+                index += 1
+                break
+            if word == "-" or len(word) < 2 or word[0] not in "-+":
+                break
+            if word.startswith("--"):
+                option, equals, _value = word[2:].partition("=")
+                if option in _STDIN_LONG_VALUES:
+                    index += 1 if equals else 2
+                elif option in _STDIN_LONG_FLAGS:
+                    index += 1
+                else:
+                    return "stdin", index
+                continue
+            needs = 0
+            for letter in word[1:]:
+                if letter in _STDIN_VALUE_LETTERS:
+                    needs += 1
+                elif letter in _STDIN_FLAGS:
+                    positional = positional or (letter == "s" and word[0] == "-")
+                else:
+                    return "stdin", index
+            index += 1 + needs
+        if positional or index >= count:
+            return "stdin", index
+        if words[index] in _STDIN_OPERANDS:
+            return "stdin", index
+        return "operand", index
+
+    def _stdin_redirect(self, node: Any) -> Any | None:
+        """The redirect that decides what the command reads on standard input: the last of its heredocs, here-strings and `<` files
+        (a `<` file is data, so its node stands for "not literal"). A heredoc is attached to the statement that holds the command
+        (the tree puts it on the `redirected_statement`, on the last stage when the body is a pipeline)."""
+        found = [kid for kid in node.children if kid.type in ("herestring_redirect", "file_redirect")]
+        parent = node.parent
+        if parent is not None and parent.type == "pipeline":
+            holder = parent.parent
+            stages = [kid for kid in parent.children if kid.is_named]
+            if holder is not None and holder.type == "redirected_statement" and stages and stages[-1].id == node.id:
+                found += [kid for kid in holder.children if kid.type in ("heredoc_redirect", "file_redirect")]
+        elif parent is not None and parent.type == "redirected_statement":
+            found += [kid for kid in parent.children if kid.type in ("heredoc_redirect", "file_redirect")]
+        chosen = None
+        for kid in sorted(found, key=lambda each: each.start_byte):
+            if kid.type == "file_redirect":
+                match = re.match(r"\s*(\d*)\s*<(?!<)", textread.text(kid))
+                if match is None or match.group(1) not in ("", "0"):
+                    continue  # an output redirect, or an input redirect of another descriptor
+            elif any(sub.type == "file_descriptor" and textread.text(sub) != "0" for sub in kid.children):
+                continue
+            chosen = kid
+        return chosen
+
+    def _redirect_text(self, redirect: Any) -> str | None:
+        """The text a heredoc or a here-string gives (spec 5.2); None for a `<` file or a form the reader cannot take."""
+        if redirect.type == "heredoc_redirect":
+            body = next((kid for kid in redirect.children if kid.type == "heredoc_body"), None)
+            start = next((kid for kid in redirect.children if kid.type == "heredoc_start"), None)
+            if start is None:
+                return None
+            text = textread.text(body) if body is not None else ""
+            if any(kid.type == "<<-" for kid in redirect.children):  # `<<-` strips the leading tabs of every line
+                text = "\n".join(line.lstrip("\t") for line in text.split("\n"))
+            if any(letter in textread.text(start) for letter in "'\"\\"):
+                return text  # a quoted delimiter: as written
+            return _HEREDOC_ESCAPE.sub(lambda match: "" if match.group(1) == "\n" else match.group(1), text)
+        if redirect.type == "herestring_redirect":
+            words = [kid for kid in redirect.children if kid.is_named and kid.type != "file_descriptor"]
+            if len(words) != 1:
+                return None
+            word = words[0]
+            if word.type == "string" and _has_expansion(word):
+                parts = ["" if kid.type == '"' else textread._dq_unescape(textread.text(kid)) if kid.type in ("string_content", "escape_sequence")
+                         else textread.text(kid) for kid in word.children]
+                return "".join(parts) + "\n"
+            value = textread.sh_value(word)
+            return (textread.text(word) if value is None else value) + "\n"
+        return None
+
+    def _previous_stage(self, node: Any) -> Any | None:
+        """The stage that feeds the standard input of `node` through a pipe: the stage before it in its pipeline, and, for the first
+        stage the tree puts after a heredoc (`cat <<EOF | bash`), the command that holds the heredoc."""
+        current = node
+        for _ in range(64):
+            self._tick()
+            parent = current.parent
+            if parent is None:
+                return None
+            if parent.type == "pipeline":
+                stages = [kid for kid in parent.children if kid.is_named]
+                position = next((i for i, kid in enumerate(stages) if kid.id == current.id), 0)
+                if position > 0:
+                    return self._last_stage(stages[position - 1])
+                current = parent
+                continue
+            if parent.type == "heredoc_redirect" and parent.parent is not None and parent.parent.type == "redirected_statement":
+                body = parent.parent.child_by_field_name("body")
+                return None if body is None else self._last_stage(body)
+            return None
+        return None
+
+    @staticmethod
+    def _last_stage(stage: Any) -> Any:
+        while stage.type == "pipeline":
+            named = [kid for kid in stage.children if kid.is_named]
+            if not named:
+                break
+            stage = named[-1]
+        return stage
+
+    def _produced(self, stage: Any) -> list[str]:
+        """The literal text a stage writes to standard output (spec 5.2): `echo` and `printf` of literal words, `cat` of a heredoc or a
+        here-string (or of the literal stage before it). Alternatives are given where `echo` of a backslash differs between shells
+        (bash keeps it, dash resolves it): both are read. An empty list is a text the reader does not know."""
+        self._tick()
+        stage = self._last_stage(stage)
+        command = stage
+        if stage.type == "redirected_statement":
+            command = stage.child_by_field_name("body")
+            for kid in stage.children:
+                if kid.type == "file_redirect" and not re.match(r"\s*2\s*>", textread.text(kid)):
+                    return []  # the output of the command goes elsewhere
+            if command is None:
+                return []
+            command = self._last_stage(command)
+        if command.type != "command":
+            return []
+        cmd = self.command(command)
+        if cmd is None or cmd.unknown or cmd.name is None or any(word is None for word in cmd.words):
+            return []
+        words: list[str] = [word for word in cmd.words if word is not None]
+        if cmd.name == "echo":
+            newline = True
+            while words and _ECHO_OPTIONS.fullmatch(words[0]):
+                newline = newline and "n" not in words[0]
+                escapes = "e" in words[0] and not words[0].endswith("E")
+                words = words[1:]
+                if escapes:
+                    return [textread.ansi_c(" ".join(words)) + ("\n" if newline else "")]
+            text = " ".join(words) + ("\n" if newline else "")
+            return [text, textread.ansi_c(text)] if "\\" in text else [text]
+        if cmd.name == "printf":
+            if words and words[0] == "--":
+                words = words[1:]
+            return [] if not words or words[0].startswith("-") else self._printf(words[0], words[1:])
+        if cmd.name == "cat" and all(word == "-" for word in words):
+            redirect = self._stdin_redirect(command)
+            if redirect is not None:
+                text = self._redirect_text(redirect)
+                return [] if text is None else [text]
+            previous = self._previous_stage(command)
+            return self._produced(previous) if previous is not None else []
+        return []
+
+    @staticmethod
+    def _printf(format_: str, arguments: list[str]) -> list[str]:
+        """The output of `printf` whose format holds only literal text, `%%`, `%s` and `%b` (no other conversion is literal)."""
+        parts = _PRINTF_PARTS.split(format_)
+        if any("%" in part for part in parts[::2]):
+            return []
+        slots = sum(1 for part in parts[1::2] if part != "%%")
+        rounds = 1 if slots == 0 else max(1, -(-len(arguments) // slots))
+        out, taken = [], 0
+        for _ in range(rounds):
+            for position, part in enumerate(parts):
+                if position % 2 == 0:
+                    out.append(textread.ansi_c(part))
+                elif part == "%%":
+                    out.append("%")
+                else:
+                    value = arguments[taken] if taken < len(arguments) else ""
+                    taken += 1
+                    out.append(value if part == "%s" else textread.ansi_c(value))
+        return ["".join(out)]
+
+    def _substituted(self, argument: Any, split: bool) -> list[str]:
+        """The literal output of the `$(P)` that is the whole of an argument: `"$(P)"`, or `$(P)` (as `eval` joins its words)."""
+        substitution = argument
+        if argument.type == "string":
+            inner = [kid for kid in argument.children if kid.type != '"']
+            if len(inner) != 1:
+                return []
+            substitution = inner[0]
+        elif not split:
+            return []
+        if substitution.type != "command_substitution":
+            return []
+        stages = [kid for kid in substitution.children if kid.is_named]
+        if len(stages) != 1:
+            return []
+        out = [text.rstrip("\n") for text in self._produced(stages[0])]
+        if argument.type != "string":
+            out = [" ".join(text.split()) for text in out]
+        return out
+
+    def _process_texts(self, argument: Any) -> list[str]:
+        """The literal output of a process substitution `<(P)` (spec 5.2); any other command is remote or unknown text."""
+        if argument.type != "process_substitution" or not textread.text(argument).startswith("<("):
+            return []
+        stages = [kid for kid in argument.children if kid.is_named]
+        return self._produced(stages[0]) if len(stages) == 1 else []
 
     def _opaque(self, node: Any, cmd: Cmd) -> None:
         """A command whose name the reader cannot resolve: behind a wrapper option it does not know (`sudo --zzz ...`, r0:F2), or
@@ -2135,6 +2396,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.forms.append(Form(node, "whole", None, "an environment read behind a name the scanner cannot resolve", uncertain=True))
         if literal is not None:
             self._nest(node, literal, state, doubtful=True)
+        else:
+            for index, word in enumerate(words):  # a runner behind a name or an option the reader does not know (spec 5.2, fail closed)
+                if word is not None and textread.base_name(word) in SHELL_COMMAND_RUNNERS:
+                    rest = Cmd(node, textread.base_name(word), cmd.args[index + 1:], words[index + 1:], cmd.wrapper)
+                    for script in self._script_texts(node, rest, None):
+                        self._nest(node, script, state, doubtful=True)
+                    break
         names = {textread.base_name(w) for w in words if w is not None and not w.startswith("-")}
         if state == "print" or (state == "stderr" and self._err == "print") or names & SHELL_PRINT:
             self.sinks.append(DoubtfulSink(node, "print", cmd.wrapper))
