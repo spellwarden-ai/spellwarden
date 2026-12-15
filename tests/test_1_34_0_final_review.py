@@ -136,3 +136,14 @@ def test_F2_one_statement_with_many_commands_or_many_sending_lines_is_read_in_li
 def test_a_valued_runner_flag_as_the_last_word_is_read_and_never_raises(flag):
     found = findings({"scripts/x.sh": f"uv run {flag}\n" + SEND})
     assert ("scripts/x.sh", 2, "SW-SKL-008", "critical") in found
+
+
+# --- census: a package-source variable assigned nothing -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", ["PIP_INDEX_URL=", "export PIP_INDEX_URL=", "PIP_INDEX_URL= pip install x", "UV_INDEX_URL=",
+                                  "GOFLAGS=", "NPM_CONFIG_REGISTRY=", "readonly PIP_EXTRA_INDEX_URL="])
+def test_a_package_source_variable_assigned_nothing_reads_as_the_empty_string_and_never_raises(line):
+    found = findings({"scripts/x.sh": f"{line}\n" + SEND})
+    assert ("scripts/x.sh", 2, "SW-SKL-008", "critical") in found
+    quoted = line.replace("=", '=""', 1)
+    assert found == findings({"scripts/x.sh": f"{quoted}\n" + SEND})

@@ -849,7 +849,8 @@ class _Reader:
                 name = textread.text(node.child_by_field_name("name")) if node.child_by_field_name("name") is not None else ""
                 parent = node.parent
                 if ENV_SOURCES.match(name) or name.upper() in ENV_INTEGRITY or name.upper() in ("GOFLAGS", *CONFIG_REDIRECTS):
-                    value = textread.sh_value(node.child_by_field_name("value"), resolver(node.start_byte))
+                    held = node.child_by_field_name("value")  # `PIP_INDEX_URL=` has no value child: the empty word
+                    value = textread.sh_value(held, resolver(node.start_byte)) if held is not None else ""
                     why = _env_why(name, value, self.sources, self.accepted, parent is not None and parent.type == "command")
                     if why is not None:
                         self.report(source.path, line, text, why)
