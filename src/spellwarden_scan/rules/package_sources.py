@@ -836,10 +836,14 @@ class _Reader:
                     and node.child_by_field_name("value") is not None:
                 assignments.append((node.end_byte, textread.text(node.child_by_field_name("name")), node.child_by_field_name("value")))
 
+        by_name: dict[str, list[tuple[int, Any]]] = {}  # the assignments of one name in order: a lookup reads those, not every assignment of the text
+        for end, held, node in assignments:
+            by_name.setdefault(held, []).append((end, node))
+
         def resolver(position: int) -> textread.Resolver:
             def value(name: str) -> str | None:
-                for end, held, node in reversed(assignments):
-                    if held == name and end <= position:
+                for end, node in reversed(by_name.get(name, ())):
+                    if end <= position:
                         return textread.sh_value(node)
                 return None
             return value

@@ -682,3 +682,26 @@ def test_a_heredoc_body_the_reading_did_not_emit_stays_instruction_rows_of_the_f
     lines = {number for number, _ in _lines(body, "Dockerfile")}
     assert 6 in lines
     assert 4 in lines  # the body row read as an instruction (1.34.0): another interpreter's body is no shell script, nothing is hidden
+
+
+# --- final review: the cost of a make file of many `$(shell ...)` assignments is linear -------------------------------------------------
+
+def _shell_heavy(count: int) -> str:
+    return "".join(f"V{n} := $(shell echo $(A{n}) $(B{n}))\n" for n in range(count)) + f"all:\n\t{SEND}\n"
+
+
+def _detect_time(text: str) -> float:
+    best = float("inf")
+    for _ in range(3):
+        package = _package({"Makefile": text})
+        started = time.perf_counter()
+        list(growth_skl_040.detect(package))
+        list(growth_skl_039.detect(package))
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def test_the_cost_of_a_make_file_of_shell_calls_is_linear():
+    small, large = _detect_time(_shell_heavy(1000)), _detect_time(_shell_heavy(4000))
+    assert large <= 8 * small + 0.5  # four times the lines, never more than eight times the time
+    assert (302, "Us") in _lines(_shell_heavy(300))
