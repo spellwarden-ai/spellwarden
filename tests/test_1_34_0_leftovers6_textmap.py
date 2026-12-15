@@ -5,6 +5,7 @@ SW-SKL-039 reports one medium finding at most, the strongest, and SW-SKL-040 eac
 with no other marker, makes its lines certain recipe lines (E1), beside the doubtful readings."""
 from __future__ import annotations
 
+import os
 import time
 
 from conftest import make_package
@@ -32,6 +33,9 @@ def _skl_040(text: str) -> list[int]:
     return [f.location.line for f in growth_skl_040.detect(_package(text))]
 
 
+LIMIT = 2.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # these inputs take under 0.1 s here
+
+
 def _timed(text: str) -> tuple[float, list[textmap.Source]]:
     started = time.monotonic()
     found = textmap.sources(_package(text))
@@ -45,7 +49,7 @@ def test_T1_a_line_of_open_expansions_after_a_target_is_read_in_linear_time():
         started = time.monotonic()
         assert textmap._MAKE_UNSURE.search(text) == "long"   # above LINE_MAX: unsure, never searched
         elapsed, found = _timed(text)
-        assert time.monotonic() - started < 1.0 and elapsed < 1.0
+        assert time.monotonic() - started < LIMIT and elapsed < LIMIT
         assert any(source.doubtful for source in found)   # an unsure file: its other lines are read as doubtful
 
 
@@ -54,7 +58,7 @@ def test_T1_lines_just_below_the_limit_are_searched_in_linear_time():
         text = (line + "\n") * 100
         started = time.monotonic()
         assert textmap._MAKE_UNSURE.search(text) is None
-        assert time.monotonic() - started < 1.0, line[:10]
+        assert time.monotonic() - started < LIMIT, line[:10]
 
 
 def test_T1_a_long_chain_of_continued_computed_names_is_read_in_linear_time():
@@ -62,7 +66,7 @@ def test_T1_a_long_chain_of_continued_computed_names_is_read_in_linear_time():
     started = time.monotonic()
     assert textmap._MAKE_UNSURE.search(text) is None
     assert textmap._MAKE_UNSURE.search(text + " = 1\n") == "computed"   # the name goes on over every backslash-newline to its `=`
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - started < LIMIT
 
 
 def test_T1_a_two_megabyte_ordinary_makefile_is_read_in_linear_time():
@@ -70,7 +74,7 @@ def test_T1_a_two_megabyte_ordinary_makefile_is_read_in_linear_time():
                    f"\t  echo ok\n\n" for i in range(25000))[:2_000_000]
     started = time.monotonic()
     assert textmap._MAKE_UNSURE.search(text) is None
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - started < LIMIT
 
 
 def test_T1_the_markers_are_the_ones_the_regex_found():
