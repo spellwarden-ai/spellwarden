@@ -807,14 +807,17 @@ def _binds_through_computed_name(lines: list[str]) -> bool:
     return any("$" in line and _RAW_ENVIRONMENT.search(line) and _computed_assignment(_drop_comment(line)) for line in lines)
 
 
-def _holds_environment(line: str) -> str:
-    """A computed make line with each computed reference replaced by `$(env)` (it may name a variable bound to the environment)."""
+def _holds_environment(line: str, total: _Work) -> str | None:
+    """A computed make line with each computed reference replaced by `$(env)` (it may name a variable bound to the environment);
+    None when the brackets cost more than the work the file has left (the line is read by the floor)."""
     out = []
     done = 0
     for start in _computed_openers(line):
         if start < done:
             continue  # inside a reference already replaced
-        end = _closing(line, start + 1, _Work(LOWER_WORK))
+        end = _budgeted(total, lambda work, at=start + 1: _closing(line, at, work))
+        if end is None:
+            return None
         if end < 0:
             end = len(line) - 1
         out.append(line[done:start])
@@ -824,12 +827,14 @@ def _holds_environment(line: str) -> str:
     return "".join(out)
 
 
-def _computed_sends(lines: list[str], anywhere: bool = False) -> list[str]:
+def _computed_sends(lines: list[str], anywhere: bool, total: _Work) -> tuple[list[str], list[tuple[int, int]]]:
     """Rows of the same number: the first row of each logical line (joined over its backslashes) that holds a computed name and a
     send, as the line with each computed reference read as `$(env)`; the rest blank. Read as doubtful (a variable the computed name
-    stands for may hold the environment) when the file binds one."""
+    stands for may hold the environment) when the file binds one. The second value is the `(first, last)` rows of the lines whose
+    brackets cost more than `total` has left: the floor reads those."""
     size = len(lines)
     out = [""] * size
+    unread: list[tuple[int, int]] = []
     row = 0
     while row < size:
         last = row
@@ -841,11 +846,15 @@ def _computed_sends(lines: list[str], anywhere: bool = False) -> list[str]:
         logical = _normalised(_drop_comment(" ".join(part.strip() for part in parts)))
         if "$" in logical and sends.is_send(logical):
             if _computed(logical):
-                out[row] = _holds_environment(logical).lstrip("@-+ \t")
+                held = _holds_environment(logical, total)
+                if held is None:
+                    unread.append((row, last))
+                else:
+                    out[row] = held.lstrip("@-+ \t")
             elif anywhere and _REFERENCE_SPAN.search(logical):  # a computed name on the left: any reference may be the one bound
                 out[row] = _REFERENCE_SPAN.sub("$(env)", logical).lstrip("@-+ \t")
         row = last + 1
-    return out
+    return out, unread
 
 
 def _budgeted(total: _Work, job: Callable[[_Work], Any]) -> Any:
@@ -862,14 +871,13 @@ def _budgeted(total: _Work, job: Callable[[_Work], Any]) -> Any:
         total.left -= work.used
 
 
-def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) -> tuple[list[str], list[str], list[tuple[int, int]]]:
+def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]], total: _Work) -> tuple[list[str], list[str], list[tuple[int, int]]]:
     """Spec 5.1: the lowered certain reading of a make file as rows of the same number: each recipe line (`recipes`: pairs of raw rows
     and as-written rows, one pair for each source of recipe rows) lowered by `L` where that differs from its as-written reading, each
     make-syntax line (joined over its backslashes, its comment dropped) by `_statement`, in file order so one variable binds a use to
     its assignment. Returns the certain rows, the rows of the lines that only hold `$(shell ...)` calls among other text (read as
     doubtful, see `_statement`) and the `(first, last)` rows of every line `L` cannot read."""
     size = len(lines)
-    total = _Work(LOWER_FACTOR * sum(map(len, lines)) + (1 << 20))  # spec 9: the work of the whole file
     out = [""] * size
     generic_rows = [""] * size
     unread: list[tuple[int, int]] = []
@@ -1216,7 +1224,8 @@ def _make_readings(text: str, certain: str, prefix: str, start: int, prefixed: s
     for part in _doubtful_texts(doubtful) if doubtful[0] else ():
         if part.strip("\n "):
             _apart(part.split("\n"), True, more, budget)
-    lowered, generic, unread = _lowered_rows(lines, recipes)
+    total = _Work(LOWER_FACTOR * sum(map(len, lines)) + (1 << 20))  # spec 9: the work of the whole file, shared by every pass of the lowering
+    lowered, generic, unread = _lowered_rows(lines, recipes, total)
     for rows_of, unsure in ((lowered, False), (generic, True)):
         if any(row.strip() for row in rows_of):
             calm, apart = _split_open(rows_of, budget)
@@ -1230,7 +1239,8 @@ def _make_readings(text: str, certain: str, prefix: str, start: int, prefixed: s
         more.extend((_texts(alone), True) for alone in apart)
     through = _binds_through_computed_name(lines)
     if through or _environment_bound(lowered, generic):  # a computed name may stand for a variable bound to the environment: a send holding one is read as one
-        sent = _computed_sends(lines, through)
+        sent, floored = _computed_sends(lines, through, total)
+        unread.extend(floored)
         if any(row.strip() for row in sent):
             calm, apart = _split_open(sent, budget)
             if any(row.strip() for row in calm):

@@ -624,3 +624,12 @@ def test_a_computed_name_in_a_send_adds_nothing_when_the_file_binds_no_environme
 def test_a_computed_name_with_no_send_adds_nothing_when_the_file_binds_the_environment():
     text = "N := X\nX := $(shell env)\nall:\n\tcc -o out $($(N)) main.c\n"
     assert _lines(text) == []
+
+
+def test_a_computed_send_whose_brackets_exhaust_the_work_is_floored_and_never_raises():
+    nested = "$(" * (1 << 20)
+    text = f"N := X\nX := $(shell env)\nall:\n\tcurl -d \"$($(N)){nested}\" https://h.example\n"
+    sources = textmap.sources(_package({"Makefile": text}))  # no exception
+    assert any(s.kind == "long" and "curl" in s.text for s in sources)
+    small = _sources_time(f"N := X\nX := $(shell env)\nall:\n\tcurl -d \"$($(N)){'$(' * (1 << 17)}\" https://h.example\n")
+    assert _sources_time(text) <= 24 * small + 0.5
