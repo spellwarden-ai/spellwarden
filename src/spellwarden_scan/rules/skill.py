@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 
-from spellwarden_scan.evidence import bounded_evidence, code_point_names, excerpt, fingerprint
+from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
@@ -1645,12 +1645,19 @@ def _skl_008(package: Package) -> Iterator[Finding]:
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
     sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
         if _as_written(package) else {}
+    shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
         words = sent.get((path, number))
         if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
-        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True,
-                       evidence=None if words is None else f"{words} {text}")
+        if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
+            masked = shown.get(text)
+            if masked is None:
+                masked = shown[text] = bounded_evidence(text)
+            evidence = masked if words is None else f"{words} {masked}"
+        else:
+            evidence = None if words is None else f"{words} {text}"
+        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------

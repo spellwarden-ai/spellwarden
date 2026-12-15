@@ -832,10 +832,19 @@ class _Reader:
                 return None
             return value
 
+        headers: dict[int, str] = {}  # a unit's header text, once per unit: a statement holds many commands (review F2a)
+        units: dict = {}
+
+        def header(node: Any) -> str:
+            unit = textread.unit_of("bash", node, units)
+            found = headers.get(unit.id)
+            if found is None:
+                found = headers[unit.id] = environment.header_text(unit)
+            return found
+
         for node in textread.descendants(root, meter=source.meter, path=source.path):
             line = nested_line or source.line(node)
-            text = environment.header_text(textread.unit_of("bash", node)) if node.type in ("command", "variable_assignment",
-                                                                                           "declaration_command") else ""
+            text = header(node) if node.type in ("command", "variable_assignment", "declaration_command") else ""
             if node.type == "variable_assignment":
                 name = textread.text(node.child_by_field_name("name")) if node.child_by_field_name("name") is not None else ""
                 parent = node.parent
