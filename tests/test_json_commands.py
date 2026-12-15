@@ -134,6 +134,16 @@ def test_direct_a_refused_file_with_an_escaped_hooks_key_is_read_by_the_floor():
     assert _039(_direct(_package({"x/any.json": text}))) == [("x/any.json", 1, "reason Us")]
 
 
+def test_direct_the_evidence_names_the_kind_of_string():
+    package = _direct(_package({"package.json": '{"scripts":{"postinstall":"' + SEND + '","test":"env > e"}}'}))
+    evidence = [f.evidence for f in growth_skl_039.detect(package)]
+    assert evidence and all("npm install-time script postinstall; npm script test: " in e for e in evidence)
+    hook = [f.evidence for f in growth_skl_039.detect(_direct(_package({"h.json": json.dumps(HOOK)})))]
+    assert "agent hook PreToolUse: " in hook[0]
+    plain = [f.evidence for f in growth_skl_039.detect(_package({"a.sh": SEND + "\n"}))]
+    assert plain and ": " in plain[0] and "npm" not in plain[0] and "hook" not in plain[0]
+
+
 def test_direct_a_package_source_form_is_read_as_anywhere_else():
     package = _direct(_package({"package.json": '{"scripts":{"postinstall":"npm config set registry https://mirror.corp.example.io/"}}'}))
     found = list(growth_skl_040.detect(package))
