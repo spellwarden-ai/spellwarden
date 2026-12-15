@@ -51,6 +51,8 @@ def test_F1_a_redirect_whose_descriptor_tree_sitter_recovers_empty_is_read_and_n
     "env | rg -q CI\n",
     "env | wc -l\n",
     "env | sort | wc -l\n",
+    "env | sort -u -k 1,1 | uniq -c | head -n 5 | wc -l\n",
+    "env | grep -v PATH | tail -3 | grep -c x\n",
 ])
 def test_F4_a_last_stage_that_prints_none_of_its_lines_takes_the_form_out(text):
     assert occurrences({"scripts/x.sh": text}) == [], text
@@ -75,6 +77,10 @@ def test_F4_a_make_recipe_with_a_quiet_grep_gives_no_finding():
     "env | sort -uo /tmp/e | grep -c x\n",
     "env | sort --output=/tmp/e | wc -l\n",
     "env | uniq - /tmp/e | wc -l\n",
+    "env | sort --out=/tmp/e | wc -l\n",                  # an abbreviated long option
+    "env | sort --compress-program=sh -S 1 | wc -l\n",
+    "env | uniq -- - /tmp/e | wc -l\n",
+    "env | cat - /tmp/x | wc -l\n",
 ])
 def test_F4_a_stage_on_the_way_or_an_option_the_reader_cannot_place_keeps_the_form(text):
     assert occurrences({"scripts/x.sh": text}) != [], text

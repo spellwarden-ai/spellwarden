@@ -115,6 +115,55 @@ QUIET_STAGES = {
 }
 
 
+# `quiet_stage`: the options a line keeper between the form and the quiet stage may have, a closed list (an allowlist, so an
+# abbreviated long option such as `--out=F`, `-o`, `--compress-program` or a second operand is no proof). Per program: its short
+# letters with no value, its short letters that take a value, its long options with no value, its long options with a value.
+KEEPER_OPTIONS = {
+    "sort": ("bdfghinMRrsuVz", "kt", {"--ignore-leading-blanks", "--dictionary-order", "--ignore-case", "--general-numeric-sort",
+                                       "--human-numeric-sort", "--ignore-nonprinting", "--month-sort", "--numeric-sort",
+                                       "--random-sort", "--reverse", "--version-sort", "--stable", "--unique",
+                                       "--zero-terminated"}, {"--key", "--field-separator"}),
+    "uniq": ("cdDiuz", "fsw", {"--count", "--repeated", "--ignore-case", "--unique", "--zero-terminated"},
+             {"--skip-fields", "--skip-chars", "--check-chars"}),
+    "cat": ("AbeEnstTuv", "", {"--show-all", "--number-nonblank", "--show-ends", "--number", "--squeeze-blank", "--show-tabs",
+                               "--show-nonprinting"}, set()),
+    "head": ("qvz", "nc", {"--quiet", "--silent", "--verbose", "--zero-terminated"}, {"--lines", "--bytes"}),
+    "tail": ("qvz", "nc", {"--quiet", "--silent", "--verbose", "--zero-terminated"}, {"--lines", "--bytes"}),
+}
+
+
+def _passes_lines(name: str, words: list[str]) -> bool:
+    """`quiet_stage`: whether a line keeper's words are all on its closed list, with no operand but `-` (stdin): then it only
+    passes the lines on. `--`, an option off the list or a file operand is no proof."""
+    if name not in KEEPER_OPTIONS:
+        return False
+    plain, valued, plain_long, valued_long = KEEPER_OPTIONS[name]
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "-":
+            continue
+        if word.startswith("--"):
+            option = word.split("=", 1)[0]
+            if option in valued_long:
+                index += 0 if "=" in word else 1
+            elif option not in plain_long or "=" in word:
+                return False
+        elif word.startswith("-") and len(word) > 1:
+            if name in ("head", "tail") and word[1:].isdigit():
+                continue  # `head -5`
+            for position, letter in enumerate(word[1:], 1):
+                if letter in valued:
+                    index += 0 if position < len(word) - 1 else 1
+                    break
+                if letter not in plain:
+                    return False
+        else:
+            return False  # a file operand (or `uniq IN OUT`'s OUT)
+    return True
+
+
 def _silent_words(name: str, words: list[str]) -> bool:
     """`quiet_stage`: whether these words of `name` (a key of QUIET_STAGES) prove that it prints none of the lines it reads. `wc`
     prints counts whatever its options are, so for it the options need only be its own; `grep` and `rg` need a silencing option
@@ -2365,7 +2414,11 @@ class ShellAdapter(_Metered, textlink.Adapter):
         if self._silent(stages[-1]) and self._keep_lines(stages[stages.index(form.node) + 1:-1]):
             # the form's lines end in the last stage; only a sink on the way could receive them, and none stands there
             on_the_way = {stage.id for stage in stages[stages.index(form.node):-1]}
-            if not any(node.id in on_the_way for node in (sink.node, *textread.ancestors(sink.node))):
+            middle = {stage.id for stage in stages[stages.index(form.node) + 1:-1]}
+            # a line keeper on the way that the reader counts as a print (`head`, `tail`, `cat`) prints into the pipe, not out:
+            # its words are on the closed list (`_keep_lines`), so it has no redirect or file of its own
+            piped_print = sink.kind == "print" and sink.node.id in middle
+            if piped_print or not any(node.id in on_the_way for node in (sink.node, *textread.ancestors(sink.node))):
                 return drop("quiet_stage")
         if stages.index(form.node) != len(stages) - 2 or stages[-1] != sink.node:
             return None
@@ -2380,12 +2433,8 @@ class ShellAdapter(_Metered, textlink.Adapter):
             if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown \
                     or self._by_path(stage) or any(word is None for word in cmd.words):
                 return False
-            words: list[str] = cmd.words  # type: ignore[assignment]
-            if cmd.name == "sort" and any(w == "-o" or w.startswith("--output") or w.startswith("--files0-from")
-                                          or (w.startswith("-") and not w.startswith("--") and "o" in w[1:]) for w in words):
-                return False  # `sort -o FILE` writes the lines to a file
-            if cmd.name == "uniq" and len([w for w in words if w == "-" or not w.startswith("-")]) > 1:
-                return False  # `uniq IN OUT` writes them to OUT
+            if cmd.name != "grep" and not _passes_lines(cmd.name, cmd.words):  # type: ignore[arg-type]
+                return False  # grep writes nothing; the others only with the options of their closed list
         return True
 
     def _silent(self, stage: Any) -> bool:
