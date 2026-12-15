@@ -3,8 +3,9 @@
 with no tree (PowerShell, batch, Ruby) and for a unit the parser could not read. `occurrences(package)` is the one answer, kept in
 `package.shared`: SW-SKL-039 reports the print and write occurrences and the unproven ones, SW-SKL-008 the sends.
 
-Reasons (spec 4, 3.4): `E1` a whole environment form linked to a print or write (high); `U` a form that cannot be proven dropped or
-linked, in a source with no send (medium); `Us` the same where the source also sends (medium). Pure; every walk is iterative and
+Reasons (spec 4, 3.4): `E1` a whole environment form linked to a print or write; `U` a form that cannot be proven dropped or
+linked, in a source with no send; `Us` the same where the source also sends. The severities are SW-SKL-039's (`REASON_SEVERITY`
+there): since 1.34.0 U and Us are low and E1 is withdrawn into them (D92), so this module still tells E1 apart. Pure; every walk is iterative and
 ticks the scan's meter through `textread.descendants`."""
 from __future__ import annotations
 
@@ -194,7 +195,6 @@ def _silent_words(name: str, words: list[str]) -> bool:
                 elif letter not in other_letters:
                     return False
     return quiet
-_REASONS = {"E1": "high", "U": "medium", "Us": "medium"}
 # a redirect's target as the shell opens it: the names of a standard stream (opened at the time of the redirect, so they are the
 # stream as it stands then), and an opening on the network (a descriptor opened that way, `exec 3<>/dev/tcp/HOST/PORT`)
 _STREAM_NAMES = {"/dev/stdin": 0, "/dev/stdout": 1, "/dev/stderr": 2}

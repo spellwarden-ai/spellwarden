@@ -235,7 +235,7 @@
         "agreement": 0.929936,
         "items": 157
       },
-      "candidate_commit": "84324fceef170ddeede09f892abe50308f3c3560",
+      "candidate_commit": "4383e074a25ecb70c071d4739dfd2af0fa3d9804",
       "frame": {
         "collected": "2026-12-13",
         "components": 3251,
@@ -377,7 +377,7 @@
         "agreement": 1.0,
         "items": 50
       },
-      "candidate_commit": "84324fceef170ddeede09f892abe50308f3c3560",
+      "candidate_commit": "4383e074a25ecb70c071d4739dfd2af0fa3d9804",
       "frame": {
         "collected": "2026-12-14",
         "components": 550,
