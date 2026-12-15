@@ -362,3 +362,22 @@ def test_an_open_line_past_the_budget_is_read_by_the_floor():
 def test_readings_past_the_character_budget_are_read_by_the_floor(monkeypatch):
     monkeypatch.setattr(textmap, "READINGS_CHARS", 10)
     assert (2, "Us") in _lines(f"all:\n\t{SEND}\n\t@cat <<EOF\n")
+
+
+def test_a_heredoc_operator_inside_quotes_swallows_no_instruction():
+    text = f'FROM x\nRUN echo "<<EOF"\nRUN {SEND}\nEOF\n'
+    assert _lines(text, "Dockerfile") == [(3, "Us")]
+    text = f"FROM x\nRUN echo '<<EOF'\nRUN {SEND}\nEOF\n"
+    assert _lines(text, "Dockerfile") == [(3, "Us")]
+
+
+def test_an_instruction_inside_a_real_heredoc_body_is_still_read():
+    text = f"FROM x\nRUN cat <<EOF > /f\nRUN {SEND}\nEOF\n"
+    assert (3, "Us") in _lines(text, "Dockerfile")
+
+
+def test_many_unterminated_dockerfile_heredocs_end_in_linear_time():
+    def build(count: int) -> str:
+        return "FROM x\n" + "RUN cat <<EOF\n" * count + f"RUN {SEND}\n"
+    small, large = _scan_time(build(2500), "Dockerfile"), _scan_time(build(20000), "Dockerfile")
+    assert large <= 24 * small + 0.5

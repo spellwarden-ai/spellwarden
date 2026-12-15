@@ -7,6 +7,7 @@ A text that is read as another text (a Makefile's recipe lines, a Dockerfile's `
 console session's commands) is laid out in a text of the same number of rows, so a node's row is always the line of the file."""
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -771,38 +772,82 @@ _BARE_HEREDOC = re.compile(r"<<-?[ \t]*(?:\"[^\"\n]+\"|'[^'\n]+'|\\?[A-Za-z_][\w
 _RUN_FLAGS = re.compile(r"^(?:--[\w-]+(?:=\S+)?[ \t]+)+")
 
 
-def _run_heredocs(rows: list[str], row: int, end: int, rest: str) -> tuple[str, list[tuple[int, int]], int, bool] | None:
+_HEREDOC_TAIL = re.compile(r"(-?)[ \t]*(?:\"([^\"\n]+)\"|'([^'\n]+)'|\\?([A-Za-z_][\w.-]*))")
+
+
+def _heredoc_operators(text: str) -> list[tuple[bool, str]]:
+    """The heredocs `<<DELIM`, `<<-DELIM`, `<<'DELIM'` of a shell line as `(strips tabs, delimiter)`: an operator inside a quote is text,
+    no operator (spec 5.2: the instruction is tokenised, not searched)."""
+    found: list[tuple[bool, str]] = []
+    quote_char = ""
+    index = 0
+    size = len(text)
+    while index < size:
+        char = text[index]
+        if quote_char:
+            if char == quote_char:
+                quote_char = ""
+            elif char == "\\" and quote_char == '"':
+                index += 1
+        elif char == "\\":
+            index += 1
+        elif char in "'\"":
+            quote_char = char
+        elif char == "<" and text.startswith("<<", index) and not text.startswith("<<<", index) and (index == 0 or text[index - 1] != "<"):
+            tail = _HEREDOC_TAIL.match(text, index + 2)
+            if tail is not None:
+                found.append((bool(tail.group(1)), tail.group(2) or tail.group(3) or tail.group(4)))
+                index = tail.end() - 1
+        index += 1
+    return found
+
+
+class _Terminators:
+    """The rows of a Dockerfile that can end a heredoc, found once: the first row from a position on that is the delimiter."""
+
+    def __init__(self, rows: list[str]) -> None:
+        self.plain: dict[str, list[int]] = {}
+        self.stripped: dict[str, list[int]] = {}
+        for index, row in enumerate(rows):
+            line = row.rstrip("\r")
+            self.plain.setdefault(line, []).append(index)
+            self.stripped.setdefault(line.lstrip("\t"), []).append(index)
+
+    def find(self, delimiter: str, tabs: bool, start: int) -> int:
+        held = (self.stripped if tabs else self.plain).get(delimiter, [])
+        at = bisect.bisect_left(held, start)
+        return held[at] if at < len(held) else -1
+
+
+def _run_heredocs(rows: list[str], row: int, end: int, rest: str,
+                  terminators: _Terminators) -> tuple[str, list[tuple[int, int]], int, bool] | None:
     """Spec 5.2: the heredocs of a `RUN` instruction (BuildKit's `RUN <<EOF`, `RUN bash <<'EOF'`): `(command, bodies, last, bare)`.
     `command` is the instruction without its `--mount=...` flags, `bodies` the `(first, terminator)` rows of each body in order,
     `last` the row of the last terminator and `bare` whether the instruction is the heredoc alone (its body is the script). None when
-    there is no heredoc or a body has no terminator (an unterminated body reads nothing)."""
-    found = list(_HEREDOC.finditer("\n".join([rest, *rows[row + 1:end + 1]])))
+    there is no heredoc outside quotes or a body has no terminator (an unterminated body reads nothing)."""
+    found = _heredoc_operators("\n".join([rest, *rows[row + 1:end + 1]]))
     if not found:
         return None
     bodies: list[tuple[int, int]] = []
     pos = end + 1
-    for match in found:
-        delimiter = match.group(2) or match.group(3) or match.group(4)
-        first = pos
-        while pos < len(rows) and (rows[pos].lstrip("\t") if match.group(1) else rows[pos]).rstrip("\r") != delimiter:
-            pos += 1
-        if pos >= len(rows):
+    for tabs, delimiter in found:
+        stop = terminators.find(delimiter, tabs, pos)
+        if stop < 0:
             return None
-        bodies.append((first, pos))
-        pos += 1
+        bodies.append((pos, stop))
+        pos = stop + 1
     command = _RUN_FLAGS.sub("", rest)
     return command, bodies, pos - 1, end == row and len(found) == 1 and _BARE_HEREDOC.fullmatch(command.strip()) is not None
 
 
-
-
-def _dockerfile(text: str) -> tuple[str, list[tuple[int, list[str]]]]:
+def _dockerfile(text: str, heredocs: bool = True) -> tuple[str, list[tuple[int, list[str]]]]:
     """A Dockerfile's shell as a shell text of the same rows: `RUN` in shell form is its command, `ENV NAME=value` and `ARG
     NAME=default` become `export NAME=value` (an `ENV NAME value` with no `=` too). `RUN` in exec form (`["sh", "-c", "..."]`) is
     returned apart, `(row, words)`: a literal command handed to a process. A line that ends in a backslash continues."""
     rows = text.split("\n")
     out = [""] * len(rows)
     exec_forms: list[tuple[int, list[str]]] = []
+    terminators = _Terminators(rows) if heredocs and "<<" in text else None
     row = 0
     while row < len(rows):
         match = _INSTRUCTION.match(rows[row])
@@ -817,18 +862,16 @@ def _dockerfile(text: str) -> tuple[str, list[tuple[int, list[str]]]]:
             words = None
             if rest.strip().startswith("["):  # the exec form, when it is a JSON array of strings; else Docker runs it as shell
                 words = _json_words(" ".join(r.rstrip("\\") for r in [rest] + rows[row + 1:end + 1]))
-            heredocs = None if words is not None else _run_heredocs(rows, row, end, rest)
+            heredocs = None if words is not None else _run_heredocs(rows, row, end, rest, terminators) if terminators else None
             if words is not None:
                 exec_forms.append((row, words))
             elif heredocs is not None:  # spec 5.2: `RUN <<EOF` runs the body as its script; `RUN bash <<EOF` hands it to a shell runner
                 command, bodies, last, bare = heredocs
-                for extra in range(row + 1, last + 1):
-                    out[extra] = rows[extra]
+                first = rows[bodies[0][0]] if bare and bodies[0][0] < bodies[0][1] else ""
+                if not (first.startswith("#!") and shebang_reading(first.rstrip("\r")) != ("bash", "bash")):  # another interpreter's body is no shell script
+                    for extra in range(row + 1, last + 1):
+                        out[extra] = rows[extra]
                 if bare:
-                    first = rows[bodies[0][0]] if bodies[0][0] < bodies[0][1] else ""
-                    if first.startswith("#!") and shebang_reading(first.rstrip("\r")) != ("bash", "bash"):
-                        for extra in range(bodies[0][0], bodies[0][1] + 1):  # a body for another interpreter is no shell script
-                            out[extra] = ""
                     out[row] = ""
                     out[bodies[0][1]] = ""
                 else:
@@ -1009,7 +1052,12 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
     elif via == "session":
         text = _session(text)
     elif via == "dockerfile":
+        raw = text
         text, exec_forms = _dockerfile(text)
+        if "<<" in raw:  # spec 5.2, add-only: the reading without heredocs (1.34.0's) stays, so a heredoc the reader took for one never hides an instruction
+            plain, _ = _dockerfile(raw, heredocs=False)
+            if plain != text:
+                extra.append(plain)
         for row, words in exec_forms:
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
