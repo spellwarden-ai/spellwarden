@@ -1,5 +1,6 @@
-"""The current release is 1.34.0, which adds SW-SKL-039 (the whole environment printed, written or sent) and SW-SKL-040 (the package
-source changed), both low as measured (rules version 2026.12.8, 74 rules); 1.33.0 added SW-SKL-041 (bytecode) and SW-SKL-042 (disguised archives, documents carrying
+"""The current release is 1.35.0, which closes reading gaps of the text reading model (make files, Dockerfile and stdin shells,
+JavaScript environment loops, JSON command strings) with no rule added (rules version 2026.12.9, 74 rules); 1.34.0 added SW-SKL-039 (the whole environment printed, written or sent) and SW-SKL-040 (the package
+source changed), both low as measured; 1.33.0 added SW-SKL-041 (bytecode) and SW-SKL-042 (disguised archives, documents carrying
 scripts) (rules version 2026.12.7, 72 rules); in 1.32.0 a finding of a line on the shipped list of reviewed lines is accepted by default (rules
 version 2026.12.6, 70 rules: every change to the list raises the rules version); in 1.31.1 a scan with `--osv` or `--osv-db` names each manifest of an ecosystem the lookup does not
 read (Go, Rust, Ruby, PHP, Maven and Gradle, NuGet, Swift, Dart, Elixir, Deno, Conda) in a notice and the lookup is incomplete, never
@@ -50,9 +51,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.34.0"
+    assert __version__ == "1.35.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.8"
+    assert RULES_VERSION == "2026.12.9"
     assert len(RuleSet.baseline()) == 74
 
 
