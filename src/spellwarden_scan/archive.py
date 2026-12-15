@@ -16,7 +16,10 @@ from dataclasses import dataclass
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _CHUNK = 65536
 # what a corrupt or unsupported entry stream raises while it is opened or read; every one is `bad_zip`
-_STREAM_ERRORS = (zipfile.BadZipFile, RuntimeError, EOFError, ValueError, OSError, zlib.error, lzma.LZMAError)
+# Python 3.14 reads Zstandard members (its `zipfile` holds `compression.zstd` as `zstd`), and a corrupt one raises its own error,
+# which is no other stream error's subclass; up to 3.13 such a member is an unsupported method (`NotImplementedError`)
+_ZstdError = getattr(getattr(zipfile, "zstd", None), "ZstdError", zlib.error)
+_STREAM_ERRORS = (zipfile.BadZipFile, RuntimeError, EOFError, ValueError, OSError, zlib.error, lzma.LZMAError, _ZstdError)
 # P6-10 spec 7.4.1, D10 (1.23.0): the four bytes that open a central directory header; `zipfile` builds one entry per header
 _CENTRAL_HEADER = b"PK\x01\x02"
 # P6-10 spec 7.2.2, D8 (1.23.0): the most bytes a symbolic link entry's target text may hold, declared and real

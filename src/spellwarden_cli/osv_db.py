@@ -37,6 +37,10 @@ from spellwarden_scan.version import __version__
 
 from spellwarden_cli import escape, net
 
+# Python 3.14 reads Zstandard members (its `zipfile` holds `compression.zstd` as `zstd`), and a corrupt one raises its own error,
+# which is no other stream error's subclass; up to 3.13 such a member is an unsupported method (`NotImplementedError`)
+_ZstdError = getattr(getattr(zipfile, "zstd", None), "ZstdError", zlib.error)
+
 DATABASE = "osv.sqlite"
 FORMAT = "1"
 ECOSYSTEMS = ("npm", "PyPI")
@@ -163,7 +167,7 @@ def _import(ecosystem: str, archive_path: Path, database: sqlite3.Connection) ->
             try:
                 with archive.open(info) as stream:
                     data = stream.read(ENTRY_MAX + 1)
-            except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, EOFError, zlib.error):
+            except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, EOFError, zlib.error, _ZstdError):
                 raise DownloadFailed(f"{ecosystem}: an entry of the archive does not read (damaged or not checked by its CRC)"
                                      ) from None
             total += len(data)
