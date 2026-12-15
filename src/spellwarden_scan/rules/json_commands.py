@@ -51,9 +51,27 @@ def label(package: Package, path: str, line: int) -> str:
     return "; ".join(labels) + ": " if labels else ""
 
 
+_JOINERS = ("&&", "||", "|", ";", "&", "(", "{", "then", "do", "else", "elif", "!")
+
+
+def _one_row(text: str) -> str:
+    """A command string in one row, so that every finding of it is on the line of its key (a row of a longer text would land on the
+    lines after it): a backslash-newline is removed, a newline after an operator or a keyword that goes on is a blank, any other
+    newline is `; `."""
+    text = text.replace("\r\n", "\n").replace("\\\n", "")
+    if "\n" not in text:
+        return text
+    rows = text.split("\n")
+    out = rows[0]
+    for row in rows[1:]:
+        before = out.rstrip()
+        out += (" " if before.endswith(_JOINERS) or not before else "; ") + row
+    return out
+
+
 def _unit(path: str, text: str, line: int, meter: Meter | None) -> Iterator[textmap.Source]:
     """One command string as a `bash` unit, through the long-line floor as every other text."""
-    text, long_lines = textmap._without_long_lines(text)
+    text, long_lines = textmap._without_long_lines(_one_row(text))
     yield textmap.Source(path, "bash", "bash", text, line, meter, "json")
     for row, found in long_lines:
         yield textmap.Source(path, "floor", "long", found, line + row, meter, "json")
@@ -76,7 +94,7 @@ def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
                 except ValueError:
                     pass
             if "env" in body:
-                yield textmap.Source(unit.path, "floor", "long", body, number, meter, "json")
+                yield textmap.Source(unit.path, "floor", "long", _one_row(body), number, meter, "json")
 
 
 def _parse(unit: TextFile, meter: Meter | None) -> Any:
