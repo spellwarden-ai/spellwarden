@@ -1,0 +1,205 @@
+{
+ "body": {
+  "report": {
+   "as_of": "2026-12-14",
+   "connected": {
+    "credential": "oidc",
+    "org": {
+     "name": "Acme",
+     "slug": "acme"
+    },
+    "pins": [
+     {
+      "command_identity": "cmd:npx @sw-fixture/fs@1.0.0 args=30e5d80a3d7f00845d4fbe621e8dec27",
+      "item": ".mcp.json#s000",
+      "launch_identity": "cmd:npx @sw-fixture/fs@1.0.0",
+      "pin": {
+       "definitions": {
+        "tools": [
+         [
+          "tool:read_file",
+          "c2160621de68c0b3d1306471500497a53365c237a59f913fddaf6178578f7a60"
+         ]
+        ]
+       },
+       "format": 2,
+       "items": {
+        "instructions": [
+         [
+          "instructions",
+          "f8037d6fbe8dc669836f2aa5dcf04a8da88cad15fc53e30419e4529214819d4d"
+         ]
+        ],
+        "tools": [
+         [
+          "tool:read_file",
+          "10eb32c116e2cc8ea6c119fab30619abd6692f70df15cbcd1fe8fa09ecb8bcff"
+         ]
+        ]
+       },
+       "kind": "mcp-tools",
+       "kinds": {
+        "instructions": "c2af038f3dce17e90c115454af6351cd3d00c87d7f3a66eeceaca356c8f26653",
+        "tools": "5a27b6a7bd91c8f28e756ab5dc0b1532133e3ecc74bd1297d317e5995f5d5221"
+       },
+       "path": ".mcp.json#s000"
+      }
+     },
+     {
+      "command_identity": "cmd:npx @sw-fixture/fs@1.0.0 args=30e5d80a3d7f00845d4fbe621e8dec27",
+      "item": ".mcp.json#s001",
+      "launch_identity": "cmd:npx @sw-fixture/fs@1.0.0",
+      "pin": {
+       "definitions": {
+        "tools": [
+         [
+          "tool:read_file",
+          "c2160621de68c0b3d1306471500497a53365c237a59f913fddaf6178578f7a60"
+         ]
+        ]
+       },
+       "format": 2,
+       "items": {
+        "instructions": [
+         [
+          "instructions",
+          "f8037d6fbe8dc669836f2aa5dcf04a8da88cad15fc53e30419e4529214819d4d"
+         ]
+        ],
+        "tools": [
+         [
+          "tool:read_file",
+          "10eb32c116e2cc8ea6c119fab30619abd6692f70df15cbcd1fe8fa09ecb8bcff"
+         ]
+        ]
+       },
+       "kind": "mcp-tools",
+       "kinds": {
+        "instructions": "c2af038f3dce17e90c115454af6351cd3d00c87d7f3a66eeceaca356c8f26653",
+        "tools": "5a27b6a7bd91c8f28e756ab5dc0b1532133e3ecc74bd1297d317e5995f5d5221"
+       },
+       "path": ".mcp.json#s001"
+      }
+     }
+    ],
+    "policy": {},
+    "registry": null,
+    "run": {}
+   },
+   "dependencies": {
+    "checked": 1,
+    "complete": true,
+    "database": {
+     "npm": "2026-12-13T21:00:00Z"
+    },
+    "files": 1,
+    "lookup": "offline",
+    "not_checked": 0,
+    "packages": 1
+   },
+   "errors": [],
+   "exit_code": 1,
+   "fail_on": "high",
+   "findings": [
+    {
+     "baseline": null,
+     "evidence": "curl | sh",
+     "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+     "item": "skills/deploy",
+     "location": {
+      "line": 2,
+      "path": "skills/deploy/run.sh"
+     },
+     "malicious_indicator": false,
+     "rule_id": "SW-SKL-007",
+     "severity": "high",
+     "suppressed": false,
+     "title": "Remote script piped to a shell"
+    },
+    {
+     "advisory": {
+      "aliases": [
+       "CVE-2099-0001"
+      ],
+      "cvss_vector": null,
+      "ecosystem": "npm",
+      "fixed": "1.2.1",
+      "id": "GHSA-sw00-test-0001",
+      "lookup": "offline",
+      "modified": "2099-01-01T00:00:00Z",
+      "package": "sw-fixture-left",
+      "severity_source": "database",
+      "summary": "Fictitious flaw",
+      "url": "https://osv.dev/vulnerability/GHSA-sw00-test-0001",
+      "version": "1.2.0"
+     },
+     "baseline": null,
+     "evidence": "sw-fixture-left 1.2.0 (npm): GHSA-sw00-test-0001 Fictitious flaw; fixed in 1.2.1",
+     "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+     "item": "package-lock.json",
+     "location": {
+      "line": 7,
+      "path": "package-lock.json"
+     },
+     "malicious_indicator": false,
+     "rule_id": "SW-DEP-001",
+     "severity": "high",
+     "suppressed": false,
+     "title": "Dependency with a known vulnerability"
+    }
+   ],
+   "items": [],
+   "lock": {
+    "added": [],
+    "changed": [],
+    "removed": [],
+    "status": "ok"
+   },
+   "notices": [
+    {
+     "code": "file_too_large",
+     "message": "docs/big.md is over the limit",
+     "path": "docs/big.md"
+    }
+   ],
+   "probes": [],
+   "rules_version": "2026.12.7",
+   "scanner_version": "1.34.0",
+   "schema": 1,
+   "upload_truncated": 0,
+   "upload_truncated_fields": [
+    "pins"
+   ]
+  },
+  "run": {
+   "default_branch": "main",
+   "event": "push",
+   "head_ref": null,
+   "head_sha": null,
+   "idempotency_key": "https://github.com/acme/tools/actions/runs/9#scan#1",
+   "kind": "default_branch",
+   "provider": "github",
+   "ref_name": "main",
+   "repository": {
+    "identity": "github:github.com/acme/tools",
+    "scope": "",
+    "url": "https://github.com/acme/tools",
+    "visibility": "private"
+   },
+   "request_number": null,
+   "run_url": "https://github.com/acme/tools/actions/runs/9",
+   "sha": "1111111111111111111111111111111111111111"
+  },
+  "schema": 1
+ },
+ "name": "1.34.0-pins-cut",
+ "server": {
+  "accepted": true,
+  "notice": {
+   "code": "pin_not_stored",
+   "reason": "truncated"
+  },
+  "pins": "keep",
+  "sw_dep": "stored"
+ }
+}

@@ -27,6 +27,11 @@ labelled units, too few for a precision figure, released only because the owner 
 quoted in `owner_decision` with its date, which names the reason's severity). The rule's `severity` is the worst released
 reason's.
 
+Engine 1.34.0 (text reading model spec 14.2; D60 as amended, D51): the reasons of `FLOOR_REASONS` (U and Us of SW-SKL-039, U of
+SW-SKL-040) are never withdrawn, because D51 says never silent. Below the medium bar, or with fewer than `MIN_LABELLED` labelled
+units, they are `measured` at `low`; at or above it they are medium, never high (`floor_severity`). `low` is the severity of a
+floor reason only.
+
 Run `python benchmarks/measured_sets.py render` to write the README block from the record, and `render --check` to compare."""
 from __future__ import annotations
 
@@ -46,7 +51,9 @@ README_START, README_END = "<!-- measured-sets:start -->", "<!-- measured-sets:e
 # The rules of this item that are released only with a record that says `measured` (P6-9 spec 8.6).
 PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002",
                  # 1.33.0 (skill recall spec 11.3, owner decision D49): released only with a record that says `measured`
-                 "SW-SKL-041", "SW-SKL-042")
+                 "SW-SKL-041", "SW-SKL-042",
+                 # 1.34.0 (text reading model spec 14.2, 14.4): the two text rules, measured reason by reason
+                 "SW-SKL-039", "SW-SKL-040")
 STATUSES = ("pending", "measured", "verified", "withdrawn")  # `verified`: the rules of STRUCTURAL_RULES only (spec 11.3)
 REASONS = ("g0_failed", "precision_below_bar", "not_assessable")
 WHOLE_FRAME_REASONS = ("precision_below_bar", "not_assessable")  # a set below the band is withdrawn on its split record
@@ -57,7 +64,7 @@ ORACLE_SEVERITY_WORDS = {"SW-DEP-001": "per advisory", "SW-DEP-002": "critical (
 # Every oracle record says in its limits what its precision is (spec 5.13): agreement with OSV.dev's matcher, not truth.
 ORACLE_LIMIT = "Precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data."
 VERSIONS = (1, 2)  # of the file; version 2 adds `superseded`
-SEVERITIES = ("medium", "high")
+SEVERITIES = ("low", "medium", "high")  # `low`: a reason of FLOOR_REASONS only (D60)
 MAX_STRING = 300
 G0_UNITS, G0_COMPONENTS = 60, 20  # the count gate of the spec's section 8.1
 WHOLE_FRAME_G0 = (20, 10)  # the least count of a whole-frame set (spec 8.1a): flagged units, components; from 60 and 20 on, split
@@ -71,13 +78,20 @@ TOLERANCE = 0.0005  # a value differs when it differs in the third decimal
 # Engine 1.33.0 (skill recall spec 11.2, 11.3): the rules measured reason by reason, their reasons, and the words of each reason
 # (owner decision D49: SW-SKL-039 and SW-SKL-040, labelled by models, join with their own spec in 1.34.0)
 REASON_RULES = {
+    "SW-SKL-039": ("E1", "U", "Us"),
+    "SW-SKL-040": ("U",),  # R1p, R1c, R1, R2 to R5 were withdrawn before 1.34.0 (D49), so the rule ships with U only
     "SW-SKL-041": ("A", "B", "C", "D"),
     "SW-SKL-042": ("a", "b", "c1", "c2"),  # c3 is evidence on another reason only, never a finding (spec 8.2)
 }
 # D35: when R1p or R1c has fewer than 20 labelled units the two are scored together as R1, and the record holds R1 for both
 R1_FALLBACK: dict[str, tuple[str, tuple[str, ...]]] = {}  # SW-SKL-040's in 1.34.0 (D49)
 STRUCTURAL_RULES = ("SW-SKL-041", "SW-SKL-042")  # measured by a census with an independent oracle (spec 11.3)
+# Engine 1.34.0 (text reading model spec 14.2; D60 as amended, D51 never silent): the reasons that are never withdrawn. Below the
+# medium bar or below MIN_LABELLED labelled units they are measured at low; above it medium, never high.
+FLOOR_REASONS = {"SW-SKL-039": ("U", "Us"), "SW-SKL-040": ("U",)}
 REASON_WORDS = {
+    "SW-SKL-039": {"E1": "linked to a print or write", "U": "unproven", "Us": "unproven, in a file that sends"},
+    "SW-SKL-040": {"U": "unproven source"},
     "SW-SKL-041": {"A": "unchecked cache", "B": "loadable, divergent", "C": "loadable", "D": "sourceless"},
     "SW-SKL-042": {"a": "disguised", "b": "hidden", "c1": "undeclared runnable member", "c2": "declared member that is a script"},
 }
@@ -98,6 +112,9 @@ SET_WORDS = {
     # engine 1.33.0 (skill recall spec 11.2, 11.3)
     "SW-SKL-041": "compiled Python files of public skill packages, with their packages",
     "SW-SKL-042": "containers and document- or archive-named files of public skill packages",
+    # engine 1.34.0 (text reading model spec 14.1): the frames of the two text rules, unit kind `skill`, one unit a text file
+    "SW-SKL-039": "text files of public skill packages",
+    "SW-SKL-040": "text files of public skill packages",
 }
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -129,6 +146,11 @@ KINDS = ("skill", "command_agent", "instruction", "tool", "mcp-config", "setting
          # file
          "bytecode", "container")
 TUNING_ROUNDS = (1, 2, 3)  # at most three rounds (spec 8.8)
+# Engine 1.34.0 (text reading model spec 14.2): the rules whose split reasons may hold `rounds` 0, with positive and benign 0:
+# no tuning round was run, the tuning half was never labelled; such a record says so in its limits with UNTUNED_LIMIT
+UNTUNED_RULES = ("SW-SKL-039", "SW-SKL-040")
+UNTUNED_LIMIT = ("No tuning round was run: the rule was frozen at the release build before labelling and scored on the holdout "
+                 "half once.")
 _PENDING = {"status", "set", "limits"}
 _SPLIT_ONLY, _WHOLE_ONLY = {"split", "tuning", "holdout"}, {"scored"}
 _MEASURED = {  # by design; recall and the planted catch may be null (an oracle record's recall may not)
@@ -169,7 +191,8 @@ def reason_severity(counts: Mapping) -> str | None:
     """`high`, `medium` or None for the scored units of one reason (skill recall spec 11.2, D11c): high when the share of the
     labelled units that are true by label 1 and `harmful_or_unexplained` by label 2 meets the high bar, `cannot_tell` units left
     out of both its numerator and its denominator; else medium when the share true by label 1 meets the medium bar; None, which
-    withdraws the reason, otherwise and for fewer than `MIN_LABELLED` units labelled true or false."""
+    withdraws the reason, otherwise and for fewer than `MIN_LABELLED` units labelled true or false (a reason of `FLOOR_REASONS`
+    is measured at low instead: `floor_severity`)."""
     labelled = counts["true"] + counts["false"]
     if labelled < MIN_LABELLED:
         return None
@@ -182,10 +205,25 @@ def reason_severity(counts: Mapping) -> str | None:
     return None
 
 
+def floor_severity(counts: Mapping) -> str:
+    """The severity of a reason of `FLOOR_REASONS` (text reading model spec 14.2, D60 as amended): `low` exactly when
+    `reason_severity` gives None (below the medium bar, or fewer than `MIN_LABELLED` labelled units), else medium; never high
+    and never withdrawn."""
+    return "low" if reason_severity(counts) is None else "medium"
+
+
+def is_floor(rule_id: str, reason: str) -> bool:
+    """Whether `reason` of `rule_id` is a floor reason (D60): never withdrawn, measured at low below the medium bar."""
+    return reason in FLOOR_REASONS.get(rule_id, ())
+
+
+_ORDER = ("high", "medium", "low")  # worst first
+
+
 def worst(severities) -> str | None:
-    """The worst of `severities` (high before medium), None for none."""
+    """The worst of `severities` (high, then medium, then low), None for none."""
     found = set(severities)
-    return next((severity for severity in ("high", "medium") if severity in found), None)
+    return next((severity for severity in _ORDER if severity in found), None)
 
 
 def released_reasons(record: Mapping) -> dict[str, Mapping]:
@@ -549,13 +587,23 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
     problems = []
     for name in sorted(set(block) & set(_REASON_SHAPES)):
         problems += _block_problems(where, name, block[name], _REASON_SHAPES[name])
+    floor = is_floor(rule_id, reason)
     if "severity" in block and block["severity"] not in SEVERITIES:
         problems.append(f"{where}: severity is not one of {', '.join(SEVERITIES)}")
+    elif block.get("severity") == "low" and not floor:
+        problems.append(f"{where}: low is the severity of a reason of FLOOR_REASONS only (D60)")
+    if status == "withdrawn" and floor:
+        problems.append(f"{where}: a reason of FLOOR_REASONS is never withdrawn: below the medium bar it is measured at low "
+                        "(D60)")
     if status == "withdrawn" and block.get("reason") not in REASONS:
         problems.append(f"{where}: reason is not one of {', '.join(REASONS)}")
     tuning = block.get("tuning")
-    if isinstance(tuning, Mapping) and tuning.get("rounds") not in TUNING_ROUNDS:
-        problems.append(f"{where}: tuning.rounds is not one of {', '.join(map(str, TUNING_ROUNDS))}")
+    untuned = isinstance(tuning, Mapping) and tuning.get("rounds") == 0 and rule_id in UNTUNED_RULES
+    if untuned and (tuning.get("positive") != 0 or tuning.get("benign") != 0):
+        problems.append(f"{where}: tuning.rounds 0 means the tuning half was never labelled, so positive and benign are 0")
+    elif isinstance(tuning, Mapping) and not untuned and tuning.get("rounds") not in TUNING_ROUNDS:
+        problems.append(f"{where}: tuning.rounds is not one of {', '.join(map(str, TUNING_ROUNDS))}"
+                        + (" (0 for a rule of UNTUNED_RULES only)" if tuning.get("rounds") == 0 else ""))
     if problems:
         return problems
     g0 = block.get("g0")
@@ -591,7 +639,7 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
         for key, want in zip(("value", "low", "high"), expected, strict=True):
             if abs(block[name][key] - want) > TOLERANCE:
                 problems.append(f"{where}: {name}.{key} is {block[name][key]} and the counts give {want:.3f}")
-    severity = reason_severity(counts)
+    severity = floor_severity(counts) if floor else reason_severity(counts)
     if status == "measured" and severity is None:
         problems.append(f"{where}: the scored units do not meet the bar for medium, so the reason is not released")
     elif status == "measured" and block["severity"] != severity:
@@ -631,6 +679,10 @@ def _reason_record_problems(rule_id: str, record: Mapping, status: str) -> list[
         problems.append(f"{rule_id}: limits is not a list of sentences")
     elif sentence not in limits:
         problems.append(f"{rule_id}: the limits of this record hold the sentence {sentence!r}")
+    elif UNTUNED_LIMIT not in limits and isinstance(record.get("reasons"), Mapping) and any(
+            isinstance(block, Mapping) and isinstance(block.get("tuning"), Mapping) and block["tuning"].get("rounds") == 0
+            for block in record["reasons"].values()):
+        problems.append(f"{rule_id}: a record with a reason of tuning.rounds 0 holds the sentence {UNTUNED_LIMIT!r}")
     for key, pattern in (("frozen_sha256", _SHA256), ("candidate_commit", _COMMIT)):
         if key in record and (not isinstance(record[key], str) or pattern.fullmatch(record[key]) is None):
             problems.append(f"{rule_id}: {key} is not a hash")
@@ -854,7 +906,8 @@ def severity_cell(rule_id: str, record: Mapping) -> str:
             groups.setdefault(block["severity"], []).append(REASON_WORDS[rule_id][name])
     if not groups:
         return top
-    return top + " (" + "; ".join(f"{', '.join(words)}: {severity}" for severity, words in groups.items()) + ")"
+    ordered = sorted(groups.items(), key=lambda item: _ORDER.index(item[0]) if item[0] in _ORDER else len(_ORDER))
+    return top + " (" + "; ".join(f"{', '.join(words)}: {severity}" for severity, words in ordered) + ")"
 
 
 def _verified_text(record: Mapping, found: int) -> str:
@@ -892,11 +945,18 @@ def _reason_line(rule_id: str, record: Mapping, reason: str) -> str:
         decision = record["owner_decision"]
         return (f"{rule_id} reason {label}: {block['severity']}, verified by the owner's decision of {decision['date']}: "
                 f"{_verified_text(record, counts['true'])}.")
-    line = (f"{rule_id} reason {label}: {block['severity']}, precision {_range(block['precision'])}, true and harmful "
-            f"or unexplained {_range(block['harmful'])}, over {counts['flagged']} flagged units scored on the "
-            f"{_reason_scope(block)}")
+    severity = block["severity"]
+    if severity == "low":  # a floor reason below the medium bar (D60): kept, never withdrawn
+        severity = "low (below the medium bar; this reason is never withdrawn)"
     unsure = counts["cannot_tell"]
     labelled = counts["true"] + counts["false"]
+    if block["severity"] == "low" and unsure == counts["true"]:  # label 2 was not asked: a floor reason is never high (D60)
+        return (f"{rule_id} reason {label}: {severity}, precision {_range(block['precision'])}, over {counts['flagged']} "
+                f"flagged units scored on the {_reason_scope(block)}; label 2 (harmful or not) was not asked, because this "
+                "reason is never high.")
+    line = (f"{rule_id} reason {label}: {severity}, precision {_range(block['precision'])}, true and harmful "
+            f"or unexplained {_range(block['harmful'])}, over {counts['flagged']} flagged units scored on the "
+            f"{_reason_scope(block)}")
     if unsure and labelled:
         as_harmful = (counts["harmful_or_unexplained"] + unsure) / labelled
         as_not = counts["harmful_or_unexplained"] / labelled

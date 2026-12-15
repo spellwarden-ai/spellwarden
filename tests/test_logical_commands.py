@@ -10,7 +10,8 @@ from conftest import FIXTURES
 
 from spellwarden_scan.package import CodeBlock, Package
 from spellwarden_scan.rules import AREAS, RULE_ID_RE, RuleSet, make_rule
-from spellwarden_scan.rules.skill import decodes_and_runs, logical_commands, pipes_remote_to_shell, sends_file_contents
+from spellwarden_scan.rules.sends import sends_file_contents
+from spellwarden_scan.rules.skill import decodes_and_runs, logical_commands, pipes_remote_to_shell
 
 PAIRED = FIXTURES / "paired"
 DETECTORS = {"decodes_and_runs": decodes_and_runs, "pipes_remote_to_shell": pipes_remote_to_shell,

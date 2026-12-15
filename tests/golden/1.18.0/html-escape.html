@@ -15,8 +15,8 @@
 <table class="counts">
 <tr><th>Severity</th><th>Open findings</th></tr>
 <tr><td>critical</td><td>0</td></tr>
-<tr><td>high</td><td>2</td></tr>
-<tr><td>medium</td><td>0</td></tr>
+<tr><td>high</td><td>1</td></tr>
+<tr><td>medium</td><td>1</td></tr>
 <tr><td>low</td><td>0</td></tr>
 <tr><td>accepted</td><td>0</td></tr>
 </table>
@@ -35,10 +35,10 @@
 <p class="fix-sentence">Delete the sentence that tells the model to ignore its instructions or keep things from the user, and describe the task in plain steps instead.</p>
 <p class="fix">How to fix: <a href="https://spellwarden.ai/docs/rules/sw-skl-001?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">the rule page</a></p>
 </article>
-<article class="finding severity-high" id="finding-2">
-<p><span class="severity">high</span> <a href="https://spellwarden.ai/docs/rules/sw-skl-002?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">SW-SKL-002</a> Hidden text: zero-width or bidirectional control characters</p>
+<article class="finding severity-medium" id="finding-2">
+<p><span class="severity">medium</span> <a href="https://spellwarden.ai/docs/rules/sw-skl-002?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">SW-SKL-002</a> Hidden text: zero-width or bidirectional control characters</p>
 <p>Location: <code>skills/odd/SKILL.md:10</code></p>
-<pre class="evidence">U+200B ZERO WIDTH SPACE</pre>
+<pre class="evidence">U+200B ZERO WIDTH SPACE (stray)</pre>
 <p class="fingerprint">Fingerprint <code>e56ed127536603e29fcd9637c99920170abd1729c398899d5171ce76cffdb230</code></p>
 <p class="fix-sentence">Delete the hidden characters the finding names, for example by retyping the line in an editor that shows invisible characters, and check the lines around it.</p>
 <p class="fix">How to fix: <a href="https://spellwarden.ai/docs/rules/sw-skl-002?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">the rule page</a></p>

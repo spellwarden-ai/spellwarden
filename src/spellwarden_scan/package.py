@@ -240,8 +240,13 @@ TEXT_NAMES = SCRIPT_EXTENSIONS + (".bat", ".cmd", ".psm1", ".md", ".markdown", "
                                   ".ksh", ".fish", ".csh", ".command", ".cjs", ".jsx", ".tsx", ".mts", ".cts", ".mdx", ".ipynb",
                                   ".jsonc", ".jsonl", ".php", ".lua", ".awk", ".vbs", ".psd1", ".svg", ".css", ".sql", ".tf",
                                   ".xhtml")
-TEXT_FILE_NAMES = frozenset(("makefile", "dockerfile", "readme", "license", "justfile", "rakefile", "gemfile", "procfile",
-                             ".cursorrules", ".windsurfrules", ".npmrc", ".bashrc", ".zshrc", ".profile"))
+# 1.34.0 (engine 1.34.0 spec 8, D63 as amended): the 21 names of files a tool runs or a shell sources, read as scripts whatever
+# their first bytes (`script_named`): make, just, Rake, Bundler, Procfile and container build files, the start-up files of bash
+# and zsh, and direnv's `.envrc`. Each is a text name too, so none is ever dropped as binary without a finding or an error (D55).
+WHOLE_NAME_SCRIPTS = frozenset(("makefile", "gnumakefile", "justfile", ".justfile", "rakefile", "gemfile", "procfile",
+                                "dockerfile", "containerfile", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout",
+                                ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".envrc"))
+TEXT_FILE_NAMES = frozenset(("readme", "license", ".cursorrules", ".windsurfrules", ".npmrc")) | WHOLE_NAME_SCRIPTS
 # verification r6 Z9 extension (orchestrator's decision, pending owner confirmation): the names of image, font, audio, video,
 # archive, compiled, office and PDF files. A file under one of them keeps exactly 1.32.0's text test (`_read_as_before`): D55
 # reads text that was skipped, it never turns a binary into text (a PNG re-encoded as UTF-8 holds hundreds of U+FFFD)
@@ -303,11 +308,32 @@ SCRIPT_NAMES = SCRIPT_EXTENSIONS + (".bat", ".cmd", ".psm1", ".psd1", ".ksh", ".
 _WIDE_MARKS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 
 
-def script_named(path: str, head: bytes) -> bool:
+def runs_as_script(content: bytes) -> bool:
+    """1.34.0 (engine 1.34.0 spec 8 rule 4, D64 as amended): whether an executable file that no name or `#!` line marks is still
+    run as a script: its bytes do not start as a program (`containers.program`: ELF, PE, Mach-O, which the kernel runs itself) or
+    a data format (`_data_format`), and no NUL byte comes before its first line end within its first 80 bytes. This is the test
+    bash applies when `execve` fails with `ENOEXEC` (no `#!`, or a byte order mark before it): it runs the file as a shell script
+    and refuses only such a NUL."""
+    if _data_format(content) or containers.program(content):
+        return False
+    head = content[:_SCRIPT_HEAD]
+    end = head.find(b"\n")
+    return b"\x00" not in (head if end < 0 else head[:end])
+
+
+_SCRIPT_HEAD = 80
+
+
+def script_named(path: str, head: bytes, executable: bool = False) -> bool:
     """D56: a script name (`SCRIPT_NAMES`), or a name with no extension whose first line starts with `#!` (a `bun.lockb`, which
-    starts with `#!/usr/bin/env bun` and goes on in binary, is no script)."""
-    base = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lstrip(".")
-    return path.lower().endswith(SCRIPT_NAMES) or ("." not in base and head.startswith(b"#!"))
+    starts with `#!/usr/bin/env bun` and goes on in binary, is no script). 1.34.0 (spec 8): also a whole name of
+    `WHOLE_NAME_SCRIPTS`, and a file listed `executable` that `runs_as_script`, under any name. `head` is the file's bytes (at
+    least its first two; the whole content for `executable`, since a program's magic number can need more than its first
+    bytes)."""
+    name = path.rpartition(SEPARATOR)[2].rpartition("/")[2]
+    base = name.lstrip(".")
+    return (path.lower().endswith(SCRIPT_NAMES) or ("." not in base and head.startswith(b"#!"))
+            or name.lower() in WHOLE_NAME_SCRIPTS or (executable and runs_as_script(head)))
 
 
 def binary_body(content: bytes) -> bool:
@@ -389,7 +415,7 @@ def _utf8(content: bytes) -> tuple[str, bool]:
     return text, not (content and errors > len(content) * REPLACEMENT_SHARE)
 
 
-def _read_file(path: str, content: bytes, named: bool) -> _Text | None:
+def _read_file(path: str, content: bytes, named: bool, executable: bool = False) -> _Text | None:
     """The readings of a file or member (owner decision D55 with verification r6, Z1, Z2, Z9 and the security reviews of the
     patch round); None when it is binary. The caller checks the size first (`TEXT_MAX`). `named` is true for a file read as
     text whatever its bytes (a text or script name, `_text_named`). False positives are controlled only by which files are
@@ -413,7 +439,7 @@ def _read_file(path: str, content: bytes, named: bool) -> _Text | None:
     marked = _read_marked(content, named, utf8, clean, before)
     if marked is not None:
         return marked
-    if (not named and _read_as_before(path, content)) or (named and not script_named(path, content[:2])
+    if (not named and _read_as_before(path, content)) or (named and not script_named(path, content, executable)
                                                           and binary_body(content)):
         return None if before else _Text(utf8)  # D56: a text name that is no script name, with a binary body, as 1.32.0
     if clean or named:
@@ -474,6 +500,11 @@ def _decode_marked(body: bytes, codec: str) -> tuple[str, int, bool]:
         text += "\ufffd" if cut < len(body) else ""
     bad = errors + len(_NOT_TEXT.findall(text))
     return text, bad, bad > max(len(text), 1) * REPLACEMENT_SHARE
+
+
+def _named_as_text(path: str, content: bytes, markdown: bool, executable: bool) -> bool:
+    """`_text_named`, or (1.34.0, spec 8 rule 4) a file listed executable that `runs_as_script` under any name."""
+    return _text_named(path, content[:8], markdown) or (executable and runs_as_script(content))
 
 
 def _text_named(path: str, head: bytes, markdown: bool) -> bool:
@@ -537,7 +568,8 @@ class Package:
                  member_units: Mapping[str, MemberUnit] | None = None, file_count: int | None = None,
                  notices: tuple[ScanNotice, ...] = (), second_readings: Mapping[str, str] | None = None,
                  held_binary: Collection[str] = frozenset(),
-                 reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None) -> None:
+                 reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None,
+                 package_sources: tuple[str, ...] = ()) -> None:
         self.root = root
         self.text_files = text_files
         self.binary_files = binary_files
@@ -567,11 +599,15 @@ class Package:
         # verification r7, design point 2: the evidence notes of the first and second readings of each file that has a second
         # reading or a first reading with decoding errors (`reading_notes`)
         self.reading_notes: dict[str, tuple[str | None, str | None]] = dict(reading_notes or {})
+        # 1.34.0 (text reading model spec 5): the hosts the organisation accepts as package sources (SW-SKL-040); a view
+        # reads them from its package
+        self.package_sources = tuple(package_sources)
 
     @classmethod
     def build(cls, files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = (),
               markdown_paths: Collection[str] = frozenset(), meter: Meter | None = None,
-              on_disk: Collection[str] = frozenset(), source_times: Mapping[str, int] | None = None) -> Package:
+              on_disk: Collection[str] = frozenset(), source_times: Mapping[str, int] | None = None,
+              package_sources: tuple[str, ...] = ()) -> Package:
         """`markdown_paths` (1.13.0, Phase 3 batch 1 spec 10.3) are paths read as Markdown whatever their suffix: a Cursor `.mdc`
         rule, `.cursorrules` and `.windsurfrules` hold instructions but do not end in `.md`, so without this no injection or
         concealment check and no code block would reach them. The default leaves every existing call as it was.
@@ -614,11 +650,11 @@ class Package:
         held_sizes: dict[str, int] = {}  # verification r7 AA22: their sizes
         binary_named: list[str] = []  # verification r6 Z9: text names whose bytes start as a data format, read as text
 
-        def read(path: str, content: bytes, named: bool) -> _Text | None:
+        def read(path: str, content: bytes, named: bool, executable: bool) -> _Text | None:
             """`_read_file` of a file or member, its flags noted."""
-            found = _read_file(path, content, named)
+            found = _read_file(path, content, named, executable)
             if named and (_data_format(content) or containers.program(content)  # verification r7 AA5: a program too
-                          or (not script_named(path, content[:2]) and binary_body(content))):  # D56: read or not, named
+                          or (not script_named(path, content, executable) and binary_body(content))):  # D56: read or not, named
                 binary_named.append(path)
             if found is None:
                 return None
@@ -667,7 +703,8 @@ class Package:
                 _collect(flat, path, "", found, units, member_files, member_markdown, member_executable)
             if containers.may_hold(content):  # security review S47: in addition to a flat document's text, never instead
                 container = containers.read_container(path, content, budget=budget, root=root,
-                                                      tick=None if meter is None else _container_tick(meter, path))
+                                                      tick=None if meter is None else _container_tick(meter, path),
+                                                      candidate=containers.document_candidate(path, content))  # 1.34.0, spec 9
                 if isinstance(container, containers.ContainerRefusal):
                     raise ContentLimit(path, len(content), container.why, container.detail,
                                        member=_member_name(container), known=container.known)
@@ -675,7 +712,7 @@ class Package:
                     _collect(container, path, "", found, units, member_files, member_markdown, member_executable)
                     if container.script_members and container.kind in ("plain", "executable") and not container.reasons:
                         honest.append(f"{path} ({container.script_members})")
-            named_text = _text_named(path, content[:8], path in markdown)
+            named_text = _named_as_text(path, content, path in markdown, path in kept)
             if len(content) > TEXT_MAX:
                 # D55: a text name over the limit is an error, as in 1.32.0 whatever it starts with, and so is any file whose head
                 # reads as text
@@ -683,7 +720,8 @@ class Package:
                     raise TextLimit(path, len(content))
                 binaries.append(BinaryFile(path, content[:8], len(content)))
                 continue
-            reading = read(path, content, named_text)  # D55: a text name is never dropped without a finding or an error
+            # D55: a text name is never dropped without a finding or an error
+            reading = read(path, content, named_text, path in kept)
             if reading is None:
                 binaries.append(BinaryFile(path, content[:8], len(content)))
                 continue
@@ -708,7 +746,9 @@ class Package:
             if units[path].text:
                 text = content.decode("utf-8", errors="replace")
             else:
-                reading = read(path, content, _text_named(path, content[:8], path in member_markdown))  # D55, as for a file
+                executable = path in member_executable
+                reading = read(path, content, _named_as_text(path, content, path in member_markdown, executable),
+                               executable)  # D55, as for a file
                 if reading is None:
                     binaries.append(BinaryFile(path, content[:8], len(content)))
                     continue
@@ -771,7 +811,8 @@ class Package:
         return cls(root, tuple(texts), tuple(binaries), tuple(blocks), metadata_of(files, root),
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,
-                   notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes)
+                   notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes,
+                   package_sources=tuple(package_sources))
 
     def instructions(self) -> tuple[TextFile, ...]:
         return tuple(f for f in self.text_files if f.path.lower().endswith(".md") or f.path in self.markdown_paths)
@@ -950,7 +991,7 @@ class View(Package):
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
-                         held_binary=origin.held_binary)
+                         held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
         self._lines = dict(lines)
 

@@ -58,7 +58,7 @@ def test_time_limit_names_the_stage_and_the_file_and_is_none_of_the_other_limits
     assert not issubclass(TimeLimit, (TextLimit, FrontmatterLimit, ValueError))
     with pytest.raises(ValueError):
         TimeLimit(None, "afterwards")
-    assert deadline.STAGES == ("before", "reading", "normalising", "judging")
+    assert deadline.STAGES == ("before", "reading", "normalising", "judging", "syntax_trees")
 
 
 def test_a_meter_checks_at_once_and_raises_with_the_stage_it_is_in():

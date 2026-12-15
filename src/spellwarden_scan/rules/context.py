@@ -18,7 +18,7 @@ from spellwarden_scan.rules import patterns as P
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
 # samples lowered the detection of the MaliciousSkillBench test split).
 TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
-                            "SW-SKL-014"})
+                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"

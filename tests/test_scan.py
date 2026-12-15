@@ -125,6 +125,8 @@ def test_scan_results_differ_from_1_1_1_only_by_package_sha256_and_lint():
     from conftest import load_skill_fixture
 
     from golden_1_29_0 import CHANGED_FIXTURES
+    from golden_1_34_0 import strip_class_words
+    from golden_new_rules import with_1_33_0_titles
 
     recorded = json.loads((Path(__file__).resolve().parent / "golden" / "scan-results-1.1.1.json").read_text())
     assert len(recorded) >= 34 and set(CHANGED_FIXTURES) <= set(recorded)
@@ -136,5 +138,8 @@ def test_scan_results_differ_from_1_1_1_only_by_package_sha256_and_lint():
         assert isinstance(result.pop("lint"), list), key
         for stamp in ("package_sha256", "rules_version", "scanner_version"):
             result.pop(stamp), row["result"].pop(stamp, None)
+        for finding in result["findings"]:  # 1.34.0 (spec 7.1): SW-SKL-002's evidence says what each character does
+            finding["evidence"] = strip_class_words(finding["evidence"])
+            finding["title"] = with_1_33_0_titles(finding["title"])  # 1.34.0 retitled SW-SKL-008 (tests/golden_new_rules.py)
         # 1.29.0 (false-positives spec 8): a fixture 1.29.0 changes differs, for the unit `golden_1_29_0` names
         assert (result != row["result"]) if key in CHANGED_FIXTURES else (result == row["result"]), key

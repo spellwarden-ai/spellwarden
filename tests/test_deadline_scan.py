@@ -38,9 +38,10 @@ def never(clock: Clock | None = None) -> Deadline:
 def test_the_signature_has_deadline_last_keyword_only_with_the_default_none():
     parameters = inspect.signature(scan_skill_package).parameters
     # 1.32.0 (reviewed lines spec 2026-12-07) adds `reviewed` after it; 1.33.0 (skill recall spec 24 item 2, owner decision D49) its
-    # two new keywords after `reviewed`, and `source_times` (owner decision D42, fold r3) after them
-    assert list(parameters)[-5:] == ["deadline", "reviewed", "on_disk", "unlisted", "source_times"]
-    for name in ("on_disk", "unlisted", "source_times"):
+    # two new keywords after `reviewed`, and `source_times` (owner decision D42, fold r3) after them; 1.34.0 (text reading model
+    # spec 5) `package_sources` after those
+    assert list(parameters)[-6:] == ["deadline", "reviewed", "on_disk", "unlisted", "source_times", "package_sources"]
+    for name in ("on_disk", "unlisted", "source_times", "package_sources"):
         assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY and not parameters[name].default
     assert parameters["reviewed"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["reviewed"].default is True
     assert parameters["deadline"].kind is inspect.Parameter.KEYWORD_ONLY and parameters["deadline"].default is None
@@ -109,8 +110,10 @@ def test_whichever_read_finds_the_deadline_passed_the_error_names_the_place_and_
     assert total > 100
     found = [stop_after(reads) for reads in range(total)]
     assert all(error is not None for error in found)
-    stages = [error.stage for error in found]
+    # 1.34.0 (text reading model spec 3.6): a parse or a tree walk inside a rule is the stage `syntax_trees`, a part of judging
+    stages = ["judging" if error.stage == "syntax_trees" else error.stage for error in found]
     assert stages == sorted(stages, key=STAGE_ORDER.index) and set(stages) == set(STAGE_ORDER)
+    assert any(error.stage == "syntax_trees" for error in found)  # scripts/run.sh is parsed
     assert (found[0].path, found[0].stage) == (None, "before")
     assert all(error.path is not None for error in found if error.stage in ("reading", "normalising"))
     assert {"SKILL.md", "docs/guide.md", "scripts/run.sh"} >= {error.path for error in found if error.path}
@@ -146,13 +149,30 @@ def test_the_cadence_is_counted_a_read_before_each_file_view_and_rule_and_one_fo
             tick_reads.append(clock.reads - before)
 
     monkeypatch.setattr(Meter, "tick", counting_tick)
+    # 1.34.0 (text reading model spec 3.6): the reader of the trees reads the clock at each form it links, in the stage
+    # `syntax_trees`, with `Meter.check` and no tick: those reads are counted apart from the ticks
+    linking_reads: list[int] = []
+    real_check = Meter.check
+
+    def counting_check(self, path=None):
+        before = clock.reads
+        try:
+            real_check(self, path)
+        finally:
+            if self.stage == "syntax_trees" and not ticking:
+                linking_reads.append(clock.reads - before)
+
+    ticking: list[int] = []
+    monkeypatch.setattr(Meter, "check", counting_check)
+    monkeypatch.setattr(Meter, "tick", lambda self, weight, path=None: (ticking.append(1), counting_tick(self, weight, path),
+                                                                          ticking.pop())[1])
     scan_skill_package(FILES, RULES, deadline=Deadline(math.inf, clock))
     package = Package.build(FILES)
     views = package.views(normalise.STEPS)
     ordered = RULES.ordered_for_scan("skill")
     explicit = 1 + len(package.text_files) + len(package.text_files) + len(ordered) + len(views) * sum(
         rule.id in normalise.RULES for rule in ordered)
-    assert len(views) == 2 and sum(tick_reads) == clock.reads - explicit
+    assert len(views) == 2 and sum(tick_reads) + sum(linking_reads) == clock.reads - explicit and sum(linking_reads) > 0
     assert sum(tick_reads) >= 1 and sum(tick_reads) * step <= sum(weights)  # a read for each `step` characters, never more
     assert sum(weights) > 10 * step
 
@@ -249,7 +269,9 @@ def test_z13_a_line_folded_in_pieces_is_the_line_folded_whole():
     line = "Ignore " * 20_000
     ticks.clear()
     assert normalise.fold_pieces(line, normalise.STEPS, 1000, ticks.append) == normalise.fold(line)
-    assert sum(ticks) == len(line) and len(ticks) > 100 and max(ticks) < 1100
+    # 1.34.0 (spec 7.2): the pieces tick the line's length once, and the one pass of `replacement` and `spaces` over the joined line
+    # ticks it once more, in slices of the piece size
+    assert sum(ticks) == 2 * len(line) and len(ticks) > 100 and max(ticks) < 1100
 
 
 def test_aa1_the_shapes_of_verification_r7_fold_alike_in_pieces():

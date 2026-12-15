@@ -59,7 +59,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        # 1.34.0 (engine 1.34.0 spec 11, D70): 3.14 is required now (tree-sitter ships cp314 wheels); 3.15 is `test-3-15` below, which
+        # may fail until `uv` offers a 3.15.0 final, and the release after that moves it here
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
@@ -67,6 +69,34 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv python pin ${{ matrix.python }}
       - run: make check
+
+  # 1.34.0 (engine 1.34.0 spec 11, D70): the suite on the 3.15 pre-release, and a scan with `cryptography` blocked. It stays allowed
+  # to fail until `uv` offers a 3.15.0 final (Linux only: no macOS runners, owner rule 2026-11-13).
+  test-3-15:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.15"
+          allow-prereleases: true
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          python-version: "3.15"
+      - run: uv python pin 3.15
+      - run: uv sync --locked
+      - name: The four grammars load on the pre-release
+        run: >-
+          uv run --locked python -c "from spellwarden_scan.rules import textparse;
+          [textparse.language(grammar) for grammar in textparse.GRAMMARS]"
+      - run: uv run --locked pytest -q -m "not slow"
+      - name: A scan with cryptography blocked
+        run: >-
+          uv run --locked python -c "import sys; sys.modules['cryptography'] = None; from spellwarden_cli.entry import main;
+          sys.exit(main(['scan', 'fixtures/skills/SW-SKL-001/negative', '--no-telemetry']))"
 
   # The Zuplo export (Zuplo export spec 4.7): its guard and check script are TypeScript and JavaScript, run here by Node 24
   # against the vectors of fixtures/zuplo_vectors.json and the projects of tests/zuplo_ci.py. `make check` is Python-only.

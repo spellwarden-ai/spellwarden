@@ -7,20 +7,34 @@ from __future__ import annotations
 
 import json
 
-NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-041", "SW-SKL-042")
+NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042")
+# 1.34.0 widened SW-SKL-008 and retitled it (the title only; the id, the severity and the tags are the recorded ones). A report of an
+# older release holds the 1.33.0 title and its SARIF `name`, so `with_1_33_0_titles` puts them back in the text of a report.
+ADDED_IN_1_34_0 = ("SW-SKL-039", "SW-SKL-040")
+RETITLED_1_34_0 = (("Sends local files or the whole environment to an external host", "Sends local file contents to an external host"),
+                   ("SendsLocalFilesOrTheWholeEnvironmentToAnExternalHost", "SendsLocalFileContentsToAnExternalHost"),
+                   ("Remove the command that sends local files or the environment, and send only data the skill produced itself,",
+                    "Remove the command that sends local files, and send only data the skill produced itself,"))
 
 
-def without_new_rules(name: str, text: str) -> str:
-    """`text`, the report `name` (a golden recorder's file name), without the descriptors of `NEW_RULE_IDS`; SARIF only."""
+def with_1_33_0_titles(text: str) -> str:
+    """`text`, a report in any format, with the title of SW-SKL-008, its SARIF name and its fix sentence as 1.33.0 wrote them."""
+    for new, old in RETITLED_1_34_0:
+        text = text.replace(new, old)
+    return text
+
+
+def without_new_rules(name: str, text: str, ids: tuple[str, ...] = NEW_RULE_IDS) -> str:
+    """`text`, the report `name` (a golden recorder's file name), without the descriptors of `ids` (`NEW_RULE_IDS`); SARIF only."""
     if name != "report.sarif":
         return text
     document = json.loads(text)
     for run in document.get("runs", []):
         table = run["tool"]["driver"]["rules"]
-        kept = [rule for rule in table if rule["id"] not in NEW_RULE_IDS]
+        kept = [rule for rule in table if rule["id"] not in ids]
         if len(kept) == len(table):
             continue
-        renumbered = {old: kept.index(rule) for old, rule in enumerate(table) if rule["id"] not in NEW_RULE_IDS}
+        renumbered = {old: kept.index(rule) for old, rule in enumerate(table) if rule["id"] not in ids}
         for result in run.get("results", []):
             if "ruleIndex" in result:
                 result["ruleIndex"] = renumbered[result["ruleIndex"]]
@@ -28,4 +42,10 @@ def without_new_rules(name: str, text: str) -> str:
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
 
-__all__ = ["NEW_RULE_IDS", "without_new_rules"]
+def as_1_33_0(name: str, text: str) -> str:
+    """`text`, the report `name`, as 1.33.0 wrote it where 1.34.0 changes nothing else: the SW-SKL-008 words put back and the SARIF
+    descriptors of the new rules taken out."""
+    return without_new_rules(name, with_1_33_0_titles(text), ADDED_IN_1_34_0)
+
+
+__all__ = ["ADDED_IN_1_34_0", "NEW_RULE_IDS", "RETITLED_1_34_0", "as_1_33_0", "with_1_33_0_titles", "without_new_rules"]

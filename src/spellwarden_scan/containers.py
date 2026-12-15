@@ -13,7 +13,7 @@ import posixpath
 import re
 import struct
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_directory, read_heads, read_named, unpack_zip,
                                       zip_prefix)
@@ -41,10 +41,54 @@ _LOCAL = b"PK\x03\x04"
 _EOCD = b"PK\x05\x06"
 _CENTRAL = b"PK\x01\x02"
 _ZIP64_LOCATOR = b"PK\x06\x07"
+# 1.34.0 (engine 1.34.0 spec 9, D67): the one size above `CONTAINER_MAX` a file is read at, and only a file named as an Office
+# Open XML or OpenDocument document whose bytes start as a ZIP (`document_candidate`). Provisional (128 MiB; the cap is 256 MiB):
+# task M-D measures the document files over 10 MiB in the 1.33.0 frame and sets it here and in `ArchiveLimits.max_document`
+DOCUMENT_FILE_MAX = 128 * 2**20  # the default of `archive.ArchiveLimits.max_document`, held equal by a test
+# r1:F5, r0:F5 (session decision, D67 extended): the files of a package with a document name count against a bound of their own,
+# each up to `DOCUMENT_FILE_MAX` and all of them together up to `DOCUMENTS_MAX`, while every other file keeps the package's 50 MiB
+# (`archive.ArchiveLimits.max_uncompressed`); a member of a container gets the document allowance within `MEMBER_MAX` (D58)
+DOCUMENTS_MAX = 256 * 2**20
+
+
+def package_over(count: int, size: int, documents: int, max_files: int, max_size: int) -> str | None:
+    """The words of the limits a package of `count` files is over, `size` the bytes of its files without a document name and
+    `documents` those of its files with one (`document_name`), or None within them."""
+    if count <= max_files and size <= max_size and documents <= DOCUMENTS_MAX:
+        return None
+    return (f"{count} files, {size} bytes and {documents} bytes of documents is over the limits ({max_files} files, "
+            f"{max_size // 2**20} MiB, and {DOCUMENTS_MAX // 2**20} MiB of documents)")
+DOCUMENT_CANDIDATE_NAMES = (".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pptx", ".pptm", ".potx",
+                            ".ppsx", ".thmx", ".vsdx", ".odt", ".ods", ".odp", ".odg", ".ott")
 LIMIT_CODES = ("container_unreadable", "container_members", "container_too_large", "container_expanded", "container_nesting",
                "member_encrypted", "member_unsafe", "archive_not_opened", "document_text")
 _LIMITS = ArchiveLimits(max_compressed=CONTAINER_MAX, max_uncompressed=READ_MAX, max_files=MEMBERS_MAX,
-                        max_file=MEMBER_MAX, max_path=1024, max_entries=DIRECTORY_HEADERS_MAX)
+                        max_file=MEMBER_MAX, max_path=1024, max_entries=DIRECTORY_HEADERS_MAX, max_document=0)
+_DOCUMENT_LIMITS = replace(_LIMITS, max_compressed=DOCUMENT_FILE_MAX)
+
+
+def _limits_of(data: bytes) -> ArchiveLimits:
+    """The limits for helpers that are handed the bytes of a container `read_container` has already accepted: the bytes of a file
+    over `CONTAINER_MAX` reach them only as a document candidate, so the size alone says which limits hold."""
+    return _DOCUMENT_LIMITS if len(data) > CONTAINER_MAX else _LIMITS
+
+
+def document_name(path: str) -> bool:
+    """1.34.0 (spec 9 rule 2): whether `path` ends with one of the 19 document names that can be a candidate (none of them is a
+    script or text name, so no file read as text is ever a candidate)."""
+    return path.lower().endswith(DOCUMENT_CANDIDATE_NAMES)
+
+
+def has_local_header(head: bytes) -> bool:
+    """Whether `head`, the first bytes of a file (4 are enough), starts with a ZIP local header (`PK\x03\x04`): the one test of
+    `document_candidate` that needs bytes, for a caller that has not read the file."""
+    return head.startswith(_LOCAL)
+
+
+def document_candidate(path: str, data: bytes) -> bool:
+    """1.34.0 (spec 9 rules 2 and 3): a file or member over `CONTAINER_MAX` and within `DOCUMENT_FILE_MAX` that has a document
+    name and starts with a ZIP local header (`PK\x03\x04`). Whether it is a document is for `read_container` to say."""
+    return CONTAINER_MAX < len(data) <= DOCUMENT_FILE_MAX and document_name(path) and has_local_header(data)
 
 # Spec 8.1: other archives by magic number, never opened. `(name, offset, magic)`.
 _OTHER_MAGIC = (("tar", 257, b"ustar"), ("gzip", 0, b"\x1f\x8b"), ("bzip2", 0, b"BZh"), ("xz", 0, b"\xfd7zXZ\x00"),
@@ -317,7 +361,7 @@ def zip_headers(data: bytes) -> bool:
     return False
 
 
-def zip_offset(data: bytes) -> int | None:
+def zip_offset(data: bytes, limits: ArchiveLimits = _LIMITS) -> int | None:
     """Spec 8.1 with owner decision D43: the bytes before the ZIP data when an extractor could open `data` as a ZIP: it starts
     as one (`starts_as_zip`), holds a real end-of-central-directory record in its last 65,557 bytes (`_end_record`), or holds a
     real one anywhere (`far_end_record`); None when it is none of these and no ZIP header is in it. A program whose code merely
@@ -326,7 +370,7 @@ def zip_offset(data: bytes) -> int | None:
     an extractor accepts (`zip_headers`, security review S48), raise `ArchiveError` whatever their first bytes are (review r1
     F9, verification r2 V27, V29: a refusal when disguised or hidden, never "no ZIP")."""
     if starts_as_zip(data) or _end_record(data) is not None or (_EOCD in data and far_end_record(data)):
-        return zip_prefix(data, _LIMITS)
+        return zip_prefix(data, limits)
     if not program(data) and zip_headers(data):  # security review S48: D43's exemption is a program's alone
         raise ArchiveError("bad_zip", "ZIP headers whose end record this reader does not find", why="zip_headers")
     return None
@@ -499,7 +543,7 @@ def _small_parts(data: bytes, entries: tuple[Head, ...], tick: Callable[..., Non
     wanted = tuple(entry.name for entry in entries
                    if _key(entry.name) in ("mimetype", "[content_types].xml", "_rels/.rels", "meta-inf/manifest.xml",
                                            "meta-inf/container.xml") or _key(entry.name).endswith(".opf"))
-    return read_named(data, wanted, _LIMITS, tick=tick) if wanted else {}
+    return read_named(data, wanted, _limits_of(data), tick=tick) if wanted else {}
 
 
 def _local_name(path: str, root: str) -> str:
@@ -515,7 +559,7 @@ SEPARATOR = "\x00"  # equal to `package.SEPARATOR` (spec 8.5): the internal path
 
 
 def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] | None = None, root: str = "",
-                   tick: Callable[..., None] | None = None) -> Container | ContainerRefusal | None:
+                   tick: Callable[..., None] | None = None, candidate: bool = False) -> Container | ContainerRefusal | None:
     """Spec 8.1 to 8.5 for one file of a package: None when its bytes are no container (no ZIP and no archive magic), a
     `Container` with its kind and reasons, or a `ContainerRefusal`. `budget` holds the bytes the package may still expand
     (`EXPANDED_MAX`), shared by every container of one package. `root` is the skill's directory among the package paths: the
@@ -527,7 +571,12 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     its c members and its text; every member of a disguised or hidden ZIP, and of any ZIP nested in a container whose members
     are read (`depth` above 1), whatever its name says; of an honestly named plain or executable archive, nothing but the
     directory, so the member limit and the compression methods never refuse one (its script and Markdown members are counted
-    for the notice of 8.3a)."""
+    for the notice of 8.3a).
+
+    1.34.0 (spec 9, D67): `candidate` is true for a file `document_candidate` accepts. It is read with `DOCUMENT_FILE_MAX` as its
+    compressed bound instead of `CONTAINER_MAX`, and when it is no document (`_kind`) it is the refusal `container_too_large`,
+    exactly as a ZIP of that size is without the flag."""
+    limits = _DOCUMENT_LIMITS if candidate else _LIMITS
     budget = budget if budget is not None else [EXPANDED_MAX]
     local = _local_name(path, root)
     name_ext = extension(local)
@@ -536,7 +585,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     hidden_directory = _hidden_directory(local)
     inside = depth > 1
     try:
-        offset = zip_offset(data)
+        offset = zip_offset(data, limits)
     except ArchiveError as exc:
         past = _directory_limit(exc)
         if past is not None:  # spec 12 row 1, 8.3: every ZIP's directory is read; past its limits it is unread content
@@ -563,18 +612,20 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
             return ContainerRefusal(path, "archive_not_opened", archive,
                                     known=(f"a {archive} archive", f"named {_base(local)}"))
         return None
-    if len(data) > CONTAINER_MAX:  # `zip_prefix` refuses it first; kept as the reader's own bound
+    if len(data) > limits.max_compressed:  # `zip_prefix` refuses it first; kept as the reader's own bound
         return ContainerRefusal(path, "container_unreadable", _directory_limit(ArchiveError("too_large")) or "",
                                 known=("a ZIP archive", f"named {_base(local)}"))
     if tick is not None:
         tick(len(data))
     try:
-        entries = read_directory(data, _LIMITS)
+        entries = read_directory(data, limits)
         small = _small_parts(data, entries, tick)
     except ArchiveError as exc:
         return _refusal(path, exc)
     names = {entry.name for entry in entries}
     kind, format_name = _kind(names, small)
+    if candidate and kind != "document":  # spec 9 rule 5: any other ZIP of that size is as unread as it is without the flag
+        return ContainerRefusal(path, "container_too_large", "a member or the container is past its size limit")
     prefix = data[:offset]
     facts: list[str] = []
     if offset:
@@ -625,7 +676,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     script_members = 0
     if kind == "document":
         try:
-            heads = read_heads(data, _LIMITS, tick=tick)
+            heads = read_heads(data, limits, tick=tick)
         except ArchiveError as exc:
             return _refusal(path, exc)
         refusal_or_reasons = _document_reasons(path, format_name, heads, small)
@@ -635,7 +686,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
         reasons.extend(reason for reason in c_reasons if reason != "c3")  # spec 8.2: c3 is evidence, never a reason alone
         facts.extend(c_facts)
         try:
-            read = read_named(data, tuple(c_names), _LIMITS, tick=tick) if c_names else {}
+            read = read_named(data, tuple(c_names), limits, tick=tick) if c_names else {}
         except ArchiveError as exc:
             return _refusal(path, exc)
         executable_names = {head.name for head in heads if head.executable}
@@ -647,7 +698,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     elif disguised or inside:
         if entries:
             try:
-                files, modes = unpack_zip(data, _LIMITS, with_modes=True, keep_top=True, tick=tick)
+                files, modes = unpack_zip(data, _limits_of(data), with_modes=True, keep_top=True, tick=tick)
             except ArchiveError as exc:
                 return _refusal(path, exc)
             members.extend(Member(name, content, name in modes) for name, content in sorted(files.items()))
@@ -673,7 +724,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
             return ContainerRefusal(path, "container_nesting", f"a container nested deeper than {DEPTH_MAX}",
                                     member=member.name)
         inner = read_container(f"{path}{SEPARATOR}{member.name}", member.data, depth=depth + 1, budget=budget,
-                               tick=_member_tick(tick, member.name))
+                               tick=_member_tick(tick, member.name), candidate=document_candidate(member.name, member.data))
         if isinstance(inner, ContainerRefusal):
             return inner
         if inner is not None:
@@ -1278,7 +1329,8 @@ def _read_keys(data: bytes, keys: dict[str, str], wanted: list[str],
                tick: Callable[..., None] | None) -> dict[str, bytes] | ContainerRefusal:
     """The bytes of the parts `wanted` (keys), by key; an encrypted one is the refusal `member_encrypted`."""
     names = tuple(dict.fromkeys(keys[key] for key in wanted if key in keys))
-    return {_key(name): content for name, content in read_named(data, names, _LIMITS, tick=tick).items()} if names else {}
+    parts = read_named(data, names, _limits_of(data), tick=tick) if names else {}
+    return {_key(name): content for name, content in parts.items()}
 
 
 def _epub_text_parts(path: str, keys: dict[str, str], small: dict[str, bytes]) -> list[_Wanted] | ContainerRefusal:

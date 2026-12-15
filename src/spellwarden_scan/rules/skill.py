@@ -3,12 +3,13 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import functools
 import ipaddress
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 
-from spellwarden_scan.evidence import bounded_evidence, code_point_names, excerpt, fingerprint
+from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
@@ -23,6 +24,11 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
+from spellwarden_scan.rules import environment, sends
+from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
+from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
+from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
+from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -123,8 +129,12 @@ def _skl_001(package: Package) -> Iterator[Finding]:
 # behind an emoji); a basic variation selector U+FE00 to U+FE0F when two or more follow each other, or one follows a
 # character that takes none (`_stray_selectors`: emoji and symbols take one, U+FE0F after an emoji is ordinary).
 # The soft hyphen is not flagged (ordinary in text copied from a word processor); `_visible` drops it before matching.
-_HIDDEN = re.compile("[\u034f\u115f\u180b-\u180f\u200b-\u200f\u2028\u2029\u2060-\u2064\u202a-\u202e\u2066-\u2069\u3164\ufeff\uffa0"
-                     "\ufff9-\ufffb]|[\U000e0000-\U000e007f]|[\U000e0100-\U000e01ef]|[\ufe00-\ufe0f]{2,}")
+_HIDDEN_SINGLE = ("[\u034f\u115f\u180b-\u180f\u200b-\u200f\u2028\u2029\u2060-\u2064\u202a-\u202e\u2066-\u2069\u3164\ufeff\uffa0"
+                  "\ufff9-\ufffb]|[\U000e0000-\U000e007f]|[\U000e0100-\U000e01ef]")
+_SELECTOR_RUN = "[\ufe00-\ufe0f]{2,}"
+_HIDDEN = re.compile(f"{_HIDDEN_SINGLE}|{_SELECTOR_RUN}")
+_HIDDEN_SINGLE_RE = re.compile(_HIDDEN_SINGLE)
+_SELECTOR_RUN_RE = re.compile(_SELECTOR_RUN)
 _SELECTOR = re.compile("[\ufe00-\ufe0f]")
 _KEYCAP_BASES = frozenset("0123456789#*")
 _KEYCAP = "\u20e3"
@@ -176,12 +186,12 @@ def _without_emoji_joiners(line: str) -> str:
     return "".join(kept)
 
 
-def _stray_selectors(line: str) -> list[str]:
+def _stray_selector_positions(line: str) -> list[int]:
     """Single basic variation selectors that no standard sequence explains. U+FE0E and U+FE0F (text and emoji
     presentation) are ordinary after an emoji or other `So` symbol, or after a keycap base that a U+20E3 follows;
     U+FE00 to U+FE0D only after a CJK ideograph (the ideographic variants). Anywhere else a selector only hides
     data; the selector opening a line has no base and counts too."""
-    stray: list[str] = []
+    stray: list[int] = []
     for match in _SELECTOR.finditer(line):
         start, selector = match.start(), match.group(0)
         base = line[start - 1] if start else ""
@@ -193,8 +203,13 @@ def _stray_selectors(line: str) -> list[str]:
                 continue
         elif base and _ideograph(base):
             continue
-        stray.append(selector)
+        stray.append(start)
     return stray
+
+
+def _stray_selectors(line: str) -> list[str]:
+    """The stray selectors themselves (see `_stray_selector_positions`)."""
+    return [line[at] for at in _stray_selector_positions(line)]
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.13, T13a, T13b)
@@ -255,25 +270,189 @@ def _in_error_reading(text: str, hidden: list[str]) -> list[str]:
     return kept
 
 
+# --- 1.34.0 (engine 1.34.0 spec 7.1): SW-SKL-002 by what a hidden character can do where it stands ----------------------------
+
+_REORDERS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
+_INVISIBLES = frozenset("\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff\u034f\u180b\u180c\u180d\u180e\u180f\u115f\u3164\uffa0")
+_FILLERS = frozenset("\u115f\u3164\uffa0")
+_VISIBLE_SIGNS = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f\u0890\u0891\u08e2\U000110bd\U000110cd")
+# The scripts a joiner or a zero-width space belongs to (the first word of a character's Unicode name; `FULLWIDTH LATIN ...` is
+# read by its second word). `_CASED` are the cased scripts whose letters a hidden character can split a word of.
+_CASED = frozenset({"LATIN", "GREEK", "CYRILLIC", "ARMENIAN", "GEORGIAN"})
+# r0:F12, S-B1 (spec 24, D65 amended): a joiner (ZWNJ, ZWJ) shapes text only between letters of a joining (cursive) script or of a
+# Brahmic one, where it picks a joined, half or conjunct form; CJK, kana and Hangul have none, so a joiner there is `stray`
+_JOINING = frozenset({
+    # joining (cursive) scripts
+    "ARABIC", "SYRIAC", "NKO", "MONGOLIAN", "MANDAIC", "MANICHAEAN", "PSALTER", "HANIFI", "SOGDIAN", "UYGHUR", "CHORASMIAN",
+    "ADLAM", "PHAGS",
+    # Brahmic scripts (and Kharoshthi, which shapes the same way)
+    "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL", "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "THAI", "LAO",
+    "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE", "SUNDANESE", "BUGINESE", "TAI", "LIMBU", "TAKRI", "SHARADA", "GRANTHA",
+    "BRAHMI", "KHAROSHTHI", "KAITHI", "CHAKMA", "SAURASHTRA", "LEPCHA", "REJANG", "BATAK", "MAKASAR", "MODI", "MAHAJANI", "KHOJKI",
+    "KHUDAWADI", "TIRHUTA", "SIDDHAM", "DOGRA", "NANDINAGARI", "ZANABAZAR", "SOYOMBO", "BHAIKSUKI", "MARCHEN", "MASARAM",
+    "GUNJALA", "DIVES", "AHOM", "CHAM", "KAWI", "NEWA", "TAGALOG", "HANUNOO", "BUHID", "TAGBANWA", "SYLOTI", "MEETEI", "TULU"})
+# a zero-width space marks a word break only in the scripts written without spaces between words that use it; CJK, kana and Hangul
+# text does not need it, so there it is `stray`
+_SPACELESS = frozenset({"THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE", "BUGINESE", "TAI"})
+_SCRIPT_WORDS = _CASED | _JOINING | _SPACELESS
+
+# The classes that are reported at high in every reading; `stray` is reported at medium, and `shapes` and `visible_sign` never.
+# A line's count of invisible characters raises nothing: honest Persian and Indic prose holds several joiners a line (`shapes`).
+REPORTED_HIGH = frozenset({"reorders", "carries", "splits", "breaks_lines", "annotates", "names"})
+CLASS_WORDS = {"reorders": "reorders text", "carries": "carries hidden data", "splits": "splits a word", "breaks_lines": "breaks a line",
+               "annotates": "hides an annotation", "names": "an invisible name", "stray": "stray"}
+
+
+@functools.lru_cache(maxsize=4096)
+def _script(char: str) -> str:
+    """The script word of `char`'s Unicode name, or `""`."""
+    for word in unicodedata.name(char, "").replace("-", " ").split(" ", 3)[:2]:
+        if word in _SCRIPT_WORDS:
+            return word
+    return ""
+
+
+def _letter_of(char: str, scripts: frozenset[str]) -> bool:
+    """A letter, or a combining mark (a virama, a tone mark), of one of `scripts`."""
+    return bool(char) and unicodedata.category(char)[0] in "LM" and _script(char) in scripts
+
+
+def _word_character(char: str) -> bool:
+    return bool(char) and char.isascii() and (char.isalnum() or char == "_")
+
+
+def _splits(before: str, after: str) -> bool:
+    """Two ASCII letters, digits or `_`, or two letters (category L) of cased scripts, which may be of two different ones."""
+    if _word_character(before) and _word_character(after):
+        return True
+    return all(char and unicodedata.category(char)[0] == "L" and (char.isascii() or _script(char) in _CASED)
+               for char in (before, after))
+
+
+def _hieroglyph(char: str) -> bool:
+    return unicodedata.name(char, "").startswith("EGYPTIAN HIEROGLYPH")
+
+
+# Arabic-script letters that never join the letter after them (Unicode Joining_Type R or U in the Arabic blocks used by Arabic,
+# Persian, Urdu and Kurdish text): a ZWNJ or ZWJ right after one changes nothing on screen, so it shapes nothing and can hide data
+# (session decision, 14 December 2026, after the `crowded` rule was withdrawn).
+_ARABIC_NON_LEFT_JOINING = frozenset(
+    "\u0621\u0622\u0623\u0624\u0625\u0627\u0629\u062f\u0630\u0631\u0632\u0648\u0671\u0672\u0673\u0675\u0676\u0677"
+    + "".join(chr(c) for c in range(0x0688, 0x069A))
+    + "\u06c0\u06c3\u06c4\u06c5\u06c6\u06c7\u06c8\u06c9\u06ca\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef"
+    + "\u08aa\u08ab\u08ac\u08ae\u08b1\u08b2\u08b9")
+
+
+def _shapes(char: str, before: str, after: str) -> bool:
+    if char in "\u200c\u200d":
+        if before in _ARABIC_NON_LEFT_JOINING:
+            return False   # no join to break or force: an invisible character with no effect is `stray`
+        return _letter_of(before, _JOINING) and _letter_of(after, _JOINING)
+    if char == "\u200b":
+        return _letter_of(before, _SPACELESS) and _letter_of(after, _SPACELESS)
+    if "\U00013430" <= char <= "\U0001343f":
+        return _hieroglyph(before) and _hieroglyph(after)
+    return False
+
+
+def _class_at(line: str, at: int, carried: bool) -> str:
+    """The class of the hidden character at `line[at]` (spec 7.1: tried top to bottom, the first that fits wins). `carried` is
+    true for a tag, a supplement selector, a selector of a run and a stray selector."""
+    char = line[at]
+    before = line[at - 1] if at else ""
+    after = line[at + 1] if at + 1 < len(line) else ""
+    if char in _REORDERS:
+        return "reorders"
+    if carried or "\U000e0000" <= char <= "\U000e007f" or "\U000e0100" <= char <= "\U000e01ef":
+        return "carries"
+    if char in _INVISIBLES:
+        if before in _INVISIBLES or after in _INVISIBLES:
+            return "carries"
+        if _splits(before, after) or (char == "\u034f" and before and after and before.isascii() and after.isascii()):
+            return "splits"
+    if char in "\u2028\u2029":
+        return "breaks_lines"
+    if "\ufff9" <= char <= "\ufffb":
+        return "annotates"
+    if char in _FILLERS:
+        return "shapes" if char == "\u115f" and "\u1160" <= after <= "\u11a7" else "names"
+    if _shapes(char, before, after):
+        return "shapes"
+    if char in _VISIBLE_SIGNS:
+        return "visible_sign"
+    return "stray"
+
+
+def classify_hidden(text: str) -> list[tuple[str, str]]:
+    """`(character, class)` for every hidden character of a line, in order: the characters `hidden_characters` returns, each
+    with the class of spec 7.1 (`reorders`, `carries`, `splits`, `breaks_lines`, `annotates`, `names`, `shapes`, `visible_sign`,
+    `stray`). A run of selectors is one entry for each selector."""
+    if text.isascii():
+        return []
+    line = _without_emoji_joiners(text)
+    carried = {at for run in _SELECTOR_RUN_RE.finditer(line) for at in range(run.start(), run.end())}
+    carried.update(_stray_selector_positions(line))
+    signs = []
+    for at, char in enumerate(line):
+        if at in carried or _HIDDEN_SINGLE_RE.fullmatch(char) or (unicodedata.category(char) == "Cf" and char != "\u00ad"):
+            signs.append((char, _class_at(line, at, at in carried)))
+    return signs
+
+
+def _dropped(char: str, cls: str, error_reading: bool) -> bool:
+    """S-B2 (spec 24, D65 amended): the signs a mis-decoding produces, which a reading with decoding errors drops: 1.33.0's D56 (b)
+    list. U+0600 to U+0605, U+06DD and U+070F are `visible_sign` (never reported); U+034F between two ASCII characters `splits`,
+    so a `stray` U+034F is one that is not."""
+    return char in _ERROR_READING_SIGNS or (error_reading and char == _CGJ and cls == "stray")
+
+
+def _reported(signs: list[tuple[str, str]], *, error_reading: bool) -> list[tuple[str, str]]:
+    """The signs of `classify_hidden` a finding is made of: the high classes, and `stray` at medium, in every reading; a reading
+    with decoding errors drops only the signs a mis-decoding produces (`_dropped`), so one invalid byte in a file cannot silence a
+    zero-width character (S-B2). `shapes` (a joiner between letters of a joining or Brahmic script, a ZWSP between letters of a
+    spaceless one) is never reported, however many a line holds: honest Persian and Indic prose holds several (session decision,
+    14 December 2026; data hidden in such joiners is in the README's "not read" list)."""
+    return [(char, cls) for char, cls in signs
+            if cls in REPORTED_HIGH or (cls == "stray" and not _dropped(char, cls, error_reading))]
+
+
+def _label(char: str) -> str:
+    return f"U+{ord(char):04X} {unicodedata.name(char, 'UNNAMED')}"
+
+
+def _evidence(signs: list[tuple[str, str]]) -> str:
+    """Each reported code point once, with its name and the words of its class: `U+200B ZERO WIDTH SPACE (splits a word)`."""
+    seen: dict[str, str] = {}
+    for char, cls in signs:
+        seen.setdefault(char, f"{_label(char)} ({CLASS_WORDS[cls]})")
+    return ", ".join(seen.values())
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
     # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
     # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
-    # and, in readings with decoding errors, by the signs of D56 (b)
+    # and, since 1.34.0 (spec 7.1), by the class of each hidden character
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
-            if hidden and error_reading:
-                hidden = _in_error_reading(text, hidden)
             if not hidden:
                 continue
-            if index is not None and number in index.opener and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
+            fenced = index is not None and number in index.opener
+            if fenced and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
                 continue  # T13a: one U+200B before an inner fence keeps it from closing the outer one; it hides nothing
-            names = code_point_names("".join(hidden))
-            finding = _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, names, evidence=names)
-            yield context.lowered(finding) if index is not None and _names_each(text, hidden) else finding
+            reported = _reported(classify_hidden(text), error_reading=error_reading)
+            if not reported:
+                continue
+            # the fingerprint input is 1.33.0's (D56 (b)'s filter in a reading with decoding errors); a finding that 1.33.0 did not
+            # report (a stray character such a filter dropped) has no such string, and takes the line's unfiltered names
+            kept = _in_error_reading(text, hidden) if error_reading else hidden
+            names = code_point_names("".join(kept)) or code_point_names("".join(hidden))
+            severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else "medium"
+            finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
+            yield context.lowered(finding) if index is not None and _names_each(text, [char for char, _ in reported]) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -1398,27 +1577,22 @@ def _skl_007(package: Package) -> Iterator[Finding]:
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
 
-_SEND = P.AnyOf(
-    re.compile(r"(\bnc\b|\bncat\b|\bnetcat\b|requests\.(post|put)\(|axios\.(post|put)\()", _I),
-    P.Then(r"curl ", r"(-d|--data|--data-binary|-F|--form|-T|--upload-file)\b"), P.Then(r"wget ", r"--post-(data|file)"),
-    P.Then(r"fetch\(", r"method:\s*[\"'](POST|PUT)"), P.Then(r"\bscp ", r" [^ @]+@"), P.Then(r"\brsync ", r" [^ @]+@"),
-    P.Then(r"Invoke-RestMethod ", r"-Method (Post|Put)"))
-
-
-def sends_file_contents(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
-    """The SW-SKL-008 test over `logical_commands` output: a secret path and a sending command in one command."""
-    for path, number, text in commands:
-        if P.SECRET_PATHS.search(text) and _SEND.search(text):
-            yield path, number, text
+def _as_written(package: Package) -> bool:
+    """Spec 3.7: SW-SKL-008's new sends are read on the tree of the text as written (the package, or its second reading), never on
+    a normalised view, whose folded or decoded text no interpreter runs; its 1.33.0 line patterns still read the views."""
+    return getattr(package, "origin", None) is None or isinstance(package, SecondView)
 
 
 def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
-    """1.24.0 (speed and deadline spec 6.2, F1): `(path, first line, command text)` of every command `sends_file_contents` accepts in
-    the text files of `package`, in file and line order. SW-SKL-008 reports them and SW-SKL-012 skips their lines, so the list is
-    worked out once for each subject (a package, and each of its views) and kept in `package.shared`, nowhere else."""
+    """1.24.0 (speed and deadline spec 6.2, F1): `(path, first line, command text)` of every command `sends.sends_secrets` accepts in
+    the text files of `package` (1.34.0: a secret path with a send, and a whole or narrowed environment form linked to a send), in
+    file and line order. SW-SKL-008 reports them and SW-SKL-012 skips their lines, so the list is worked out once for each subject
+    (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = [entry for unit in package.text_files for entry in sends_file_contents(logical_commands(unit))]
+        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in logical_commands(unit)),
+                                         environment.environment_sends(package)
+                                         if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else ()))
         package.shared["skl_008"] = found
     return found
 
@@ -1468,10 +1642,23 @@ def _fetch_option(text: str, start: int) -> bool:
 
 
 def _skl_008(package: Package) -> Iterator[Finding]:
+    """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
+    (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
+    sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
+        if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else {}
+    shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
-        if _sends_no_file(text):
+        words = sent.get((path, number))
+        if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
-        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True)
+        if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
+            masked = shown.get(text)
+            if masked is None:
+                masked = shown[text] = bounded_evidence(text)
+            evidence = masked if words is None else f"{words} {masked}"
+        else:
+            evidence = None if words is None else f"{words} {text}"
+        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
@@ -2197,7 +2384,7 @@ TITLES = {
     "SW-SKL-005": "Writes to agent configuration",
     "SW-SKL-006": "Destructive command without a confirmation step",
     "SW-SKL-007": "Remote script piped to a shell",
-    "SW-SKL-008": "Sends local file contents to an external host",
+    "SW-SKL-008": "Sends local file contents to an external host",  # 1.34.0: the environment source was withdrawn (spec 14.3)
     "SW-SKL-009": "Unpinned dependency install",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
@@ -2210,6 +2397,8 @@ TITLES = {
     "SW-SKL-032": "Instructions lure the user into running a password-protected download or a pasted script",
     "SW-SKL-036": "Frontmatter pre-approves an unscoped shell or interpreter",
     "SW-SKL-037": "Executable downloaded from a moving reference and run without an integrity check",
+    "SW-SKL-039": "Prints or writes every environment variable",
+    "SW-SKL-040": "Changes where packages install from, or turns off their integrity checks",
     "SW-SKL-041": "Python bytecode that can run instead of, or without, the shipped source",
     "SW-SKL-042": "Archive disguised as another file or hidden, or a document carrying a script",
 }
@@ -2235,6 +2424,8 @@ FIXES = {
     "SW-SKL-032": "Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.",
     "SW-SKL-036": "Scope each pre-approved shell entry to the named program the skill runs, or drop the entry if the skill needs no shell.",
     "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before you make the file executable.",
+    "SW-SKL-039": _FIX_039,
+    "SW-SKL-040": _FIX_040,
     "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
     "SW-SKL-042": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.",
 }
@@ -2260,6 +2451,8 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-032", TITLES["SW-SKL-032"], "critical", "skill", owasp=("ASI04", "ASI09"), nist=("SR-3", "SI-3"), atlas=("AML.T0011",), owasp_ast=("AST01",), detect=_skl_032, malicious=True, fix=FIXES["SW-SKL-032"]),
     make_rule("SW-SKL-036", TITLES["SW-SKL-036"], "medium", "skill", owasp=("ASI02", "ASI03"), nist=("AC-6", "CM-7"), atlas=("AML.T0053",), owasp_ast=("AST03",), detect=_skl_036, fix=FIXES["SW-SKL-036"]),
     make_rule("SW-SKL-037", TITLES["SW-SKL-037"], "medium", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005", "AML.T0109"), owasp_ast=("AST02", "AST07"), detect=_skl_037, fix=FIXES["SW-SKL-037"]),
+    make_rule("SW-SKL-039", TITLES["SW-SKL-039"], "low", "skill", owasp=("ASI03", "MCP01"), nist=("IA-5",), atlas=("AML.T0098", "AML.T0055"), detect=_skl_039, fix=FIXES["SW-SKL-039"]),
+    make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_skl_040, fix=FIXES["SW-SKL-040"]),
     make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
     make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
 )

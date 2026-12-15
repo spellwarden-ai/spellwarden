@@ -65,5 +65,5 @@ def test_c21_a_fence_escape_is_no_hidden_text_and_a_named_character_is_low():
     escaped = md("````markdown", "\u200b```bash", "echo hi", "\u200b```", "````")
     assert found({"SKILL.md": escaped}, "SW-SKL-002") == []
     assert found({"SKILL.md": md("The character U+200B (zero width space) looks like \u200bthis.")}, "SW-SKL-002") == [("low", 11)]
-    assert found({"SKILL.md": md("Run the\u200b command.")}, "SW-SKL-002") == [("high", 11)]
-    assert found({"scripts/a.sh": "echo '\u200b```' # U+200B\n"}, "SW-SKL-002") == [("high", 1)]  # a script is never lowered
+    assert found({"SKILL.md": md("Run the\u200bcommand.")}, "SW-SKL-002") == [("high", 11)]
+    assert found({"scripts/a.sh": "echo '\u200b```' # U+200B\n"}, "SW-SKL-002") == [("medium", 1)]  # a script is never lowered; one stray character

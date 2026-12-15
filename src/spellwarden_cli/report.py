@@ -43,7 +43,10 @@ ERROR_CODES = (*DOCUMENT_ERRORS, "unsafe_path", "case_collision", "unreadable", 
                "framework_code_limit",
                # 1.31.0 (spec 8.3): more dependency manifests, entries or packages than a lookup reads; an --osv-db directory
                # that holds no database of format 1
-               "dependencies_limit", "osv_db_unusable")
+               "dependencies_limit", "osv_db_unusable",
+               # 1.34.0 (spec 11): a signature that could not be checked (`cryptography` missing), and a source file whose parser
+               # could not be loaded (run 2 of the text reading model)
+               "signature_check_unavailable", "parser_unavailable")
 # The error codes whose message says what to fix (O3 spec 6.9); the Markdown report prints them whole.
 CONNECTED_ERRORS = ERROR_CODES[ERROR_CODES.index("connected_config"):ERROR_CODES.index("registry_check_too_large") + 1]
 NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "symlink_skipped", "file_too_large",
@@ -88,7 +91,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.33.0 (verification r6 Z9): a text or script name whose bytes are an image, font, archive or other data file
                 "binary_named_as_text",
                 # 1.33.0 (verification r6, the security review of the patch round): a reading judged whose bytes do not decode
-                "text_read_with_errors")
+                "text_read_with_errors",
+                # 1.34.0 (text reading model spec 5): the hosts the `package_sources` setting accepted for SW-SKL-040
+                "package_sources_accepted")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")

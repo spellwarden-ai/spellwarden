@@ -472,7 +472,7 @@ def test_the_recorded_body_is_free_of_credentials_and_deterministic():
     assert not re.search(r"sw[kctri]_[A-Za-z0-9_-]{40}", text_) and "Bearer" not in text_ and "eyJ" not in text_
     assert text_.endswith("\n") and json.loads(text_)["schema"] == 1
     fields = json.loads((FIXTURES / "upload-fields.json").read_text(encoding="utf-8"))
-    assert all(set(entry) <= {"path", "type", "max", "min", "enum", "pattern"} and {"path", "type"} <= set(entry) for entry in fields)
+    assert all(set(entry) <= {"path", "type", "max", "min", "enum", "pattern", "on_invalid"} and {"path", "type"} <= set(entry) for entry in fields)
     for entry in fields:
         if "pattern" in entry:
             re.compile(entry["pattern"])
@@ -506,7 +506,11 @@ def test_the_notice_texts_hold_no_dash_and_no_exclamation_mark():
 # its row to the shared table (and the hosted copy, byte-equal) or, if the server must not keep it, list it here.
 DROPPED_BY_THE_SERVER = frozenset({
     "run.head_ref", "report.as_of", "report.lock.added", "report.lock.removed", "report.lock.changed",
-    "report.findings[].malicious_indicator", "report.notices[].path", "report.errors[].path",
+    "report.findings[].malicious_indicator",
+    # 1.34.0 (spec 12.1, 12.3): `report.notices[].path` and `report.errors[].path` have rows now. `report.connected` has rows below
+    # it since the pins (E5), so the rest of the block, which the server checks on its own, is listed here
+    "report.connected.credential", "report.connected.org", "report.connected.run", "report.connected.policy",
+    "report.connected.registry",
 })
 
 

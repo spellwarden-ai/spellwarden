@@ -16,7 +16,13 @@ or error, and a failure exits 2 (D12, batch 2c spec 11.2); a crash while uploadi
 printed after the outputs are written, keeps the server's time of the upload.
 
 The state file `workstation.json` in the user configuration directory holds the random install id and the label, written with
-mode 0600 where modes exist, by an upload run only, before its request, so a failed request keeps the device's identity."""
+mode 0600 where modes exist, by an upload run only, before its request, so a failed request keeps the device's identity.
+
+1.34.0 (engine 1.34.0 spec 12.2 E7): a successful `spellwarden pins pull` (`pinspull.py`) records `pins_served: true` in the same
+file, and an upload that finds it sends the `guard` block (`guardevents.py`): the withheld definitions the guards of this device
+wrote to the guard events, and the state of its organisation pins file. After every successful upload the run pulls the pins
+(r0:F4), so a device starts sending the block once its server serves pins; a `404` while the device has never been served pins
+(an older server) is a quiet notice (`--verbose` only) and leaves `pins_served` unset."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +43,7 @@ from spellwarden_cli import api, clients
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
+from spellwarden_cli.statedir import state_directory  # noqa: F401  (moved in 1.34.0; the guard reads it without this module)
 
 STATE_FILE = "workstation.json"
 LABEL_MAX = 64
@@ -79,20 +86,9 @@ def clean(text: str) -> str:
     return kept.strip()[:LABEL_MAX]
 
 
-def state_directory(sys_platform: str, env: Mapping[str, str], home: str) -> str:
-    """`$XDG_CONFIG_HOME/spellwarden` on Linux, `~/Library/Application Support/spellwarden` on macOS, `%APPDATA%\\spellwarden`
-    on Windows (11.4); an unset or relative variable is its default."""
-    system = clients.platform_of(sys_platform)
-    if system == "macos":
-        return os.path.join(home, "Library", "Application Support", "spellwarden")
-    variable, default = ("APPDATA", ("AppData", "Roaming")) if system == "windows" else ("XDG_CONFIG_HOME", (".config",))
-    value = env.get(variable, "")
-    base = value if value and os.path.isabs(value) else os.path.join(home, *default)
-    return os.path.join(base, "spellwarden")
-
-
 def load_state(directory: str) -> dict:
-    """The state file's `install_id` and `device_label`, each only when valid; `{}` when the file is absent or unreadable."""
+    """The state file's `install_id` and `device_label`, each only when valid, and `pins_served` (1.34.0) when it is true; `{}`
+    when the file is absent or unreadable."""
     try:
         with open(os.path.join(directory, STATE_FILE), "rb") as handle:
             data = json.loads(handle.read(65536).decode("utf-8"))
@@ -105,15 +101,21 @@ def load_state(directory: str) -> dict:
         state["install_id"] = data["install_id"]
     if isinstance(data.get("device_label"), str) and clean(data["device_label"]):
         state["device_label"] = clean(data["device_label"])
+    if data.get("pins_served") is True:
+        state["pins_served"] = True
     return state
 
 
-def save_state(directory: str, install_id: str, label: str) -> None:
-    """Written to a new file of mode 0600 beside the old one, then renamed over it."""
+def save_state(directory: str, install_id: str, label: str, *, pins_served: bool = False) -> None:
+    """Written to a new file of mode 0600 beside the old one, then renamed over it. `pins_served` (1.34.0) is written only when
+    true, so the file of a device that never pulled is as 1.33.0 wrote it."""
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, STATE_FILE)
     temporary = f"{path}.{secrets.token_hex(4)}.tmp"
-    data = json.dumps({"schema": 1, "install_id": install_id, "device_label": label}, ensure_ascii=False).encode("utf-8")
+    document = {"schema": 1, "install_id": install_id, "device_label": label}
+    if pins_served:
+        document["pins_served"] = True
+    data = json.dumps(document, ensure_ascii=False).encode("utf-8")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
         os.write(fd, data + b"\n")
@@ -205,15 +207,20 @@ def too_large(document: dict) -> str | None:
 
 # --- the upload ------------------------------------------------------------------------------------------------------
 
-def upload(document: dict, *, org: str, key, env: Mapping[str, str], log=_silent) -> Notice:
-    """One request; the notice `workstation_uploaded` or the error `workstation_upload_failed` with the server's code in
-    `detail`. Never raises."""
+def client_for(key, env: Mapping[str, str], log=_silent) -> api.ApiClient:
+    """The API client of a workstation request (the upload, `pins pull`): HTTPS, public addresses, the proxy of `env`."""
     from spellwarden_cli.connected import TRANSPORT  # the transport seams the tests replace, shared with connected mode
 
     base, overridden = api.api_url(env, log)
     host = urlsplit(base).hostname or ""
     proxy = api.proxy_for(env, host) if base.startswith("https://") else None
-    client = api.ApiClient(base, key, release=__version__, proxy=proxy, loopback=overridden, **TRANSPORT)
+    return api.ApiClient(base, key, release=__version__, proxy=proxy, loopback=overridden, **TRANSPORT)
+
+
+def upload(document: dict, *, org: str, key, env: Mapping[str, str], log=_silent) -> Notice:
+    """One request; the notice `workstation_uploaded` or the error `workstation_upload_failed` with the server's code in
+    `detail`. Never raises."""
+    client = client_for(key, env, log)
     try:
         answer = client.post(f"/v1/orgs/{org}/workstations/inventory", document)
     except api.ApiError as error:
@@ -229,19 +236,41 @@ def upload(document: dict, *, org: str, key, env: Mapping[str, str], log=_silent
 # --- the outcome ------------------------------------------------------------------------------------------------------
 
 def upload_outcome(report: Report, *, install_id: str, label: str, org: str, key, env: Mapping[str, str], home: str,
-                   log=_silent, reviewed: bool = True) -> Notice:
+                   log=_silent, reviewed: bool = True, pins_served: bool = False) -> Notice:
     """Phase 3 batch 2c spec 11.2 (F1): the body from the report, then the caps, the state file and the request. The notice
     `workstation_uploaded`, or the error `workstation_upload_too_large` (nothing sent) or `workstation_upload_failed` (the
-    server's code in `detail`, or `crash` with the exception's class when anything here raised). Never raises."""
+    server's code in `detail`, or `crash` with the exception's class when anything here raised). Never raises.
+
+    1.34.0 (spec 12.2 E7): with `pins_served` (the state records a successful pull, so the server is one that keeps the `guard`
+    block) the body carries it (`guardevents.collect`); its events are cut, the oldest first, before the body is over its cap,
+    and the spool is deleted only when the notice is `workstation_uploaded`."""
+    from spellwarden_cli import guardevents
+
+    collected = None
     try:
         document = body(report, install_id=install_id, label=label, system=clients.platform_of(_platform()), reviewed=reviewed)
         reason = too_large(document)
+        directory = state_directory(_platform(), env, home)
+        guards = _org_directory()
+        if reason is None and pins_served and guards is not None:
+            collected = guardevents.collect(guards)
+            document["guard"] = collected.block
+            while len(encoded(document)) > BODY_MAX and guardevents.shrink(collected.block):
+                pass
+            reason = too_large(document)
         if reason is not None:
+            if collected is not None:
+                collected.rollback()
             return Notice("workstation_upload_too_large", "",
                           f"nothing was uploaded: the inventory has {reason}. Report this as a bug.")
-        save_state(state_directory(_platform(), env, home), install_id, label)
-        return upload(document, org=org, key=key, env=env, log=log)
-    except Exception as exc:  # a crash in the upload still writes every report (11.2); the class only, never its text
+        save_state(directory, install_id, label, pins_served=pins_served)
+        outcome = upload(document, org=org, key=key, env=env, log=log)
+        if collected is not None:
+            collected.commit() if outcome.code == "workstation_uploaded" else collected.rollback()
+        return outcome
+    except Exception as exc:
+        if collected is not None and not collected.done:
+            collected.rollback()  # a crash in the upload still writes every report (11.2); the class only, never its text
         return Notice("workstation_upload_failed", "",
                       f"the workstation inventory was not uploaded: internal error: {type(exc).__name__}", detail="crash")
 
@@ -268,6 +297,18 @@ def _print_outcome(outcome: Notice, *, quiet: bool) -> None:
 
 
 # --- the command -----------------------------------------------------------------------------------------------------
+
+def _org_directory() -> str | None:
+    """The guards' directory (the pins file and their events), the one `spellwarden guard --org-pins` uses (spec 24, E6 amended):
+    from the account, never from a variable; None when the account has none (then no guard ran and no pull wrote, and the
+    upload carries no `guard` block)."""
+    from spellwarden_cli import statedir
+
+    try:
+        return statedir.org_directory(_platform())
+    except statedir.AccountUnknown:
+        return None
+
 
 def _error_report(as_of: str, fail_on: str, code: str, message: str) -> Report:
     return Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of=as_of, fail_on=fail_on, items=(),
@@ -299,7 +340,8 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     log = _stderr if args.verbose else _silent
     env = dict(os.environ)
     home = os.path.expanduser("~")
-    install_id = label = None
+    install_id = label = pulled = None
+    state: dict = {}
     try:  # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no settings file here, so the flag, then the variable
         reviewed = reviewed_setting(getattr(args, "reviewed", None), env)
     except SettingsError as exc:
@@ -334,8 +376,17 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     outcome = None
     if args.upload:  # before the outputs, so that every output carries the outcome (batch 2c spec 11.2, F1)
         outcome = upload_outcome(report, install_id=install_id, label=label, org=credentials.workstation_org,
-                                 key=credentials.workstation_key, env=env, home=home, log=log, reviewed=reviewed)
+                                 key=credentials.workstation_key, env=env, home=home, log=log, reviewed=reviewed,
+                                 pins_served=bool(state.get("pins_served")))
         report = with_outcome(report, outcome, label=label)
+        if outcome.code == "workstation_uploaded":  # 1.34.0 (spec 12.2 E7, r0:F4): pull the pins after every good upload
+            from spellwarden_cli import pinspull
+
+            pulled = pinspull.pull(credentials.workstation_org, credentials.workstation_key, env, home, platform=_platform(),
+                                   log=log)
+            if pulled.status == 404 and not state.get("pins_served"):  # an older server serves no pins: a quiet notice
+                log(f"notice org_pins: {pulled.message}")
+                pulled = None
     # 1.30.1 (spec 5.2): the report line, hidden by --no-invite; no dashboard line on a workstation (`invite` stays False)
     write_outputs(report, outputs, stdout=sys.stdout, links=markdown.MarkdownLinks(report=not getattr(args, "no_invite", False)))
     if not args.quiet:
@@ -344,6 +395,8 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
                 _stderr(f"wrote the {fmt} report to {path}")
     if outcome is not None:
         _print_outcome(outcome, quiet=args.quiet)
+    if pulled is not None and not args.quiet:  # a line on standard error only: never a notice of the report, never the exit code
+        _stderr(f"{'error' if pulled.kind == 'failed' else 'notice'} org_pins: {pulled.message}")
     return report.exit_code()  # no usage ping from --user, whatever `telemetry` says (11.3)
 
 

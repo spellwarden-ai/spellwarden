@@ -104,6 +104,10 @@ def _add_scan(commands) -> None:
                           help="accept the findings of lines Spellwarden reviewed as harmless (the default)")
     reviewed.add_argument("--no-reviewed", dest="reviewed", action="store_false",
                           help="count the findings of reviewed lines like any other finding")
+    # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040
+    scan.add_argument("--package-source", dest="package_sources", action="append", default=None, metavar="URL",
+                      help="a package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix "
+                           "(repeatable; SPELLWARDEN_PACKAGE_SOURCES, comma separated, and the key package_sources do the same)")
     # 1.31.0 (engine 1.31.0 spec 5.1): known vulnerabilities and malicious packages; off unless one of these is given
     osv = scan.add_mutually_exclusive_group()
     osv.add_argument("--osv", dest="osv", action="store_true", default=None,
@@ -192,6 +196,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import osv_db  # 1.31.0 (engine 1.31.0 spec 5.11): `spellwarden osv download DIR`
 
     osv_db.add_parser(commands)
+    from spellwarden_cli import pinspull  # 1.34.0 (engine 1.34.0 spec 12.2 E7): `spellwarden pins pull --org SLUG`
+
+    pinspull.add_parser(commands)
     return parser
 
 
@@ -236,7 +243,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     flags = Flags(fail_on=args.fail_on, probe=args.probe, probe_private=args.probe_private,
                   telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
                   osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
-                  reviewed=getattr(args, "reviewed", None))
+                  reviewed=getattr(args, "reviewed", None),
+                  package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None)
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
     staged = None

@@ -36,9 +36,12 @@ ROOT_GLOBS = ("fixtures/skills/*/positive", "fixtures/skills/*/negative", "fixtu
 # 1.25.0 adds the fixtures of SW-CFG-015; 1.33.0 those of SW-SKL-041 and SW-SKL-042 (`ADDED_IN_1_33_0`).
 ADDED_IN_1_33_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side}" for number in ("041", "042")
                                          for side in ("positive", "negative"))
+# 1.34.0 adds the fixtures of SW-SKL-039 and SW-SKL-040 (`ADDED_IN_1_34_0`).
+ADDED_IN_1_34_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side}" for number in ("039", "040")
+                                         for side in ("positive", "negative"))
 ADDED_AFTER_1_17_0 = ("fixtures/html-escape", "fixtures/presets", "fixtures/repos/preset/repo", "fixtures/selection",
                       "fixtures/repos/follow-links/repo",
-                      "fixtures/config/SW-CFG-015/positive", "fixtures/config/SW-CFG-015/negative", *ADDED_IN_1_33_0)
+                      "fixtures/config/SW-CFG-015/positive", "fixtures/config/SW-CFG-015/negative", *ADDED_IN_1_33_0, *ADDED_IN_1_34_0)
 
 
 def _module(name: str, path: Path):

@@ -19,7 +19,7 @@ import weakref
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from spellwarden_scan import bytecode, identity
+from spellwarden_scan import bytecode, containers, identity
 
 from spellwarden_cli import clients, paths
 from spellwarden_cli.report import Notice
@@ -37,6 +37,10 @@ class FileEntry:
     size: int
     executable: bool
     tracked: bool
+    # 1.34.0 (engine 1.34.0 spec 9, D67): a file over `FILE_MAX` and within `containers.DOCUMENT_FILE_MAX` that has a document
+    # name and starts as a ZIP (`containers.document_candidate`); `FileSet.read` reads it at that size. Only a skill's package
+    # reads it (`discover._oversize_files`); anywhere else it is what a file over `FILE_MAX` was.
+    document: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,14 +86,17 @@ class FileSet:
     # 1.33.0 (skill recall spec 3, R-SHIP, D34): outside git only, the scan-root directories that lie inside an installed-skill
     # location (`clients.installed_skill_locations`), "" when the scan root itself does: every file of a skill there is on disk
     installed: tuple[str, ...] = ()
+    # 1.34.0 (spec 9): the paths of the entries with `document` set, read at `containers.DOCUMENT_FILE_MAX`
+    documents: frozenset[str] = field(default_factory=frozenset, compare=False)
 
     def paths(self) -> frozenset[str]:
         return frozenset(entry.path for entry in self.entries)
 
     def read(self, path: str) -> bytes:
+        limit = containers.DOCUMENT_FILE_MAX if path in self.documents else FILE_MAX
         if self.index is not None:
-            return self.index.blob(path, FILE_MAX)
-        return paths.read_contained(self.root, path, max_bytes=FILE_MAX)[0]
+            return self.index.blob(path, limit)
+        return paths.read_contained(self.root, path, max_bytes=limit)[0]
 
     def link_target(self, path: str) -> bytes:
         """The target text of the listed link `path`, at most `LINK_MAX` bytes (`paths.read_link`, or the staged blob)."""
@@ -367,7 +374,7 @@ def _narrowed(root: str, prefix: str | None, entries: list[FileEntry], links: li
                                                        "judged not executable"))
     return FileSet(root, tuple(sorted(entries, key=lambda e: e.path)), prefix, tuple(notices), tuple(errors),
                    tuple(sorted(links, key=lambda link: link.path)), tuple(sorted(skipped or ())), tuple(deselected),
-                   tuple(sorted(large)), index)
+                   tuple(sorted(large)), index, documents=frozenset(entry.path for entry in entries if entry.document))
 
 
 def _selected(path: str, settings: Settings) -> bool:
@@ -470,6 +477,18 @@ def _colliding(listed_paths: list[str], errors: list[Notice]) -> set[str]:
     return colliding
 
 
+def _document_in_range(root: str, path: str, size: int) -> bool:
+    """1.34.0 (spec 9 rules 2 and 3): `path`, of `size` bytes (over `FILE_MAX`), is a candidate for the larger document limit: a
+    document name, within `DOCUMENT_FILE_MAX`, and the first bytes of a ZIP local header. A file that cannot be opened is no
+    candidate: it stays in `too_large`, which is an error where it is agent content."""
+    if size > containers.DOCUMENT_FILE_MAX or not containers.document_name(path):
+        return False
+    try:
+        return containers.has_local_header(paths.read_prefix(root, path, 4))
+    except (OSError, paths.UnsafePath):
+        return False
+
+
 def _entries(root: str, listed: list[tuple[str, str | None]], platform: str, notices: list[Notice],
              errors: list[Notice]) -> tuple[list[FileEntry], list[LinkEntry], list[str]]:
     colliding = _colliding([path for path, _ in listed], errors)
@@ -493,14 +512,17 @@ def _entries(root: str, listed: list[tuple[str, str | None]], platform: str, not
             continue
         if not stat.S_ISREG(info.st_mode):
             continue
+        document = False
         if info.st_size > FILE_MAX:  # not read; discovery says whether it is agent content (1.16.1)
-            large.append(path)
-            continue
+            if not _document_in_range(root, path, info.st_size):
+                large.append(path)
+                continue
+            document = True  # 1.34.0 (spec 9): listed, read at `DOCUMENT_FILE_MAX`; discovery decides who may read it
         if mode is not None:
             executable = mode == "100755"  # the index decides for tracked files, on every OS
         else:
             executable = platform != "win32" and bool(info.st_mode & 0o111)
-        entries.append(FileEntry(path, info.st_size, executable, mode is not None))
+        entries.append(FileEntry(path, info.st_size, executable, mode is not None, document))
     return entries, links, large
 
 
@@ -705,6 +727,16 @@ class StagedIndex:
             raise paths.TooLarge(f"{contained}: more than {max_bytes} bytes")
         return self._blob(entry, contained)
 
+    def _document_in_range(self, path: str, entry: IndexEntry) -> bool:
+        """`_document_in_range` for a staged blob over `FILE_MAX`: its first bytes are read from the blob (git gives the whole
+        blob, at most `DOCUMENT_FILE_MAX` of it, only for a document name)."""
+        if entry.size > containers.DOCUMENT_FILE_MAX or not containers.document_name(path):
+            return False
+        try:
+            return containers.has_local_header(self._blob(entry, path)[:4])
+        except OSError:
+            return False
+
     def fileset(self, settings: Settings) -> FileSet:
         """The file set of a staged scan: every regular file and link of the index under the scan root, the executable bit
         the index mode's, narrowed by `include` and `exclude`; a file over `FILE_MAX` is in `too_large` as in a working-tree
@@ -721,10 +753,10 @@ class StagedIndex:
             if entry.mode == _LINK_MODE:
                 links.append(LinkEntry(path, True))
             elif entry.mode in _REGULAR_MODES:
-                if entry.size > FILE_MAX:
+                if entry.size > FILE_MAX and not self._document_in_range(path, entry):
                     large.append(path)
                 else:
-                    entries.append(FileEntry(path, entry.size, entry.mode == "100755", True))
+                    entries.append(FileEntry(path, entry.size, entry.mode == "100755", True, entry.size > FILE_MAX))
         found = _narrowed(self.root, self.prefix, entries, links, large, notices, errors, settings, platform=sys.platform,
                           index=self)
         caches, targets = self._linked_caches(found)

@@ -1,0 +1,10 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-040",
+   "severity": "low",
+   "path": "scripts/setup.sh",
+   "line": 2
+  }
+ ]
+}

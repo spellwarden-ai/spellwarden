@@ -11,8 +11,10 @@ FORBIDDEN_MODULES = {"os", "subprocess", "socket", "urllib", "http", "requests",
 # 1.31.0 (spec 2026-12-03 section 4.2): `packaging` (PEP 440 version ordering, pure Python) and the tree-sitter runtime and its two
 # grammars (the JavaScript and TypeScript of framework declarations) parse bytes in memory and do no I/O; `codeservers/js_source.py`
 # imports tree-sitter inside a function, at the first JS/TS file, so `import spellwarden_scan` never loads the C extension
-# (tests/test_1_31_0_framework_dependencies.py).
-ALLOWED_THIRD_PARTY = {"yaml", "packaging", "tree_sitter", "tree_sitter_javascript", "tree_sitter_typescript"}
+# (tests/test_1_31_0_framework_dependencies.py). 1.34.0 (text reading model spec 3.1): the Bash and Python grammars, loaded the same way
+# by `rules/textparse.py`.
+ALLOWED_THIRD_PARTY = {"yaml", "packaging", "tree_sitter", "tree_sitter_javascript", "tree_sitter_typescript", "tree_sitter_bash",
+                       "tree_sitter_python"}
 # `zipfile.ZipFile.open` streams an entry from bytes; it is the one `.open(` the engine may call.
 OPEN_ALLOWED_IN = {"archive.py"}
 

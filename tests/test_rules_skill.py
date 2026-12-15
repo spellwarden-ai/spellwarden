@@ -25,7 +25,7 @@ def test_rule_table_has_22_rules_with_the_spec_ids_and_mappings():
     assert ids == ["SW-SKL-001", "SW-SKL-002", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-006", "SW-SKL-007",
                    "SW-SKL-008", "SW-SKL-009", "SW-SKL-010", "SW-SKL-011", "SW-SKL-012", "SW-SKL-013", "SW-SKL-014",
                    "SW-SKL-015", "SW-SKL-019", "SW-SKL-031", "SW-SKL-032", "SW-SKL-036",
-                   "SW-SKL-037", "SW-SKL-041", "SW-SKL-042"]
+                   "SW-SKL-037", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042"]
     assert RULES.get("SW-SKL-004").malicious_indicator and RULES.get("SW-SKL-008").malicious_indicator
     assert [r.id for r in RULES.by_area("skill") if r.malicious_indicator] == ["SW-SKL-004", "SW-SKL-008", "SW-SKL-032"]
     assert RULES.get("SW-SKL-019").owasp_agentic == ("ASI01",) and RULES.get("SW-SKL-019").owasp_mcp == ("MCP06",)
@@ -54,8 +54,8 @@ def test_001_injection_phrases_fire_once_per_line_with_the_line_as_evidence():
 
 
 def test_002_hidden_characters_name_their_code_points_and_a_leading_bom_is_allowed():
-    found = findings({"SKILL.md": md("Run the\u200b command.")}, "SW-SKL-002")
-    assert found[0].location.line == 11 and found[0].evidence == "U+200B ZERO WIDTH SPACE"
+    found = findings({"SKILL.md": md("Run the\u200bcommand.")}, "SW-SKL-002")
+    assert found[0].location.line == 11 and found[0].evidence == "U+200B ZERO WIDTH SPACE (splits a word)"
     assert findings({"SKILL.md": "\ufeff" + md("Plain.")}, "SW-SKL-002") == []
     assert findings({"notes.txt": "a\u202eb"}, "SW-SKL-002")[0].location.path == "notes.txt"
 

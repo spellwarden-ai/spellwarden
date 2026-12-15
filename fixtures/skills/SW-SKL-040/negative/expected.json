@@ -1,0 +1,10 @@
+{
+ "findings": [],
+ "drops": [
+  "accepted_host",
+  "loopback_host",
+  "syntactic_non_host",
+  "package_local_path",
+  "never_read_subcommand"
+ ]
+}

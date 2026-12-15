@@ -19,6 +19,7 @@ from spellwarden_scan import parse_agent_card
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.agentconfig import MAX_PLUGINS, ConfigDocument, parse_document, reference_kind
 from spellwarden_scan.archive import DEFAULT_LIMITS
+from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.codeservers import is_candidate as _code_candidate
 from spellwarden_scan.deadline import Deadline
 # The skill-file rule and the folding of names live in the engine (O3 plan P52): the gate's package identity and this
@@ -1310,7 +1311,7 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
              instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
-             dependencies: bool = False) -> Discovery:
+             dependencies: bool = False, lookup_chosen_by_server: bool = False) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
@@ -1318,7 +1319,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     its files are instruction files under the link's path; without it, such a link is the notice `symlink_skipped`, as on
     1.19.0. Since 1.31.0 the MCP servers declared in framework code are read too (`framework_code`, always on); `deadline` is the
     scan's `--time-limit`, read before each framework source file. `dependencies` (1.31.0, a scan with `--osv` or `--osv-db`)
-    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`)."""
+    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`).
+    `lookup_chosen_by_server` (1.34.0, spec 24, D83 extended): the lookup is the hosted default no option of the user's chose, so
+    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1433,9 +1436,18 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                                         links=tuple(builder.links))
                  if dependencies
                  else manifest_files.ManifestCollection())
-    builder.errors.extend(manifests.errors)
+    oversize = manifests.oversize
+    if lookup_chosen_by_server:  # spec 24 (D83 extended, r0:F8): a lookup limit is a notice of the remote tier
+        builder.notices.extend(manifest_files.remote_tier(error) for error in manifests.errors if manifest_files.is_limit(error))
+        builder.errors.extend(error for error in manifests.errors if not manifest_files.is_limit(error))
+        builder.notices.extend(manifest_files.remote_tier(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not "
+                                                                 "looked up, so the scan is incomplete"))
+                               for path in sorted(oversize))
+        oversize = frozenset()  # not agent content for being a manifest: whatever else it is decides
+    else:
+        builder.errors.extend(manifests.errors)
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions,
-                             frozenset(code.projects), manifests.oversize)
+                             frozenset(code.projects), oversize)
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
@@ -1461,10 +1473,17 @@ def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin
     repository holds and the scanner leaves unread makes the scan incomplete (exit 2), and `exclude` is the way out. Any other
     file is the notice `file_too_large`, as before. Since 1.31.0 a candidate source file of a framework project
     (`framework_projects`) is agent content too, and so is a dependency manifest of a scan with a lookup option (`manifests`).
-    Returns whether one was agent content."""
+    Returns whether one was agent content.
+
+    1.34.0 (engine 1.34.0 spec 9, D67): a document over `FILE_MAX` that the listing kept as an entry (`FileEntry.document`) is
+    read by the skill that owns it, within the bound of its documents (r1:F5); one that no skill owns is what a file over
+    `FILE_MAX` was."""
     listed = frozenset(listed_cards)
     unread = False
-    for path in sorted(builder.too_large):
+    documents = builder.fileset.documents
+    for path in sorted(builder.too_large | documents):
+        if path in documents and _owned_by_a_skill(path, skill_directories):
+            continue
         agent = (_global_kind(path) is not None or _is_skill_file(path) or _owned_by_a_skill(path, skill_directories)
                  or any(_under(path, directory) for directory in plugin_dirs)
                  or (instructions and instruction_files.format_of(path) is not None)
@@ -1828,12 +1847,15 @@ def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], w
     regular = [p for p in candidates if p in builder.paths and inside(p)]
     pending = [p for p in candidates if p in builder.links and p not in builder.paths and inside(p)]
     count = len(regular) + len(pending)
-    size = sum(builder.entries[p].size for p in regular)
-    if _too_large(builder, directory, count, size, what):
+    size = sum(builder.entries[p].size for p in regular if not document_name(p))
+    documents = sum(builder.entries[p].size for p in regular if document_name(p))  # r1:F5: a bound of their own
+    if _too_large(builder, directory, count, size, what, documents):
         return None
     resolved = {link: resolution for link in pending if (resolution := builder.member(link, inside)) is not None}
     targets = {link: r.target for link, r in resolved.items() if r.target is not None}
-    if _too_large(builder, directory, count, size + sum(builder.entries[t].size for t in targets.values()), what):
+    size += sum(builder.entries[t].size for t in targets.values() if not document_name(t))
+    documents += sum(builder.entries[t].size for t in targets.values() if document_name(t))
+    if _too_large(builder, directory, count, size, what, documents):
         return None
     from spellwarden_cli.lockfile import LOCK_PATH  # lockfile imports this module
 
@@ -1860,14 +1882,17 @@ def _link_directories(builder: _Builder, directory: str, inside: Callable[[str],
             if path in builder.directory_links and inside(path)}
 
 
-def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str) -> bool:
+def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str, documents: int = 0) -> bool:
     """A package over the `ArchiveLimits` totals (spec 6.5) is the item error `package_too_large`, judged from
-    the listing's sizes before any member is read."""
-    if count <= DEFAULT_LIMITS.max_files and size <= DEFAULT_LIMITS.max_uncompressed:
+    the listing's sizes before any member is read. Since 1.34.0 (r1:F5, D67 extended) `size` holds the files without a document
+    name and `documents` those with one, which count against `containers.DOCUMENTS_MAX` instead of the 50 MiB."""
+    over = package_over(count, size, documents, DEFAULT_LIMITS.max_files, DEFAULT_LIMITS.max_uncompressed)
+    if over is None:
         return False
-    builder.errors.append(Notice("package_too_large", directory,
-                                 f"{what} of {count} files and {size} bytes is over the limits "
-                                 f"({DEFAULT_LIMITS.max_files} files, {DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"))
+    if not documents:  # the words of 1.33.0 for a package without documents
+        over = f"{count} files and {size} bytes is over the limits ({DEFAULT_LIMITS.max_files} files, " \
+               f"{DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"
+    builder.errors.append(Notice("package_too_large", directory, f"{what} of {over}"))
     return True
 
 

@@ -22,6 +22,7 @@ from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
 from spellwarden_cli import dependencies, details, discover, files
@@ -142,12 +143,16 @@ def scan(options: ScanOptions) -> Report:
             stop = caught
         except connected.ConnectedFail as failed:
             return _stopped(options, early, Notice(failed.code, "", failed.message))
+    # 1.34.0 (engine 1.34.0 spec 12.2 E3): in a connected run whose policy allows it, Spellwarden's own copy of the OSV database
+    # is the record source unless an explicit choice (`dependencies.choice`) says otherwise
+    hosted_lookup = state is not None and state.ci_policy["revision"].hosted_lookup
     fileset = (options.staged.fileset(options.settings) if options.staged is not None
                else files.list_files(options.root, options.settings, env=options.env))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
-                              dependencies=dependencies.active(options))
+                              dependencies=dependencies.active(options, hosted=hosted_lookup),
+                              lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
@@ -167,7 +172,8 @@ def scan(options: ScanOptions) -> Report:
     time_limited: set[str] = set()  # 1.24.0: the keys of `refused` for a package the time limit stopped
     findings = engine_findings(found, rules, notices, errors, org_budget=org_budget, refused=refused,
                                text_limited=text_limited, deadline=deadline, time_limited=time_limited,
-                               reviewed=options.settings.reviewed, content_limited=content_limited)
+                               reviewed=options.settings.reviewed, content_limited=content_limited,
+                               package_sources=options.settings.package_sources)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote)
     for probe in probes:
@@ -176,6 +182,7 @@ def scan(options: ScanOptions) -> Report:
     agent_reports, agent_findings = agents_module.repository_reports(found, rules, a2a, notices, errors, fetched=remote.fetched,
                                                                      trust=remote.trust)
     agent_reports.extend(remote.reports)
+    errors.extend(agents_module.signature_check_errors(agent_reports))  # 1.34.0 (spec 11): unchecked signatures, exit 2
     findings.extend(agent_findings)
     registry = None
     if state is not None and context is not None:
@@ -186,7 +193,13 @@ def scan(options: ScanOptions) -> Report:
             errors.append(Notice(failed.code, "", failed.message))
     # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
     # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
-    dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline)
+    hosted_records = None
+    if hosted_lookup and state is not None:
+        from spellwarden_cli import osv_hosted  # here: a scan that is no connected run imports it never
+
+        hosted_records = osv_hosted.SpellwardenRecords(state.client, state.session.org["slug"])
+    dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline,
+                                              hosted=hosted_records)
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -219,9 +232,14 @@ def scan(options: ScanOptions) -> Report:
         # outcome. The upload is a notice; the exit code is what `report` already says.
         # 1.31.0 (spec 5.12): SW-DEP findings stay on the machine; the notice that says so is in the body (review osv m5), so
         # the dashboard shows why a run they failed failed, and in the report when the upload went through
-        held_back = connected.dependency_notice(report)
+        revision = state.ci_policy["revision"]
+        held_back = connected.dependency_notice(report, sent=revision.dependency_findings)
         sent = report if held_back is None else dataclasses.replace(report, notices=(*report.notices, held_back)).sorted()
-        outcome = connected.upload(state, sent, context, options)
+        # 1.34.0 (spec 12.2 E5): the lock's stdio pins travel with the upload of a server that says it takes them, never in the
+        # report written here; None (the lock could not be read) leaves `connected.pins` out
+        pins = connected.lock_pins(options.root, found, options.staged.read if options.staged is not None else None) \
+            if revision.capable else None
+        outcome = connected.upload(state, sent, context, options, pins)
         report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
@@ -317,13 +335,25 @@ def time_refused(error: TimeLimit, path: str, *, kind: str = "skill", file: str 
                   f"{lead} {when}; it was not judged, so the scan is incomplete: " + TIME_WAY_OUT.format("a file"))
 
 
+def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") -> Notice:
+    """1.34.0 (text reading model spec 3.1, D72): the error `parser_unavailable` of a package the engine could not read because a
+    grammar did not load. It is Spellwarden's own fault and never a pass: the scan is incomplete (exit 2) and the message says
+    what failed and the way out."""
+    what = "this instruction file" if kind == "instructions" else "this skill"
+    member = getattr(error, "member", None)  # r0:F10: the engine names a container member as the container and the member
+    named = f" to read {error.path}" + (f" (member {member})" if member else "") if error.path else ""
+    message = (f"the {error.grammar} grammar{named} could not be loaded ({error.cause}); {what} was not judged, so the scan is "
+               "incomplete: reinstall the scanner with its dependencies (pip install --force-reinstall spellwarden)")
+    return Notice("parser_unavailable", path, message)
+
+
 def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], errors: list[Notice] | None = None, *,
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
                     text_limited: set[str] | None = None, deadline: Deadline | None = None,
                     time_limited: set[str] | None = None, reviewed: bool = True,
-                    content_limited: dict[str, str] | None = None,
-                    user: bool = False) -> list[ReportFinding]:
+                    content_limited: dict[str, str] | None = None, user: bool = False,
+                    package_sources: tuple[str, ...] = ()) -> list[ReportFinding]:
     """The engine once per skill (only that package's files, under scan-root keys, so finding paths are scan-root
     paths), once per instruction file and once for every configuration document that parsed or was truncated (spec 5.5, 6.5).
     In connected mode `org_budget` gives each package a time budget for the org rules; a rule that did not finish is the error
@@ -336,7 +366,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     section 5.5) is `Settings.reviewed`, passed to every `scan_skill_package` call: False marks no finding. 1.33.0 (skill recall
     spec 10.2): a package with a container or a cache the engine did not read (`ContentLimit`) is not judged; the error names
     the limit and the way out of `scan`, or of `scan --user` with `user`, and `content_limited`, when given, maps the package to
-    the limit (never `text_limited`: the analyzer names each limit in its own words)."""
+    the limit (never `text_limited`: the analyzer names each limit in its own words). 1.34.0 (engine 1.34.0 spec 5):
+    `package_sources` is `Settings.package_sources`, passed to every skill and instruction file scan; a grammar that cannot be
+    loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
@@ -348,6 +380,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             result = scan_skill_package(skill.judged_files(), rules, root="" if skill.path == "." else skill.path,
                                         executable_paths=skill.engine_executable(), nested_roots=skill.nested,
                                         markdown_paths=skill.markdown, reviewed=reviewed, on_disk=skill.on_disk,
+                                        package_sources=package_sources,
                                         unlisted=frozenset(skill.caches),
                                         source_times=skill.source_times,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
@@ -374,6 +407,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                 time_limited.add(skill.path)
             refused_to.append(time_refused(exc, skill.path, file=skill.as_written(exc.path) if exc.path else None))
             continue
+        except ParserUnavailable as exc:
+            refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
+            refused_to.append(parser_refused(exc, skill.path))
+            continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
@@ -388,7 +425,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             result = scan_skill_package({instruction.path: instruction.content}, rules, root="", kind="instructions",
                                         markdown_paths=frozenset({instruction.path}),
                                         executable_paths=frozenset({instruction.path}) if instruction.executable else frozenset(),
-                                        reviewed=reviewed,
+                                        reviewed=reviewed, package_sources=package_sources,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
         except FrontmatterLimit as exc:
@@ -412,6 +449,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             if time_limited is not None:
                 time_limited.add(instruction.path)
             refused_to.append(time_refused(exc, instruction.path, kind="instructions"))
+            continue
+        except ParserUnavailable as exc:
+            refused[instruction.path] = exc.path or instruction.path
+            refused_to.append(parser_refused(exc, instruction.path, kind="instructions"))
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))

@@ -2212,8 +2212,11 @@ def test_check_measured_reads_the_engines_severity_by_reason(monkeypatch):
     every reason, a mapping gives each; a module or a name that is missing is left out, so `release_problems` refuses."""
     assert set(rb.REASON_TABLES) == set(rb.MEASURED_SETS.REASON_RULES)
     engine = rb.engine_reason_severities()  # the engine's own tables: a rename of a module or a name fails here first
+    # every reason of REASON_RULES but the withdrawn ones: SW-SKL-039's E1 (text reading model spec 14.2), whose occurrences are
+    # reported under U or Us
+    withdrawn = {"SW-SKL-039": {"E1"}}
     assert {rule_id: set(table) for rule_id, table in engine.items()} == {
-        rule_id: set(reasons) for rule_id, reasons in rb.MEASURED_SETS.REASON_RULES.items()}
+        rule_id: set(reasons) - withdrawn.get(rule_id, set()) for rule_id, reasons in rb.MEASURED_SETS.REASON_RULES.items()}
     one = types.ModuleType("fake_rule_one")
     one.SEVERITY = "high"
     many = types.ModuleType("fake_rule_many")
@@ -2233,11 +2236,11 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     """C57: the role of the Trail of Bits set changed the manifest's hash, so the CHANGELOG lines of the next entry say the sets
     changed since 1.32.0."""
     history = rb.load_results(BENCHMARKS / "results.json")
-    previous, current = history["entries"][-2], history["entries"][-1]
+    previous, current = history["entries"][-3], history["entries"][-2]  # 1.34.0 moved them back one place
     manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
     assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
     assert current["manifest_sha256"] == manifest.sha256 != previous["manifest_sha256"]
-    lines = rb.changelog_lines(history)
+    lines = rb.changelog_lines({**history, "entries": history["entries"][:-1]})
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 
 

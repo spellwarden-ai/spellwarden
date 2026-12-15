@@ -10,13 +10,16 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NEW = ("packaging", "tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript")
+NEW = ("packaging", "tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-bash", "tree-sitter-python")
 
 
-def test_pyproject_lists_the_four_packages_with_their_floors():
+def test_pyproject_lists_the_packages_with_their_floors_and_the_two_grammars_of_1_34_0_exactly():
+    """1.34.0 (text reading model spec 3.1, D70): the runtime has an upper bound (a tree-sitter 0.28 may change the parse call the
+    deadline relies on) and the two new grammars are pinned to the versions the reading model was measured with."""
     dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
-    assert dependencies == ["PyYAML>=6.0", "cryptography>=45.0.0", "packaging>=24.0", "tree-sitter>=0.25",
-                            "tree-sitter-javascript>=0.23", "tree-sitter-typescript>=0.23"]
+    assert dependencies == ["PyYAML>=6.0", "cryptography>=45.0.0", "packaging>=24.0", "tree-sitter>=0.25,<0.28",
+                            "tree-sitter-bash==0.25.1", "tree-sitter-javascript>=0.23", "tree-sitter-python==0.25.0",
+                            "tree-sitter-typescript>=0.23"]
 
 
 def test_the_lock_and_the_wheelhouse_requirements_hold_them():
@@ -29,8 +32,8 @@ def test_the_lock_and_the_wheelhouse_requirements_hold_them():
 
 def test_the_engine_may_import_the_four_and_nothing_else_new():
     source = (ROOT / "tests" / "test_pure.py").read_text(encoding="utf-8")
-    assert ('ALLOWED_THIRD_PARTY = {"yaml", "packaging", "tree_sitter", "tree_sitter_javascript", "tree_sitter_typescript"}'
-            in source)
+    assert ('ALLOWED_THIRD_PARTY = {"yaml", "packaging", "tree_sitter", "tree_sitter_javascript", "tree_sitter_typescript", '
+            '"tree_sitter_bash",\n                       "tree_sitter_python"}' in source)
 
 
 def test_importing_the_engine_does_not_load_tree_sitter():

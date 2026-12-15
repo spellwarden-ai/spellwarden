@@ -42,6 +42,20 @@ def read_contained(root: str, relative: str, *, max_bytes: int) -> tuple[bytes, 
         os.close(fd)
 
 
+def read_prefix(root: str, relative: str, count: int) -> bytes:
+    """1.34.0 (engine 1.34.0 spec 9): the first `count` bytes of the regular file `relative` under `root`, opened as
+    `read_contained` opens it (a symbolic link at any component, or anything but a regular file, is `UnsafePath`; `OSError`
+    when it cannot be opened). Used to see whether a large document-named file starts as a ZIP without reading it."""
+    contained = contain("", relative)
+    fd = _open_walk(root, contained) if _HAS_DIR_FD else _open_checked(root, contained)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise UnsafePath(f"{contained}: not a regular file")
+        return os.read(fd, count)
+    finally:
+        os.close(fd)
+
+
 def _is_link(name: str, dir_fd: int) -> bool:
     try:
         return stat.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
@@ -152,4 +166,4 @@ def _read(fd: int, max_bytes: int, relative: str) -> bytes:
             raise TooLarge(f"{relative}: more than {max_bytes} bytes")
 
 
-__all__ = ["TooLarge", "UnsafePath", "contain", "read_contained", "read_link"]
+__all__ = ["TooLarge", "UnsafePath", "contain", "read_contained", "read_link", "read_prefix"]

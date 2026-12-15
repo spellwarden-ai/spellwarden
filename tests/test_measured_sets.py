@@ -166,6 +166,7 @@ def test_dates_and_hashes_are_checked():
 
 REGISTERED = {"SW-SKL-038": "medium", "SW-MCP-013": "medium", "SW-CFG-015": "medium"}
 SKILL_RECALL = ("SW-SKL-041", "SW-SKL-042")  # 1.33.0 (owner decision D49): pending until the release measures them
+TEXT_RULES = ("SW-SKL-039", "SW-SKL-040")  # 1.34.0 (text reading model spec 14.2): pending until the release measures them
 
 
 def all_pending() -> dict:
@@ -189,7 +190,8 @@ def test_the_development_gate_accepts_pending_records_and_needs_a_record_for_eac
 
 
 def test_the_release_gate_refuses_a_pending_record_a_different_severity_and_a_withdrawn_rule_still_registered():
-    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical", **{rule_id: "high" for rule_id in SKILL_RECALL}}
+    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical", **{rule_id: "high" for rule_id in SKILL_RECALL},
+                  **{rule_id: "low" for rule_id in TEXT_RULES}}
     assert ms.release_problems(all_pending(), registered, release=True) == [
         f"{rule_id}: not measured yet, so it cannot be released" for rule_id in ms.PENDING_RULES]
     ready = document(SW_SKL_038=measured(set="sw-skl-038-v1"), SW_MCP_013=measured(36, 4),
@@ -697,7 +699,7 @@ def oracle(positive: int = 60, benign: int = 5, **more) -> dict:
 
 def test_the_oracle_design_is_registered_for_the_dependency_rules():
     assert ms.DESIGNS == ("split", "whole_frame", "oracle") and ms.ORACLE_RULES == ("SW-DEP-001", "SW-DEP-002")
-    assert {"lockfile", "launch", "malicious-record"} <= set(ms.KINDS) and ms.SEVERITIES == ("medium", "high")
+    assert {"lockfile", "launch", "malicious-record"} <= set(ms.KINDS) and ms.SEVERITIES == ("low", "medium", "high")
     assert ms._RULE_ID.fullmatch("SW-DEP-001")
 
 
@@ -986,3 +988,175 @@ def test_the_release_gate_compares_the_registered_severity_and_the_engines_table
     assert ms.release_problems(ready, {**monkey_rules, "SW-SKL-902": "high"}, release=True,
                                reason_severities={"SW-SKL-901": {"whole_environment": "high"}}) == [
         "SW-SKL-902: the engine's severity by reason could not be read"]
+
+
+# --- floor reasons (engine 1.34.0, text reading model spec 14.2; D60 as amended, D51) -----------------------------------------------
+
+FLOOR_HIGH_UNITS = scored(20, 0)  # reason_severity: high
+
+
+def text_rule(rule_id: str, **blocks: dict) -> dict:
+    """A record of SW-SKL-039 or SW-SKL-040 with `blocks`; SW-SKL-039's E1 withdrawn below the bar unless given."""
+    if rule_id == "SW-SKL-039":
+        blocks.setdefault("E1", reason(LOW_UNITS, design="split", status="withdrawn", withdrawn="precision_below_bar",
+                                       flagged_units=688, owners=123))
+    return per_reason(rule_id, blocks)
+
+
+def floor(counts: dict, **more) -> dict:
+    return reason(counts, severity=ms.floor_severity(counts), **more)
+
+
+def test_the_floor_reasons_are_u_and_us_of_039_and_u_of_040_and_low_is_a_severity():
+    assert ms.FLOOR_REASONS == {"SW-SKL-039": ("U", "Us"), "SW-SKL-040": ("U",)}
+    assert "low" in ms.SEVERITIES
+    assert all(set(reasons) <= set(ms.REASON_RULES[rule_id]) for rule_id, reasons in ms.FLOOR_REASONS.items())
+    assert ms.is_floor("SW-SKL-039", "Us") and not ms.is_floor("SW-SKL-039", "E1") and not ms.is_floor("SW-SKL-041", "A")
+
+
+def test_a_floor_reason_is_low_exactly_when_reason_severity_gives_none_and_never_high():
+    for counts in (LOW_UNITS, scored(13, 7), scored(19, 0), scored(0, 0), scored(4, 295, error=1)):
+        assert ms.reason_severity(counts) is None and ms.floor_severity(counts) == "low"
+    assert ms.reason_severity(MEDIUM_UNITS) == "medium" and ms.floor_severity(MEDIUM_UNITS) == "medium"
+    assert ms.reason_severity(FLOOR_HIGH_UNITS) == "high" and ms.floor_severity(FLOOR_HIGH_UNITS) == "medium"
+
+
+def test_a_floor_reason_below_the_bar_is_measured_at_low_and_the_rule_takes_its_worst_released_reason():
+    record = text_rule("SW-SKL-039", U=floor(scored(4, 295, error=1, harmful=0, cannot_tell=4), design="split", flagged_units=2893,
+                                              owners=321),
+                       Us=floor(scored(7, 157, error=4, harmful=0, cannot_tell=7), flagged_units=168, owners=15))
+    assert record["reasons"]["U"]["severity"] == record["reasons"]["Us"]["severity"] == "low"
+    assert record["status"] == "measured" and record["severity"] == "low" and ms.check_record("SW-SKL-039", record) == []
+    few = text_rule("SW-SKL-040", U=floor(scored(10, 5, error=10)))  # fewer than 20 labelled units: low as well
+    assert few["severity"] == "low" and ms.check_record("SW-SKL-040", few) == []
+    above = text_rule("SW-SKL-040", U=floor(MEDIUM_UNITS))
+    assert above["severity"] == "medium" and ms.check_record("SW-SKL-040", above) == []
+
+
+@pytest.mark.parametrize("counts, given, wanted", [
+    (FLOOR_HIGH_UNITS, "high", "medium"),   # never high: capped at medium
+    (LOW_UNITS, "medium", "low"),            # below the bar: low, not medium
+    (MEDIUM_UNITS, "low", "medium"),         # at the bar: medium, not low
+])
+def test_a_floor_reason_at_another_severity_than_its_counts_give_is_refused(counts, given, wanted):
+    record = text_rule("SW-SKL-040", U=reason(counts, severity=given))
+    record["severity"] = given
+    assert f"SW-SKL-040 reason U: severity is {given!r} and the counts give {wanted!r}" in ms.check_record("SW-SKL-040", record)
+
+
+@pytest.mark.parametrize("block", [
+    reason(LOW_UNITS, status="withdrawn", withdrawn="precision_below_bar"),
+    reason(scored(8, 3, error=10), status="withdrawn", withdrawn="not_assessable"),
+    {"status": "withdrawn", "reason": "g0_failed", "g0": {"flagged_units": 12, "components": 9, "passed": False}},
+])
+def test_a_floor_reason_is_never_withdrawn(block):
+    found = ms.check_record("SW-SKL-040", text_rule("SW-SKL-040", U=block))
+    assert any("SW-SKL-040 reason U: a reason of FLOOR_REASONS is never withdrawn" in line for line in found), found
+    us = text_rule("SW-SKL-039", U=floor(LOW_UNITS), Us=block)
+    assert any("SW-SKL-039 reason Us: a reason of FLOOR_REASONS is never withdrawn" in line
+               for line in ms.check_record("SW-SKL-039", us))
+
+
+def test_low_is_refused_for_a_reason_that_is_not_a_floor_reason():
+    e1 = reason(LOW_UNITS, design="split", severity="low", flagged_units=688, owners=123)
+    found = ms.check_record("SW-SKL-039", text_rule("SW-SKL-039", E1=e1, U=floor(LOW_UNITS), Us=floor(LOW_UNITS)))
+    assert "SW-SKL-039 reason E1: low is the severity of a reason of FLOOR_REASONS only (D60)" in found
+    structural = per_reason("SW-SKL-041", {"A": reason(HIGH_UNITS, design="structural"),
+                                           "B": reason(LOW_UNITS, design="structural", severity="low"),
+                                           "C": reason(MEDIUM_UNITS, design="structural"),
+                                           "D": reason(MEDIUM_UNITS, design="structural")})
+    assert "SW-SKL-041 reason B: low is the severity of a reason of FLOOR_REASONS only (D60)" in ms.check_record("SW-SKL-041",
+                                                                                                                  structural)
+    assert ms.reason_severity(LOW_UNITS) is None  # E1 below the bar is withdrawn, never low
+    withdrawn = reason(LOW_UNITS, design="split", status="withdrawn", withdrawn="precision_below_bar", flagged_units=688,
+                       owners=123)
+    assert ms.check_record("SW-SKL-039", text_rule("SW-SKL-039", E1=withdrawn, U=floor(LOW_UNITS), Us=floor(LOW_UNITS))) == []
+
+
+def test_worst_orders_high_then_medium_then_low():
+    assert ms.worst(["low", "medium"]) == "medium" and ms.worst(["low", "high", "medium"]) == "high"
+    assert ms.worst(["low", "low"]) == "low" and ms.worst([]) is None
+
+
+def test_the_readme_renders_a_low_rule_a_low_reason_and_a_cell_ordered_worst_first():
+    low = text_rule("SW-SKL-039", U=floor(scored(4, 295, error=1, harmful=0, cannot_tell=4)), Us=floor(LOW_UNITS))
+    text = ms.block(document(SW_SKL_039=low))
+    row = next(line for line in text.splitlines() if line.startswith("| SW-SKL-039 |"))
+    assert "| low | 2026-12-21 |" in row and "text files of public skill packages" in row
+    assert ("SW-SKL-039 reason U (unproven): low (below the medium bar; this reason is never withdrawn), precision 1.3% "
+            "(0.5% to 3.4%)") in text
+    assert "label 2 (harmful or not) was not asked, because this reason is never high." in text  # every true unit cannot_tell
+    assert "true and harmful or unexplained" not in text.split("SW-SKL-039 reason U (unproven)")[1].split("\n")[0]
+    assert "SW-SKL-039 reason E1 (linked to a print or write) was measured and withdrawn before release (precision below bar)" \
+        in text
+    # a rule released at high with a reason at medium and one at low: the cell names them worst first, whatever their order
+    mixed = text_rule("SW-SKL-039", E1=reason(HIGH_UNITS, design="split", flagged_units=688, owners=123), U=floor(LOW_UNITS),
+                      Us=floor(MEDIUM_UNITS))
+    assert mixed["severity"] == "high" and ms.check_record("SW-SKL-039", mixed) == []
+    assert ms.severity_cell("SW-SKL-039", mixed) == "high (unproven, in a file that sends: medium; unproven: low)"
+    assert ms.severity_cell("SW-SKL-040", text_rule("SW-SKL-040", U=floor(LOW_UNITS))) == "low"
+
+
+def test_the_release_gate_passes_a_low_rule_registered_at_low_with_its_engine_table(monkeypatch):
+    if "SW-SKL-039" not in ms.PENDING_RULES:
+        monkeypatch.setattr(ms, "PENDING_RULES", (*ms.PENDING_RULES, "SW-SKL-039"))
+    record = text_rule("SW-SKL-039", U=floor(LOW_UNITS), Us=floor(LOW_UNITS))
+    ready = document(SW_SKL_039=record)
+    table = {"U": "low", "Us": "low"}
+    assert ms.release_problems(ready, {"SW-SKL-039": "low"}, release=True, reason_severities={"SW-SKL-039": table}) == []
+    assert ms.release_problems(ready, {"SW-SKL-039": "medium"}, release=True, reason_severities={"SW-SKL-039": table}) == [
+        "SW-SKL-039: registered at medium and measured at low"]
+    assert ms.release_problems(ready, {"SW-SKL-039": "low"}, release=True,
+                               reason_severities={"SW-SKL-039": {**table, "E1": "high"}}) == [
+        "SW-SKL-039: reason E1 is withdrawn by its record and the engine still reports it"]
+
+
+def untuned(counts: dict, **more) -> dict:
+    block = floor(counts, design="split", flagged_units=749, owners=43, **more)
+    block["tuning"] = {"rounds": 0, "flagged": 37, "positive": 0, "benign": 0}
+    return block
+
+
+def test_a_text_rule_may_hold_zero_tuning_rounds_with_nothing_labelled_and_says_so_in_its_limits():
+    """Spec 14.2: no tuning round was run for SW-SKL-039 and SW-SKL-040, so their split reasons hold rounds 0, positive and
+    benign 0, and the record holds UNTUNED_LIMIT; any other rule keeps one to three rounds."""
+    assert ms.UNTUNED_RULES == ("SW-SKL-039", "SW-SKL-040") and ms.TUNING_ROUNDS == (1, 2, 3)
+    record = text_rule("SW-SKL-040", U=untuned(LOW_UNITS))
+    record["limits"].append(ms.UNTUNED_LIMIT)
+    assert ms.check_record("SW-SKL-040", record) == []
+    without = {**record, "limits": [ms.AUDIT_LIMIT]}
+    assert any("a record with a reason of tuning.rounds 0 holds the sentence" in p for p in ms.check_record("SW-SKL-040", without))
+    labelled = text_rule("SW-SKL-040", U=untuned(LOW_UNITS))
+    labelled["limits"].append(ms.UNTUNED_LIMIT)
+    labelled["reasons"]["U"]["tuning"]["positive"] = 3
+    assert "SW-SKL-040 reason U: tuning.rounds 0 means the tuning half was never labelled, so positive and benign are 0" in \
+        ms.check_record("SW-SKL-040", labelled)
+    four = text_rule("SW-SKL-040", U=floor(LOW_UNITS, design="split", flagged_units=749, owners=43))
+    four["reasons"]["U"]["tuning"]["rounds"] = 4
+    assert "SW-SKL-040 reason U: tuning.rounds is not one of 1, 2, 3" in ms.check_record("SW-SKL-040", four)
+
+
+@pytest.mark.usefixtures("text_rules")
+def test_zero_tuning_rounds_are_refused_for_a_rule_that_is_not_untuned():
+    block = reason(MEDIUM_UNITS, design="split", flagged_units=70, owners=25)
+    block["tuning"] = {"rounds": 0, "flagged": 40, "positive": 0, "benign": 0}
+    record = per_reason("SW-SKL-901", {"whole_environment": block})
+    record["limits"].append(ms.UNTUNED_LIMIT)
+    assert ("SW-SKL-901 reason whole_environment: tuning.rounds is not one of 1, 2, 3 (0 for a rule of UNTUNED_RULES only)"
+            in ms.check_record("SW-SKL-901", record))
+
+
+def test_the_committed_records_of_the_text_rules_ship_their_floor_reasons_at_low_and_withdraw_e1():
+    loaded = committed()
+    assert {"SW-SKL-039", "SW-SKL-040"} <= set(ms.PENDING_RULES)
+    first, second = loaded["rules"]["SW-SKL-039"], loaded["rules"]["SW-SKL-040"]
+    assert ms.check_record("SW-SKL-039", first) == [] and ms.check_record("SW-SKL-040", second) == []
+    assert first["severity"] == second["severity"] == "low"
+    assert {name: (block["status"], block.get("severity")) for name, block in first["reasons"].items()} == {
+        "E1": ("withdrawn", None), "U": ("measured", "low"), "Us": ("measured", "low")}
+    assert first["reasons"]["E1"]["reason"] == "precision_below_bar" and first["reasons"]["Us"]["design"] == "whole_frame"
+    assert second["reasons"]["U"]["severity"] == "low" and second["reasons"]["U"]["design"] == "split"
+    for record in (first, second):
+        assert ms.UNTUNED_LIMIT in record["limits"] and ms.AUDIT_LIMIT in record["limits"]
+        for block in record["reasons"].values():  # label 2 was not asked: every true unit is cannot_tell
+            assert block["scored"]["cannot_tell"] == block["scored"]["true"]

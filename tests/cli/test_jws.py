@@ -12,7 +12,7 @@ import pytest
 from spellwarden_scan import parse_agent_card, signature_inputs
 from spellwarden_scan.a2a_signing import b64url_encode
 
-from spellwarden_cli import jws
+from spellwarden_cli import jws, jws_verify
 from spellwarden_cli.agents import KeyFetch, Trust, outcome_of, outcomes_of
 
 SIGNED = Path(__file__).resolve().parents[1] / "fixtures" / "a2a" / "signed"
@@ -58,7 +58,8 @@ def test_s1_none_and_an_unknown_algorithm_are_refused_and_shared_secret_and_ed44
     assert (hs.outcome, hs.detail) == ("unverifiable_alg", "a shared-secret signature can only be checked by the agent that holds the secret")
     ed448 = outcomes("ed448")[0]
     assert (ed448.outcome, ed448.detail) == ("unverifiable_alg", "Ed448 is not verified by this release")
-    assert not [key for key in keyset().keys if key.public is None and key.crv != "Ed448"]  # the Ed448 key is kept, unused
+    # the Ed448 key is kept, unused; every other key of the set makes a `cryptography` key (1.34.0: `jws_verify.public_key`)
+    assert not [key for key in keyset().keys if jws_verify.public_key(key) is None and key.crv != "Ed448"]
 
 
 def test_s1_a_der_encoded_ecdsa_signature_is_malformed_with_that_cause():
@@ -157,8 +158,11 @@ def test_s7_a_key_with_a_private_member_is_dropped_and_counted_and_a_key_without
                       {"kty": "oct", "kid": "s", "k": "AAAA"}, {"kty": "EC", "crv": "P-999", "kid": "z", "x": "AA", "y": "AA"},
                       {"kty": "EC", "crv": "P-256", "kid": "off", "x": "AAAA", "y": "AAAA"}, "x"]}
     loaded = jws.load_jwks(json.dumps(dirty).encode())
-    assert [key.kid for key in loaded.keys] == ["ok"]
-    assert (loaded.private, loaded.without_kid, loaded.unusable) == (2, 1, 3)  # `oct` holds a private `k`; a point off the curve; "x"
+    # 1.34.0 (spec 11): a point off its curve is no longer counted `unusable` at load (that takes `cryptography`): the entry is
+    # kept and `jws_verify.public_key` says None for it, so no signature is ever verified with it
+    assert [key.kid for key in loaded.keys] == ["ok", "off"]
+    assert jws_verify.public_key(loaded.keys[0]) is not None and jws_verify.public_key(loaded.keys[1]) is None
+    assert (loaded.private, loaded.without_kid, loaded.unusable) == (2, 1, 2)  # `oct` holds a private `k`; "x"
     for private in ("d", "p", "q", "dp", "dq", "qi", "oth", "k"):
         assert jws.load_jwks(json.dumps({"keys": [{**es256, private: "AA"}]}).encode()).keys == ()
 
@@ -235,8 +239,9 @@ def test_b1_only_jws_imports_cryptography_and_nothing_in_it_signs():
                     [node.module or ""] if isinstance(node, ast.ImportFrom) and node.level == 0 else [])
                 if any(name == "cryptography" or name.startswith("cryptography.") for name in names):
                     importers.add(path.relative_to(SRC).as_posix())
-    assert importers == {"spellwarden_cli/jws.py"}
-    source = (SRC / "spellwarden_cli" / "jws.py").read_text(encoding="utf-8")
+    assert importers == {"spellwarden_cli/jws_verify.py"}  # 1.34.0 (spec 11): jws.py is pure
+    source = (SRC / "spellwarden_cli" / "jws_verify.py").read_text(encoding="utf-8")
     assert ".sign(" not in source and "generate_private_key" not in source and "private_bytes" not in source
-    defined = [name for name, value in vars(jws).items() if callable(value) and getattr(value, "__module__", "") == jws.__name__]
-    assert [name for name in defined if "sign" in name.lower()] == [] and "verify" in defined
+    for module in (jws, jws_verify):
+        defined = [name for name, value in vars(module).items() if callable(value) and getattr(value, "__module__", "") == module.__name__]
+        assert [name for name in defined if "sign" in name.lower()] == [] and "verify" in defined

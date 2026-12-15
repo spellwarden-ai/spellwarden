@@ -5,20 +5,40 @@ run; with a key the policy request names the repository and the scan root; the C
 fingerprint and the path to marked rows only."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, datetime, time, timedelta
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 from conftest import CHECK_PATH, KEY_PATH, POLICY_PATH, admit_all, connected_github, credential, orgs_answer, policy_answer, scan_json
 from homes import isolate, make_home
 from reviewed_lines_helpers import LINE, NOTES, SKILL_PATH, use
 from test_connected_upload import DROPPED_BY_THE_SERVER, env_of, posts, serve, unlisted_fields, validate_fields
 
+from spellwarden_cli import main
 from spellwarden_scan.evidence import fingerprint
 
 UPLOAD = "/api/v1/orgs/acme/workstations/inventory"
+# r0:F3: one evaluation date for the baseline written here and the scans that read it. The scanner evaluates on today's date in
+# UTC; `date.today()` is the local date, a day ahead of UTC after local midnight east of Greenwich (and a scan may cross a
+# midnight), so the module freezes the scanner's clock on this date (`--as-of` is refused in connected mode).
+TODAY = datetime.now(UTC).date()
+
+
+@pytest.fixture(autouse=True)
+def _frozen_today(monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            noon = datetime.combine(TODAY, time(12), UTC)
+            return noon.astimezone(tz) if tz is not None else noon.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", Frozen)
+
+
 BASELINE = ("version: 1\naccepted:\n"
             f"  - fingerprint: {fingerprint('SW-SKL-001', SKILL_PATH, LINE)}\n    rule: SW-SKL-001\n    path: {SKILL_PATH}\n"
-            f"    reason: Accepted in a test.\n    added: {date.today()}\n    expires: {date.today() + timedelta(days=300)}\n")
+            f"    reason: Accepted in a test.\n    added: {TODAY}\n    expires: {TODAY + timedelta(days=300)}\n")
 
 
 def repo(make_repo, tmp_path, extra: dict | None = None):
@@ -115,8 +135,8 @@ def test_c25_an_expired_entry_is_uploaded_with_the_baselines_own_notice(make_rep
     fake, _ = api_double
     use(monkeypatch, LINE)
     serve(fake)
-    expired = BASELINE.replace(f"added: {date.today()}", f"added: {date.today() - timedelta(days=30)}").replace(
-        f"expires: {date.today() + timedelta(days=300)}", f"expires: {date.today() - timedelta(days=1)}")
+    expired = BASELINE.replace(f"added: {TODAY}", f"added: {TODAY - timedelta(days=30)}").replace(
+        f"expires: {TODAY + timedelta(days=300)}", f"expires: {TODAY - timedelta(days=1)}")
     code, report, _out, err = scan_json(run_cli, repo(make_repo, tmp_path, {".spellwarden/baseline.yml": expired}), env_of())
     assert code == 0, err
     assert any("stays accepted by Spellwarden's review" in n["message"] for n in report["notices"] if n["code"] == "baseline_expired")
@@ -138,7 +158,7 @@ def test_c26_only_the_marked_workstation_row_carries_the_fingerprint_and_the_pat
            "SPELLWARDEN_WORKSTATION_KEY": credential("swk")}
     code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "Anna's laptop"], env=env)
     assert code in (0, 1), err
-    body = fake.requests[-1][3]
+    body = [request for request in fake.requests if request[0] == "POST"][-1][3]  # the pins pull follows the upload
     marked = [row for row in body["findings"] if "fingerprint" in row]
     assert len(marked) == 1 and marked[0]["rule_id"] == "SW-SKL-001" and marked[0]["suppressed"] is False
     assert marked[0]["fingerprint"] == fingerprint("SW-SKL-001", marked[0]["path"], LINE)
@@ -165,7 +185,7 @@ def test_c26_a_reviewed_row_with_a_path_over_the_limit_is_sent_open_without_the_
            "SPELLWARDEN_WORKSTATION_KEY": credential("swk")}
     code, _out, err = run_cli(["scan", "--user", "--upload", "--device-label", "L"], env=env)
     assert code in (0, 1), err
-    body = fake.requests[-1][3]
+    body = [request for request in fake.requests if request[0] == "POST"][-1][3]  # the pins pull follows the upload
     rows = [row for row in body["findings"] if row["rule_id"] == "SW-SKL-001"]
     assert len(rows) == 1 and rows[0]["suppressed"] is False
     assert "fingerprint" not in rows[0] and "path" not in rows[0]
@@ -180,7 +200,7 @@ def test_c26_the_workstation_body_says_when_the_list_is_off(run_cli, tmp_path, m
     env = {**isolate(monkeypatch, home, "linux"), "SPELLWARDEN_WORKSTATION_ORG": "acme",
            "SPELLWARDEN_WORKSTATION_KEY": credential("swk"), "SPELLWARDEN_REVIEWED": "false"}
     run_cli(["scan", "--user", "--upload", "--device-label", "L"], env=env)
-    body = fake.requests[-1][3]
+    body = [request for request in fake.requests if request[0] == "POST"][-1][3]  # the pins pull follows the upload
     assert body["reviewed"] is False and not any("fingerprint" in row for row in body["findings"])
     code, _out, _err = run_cli(["scan", "--user"], env={**env, "SPELLWARDEN_REVIEWED": "perhaps"})
     assert code == 2

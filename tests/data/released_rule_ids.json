@@ -290,6 +290,14 @@
       "first_released": "1.8.0",
       "title": "Executable downloaded from a moving reference and run without an integrity check"
     },
+    "SW-SKL-039": {
+      "first_released": "1.34.0",
+      "title": "Prints or writes every environment variable"
+    },
+    "SW-SKL-040": {
+      "first_released": "1.34.0",
+      "title": "Changes where packages install from, or turns off their integrity checks"
+    },
     "SW-SKL-041": {
       "first_released": "1.33.0",
       "title": "Python bytecode that can run instead of, or without, the shipped source"

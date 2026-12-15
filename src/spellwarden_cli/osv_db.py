@@ -27,7 +27,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +36,10 @@ from spellwarden_scan import osv
 from spellwarden_scan.version import __version__
 
 from spellwarden_cli import escape, net
+
+# Python 3.14 reads Zstandard members (its `zipfile` holds `compression.zstd` as `zstd`), and a corrupt one raises its own error,
+# which is no other stream error's subclass; up to 3.13 such a member is an unsupported method (`NotImplementedError`)
+_ZstdError = getattr(getattr(zipfile, "zstd", None), "ZstdError", zlib.error)
 
 DATABASE = "osv.sqlite"
 FORMAT = "1"
@@ -163,7 +167,7 @@ def _import(ecosystem: str, archive_path: Path, database: sqlite3.Connection) ->
             try:
                 with archive.open(info) as stream:
                     data = stream.read(ENTRY_MAX + 1)
-            except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, EOFError, zlib.error):
+            except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, EOFError, zlib.error, _ZstdError):
                 raise DownloadFailed(f"{ecosystem}: an entry of the archive does not read (damaged or not checked by its CRC)"
                                      ) from None
             total += len(data)
@@ -288,6 +292,17 @@ class OsvDatabase:
         except (sqlite3.Error, zlib.error, ValueError, osv.OsvRefused):
             raise OsvDbUnusable("the OSV database holds a record that does not read: run `spellwarden osv download` "
                                 "again") from None
+
+    # how a notice names this source (`dependencies.check_files`): its own words, and it adds the age notice of a database
+    label = "the database"
+    unheld_code = "osv_not_looked_up"
+    ages = True
+    shortfalls: tuple[str, ...] = ()
+
+    def records_many(self, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], list[osv.OsvRecord]]:
+        """1.34.0 (`dependencies.RecordSource`): `records` for each key of a held ecosystem, in key order; a key of another
+        ecosystem is left out (the database was not asked about it). Raises `OsvDbUnusable` as `records` does."""
+        return {key: self.records(*key) for key in sorted(keys) if key[0] in self.sources}
 
     def close(self) -> None:
         self.connection.close()

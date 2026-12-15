@@ -1,4 +1,5 @@
-"""The current release is 1.33.0, which adds SW-SKL-041 (bytecode) and SW-SKL-042 (disguised archives, documents carrying
+"""The current release is 1.34.0, which adds SW-SKL-039 (the whole environment printed, written or sent) and SW-SKL-040 (the package
+source changed), both low as measured (rules version 2026.12.8, 74 rules); 1.33.0 added SW-SKL-041 (bytecode) and SW-SKL-042 (disguised archives, documents carrying
 scripts) (rules version 2026.12.7, 72 rules); in 1.32.0 a finding of a line on the shipped list of reviewed lines is accepted by default (rules
 version 2026.12.6, 70 rules: every change to the list raises the rules version); in 1.31.1 a scan with `--osv` or `--osv-db` names each manifest of an ecosystem the lookup does not
 read (Go, Rust, Ruby, PHP, Maven and Gradle, NuGet, Swift, Dart, Elixir, Deno, Conda) in a notice and the lookup is incomplete, never
@@ -49,10 +50,10 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.33.0"
+    assert __version__ == "1.34.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.7"
-    assert len(RuleSet.baseline()) == 72
+    assert RULES_VERSION == "2026.12.8"
+    assert len(RuleSet.baseline()) == 74
 
 
 def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_numeric_order():
@@ -239,7 +240,9 @@ def test_the_changelog_has_the_1_22_0_entry_above_1_21_0():
     assert "Rules version 2026.11.9 (66 rules):" in entry and f"{len(normalise.RULES)} skill rules also read" in entry
     for rule_id in normalise.RULES:
         assert rule_id in entry, rule_id
-    assert "The steps, in this order: " + ", ".join(f"`{step}`" for step in normalise.STEPS) + "." in entry
+    # 1.22.0 is history: its entry names the steps of its release, whatever `normalise.STEPS` holds today (1.34.0 adds `replacement`)
+    steps_of_1_22_0 = [step for step in normalise.STEPS if step != "replacement"]
+    assert "The steps, in this order: " + ", ".join(f"`{step}`" for step in steps_of_1_22_0) + "." in entry
     for needle in ("No rule id is added, removed or renamed", "`Matched after normalising:`", "`normalise`",
                    "`spellwarden_scan.normalise`", "Steps left out.", "`findings_truncated`", "`TextLimit`", "10 MiB", "1 MiB",
                    "`unreadable`", "`benchmarks/RESULTS.md`", "`rule_benchmark.py steps`"):

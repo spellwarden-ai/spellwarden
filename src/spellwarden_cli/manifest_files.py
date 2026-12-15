@@ -393,6 +393,24 @@ def _other_ecosystems(every: Collection[str], deadline: Deadline | None = None) 
     return tuple(named)
 
 
+LIMIT_ERRORS = ("dependencies_limit",)  # the lookup's own limits; an oversize manifest is `unreadable` "larger than ..."
+REMOTE_TIER = ("; a limit of the lookup the organisation's policy chose (Spellwarden's copy of the OSV database) is a "
+               "notice, never an exit code; they may have known vulnerabilities")
+
+
+def remote_tier(error: Notice) -> Notice:
+    """1.34.0 (spec 24, D83 extended; r0:F8): an error a lookup limit gave, as the notice `osv_lookup_incomplete` of the remote
+    tier, for a run whose lookup the server chose (no option of the user's): the exit code does not change."""
+    words = re.sub(r",? so the scan is incomplete", "", error.message)
+    return Notice("osv_lookup_incomplete", error.path, words + REMOTE_TIER)
+
+
+def is_limit(error: Notice) -> bool:
+    """Whether `error` is a lookup limit reached (`remote_tier` makes it a notice under the hosted default): `dependencies_limit`,
+    or a dependency file over the file limit (`unreadable`, "larger than ..."). A file that does not parse stays an error."""
+    return error.code in LIMIT_ERRORS or (error.code == "unreadable" and error.message.startswith("larger than "))
+
+
 def collect(paths: Collection[str], read: Callable[[str], bytes | None], too_large: Collection[str], *,
             deadline: Deadline | None = None, links: Collection[str] = ()) -> ManifestCollection:
     """The manifests of the file set (`paths`, read through `read`, which returns None for a file it could not read and records

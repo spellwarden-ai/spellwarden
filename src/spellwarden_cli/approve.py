@@ -164,7 +164,7 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
             raise ApprovalError(f"{item}: a ${{...}} reference makes or changes its guard line; write spellwarden, guard, "
                                 "--item and its value and -- without references (only the value of --lock may hold one), "
                                 "then approve again")
-        if line.item != item:
+        if line.item is not None and line.item != item:  # 1.34.0: an `--org-pins` guard line may name no item
             raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
         if line.lock is not None:  # 1.31.0 review m4: the pin goes where the guard reads it, or not at all
             named = os.path.realpath(os.path.join(root, line.lock))
