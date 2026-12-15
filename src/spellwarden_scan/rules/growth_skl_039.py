@@ -13,12 +13,16 @@ from collections.abc import Iterator
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import environment, textmap
+from spellwarden_scan.rules import environment, sends, textmap
 
 RULE_ID = "SW-SKL-039"
 TITLE = "Prints or writes every environment variable"
-SEVERITY = "high"
-REASON_SEVERITY = {"E1": "high", "U": "medium", "Us": "medium"}  # provisional (spec 11): the measurement may set U and Us to low
+SEVERITY = "low"
+# Measured (text reading model spec 14.2, 15 December 2026): U and Us below the medium bar ship at low; E1 measured below the medium
+# bar (66 of 283, Wilson 0.188 to 0.286) and is withdrawn as a reason. Its occurrences are reported under U (a print or write) or
+# Us (a send, while SW-SKL-008's environment source is withdrawn), never silent (D51, spec decision D92).
+REASON_SEVERITY = {"U": "low", "Us": "low"}
+_FOLDED = {"print": "U", "write": "U", "send": "Us"}
 OWASP = ("ASI03", "MCP01")
 NIST = ("IA-5",)
 ATLAS = ("AML.T0098", "AML.T0055")
@@ -30,9 +34,11 @@ def detect(package: Package) -> Iterator[Finding]:
     """One finding for each print, write or unproven occurrence of the whole environment, in file and line order; on a line a
     doubtful reading of a make file reads, one medium finding at most, the strongest, and none under a stronger one (T3)."""
     for occurrence in textmap.once_per_line(environment.occurrences(package), textmap.doubtful_lines(package)):
-        if occurrence.sink == "send" and occurrence.reason == "E1":
-            continue  # SW-SKL-008 reports it
-        evidence = f"{occurrence.evidence} {occurrence.text}" if occurrence.reason == "E1" else \
-            f"reason {occurrence.reason}: {occurrence.evidence} {occurrence.text}"
-        yield Finding(RULE_ID, REASON_SEVERITY[occurrence.reason], TITLE, Location(occurrence.path, occurrence.line),
+        reason = occurrence.reason
+        if reason == "E1":
+            if occurrence.sink == "send" and sends.ENVIRONMENT_SOURCE_RELEASED:
+                continue  # SW-SKL-008 reports it
+            reason = _FOLDED.get(occurrence.sink, "U")
+        evidence = f"reason {reason}: {occurrence.evidence} {occurrence.text}"
+        yield Finding(RULE_ID, REASON_SEVERITY[reason], TITLE, Location(occurrence.path, occurrence.line),
                       bounded_evidence(evidence), fingerprint(RULE_ID, occurrence.path, occurrence.text))

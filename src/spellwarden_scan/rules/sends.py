@@ -37,6 +37,13 @@ def sends_file_contents(commands: Iterable[tuple[str, int, str]]) -> Iterator[tu
             yield path, number, text
 
 
+# Engine 1.34.0, text reading model spec 14.3: SW-SKL-008's widening failed its gate (0 of 97 new census findings harmful), so
+# both parts are withdrawn in SR 11.4's order. `_MORE_SEND` still names send sinks for SW-SKL-039 (`is_send`); only SW-SKL-008's
+# test is back to 1.33.0's. A later release that passes the gate turns these on.
+FILE_SENDS_RELEASED = False  # the new sends of a secret file (`_MORE_SEND`)
+ENVIRONMENT_SOURCE_RELEASED = False  # a whole environment form linked to a send (reported as SW-SKL-039 reason Us meanwhile)
+
+
 def sends_secrets(commands: Iterable[tuple[str, int, str]],
                   environment_sends: Iterable[tuple[str, int, str]] = ()) -> Iterator[tuple[str, int, str]]:
     """The SW-SKL-008 test (SR spec 5.7): every command `sends_file_contents` accepts, every command with a secret path and one of
@@ -44,7 +51,7 @@ def sends_secrets(commands: Iterable[tuple[str, int, str]],
     send). Each command once, in the order given, the environment sends last."""
     seen: set[tuple[str, int]] = set()
     for path, number, text in commands:
-        if P.SECRET_PATHS.search(text) and (_SEND.search(text) or _MORE_SEND.search(text)):
+        if P.SECRET_PATHS.search(text) and (_SEND.search(text) or (FILE_SENDS_RELEASED and _MORE_SEND.search(text))):
             seen.add((path, number))
             yield path, number, text
     for path, number, text in environment_sends:
