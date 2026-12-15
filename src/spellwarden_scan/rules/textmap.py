@@ -179,9 +179,17 @@ def _doubtful_rows(text: str, certain: str, fix: Callable[[str], str] = _plain) 
     written: list[str] = []
     shifted: list[str] = []
     stripped: list[str] = []
+    directives = "RECIPEPREFIX" not in text  # a changed recipe prefix may make a bare `export` a recipe line
+    depth = 0  # inside `define ... endef` a bare `export` is text that may be used as a recipe
     for line, kept in zip(text.split("\n"), certain.split("\n"), strict=True):
         chained = bool(written) and written[-1].rstrip().endswith("\\")  # the row goes on a line of its own reading: its pair stays
-        held = bool(kept) and not chained or not chained and _BARE_EXPORT.match(line) is not None
+        directive = directives and depth == 0 and _BARE_EXPORT.match(line) is not None
+        if "define" in line or "endef" in line:
+            word = _DEFINE_LINE.match(line)
+            if word is not None:
+                keyword = line[word.start():word.end()].split()[-1]
+                depth = depth + 1 if keyword == "define" else max(0, depth - 1) if keyword == "endef" else depth
+        held = bool(kept) and not chained or not chained and directive
         first = "" if held else fix(line) if chained else _possible_recipe(line, fix)
         second = "" if held else _shifted_recipe(line, fix)
         third = "" if held or not chained and not first.rstrip().endswith("\\") else _possible_recipe(line, fix)
