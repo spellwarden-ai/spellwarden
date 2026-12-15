@@ -149,7 +149,7 @@ TUNING_ROUNDS = (1, 2, 3)  # at most three rounds (spec 8.8)
 # Engine 1.34.0 (text reading model spec 14.2): the rules whose split reasons may hold `rounds` 0, with positive and benign 0:
 # no tuning round was run, the tuning half was never labelled; such a record says so in its limits with UNTUNED_LIMIT
 UNTUNED_RULES = ("SW-SKL-039", "SW-SKL-040")
-UNTUNED_LIMIT = ("No tuning round was run: the rule was frozen at the release build before labelling and scored on the held-out "
+UNTUNED_LIMIT = ("No tuning round was run: the rule was frozen at the release build before labelling and scored on the holdout "
                  "half once.")
 _PENDING = {"status", "set", "limits"}
 _SPLIT_ONLY, _WHOLE_ONLY = {"split", "tuning", "holdout"}, {"scored"}

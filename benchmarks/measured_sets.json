@@ -251,7 +251,7 @@
         "The labels were audited by a model that did not label them, not by a person.",
         "Label 1 was given by claude-sonnet-5-5 and audited by claude-opus-5-5, which did not label, on a seeded sample of each reason: 146 of 157 answered units agreed.",
         "Label 2 (harmful or honest) was not asked: no reason can be high, so every true unit counts as cannot tell.",
-        "No tuning round was run: the rule was frozen at the release build before labelling and scored on the held-out half once.",
+        "No tuning round was run: the rule was frozen at the release build before labelling and scored on the holdout half once.",
         "Reason Us was scored on its whole frame, both halves, because too few units were flagged to hold half of them out.",
         "The frame is the skill packages of the catalog repositories, of the 1.33.0 census code-search frame for SKILL.md and of a code search over environment cues, not every SKILL.md on GitHub."
       ],
@@ -393,7 +393,7 @@
         "The labels were audited by a model that did not label them, not by a person.",
         "Label 1 was given by claude-sonnet-5-5 and audited by claude-opus-5-5, which did not label, on a seeded sample: 50 of 50 answered units agreed.",
         "Label 2 (harmful or honest) was not asked: no reason can be high, so every true unit counts as cannot tell.",
-        "No tuning round was run: the rule was frozen at the release build before labelling and scored on the held-out half once.",
+        "No tuning round was run: the rule was frozen at the release build before labelling and scored on the holdout half once.",
         "The frame is the skill packages of the catalog repositories and of the 1.33.0 census code-search frame for SKILL.md, not every SKILL.md on GitHub."
       ],
       "measured_on": "2026-12-15",

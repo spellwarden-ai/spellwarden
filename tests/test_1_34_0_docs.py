@@ -24,8 +24,9 @@ def entry() -> str:
 def test_w4_the_readme_says_what_the_three_rules_read_and_what_they_do_not():
     for words in ("Those later rules are in 1.34.0.", "SW-SKL-039 reports a skill that prints, writes or sends every environment variable",
                   "SW-SKL-040 reports a skill that changes where packages install from",
-                  "SW-SKL-040 ships with reason U only, so every finding of it is medium",
-                  "A form the scanner cannot prove is reported at medium and never silently",
+                  "SW-SKL-040 reports reason U", "Both rules are low in 1.34.0",
+                  "so it is not a reason of its own and its findings are reported as U or Us",
+                  "SW-SKL-008 is as in 1.33.0",
                   "a line longer than 8,192 characters are read by line with no tree (the floor): a form found that way is never high",
                   "Not read by these rules: Perl, PHP, Lua, awk, VBScript and every other language",
                   "a second alias level, two bindings, class attributes, decorators, calls into another file or module",
