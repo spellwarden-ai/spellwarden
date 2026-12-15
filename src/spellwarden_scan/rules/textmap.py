@@ -323,6 +323,8 @@ _FUNCTIONS = frozenset(("call", "if", "or", "and", "foreach", "subst", "patsubst
                         "word", "wordlist", "words", "firstword", "lastword", "dir", "notdir", "suffix", "basename", "addsuffix",
                         "addprefix", "join", "wildcard", "realpath", "abspath", "file", "value", "origin", "flavor", "let", "intcmp",
                         "info", "warning", "error", "eval"))
+LOWER_WORK = 1 << 20  # spec 9: characters of work one make line may cost in the lowering (nested calls included); past it the line is read by the floor
+LOWER_FACTOR = 16  # spec 9: the work of a make file's lowering is at most this many times its length (and one more MiB); past it every line left is read by the floor
 _LOWER_DEPTH = 24  # nested `$(shell $(shell ...` deeper than this is read by the floor (spec 5.1: a line `L` cannot read)
 _FUNCTION_NAME = re.compile(r"[A-Za-z][\w-]*")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_]")
@@ -340,9 +342,30 @@ _SHELL_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _HEREDOC_OPERATOR = re.compile(r"(?<!<)<<(?!<)")
 
 
-def _match(text: str, opener: int, quoted: bool) -> int:
-    """The index of the bracket that closes the one at `opener` (`(` or `{`), -1 when there is none. `quoted`: a bracket inside a quote
-    does not count (as in the shell text inside a call)."""
+class _OutOfWork(Exception):
+    """The lowering of one make line cost more than its budget (`LOWER_WORK`): the line is read by the floor."""
+
+
+class _Work:
+    """The characters the lowering of one line may still read; one for the whole recursion of the line."""
+
+    def __init__(self, left: int) -> None:
+        self.start = left
+        self.left = left
+
+    def spend(self, count: int) -> None:
+        self.left -= count
+        if self.left < 0:
+            raise _OutOfWork
+
+    @property
+    def used(self) -> int:
+        return self.start - max(self.left, 0)
+
+
+def _match(text: str, opener: int, quoted: bool, work: _Work) -> int:
+    """The index of the bracket that closes the one at `opener` (`(` or `{`), -1 when there is none; the characters read are spent
+    from `work`. `quoted`: a bracket inside a quote does not count (as in the shell text inside a call)."""
     closer = ")" if text[opener] == "(" else "}"
     depth = 0
     quote = ""
@@ -362,14 +385,16 @@ def _match(text: str, opener: int, quoted: bool) -> int:
         elif char == closer:
             depth -= 1
             if depth == 0:
+                work.spend(index - opener + 1)
                 return index
         index += 1
+    work.spend(size - opener)
     return -1
 
 
-def _closing(text: str, opener: int) -> int:
-    found = _match(text, opener, True)
-    return found if found >= 0 else _match(text, opener, False)
+def _closing(text: str, opener: int, work: _Work) -> int:
+    found = _match(text, opener, True, work)
+    return found if found >= 0 else _match(text, opener, False, work)
 
 
 def _variable(name: str) -> str:
@@ -382,11 +407,11 @@ def _variable(name: str) -> str:
     return mangled if mangled and not mangled[0].isdigit() else "_" + mangled
 
 
-def _eval_body(arguments: str, depth: int) -> list[str] | None:
+def _eval_body(arguments: str, depth: int, work: _Work) -> list[str] | None:
     """The statements of the make lines an `eval` holds, None when one cannot be read."""
     found: list[str] = []
     for part in arguments.split("\n"):
-        statement = _statement(part, 1, None, depth + 1)
+        statement = _statement(part, 1, None, depth + 1, work)
         if statement is None:
             return None
         if statement:
@@ -394,11 +419,12 @@ def _eval_body(arguments: str, depth: int) -> list[str] | None:
     return found
 
 
-def _shell_calls(text: str, depth: int) -> list[str] | None:
+def _shell_calls(text: str, depth: int, work: _Work) -> list[str] | None:
     """The commands (lowered) of every `$(shell ...)` call inside `text`, inner calls of a make function included, in order; None
     when a call cannot be read. The body of an `eval` is make text: each of its lines is read as a make line (`_statement`)."""
     if depth > _LOWER_DEPTH:
         return None
+    work.spend(len(text))
     found: list[str] = []
     index = 0
     while True:
@@ -412,31 +438,31 @@ def _shell_calls(text: str, depth: int) -> list[str] | None:
         if following not in ("(", "{"):
             index += 1
             continue
-        close = _closing(text, index + 1)
+        close = _closing(text, index + 1, work)
         if close < 0:
             return None
         inner = text[index + 2:close]
         head = _FUNCTION_NAME.match(inner.lstrip())
         arguments = inner.lstrip()[head.end():] if head else ""
         if head and head.group() == "shell" and arguments[:1] in (" ", "\t"):
-            command = _lower(arguments.lstrip(), False, depth + 1)
+            command = _lower(arguments.lstrip(), False, depth + 1, work)
             if command is None:
                 return None
             found.append(command)
         elif head and head.group() == "eval" and arguments[:1] in (" ", "\t"):
-            body = _eval_body(arguments, depth)
+            body = _eval_body(arguments, depth, work)
             if body is None:
                 return None
             found.extend(body)
         elif head and arguments[:1] in (" ", "\t"):
-            nested = _shell_calls(arguments, depth + 1) if depth < _LOWER_DEPTH else None
+            nested = _shell_calls(arguments, depth + 1, work) if depth < _LOWER_DEPTH else None
             if nested is None:
                 return None
             found.extend(nested)
         index = close + 1
 
 
-def _reference(inner: str, depth: int) -> str | None:
+def _reference(inner: str, depth: int, work: _Work) -> str | None:
     """The shell text of one `$(inner)` or `${inner}` of make text: a `shell` call is a command substitution, another make function
     one unresolved word (with the substitutions of its arguments kept), anything else a variable reference."""
     word = inner.lstrip()
@@ -445,20 +471,21 @@ def _reference(inner: str, depth: int) -> str | None:
     if head and arguments[:1] in (" ", "\t"):
         name = head.group()
         if name == "shell":
-            command = _lower(arguments.lstrip(), False, depth + 1)
+            command = _lower(arguments.lstrip(), False, depth + 1, work)
             return None if command is None else f"$({command})"
         if name in _FUNCTIONS:
-            nested = _shell_calls(arguments, depth + 1) if depth < _LOWER_DEPTH else None
-            if nested is not None and name == "eval":  # the body of an eval is make text: its lines are read as make lines
-                body = _eval_body(arguments, depth + 1)
-                nested = None if body is None else [*body, *nested]
+            if depth >= _LOWER_DEPTH:
+                return None
+            # the body of an eval is make text, read once as make lines (its shell calls are found there); another function's
+            # arguments are searched for shell calls
+            nested = _eval_body(arguments, depth + 1, work) if name == "eval" else _shell_calls(arguments, depth + 1, work)
             if nested is None:
                 return None
             return "${" + _variable("_make_" + name) + "}" + "".join(f"$({command})" for command in nested)
     return "${" + _variable(inner) + "}"
 
 
-def _lower(text: str, quote: bool = False, depth: int = 0) -> str | None:
+def _lower(text: str, quote: bool = False, depth: int = 0, work: _Work | None = None) -> str | None:
     """Spec 5.1 `L`: make's text as the shell sees it after make has read it. `$$` is `$`; `$(shell C)` is the command substitution
     `$(C')`; a make function is one unresolved word; any other `$(NAME)`, `${NAME}` or `$X` is the variable reference `${NAME}`.
     `quote`: the text is a value written inside double quotes, so a literal `"` is escaped. The newlines of the text are kept, so
@@ -468,6 +495,8 @@ def _lower(text: str, quote: bool = False, depth: int = 0) -> str | None:
         return text.replace('"', '\\"') if quote else text
     if depth > _LOWER_DEPTH:
         return None
+    work = work if work is not None else _Work(LOWER_WORK)
+    work.spend(len(text))
     out: list[str] = []
     index = 0
     size = len(text)
@@ -483,10 +512,10 @@ def _lower(text: str, quote: bool = False, depth: int = 0) -> str | None:
             out.append("$")
             index += 2
         elif following in ("(", "{"):
-            close = _closing(text, index + 1)
+            close = _closing(text, index + 1, work)
             if close < 0:
                 return None
-            reference = _reference(text[index + 2:close], depth)
+            reference = _reference(text[index + 2:close], depth, work)
             if reference is None:
                 return None
             out.append(reference)
@@ -513,6 +542,19 @@ def _drop_comment(line: str) -> str:
     return line
 
 
+def _unmatched_reference(name: str) -> bool:
+    """Whether a `$(` or `${` in `name` is never closed (a bare bracket is a character of a name, as make reads it)."""
+    stack: list[str] = []
+    previous = ""
+    for char in name:
+        if char in "({" and previous == "$":
+            stack.append(")" if char == "(" else "}")
+        elif stack and char == stack[-1]:
+            stack.pop()
+        previous = char
+    return bool(stack)
+
+
 def _assignment(line: str) -> tuple[str, str, str] | None:
     """`(name, operator, value)` of a make variable assignment (`=`, `:=`, `::=`, `:::=`, `?=`, `+=`, `!=`, with `export`, `override`,
     `private` or `unexport` first), None for any other line."""
@@ -533,12 +575,12 @@ def _assignment(line: str) -> tuple[str, str, str] | None:
         start, operator = equals, "="
     name = rest[:start].strip()
     first = name.split(None, 1)[0] if name else ""
-    if not name or ":" in name or first in _DIRECTIVES or name.count("(") != name.count(")") or name.count("{") != name.count("}"):
+    if not name or ":" in name or first in _DIRECTIVES or _unmatched_reference(name):
         return None
     return name, operator, rest[equals + 1:].strip()
 
 
-def _statement(line: str, evals: int = 0, generic: list[bool] | None = None, depth: int = 0) -> str | None:
+def _statement(line: str, evals: int = 0, generic: list[bool] | None = None, depth: int = 0, work: _Work | None = None) -> str | None:
     """Spec 5.1, the table of make-syntax shapes: the bash a make line is read as; empty for a line that is nothing to a shell, None
     when `L` cannot read it. A statement is one line (`; `-joined for several). `generic` collects a flag when the line is of the
     last shape, a line that only holds `$(shell ...)` calls among other text (a rule, an include, a condition): such a line is also
@@ -548,18 +590,19 @@ def _statement(line: str, evals: int = 0, generic: list[bool] | None = None, dep
         return ""
     if depth > _LOWER_DEPTH:
         return None
+    work = work if work is not None else _Work(LOWER_WORK)
     assigned = _assignment(stripped)
     if assigned is not None:
         name, operator, value = assigned
         if operator == "!=":
-            command = _lower(value, False, depth)
+            command = _lower(value, False, depth, work)
             return None if command is None else f"{_variable(name)}=$({command})"
         if "$" not in value:
             return ""
-        text = _lower(value, True, depth)
+        text = _lower(value, True, depth, work)
         return None if text is None else f'{_variable(name)}="{text}"'
     if stripped[:2] in ("$(", "${"):
-        close = _closing(stripped, 1)
+        close = _closing(stripped, 1, work)
         if close >= 0:
             inner = stripped[2:close]
             head = _FUNCTION_NAME.match(inner.lstrip())
@@ -568,23 +611,26 @@ def _statement(line: str, evals: int = 0, generic: list[bool] | None = None, dep
                 word, arguments = head.group(), arguments.lstrip()
                 whole = not stripped[close + 1:].strip()
                 if word in ("info", "warning", "error") and whole:
-                    text = _lower(arguments, True, depth)
+                    text = _lower(arguments, True, depth, work)
                     if text is None:
                         return None
                     return f'echo "{text}"' + ("" if word == "info" else " >&2")
                 if word == "eval" and whole and evals == 0:
                     statements = []
                     for part in arguments.split("\n"):
-                        found = _statement(part, evals + 1, generic, depth + 1)
+                        found = _statement(part, evals + 1, generic, depth + 1, work)
                         if found is None:
                             return None
                         if found:
                             statements.append(found)
                     return "; ".join(statements)
+    # a line that holds `=` or `!=` and is no assignment make can tell (a target-specific one, a name with an open `$(`) is read by
+    # the floor when it holds no shell call, never by nothing
+    refused = assigned is None and "=" in stripped and stripped.split(None, 1)[0] not in _DIRECTIVES
     if "$" not in stripped:
-        return ""
-    commands = _shell_calls(stripped, depth)
-    if commands is None:
+        return None if refused else ""
+    commands = _shell_calls(stripped, depth, work)
+    if commands is None or (refused and not commands):
         return None
     if generic is not None and commands and not stripped.startswith(("$(shell", "${shell")):
         generic.append(True)
@@ -688,6 +734,44 @@ def _split_open(rows: list[str], budget: _Budget) -> tuple[list[str], list[list[
     return calm, apart
 
 
+_CALL = re.compile(r"\$\$|\$[({][ \t]*[A-Za-z][\w-]*[ \t]")  # a doubled dollar, or a call of `shell`, `eval` or another function
+_REFERENCE = re.compile(r"\$[({]([^(){}$\s]+)[)}]")
+
+
+def _bound_names(lines: list[str]) -> frozenset[str]:
+    """The shell variables the file binds to a command (`X := $(shell ...)`, `X != ...`, an assignment with an `eval` call): the only
+    variables a lowered reading can link a use to something the as-written reading cannot."""
+    names = set()
+    for line in lines:
+        if "shell" in line or "!=" in line or "eval" in line:
+            assigned = _assignment(line.strip())
+            if assigned is not None:
+                names.add(_variable(assigned[0]))
+    return frozenset(names)
+
+
+def _worth(text: str, bound: frozenset[str]) -> bool:
+    """Whether the lowering of a recipe or doubtful line says more than its as-written reading (the lowered reading is only worth
+    its parse then): it holds a doubled dollar or a make call (`$(shell ...)`), or uses a variable the file binds to a command."""
+    if _CALL.search(text):
+        return True
+    return bool(bound) and any(_variable(name) in bound for name in _REFERENCE.findall(text))
+
+
+def _budgeted(total: _Work, job: Callable[[_Work], Any]) -> Any:
+    """`job(work)` with the budget of one line (`LOWER_WORK`, and what is left of the file's); None when the line costs more or the
+    file's work is spent: the caller reads the line by the floor."""
+    if total.left <= 0:
+        return None
+    work = _Work(min(LOWER_WORK, total.left))
+    try:
+        return job(work)
+    except _OutOfWork:
+        return None
+    finally:
+        total.left -= work.used
+
+
 def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) -> tuple[list[str], list[str], list[tuple[int, int]]]:
     """Spec 5.1: the lowered certain reading of a make file as rows of the same number: each recipe line (`recipes`: pairs of raw rows
     and as-written rows, one pair for each source of recipe rows) lowered by `L` where that differs from its as-written reading, each
@@ -695,6 +779,8 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
     its assignment. Returns the certain rows, the rows of the lines that only hold `$(shell ...)` calls among other text (read as
     doubtful, see `_statement`) and the `(first, last)` rows of every line `L` cannot read."""
     size = len(lines)
+    total = _Work(LOWER_FACTOR * sum(map(len, lines)) + (1 << 20))  # spec 9: the work of the whole file
+    bound = _bound_names(lines)
     out = [""] * size
     generic_rows = [""] * size
     unread: list[tuple[int, int]] = []
@@ -711,16 +797,16 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
             head: list[str] = []
             split = _rule_split(lines[row]) if raw is recipes[0][0] and not lines[row].startswith("\t") else None
             if split is not None and "$" in split[0]:
-                calls = _shell_calls(split[0], 0)
+                calls = _budgeted(total, lambda work, head_text=split[0]: _shell_calls(head_text, 0, work))
                 if calls is None:
                     unread.append((row, last))
                     row = last + 1
                     continue
                 head = calls
-            lowered = _lower(body)  # a line over LINE_MAX is lowered too: the long-line floor reads the row it makes
+            lowered = _budgeted(total, lambda work, text=body: _lower(text, False, 0, work))  # over LINE_MAX too: the long-line floor reads the row it makes
             if lowered is None:
                 unread.append((row, last))
-            elif head or "$" in body or lowered != "\n".join(plain[row:last + 1]):  # a `$` may bind to a make variable: kept
+            elif head or _worth(body, bound):
                 pieces = lowered.split("\n")
                 if head:
                     pieces[0] = "; ".join(head) + "; " + pieces[0]
@@ -736,7 +822,7 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
         logical = _drop_comment(" ".join(part.strip() for part in parts))
         if "$" in logical or "!=" in logical:
             generic: list[bool] = []
-            statement = _statement(logical, 0, generic)
+            statement = _budgeted(total, lambda work, text=logical, flags=generic: _statement(text, 0, flags, 0, work))
             if statement is None:
                 unread.append((row, last))
             elif statement:
@@ -749,26 +835,29 @@ def _lowered_doubtful(text: str, certain: str, plain: tuple[list[str], list[str]
     """Spec 5.1 (R11): the doubtful readings of a make file with `L` applied to each row (a doubtful line is recipe text make expands
     before the shell sees it), as texts of the same rows; a row `L` leaves as the plain reading has it, or cannot read, is blank here
     (the plain reading holds it)."""
+    total = _Work(LOWER_FACTOR * len(text) + (1 << 20))
+    bound = _bound_names(text.split("\n"))
+
     def fix(body: str) -> str:
         # a make assignment (`X := $(shell ...)`) is no shell text: its lowering is the certain reading's, not a command named X
         # (a shell's own `NAME=value` prefix of a command stays read)
-        if "$" not in body or _OPERATOR_START.match(body) or (_assignment(body) is not None and _SHELL_ASSIGNMENT.match(body) is None):
+        if "$" not in body or not _worth(body, bound) or _OPERATOR_START.match(body) or (_assignment(body) is not None and _SHELL_ASSIGNMENT.match(body) is None):
             return _plain(body)
-        lowered = _lower(body)
+        lowered = _budgeted(total, lambda work: _lower(body, False, 0, work))
         return _plain(body) if lowered is None else lowered
     lowered = _doubtful_rows(text, certain, fix)
     parts = [["" if low == base else low for low, base in zip(rows, original, strict=True)] for rows, original in zip(lowered, plain, strict=True)]
     return ["\n".join(rows) for rows in parts if any(row.strip() for row in rows)]
 
 
-_SHELL_CALL_HEAD = re.compile(r"\$[({][ \t]*shell[ \t]+")
-_BANG_ASSIGNMENT = re.compile(r"^[^=:#!]*!=[ \t]*")
+_SHELL_CALL_HEAD = re.compile(r"\$[({][ \t]*(?:shell|eval)[ \t]+")
+_BANG_ASSIGNMENT = re.compile(r"[ \t]*!=[ \t]*")
 
 
 def _floor_text(text: str) -> str:
     """A line `L` cannot read, for the floor (spec 5.1): as written, but a `$(shell ` is the start of the command it holds and a
-    `NAME !=` is no more than its command, so the floor's loose forms find the whole environment there."""
-    return _BANG_ASSIGNMENT.sub("", _SHELL_CALL_HEAD.sub("$( ", text), count=1)
+    `NAME !=` is followed by its command, so the floor's loose forms find the whole environment there."""
+    return _BANG_ASSIGNMENT.sub(" ; ", _SHELL_CALL_HEAD.sub("$( ", text))
 
 
 def _oneshell_texts(lines: list[str], rows: list[str], budget: _Budget) -> list[str]:

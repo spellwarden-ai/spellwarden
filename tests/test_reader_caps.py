@@ -164,6 +164,10 @@ NOT_CAPS = {
                               "are read by the floor in one text, never skipped (tests/test_textmap_make.py)",
     ("textmap", "READINGS_CHARS"): "characters of the added readings of one make file: a reading past it is read by the floor, never "
                                    "skipped (tests/test_textmap_make.py)",
+    ("textmap", "LOWER_WORK"): "characters of work the lowering of one make line may cost, nested calls included: a line past it is read by "
+                               "the floor, never skipped (tests/test_textmap_make.py)",
+    ("textmap", "LOWER_FACTOR"): "times its length (and one MiB) the lowering of a make file may work: the lines left are read by the floor, "
+                                 "never skipped (tests/test_textmap_make.py)",
     ("textparse", "PARSE_SECONDS"): "seconds one parse may run when the scan has no deadline: past it the scan ends `time_limit` at the "
                                     "stage `syntax_trees`, never a pass (a time budget, tests/test_1_34_0_parsers.py)",
     ("package_sources", "MAX_SOURCES"): "entries of the `package_sources` setting: past it the setting is the error `settings_invalid` "
