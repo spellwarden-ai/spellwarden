@@ -156,6 +156,8 @@ NOT_CAPS = {
                              "(cadence, tests/test_1_34_0_parsers.py)",
     ("textmap", "LINE_MAX"): "characters of a line a tree reads: a longer line is not cut or skipped, the floor reads it whole and reports "
                              "a form on it at medium (reading boundary, tests/test_1_34_0_reading_map.py)",
+    ("textmap", "_LOWER_DEPTH"): "levels of nested `$(shell ...)` calls the make lowering reads: a deeper line is read by the floor as "
+                                 "written, never skipped (reading boundary, tests/test_textmap_make.py)",
     ("textparse", "PARSE_SECONDS"): "seconds one parse may run when the scan has no deadline: past it the scan ends `time_limit` at the "
                                     "stage `syntax_trees`, never a pass (a time budget, tests/test_1_34_0_parsers.py)",
     ("package_sources", "MAX_SOURCES"): "entries of the `package_sources` setting: past it the setting is the error `settings_invalid` "

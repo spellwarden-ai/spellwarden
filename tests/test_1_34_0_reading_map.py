@@ -23,7 +23,10 @@ FILES = {
 
 def _sources() -> dict[tuple[str, str], textmap.Source]:
     package = Package.build(make_package(FILES), executable_paths=["run", "tool", "plain"])
-    return {(source.path, source.via or source.lang): source for source in textmap.sources(package)}
+    found: dict[tuple[str, str], textmap.Source] = {}
+    for source in textmap.sources(package):
+        found.setdefault((source.path, source.via or source.lang), source)  # the first reading of a text is the certain one
+    return found
 
 
 def test_each_reading_of_the_map_is_given_the_language_the_map_names():

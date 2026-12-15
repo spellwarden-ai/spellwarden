@@ -8,7 +8,7 @@ console session's commands) is laid out in a text of the same number of rows, so
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,6 +26,7 @@ NOT_READ_EXTENSIONS = (".pl", ".php", ".lua", ".awk", ".vbs")  # the README's "n
 START_UP_FILES = frozenset((".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc",
                             ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".envrc"))
 RECIPE_FILES = frozenset(("makefile", "gnumakefile", "justfile", ".justfile"))
+MAKE_EXTENSIONS = (".mk", ".mak")  # 1.35.0 (spec 5.1, D109): the names `include` takes by convention
 JUST_FILES = frozenset(("justfile", ".justfile"))
 DOCKER_FILES = frozenset(("dockerfile", "containerfile"))
 FLOOR_FILES = {"rakefile": "ruby", "gemfile": "ruby"}
@@ -35,6 +36,7 @@ PYTHON_SHEBANG = re.compile(r"^(python[0-9.]*|pypy[0-9.]*)$")
 # fence info strings (lower-cased first word) and the reading each has
 FENCE_BASH = frozenset(("sh", "bash", "shell", "zsh", "ksh", "console", "shell-session", "sh-session", "terminal"))
 FENCE_SESSION = frozenset(("console", "shell-session", "sh-session", "terminal"))
+FENCE_MAKE = frozenset(("make", "makefile", "mk"))  # 1.35.0 (spec 5.1, D109): a make fence is a make file
 FENCE_PYTHON = frozenset(("python", "py", "python3", "ipython", "pycon"))
 FENCE_JS = {"js": "javascript", "javascript": "javascript", "node": "javascript", "mjs": "javascript", "cjs": "javascript",
             "jsx": "javascript", "ts": "typescript", "typescript": "typescript", "tsx": "tsx"}
@@ -138,151 +140,111 @@ def _session(text: str) -> str:
 
 
 _ASSIGNMENT = re.compile(r"^\s*(?:(?:export|override|private|unexport)\s+)*[\w.%$()-]+\s*(?:[:+?!]|::|:::)?=")
-# M2, D4: what can change which lines of a make file are recipe lines: `RECIPEPREFIX` named anywhere, `$(eval`, an assignment whose name is
-# computed (after blanks or a tab, with or without `export`, `override`, `private`, `unexport`, `define`: `$(N) := x`, `X$(Y) ?= x`), a
-# `define` or `undefine` of a computed name, a target-specific assignment of a computed name (`all: export $(N) = x`), an include (after
-# blanks or a tab), and (1.34.0 T1) a line longer than `LINE_MAX`, which is never searched. The span of a name is read to the first `=`,
-# `:` or tab, over a backslash-newline. A file with one has every line that is not a tab line read as possible recipe text.
-# T1: the markers are tested line by line, and no pattern backtracks into itself: a name is read to its first `$(` or `${` and kept
-# (an atomic group), every run is possessive, and a name that goes on over a backslash-newline is followed by `_name_goes_on`, once for
-# each line, so a line of `$($($(...` or a long chain of continued lines is read in linear time.
-_MAKE_ANYWHERE = re.compile(r"RECIPEPREFIX|\$[({]\s*eval\b")
-_NAME_REST = r"(?>[^\s=:#]*?\$[({])[^=:\t]*+(?:[:+?!]*+=|(?<=\\)\Z)"   # ends at its `=`, or at a backslash that ends the line
-_COMPUTED = (re.compile(r"[ \t]*+(?:(?:export|override|private|unexport|define|undefine)[ \t]++)*+" + _NAME_REST),
-             re.compile(r"[^#=]*?:[ \t]*+(?:(?:export|override|private|unexport)[ \t]++)*+" + _NAME_REST))
-_MAKE_DEFINE = re.compile(r"[ \t]*+(?:(?:export|override)[ \t]++)*+(?:define|undefine)[ \t]+.*?\$[({]")
-_MAKE_INCLUDE = re.compile(r"[ \t]*+(?:-?include|sinclude)(?![\w.-])")
-_NAME_SCAN = re.compile(r"[^=:\t]*+(?:[:+?!]*+=|(?<=\\)\Z)")   # the rest of a name on the line a backslash-newline goes on to
-
-
-def _name_goes_on(lines: list[str]) -> list[bool]:
-    """For each line, whether a name read on from its start (`_NAME_SCAN`, over backslash-newlines) reaches its `=`: from the last
-    line up, so each line is read once."""
-    goes_on = [False] * (len(lines) + 1)
-    for row in range(len(lines) - 1, -1, -1):
-        match = _NAME_SCAN.match(lines[row])
-        goes_on[row] = match is not None and (match.group().endswith("=") or goes_on[row + 1])
-    return goes_on[:len(lines)]
-
-
-def make_marker(text: str, prefix: bool = True) -> str | None:
-    """The first thing in a make file that can change which of its lines are recipe lines (M2, D4, T1), None when there is none:
-    `long` (a line longer than `LINE_MAX`, never searched), `prefix` (`RECIPEPREFIX` named, only when `prefix` is true), `eval`,
-    `computed` (an assignment, a `define` or a target-specific assignment of a computed name) or `include`. Linear in the text."""
-    lines = text.split("\n")
-    if any(len(line) > LINE_MAX for line in lines):
-        return "long"
-    for found in _MAKE_ANYWHERE.finditer(text):
-        if found.group() != "RECIPEPREFIX":
-            return "eval"
-        if prefix:
-            return "prefix"
-    goes_on: list[bool] | None = None
-    for row, line in enumerate(lines):
-        if "$" in line:
-            for pattern in _COMPUTED:
-                match = pattern.match(line)
-                if match is None:
-                    continue
-                if match.group().endswith("="):
-                    return "computed"
-                if goes_on is None:
-                    goes_on = _name_goes_on(lines)
-                if row + 1 < len(lines) and goes_on[row + 1]:
-                    return "computed"
-        if "define" in line and _MAKE_DEFINE.match(line):
-            return "computed"
-        if "include" in line and _MAKE_INCLUDE.match(line):
-            return "include"
-    return None
-
-
-class _Markers:
-    """`_MAKE_UNSURE.search(text)`: the first marker of `make_marker`, None when the file has none (the regex this replaced was
-    searched the same way)."""
-
-    @staticmethod
-    def search(text: str) -> str | None:
-        return make_marker(text)
-
-
-_MAKE_UNSURE = _Markers()
 _RECIPE_PUNCTUATION = "@-+ \t"
 
 
-def _possible_recipe(line: str) -> str:
+def _plain(text: str) -> str:
+    """Make's `$$` is `$` and nothing else (the as-written reading of a recipe)."""
+    return text.replace("$$", "$")
+
+
+def _possible_recipe(line: str, fix: Callable[[str], str] = _plain) -> str:
     """M2: a line of a make file that may be a recipe line under a prefix the reader cannot tell, as written: a leading `@`, `-` or `+`
-    dropped, the first character too when it is no letter or digit (the prefix it may be, with a run of the same character), `$$` as `$`."""
+    dropped, the first character too when it is no letter or digit (the prefix it may be, with a run of the same character), `$$` as `$`
+    (`fix`: the lowering of 1.35.0 for the lowered readings)."""
     body = line.lstrip(_RECIPE_PUNCTUATION)
     if body and not body[0].isalnum():
         body = body.lstrip(body[0]).lstrip(_RECIPE_PUNCTUATION)
-    return body.replace("$$", "$")
+    return fix(body)
 
 
-def _shifted_recipe(line: str) -> str:
+def _shifted_recipe(line: str, fix: Callable[[str], str] = _plain) -> str:
     """D2: the line without its first character, whatever it is (a letter or a digit may be the prefix), `$$` as `$`."""
-    return line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION).replace("$$", "$")
+    return fix(line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION))
 
 
-def _doubtful_recipes(text: str, certain: str) -> tuple[str, ...]:
-    """D1, D2: the doubtful readings of a make file that cannot tell its recipe lines, each a text of the same rows: every row the
-    certain reading (`_recipes`: a tab line, a rule's `; command`, what they continue) does not read is read as possible recipe
-    text, once as it is written (`_possible_recipe`) and once without its first character (`_shifted_recipe`), the other rows blank.
-    A line a backslash continues is read three ways, add-only: as it is written (a continuation may start with `|` or `>`, which
-    no strip may take), stripped like the line it continues, and without its first character; the middle reading is a text of its
-    own that holds only the rows of continued lines. A row of the second reading that equals the first and is no part of a continued
-    line is blank (D3), so a row is read once. T2: a row that a doubtful row's backslash continues is read here even when the certain
-    reading holds it too (a tab-led continuation), add-only, so the doubtful command is read whole."""
+def _doubtful_rows(text: str, certain: str, fix: Callable[[str], str] = _plain) -> tuple[list[str], list[str], list[str]]:
+    """D1, D2: the rows of the three doubtful readings of a make file, every row the certain reading (`_recipes`: a tab line, a rule's
+    `; command`, what they continue) does not read is read as possible recipe text, once as it is written (`_possible_recipe`) and
+    once without its first character (`_shifted_recipe`), the other rows blank. A line a backslash continues is read three ways,
+    add-only: as it is written (a continuation may start with `|` or `>`, which no strip may take), stripped like the line it
+    continues, and without its first character; the third reading holds only the rows of continued lines. A row of the second
+    reading that equals the first and is no part of a continued line is blank (D3), so a row is read once. T2: a row that a doubtful
+    row's backslash continues is read here even when the certain reading holds it too (a tab-led continuation), add-only, so the
+    doubtful command is read whole. 1.35.0 (spec 7.2): every file is read so, there is no marker."""
     written: list[str] = []
     shifted: list[str] = []
     stripped: list[str] = []
     for line, kept in zip(text.split("\n"), certain.split("\n"), strict=True):
         chained = bool(written) and written[-1].rstrip().endswith("\\")  # the row goes on a line of its own reading: its pair stays
         held = bool(kept) and not chained
-        first = "" if held else line.replace("$$", "$") if chained else _possible_recipe(line)
-        second = "" if held else _shifted_recipe(line)
-        third = "" if held or not chained and not first.rstrip().endswith("\\") else _possible_recipe(line)
+        first = "" if held else fix(line) if chained else _possible_recipe(line, fix)
+        second = "" if held else _shifted_recipe(line, fix)
+        third = "" if held or not chained and not first.rstrip().endswith("\\") else _possible_recipe(line, fix)
         shifted.append("" if second == first and not chained and not first.rstrip().endswith("\\") else second)
         stripped.append(third)
         written.append(first)
+    return written, shifted, stripped
+
+
+def _doubtful_texts(rows: tuple[list[str], list[str], list[str]]) -> tuple[str, ...]:
+    """The doubtful readings of `_doubtful_rows` as texts of the same rows; the third only when it adds something."""
+    written, shifted, stripped = rows
     alike = all(not third or third == first for third, first in zip(stripped, written, strict=True))  # nothing the third adds
     readings = ("\n".join(written), "\n".join(shifted))
     return readings if alike else (*readings, "\n".join(stripped))
 
 
-def _make_rule_recipe(line: str) -> str:
-    """The text after the first `;` of a make rule line (`target: prereqs ; command`), which is a recipe; empty when the line is
-    no rule, is an assignment, or has no `;` after its colon (or only after a `name=value` of a target-specific variable)."""
+def _doubtful_recipes(text: str, certain: str) -> tuple[str, ...]:
+    return _doubtful_texts(_doubtful_rows(text, certain))
+
+
+def _rule_split(line: str) -> tuple[str, str] | None:
+    """`(head, command)` of a make rule line with a `;` command (`target: prereqs ; command`), None when the line is no rule, is an
+    assignment, or has no `;` after its colon (or only after a `name=value` of a target-specific variable)."""
     if line[:1] in ("", "#", " ", "\t") or _ASSIGNMENT.match(line):
-        return ""
+        return None
     colon = line.find(":")
     semicolon = line.find(";", colon + 1) if colon >= 0 else -1
     if semicolon < 0 or "=" in line[colon + 1:semicolon]:
+        return None
+    return line[:semicolon], line[semicolon + 1:]
+
+
+def _make_rule_recipe(line: str, raw: bool = False) -> str:
+    """The text after the first `;` of a make rule line (`target: prereqs ; command`), which is a recipe; empty when the line is
+    no rule, is an assignment, or has no `;` after its colon (or only after a `name=value` of a target-specific variable). `raw`:
+    make's `$$` kept (the lowering reads it)."""
+    split = _rule_split(line)
+    if split is None:
         return ""
-    return line[semicolon + 1:].lstrip("@-+ ").replace("$$", "$")
+    body = split[1].lstrip("@-+ ")
+    return body if raw else _plain(body)
 
 
-def _recipes(text: str, just: bool = False) -> str:
+def _recipes(text: str, just: bool = False, raw: bool = False) -> str:
     """A Makefile's or justfile's recipe lines as shell: make's `$$` is `$` and a leading `@`, `-` or `+` is dropped; every other
     line is blanked, so the rows stay. A recipe line that ends in a backslash continues on the next line, which is kept too.
     A make recipe line starts with a tab, and `target: prereqs ; command` has its command on the rule line; a justfile recipe line
     starts with a tab or, after a recipe header or recipe line, with spaces. This is the certain reading: a make file that cannot tell
-    which other lines are recipe lines has them read apart, by the floor (`_doubtful_recipes`)."""
+    which other lines are recipe lines has them read apart, by the floor (`_doubtful_recipes`). `raw`: make's `$$` kept (the
+    lowering of 1.35.0 reads it)."""
+    fix = (lambda body: body) if raw else _plain
     kept: list[str] = []
     continued = False
     in_recipe = False  # justfile: the lines so far since a header are a recipe
     for line in text.split("\n"):
         if continued:
-            kept.append(line.replace("$$", "$"))
+            kept.append(fix(line))
             continued = bool(_CONTINUED.search(line))
             continue
         if line.startswith("\t") or (just and in_recipe and line[:1] == " "):
             body = line.lstrip("\t") if line.startswith("\t") else line.lstrip(" \t")
-            kept.append(body.lstrip("@-+ ").replace("$$", "$"))
+            kept.append(fix(body.lstrip("@-+ ")))
             continued = bool(_CONTINUED.search(line))
             in_recipe = True
         else:
-            rule = "" if just else _make_rule_recipe(line)
+            rule = "" if just else _make_rule_recipe(line, raw)
             kept.append(rule)
             continued = bool(rule) and bool(_CONTINUED.search(line))
             if just and line.strip():
@@ -299,9 +261,10 @@ _DEFINE_LINE = re.compile(r"^[ \t]*(?:(?:export|override|private|unexport)[ \t]+
 
 
 def _literal_prefix(text: str) -> tuple[str, int]:
-    """T4: `(character, row)` of the recipe prefix of a make file whose only marker is one literal declaration of it (`_LITERAL_PREFIX`),
-    in no `define` block, after no conditional and after no line a backslash continues; `("", -1)` for any other file."""
-    if text.count("RECIPEPREFIX") != 1 or make_marker(text, prefix=False) is not None or _DEFINE_LINE.search(text):
+    """T4: `(character, row)` of the recipe prefix of a make file that names `RECIPEPREFIX` once, as one literal declaration of it
+    (`_LITERAL_PREFIX`), in no `define` block, after no conditional and after no line a backslash continues; `("", -1)` for any other
+    file. 1.35.0: no other condition (the marker list is gone, spec 7.2)."""
+    if text.count("RECIPEPREFIX") != 1 or _DEFINE_LINE.search(text):
         return "", -1
     found = _LITERAL_PREFIX.search(text)
     if found is None:
@@ -322,25 +285,26 @@ def _make_rule_line(line: str) -> bool:
     return "=" not in line[colon + 1:semicolon if semicolon >= 0 else len(line)]
 
 
-def _prefix_recipes(text: str, certain: str, prefix: str, start: int) -> str:
+def _prefix_recipes(text: str, certain: str, prefix: str, start: int, raw: bool = False) -> str:
     """T4: the recipe lines a literal prefix (`_literal_prefix`) makes, as shell, in a text of the same rows: after the declaration's
     row, a line that starts with `prefix` in a rule's context (after a rule line, its recipe lines, blank lines, comments and
     conditionals) is a recipe line read as a tab line is (the prefix dropped, then a leading `@`, `-` or `+`, `$$` as `$`), with the
     lines its backslash continues (their own leading prefix dropped, as make does; such a row is read even when the certain reading
     holds it as a tab line). A prefixed row the certain reading holds is not read again here; every other row is blank. Read as a certain reading beside the doubtful ones, which still read the same lines (add-only)."""
+    fix = (lambda body: body) if raw else _plain
     kept: list[str] = []
     in_rule = False
     continued = False
     for row, (line, held) in enumerate(zip(text.split("\n"), certain.split("\n"), strict=True)):
         if continued:
-            kept.append((line[1:] if line.startswith(prefix) else line).replace("$$", "$"))  # held or not: the command is read whole
+            kept.append(fix(line[1:] if line.startswith(prefix) else line))  # held or not: the command is read whole
             continued = bool(_CONTINUED.search(line))
             continue
         if row <= start:
             kept.append("")
             continue
         if in_rule and line.startswith(prefix):
-            kept.append("" if held else line[1:].lstrip("@-+ \t").replace("$$", "$"))
+            kept.append("" if held else fix(line[1:].lstrip("@-+ \t")))
             continued = bool(_CONTINUED.search(line))
             continue
         kept.append("")
@@ -352,7 +316,452 @@ def _prefix_recipes(text: str, certain: str, prefix: str, start: int) -> str:
     return "\n".join(kept)
 
 
+# --- 1.35.0 (spec 5.1, 7): make's own expansion, one script per recipe line ----------------------------------------------------------
+
+_FUNCTIONS = frozenset(("call", "if", "or", "and", "foreach", "subst", "patsubst", "strip", "findstring", "filter", "filter-out", "sort",
+                        "word", "wordlist", "words", "firstword", "lastword", "dir", "notdir", "suffix", "basename", "addsuffix",
+                        "addprefix", "join", "wildcard", "realpath", "abspath", "file", "value", "origin", "flavor", "let", "intcmp",
+                        "info", "warning", "error", "eval"))
+_LOWER_DEPTH = 24  # nested `$(shell $(shell ...` deeper than this is read by the floor (spec 5.1: a line `L` cannot read)
+_FUNCTION_NAME = re.compile(r"[A-Za-z][\w-]*")
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_]")
+_MODIFIER = re.compile(r"(?:export|override|private|unexport)[ \t]+")
+_DIRECTIVES = frozenset(("ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "-include", "sinclude", "define", "endef",
+                         "undefine", "vpath", "load", "-load"))
+# Spec 7.3, D96: every line of a make file is read as possible recipe text (option A). Set to False for the middle option the spec
+# names as the fallback when the measured cost is over its bar: every line only in a file that has a line starting with `$(` or `${`,
+# or any `include`, `define`, `eval`, `RECIPEPREFIX` or `ONESHELL` text.
+EVERY_LINE = True
+_MIDDLE = re.compile(r"^[ \t]*\$[({]|include|define|eval|RECIPEPREFIX|ONESHELL", re.MULTILINE)
+_ONESHELL = re.compile(r"ONESHELL|^\.[^\s:=]*\$[({]", re.MULTILINE)
+_OPERATOR_START = re.compile(r"[:+?!]*=")  # what is left of an assignment line without its first character (`X := v` shifted)
+_SHELL_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+_HEREDOC_OPERATOR = re.compile(r"(?<!<)<<(?!<)")
+
+
+def _match(text: str, opener: int, quoted: bool) -> int:
+    """The index of the bracket that closes the one at `opener` (`(` or `{`), -1 when there is none. `quoted`: a bracket inside a quote
+    does not count (as in the shell text inside a call)."""
+    closer = ")" if text[opener] == "(" else "}"
+    depth = 0
+    quote = ""
+    index = opener
+    size = len(text)
+    while index < size:
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                index += 1
+        elif quoted and char in "'\"":
+            quote = char
+        elif char == text[opener]:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return -1
+
+
+def _closing(text: str, opener: int) -> int:
+    found = _match(text, opener, True)
+    return found if found >= 0 else _match(text, opener, False)
+
+
+def _variable(name: str) -> str:
+    """The shell variable a make variable reference reads as: characters outside `[A-Za-z0-9_]` become `_` (spec 5.1 L), so one binding
+    links an assignment to its uses; a substitution reference `X:.c=.o` is the variable `X`."""
+    name = name.strip()
+    if ":" in name and "=" in name:
+        name = name.split(":", 1)[0]
+    mangled = _UNSAFE_NAME.sub("_", name)
+    return mangled if mangled and not mangled[0].isdigit() else "_" + mangled
+
+
+def _shell_calls(text: str, depth: int) -> list[str] | None:
+    """The commands (lowered) of every `$(shell ...)` call inside `text`, inner calls of a make function included, in order; None
+    when a call cannot be read."""
+    found: list[str] = []
+    index = 0
+    while True:
+        index = text.find("$", index)
+        if index < 0:
+            return found
+        following = text[index + 1:index + 2]
+        if following == "$":
+            index += 2
+            continue
+        if following not in ("(", "{"):
+            index += 1
+            continue
+        close = _closing(text, index + 1)
+        if close < 0:
+            return None
+        inner = text[index + 2:close]
+        head = _FUNCTION_NAME.match(inner.lstrip())
+        arguments = inner.lstrip()[head.end():] if head else ""
+        if head and head.group() == "shell" and arguments[:1] in (" ", "\t"):
+            command = _lower(arguments.lstrip(), False, depth + 1)
+            if command is None:
+                return None
+            found.append(command)
+        elif head and arguments[:1] in (" ", "\t"):
+            nested = _shell_calls(arguments, depth + 1) if depth < _LOWER_DEPTH else None
+            if nested is None:
+                return None
+            found.extend(nested)
+        index = close + 1
+
+
+def _reference(inner: str, depth: int) -> str | None:
+    """The shell text of one `$(inner)` or `${inner}` of make text: a `shell` call is a command substitution, another make function
+    one unresolved word (with the substitutions of its arguments kept), anything else a variable reference."""
+    word = inner.lstrip()
+    head = _FUNCTION_NAME.match(word)
+    arguments = word[head.end():] if head else ""
+    if head and arguments[:1] in (" ", "\t"):
+        name = head.group()
+        if name == "shell":
+            command = _lower(arguments.lstrip(), False, depth + 1)
+            return None if command is None else f"$({command})"
+        if name in _FUNCTIONS:
+            nested = _shell_calls(arguments, depth + 1) if depth < _LOWER_DEPTH else None
+            if nested is None:
+                return None
+            return "${" + _variable("_make_" + name) + "}" + "".join(f"$({command})" for command in nested)
+    return "${" + _variable(inner) + "}"
+
+
+def _lower(text: str, quote: bool = False, depth: int = 0) -> str | None:
+    """Spec 5.1 `L`: make's text as the shell sees it after make has read it. `$$` is `$`; `$(shell C)` is the command substitution
+    `$(C')`; a make function is one unresolved word; any other `$(NAME)`, `${NAME}` or `$X` is the variable reference `${NAME}`.
+    `quote`: the text is a value written inside double quotes, so a literal `"` is escaped. The newlines of the text are kept, so
+    the rows stay. None when a bracket is unbalanced or the calls nest deeper than `_LOWER_DEPTH`: the caller reads the line by the
+    floor, never silent."""
+    if "$" not in text:
+        return text.replace('"', '\\"') if quote else text
+    if depth > _LOWER_DEPTH:
+        return None
+    out: list[str] = []
+    index = 0
+    size = len(text)
+    while index < size:
+        found = text.find("$", index)
+        chunk = text[index:size if found < 0 else found]
+        out.append(chunk.replace('"', '\\"') if quote else chunk)
+        if found < 0:
+            break
+        index = found
+        following = text[index + 1:index + 2]
+        if following == "$":
+            out.append("$")
+            index += 2
+        elif following in ("(", "{"):
+            close = _closing(text, index + 1)
+            if close < 0:
+                return None
+            reference = _reference(text[index + 2:close], depth)
+            if reference is None:
+                return None
+            out.append(reference)
+            index = close + 1
+        elif following == "":
+            out.append("$")
+            index += 1
+        else:
+            out.append("${" + (following if following.isalnum() or following == "_" else "_") + "}")
+            index += 2
+    return "".join(out)
+
+
+def _drop_comment(line: str) -> str:
+    """The make line without its comment: from the first `#` that no odd run of backslashes escapes."""
+    index = line.find("#")
+    while index >= 0:
+        slashes = 0
+        while index - slashes > 0 and line[index - slashes - 1] == "\\":
+            slashes += 1
+        if slashes % 2 == 0:
+            return line[:index]
+        index = line.find("#", index + 1)
+    return line
+
+
+def _assignment(line: str) -> tuple[str, str, str] | None:
+    """`(name, operator, value)` of a make variable assignment (`=`, `:=`, `::=`, `:::=`, `?=`, `+=`, `!=`, with `export`, `override`,
+    `private` or `unexport` first), None for any other line."""
+    rest = line.lstrip(" \t")
+    while True:
+        modifier = _MODIFIER.match(rest)
+        if modifier is None:
+            break
+        rest = rest[modifier.end():]
+    equals = rest.find("=")
+    if equals < 0:
+        return None
+    start = equals
+    while start > 0 and rest[start - 1] in ":+?!":
+        start -= 1
+    operator = rest[start:equals + 1]
+    if operator not in ("=", ":=", "::=", ":::=", "?=", "+=", "!="):
+        start, operator = equals, "="
+    name = rest[:start].strip()
+    first = name.split(None, 1)[0] if name else ""
+    if not name or ":" in name or first in _DIRECTIVES:
+        return None
+    return name, operator, rest[equals + 1:].strip()
+
+
+def _statement(line: str, evals: int = 0, generic: list[bool] | None = None) -> str | None:
+    """Spec 5.1, the table of make-syntax shapes: the bash a make line is read as; empty for a line that is nothing to a shell, None
+    when `L` cannot read it. A statement is one line (`; `-joined for several). `generic` collects a flag when the line is of the
+    last shape, a line that only holds `$(shell ...)` calls among other text (a rule, an include, a condition): such a line is also
+    possible recipe text, so its reading is a doubtful one."""
+    stripped = line.strip()
+    if not stripped:
+        return ""
+    assigned = _assignment(stripped)
+    if assigned is not None:
+        name, operator, value = assigned
+        if operator == "!=":
+            command = _lower(value)
+            return None if command is None else f"{_variable(name)}=$({command})"
+        if "$" not in value:
+            return ""
+        text = _lower(value, True)
+        return None if text is None else f'{_variable(name)}="{text}"'
+    if stripped[:2] in ("$(", "${"):
+        close = _closing(stripped, 1)
+        if close >= 0:
+            inner = stripped[2:close]
+            head = _FUNCTION_NAME.match(inner.lstrip())
+            arguments = inner.lstrip()[head.end():] if head else ""
+            if head and arguments[:1] in (" ", "\t"):
+                word, arguments = head.group(), arguments.lstrip()
+                whole = not stripped[close + 1:].strip()
+                if word in ("info", "warning", "error") and whole:
+                    text = _lower(arguments, True)
+                    if text is None:
+                        return None
+                    return f'echo "{text}"' + ("" if word == "info" else " >&2")
+                if word == "eval" and whole and evals == 0:
+                    statements = []
+                    for part in arguments.split("\n"):
+                        found = _statement(part, evals + 1, generic)
+                        if found is None:
+                            return None
+                        if found:
+                            statements.append(found)
+                    return "; ".join(statements)
+    if "$" not in stripped:
+        return ""
+    commands = _shell_calls(stripped, 0)
+    if commands is None:
+        return None
+    if generic is not None and commands and not stripped.startswith(("$(shell", "${shell")):
+        generic.append(True)
+    return "; ".join(commands)
+
+
+def _groups_of(rows: list[str]) -> list[tuple[int, int]]:
+    """The `(first, last)` rows of each logical line of a text of rows: a non-blank row and the rows its trailing backslash goes on to."""
+    groups: list[tuple[int, int]] = []
+    row = 0
+    while row < len(rows):
+        if not rows[row].strip():
+            row += 1
+            continue
+        last = row
+        while last + 1 < len(rows) and _CONTINUED.search(rows[last]):
+            last += 1
+        groups.append((row, last))
+        row = last + 1
+    return groups
+
+
+def _closed(text: str) -> bool:
+    """Whether a logical line is a script of its own: no heredoc operator, and no quote, backtick or parenthesis left open at its end. A line that
+    is not closed would read the rows after it as its own text (a heredoc body, a quoted span), so it is read apart (spec 5.1)."""
+    if text.lstrip().startswith("#"):
+        return True
+    if _HEREDOC_OPERATOR.search(text):
+        return False
+    state = ""
+    depth = 0
+    index = 0
+    size = len(text)
+    while index < size:
+        char = text[index]
+        if state == "'":
+            if char == "'":
+                state = ""
+        elif state:
+            if char == "\\":
+                index += 1
+            elif char == state:
+                state = ""
+        elif char == "\\":
+            index += 1
+        elif char in "'\"`":
+            state = char
+        elif char in "()":  # a parenthesis left open or closed once too often reads the rows after it as its own
+            depth += 1 if char == "(" else -1
+            if depth < 0:
+                return False
+        elif char == "#" and (index == 0 or text[index - 1] in " \t;|&("):
+            found = text.find("\n", index)
+            if found < 0:
+                break
+            index = found
+        index += 1
+    return not state and depth == 0
+
+
+def _split_open(rows: list[str]) -> tuple[list[str], list[list[str]]]:
+    """`(calm, apart)`: the rows with each logical line that is not a script of its own (`_closed`) blanked, and one text of the same rows
+    for each such line, holding only it. `apart` is empty when every line is closed."""
+    calm = list(rows)
+    apart: list[list[str]] = []
+    for first, last in _groups_of(rows):
+        if not _closed("\n".join(rows[first:last + 1])):
+            alone = [""] * len(rows)
+            alone[first:last + 1] = rows[first:last + 1]
+            apart.append(alone)
+            calm[first:last + 1] = [""] * (last - first + 1)
+    return calm, apart
+
+
+def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) -> tuple[list[str], list[str], list[tuple[int, int]]]:
+    """Spec 5.1: the lowered certain reading of a make file as rows of the same number: each recipe line (`recipes`: pairs of raw rows
+    and as-written rows, one pair for each source of recipe rows) lowered by `L` where that differs from its as-written reading, each
+    make-syntax line (joined over its backslashes, its comment dropped) by `_statement`, in file order so one variable binds a use to
+    its assignment. Returns the certain rows, the rows of the lines that only hold `$(shell ...)` calls among other text (read as
+    doubtful, see `_statement`) and the `(first, last)` rows of every line `L` cannot read."""
+    size = len(lines)
+    out = [""] * size
+    generic_rows = [""] * size
+    unread: list[tuple[int, int]] = []
+    starts: dict[int, tuple[int, list[str], list[str]]] = {}
+    for raw, plain in recipes:
+        for first, last in _groups_of(raw):
+            starts.setdefault(first, (last, raw, plain))
+    row = 0
+    while row < size:
+        found = starts.get(row)
+        if found is not None:
+            last, raw, plain = found
+            body = "\n".join(raw[row:last + 1])
+            head: list[str] = []
+            split = _rule_split(lines[row]) if raw is recipes[0][0] and not lines[row].startswith("\t") else None
+            if split is not None and "$" in split[0]:
+                calls = _shell_calls(split[0], 0)
+                if calls is None:
+                    unread.append((row, last))
+                    row = last + 1
+                    continue
+                head = calls
+            if sum(map(len, lines[row:last + 1])) <= LINE_MAX * (last - row + 1):
+                lowered = _lower(body)
+                if lowered is None:
+                    unread.append((row, last))
+                elif head or "$" in body or lowered != "\n".join(plain[row:last + 1]):  # a `$` may bind to a make variable: kept
+                    pieces = lowered.split("\n")
+                    if head:
+                        pieces[0] = "; ".join(head) + "; " + pieces[0]
+                    out[row:last + 1] = pieces
+            row = last + 1
+            continue
+        last = row
+        parts = [lines[row].rstrip("\r")]
+        while _CONTINUED.search(parts[-1]) and last + 1 < size:
+            parts[-1] = parts[-1].rstrip()[:-1]
+            last += 1
+            parts.append(lines[last].rstrip("\r"))
+        logical = _drop_comment(" ".join(part.strip() for part in parts))
+        if ("$" in logical or "!=" in logical) and len(logical) <= LINE_MAX:
+            generic: list[bool] = []
+            statement = _statement(logical, 0, generic)
+            if statement is None:
+                unread.append((row, last))
+            elif statement:
+                (generic_rows if generic else out)[row] = statement.replace("\n", " ")
+        row = last + 1
+    return out, generic_rows, unread
+
+
+def _lowered_doubtful(text: str, certain: str, plain: tuple[list[str], list[str], list[str]]) -> list[str]:
+    """Spec 5.1 (R11): the doubtful readings of a make file with `L` applied to each row (a doubtful line is recipe text make expands
+    before the shell sees it), as texts of the same rows; a row `L` leaves as the plain reading has it, or cannot read, is blank here
+    (the plain reading holds it)."""
+    def fix(body: str) -> str:
+        # a make assignment (`X := $(shell ...)`) is no shell text: its lowering is the certain reading's, not a command named X
+        # (a shell's own `NAME=value` prefix of a command stays read)
+        if "$" not in body or _OPERATOR_START.match(body) or (_assignment(body) is not None and _SHELL_ASSIGNMENT.match(body) is None):
+            return _plain(body)
+        lowered = _lower(body)
+        return _plain(body) if lowered is None else lowered
+    lowered = _doubtful_rows(text, certain, fix)
+    parts = [["" if low == base else low for low, base in zip(rows, original, strict=True)] for rows, original in zip(lowered, plain, strict=True)]
+    return ["\n".join(rows) for rows in parts if any(row.strip() for row in rows)]
+
+
+_SHELL_CALL_HEAD = re.compile(r"\$[({][ \t]*shell[ \t]+")
+_BANG_ASSIGNMENT = re.compile(r"^[^=:#!]*!=[ \t]*")
+
+
+def _floor_text(text: str) -> str:
+    """A line `L` cannot read, for the floor (spec 5.1): as written, but a `$(shell ` is the start of the command it holds and a
+    `NAME !=` is no more than its command, so the floor's loose forms find the whole environment there."""
+    return _BANG_ASSIGNMENT.sub("", _SHELL_CALL_HEAD.sub("$( ", text), count=1)
+
+
+def _oneshell_texts(lines: list[str], rows: list[str]) -> list[str]:
+    """`.ONESHELL` (spec 5.1): the recipe of each target read joined, as one script, as a text of its own, for each target whose
+    recipe has a line that is not a script of its own. The recipe rows of a target are the rows from its rule line to the next."""
+    bounds = [row for row, line in enumerate(lines) if _make_rule_line(line)]
+    texts: list[str] = []
+    edges = [0, *bounds, len(lines)]
+    for begin, finish in zip(edges, edges[1:], strict=False):
+        part = rows[begin:finish]
+        if any(not _closed("\n".join(part[first:last + 1])) for first, last in _groups_of(part)):
+            joined = [""] * len(rows)
+            joined[begin:finish] = part
+            texts.append("\n".join(joined))
+    return texts
+
+
 _INSTRUCTION = re.compile(r"^\s*(RUN|ENV|ARG)\s+(.*)$", re.IGNORECASE)
+_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:\"([^\"\n]+)\"|'([^'\n]+)'|\\?([A-Za-z_][\w.-]*))")
+_BARE_HEREDOC = re.compile(r"<<-?[ \t]*(?:\"[^\"\n]+\"|'[^'\n]+'|\\?[A-Za-z_][\w.-]*)")
+_RUN_FLAGS = re.compile(r"^(?:--[\w-]+(?:=\S+)?[ \t]+)+")
+
+
+def _run_heredocs(rows: list[str], row: int, end: int, rest: str) -> tuple[str, list[tuple[int, int]], int, bool] | None:
+    """Spec 5.2: the heredocs of a `RUN` instruction (BuildKit's `RUN <<EOF`, `RUN bash <<'EOF'`): `(command, bodies, last, bare)`.
+    `command` is the instruction without its `--mount=...` flags, `bodies` the `(first, terminator)` rows of each body in order,
+    `last` the row of the last terminator and `bare` whether the instruction is the heredoc alone (its body is the script). None when
+    there is no heredoc or a body has no terminator (an unterminated body reads nothing)."""
+    found = list(_HEREDOC.finditer("\n".join([rest, *rows[row + 1:end + 1]])))
+    if not found:
+        return None
+    bodies: list[tuple[int, int]] = []
+    pos = end + 1
+    for match in found:
+        delimiter = match.group(2) or match.group(3) or match.group(4)
+        first = pos
+        while pos < len(rows) and (rows[pos].lstrip("\t") if match.group(1) else rows[pos]).rstrip("\r") != delimiter:
+            pos += 1
+        if pos >= len(rows):
+            return None
+        bodies.append((first, pos))
+        pos += 1
+    command = _RUN_FLAGS.sub("", rest)
+    return command, bodies, pos - 1, end == row and len(found) == 1 and _BARE_HEREDOC.fullmatch(command.strip()) is not None
+
+
 
 
 def _dockerfile(text: str) -> tuple[str, list[tuple[int, list[str]]]]:
@@ -376,8 +785,23 @@ def _dockerfile(text: str) -> tuple[str, list[tuple[int, list[str]]]]:
             words = None
             if rest.strip().startswith("["):  # the exec form, when it is a JSON array of strings; else Docker runs it as shell
                 words = _json_words(" ".join(r.rstrip("\\") for r in [rest] + rows[row + 1:end + 1]))
+            heredocs = None if words is not None else _run_heredocs(rows, row, end, rest)
             if words is not None:
                 exec_forms.append((row, words))
+            elif heredocs is not None:  # spec 5.2: `RUN <<EOF` runs the body as its script; `RUN bash <<EOF` hands it to a shell runner
+                command, bodies, last, bare = heredocs
+                for extra in range(row + 1, last + 1):
+                    out[extra] = rows[extra]
+                if bare:
+                    first = rows[bodies[0][0]] if bodies[0][0] < bodies[0][1] else ""
+                    if first.startswith("#!") and shebang_reading(first.rstrip("\r")) != ("bash", "bash"):
+                        for extra in range(bodies[0][0], bodies[0][1] + 1):  # a body for another interpreter is no shell script
+                            out[extra] = ""
+                    out[row] = ""
+                    out[bodies[0][1]] = ""
+                else:
+                    out[row] = command
+                end = last
             else:
                 out[row] = rest
                 for extra in range(row + 1, end + 1):
@@ -438,6 +862,8 @@ def _file_reading(unit: TextFile) -> tuple[str, str, str] | None:
     name = path.rpartition("/")[2].lower()
     if name.endswith(BASH_EXTENSIONS):
         return "bash", "bash", ""
+    if name.endswith(MAKE_EXTENSIONS):
+        return "bash", "bash", "makefile"
     if name.endswith(PYTHON_EXTENSIONS):
         return "python", "python", ""
     for suffix, grammar in JS_EXTENSIONS.items():
@@ -462,6 +888,8 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
     language = block.language
     if language in FENCE_BASH:
         return "bash", "bash", "session" if language in FENCE_SESSION else ""
+    if language in FENCE_MAKE:
+        return "bash", "bash", "makefile"
     if language in FENCE_PYTHON:
         return "python", "python", ""
     if language in FENCE_JS:
@@ -471,21 +899,74 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
     return None
 
 
+def _texts(rows: list[str]) -> str:
+    return "\n".join(rows)
+
+
+def _apart(rows: list[str], doubtful: bool, more: list[tuple[str, bool]]) -> None:
+    """1.35.0 (spec 5.1): each logical line of `rows` that is not a script of its own is read apart, and the rest together."""
+    calm, apart = _split_open(rows)
+    if apart:
+        more.append((_texts(calm), doubtful))
+        more.extend((_texts(alone), doubtful) for alone in apart)
+
+
+def _make_readings(text: str, certain: str, prefix: str, start: int, prefixed: str,
+                   doubtful: tuple[list[str], list[str], list[str]]) -> tuple[list[tuple[str, bool]], list[tuple[int, str]]]:
+    """1.35.0 (spec 5.1, 7.2): the readings a make file gains beside the 1.34.0 ones (add-only, D108), as `(text, doubtful)` of the
+    same rows, and the `(row, lines)` that `L` cannot read (read by the floor). The 1.34.0 texts are kept as they were; these hold
+    each recipe line that opens a heredoc or a quote as a script of its own (make hands each recipe line to its own shell) and the
+    rest together, the recipe of each target joined where the file holds `.ONESHELL`, the lowered reading (`L`, the make-syntax
+    lines read as bash) and the lowered doubtful readings."""
+    lines = text.split("\n")
+    more: list[tuple[str, bool]] = []
+    rows = certain.split("\n")
+    before = len(more)
+    _apart(rows, False, more)
+    if len(more) > before and _ONESHELL.search(text):
+        more.extend((joined, False) for joined in _oneshell_texts(lines, rows))
+    recipes = [(_recipes(text, raw=True).split("\n"), rows)]
+    if prefixed.strip("\n "):
+        _apart(prefixed.split("\n"), False, more)
+        recipes.append((_prefix_recipes(text, certain, prefix, start, raw=True).split("\n"), prefixed.split("\n")))
+    for part in _doubtful_texts(doubtful) if doubtful[0] else ():
+        if part.strip("\n "):
+            _apart(part.split("\n"), True, more)
+    lowered, generic, unread = _lowered_rows(lines, recipes)
+    for rows_of, unsure in ((lowered, False), (generic, True)):
+        if any(row.strip() for row in rows_of):
+            calm, apart = _split_open(rows_of)
+            if any(row.strip() for row in calm):
+                more.append((_texts(calm), unsure))
+            more.extend((_texts(alone), unsure) for alone in apart)
+    for part in _lowered_doubtful(text, certain, doubtful) if doubtful[0] else []:
+        calm, apart = _split_open(part.split("\n"))
+        if any(row.strip() for row in calm):
+            more.append((_texts(calm), True))
+        more.extend((_texts(alone), True) for alone in apart)
+    return more, [(first, _floor_text(_texts(lines[first:last + 1]))) for first, last in unread]
+
+
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
     lang, kind, via = reading
     doubtful: list[str] = []
     extra: list[str] = []  # certain readings of their own (T4: the lines a literal recipe prefix makes recipe lines)
+    more: list[tuple[str, bool]] = []  # 1.35.0: the readings a make file gains (spec 5.1)
+    floors: list[tuple[int, str]] = []
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
         just = name in JUST_FILES
         certain = _recipes(text, just=just)
-        if not just and _MAKE_UNSURE.search(text) is not None:  # D1, D2: the other lines, as written and shifted, are doubtful
-            doubtful = [part for part in _doubtful_recipes(text, certain) if part.strip("\n ")]
+        if not just:  # D1, D2: every other line, as written and shifted, is doubtful (spec 7.2: no marker, every make file)
+            rows = _doubtful_rows(text, certain) if EVERY_LINE or _MIDDLE.search(text) else ([], [], [])
+            doubtful = [part for part in _doubtful_texts(rows) if part.strip("\n ")]
             prefix, start = _literal_prefix(text)
+            prefixed = ""
             if prefix:  # T4: the lines a literal prefix makes recipe lines are certain too, read apart from the tab lines
                 prefixed = _prefix_recipes(text, certain, prefix, start)
                 if prefixed.strip("\n "):
                     extra.append(prefixed)
+            more, floors = _make_readings(text, certain, prefix, start, prefixed, rows)
         text = certain
     elif via == "procfile":
         text = _procfile(text)
@@ -497,11 +978,18 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
     yield Source(path, lang, kind, text, first_line, meter, via)
-    for part, unsure in [*((part, False) for part in extra), *((part, True) for part in doubtful)]:
+    seen: set[tuple[str, bool]] = {(text, False)}
+    readings = [*((part, False) for part in extra), *((part, True) for part in doubtful), *more]
+    for part, unsure in readings:
         part, long_part = _without_long_lines(part)  # D3: through the long-line floor like the first reading, a long row once
-        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=unsure)
         long_lines.extend(found for found in long_part if found not in long_lines)
+        if (part, unsure) in seen or not part.strip("\n "):
+            continue
+        seen.add((part, unsure))
+        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=unsure)
     for row, line in long_lines:
+        yield Source(path, "floor", "long", line, first_line + row, meter, via)
+    for row, line in floors:  # spec 5.1: a line `L` cannot read is read as written by the floor, never silent
         yield Source(path, "floor", "long", line, first_line + row, meter, via)
 
 
@@ -540,6 +1028,8 @@ def sources(package: Package) -> list[Source]:
     held = package.shared.get("text_sources")
     if held is not None:
         return held
+    from spellwarden_scan.rules import json_commands  # imported here: it builds `Source`s of this module
+
     found: list[Source] = []
     for unit in package.text_files:
         if package._is_markdown(unit.path):
@@ -547,6 +1037,7 @@ def sources(package: Package) -> list[Source]:
         reading = _file_reading(unit)
         if reading is not None:
             found.extend(_make(unit.path, reading, unit.text, 1, package.meter))
+        found.extend(json_commands.sources(unit, package))  # 1.35.0 (spec 5.4): the command strings of package.json and hook files
     for block in package.code_blocks:
         reading = _block_reading(block)
         if reading is not None:
