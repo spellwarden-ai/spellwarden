@@ -51,3 +51,19 @@ def test_a_recursion_error_is_an_uncertain_result(monkeypatch):
     monkeypatch.setattr(environment.ShellAdapter, "_produced", boom)
     found = _reasons("echo env | bash\n")
     assert found and all(reason in ("U", "Us") for _line, reason, _sink in found)
+
+
+def test_a_chain_past_the_walk_is_unknown_never_nothing():
+    for stages in (63, 64, 65, 80, 3000):
+        found = _reasons(_chain(stages))
+        last = stages + 2  # the line of the shell
+        if stages < 64:
+            assert found == [(last, "E1", "send")], stages
+        else:
+            assert [(line, reason) for line, reason, _sink in found if line == last and reason in ("U", "Us")], (stages, found)
+
+
+def test_a_chain_past_the_walk_is_a_finding_of_the_rule():
+    package = make_package({"SKILL.md": SKILL, "a.sh": _chain(80)})
+    result = scan_skill_package(package, RuleSet.baseline())
+    assert [f for f in result.findings if f.rule_id == "SW-SKL-039" and f.location.line == 82]

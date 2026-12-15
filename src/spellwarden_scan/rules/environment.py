@@ -2250,6 +2250,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands read behind a name the reader cannot resolve (X2)
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._captured: dict[int, str] = {}
+        self._pipe_last: dict[int, Any] = {}
+        self._walk_cut = False
+        self.cut_runners: list[Any] = []  # the shell runners whose piped script lies past STAGE_WALK_MAX stages
         self._refs_memo: dict[int, frozenset[str]] = {}  # spec 6: the names read and assigned under each node, found once
         self._assigned_memo: dict[int, frozenset[str]] = {}
         self._routing: dict[int, tuple[dict[int, str], dict[int, tuple[str, str]]]] = {}
@@ -2568,8 +2571,12 @@ class ShellAdapter(_Metered, textlink.Adapter):
         if redirect is not None:
             text = self._redirect_text(redirect)
             return [] if text is None else [text]
+        self._walk_cut = False
         previous = self._previous_stage(node)
-        return self._produced(previous) if previous is not None else []
+        found = self._produced(previous) if previous is not None else []
+        if self._walk_cut:  # the walk back stopped at STAGE_WALK_MAX: the script is unknown, reported (U) at the runner
+            self.cut_runners.append(node)
+        return found
 
     @staticmethod
     def _stdin_walk(words: list[str | None], args: list[Any]) -> tuple[str, int]:
@@ -2682,6 +2689,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 body = self._up(parent).child_by_field_name("body")
                 return None if body is None else self._last_stage(body)
             return None
+        self._walk_cut = True
         return None
 
     @staticmethod
@@ -2699,6 +2707,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         (bash keeps it, dash resolves it): both are read. An empty list is a text the reader does not know."""
         self._tick()
         if depth >= STAGE_WALK_MAX:  # a chain of `cat -` stages is followed this far, then the text is not known (U)
+            self._walk_cut = True
             return []
         stage = self._last_stage(stage)
         command = stage
@@ -2958,8 +2967,11 @@ class ShellAdapter(_Metered, textlink.Adapter):
         for parent in self._ancestors(node):
             kind = parent.type
             if kind == "pipeline" and descriptor == 1:
-                stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
-                if stages and stages[-1] != child:
+                if parent.id not in self._pipe_last:  # the last stage of a pipeline, found once (a long pipeline is asked about at each stage)
+                    stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
+                    self._pipe_last[parent.id] = stages[-1] if stages else None
+                last = self._pipe_last[parent.id]
+                if last is not None and last != child:
                     return "piped"
             elif kind in ("redirected_statement", "function_definition") and _field(parent, "body") == child:
                 where = self._routes(parent)[0][descriptor]  # where the descriptor ends once the redirects are applied
@@ -3438,6 +3450,10 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
                 "Reads the whole environment; the scanner cannot prove where it goes"
             yield Occurrence(source.path, line, "Us" if sends_here else "U", "", text,
                              f"{opening} ({form.why}): " + "; ".join(resolution.reasons))
+    for node in getattr(adapter, "cut_runners", ()):
+        holding.add(source.path)
+        yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(adapter._unit(node)),
+                         "The script on its standard input comes through more pipeline stages than the reader follows:")
     if source.root.has_error:  # spec 3.5: an error region has no tree to read, so the floor reads its lines
         seen = set(made)
         every = source.lines()  # once for the source, not for each error node (r1:F1)
