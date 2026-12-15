@@ -1497,9 +1497,14 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         callback's block body stands, for linking, at the top of the call chain that holds the callback; any other read stands
         where it is."""
         returned = False
+        between = False  # a call stands between the read and the return: it may be a sink of its own, which the read links to in place
         for parent in self._ancestors(read):
-            if parent.type == "return_statement":
-                returned = True
+            if parent.type in ("call_expression", "new_expression") and not returned:
+                between = True
+            elif parent.type == "return_statement":
+                returned = not between
+                if between:
+                    return read
             elif parent.type in textread.FUNCTIONS["javascript"]:
                 call = self._up(self._up(parent)) if self._up(parent) is not None and self._up(parent).type == "arguments" else None
                 if not returned or call is None or call.type != "call_expression" or parent not in self._callback_functions(call):
