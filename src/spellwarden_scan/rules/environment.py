@@ -82,6 +82,15 @@ JS_EVENT_METHODS = frozenset(("on", "once", "addListener", "prependListener"))  
 PY_STREAM_CONSTANTS = {"subprocess.PIPE": "PIPE", "subprocess.DEVNULL": "DEVNULL", "subprocess.STDOUT": "STDOUT"}  # X9
 JS_WRITE = frozenset(("Bun.write", "Deno.writeTextFile", "Deno.writeFile"))
 JS_SEND_FUNCS = frozenset(("axios.post", "axios.put", "axios.patch", "navigator.sendBeacon", "axios"))
+# spec 5.3: Node's HTTP clients, by the module a name stands for, and a closed list of libraries by their package name (a list a
+# reviewed pull request changes, as the accepted hosts are). A library counts only where the file imports or requires it.
+JS_HTTP_SENDS = frozenset(("http.request", "https.request", "http2.request", "http.get", "https.get"))
+JS_HTTP_LIBRARIES = frozenset((
+    "got", "got.post", "got.put", "got.patch", "ky", "ky.post", "ky.put", "ky.patch", "superagent.post", "superagent.put",
+    "request.post", "request.put", "needle.post", "needle.put", "undici.request", "undici.fetch"))
+# spec 5.3: the methods whose callback takes the elements of the receiver (and `Array.from(X, fn)`)
+JS_CALLBACK_METHODS = frozenset(("forEach", "map", "flatMap", "filter", "reduce", "reduceRight", "some", "every", "find", "findLast"))
+JS_FUNCTION_NODES = ("arrow_function", "function_expression", "function")
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
 SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh", "mksh"))
 # the names `_form_of` can read a whole form from (a command whose name the reader cannot resolve is tried under each word)
@@ -230,6 +239,10 @@ class CallForm(Form):
 
 
 @dataclass
+class RequestSink(Sink):
+    """A call of one of Node's HTTP clients or a listed library (spec 5.3): its `env` option is the environment given to nothing."""
+
+
 class DoubtfulSink(Sink):
     """A print or a write of a command whose name the reader cannot resolve (an unknown wrapper option, an expansion in the name
     position, X2): the command may print nothing at all, so a form linked only to it is never high (U), and never dropped."""
@@ -924,6 +937,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
         self._destinations: dict[str, str | None] = {}  # what each name is as the destination of a pipe, read once (B4)
         self._values: dict[str, list[Any]] | None = None  # the values each name is bound to (N4)
+        self._receivers: dict[str, list[Any]] | None = None  # the callback-method calls whose receiver is a name (spec 5.3)
+        self._form_starts: tuple[list[int], list[Form]] | None = None  # the forms by start byte, for a search by position
         for node in self._each():
             self._bound(node)
             if node.type == "import_statement":
@@ -1142,7 +1157,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             self.forms.append(Form(value, kind, drop(shape), why))
         for read in indexed:
             if self._indexed_by_key(read):
-                self.forms.append(Form(read, "whole", None, "the environment read by each key"))
+                self.forms.append(Form(self._returned_through(read), "whole", None, "the environment read by each key"))
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         for parent in textread.ancestors(node):
@@ -1181,6 +1196,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         return "whole", None, node
 
     def _names(self, value: Any) -> None:
+        self._callback_keys(self._chain_calls(value))
         for parent in textread.ancestors(value):
             if parent.type == "for_in_statement" and _field(parent, "right") is not None \
                     and textread.within(value, _field(parent, "right")):
@@ -1192,6 +1208,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 target = _field(parent, "name") or _field(parent, "left")
                 if target is not None:
                     self.loop_keys.append((parent, frozenset(self.refs(target))))
+                    if target.type == "identifier":  # one binding: `const keys = Object.keys(process.env); keys.forEach(k => ...)`
+                        self._callback_keys(self._receiver_calls(textread.js_identifier(target)))
                 return
             if parent.type in ("expression_statement", "program", "statement_block"):
                 return
@@ -1204,6 +1222,155 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             return False
         name = textread.js_identifier(index)
         return any(name in names and textread.within(read, scope) for scope, names in self.loop_keys)
+
+    # --- callbacks over the environment (spec 5.3 item 1): the loop link with the callback's parameter as the loop variable -----
+
+    def _callback_functions(self, call: Any) -> list[Any]:
+        """The functions (inline, or a function of the file named by the argument) that a call of a callback method (`forEach`,
+        `map`, `reduce`, ...) or `Array.from(X, fn)` is given."""
+        function = _field(call, "function")
+        arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
+        if function is None:
+            return []
+        if function.type == "member_expression" and _field(function, "property") is not None \
+                and textread.js_identifier(_field(function, "property")) in JS_CALLBACK_METHODS:
+            given = arguments
+        elif self.dotted(function) == "Array.from":
+            given = arguments[1:2]
+        else:
+            return []
+        found = []
+        for argument in given:
+            if argument.type in JS_FUNCTION_NODES:
+                found.append(argument)
+            elif argument.type == "identifier" and textread.js_identifier(argument) in self.functions:
+                found.append(self.functions[textread.js_identifier(argument)])
+        return found
+
+    def _params_of(self, function: Any) -> frozenset[str]:
+        """Every name the parameters of a function declare (a pattern, a default and a rest included: any of them may hold an element)."""
+        names: set[str] = set()
+        single = _field(function, "parameter")
+        parameters = _field(function, "parameters")
+        for root in [single] if single is not None else (textread.kids(parameters) if parameters is not None else []):
+            for inner in (root, *self._walk(root)):
+                if inner.type in ("identifier", "shorthand_property_identifier_pattern"):
+                    names.add(textread.js_identifier(inner))
+        return frozenset(names)
+
+    def _chain_calls(self, node: Any) -> list[Any]:
+        """The calls of a callback method that `node` is the receiver of (or the first argument of, for `Array.from`), through
+        a chain of method calls (`.filter(...).map(...)`), a copy of the list and a parenthesis."""
+        found: list[Any] = []
+        current = node
+        while True:
+            self._tick()
+            parent = current.parent
+            if parent is None:
+                return found
+            if parent.type in ("parenthesized_expression", "await_expression", "non_null_expression", "as_expression",
+                               "satisfies_expression"):
+                current = parent
+            elif parent.type == "member_expression" and _field(parent, "object") == current:
+                call = parent.parent
+                if call is None or call.type != "call_expression" or _field(call, "function") != parent:
+                    return found
+                if self._callback_functions(call):
+                    found.append(call)
+                current = call
+            elif parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression":
+                call = parent.parent
+                name = self.dotted(_field(call, "function")) or ""
+                if name == "Array.from" and textread.kids(parent)[:1] == [current]:
+                    if self._callback_functions(call):
+                        found.append(call)
+                    current = call
+                elif name in JS_COPIES:
+                    current = call
+                else:
+                    return found
+            else:
+                return found
+
+    def _receiver_calls(self, name: str) -> list[Any]:
+        """The calls of a callback method whose receiver is the name `name` (`keys.forEach(...)`), found once for the tree."""
+        if self._receivers is None:
+            self._receivers = {}
+            for node in self._each():
+                function = _field(node, "function") if node.type == "call_expression" else None
+                base = _field(function, "object") if function is not None and function.type == "member_expression" else None
+                if base is not None and base.type == "identifier" and self._callback_functions(node):
+                    self._receivers.setdefault(textread.js_identifier(base), []).append(node)
+        return self._receivers.get(name, [])
+
+    def _callback_keys(self, calls: list[Any]) -> None:
+        """Each callback's parameters, and the names one binding copies them to in its body, are the keys of the environment over
+        the callback (`loop_keys`), so a read `process.env[k]` there is the environment read by each key."""
+        for call in calls:
+            for function in self._callback_functions(call):
+                names = set(self._params_of(function))
+                body = _field(function, "body")
+                for inner in self._walk(body) if body is not None else ():
+                    value, target = (_field(inner, "value"), _field(inner, "name")) if inner.type == "variable_declarator" \
+                        else (None, None)
+                    if value is not None and target is not None and target.type == "identifier" and value.type == "identifier" \
+                            and textread.js_identifier(value) in names:
+                        names.add(textread.js_identifier(target))
+                self.loop_keys.append((function, frozenset(names)))
+
+    def _callback_params(self, call: Any) -> list[Binding]:
+        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body. Passed:
+        a parameter that nothing links proves nothing, so the form is never resolved by them (D108)."""
+        found: list[Binding] = []
+        for function in self._callback_functions(call):
+            body = _field(function, "body")
+            if body is None:
+                continue
+            scope = textlink.scope_of([body])
+            for name in sorted(self._params_of(function)):
+                found.extend(replace(binding, passed=True) for binding in
+                             (Binding(name, function, scope, "param"), *self.derived(name, scope, "param")))
+        return found
+
+    def _returned_through(self, read: Any) -> Any:
+        """Spec 5.3: the value a callback returns is a use that links to the sink that holds the call
+        (`console.log(Object.keys(process.env).map(k => { return process.env[k]; }).join())`). A read in the `return` of a
+        callback's block body stands, for linking, at the top of the call chain that holds the callback; any other read stands
+        where it is."""
+        returned = False
+        for parent in textread.ancestors(read):
+            if parent.type == "return_statement":
+                returned = True
+            elif parent.type in textread.FUNCTIONS["javascript"]:
+                call = parent.parent.parent if parent.parent is not None and parent.parent.type == "arguments" else None
+                if not returned or call is None or call.type != "call_expression" or parent not in self._callback_functions(call):
+                    return read
+                top = call
+                while True:
+                    outer = top.parent
+                    if outer is not None and outer.type in ("parenthesized_expression", "await_expression"):
+                        top = outer
+                    elif outer is not None and outer.type == "member_expression" and _field(outer, "object") == top \
+                            and outer.parent is not None and outer.parent.type == "call_expression" \
+                            and _field(outer.parent, "function") == outer:
+                        top = outer.parent
+                    else:
+                        return top
+        return read
+
+    def _forms_within(self, node: Any) -> list[Form]:
+        """The forms that stand inside `node` (by position: the forms are sorted once)."""
+        if self._form_starts is None:
+            ordered = sorted(self.forms, key=lambda form: form.node.start_byte)
+            self._form_starts = ([form.node.start_byte for form in ordered], ordered)
+        starts, ordered = self._form_starts
+        found = []
+        for form in ordered[bisect_left(starts, node.start_byte):]:
+            if form.node.start_byte >= node.end_byte:
+                break
+            if form.node.end_byte <= node.end_byte:
+                found.append(form)
+        return found
 
     def _sinks(self) -> None:
         for node in self._each():
@@ -1226,8 +1393,69 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     kind = "send"
                 if kind is not None:
                     self.sinks.append(Sink(node, kind, name))
+                self.sinks.extend(self._request_sinks(node, function))
                 self.sinks.extend(self._pipeline_sinks(name, node))
                 self._nested(node, name)
+
+    def _http_client(self, call: Any) -> bool:
+        """Spec 5.3 item 2: whether `call` is a call of one of Node's HTTP clients (`https.request`, `http.get`, a name bound to the
+        module, an import of the member) or of a listed library the file imports or requires under its package name. A reading
+        added to the sinks (N1): the imports are read as `callee(strict=False)` reads them."""
+        function = _field(call, "function") if call.type == "call_expression" else None
+        name = self.callee(function, strict=False) if function is not None else None
+        if name is None:
+            return False
+        if name in JS_HTTP_SENDS:
+            return True
+        if name not in JS_HTTP_LIBRARIES:
+            return False
+        head = function
+        while head is not None and head.type in ("member_expression", "subscript_expression"):
+            head = _field(head, "object")
+        # an import or a `require` binds the head, or the package is required in place (`require("got").post(...)`)
+        return head is not None and (head.type == "call_expression" or textread.js_identifier(head) in self.imports)
+
+    def _socket_send(self, function: Any) -> bool:
+        """`NAME.send(X)` of a name the file binds to `new XMLHttpRequest()` or `new WebSocket(...)` (spec 5.3)."""
+        base = _field(function, "object")
+        if base is None or base.type != "identifier":
+            return False
+        for value in self._bound_values().get(textread.js_identifier(base), ())[:JS_BOUND_VALUES]:
+            self._tick()
+            constructor = _field(value, "constructor") if value.type == "new_expression" else None
+            if constructor is not None and textread.text(constructor) in ("XMLHttpRequest", "WebSocket"):
+                return True
+        return False
+
+    def _request_sinks(self, call: Any, function: Any) -> list[Sink]:
+        """The sinks spec 5.3 item 2 adds for one call: an HTTP client's call (the value in the URL, the options, a header or the
+        body), `.write(X)` and `.end(X)` of the object such a call returns (in place, or in a name bound to it: one binding), and
+        `.send(X)` of an `XMLHttpRequest` or a `WebSocket` held in a name."""
+        if function is None:
+            return []
+        self._tick()
+        if self._http_client(call):
+            held = self._forms_within(call)
+            if held and all(self._env_option(form.node, call) for form in held):
+                return []  # the environment is only an `env` option, which gives it to nothing: no send (1.34.0's reading, unchanged)
+            return [RequestSink(call, "send", self.callee(function, strict=False) or "")]
+        if function.type != "member_expression" or _field(function, "property") is None:
+            return []
+        method = textread.js_identifier(_field(function, "property"))
+        base = _field(function, "object")
+        if method in ("write", "end") and base is not None:
+            if base.type == "call_expression":
+                held = [base]
+            elif base.type == "identifier":
+                held = [value for value in self._bound_values().get(textread.js_identifier(base), ())[:JS_BOUND_VALUES]
+                        if value.type == "call_expression"]
+            else:
+                held = []
+            if any(self._http_client(value) for value in held):
+                return [Sink(call, "send", f"{self.callee(function, strict=False) or method}")]
+        elif method == "send" and self._socket_send(function):
+            return [Sink(call, "send", "send")]
+        return []
 
     def _piped_to(self, function: Any, call: Any) -> str | None:
         """What `STREAM.pipe(DESTINATION)` makes of the stream (N4, X4): see `_destination`; None for any other call, and for a pipe
@@ -1327,10 +1555,25 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         found = {self._destination(argument) for argument in textread.kids(_field(call, "arguments"))[1:]}
         return [Sink(call, kind, name) for kind in ("print", "write", "send") if kind in found]
 
-    def narrowing(self, form: Form, sink: Sink) -> str | None:  # noqa: ARG002
-        """JavaScript has no narrowing (spec 5.4 names `literal_filter` for the shell and `literal_key_guard` for Python)."""
+    def narrowing(self, form: Form, sink: Sink) -> str | None:
+        """JavaScript has no narrowing of its own (spec 5.4 names `literal_filter` for the shell and `literal_key_guard` for
+        Python). One link of spec 5.3 is narrowed out: a form that is the value of an `env` option of an HTTP client's call, which
+        gives the environment to nothing (the link only; any other sink of the form still links it, D108)."""
         self._tick()
+        if isinstance(sink, RequestSink) and self._env_option(form.node, sink.node):
+            return "request_env"
         return None
+
+    @staticmethod
+    def _env_option(node: Any, call: Any) -> bool:
+        """Whether `node`, inside `call`, is the value of an `env` option of an object it is given."""
+        for parent in textread.ancestors(node):
+            if parent == call:
+                return False
+            key = _field(parent, "key") if parent.type == "pair" else None
+            if key is not None and (textread.js_string(key) if key.type == "string" else textread.js_identifier(key)) == "env":
+                return True
+        return False
 
     def _fetch_send(self, call: Any, name: str) -> bool:
         if name != "fetch":
@@ -1726,6 +1969,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     tail = self.tail_after(unit)
                     found.append(Binding(name, unit, tail, "assign", passed))
                     found.extend(replace(binding, passed=passed) for binding in self.derived(name, tail))
+                    for call in self._receiver_calls(name) if len(tail) else []:  # `entries.forEach(([k, v]) => ...)` after it
+                        if tail.first_start <= call.start_byte and call.end_byte <= tail.last_end:
+                            found.extend(self._callback_params(call))
             elif parent.type == "for_in_statement" and _field(parent, "right") is not None \
                     and textread.within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
@@ -1734,8 +1980,12 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 found.extend(followed)
                 function = _field(parent.parent, "function")
                 callee = (self.dotted(function) or "") if function is not None else ""
+                if callee == "Array.from" and textread.kids(parent)[:1] == [child]:
+                    found.extend(self._callback_params(parent.parent))
                 if not followed and callee not in JS_COPIES:
                     passed = True
+            elif parent.type == "call_expression" and child.type == "member_expression" and _field(parent, "function") == child:
+                found.extend(self._callback_params(parent))  # the form is the receiver of `.forEach(fn)`, `.reduce(fn, init)`, ...
             child = parent
         if isinstance(form, CallForm):  # the data events of a spawned process that is kept in a name
             for binding in [kept for kept in found if kept.kind == "assign" and not kept.passed]:
@@ -2990,7 +3240,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         text = header_text(unit)
         broken = unit.has_error or form.uncertain or doubt
         made.add(line)
-        sent = [link for link in resolution.links if link.sink.kind == "send"]
+        sent = [link for link in resolution.links if link.sink.kind == "send" and link.narrow != "request_env"]
         kept = [link for link in resolution.links if link.sink.kind != "send" and link.narrow is None]
         if sent:
             part = isinstance(adapter, ShellAdapter) and adapter.filtered(form)
@@ -3003,7 +3253,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             # spec 4, "Evidence": "Prints every environment variable:" or "Writes every environment variable to FILE:"
             words = "Prints every environment variable" if sink.kind == "print" else "Writes every environment variable to a file"
             yield Occurrence(source.path, line, "U" if broken or doubtful else "E1", sink.kind, text, f"{words} ({form.why}):")
-        elif resolution.links or resolution.resolved:
+        elif any(link.narrow != "request_env" for link in resolution.links) or resolution.resolved:
             continue  # every link narrowed by a literal filter or key guard, or nothing is left to prove
         elif returned or (streams.stderr == "captured" and isinstance(adapter, ShellAdapter) and adapter.reaches_stderr(form)):
             continue  # the text of a call that returns its output: the call is the form of the outer tree, which links it
