@@ -64,7 +64,7 @@ ORACLE_SEVERITY_WORDS = {"SW-DEP-001": "per advisory", "SW-DEP-002": "critical (
 # Every oracle record says in its limits what its precision is (spec 5.13): agreement with OSV.dev's matcher, not truth.
 ORACLE_LIMIT = "Precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data."
 VERSIONS = (1, 2)  # of the file; version 2 adds `superseded`
-SEVERITIES = ("low", "medium", "high")  # `low`: a reason of FLOOR_REASONS only (D60)
+SEVERITIES = ("low", "medium", "high")  # `low`: a floor reason only (`FLOOR_REASONS` and the file's `floor_reasons`; D60, D103)
 MAX_STRING = 300
 G0_UNITS, G0_COMPONENTS = 60, 20  # the count gate of the spec's section 8.1
 WHOLE_FRAME_G0 = (20, 10)  # the least count of a whole-frame set (spec 8.1a): flagged units, components; from 60 and 20 on, split
@@ -89,6 +89,10 @@ STRUCTURAL_RULES = ("SW-SKL-041", "SW-SKL-042")  # measured by a census with an 
 # Engine 1.34.0 (text reading model spec 14.2; D60 as amended, D51 never silent): the reasons that are never withdrawn. Below the
 # medium bar or below MIN_LABELLED labelled units they are measured at low; above it medium, never high.
 FLOOR_REASONS = {"SW-SKL-039": ("U", "Us"), "SW-SKL-040": ("U",)}
+# Engine 1.35.0 (spec 8.2, D103): this constant is the default. A record extends it with the member `floor_reasons` of the file:
+# a list of {"rule", "reason", "decision"}, each naming the decision that makes the reason a floor reason (`declared_floors`).
+_DECISION = re.compile(r"D\d{1,4}[a-z]?")
+_FLOOR_ENTRY = {"rule", "reason", "decision"}
 REASON_WORDS = {
     "SW-SKL-039": {"E1": "linked to a print or write", "U": "unproven", "Us": "unproven, in a file that sends"},
     "SW-SKL-040": {"U": "unproven source"},
@@ -212,9 +216,44 @@ def floor_severity(counts: Mapping) -> str:
     return "low" if reason_severity(counts) is None else "medium"
 
 
-def is_floor(rule_id: str, reason: str) -> bool:
-    """Whether `reason` of `rule_id` is a floor reason (D60): never withdrawn, measured at low below the medium bar."""
-    return reason in FLOOR_REASONS.get(rule_id, ())
+def is_floor(rule_id: str, reason: str, floors: Mapping[str, tuple[str, ...]] | None = None) -> bool:
+    """Whether `reason` of `rule_id` is a floor reason (D60): never withdrawn, measured at low below the medium bar. `floors` is
+    the table of `declared_floors` (the constant `FLOOR_REASONS` and the file's own entries); None is the constant alone."""
+    return reason in (FLOOR_REASONS if floors is None else floors).get(rule_id, ())
+
+
+def declared_floors(document: object) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+    """The floor reasons of a file (spec 8.2, D103): `FLOOR_REASONS` plus the entries of its member `floor_reasons`, and every
+    problem of that member. An entry is `{"rule", "reason", "decision"}`: a rule of `REASON_RULES`, one of its reasons that is
+    not a floor reason already, and the number of the decision that declares it (its form only: whether the decision says so is
+    a review item). Whether the engine reports the reason is `release_problems`'s check, with the engine's table."""
+    floors = {rule_id: tuple(reasons) for rule_id, reasons in FLOOR_REASONS.items()}
+    entries = document.get("floor_reasons") if isinstance(document, Mapping) else None
+    if entries is None:
+        return floors, []
+    if not isinstance(entries, list):
+        return floors, ["floor_reasons is not a list of {\"rule\", \"reason\", \"decision\"} entries"]
+    problems, seen = [], set()
+    for number, entry in enumerate(entries, start=1):
+        where = f"floor_reasons entry {number}"
+        if not isinstance(entry, Mapping) or set(entry) != _FLOOR_ENTRY:
+            problems.append(f"{where}: not an object with the members {sorted(_FLOOR_ENTRY)}")
+            continue
+        rule_id, reason, decision = entry["rule"], entry["reason"], entry["decision"]
+        if not isinstance(rule_id, str) or rule_id not in REASON_RULES:
+            problems.append(f"{where}: rule is not a rule of REASON_RULES")
+        elif not isinstance(reason, str) or reason not in REASON_RULES[rule_id]:
+            problems.append(f"{where}: reason is not a reason of {rule_id}")
+        elif (rule_id, reason) in seen:
+            problems.append(f"{where}: {rule_id} reason {reason} is declared twice")
+        elif reason in floors.get(rule_id, ()):
+            problems.append(f"{where}: {rule_id} reason {reason} is a floor reason already")
+        elif not isinstance(decision, str) or _DECISION.fullmatch(decision) is None:
+            problems.append(f"{where}: decision is not a decision number such as D103")
+        else:
+            seen.add((rule_id, reason))
+            floors[rule_id] = (*floors.get(rule_id, ()), reason)
+    return floors, problems
 
 
 _ORDER = ("high", "medium", "low")  # worst first
@@ -292,12 +331,13 @@ def _shape_problems(rule_id: str, record: Mapping, skip: set[str], require: set[
     return problems
 
 
-def check_record(rule_id: str, record: object) -> list[str]:
+def check_record(rule_id: str, record: object, floors: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
     """Every reason `record` is not a valid record of `rule_id`, empty when it is valid. A `measured` record must also be
     consistent: its precision and interval are those of its holdout counts (a whole-frame record's `scored` counts) to the third
     decimal, its severity is `severity_for` of them (and not None), its `flagged` count is the sum of its parts, and its count
     gate passed. A whole-frame withdrawal must agree with its counts as well: `precision_below_bar` needs at least `MIN_LABELLED`
-    labelled units and a precision below the bar, `not_assessable` fewer than `MIN_LABELLED`."""
+    labelled units and a precision below the bar, `not_assessable` fewer than `MIN_LABELLED`. `floors` is the table of
+    `declared_floors` of the file the record is in (None: `FLOOR_REASONS` alone)."""
     if rule_id not in PENDING_RULES and _RULE_ID.fullmatch(rule_id) is None:
         return [f"{rule_id}: not a rule id"]
     if not isinstance(record, Mapping):
@@ -307,7 +347,7 @@ def check_record(rule_id: str, record: object) -> list[str]:
     if status not in STATUSES:
         return [f"{rule_id}: status is not one of {', '.join(STATUSES)}"]
     if rule_id in REASON_RULES and status != "pending":
-        return _reason_record_problems(rule_id, record, status)
+        return _reason_record_problems(rule_id, record, status, floors)
     if status == "verified":
         return [f"{rule_id}: only a rule of STRUCTURAL_RULES may be verified, reason by reason"]
     unknown = sorted(set(record) - _TOP)
@@ -551,7 +591,7 @@ def _block_problems(where: str, name: str, block: object, keys: set[str]) -> lis
     return problems
 
 
-def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
+def _reason_problems(rule_id: str, reason: str, block: object, floors: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
     """Every reason one reason block of a per-reason record is not valid and consistent (spec 11.2, 11.3, D11c, D35)."""
     where = f"{rule_id} reason {reason}"
     if not isinstance(block, Mapping):
@@ -587,11 +627,13 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
     problems = []
     for name in sorted(set(block) & set(_REASON_SHAPES)):
         problems += _block_problems(where, name, block[name], _REASON_SHAPES[name])
-    floor = is_floor(rule_id, reason)
+    floor = is_floor(rule_id, reason, floors)
     if "severity" in block and block["severity"] not in SEVERITIES:
         problems.append(f"{where}: severity is not one of {', '.join(SEVERITIES)}")
     elif block.get("severity") == "low" and not floor:
         problems.append(f"{where}: low is the severity of a reason of FLOOR_REASONS only (D60)")
+    if status == "verified" and floor and block.get("severity") == "high":
+        problems.append(f"{where}: a reason of FLOOR_REASONS is never high (D60)")
     if status == "withdrawn" and floor:
         problems.append(f"{where}: a reason of FLOOR_REASONS is never withdrawn: below the medium bar it is measured at low "
                         "(D60)")
@@ -654,7 +696,8 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
     return problems
 
 
-def _reason_record_problems(rule_id: str, record: Mapping, status: str) -> list[str]:
+def _reason_record_problems(rule_id: str, record: Mapping, status: str,
+                            floors: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
     """Every reason a measured, verified or withdrawn record of a rule of `REASON_RULES` is not valid: its members, a block per
     reason (`reason_names`), the rule's status from its reasons (`withdrawn` when none is released, `verified` when one is
     verified, else `measured`), its `severity` the worst released reason's, an `owner_decision` exactly when a reason is
@@ -711,7 +754,7 @@ def _reason_record_problems(rule_id: str, record: Mapping, status: str) -> list[
             if rule_id in R1_FALLBACK else ""
         return [*problems, f"{rule_id}: reasons is not an object with a block for each of {names}{fallback}"]
     for reason in reason_names(rule_id, reasons):
-        problems += _reason_problems(rule_id, reason, reasons[reason])
+        problems += _reason_problems(rule_id, reason, reasons[reason], floors)
     if problems:
         return problems
     released = released_reasons(record)
@@ -740,7 +783,7 @@ def _set_number(name: object) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _superseded_problems(rules: Mapping, superseded: Mapping) -> list[str]:
+def _superseded_problems(rules: Mapping, superseded: Mapping, floors: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
     problems = []
     for rule_id, earlier in sorted(superseded.items()):
         if rule_id not in rules:
@@ -753,7 +796,7 @@ def _superseded_problems(rules: Mapping, superseded: Mapping) -> list[str]:
         newest = _set_number(current)
         sets, numbers = [], []
         for number, record in enumerate(earlier, start=1):
-            found = check_record(rule_id, record)
+            found = check_record(rule_id, record, floors)
             problems += [f"{problem} (superseded record {number})" for problem in found]
             if not isinstance(record, Mapping):
                 continue
@@ -777,18 +820,21 @@ def check_document(document: object) -> list[str]:
     version = document.get("measured_sets") if isinstance(document, Mapping) else None
     version = version if isinstance(version, int) and not isinstance(version, bool) else None
     wanted = {"measured_sets", "rules", *(("superseded",) if version == 2 else ())}
+    if isinstance(document, Mapping) and "floor_reasons" in document:  # engine 1.35.0 (spec 8.2): optional, either version
+        wanted.add("floor_reasons")
     if not isinstance(document, Mapping) or version not in VERSIONS or set(document) != wanted:
         return ["the file is not {\"measured_sets\": 1, \"rules\": {...}} or "
-                "{\"measured_sets\": 2, \"rules\": {...}, \"superseded\": {...}}"]
+                "{\"measured_sets\": 2, \"rules\": {...}, \"superseded\": {...}} (and optionally \"floor_reasons\": [...])"]
     rules = document["rules"]
     if not isinstance(rules, Mapping):
         return ["rules is not an object"]
-    problems = [problem for rule_id, record in sorted(rules.items()) for problem in check_record(rule_id, record)]
+    floors, problems = declared_floors(document)
+    problems += [problem for rule_id, record in sorted(rules.items()) for problem in check_record(rule_id, record, floors)]
     if version == 2:
         superseded = document["superseded"]
         if not isinstance(superseded, Mapping):
             return [*problems, "superseded is not an object"]
-        problems += _superseded_problems(rules, superseded)
+        problems += _superseded_problems(rules, superseded, floors)
     return problems
 
 
@@ -801,6 +847,7 @@ def release_problems(document: Mapping, registered: Mapping[str, str], *, releas
     engine's table of severity by reason), each released reason of such a rule is in the engine's table at the record's
     severity (R1 standing for R1p and R1c, D35) and no withdrawn reason is."""
     problems = check_document(document)
+    floors = declared_floors(document)[0]
     records = document.get("rules", {}) if isinstance(document, Mapping) else {}
     for rule_id in PENDING_RULES:
         record = records.get(rule_id) if isinstance(records, Mapping) else None
@@ -819,8 +866,17 @@ def release_problems(document: Mapping, registered: Mapping[str, str], *, releas
         elif status in ("measured", "verified") and rule_id not in ORACLE_RULES and registered[rule_id] != record.get("severity"):
             problems.append(f"{rule_id}: registered at {registered[rule_id]} and measured at {record.get('severity')}")
         if release and rule_id in REASON_RULES and reason_severities is not None and status in ("measured", "verified") \
-                and isinstance(record, Mapping) and not check_record(rule_id, record):
+                and isinstance(record, Mapping) and not check_record(rule_id, record, floors):
             problems += _engine_reason_problems(rule_id, record, reason_severities.get(rule_id))
+    if reason_severities is not None and isinstance(document, Mapping) and not declared_floors(document)[1]:
+        for entry in document.get("floor_reasons") or ():  # spec 8.2: a declared floor reason is one the engine reports
+            table = reason_severities.get(entry["rule"])
+            if not isinstance(table, Mapping):
+                problems.append(f"{entry['rule']}: the engine's severity by reason could not be read, for floor reason "
+                                f"{entry['reason']}")
+            elif entry["reason"] not in table:
+                problems.append(f"{entry['rule']}: floor reason {entry['reason']} is declared by {entry['decision']} and the "
+                                "engine does not report it")
     return problems
 
 

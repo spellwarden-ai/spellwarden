@@ -1160,3 +1160,140 @@ def test_the_committed_records_of_the_text_rules_ship_their_floor_reasons_at_low
         assert ms.UNTUNED_LIMIT in record["limits"] and ms.AUDIT_LIMIT in record["limits"]
         for block in record["reasons"].values():  # label 2 was not asked: every true unit is cannot_tell
             assert block["scored"]["cannot_tell"] == block["scored"]["true"]
+
+
+# --- declared floor reasons and the outcome matrix (engine 1.35.0, spec 8.2, D103) ----------------------------------------------
+
+FLOOR_ENTRY = {"rule": "SW-SKL-041", "reason": "A", "decision": "D103"}
+
+
+def test_a_record_declares_floor_reasons_beside_the_default_and_the_constant_stays_the_default():
+    floors, problems = ms.declared_floors({"floor_reasons": [FLOOR_ENTRY]})
+    assert problems == [] and floors["SW-SKL-041"] == ("A",) and floors["SW-SKL-039"] == ("U", "Us")
+    assert ms.is_floor("SW-SKL-041", "A", floors) and not ms.is_floor("SW-SKL-041", "A")
+    assert ms.declared_floors({}) == (ms.FLOOR_REASONS, []) and ms.FLOOR_REASONS == {"SW-SKL-039": ("U", "Us"),
+                                                                                      "SW-SKL-040": ("U",)}
+
+
+@pytest.mark.parametrize("entries, problem", [
+    ("x", "floor_reasons is not a list"),
+    ([{"rule": "SW-SKL-041", "reason": "A"}], "entry 1: not an object with the members"),
+    ([{**FLOOR_ENTRY, "decision": "later"}], "decision is not a decision number"),
+    ([{**FLOOR_ENTRY, "decision": 103}], "decision is not a decision number"),
+    ([{**FLOOR_ENTRY, "rule": "SW-SKL-038"}], "rule is not a rule of REASON_RULES"),
+    ([{**FLOOR_ENTRY, "reason": "Z"}], "reason is not a reason of SW-SKL-041"),
+    ([{"rule": "SW-SKL-039", "reason": "U", "decision": "D60"}], "is a floor reason already"),
+    ([FLOOR_ENTRY, FLOOR_ENTRY], "is declared twice"),
+])
+def test_a_malformed_floor_entry_is_refused_by_name(entries, problem):
+    found = ms.check_document({**document(), "floor_reasons": entries})
+    assert any(problem in line for line in found), found
+
+
+def test_a_declared_floor_reason_must_be_one_the_engine_reports():
+    ready = {**document(), "floor_reasons": [FLOOR_ENTRY]}
+    assert ms.release_problems(ready, {}, release=False, reason_severities={"SW-SKL-041": {"A": "low"}}) == []
+    assert ms.release_problems(ready, {}, release=False, reason_severities={"SW-SKL-041": {"B": "low"}}) == [
+        "SW-SKL-041: floor reason A is declared by D103 and the engine does not report it"]
+    assert ms.release_problems(ready, {}, release=False, reason_severities={}) == [
+        "SW-SKL-041: the engine's severity by reason could not be read, for floor reason A"]
+
+
+OUTCOMES = ("high", "medium", "low", "g0_failed", "precision_below_bar", "not_assessable", "verified")
+SPLIT_G0 = {"flagged_units": 70, "components": 25}
+
+
+def _cell(outcome: str, design: str, floor_reason: bool):
+    """(document, the problem the tool must name or None) for one outcome of one design on a reason that is (or is not) a floor
+    reason. The target reason is alone in what varies; the other reasons of its rule are valid and medium."""
+    structural = design == "structural"
+    extra = dict(flagged_units=70, owners=25) if design == "split" else {}
+    counts = {"high": HIGH_UNITS, "medium": MEDIUM_UNITS, "low": LOW_UNITS, "precision_below_bar": LOW_UNITS,
+              "not_assessable": scored(8, 3, error=10), "verified": scored(6, 1), "g0_failed": LOW_UNITS}[outcome]
+    if outcome == "g0_failed":
+        block = {"status": "withdrawn", "reason": "g0_failed", "g0": {"flagged_units": 12, "components": 9, "passed": False}}
+    elif outcome == "verified":
+        block = reason(counts, design=design, status="verified", severity="medium" if floor_reason else "high")
+    elif outcome in ("precision_below_bar", "not_assessable"):
+        block = reason(counts, design=design, status="withdrawn", withdrawn=outcome, **extra)
+    else:
+        block = reason(counts, design=design, severity=outcome, **extra)
+    if structural:
+        rule_id, name, others = "SW-SKL-041", "A", ("B", "C", "D")
+    elif floor_reason:
+        rule_id, name, others = "SW-SKL-040", "U", ()
+    else:
+        rule_id, name, others = "SW-SKL-039", "E1", ("U", "Us")
+    blocks = {name: block, **{other: reason(MEDIUM_UNITS, design="structural" if structural else "whole_frame")
+                              for other in others}}
+    if outcome == "verified":
+        blocks = {**blocks, **({"B": reason(MEDIUM_UNITS, design="structural")} if structural else {})}
+    record = per_reason(rule_id, blocks)
+    if "owner_decision" not in record and outcome == "verified":
+        record["owner_decision"] = {"quote": "Release it as verified.", "date": "2026-12-22"}
+    if not floor_reason and rule_id == "SW-SKL-039":
+        for other in others:
+            blocks[other] = floor(MEDIUM_UNITS)
+        record = per_reason(rule_id, blocks)
+    where = f"{rule_id} reason {name}"
+    declared = {"floor_reasons": [{**FLOOR_ENTRY}]} if structural and floor_reason else {}
+    allowed_floor = {"high": f"{where}: severity is 'high' and the counts give 'medium'",
+                     "g0_failed": f"{where}: a reason of FLOOR_REASONS is never withdrawn",
+                     "precision_below_bar": f"{where}: a reason of FLOOR_REASONS is never withdrawn",
+                     "not_assessable": f"{where}: a reason of FLOOR_REASONS is never withdrawn"}
+    if floor_reason:
+        refused = allowed_floor.get(outcome)
+        if outcome == "verified" and not structural:
+            refused = f"{where}: only a reason of a rule of STRUCTURAL_RULES may be verified"
+    else:
+        refused = {"low": f"{where}: low is the severity of a reason of FLOOR_REASONS only (D60)"}.get(outcome)
+        if outcome == "verified" and not structural:
+            refused = f"{where}: only a reason of a rule of STRUCTURAL_RULES may be verified"
+    if structural and outcome == "g0_failed":
+        refused = f"{where}: a census reason is never below the count gate"
+    if outcome == "verified" and structural and floor_reason is False:
+        refused = None
+    full = all_pending()  # every other rule of PENDING_RULES is registered and holds its pending record
+    full["rules"][rule_id] = record
+    return {**full, **declared}, refused
+
+
+def _readme(tmp_path) -> Path:
+    path = tmp_path / "README.md"
+    path.write_text(f"# x\n\n{ms.README_START}\n{ms.README_END}\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("floor_reason", [False, True])
+@pytest.mark.parametrize("design", ["split", "whole_frame", "structural"])
+@pytest.mark.parametrize("outcome", OUTCOMES)
+def test_the_outcome_matrix_every_outcome_of_every_design_is_accepted_when_allowed_and_refused_by_name_when_not(
+        tmp_path, outcome, design, floor_reason):
+    doc, refused = _cell(outcome, design, floor_reason)
+    found = ms.check_document(doc)
+    code, out, _err = _run(tmp_path, doc)
+    readme = _readme(tmp_path)
+    render = ["render", "--check", "--records", str(tmp_path / "measured_sets.json"), "--readme", str(readme)]
+    if refused is None:
+        assert found == [], found
+        assert code == 0, out
+        assert ms.main(["render", "--records", str(tmp_path / "measured_sets.json"), "--readme", str(readme)]) == 0
+        assert ms.main(render) == 0
+    else:
+        assert any(line.startswith(refused) for line in found), (refused, found)
+        assert code == 1 and refused in out
+        assert ms.main(render) == 1
+
+
+def test_low_on_a_reason_that_is_not_declared_a_floor_reason_is_refused_and_accepted_once_declared(tmp_path):
+    doc, refused = _cell("low", "structural", False)
+    assert refused is not None and any(line.startswith(refused) for line in ms.check_document(doc))
+    declared = {**doc, "floor_reasons": [FLOOR_ENTRY]}
+    assert ms.check_document(declared) == []
+    assert _run(tmp_path, declared)[0] == 0
+    withdrawn, _ = _cell("precision_below_bar", "structural", False)
+    assert ms.check_document({**withdrawn, "floor_reasons": [FLOOR_ENTRY]})[0].startswith("SW-SKL-041 reason A: a reason of FLOOR")
+
+
+def test_the_committed_file_declares_no_floor_reasons_beyond_the_default():
+    assert "floor_reasons" not in committed() and ms.declared_floors(committed())[0] == ms.FLOOR_REASONS
