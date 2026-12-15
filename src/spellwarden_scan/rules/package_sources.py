@@ -1286,25 +1286,35 @@ def occurrences(package: Any) -> tuple[list[Occurrence], Counter]:
     reader = _Reader(tuple(getattr(package, "package_sources", ())))
     reader.files = {unit.path: list(unit.lines) for unit in package.text_files}
     for source in textmap.sources(package):
-        if source.lang == "bash":
-            reader.shell(source)
-        elif source.lang in ("python", "javascript", "typescript", "tsx"):
-            _assignments(reader, source)
-        if source.is_tree and source.root.has_error:
-            _region(reader, source, {o.line for o in reader.found if o.path == source.path})
-        elif source.kind in ("powershell", "batch"):
-            _floor(reader, source)
-        elif source.kind == "long":
-            _long(reader, source)
+        try:
+            _read(reader, source)
+        except RecursionError:  # a nesting the interpreter cannot follow: what the reader did not reach is unknown (U), not a crash
+            reader.report(source.path, source.first_line, "(nesting too deep to read)", "the text nests too deeply for the reader")
     for unit in package.text_files:
         name = unit.path.rsplit("/", 1)[-1].rsplit(package_separator(), 1)[-1]
         if name.lower() in SOURCE_FILES and name.lower() not in ("config", "config.toml") or re.match(r"^requirements.*\.txt$", name, re.I) \
                 or (name.lower() in ("config", "config.toml") and "/.cargo/" in "/" + unit.path) \
                 or (name.lower() == "config" and "/.bundle/" in "/" + unit.path):
-            reader.content("\n".join(unit.lines), unit.path, 1, "", name)
+            try:
+                reader.content("\n".join(unit.lines), unit.path, 1, "", name)
+            except RecursionError:
+                reader.report(unit.path, 1, "(nesting too deep to read)", "the text nests too deeply for the reader")
     held = (sorted(reader.found, key=lambda o: (o.path, o.line, o.text, o.evidence)), reader.accepted)
     package.shared["package_sources"] = held
     return held
+
+
+def _read(reader: _Reader, source: textmap.Source) -> None:
+    if source.lang == "bash":
+        reader.shell(source)
+    elif source.lang in ("python", "javascript", "typescript", "tsx"):
+        _assignments(reader, source)
+    if source.is_tree and source.root.has_error:
+        _region(reader, source, {o.line for o in reader.found if o.path == source.path})
+    elif source.kind in ("powershell", "batch"):
+        _floor(reader, source)
+    elif source.kind == "long":
+        _long(reader, source)
 
 
 def package_separator() -> str:

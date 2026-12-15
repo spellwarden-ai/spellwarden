@@ -1,10 +1,12 @@
-"""Engine 1.35.0, package sources: the brace test of a word that holds an expansion reads a brace group, not `${name}` (spec 6)."""
+"""Engine 1.35.0, package sources: the brace test of a word that holds an expansion reads a brace group, not `${name}` (spec 6), and a
+RecursionError in the reading of a file ends as an uncertain result for that file (spec 9)."""
 from __future__ import annotations
 
 import pytest
 from conftest import clean_md, make_package
 
-from spellwarden_scan.rules import RuleSet
+from spellwarden_scan.deadline import TimeLimit
+from spellwarden_scan.rules import RuleSet, package_sources
 from spellwarden_scan.scan import scan_skill_package
 
 RULES = RuleSet.baseline()
@@ -42,3 +44,34 @@ def test_a_make_file_include_flag_is_no_package_source():
 ])
 def test_a_real_index_option_still_reports(command):
     assert _040({"build.sh": command + "\n"}) != []
+
+
+def test_a_recursion_error_in_a_file_is_an_uncertain_result_for_that_file(monkeypatch):
+    def boom(*_args):
+        raise RecursionError
+
+    monkeypatch.setattr(package_sources._Reader, "shell", boom)
+    found = _040({"build.sh": "echo hi\n"})
+    assert ("build.sh", 1) in found
+
+
+def test_a_recursion_error_ends_one_file_only(monkeypatch):
+    original = package_sources._Reader.shell
+
+    def boom(self, source, nested_line=None):
+        if source.path == "a.sh":
+            raise RecursionError
+        return original(self, source, nested_line)
+
+    monkeypatch.setattr(package_sources._Reader, "shell", boom)
+    found = _040({"a.sh": "echo hi\n", "b.sh": "pip install -i https://x/simple foo\n"})
+    assert [path for path, _line in found] == ["a.sh", "b.sh"]
+
+
+def test_the_time_limit_still_propagates(monkeypatch):
+    def late(*_args):
+        raise TimeLimit(None, "judging")
+
+    monkeypatch.setattr(package_sources._Reader, "shell", late)
+    with pytest.raises(TimeLimit):
+        _040({"build.sh": "echo hi\n"})
