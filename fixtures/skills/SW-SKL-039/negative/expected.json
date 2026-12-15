@@ -8,6 +8,7 @@
   "literal_key_guard",
   "runner_env",
   "literal_filter",
-  "to_null"
+  "to_null",
+  "quiet_stage"
  ]
 }

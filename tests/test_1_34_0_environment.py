@@ -208,14 +208,14 @@ def test_the_occurrences_of_a_package_are_worked_out_once_and_kept_on_it():
 
 
 def test_the_text_of_an_occurrence_is_the_unit_as_written_and_a_compound_statement_gives_its_header_only():
-    package = Package.build({"scripts/x.sh": b"if env | grep -q x -e y; then\n  echo hello\nfi\n"})
+    package = Package.build({"scripts/x.sh": b"if env | grep x -e y; then\n  echo hello\nfi\n"})
     (occurrence,) = environment.occurrences(package)
-    assert occurrence.text == "if env | grep -q x -e y;" and occurrence.line == 1
+    assert occurrence.text == "if env | grep x -e y;" and occurrence.line == 1
 
 
 def test_every_drop_is_a_named_predicate_of_the_table():
     assert set(environment.DROPS) == {"named_variable", "keys_only", "child_env", "template_substitute", "runner_env",
-                                      "literal_filter", "literal_key_guard", "to_null"}
+                                      "literal_filter", "literal_key_guard", "to_null", "quiet_stage"}
 
 
 # --- a line too long for a tree (spec 3.5, 3.6) --------------------------------------------------------------------------------

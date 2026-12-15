@@ -23,7 +23,7 @@ TABLES = {
 # Spec 3's closed list: the six of 1.33.0 and the drops of SW-SKL-039 and SW-SKL-040 (owner decision D49: they move to 1.34.0)
 CLOSED_LIST = {"faithful_on_disk", "not_loadable", "plain_archive", "declared_member", "format_own_file", "junk_member",
                "named_variable", "keys_only", "child_env", "template_substitute", "runner_env", "literal_filter",
-               "literal_key_guard", "to_null", "accepted_host", "loopback_host", "syntactic_non_host", "package_local_path",
+               "literal_key_guard", "to_null", "quiet_stage", "accepted_host", "loopback_host", "syntactic_non_host", "package_local_path",
                "never_read_subcommand"}
 CASES = [(rule_id, name) for rule_id in TABLES for name in load_skill_fixture(rule_id, "negative")[1]["drops"]
          if name != "never_a_form"]

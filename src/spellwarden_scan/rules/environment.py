@@ -28,7 +28,8 @@ def _drops() -> bool:
 # The named drops of spec 3.3. Each is a predicate in this table; a shape the reader recognises is dropped only when its predicate
 # says so, so tests/test_drops.py can switch one off and see the finding the drop was hiding.
 DROPS: dict[str, Callable[[], bool]] = {name: _drops for name in (
-    "named_variable", "keys_only", "child_env", "template_substitute", "runner_env", "literal_filter", "literal_key_guard", "to_null")}
+    "named_variable", "keys_only", "child_env", "template_substitute", "runner_env", "literal_filter", "literal_key_guard", "to_null",
+    "quiet_stage")}
 
 
 def drop(shape: str | None) -> str | None:
@@ -90,6 +91,60 @@ FILTERS = frozenset(("grep", "rg", "findstr", "Select-String"))
 LINE_KEEPERS = frozenset(("grep", "head", "tail", "sort", "uniq", "cat"))
 FILTER_OPTIONS = frozenset(("-i", "-F", "-w", "-n", "-h", "--color", "-SimpleMatch", "-CaseSensitive", "-Pattern", "/i"))
 LITERAL_PATTERN = re.compile(r"^\^?[A-Za-z0-9_]{3,}$")
+# `quiet_stage`: a last stage that prints none of the lines it is given, only a status or a count (`grep -q`, `grep -c`, `rg -l`,
+# `wc -l`). Per program: the short letters that silence it, those that take a value (the rest of the cluster or the next word),
+# the other short letters it has, the long options that silence it, those that take the next word as a value, and its other long
+# options. A letter or a long option outside these lists is no proof (it may take the next word, `-q` included).
+QUIET_STAGES = {
+    "grep": ("qclL", "efmABCdD", "iyFEGPwxvsnhHobaIrRzZUuTV",
+             {"--quiet", "--silent", "--count", "--files-with-matches", "--files-without-match"},
+             {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--directories", "--devices",
+              "--label", "--include", "--exclude", "--exclude-from", "--exclude-dir", "--binary-files", "--group-separator"},
+             {"--ignore-case", "--no-ignore-case", "--fixed-strings", "--extended-regexp", "--basic-regexp", "--perl-regexp",
+              "--word-regexp", "--line-regexp", "--invert-match", "--no-messages", "--line-number", "--no-filename",
+              "--with-filename", "--only-matching", "--null-data", "--null", "--text", "--recursive",
+              "--dereference-recursive", "--byte-offset", "--initial-tab", "--no-group-separator"}),
+    "rg": ("qcl", "efmABCgtTMjrE", "iSsFwxvnNHIoaLuUzPz0",
+           {"--quiet", "--count", "--count-matches", "--files-with-matches", "--files-without-match"},
+           {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--glob", "--type",
+            "--type-not", "--max-columns", "--threads", "--replace", "--encoding", "--iglob"},
+           {"--ignore-case", "--case-sensitive", "--smart-case", "--fixed-strings", "--word-regexp", "--line-regexp",
+            "--invert-match", "--line-number", "--no-line-number", "--no-filename", "--with-filename", "--only-matching",
+            "--text", "--follow", "--unrestricted", "--hidden", "--no-ignore", "--null", "--pcre2", "--multiline"}),
+    "wc": ("lcwmL", "", "", {"--lines", "--bytes", "--chars", "--words", "--max-line-length"}, set(), set()),
+}
+
+
+def _silent_words(name: str, words: list[str]) -> bool:
+    """`quiet_stage`: whether these words of `name` (a key of QUIET_STAGES) prove that it prints none of the lines it reads. `wc`
+    prints counts whatever its options are, so for it the options need only be its own; `grep` and `rg` need a silencing option
+    that no earlier option takes as its value."""
+    quiet_letters, valued_letters, other_letters, quiet_long, valued_long, other_long = QUIET_STAGES[name]
+    quiet = name == "wc"
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            option = word.split("=", 1)[0]
+            if option in quiet_long:
+                quiet = True
+            elif option in valued_long:
+                index += 0 if "=" in word else 1
+            elif option not in other_long:
+                return False
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], 1):
+                if letter in quiet_letters:
+                    quiet = True
+                elif letter in valued_letters:
+                    index += 0 if position < len(word) - 1 else 1
+                    break
+                elif letter not in other_letters:
+                    return False
+    return quiet
 _REASONS = {"E1": "high", "U": "medium", "Us": "medium"}
 # a redirect's target as the shell opens it: the names of a standard stream (opened at the time of the redirect, so they are the
 # stream as it stands then), and an opening on the network (a descriptor opened that way, `exec 3<>/dev/tcp/HOST/PORT`)
@@ -2116,10 +2171,15 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 continue
             op = textread.text(operator)
             descriptor = next((c for c in kid.children if c.type == "file_descriptor"), None)
+            named = textread.text(descriptor) if descriptor is not None else None
+            if named is not None and not named.isdigit():  # a descriptor tree-sitter recovered empty or garbled (`}\\ 2>&1`):
+                descriptor, unread = None, True            # it may be stdout or stderr, so the redirect moves both
+            else:
+                unread = False
             value = textread.sh_value(destination)
             number = re.fullmatch(r"(\d+)-?", value) if op == ">&" and value is not None else None
-            targets = [2, 1] if op.startswith("&>") or (op == ">&" and descriptor is None and number is None
-                                                         and value is not None) else \
+            targets = [2, 1] if unread or op.startswith("&>") or (op == ">&" and descriptor is None and number is None
+                                                                   and value is not None) else \
                 [int(textread.text(descriptor)) if descriptor is not None else 1]
             if op == ">&" and number is None and value is None:  # `>&$fd`: a descriptor chosen at run time
                 how, tag = "dup", "fd?"
@@ -2300,9 +2360,24 @@ class ShellAdapter(_Metered, textlink.Adapter):
         if pipeline is None or pipeline.type != "pipeline":
             return None
         stages = [kid for kid in textread.kids(pipeline) if kid.type != "|"]
-        if form.node not in stages or stages.index(form.node) != len(stages) - 2 or stages[-1] != sink.node:
+        if form.node not in stages or stages.index(form.node) == len(stages) - 1:
+            return None
+        if self._silent(stages[-1]):  # the form's lines end in the last stage, so only a sink on the way may receive them (`tee`)
+            on_the_way = {stage.id for stage in stages[stages.index(form.node):-1]}
+            if not any(node.id in on_the_way for node in (sink.node, *textread.ancestors(sink.node))):
+                return drop("quiet_stage")
+        if stages.index(form.node) != len(stages) - 2 or stages[-1] != sink.node:
             return None
         return drop("literal_filter") if self._literal_filter(stages[-1]) else None
+
+    def _silent(self, stage: Any) -> bool:
+        """`quiet_stage`: whether a pipeline's last stage is a `grep`, `rg` or `wc` that prints none of the lines it reads (see
+        `_silent_words`), under its plain name, with no wrapper, and with nothing in the package that may replace it."""
+        cmd = self.command(stage) if stage.type == "command" else None
+        if cmd is None or cmd.name not in QUIET_STAGES or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown \
+                or self._by_path(stage) or any(word is None for word in cmd.words):
+            return False
+        return _silent_words(cmd.name, cmd.words)  # type: ignore[arg-type]
 
     @staticmethod
     def _by_path(stage: Any) -> bool:
@@ -2392,7 +2467,7 @@ _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
 # of any body (`grep() { ...; }`, `grep() ( ... )`, `grep() [[ ... ]]`, `grep() (( ... ))`, `function grep ...`), the builtins that
 # change what a name runs (`hash`, `enable`, `export -f`, any `alias`), and an assignment to what picks the program or its options
 _NEXT = r"(?:^|[;&|({`]|\b(?:then|do|else)\b)[ \t]*"  # horizontal blanks only: a run of blank lines must not be rescanned from each
-_STAGES = "|".join(sorted(FILTERS - {"Select-String"} | LINE_KEEPERS))  # the names of the filters and of the stages that keep lines
+_STAGES = "|".join(sorted(FILTERS - {"Select-String"} | LINE_KEEPERS | set(QUIET_STAGES)))  # the names of the filters and of the stages that keep lines
 _PROSE = "of|code|codes|and|or|for|from|to|in|on|at|by|is|are|was|were|be|the|a|an|that|this|which|with|control|tree|files|available"
 _SHADOWING = re.compile(
     rf"(?m)(?:{_NEXT}(?:function[ \t]+)?(?:{_STAGES})[ \t]*(?:\([ \t]*\))?[ \t]*\{{"
@@ -2414,7 +2489,7 @@ _SHADOWING = re.compile(
     r"|(?<![^\s'\"`;&|(){}=])\.[ \t]+[^\s|&;)<>#-]"
     r"|\bexport[ \t]+(?:-\w+[ \t]+)*-\w*f"
     r"|\b(?:PATH|RIPGREP_CONFIG_PATH|GREP_OPTIONS|BASH_ENV)\+?=)")
-_SHIPPED = FILTERS | LINE_KEEPERS  # A2: a file of the package, of any kind, with one of these names may be what a pipeline stage runs
+_SHIPPED = FILTERS | LINE_KEEPERS | frozenset(QUIET_STAGES)  # A2: a file of the package, of any kind, with one of these names may be what a pipeline stage runs
 _RANK = {"send": 3, "E1": 2, "Us": 1, "U": 0}
 _SHIPPED_NAMES = frozenset(name.lower() for name in _SHIPPED)
 _RUNNABLE_SUFFIX = re.compile(r"(?i)\.(?:exe|bat|cmd|com|ps1)$")
@@ -2633,7 +2708,7 @@ def occurrences(package: Any) -> list[Occurrence]:
     if found is not None:
         return found
     sources = textmap.sources(package)
-    shadowed = FILTERS | LINE_KEEPERS if any(_SHADOWING.search(s.text) for s in sources) or any(
+    shadowed = _SHIPPED if any(_SHADOWING.search(s.text) for s in sources) or any(
         _shipped(unit.path) for unit in (*package.text_files, *package.binary_files)) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
