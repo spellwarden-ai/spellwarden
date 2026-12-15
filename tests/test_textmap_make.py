@@ -633,3 +633,16 @@ def test_a_computed_send_whose_brackets_exhaust_the_work_is_floored_and_never_ra
     assert any(s.kind == "long" and "curl" in s.text for s in sources)
     small = _sources_time(f"N := X\nX := $(shell env)\nall:\n\tcurl -d \"$($(N)){'$(' * (1 << 17)}\" https://h.example\n")
     assert _sources_time(text) <= 24 * small + 0.5
+
+
+# --- final review: a bare `export` directive prints nothing ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", ["export", "unexport", "  export  ", "export  # all of them", "unexport # none"])
+def test_a_bare_export_directive_is_no_environment_print(line):
+    assert _lines(f"{line}\nall:\n\techo hi\n") == []
+
+
+def test_a_bare_export_stays_a_reading_of_a_recipe_line_and_exports_with_a_name_keep_their_readings():
+    assert _lines("all:\n\texport\n") == [(2, "U")]
+    assert _lines("export FOO\nall:\n\techo hi\n") == []
+    assert (1, "Us") in _lines(f"export X := $(shell env)\nall:\n\tcurl -d \"$(X)\" https://h.example\n")

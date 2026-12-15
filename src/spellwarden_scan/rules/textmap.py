@@ -164,6 +164,9 @@ def _shifted_recipe(line: str, fix: Callable[[str], str] = _plain) -> str:
     return fix(line.lstrip(_RECIPE_PUNCTUATION)[1:].lstrip(_RECIPE_PUNCTUATION))
 
 
+_BARE_EXPORT = re.compile(r"[ \t]*(?:un)?export[ \t]*(?:#.*)?$")  # a make directive that only (un)exports every variable to the recipes: it prints nothing
+
+
 def _doubtful_rows(text: str, certain: str, fix: Callable[[str], str] = _plain) -> tuple[list[str], list[str], list[str]]:
     """D1, D2: the rows of the three doubtful readings of a make file, every row the certain reading (`_recipes`: a tab line, a rule's
     `; command`, what they continue) does not read is read as possible recipe text, once as it is written (`_possible_recipe`) and
@@ -178,7 +181,7 @@ def _doubtful_rows(text: str, certain: str, fix: Callable[[str], str] = _plain) 
     stripped: list[str] = []
     for line, kept in zip(text.split("\n"), certain.split("\n"), strict=True):
         chained = bool(written) and written[-1].rstrip().endswith("\\")  # the row goes on a line of its own reading: its pair stays
-        held = bool(kept) and not chained
+        held = bool(kept) and not chained or not chained and _BARE_EXPORT.match(line) is not None
         first = "" if held else fix(line) if chained else _possible_recipe(line, fix)
         second = "" if held else _shifted_recipe(line, fix)
         third = "" if held or not chained and not first.rstrip().endswith("\\") else _possible_recipe(line, fix)
