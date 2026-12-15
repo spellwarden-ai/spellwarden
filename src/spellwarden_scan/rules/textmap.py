@@ -553,3 +553,42 @@ def sources(package: Package) -> list[Source]:
             found.extend(_make(block.path, reading, block.text, block.first_line, package.meter))
     package.shared["text_sources"] = found
     return found
+
+
+def doubtful_lines(package: Package) -> frozenset[tuple[str, int]]:
+    """T3: `(path, line)` of every row a doubtful reading of `package` reads (`Source.doubtful`): the lines where the readings of one
+    make file may give the same thing more than once (as written, without the first character, stripped). Kept in `package.shared`."""
+    held = package.shared.get("text_doubtful_lines")
+    if held is None:
+        held = frozenset((source.path, source.first_line + row) for source in sources(package) if source.doubtful
+                         for row, line in enumerate(source.text.split("\n")) if line.strip())
+        package.shared["text_doubtful_lines"] = held
+    return held
+
+
+_REASON_RANK = {"E1": 2, "Us": 1, "U": 0}
+_SINK_RANK = {"send": 3, "write": 2, "print": 1, "": 0}
+
+
+def once_per_line(found: list[Any], lines: frozenset[tuple[str, int]]) -> list[Any]:
+    """T3: the occurrences of a text rule (`path`, `line`, `reason`, `sink`) with one medium occurrence (U, Us) for each `(path, line)`
+    a doubtful reading reads: there it is kept only when no occurrence of the same line is stronger (its reason, then its sink: a send
+    over a write over a print over none) and none as strong came before it. An E1, and every occurrence of any other line, is kept."""
+    best: dict[tuple[str, int], tuple[int, int]] = {}
+    for occurrence in found:
+        key = (occurrence.path, occurrence.line)
+        if key in lines:
+            rank = (_REASON_RANK.get(occurrence.reason, 0), _SINK_RANK.get(occurrence.sink, 0))
+            best[key] = max(best.get(key, rank), rank)
+    kept: list[Any] = []
+    taken: set[tuple[str, int]] = set()
+    for occurrence in found:
+        key = (occurrence.path, occurrence.line)
+        if occurrence.reason == "E1" or key not in lines:
+            kept.append(occurrence)
+            continue
+        rank = (_REASON_RANK.get(occurrence.reason, 0), _SINK_RANK.get(occurrence.sink, 0))
+        if rank == best[key] and key not in taken:
+            taken.add(key)
+            kept.append(occurrence)
+    return kept

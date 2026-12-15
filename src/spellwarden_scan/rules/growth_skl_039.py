@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import environment
+from spellwarden_scan.rules import environment, textmap
 
 RULE_ID = "SW-SKL-039"
 TITLE = "Prints or writes every environment variable"
@@ -27,8 +27,9 @@ FIX = ("Read only the named variables the task needs, and remove the code that p
 
 
 def detect(package: Package) -> Iterator[Finding]:
-    """One finding for each print, write or unproven occurrence of the whole environment, in file and line order."""
-    for occurrence in environment.occurrences(package):
+    """One finding for each print, write or unproven occurrence of the whole environment, in file and line order; on a line a
+    doubtful reading of a make file reads, one medium finding at most, the strongest, and none under a stronger one (T3)."""
+    for occurrence in textmap.once_per_line(environment.occurrences(package), textmap.doubtful_lines(package)):
         if occurrence.sink == "send" and occurrence.reason == "E1":
             continue  # SW-SKL-008 reports it
         evidence = f"{occurrence.evidence} {occurrence.text}" if occurrence.reason == "E1" else \

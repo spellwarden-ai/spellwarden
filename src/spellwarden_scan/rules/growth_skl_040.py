@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location, ScanNotice
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import package_sources
+from spellwarden_scan.rules import package_sources, textmap
 
 RULE_ID = "SW-SKL-040"
 TITLE = "Changes where packages install from, or turns off their integrity checks"
@@ -26,9 +26,17 @@ FIX = ("Remove the change of package source and install from the official regist
 
 
 def detect(package: Package) -> Iterator[Finding]:
-    """One finding for each occurrence `package_sources.occurrences` gives."""
+    """One finding for each occurrence `package_sources.occurrences` gives; on a line a doubtful reading of a make file reads, one
+    for each evidence (T3: the readings as written, shifted and stripped name the same place once)."""
     found, _accepted = package_sources.occurrences(package)
+    lines = textmap.doubtful_lines(package)
+    seen: set[tuple[str, int, str]] = set()
     for occurrence in found:
+        if (occurrence.path, occurrence.line) in lines:
+            key = (occurrence.path, occurrence.line, occurrence.evidence)
+            if key in seen:
+                continue
+            seen.add(key)
         yield Finding(RULE_ID, REASON_SEVERITY[occurrence.reason], TITLE, Location(occurrence.path, occurrence.line),
                       bounded_evidence(f"{occurrence.evidence} {occurrence.text}"),
                       fingerprint(RULE_ID, occurrence.path, occurrence.text))
