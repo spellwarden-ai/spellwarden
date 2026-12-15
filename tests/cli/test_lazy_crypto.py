@@ -4,6 +4,7 @@ when it is called. A scan with no signature to check never needs it; one that do
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -46,7 +47,7 @@ def _blocked(argv: list[str], cwd: Path, *, block: bool = True) -> subprocess.Co
     if not block:
         code = code.replace('sys.modules["cryptography"] = None', "pass")
     return subprocess.run([sys.executable, "-c", code], cwd=cwd, capture_output=True,
-                          text=True, env={"PATH": "", "HOME": str(cwd), "SYSTEMROOT": "", "PYTHONDONTWRITEBYTECODE": "1"})
+                          text=True, env={"PATH": "", "HOME": str(cwd), "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""), "PYTHONDONTWRITEBYTECODE": "1"})
 
 
 def test_c_f1_every_module_but_jws_verify_imports_without_cryptography(tmp_path):

@@ -3,6 +3,7 @@ item. Direction: a resolution only adds readings, only a drop needs strict proof
 (U), never passed."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -177,7 +178,7 @@ def test_B4_a_name_is_followed_once_however_many_ways_lead_to_it(monkeypatch):
     started = time.perf_counter()
     assert kinds(_pipe("\n".join(lines) + "\n")) == [("U", "")]
     assert calls[0] < 5000, calls[0]
-    assert time.perf_counter() - started < 5
+    assert time.perf_counter() - started < 5 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 
 
 def test_B4_the_destination_reads_the_clock_for_each_call():
