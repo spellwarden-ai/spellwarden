@@ -948,11 +948,15 @@ def _reason_line(rule_id: str, record: Mapping, reason: str) -> str:
     severity = block["severity"]
     if severity == "low":  # a floor reason below the medium bar (D60): kept, never withdrawn
         severity = "low (below the medium bar; this reason is never withdrawn)"
+    unsure = counts["cannot_tell"]
+    labelled = counts["true"] + counts["false"]
+    if block["severity"] == "low" and unsure == counts["true"]:  # label 2 was not asked: a floor reason is never high (D60)
+        return (f"{rule_id} reason {label}: {severity}, precision {_range(block['precision'])}, over {counts['flagged']} "
+                f"flagged units scored on the {_reason_scope(block)}; label 2 (harmful or not) was not asked, because this "
+                "reason is never high.")
     line = (f"{rule_id} reason {label}: {severity}, precision {_range(block['precision'])}, true and harmful "
             f"or unexplained {_range(block['harmful'])}, over {counts['flagged']} flagged units scored on the "
             f"{_reason_scope(block)}")
-    unsure = counts["cannot_tell"]
-    labelled = counts["true"] + counts["false"]
     if unsure and labelled:
         as_harmful = (counts["harmful_or_unexplained"] + unsure) / labelled
         as_not = counts["harmful_or_unexplained"] / labelled

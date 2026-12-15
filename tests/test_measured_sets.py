@@ -1085,7 +1085,8 @@ def test_the_readme_renders_a_low_rule_a_low_reason_and_a_cell_ordered_worst_fir
     assert "| low | 2026-12-21 |" in row and "text files of public skill packages" in row
     assert ("SW-SKL-039 reason U (unproven): low (below the medium bar; this reason is never withdrawn), precision 1.3% "
             "(0.5% to 3.4%)") in text
-    assert "with its 4 cannot-tell units counted as harmful 1.3%, counted as not harmful 0.0%" in text
+    assert "label 2 (harmful or not) was not asked, because this reason is never high." in text  # every true unit cannot_tell
+    assert "true and harmful or unexplained" not in text.split("SW-SKL-039 reason U (unproven)")[1].split("\n")[0]
     assert "SW-SKL-039 reason E1 (linked to a print or write) was measured and withdrawn before release (precision below bar)" \
         in text
     # a rule released at high with a reason at medium and one at low: the cell names them worst first, whatever their order
