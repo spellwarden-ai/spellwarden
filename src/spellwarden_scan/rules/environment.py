@@ -1719,19 +1719,21 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         Python). One link of spec 5.3 is narrowed out: a form that is the value of an `env` option of an HTTP client's call, which
         gives the environment to nothing (the link only; any other sink of the form still links it, D108)."""
         self._tick()
-        if isinstance(sink, RequestSink) and self._env_option(form.node, sink.node):
+        if isinstance(sink, RequestSink) and self._within(form.node, sink.node) and self._env_option(form.node, sink.node):
             return "request_env"
         return None
 
     def _env_option(self, node: Any, call: Any) -> bool:
-        """Whether `node`, inside `call`, is the value of an `env` option of an object it is given."""
-        for parent in self._ancestors(node):
-            if parent == call:
-                return False
-            key = _field(parent, "key") if parent.type == "pair" else None
-            if key is not None and (textread.js_string(key) if key.type == "string" else textread.js_identifier(key)) == "env":
-                return True
-        return False
+        """Whether `node` is the value of an `env` option of `call`: the value of a pair keyed `env` of an object literal that is a
+        direct argument of `call`, and nothing else (an `env` key deeper in the arguments, or a form outside the call, is no option)."""
+        pair = self._up(node)
+        key = _field(pair, "key") if pair is not None and pair.type == "pair" else None
+        if key is None or _field(pair, "value") != node \
+                or (textread.js_string(key) if key.type == "string" else textread.js_identifier(key)) != "env":
+            return False
+        literal = self._up(pair)
+        arguments = self._up(literal) if literal is not None and literal.type == "object" else None
+        return arguments is not None and arguments.type == "arguments" and self._up(arguments) == call
 
     def _fetch_send(self, call: Any, name: str) -> bool:
         if name != "fetch":
