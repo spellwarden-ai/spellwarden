@@ -2362,13 +2362,25 @@ class ShellAdapter(_Metered, textlink.Adapter):
         stages = [kid for kid in textread.kids(pipeline) if kid.type != "|"]
         if form.node not in stages or stages.index(form.node) == len(stages) - 1:
             return None
-        if self._silent(stages[-1]):  # the form's lines end in the last stage, so only a sink on the way may receive them (`tee`)
+        if self._silent(stages[-1]) and self._keep_lines(stages[stages.index(form.node) + 1:-1]):
+            # the form's lines end in the last stage; only a sink on the way could receive them, and none stands there
             on_the_way = {stage.id for stage in stages[stages.index(form.node):-1]}
             if not any(node.id in on_the_way for node in (sink.node, *textread.ancestors(sink.node))):
                 return drop("quiet_stage")
         if stages.index(form.node) != len(stages) - 2 or stages[-1] != sink.node:
             return None
         return drop("literal_filter") if self._literal_filter(stages[-1]) else None
+
+    def _keep_lines(self, stages: list[Any]) -> bool:
+        """`quiet_stage`: whether every stage between the form and the quiet stage only passes lines on (`LINE_KEEPERS` under
+        their plain names, no wrapper, nothing of the package's that may replace them). Any other stage (`awk`, `sed`, `perl`,
+        `xargs`, a shell, an unknown command) may print, write or send the lines itself, so it is no proof."""
+        for stage in stages:
+            cmd = self.command(stage) if stage.type == "command" else None
+            if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown \
+                    or self._by_path(stage):
+                return False
+        return True
 
     def _silent(self, stage: Any) -> bool:
         """`quiet_stage`: whether a pipeline's last stage is a `grep`, `rg` or `wc` that prints none of the lines it reads (see

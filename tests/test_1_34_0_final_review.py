@@ -67,6 +67,10 @@ def test_F4_a_make_recipe_with_a_quiet_grep_gives_no_finding():
     "env | tee /tmp/e | wc -l\n",   # a sink on the way receives the lines
     "env > /tmp/e | wc -l\n",       # the form's own redirect writes them
     "env | wc --files0-from=-\n",   # an option of wc's that reads the lines as names
+    "env | awk '{print > \"/tmp/e\"}' | wc -l\n",  # a stage that is no line keeper may write the lines itself
+    "env | sed -n 'w /tmp/e' | grep -c x\n",
+    "env | perl -ne 'print STDERR $_' | wc -l\n",
+    "env | xargs -n1 echo | wc -l\n",
 ])
 def test_F4_a_stage_on_the_way_or_an_option_the_reader_cannot_place_keeps_the_form(text):
     assert occurrences({"scripts/x.sh": text}) != [], text
