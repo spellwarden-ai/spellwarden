@@ -81,6 +81,9 @@ def test_F4_a_make_recipe_with_a_quiet_grep_gives_no_finding():
     "env | sort --compress-program=sh -S 1 | wc -l\n",
     "env | uniq -- - /tmp/e | wc -l\n",
     "env | cat - /tmp/x | wc -l\n",
+    "env | head -n 5 > /tmp/e | wc -l\n",               # a line keeper's own redirect takes the lines out of the pipe
+    "env | cat 2>&1 >/tmp/e | wc -l\n",
+    "env | tail -3 >>/tmp/e | grep -c x\n",
 ])
 def test_F4_a_stage_on_the_way_or_an_option_the_reader_cannot_place_keeps_the_form(text):
     assert occurrences({"scripts/x.sh": text}) != [], text

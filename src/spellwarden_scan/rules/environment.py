@@ -2431,8 +2431,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
         for stage in stages:
             cmd = self.command(stage) if stage.type == "command" else None
             if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown \
-                    or self._by_path(stage) or any(word is None for word in cmd.words):
-                return False
+                    or self._by_path(stage) or any(word is None for word in cmd.words) \
+                    or any(kid.type.endswith("redirect") for kid in textread.descendants(stage)):
+                return False  # a redirect of its own (`head > f`, `cat 2>&1 >f`) may take its lines out of the pipe
             if cmd.name != "grep" and not _passes_lines(cmd.name, cmd.words):  # type: ignore[arg-type]
                 return False  # grep writes nothing; the others only with the options of their closed list
         return True
