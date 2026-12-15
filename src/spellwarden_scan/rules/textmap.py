@@ -1067,17 +1067,19 @@ def _run_heredocs(rows: list[str], row: int, end: int, rest: str,
     return command, bodies, pos - 1, end == row and len(found) == 1 and _BARE_HEREDOC.fullmatch(command.strip()) is not None
 
 
-def _dockerfile(text: str, heredocs: bool = True) -> tuple[str, list[tuple[int, list[str]]]]:
+def _dockerfile(text: str, heredocs: bool = True, bodies_of: set[int] | None = None, skip: frozenset[int] | set[int] = frozenset()) -> tuple[str, list[tuple[int, list[str]]]]:
     """A Dockerfile's shell as a shell text of the same rows: `RUN` in shell form is its command, `ENV NAME=value` and `ARG
     NAME=default` become `export NAME=value` (an `ENV NAME value` with no `=` too). `RUN` in exec form (`["sh", "-c", "..."]`) is
-    returned apart, `(row, words)`: a literal command handed to a process. A line that ends in a backslash continues."""
+    returned apart, `(row, words)`: a literal command handed to a process. A line that ends in a backslash continues.
+    `bodies_of` collects the rows of every heredoc body read as one; `skip` holds rows that are no instruction (the bodies a
+    reading that had them read as scripts has already read)."""
     rows = text.split("\n")
     out = [""] * len(rows)
     exec_forms: list[tuple[int, list[str]]] = []
     terminators = _Terminators(rows) if heredocs and "<<" in text else None
     row = 0
     while row < len(rows):
-        match = _INSTRUCTION.match(rows[row])
+        match = None if row in skip else _INSTRUCTION.match(rows[row])
         if match is None:
             row += 1
             continue
@@ -1094,6 +1096,8 @@ def _dockerfile(text: str, heredocs: bool = True) -> tuple[str, list[tuple[int, 
                 exec_forms.append((row, words))
             elif heredocs is not None:  # spec 5.2: `RUN <<EOF` runs the body as its script; `RUN bash <<EOF` hands it to a shell runner
                 command, bodies, last, bare = heredocs
+                if bodies_of is not None and bare:  # a body handed to a shell runner stays an instruction row of the reading without heredocs
+                    bodies_of.update(range(row + 1, last + 1))
                 first = rows[bodies[0][0]] if bare and bodies[0][0] < bodies[0][1] else ""
                 if not (first.startswith("#!") and shebang_reading(first.rstrip("\r")) != ("bash", "bash")):  # another interpreter's body is no shell script
                     for extra in range(row + 1, last + 1):
@@ -1290,9 +1294,10 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         text = _session(text)
     elif via == "dockerfile":
         raw = text
-        text, exec_forms = _dockerfile(text)
-        if "<<" in raw:  # spec 5.2, add-only: the reading without heredocs (1.34.0's) stays, so a heredoc the reader took for one never hides an instruction
-            plain, _ = _dockerfile(raw, heredocs=False)
+        bodies: set[int] = set()
+        text, exec_forms = _dockerfile(text, bodies_of=bodies)
+        if "<<" in raw:  # spec 5.2, add-only: the reading without heredocs (1.34.0's) stays, so a heredoc the reader took for one never hides an instruction; the body rows of a heredoc it read are not instructions there (an `env | curl` line is no `ENV`)
+            plain, _ = _dockerfile(raw, heredocs=False, skip=bodies)
             if plain != text:
                 extra.append(plain)
         for row, words in exec_forms:
