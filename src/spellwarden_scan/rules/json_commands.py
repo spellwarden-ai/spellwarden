@@ -25,6 +25,9 @@ FILE_MAX = 10 * 1024 * 1024  # the package reader's text limit (an over-limit fi
 LIFECYCLE = frozenset(("preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare", "prepack"))
 _HOOKS_HINT = re.compile(r"hooks|\\u[0-9a-fA-F]{4}", re.IGNORECASE)
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+STRINGS_MAX = 4096  # quoted strings of a refused file read as shell, at most; the rest are filtered on words (spec 9: a budget, never a skip)
+CHARS_MAX = 1 << 20  # and at most this many characters of them
+_QUOTED = re.compile(r"['\"\\$`]")  # a character that shell quoting or expansion can hide a word behind
 _LABELS = "json_command_labels"
 # the commands the environment reader can read a whole-environment form from (its own list: `environment._FORM_NAMES`), as words
 _FORM_WORD = re.compile(r"\b(?:" + "|".join(sorted(environment._FORM_NAMES)) + r")\b")
@@ -85,12 +88,13 @@ def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
     written). A string that holds `env` (so `printenv`, `environ`, `process.env`) is a text of its own for the floor's loose forms of
     every language; a string that holds a command of the environment reader's list (`export -p`, `set`, `declare -x`,
     `compgen -e`) is read as shell by the reader itself, which has the forms of them (an error region falls to its floor). A string
-    that holds none of the words can hold no whole-environment form and is not kept."""
+    with a quote, a backslash, a dollar sign or a backtick is read as shell whatever it says (quoting hides a word from a filter on
+    text), up to a budget (`STRINGS_MAX`, `CHARS_MAX`); past it, and for a plain string, the words decide. A plain string that holds
+    none of the words can hold no whole-environment form and is not kept."""
+    strings = chars = 0
     for number, line in enumerate(unit.lines, start=1):
         if meter is not None:
             meter.tick(len(line) + 1, unit.path)
-        if "\\" not in line and _FORM_WORD.search(line) is None and "env" not in line:
-            continue
         for found in _STRING.finditer(line):
             body = found.group(1)
             if "\\" in body:
@@ -100,7 +104,11 @@ def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
                     pass
             if "env" in body:
                 yield textmap.Source(unit.path, "floor", "long", _one_row(body), number, meter, "json")
-            if _OTHER_WORD.search(body):
+            if _QUOTED.search(body) and strings < STRINGS_MAX and chars + len(body) <= CHARS_MAX:
+                strings += 1  # quoting hides words from a filter on text: the tree of the reader reads the string
+                chars += len(body)
+                yield from _unit(unit.path, body, number, meter)
+            elif _OTHER_WORD.search(body):
                 yield from _unit(unit.path, body, number, meter)
 
 

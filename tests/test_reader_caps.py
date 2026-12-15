@@ -98,6 +98,9 @@ CAPS = {
 NOT_CAPS = {
     ("json_commands", "FILE_MAX"): "the package reader's text limit restated (10 MiB): a larger file is `unreadable` before it reaches this "
                                    "reader, and a file the bounded reader refuses is read by the floor (spec 5.4)",
+    ("json_commands", "STRINGS_MAX"): "how many quoted strings of a file the reader refuses are read as shell; past it the words decide, and "
+                                      "the floor still reads every string with `env` (test_json_commands: a budget, never a skip)",
+    ("json_commands", "CHARS_MAX"): "the same budget in characters",
     ("bytecode", "HEADER_SIZE"): "the size of a CPython 3.7+ cache header (format)",
     ("bytecode", "MIN_STRING"): "the names test's shortest string (spec 7.6 definition)",
     ("bytecode", "EVIDENCE_ITEMS"): "how many names the evidence quotes (evidence only)",
