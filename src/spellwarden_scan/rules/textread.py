@@ -60,18 +60,51 @@ def descendants(node: Any, *, stop: frozenset[str] = frozenset(), meter: Meter |
             pending.extend(reversed(current.children))
 
 
-def within(node: Any, outer: Any) -> bool:
+def parent_index(root: Any, meter: Meter | None = None, path: str | None = None) -> dict[int, Any]:
+    """Spec 6: `{node.id: parent node}` for every node of the tree under `root` (the root maps to None), built by one walk of a
+    `TreeCursor` (each step is O(1); the pinned `tree-sitter` finds `node.parent` by descending from the root, which costs the
+    node's depth). With a meter each node weighs one."""
+    index: dict[int, Any] = {root.id: None}
+    cursor = root.walk()
+    stack = [root]
+    if meter is not None:
+        meter.tick(1, path)
+    while True:
+        if cursor.goto_first_child():
+            node = cursor.node
+            index[node.id] = stack[-1]
+            stack.append(node)
+        else:
+            while not cursor.goto_next_sibling():
+                if not cursor.goto_parent():
+                    return index
+                stack.pop()
+            node = cursor.node
+            stack[-1] = node
+            index[node.id] = stack[-2]
+        if meter is not None:
+            meter.tick(1, path)
+
+
+def up(node: Any, index: dict[int, Any] | None = None) -> Any:
+    """The parent of `node`: from `index` when it holds the node, else `node.parent` (a node outside the indexed tree)."""
+    if index is not None and node.id in index:
+        return index[node.id]
+    return node.parent
+
+
+def within(node: Any, outer: Any, index: dict[int, Any] | None = None) -> bool:
     """Whether `node` is `outer` or lies under it."""
     return outer.start_byte <= node.start_byte and node.end_byte <= outer.end_byte and (
-        node == outer or any(parent == outer for parent in ancestors(node)))
+        node == outer or any(parent == outer for parent in ancestors(node, index)))
 
 
-def ancestors(node: Any) -> Iterator[Any]:
+def ancestors(node: Any, index: dict[int, Any] | None = None) -> Iterator[Any]:
     """The parents of `node`, nearest first."""
-    parent = node.parent
+    parent = up(node, index)
     while parent is not None:
         yield parent
-        parent = parent.parent
+        parent = up(parent, index)
 
 
 def _token_end(parent: Any, token: str) -> int | None:
@@ -119,14 +152,25 @@ def list_child(lang: str, parent: Any, node: Any, memo: dict | None = None) -> b
     return False
 
 
-def unit_of(lang: str, node: Any, memo: dict | None = None) -> Any:
+def unit_of(lang: str, node: Any, memo: dict | None = None, index: dict[int, Any] | None = None) -> Any:
     """Spec 3.2: the unit `node` stands in: the child of a statement list that holds it, which for a compound statement is its
-    header (the nested lists are units of their own)."""
+    header (the nested lists are units of their own). `index` is the tree's parent index (`parent_index`). With a `memo` every
+    node passed on the climb is recorded with the unit found: the unit is the first node on the climb whose parent lists it, so
+    every node on the way has the same unit and each node is climbed once for the whole scan (spec 6)."""
+    path: list[Any] = []
     while True:
-        parent = node.parent
+        if memo is not None and ("unit", node.id) in memo:
+            node = memo[("unit", node.id)]
+            break
+        parent = up(node, index)
         if parent is None or list_child(lang, parent, node, memo):
-            return node
+            break
+        path.append(node)
         node = parent
+    if memo is not None:
+        for passed in path:
+            memo[("unit", passed.id)] = node
+    return node
 
 
 def error_rows(lang: str, root: Any, meter: Meter | None = None, path: str | None = None) -> list[tuple[int, int]]:
