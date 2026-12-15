@@ -382,9 +382,23 @@ def _variable(name: str) -> str:
     return mangled if mangled and not mangled[0].isdigit() else "_" + mangled
 
 
+def _eval_body(arguments: str, depth: int) -> list[str] | None:
+    """The statements of the make lines an `eval` holds, None when one cannot be read."""
+    found: list[str] = []
+    for part in arguments.split("\n"):
+        statement = _statement(part, 1, None, depth + 1)
+        if statement is None:
+            return None
+        if statement:
+            found.append(statement)
+    return found
+
+
 def _shell_calls(text: str, depth: int) -> list[str] | None:
     """The commands (lowered) of every `$(shell ...)` call inside `text`, inner calls of a make function included, in order; None
-    when a call cannot be read."""
+    when a call cannot be read. The body of an `eval` is make text: each of its lines is read as a make line (`_statement`)."""
+    if depth > _LOWER_DEPTH:
+        return None
     found: list[str] = []
     index = 0
     while True:
@@ -409,6 +423,11 @@ def _shell_calls(text: str, depth: int) -> list[str] | None:
             if command is None:
                 return None
             found.append(command)
+        elif head and head.group() == "eval" and arguments[:1] in (" ", "\t"):
+            body = _eval_body(arguments, depth)
+            if body is None:
+                return None
+            found.extend(body)
         elif head and arguments[:1] in (" ", "\t"):
             nested = _shell_calls(arguments, depth + 1) if depth < _LOWER_DEPTH else None
             if nested is None:
@@ -430,6 +449,9 @@ def _reference(inner: str, depth: int) -> str | None:
             return None if command is None else f"$({command})"
         if name in _FUNCTIONS:
             nested = _shell_calls(arguments, depth + 1) if depth < _LOWER_DEPTH else None
+            if nested is not None and name == "eval":  # the body of an eval is make text: its lines are read as make lines
+                body = _eval_body(arguments, depth + 1)
+                nested = None if body is None else [*body, *nested]
             if nested is None:
                 return None
             return "${" + _variable("_make_" + name) + "}" + "".join(f"$({command})" for command in nested)
@@ -511,12 +533,12 @@ def _assignment(line: str) -> tuple[str, str, str] | None:
         start, operator = equals, "="
     name = rest[:start].strip()
     first = name.split(None, 1)[0] if name else ""
-    if not name or ":" in name or first in _DIRECTIVES:
+    if not name or ":" in name or first in _DIRECTIVES or name.count("(") != name.count(")") or name.count("{") != name.count("}"):
         return None
     return name, operator, rest[equals + 1:].strip()
 
 
-def _statement(line: str, evals: int = 0, generic: list[bool] | None = None) -> str | None:
+def _statement(line: str, evals: int = 0, generic: list[bool] | None = None, depth: int = 0) -> str | None:
     """Spec 5.1, the table of make-syntax shapes: the bash a make line is read as; empty for a line that is nothing to a shell, None
     when `L` cannot read it. A statement is one line (`; `-joined for several). `generic` collects a flag when the line is of the
     last shape, a line that only holds `$(shell ...)` calls among other text (a rule, an include, a condition): such a line is also
@@ -524,15 +546,17 @@ def _statement(line: str, evals: int = 0, generic: list[bool] | None = None) -> 
     stripped = line.strip()
     if not stripped:
         return ""
+    if depth > _LOWER_DEPTH:
+        return None
     assigned = _assignment(stripped)
     if assigned is not None:
         name, operator, value = assigned
         if operator == "!=":
-            command = _lower(value)
+            command = _lower(value, False, depth)
             return None if command is None else f"{_variable(name)}=$({command})"
         if "$" not in value:
             return ""
-        text = _lower(value, True)
+        text = _lower(value, True, depth)
         return None if text is None else f'{_variable(name)}="{text}"'
     if stripped[:2] in ("$(", "${"):
         close = _closing(stripped, 1)
@@ -544,14 +568,14 @@ def _statement(line: str, evals: int = 0, generic: list[bool] | None = None) -> 
                 word, arguments = head.group(), arguments.lstrip()
                 whole = not stripped[close + 1:].strip()
                 if word in ("info", "warning", "error") and whole:
-                    text = _lower(arguments, True)
+                    text = _lower(arguments, True, depth)
                     if text is None:
                         return None
                     return f'echo "{text}"' + ("" if word == "info" else " >&2")
                 if word == "eval" and whole and evals == 0:
                     statements = []
                     for part in arguments.split("\n"):
-                        found = _statement(part, evals + 1, generic)
+                        found = _statement(part, evals + 1, generic, depth + 1)
                         if found is None:
                             return None
                         if found:
@@ -559,7 +583,7 @@ def _statement(line: str, evals: int = 0, generic: list[bool] | None = None) -> 
                     return "; ".join(statements)
     if "$" not in stripped:
         return ""
-    commands = _shell_calls(stripped, 0)
+    commands = _shell_calls(stripped, depth)
     if commands is None:
         return None
     if generic is not None and commands and not stripped.startswith(("$(shell", "${shell")):
@@ -693,15 +717,14 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
                     row = last + 1
                     continue
                 head = calls
-            if sum(map(len, lines[row:last + 1])) <= LINE_MAX * (last - row + 1):
-                lowered = _lower(body)
-                if lowered is None:
-                    unread.append((row, last))
-                elif head or "$" in body or lowered != "\n".join(plain[row:last + 1]):  # a `$` may bind to a make variable: kept
-                    pieces = lowered.split("\n")
-                    if head:
-                        pieces[0] = "; ".join(head) + "; " + pieces[0]
-                    out[row:last + 1] = pieces
+            lowered = _lower(body)  # a line over LINE_MAX is lowered too: the long-line floor reads the row it makes
+            if lowered is None:
+                unread.append((row, last))
+            elif head or "$" in body or lowered != "\n".join(plain[row:last + 1]):  # a `$` may bind to a make variable: kept
+                pieces = lowered.split("\n")
+                if head:
+                    pieces[0] = "; ".join(head) + "; " + pieces[0]
+                out[row:last + 1] = pieces
             row = last + 1
             continue
         last = row
@@ -711,7 +734,7 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
             last += 1
             parts.append(lines[last].rstrip("\r"))
         logical = _drop_comment(" ".join(part.strip() for part in parts))
-        if ("$" in logical or "!=" in logical) and len(logical) <= LINE_MAX:
+        if "$" in logical or "!=" in logical:
             generic: list[bool] = []
             statement = _statement(logical, 0, generic)
             if statement is None:
