@@ -3,6 +3,7 @@ send a file's contents, worked out once for each subject (a package, and each of
 are those of 1.23.0: the reference below is the text of 1.23.0's `skl_008_lines` and `_skl_008`."""
 from __future__ import annotations
 
+import pytest
 from conftest import clean_md, make_package
 
 from spellwarden_scan import RuleSet, normalise, scan_skill_package
@@ -61,12 +62,17 @@ def test_skl_008_lines_still_returns_the_set_it_returned():
     assert [(f.rule_id, f.location.path, f.location.line, f.evidence) for f in skill._skl_008(package)] == reference_008(package)
 
 
-def test_the_list_is_kept_on_the_subject_and_filled_when_a_rule_needs_it():
+@pytest.mark.parametrize("environment_source, kept", [
+    (False, ["skl_008"]),  # 1.34.0 as released: the environment source is withdrawn (spec 14.3), the list alone, as in 1.33.0
+    (True, ["environment", "skl_008", "text_sources"]),  # switched on, the rule also reads the text sources and the environment occurrences
+])
+def test_the_list_is_kept_on_the_subject_and_filled_when_a_rule_needs_it(monkeypatch, environment_source, kept):
+    monkeypatch.setattr(sends, "ENVIRONMENT_SOURCE_RELEASED", environment_source)
     package = Package.build(packages(SEND))
     assert package.shared == {}
     skill.skl_008_lines(package)
-    # 1.34.0: the rule also reads the text sources and the environment occurrences of the package, each kept on it once
-    assert sorted(package.shared) == ["environment", "skl_008", "text_sources"]
+    # each kept on the package once
+    assert sorted(package.shared) == kept
     assert package.shared["skl_008"] == [("docs/note-1.md", 3, SEND)]
     again = skill._exfiltrating_commands(package)
     assert again is package.shared["skl_008"]
