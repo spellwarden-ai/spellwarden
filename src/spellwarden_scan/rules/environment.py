@@ -249,6 +249,9 @@ class DoubtfulSink(Sink):
     position, X2): the command may print nothing at all, so a form linked only to it is never high (U), and never dropped."""
 
 
+STAGE_WALK_MAX = 64  # the pipeline stages one walk back from a shell fed on its standard input passes (spec 9)
+
+
 # --- the send test of a command, with its text read once (spec 6) ----------------------------------------------------------------
 
 def _gates(matcher: Any) -> list[re.Pattern] | None:
@@ -2656,7 +2659,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         """The stage that feeds the standard input of `node` through a pipe: the stage before it in its pipeline, and, for the first
         stage the tree puts after a heredoc (`cat <<EOF | bash`), the command that holds the heredoc."""
         current = node
-        for _ in range(64):
+        for _ in range(STAGE_WALK_MAX):
             self._tick()
             parent = self._up(current)
             if parent is None:
@@ -2683,11 +2686,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
             stage = named[-1]
         return stage
 
-    def _produced(self, stage: Any) -> list[str]:
+    def _produced(self, stage: Any, depth: int = 0) -> list[str]:
         """The literal text a stage writes to standard output (spec 5.2): `echo` and `printf` of literal words, `cat` of a heredoc or a
         here-string (or of the literal stage before it). Alternatives are given where `echo` of a backslash differs between shells
         (bash keeps it, dash resolves it): both are read. An empty list is a text the reader does not know."""
         self._tick()
+        if depth >= STAGE_WALK_MAX:  # a chain of `cat -` stages is followed this far, then the text is not known (U)
+            return []
         stage = self._last_stage(stage)
         command = stage
         if stage.type == "redirected_statement":
@@ -2724,7 +2729,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 text = self._redirect_text(redirect)
                 return [] if text is None else [text]
             previous = self._previous_stage(command)
-            return self._produced(previous) if previous is not None else []
+            return self._produced(previous, depth + 1) if previous is not None else []
         return []
 
     @staticmethod
@@ -3461,8 +3466,15 @@ def occurrences(package: Any) -> list[Occurrence]:
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
     for source in sources:
+        produced: list[Occurrence] = []
         with _stage(package.meter):
-            produced = list(_source(source, package.meter, shadowed, holding))
+            try:
+                for occurrence in _source(source, package.meter, shadowed, holding):
+                    produced.append(occurrence)
+            except RecursionError:  # a nesting the interpreter cannot follow: what the reader did not reach is unknown (U), not a crash
+                holding.add(source.path)
+                produced.append(Occurrence(source.path, source.first_line, "U", "", "(nesting too deep to read)",
+                                           "The text nests too deeply for the reader; the scanner cannot prove where the environment goes:"))
         for occurrence in produced:
             key = (occurrence.path, occurrence.line, occurrence.text)
             rank = _RANK["send" if occurrence.sink == "send" else occurrence.reason]
