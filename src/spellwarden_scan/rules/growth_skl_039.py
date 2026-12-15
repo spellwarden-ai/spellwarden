@@ -2,9 +2,9 @@
 prints, logs or writes them. One finding for each occurrence `environment.occurrences` gives that is not a send (a send of the
 whole environment is SW-SKL-008's, a malicious indicator, and an unproven send is reason `Us` here, never there).
 
-Reasons: `E1` a whole form linked to a print or write, high; `U` a form the scanner cannot prove linked or dropped, medium; `Us` the
-same where the file also sends, medium (provisional: the severity of U and Us is set by the measurement of the labelled set, spec 11,
-and may be low below the bar: one entry of `REASON_SEVERITY`). U and Us are never high and never withdrawn. Location: the file and
+Reasons, as measured (spec 14.2, D92): `U` a form the scanner cannot prove linked or dropped, low; `Us` the same where the file
+also sends, low. `E1`, a whole form linked to a print or write, measured below the medium bar and is withdrawn: its print and write
+occurrences are reported as U, its sends as Us (`_FOLDED`). U and Us are never high and never withdrawn. Location: the file and
 the line of the form; fingerprint: the unit's text as written (no normalised reading, spec 3.7)."""
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ FIX = ("Read only the named variables the task needs, and remove the code that p
 
 def detect(package: Package) -> Iterator[Finding]:
     """One finding for each print, write or unproven occurrence of the whole environment, in file and line order; on a line a
-    doubtful reading of a make file reads, one medium finding at most, the strongest, and none under a stronger one (T3)."""
+    doubtful reading of a make file reads, one finding at most, the strongest, and none under a stronger one (T3)."""
     shown: dict[str, str] = {}
     for occurrence in textmap.once_per_line(environment.occurrences(package), textmap.doubtful_lines(package)):
         reason = occurrence.reason

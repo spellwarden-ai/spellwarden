@@ -80,7 +80,7 @@ def test_w4_roadmap_contributing_and_the_benchmark_readme_follow():
     assert "names every form it drops in a table, `DROPS`" in CONTRIBUTING and "a change of a pin is a reviewed change" in CONTRIBUTING
     # review round 1, F7: the Python versions CONTRIBUTING names are the versions `.github/workflows/check.yml` requires
     assert "Python 3.11, 3.12, 3.13 and 3.14; a Linux job on the Python 3.15 pre-release runs too and may fail" in CONTRIBUTING
-    assert "`m-tob-dev-env-setup` stays found at medium" in BENCHMARKS
+    assert "The text rules of 1.34.0 (SW-SKL-039 and SW-SKL-040) are low and do not raise them." in BENCHMARKS
 
 
 def test_w4_the_new_text_is_plain():
@@ -98,7 +98,9 @@ def test_w4_the_readme_no_longer_says_cpython_slices_are_not_modelled():
 def test_w4_the_readme_and_the_changelog_list_the_withdrawn_reasons_of_sw_skl_040_as_not_in_1_34_0():
     """C-W4 (spec 15, measurement outcome M2a): only reason U ships; each other reason is named as not in 1.34.0 with its cause."""
     for text in (README, entry()):
-        assert "Not in 1.34.0, each" in text and "too few occurrences to measure" in text
+        assert "Not separate reasons in 1.34.0, each" in text and "too few occurrences to measure" in text
+        # the 1.34.0 review (2026-12-15): their shapes are still reported, as reason U
+        assert "Their shapes are still reported, as reason U" in text and "integrity check turned off" in text
         for reason in ("R1p", "R1c", "R2", "R3", "R4", "R4a", "R5", "merged reason R1"):
             assert reason in text, reason
 

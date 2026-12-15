@@ -170,8 +170,8 @@ it names is not read whole or its worst finding, at the severity the scan report
 skill is named on a line of its own. `SET=SEVERITY` covers every skill of a set shown skill by skill and `SET/ITEM=SEVERITY` one
 skill of it (verification r7); the option repeats, the two forms combine, and every expectation must hold. A set that is not
 shown skill by skill, an item that is not in the set and a severity that is not one are usage errors (exit 2), never a silent
-pass. `m-tob-csv-summarizer` and `m-tob-dev-env-setup` are found at medium by rules that existed before 1.33.0 and reach high
-only with the text rules of 1.34.0, so the check asks medium of them until a release records otherwise. SW-SKL-040 ships with reason U (medium) only, so `m-tob-dev-env-setup` stays found at medium.
+pass. `m-tob-csv-summarizer` and `m-tob-dev-env-setup` are found at medium by rules that existed before 1.33.0, so the check
+asks medium of them. The text rules of 1.34.0 (SW-SKL-039 and SW-SKL-040) are low and do not raise them.
 
 ## The private set
 

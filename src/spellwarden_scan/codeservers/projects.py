@@ -68,11 +68,12 @@ def python_text(content: bytes) -> str:
     reads. Raises `SourceEncoding`."""
     try:
         encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
-    except LookupError as exc:  # Python 3.14: a coding line naming a codec that is no text encoding (`rot13`) raises this
-        raise SourceEncoding("encoding", f"its coding line: {exc}") from None
     except SyntaxError as exc:
         if "invalid or missing encoding declaration" in str(exc):  # no coding line, and a first line that is not UTF-8
             raise SourceEncoding("not_utf8") from None
+        raise SourceEncoding("encoding", f"its coding line: {exc}") from None
+    except (LookupError, ValueError) as exc:  # Python 3.14: a codec that is no text encoding (`rot13`: LookupError) or that
+        # refuses every text (`undefined`: UnicodeError, a ValueError) is raised by the coding line's own check
         raise SourceEncoding("encoding", f"its coding line: {exc}") from None
     try:
         return content.decode(encoding)
@@ -92,7 +93,7 @@ def _python_bytes(content: bytes) -> bytes:
         if encoding in ("utf-8", "utf-8-sig"):
             return content
         return python_text(content).encode("utf-8", "surrogatepass")
-    except (SyntaxError, LookupError, SourceEncoding):
+    except (SyntaxError, LookupError, ValueError, SourceEncoding):
         return content
 
 
