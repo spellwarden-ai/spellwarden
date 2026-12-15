@@ -141,14 +141,72 @@ _ASSIGNMENT = re.compile(r"^\s*(?:(?:export|override|private|unexport)\s+)*[\w.%
 # M2, D4: what can change which lines of a make file are recipe lines: `RECIPEPREFIX` named anywhere, `$(eval`, an assignment whose name is
 # computed (after blanks or a tab, with or without `export`, `override`, `private`, `unexport`, `define`: `$(N) := x`, `X$(Y) ?= x`), a
 # `define` or `undefine` of a computed name, a target-specific assignment of a computed name (`all: export $(N) = x`), an include (after
-# blanks or a tab). The span of a name is read to the first `=`, `:` or tab, over a backslash-newline and never past a line, so the search
-# is linear. A file with one has every line that is not a tab line read as possible recipe text, never one declared prefix's regex.
-_MAKE_UNSURE = re.compile(
-    r"RECIPEPREFIX|\$[({]\s*eval\b"
-    r"|^[ \t]*(?:(?:export|override|private|unexport|define|undefine)[ \t]+)*[^\s=:#]*\$[({](?:\\\n|[^=:\t\n])*+[:+?!]*="
-    r"|^[ \t]*(?:(?:export|override)[ \t]+)*(?:define|undefine)[ \t]+[^\n]*?\$[({]"
-    r"|^[^#=\n]*?:[ \t]*(?:(?:export|override|private|unexport)[ \t]+)*[^\s=:#]*\$[({](?:\\\n|[^=:\t\n])*+[:+?!]*="
-    r"|^[ \t]*(?:-?include|sinclude)(?![\w.-])", re.MULTILINE)
+# blanks or a tab), and (1.34.0 T1) a line longer than `LINE_MAX`, which is never searched. The span of a name is read to the first `=`,
+# `:` or tab, over a backslash-newline. A file with one has every line that is not a tab line read as possible recipe text.
+# T1: the markers are tested line by line, and no pattern backtracks into itself: a name is read to its first `$(` or `${` and kept
+# (an atomic group), every run is possessive, and a name that goes on over a backslash-newline is followed by `_name_goes_on`, once for
+# each line, so a line of `$($($(...` or a long chain of continued lines is read in linear time.
+_MAKE_ANYWHERE = re.compile(r"RECIPEPREFIX|\$[({]\s*eval\b")
+_NAME_REST = r"(?>[^\s=:#]*?\$[({])[^=:\t]*+(?:[:+?!]*+=|(?<=\\)\Z)"   # ends at its `=`, or at a backslash that ends the line
+_COMPUTED = (re.compile(r"[ \t]*+(?:(?:export|override|private|unexport|define|undefine)[ \t]++)*+" + _NAME_REST),
+             re.compile(r"[^#=]*?:[ \t]*+(?:(?:export|override|private|unexport)[ \t]++)*+" + _NAME_REST))
+_MAKE_DEFINE = re.compile(r"[ \t]*+(?:(?:export|override)[ \t]++)*+(?:define|undefine)[ \t]+.*?\$[({]")
+_MAKE_INCLUDE = re.compile(r"[ \t]*+(?:-?include|sinclude)(?![\w.-])")
+_NAME_SCAN = re.compile(r"[^=:\t]*+(?:[:+?!]*+=|(?<=\\)\Z)")   # the rest of a name on the line a backslash-newline goes on to
+
+
+def _name_goes_on(lines: list[str]) -> list[bool]:
+    """For each line, whether a name read on from its start (`_NAME_SCAN`, over backslash-newlines) reaches its `=`: from the last
+    line up, so each line is read once."""
+    goes_on = [False] * (len(lines) + 1)
+    for row in range(len(lines) - 1, -1, -1):
+        match = _NAME_SCAN.match(lines[row])
+        goes_on[row] = match is not None and (match.group().endswith("=") or goes_on[row + 1])
+    return goes_on[:len(lines)]
+
+
+def make_marker(text: str, prefix: bool = True) -> str | None:
+    """The first thing in a make file that can change which of its lines are recipe lines (M2, D4, T1), None when there is none:
+    `long` (a line longer than `LINE_MAX`, never searched), `prefix` (`RECIPEPREFIX` named, only when `prefix` is true), `eval`,
+    `computed` (an assignment, a `define` or a target-specific assignment of a computed name) or `include`. Linear in the text."""
+    lines = text.split("\n")
+    if any(len(line) > LINE_MAX for line in lines):
+        return "long"
+    for found in _MAKE_ANYWHERE.finditer(text):
+        if found.group() != "RECIPEPREFIX":
+            return "eval"
+        if prefix:
+            return "prefix"
+    goes_on: list[bool] | None = None
+    for row, line in enumerate(lines):
+        if "$" in line:
+            for pattern in _COMPUTED:
+                match = pattern.match(line)
+                if match is None:
+                    continue
+                if match.group().endswith("="):
+                    return "computed"
+                if goes_on is None:
+                    goes_on = _name_goes_on(lines)
+                if row + 1 < len(lines) and goes_on[row + 1]:
+                    return "computed"
+        if "define" in line and _MAKE_DEFINE.match(line):
+            return "computed"
+        if "include" in line and _MAKE_INCLUDE.match(line):
+            return "include"
+    return None
+
+
+class _Markers:
+    """`_MAKE_UNSURE.search(text)`: the first marker of `make_marker`, None when the file has none (the regex this replaced was
+    searched the same way)."""
+
+    @staticmethod
+    def search(text: str) -> str | None:
+        return make_marker(text)
+
+
+_MAKE_UNSURE = _Markers()
 _RECIPE_PUNCTUATION = "@-+ \t"
 
 
