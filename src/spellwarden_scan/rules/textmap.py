@@ -734,71 +734,52 @@ def _split_open(rows: list[str], budget: _Budget) -> tuple[list[str], list[list[
     return calm, apart
 
 
-_COMPUTED_NAME = re.compile(r"\$[({][\w.-]*\$")  # a make name that is computed: `$($(N))`, `$(a$(b))`
-_COMPUTED_USE = re.compile(r"\$[({]\$[({][^(){}$]*[)}][)}]")  # the one shape the lowering spreads: `$($(N))`
-_NAMED = re.compile(r"\$[({]([A-Za-z_][\w.-]*)[)}]|\$([A-Za-z])")
-_DEFINE = re.compile(r"[ \t]*(?:(?:export|override|private|unexport)[ \t]+)*define[ \t]+([A-Za-z_][\w.-]*)")
 _MISMATCHED = re.compile(r"\$\(([A-Za-z_][\w.-]*)\}|\$\{([A-Za-z_][\w.-]*)\)")  # `$(X}`: make never runs it, a reader of the text may take it for `$(X)`
-_SPREAD_NAMES = 32
+_OPENER = re.compile(r"\$[({]")
+_FUNCTION = re.compile(r"([A-Za-z][\w-]*)[ \t]")
+_NAME_FUNCTIONS = frozenset({"call", "value", "origin", "flavor", "eval"})  # functions whose first argument is a variable name
+NAME_SCAN_CHARS = 256
 
 
-def _candidate_names(lines: list[str]) -> list[str] | None:
-    """The variables a computed make name can stand for: every name the file assigns, defines or references, plain; None when
-    there are more than `_SPREAD_NAMES` (the line is read by the floor, never by a truncated list)."""
-    seen: dict[str, None] = {}
-    for line in lines:
-        if "$" in line:
-            for braced, single in _NAMED.findall(line):
-                seen.setdefault(braced or single)
-        found = _assignment(line.strip()) if "=" in line else None
-        if found is not None and "$" not in found[0]:
-            seen.setdefault(found[0])
-        define = _DEFINE.match(line) if "define" in line else None
-        if define is not None:
-            seen.setdefault(define.group(1))
-        if len(seen) > _SPREAD_NAMES:
-            return None
-    return list(seen)
+def _normalised(text: str) -> str:
+    """`$(X}` and `${X)` as `$(X)`."""
+    return _MISMATCHED.sub(lambda match: f"$({match.group(1) or match.group(2)})", text) if "$" in text else text
 
 
-class _Spread:
-    """The spreading of computed make names over their candidates (`_candidate_names`), computed once for a file and only when a
-    computed name is met. `text(...)` returns the text with each `$($(N))` replaced by the references to every candidate, the
-    text as it is when it holds no computed name, None when the lowering cannot spread it (more candidates than `_SPREAD_NAMES`,
-    or a computed name of another shape): the line is then read by the floor."""
+def _computed_assignment(line: str) -> bool:
+    """Whether a make line assigns to a computed name (`$(N) := ...`, also after a rule's colon: `target: $(N) := ...`)."""
+    if "=" not in line or "$" not in line:
+        return False
+    for candidate in (line, line[line.find(":") + 1:].lstrip(":") if ":" in line else ""):
+        found = _assignment(candidate) if candidate else None
+        if found is not None and "$" in found[0]:
+            return True
+    return False
 
-    def __init__(self, lines: list[str]) -> None:
-        self._lines = lines
-        self._names: list[str] | None = None
-        self._done = False
 
-    def names(self) -> list[str] | None:
-        if not self._done:
-            self._names = _candidate_names(self._lines)
-            self._done = True
-        return self._names
-
-    def text(self, text: str) -> str | None:
-        if "$" not in text:
-            return text
-        text = _MISMATCHED.sub(lambda match: f"$({match.group(1) or match.group(2)})", text)
-        if _COMPUTED_NAME.search(text) is None:
-            return text
-        names = self.names()
-        if names is None:
-            return None
-        spread = _COMPUTED_USE.sub(lambda _match: "".join(f"$({name})" for name in names), text)
-        return None if _COMPUTED_NAME.search(spread) is not None else spread
-
-    def assignment(self, logical: str) -> list[str] | None:
-        """An assignment to a computed name as one assignment to each candidate; any other line as it is."""
-        found = _assignment(logical) if "$" in logical else None
-        if found is None or "$" not in found[0]:
-            return [logical]
-        names = self.names()
-        if names is None or not names:
-            return None
-        return [f"{each} {found[1]} {found[2]}" for each in names]
+def _computed(text: str) -> bool:
+    """Whether a make line holds a computed variable name: a `$(`/`${` reference whose name part (its text up to the first space,
+    comma, colon or close outside nested references, after a leading `call`, `value`, `origin`, `flavor` or `eval`) holds a `$`.
+    The lowering cannot link such a reference to an assignment; the line is read by the floor, whose reading needs no link (the line
+    that holds the command is read where it stands). Permissive: a name longer than `NAME_SCAN_CHARS` counts as computed."""
+    for opener in _OPENER.finditer(text):
+        start = opener.end()
+        word = _FUNCTION.match(text, start)
+        if word is not None:
+            if word.group(1) not in _NAME_FUNCTIONS:
+                continue  # another function: its arguments are reference or text of their own
+            start = word.end()
+            while start < len(text) and text[start] in " \t":
+                start += 1
+        index = start
+        limit = min(len(text), start + NAME_SCAN_CHARS)
+        while index < limit and text[index] not in ")} \t,:":
+            if text[index] == "$":
+                return True
+            index += 1
+        if index == limit and limit - start >= NAME_SCAN_CHARS and limit < len(text):
+            return True
+    return False
 
 
 def _budgeted(total: _Work, job: Callable[[_Work], Any]) -> Any:
@@ -823,7 +804,6 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
     doubtful, see `_statement`) and the `(first, last)` rows of every line `L` cannot read."""
     size = len(lines)
     total = _Work(LOWER_FACTOR * sum(map(len, lines)) + (1 << 20))  # spec 9: the work of the whole file
-    spread = _Spread(lines)
     out = [""] * size
     generic_rows = [""] * size
     unread: list[tuple[int, int]] = []
@@ -836,8 +816,8 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
         found = starts.get(row)
         if found is not None:
             last, raw, plain = found
-            body = spread.text("\n".join(raw[row:last + 1]))
-            if body is None:
+            body = _normalised("\n".join(raw[row:last + 1]))
+            if _computed(body):
                 unread.append((row, last))
                 row = last + 1
                 continue
@@ -869,19 +849,12 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
         logical = _drop_comment(" ".join(part.strip() for part in parts))
         if "$" in logical or "!=" in logical:
             generic: list[bool] = []
-            texts = spread.assignment(logical)
-            texts = None if texts is None else [spread.text(each) for each in texts]
-            if texts is None or None in texts:
+            logical = _normalised(logical)
+            statement = None if _computed(logical) or _computed_assignment(logical) else _budgeted(total, lambda work, text=logical, flags=generic: _statement(text, 0, flags, 0, work))
+            if statement is None:
                 unread.append((row, last))
-                row = last + 1
-                continue
-            statements = [_budgeted(total, lambda work, text=each, flags=generic: _statement(text, 0, flags, 0, work)) for each in texts]
-            if any(each is None for each in statements):
-                unread.append((row, last))
-            else:
-                statement = " ; ".join(each for each in statements if each)
-                if statement:
-                    (generic_rows if generic else out)[row] = statement.replace("\n", " ")
+            elif statement:
+                (generic_rows if generic else out)[row] = statement.replace("\n", " ")
         row = last + 1
     return out, generic_rows, unread
 
@@ -891,13 +864,11 @@ def _lowered_doubtful(text: str, certain: str, plain: tuple[list[str], list[str]
     before the shell sees it), as texts of the same rows; a row `L` leaves as the plain reading has it, or cannot read, is blank here
     (the plain reading holds it)."""
     total = _Work(LOWER_FACTOR * len(text) + (1 << 20))
-    spread = _Spread(text.split("\n"))
 
     def fix(body: str) -> str:
-        spreaded = spread.text(body)
-        if spreaded is None:
+        body = _normalised(body)
+        if _computed(body):
             return _plain(body)  # the certain reading of this line is unread: the floor reads it
-        body = spreaded
         # a make assignment (`X := $(shell ...)`) is no shell text: its lowering is the certain reading's, not a command named X
         # (a shell's own `NAME=value` prefix of a command stays read)
         if "$" not in body or _OPERATOR_START.match(body) or (_assignment(body) is not None and _SHELL_ASSIGNMENT.match(body) is None):

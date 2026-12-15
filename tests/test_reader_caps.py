@@ -166,7 +166,7 @@ NOT_CAPS = {
                                    "skipped (tests/test_textmap_make.py)",
     ("textmap", "LOWER_WORK"): "characters of work the lowering of one make line may cost, nested calls included: a line past it is read by "
                                "the floor, never skipped (tests/test_textmap_make.py)",
-    ("textmap", "_SPREAD_NAMES"): "variables a computed make name may stand for: more are read by the floor, never by a truncated list (tests/test_textmap_make.py)",
+    ("textmap", "NAME_SCAN_CHARS"): "characters of a make reference's name looked at for a `$`: a longer name counts as computed and its line is read by the floor (tests/test_textmap_make.py)",
     ("textmap", "LOWER_FACTOR"): "times its length (and one MiB) the lowering of a make file may work: the lines left are read by the floor, "
                                  "never skipped (tests/test_textmap_make.py)",
     ("textparse", "PARSE_SECONDS"): "seconds one parse may run when the scan has no deadline: past it the scan ends `time_limit` at the "
