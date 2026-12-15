@@ -316,3 +316,49 @@ def test_every_reading_of_a_make_file_has_the_rows_of_the_file():
     for source in textmap.sources(_package({"Makefile": text})):
         if source.via == "makefile" and source.kind != "long":
             assert len(source.text.split("\n")) == rows, source.text
+
+
+# --- follow-up round: bounded readings -----------------------------------------------------------------------------------------------
+
+def _scan_time(text: str, name: str = "Makefile") -> float:
+    best = float("inf")
+    for _ in range(3):
+        package = _package({name: text})
+        started = time.perf_counter()
+        list(growth_skl_039.detect(package))
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def test_many_open_quotes_end_in_linear_time_and_the_payload_line_is_still_read():
+    def build(count: int) -> str:
+        return "all:\n" + "\techo 'x\n" * count + f"\t{SEND}\n"
+    small, large = _scan_time(build(2500)), _scan_time(build(20000))
+    assert large <= 24 * small + 0.5
+    assert _lines(build(20000)) == [(20002, "Us")]
+
+
+def test_many_open_targets_under_oneshell_end_in_linear_time():
+    def build(count: int) -> str:
+        return ".ONESHELL:\n" + "".join(f"t{n}:\n\t@cat <<EOF{n}\n" for n in range(count)) + f"z:\n\t{SEND}\n"
+    small, large = _scan_time(build(2500)), _scan_time(build(20000))
+    assert large <= 24 * small + 0.5
+    assert any(reason == "Us" for _line, reason in _lines(build(20000)))
+
+
+def test_the_readings_of_a_file_are_bounded_in_number():
+    text = "all:\n" + "\techo 'x\n" * 5000
+    texts = [s for s in textmap.sources(_package({"Makefile": text})) if s.via == "makefile"]
+    assert len(texts) < textmap.MAX_APART * 8
+
+
+def test_an_open_line_past_the_budget_is_read_by_the_floor():
+    count = textmap.MAX_APART + 40
+    text = "all:\n" + "".join(f"\techo 'x{n}; {SEND}\n" for n in range(count))
+    lines = {line for line, _ in _lines(text)}
+    assert count + 1 in lines   # the last open line, past the budget
+
+
+def test_readings_past_the_character_budget_are_read_by_the_floor(monkeypatch):
+    monkeypatch.setattr(textmap, "READINGS_CHARS", 10)
+    assert (2, "Us") in _lines(f"all:\n\t{SEND}\n\t@cat <<EOF\n")

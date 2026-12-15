@@ -620,16 +620,45 @@ def _closed(text: str) -> bool:
     return not state and depth == 0
 
 
-def _split_open(rows: list[str]) -> tuple[list[str], list[list[str]]]:
+MAX_APART = 64  # spec 9: texts a file's open lines are read apart in (each holds one line, in the rows of the file); the rest go to the floor
+READINGS_CHARS = 64 * 1024 * 1024  # spec 9: characters of the added readings of one file; a reading past it is read by the floor
+
+
+class _Budget:
+    """What one make file may spend on readings of its open lines (spec 9): `MAX_APART` texts of their own, the lines past that
+    collected as one floor text of the rows of the file (`overflow`), never skipped."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.apart = MAX_APART
+        self.overflow: list[str] | None = None
+
+    def spill(self, rows: list[str], first: int, last: int) -> None:
+        if self.overflow is None:
+            self.overflow = [""] * self.size
+        self.overflow[first:last + 1] = rows[first:last + 1]
+
+    def take(self) -> bool:
+        if self.apart <= 0:
+            return False
+        self.apart -= 1
+        return True
+
+
+def _split_open(rows: list[str], budget: _Budget) -> tuple[list[str], list[list[str]]]:
     """`(calm, apart)`: the rows with each logical line that is not a script of its own (`_closed`) blanked, and one text of the same rows
-    for each such line, holding only it. `apart` is empty when every line is closed."""
+    for each such line, holding only it, up to the file's budget (the rest are spilled to the floor, `_Budget`). `apart` is empty
+    when every line is closed."""
     calm = list(rows)
     apart: list[list[str]] = []
     for first, last in _groups_of(rows):
         if not _closed("\n".join(rows[first:last + 1])):
-            alone = [""] * len(rows)
-            alone[first:last + 1] = rows[first:last + 1]
-            apart.append(alone)
+            if budget.take():
+                alone = [""] * len(rows)
+                alone[first:last + 1] = rows[first:last + 1]
+                apart.append(alone)
+            else:
+                budget.spill(rows, first, last)
             calm[first:last + 1] = [""] * (last - first + 1)
     return calm, apart
 
@@ -718,7 +747,7 @@ def _floor_text(text: str) -> str:
     return _BANG_ASSIGNMENT.sub("", _SHELL_CALL_HEAD.sub("$( ", text), count=1)
 
 
-def _oneshell_texts(lines: list[str], rows: list[str]) -> list[str]:
+def _oneshell_texts(lines: list[str], rows: list[str], budget: _Budget) -> list[str]:
     """`.ONESHELL` (spec 5.1): the recipe of each target read joined, as one script, as a text of its own, for each target whose
     recipe has a line that is not a script of its own. The recipe rows of a target are the rows from its rule line to the next."""
     bounds = [row for row, line in enumerate(lines) if _make_rule_line(line)]
@@ -727,9 +756,12 @@ def _oneshell_texts(lines: list[str], rows: list[str]) -> list[str]:
     for begin, finish in zip(edges, edges[1:], strict=False):
         part = rows[begin:finish]
         if any(not _closed("\n".join(part[first:last + 1])) for first, last in _groups_of(part)):
-            joined = [""] * len(rows)
-            joined[begin:finish] = part
-            texts.append("\n".join(joined))
+            if budget.take():
+                joined = [""] * len(rows)
+                joined[begin:finish] = part
+                texts.append("\n".join(joined))
+            else:
+                budget.spill(rows, begin, finish - 1)
     return texts
 
 
@@ -903,9 +935,9 @@ def _texts(rows: list[str]) -> str:
     return "\n".join(rows)
 
 
-def _apart(rows: list[str], doubtful: bool, more: list[tuple[str, bool]]) -> None:
+def _apart(rows: list[str], doubtful: bool, more: list[tuple[str, bool]], budget: _Budget) -> None:
     """1.35.0 (spec 5.1): each logical line of `rows` that is not a script of its own is read apart, and the rest together."""
-    calm, apart = _split_open(rows)
+    calm, apart = _split_open(rows, budget)
     if apart:
         more.append((_texts(calm), doubtful))
         more.extend((_texts(alone), doubtful) for alone in apart)
@@ -922,29 +954,33 @@ def _make_readings(text: str, certain: str, prefix: str, start: int, prefixed: s
     more: list[tuple[str, bool]] = []
     rows = certain.split("\n")
     before = len(more)
-    _apart(rows, False, more)
+    budget = _Budget(len(lines))
+    _apart(rows, False, more, budget)
     if len(more) > before and _ONESHELL.search(text):
-        more.extend((joined, False) for joined in _oneshell_texts(lines, rows))
+        more.extend((joined, False) for joined in _oneshell_texts(lines, rows, budget))
     recipes = [(_recipes(text, raw=True).split("\n"), rows)]
     if prefixed.strip("\n "):
-        _apart(prefixed.split("\n"), False, more)
+        _apart(prefixed.split("\n"), False, more, budget)
         recipes.append((_prefix_recipes(text, certain, prefix, start, raw=True).split("\n"), prefixed.split("\n")))
     for part in _doubtful_texts(doubtful) if doubtful[0] else ():
         if part.strip("\n "):
-            _apart(part.split("\n"), True, more)
+            _apart(part.split("\n"), True, more, budget)
     lowered, generic, unread = _lowered_rows(lines, recipes)
     for rows_of, unsure in ((lowered, False), (generic, True)):
         if any(row.strip() for row in rows_of):
-            calm, apart = _split_open(rows_of)
+            calm, apart = _split_open(rows_of, budget)
             if any(row.strip() for row in calm):
                 more.append((_texts(calm), unsure))
             more.extend((_texts(alone), unsure) for alone in apart)
     for part in _lowered_doubtful(text, certain, doubtful) if doubtful[0] else []:
-        calm, apart = _split_open(part.split("\n"))
+        calm, apart = _split_open(part.split("\n"), budget)
         if any(row.strip() for row in calm):
             more.append((_texts(calm), True))
         more.extend((_texts(alone), True) for alone in apart)
-    return more, [(first, _floor_text(_texts(lines[first:last + 1]))) for first, last in unread]
+    floors = [(first, _floor_text(_texts(lines[first:last + 1]))) for first, last in unread]
+    if budget.overflow is not None:  # the open lines past the budget: read by the floor, in the rows of the file
+        floors.append((0, _texts(budget.overflow)))
+    return more, floors
 
 
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
@@ -980,12 +1016,17 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
     yield Source(path, lang, kind, text, first_line, meter, via)
     seen: set[tuple[str, bool]] = {(text, False)}
     readings = [*((part, False) for part in extra), *((part, True) for part in doubtful), *more]
+    spent = 0
     for part, unsure in readings:
         part, long_part = _without_long_lines(part)  # D3: through the long-line floor like the first reading, a long row once
         long_lines.extend(found for found in long_part if found not in long_lines)
         if (part, unsure) in seen or not part.strip("\n "):
             continue
         seen.add((part, unsure))
+        spent += len(part)
+        if spent > READINGS_CHARS:  # spec 9: past the budget a reading is read by the floor
+            floors.append((0, part))
+            continue
         yield Source(path, lang, kind, part, first_line, meter, via, doubtful=unsure)
     for row, line in long_lines:
         yield Source(path, "floor", "long", line, first_line + row, meter, via)

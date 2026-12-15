@@ -160,6 +160,10 @@ NOT_CAPS = {
                                  "written, never skipped (reading boundary, tests/test_textmap_make.py)",
     ("environment", "STAGE_WALK_MAX"): "pipeline stages one walk back from a shell fed on its standard input passes (`cat -` chains): past "
                                        "it the text is not known, never a pass (reading boundary, tests/test_cat_chain_bound.py)",
+    ("textmap", "MAX_APART"): "texts one make file's open lines (a heredoc, a quote or a parenthesis left open) are read apart in: the rest "
+                              "are read by the floor in one text, never skipped (tests/test_textmap_make.py)",
+    ("textmap", "READINGS_CHARS"): "characters of the added readings of one make file: a reading past it is read by the floor, never "
+                                   "skipped (tests/test_textmap_make.py)",
     ("textparse", "PARSE_SECONDS"): "seconds one parse may run when the scan has no deadline: past it the scan ends `time_limit` at the "
                                     "stage `syntax_trees`, never a pass (a time budget, tests/test_1_34_0_parsers.py)",
     ("package_sources", "MAX_SOURCES"): "entries of the `package_sources` setting: past it the setting is the error `settings_invalid` "
