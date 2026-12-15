@@ -734,28 +734,118 @@ def _split_open(rows: list[str], budget: _Budget) -> tuple[list[str], list[list[
     return calm, apart
 
 
-_CALL = re.compile(r"\$\$|\$[({][ \t]*[A-Za-z][\w-]*[ \t]")  # a doubled dollar, or a call of `shell`, `eval` or another function
-_REFERENCE = re.compile(r"\$[({]([^(){}$\s]+)[)}]")
+_CALL = re.compile(r"\$\$|\$[({][ \t]*[A-Za-z][\w-]*[ \t]|`")  # a doubled dollar, a backtick, or a call of `shell`, `eval` or another function
+_PLAIN_REFERENCE = re.compile(r"\$(?:[({]([A-Za-z_][\w.-]*)[)}]|[@<^?*+%])")  # `$(NAME)`, `${NAME}` or an automatic variable: nothing nested, nothing computed
+_ALL_BOUND = "*"
+_BOUND_ROUNDS = 16
+
+
+def _logical_lines(lines: list[str]) -> list[str]:
+    """The lines of a make file joined over their backslashes, each with its comment dropped."""
+    out: list[str] = []
+    parts: list[str] = []
+    for line in lines:
+        line = line.rstrip("\r")
+        if _CONTINUED.search(line):
+            parts.append(line.rstrip()[:-1].strip())
+            continue
+        parts.append(line.strip())
+        out.append(_drop_comment(" ".join(parts)))
+        parts = []
+    if parts:
+        out.append(_drop_comment(" ".join(parts)))
+    return out
 
 
 def _bound_names(lines: list[str]) -> frozenset[str]:
-    """The shell variables the file binds to a command (`X := $(shell ...)`, `X != ...`, an assignment with an `eval` call): the only
-    variables a lowered reading can link a use to something the as-written reading cannot."""
-    names = set()
-    for line in lines:
-        if "shell" in line or "!=" in line or "eval" in line:
-            assigned = _assignment(line.strip())
-            if assigned is not None:
-                names.add(_variable(assigned[0]))
-    return frozenset(names)
+    """The variables a lowered reading can link to a command the as-written reading cannot: those the file binds to a command
+    (`X := $(shell ...)`, `X != ...`, a value with `$$`, a backtick or a make call), every `define` name, and by closure every variable
+    whose value uses a bound one or is not proven plain (an alias, `$X`, `$(X:a=b)`, `$($(N))`), found on the logical lines (joined over
+    their backslashes). A computed name on the left, an assignment after a rule's colon, or no fixed point in `_BOUND_ROUNDS` rounds
+    binds everything (`_ALL_BOUND`): fail closed."""
+    assigned: list[tuple[str, str, str]] = []
+    bound: set[str] = set()
+    for line in _logical_lines(lines):
+        if line.startswith("\t") or not line.strip():
+            continue
+        found = _assignment(line)
+        if found is None:
+            colon = line.find(":")
+            if colon > 0 and "=" in line[colon:]:  # a target-specific variable: `target: X := value`
+                found = _assignment(line[colon + 1:].lstrip(": \t"))
+            if found is None:
+                parts = line.split()
+                if len(parts) > 1 and parts[0] == "define":
+                    bound.add(_variable(parts[1]))
+                continue
+        name, operator, value = found
+        if "$" in name:
+            return frozenset({_ALL_BOUND})
+        if operator == "!=":
+            bound.add(_variable(name))
+        else:
+            assigned.append((_variable(name), operator, value))
+    for _ in range(_BOUND_ROUNDS):
+        changed = False
+        for name, _operator, value in assigned:
+            if name not in bound and _worth(value, frozenset(bound)):
+                bound.add(name)
+                changed = True
+        if not changed:
+            return frozenset(bound)
+    return frozenset({_ALL_BOUND})
 
 
 def _worth(text: str, bound: frozenset[str]) -> bool:
     """Whether the lowering of a recipe or doubtful line says more than its as-written reading (the lowered reading is only worth
-    its parse then): it holds a doubled dollar or a make call (`$(shell ...)`), or uses a variable the file binds to a command."""
-    if _CALL.search(text):
+    its parse then). False only when every `$` of the text is proven to name a plain variable (`$(NAME)`, `${NAME}`, an automatic
+    variable) the file does not bind to a command; any call, doubled dollar, backtick, `$X`, substitution reference or computed name
+    is worth it."""
+    if _ALL_BOUND in bound or _CALL.search(text):
         return True
-    return bool(bound) and any(_variable(name) in bound for name in _REFERENCE.findall(text))
+    dollars = text.count("$")
+    if not dollars:
+        return False
+    plain = [match.group(1) for match in _PLAIN_REFERENCE.finditer(text)]
+    if len(plain) != dollars:
+        return True
+    return any(name is not None and _variable(name) in bound for name in plain)
+
+
+_COMPUTED_USE = re.compile(r"\$[({]\$[({][^(){}]*[)}][)}]")  # `$($(N))`: a variable named by another
+_NAMED = re.compile(r"\$[({]([A-Za-z_][\w.-]*)[)}]")
+_SPREAD_NAMES = 32
+
+
+def _command_names(lines: list[str], bound: frozenset[str]) -> list[str]:
+    """The variables a computed name can stand for: those bound to a command, or (a computed name binds one) every variable the file
+    names, at most `_SPREAD_NAMES` of them."""
+    if _ALL_BOUND not in bound:
+        return sorted(bound)[:_SPREAD_NAMES]
+    seen: dict[str, None] = {}
+    for line in lines:
+        for name in _NAMED.findall(line):
+            seen.setdefault(name)
+            if len(seen) >= _SPREAD_NAMES:
+                return list(seen)
+    return list(seen)
+
+
+def _spread(text: str, names: list[str]) -> str:
+    """A computed reference (`$($(N))`) as the references to every name it can stand for, so the lowering links it to the
+    assignments of those; a text with no computed reference is returned as it is."""
+    if "$" not in text or _COMPUTED_USE.search(text) is None:
+        return text
+    return _COMPUTED_USE.sub(lambda _match: "".join(f"$({name})" for name in names), text)
+
+
+def _spread_assignment(logical: str, names: list[str]) -> list[str]:
+    """An assignment to a computed name (`$(N) := $(shell env)`) as one assignment to each name it can stand for; any other line as
+    it is."""
+    found = _assignment(logical) if "$" in logical else None
+    if found is None or "$" not in found[0] or not names:
+        return [logical]
+    return [f"{each} {found[1]} {found[2]}" for each in names]
 
 
 def _budgeted(total: _Work, job: Callable[[_Work], Any]) -> Any:
@@ -781,6 +871,7 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
     size = len(lines)
     total = _Work(LOWER_FACTOR * sum(map(len, lines)) + (1 << 20))  # spec 9: the work of the whole file
     bound = _bound_names(lines)
+    names = _command_names(lines, bound)
     out = [""] * size
     generic_rows = [""] * size
     unread: list[tuple[int, int]] = []
@@ -793,7 +884,7 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
         found = starts.get(row)
         if found is not None:
             last, raw, plain = found
-            body = "\n".join(raw[row:last + 1])
+            body = _spread("\n".join(raw[row:last + 1]), names)
             head: list[str] = []
             split = _rule_split(lines[row]) if raw is recipes[0][0] and not lines[row].startswith("\t") else None
             if split is not None and "$" in split[0]:
@@ -819,14 +910,17 @@ def _lowered_rows(lines: list[str], recipes: list[tuple[list[str], list[str]]]) 
             parts[-1] = parts[-1].rstrip()[:-1]
             last += 1
             parts.append(lines[last].rstrip("\r"))
-        logical = _drop_comment(" ".join(part.strip() for part in parts))
+        logical = _spread(_drop_comment(" ".join(part.strip() for part in parts)), names)
         if "$" in logical or "!=" in logical:
             generic: list[bool] = []
-            statement = _budgeted(total, lambda work, text=logical, flags=generic: _statement(text, 0, flags, 0, work))
-            if statement is None:
+            texts = _spread_assignment(logical, names)
+            statements = [_budgeted(total, lambda work, text=each, flags=generic: _statement(text, 0, flags, 0, work)) for each in texts]
+            if any(each is None for each in statements):
                 unread.append((row, last))
-            elif statement:
-                (generic_rows if generic else out)[row] = statement.replace("\n", " ")
+            else:
+                statement = " ; ".join(each for each in statements if each)
+                if statement:
+                    (generic_rows if generic else out)[row] = statement.replace("\n", " ")
         row = last + 1
     return out, generic_rows, unread
 
@@ -837,8 +931,10 @@ def _lowered_doubtful(text: str, certain: str, plain: tuple[list[str], list[str]
     (the plain reading holds it)."""
     total = _Work(LOWER_FACTOR * len(text) + (1 << 20))
     bound = _bound_names(text.split("\n"))
+    names = _command_names(text.split("\n"), bound)
 
     def fix(body: str) -> str:
+        body = _spread(body, names)
         # a make assignment (`X := $(shell ...)`) is no shell text: its lowering is the certain reading's, not a command named X
         # (a shell's own `NAME=value` prefix of a command stays read)
         if "$" not in body or not _worth(body, bound) or _OPERATOR_START.match(body) or (_assignment(body) is not None and _SHELL_ASSIGNMENT.match(body) is None):
