@@ -291,6 +291,67 @@ def _recipes(text: str, just: bool = False) -> str:
     return "\n".join(kept)
 
 
+# T4: a declaration of the recipe prefix the reader can tell: `.RECIPEPREFIX` at the start of a line, set once with `=`, `:=`, `::=` or
+# `:::=` to one literal character (no `$`, no comment, no backslash), with only blanks after it
+_LITERAL_PREFIX = re.compile(r"^\.RECIPEPREFIX[ \t]*(?::{1,3})?=[ \t]*([^\s$#\\])[ \t\r]*$", re.MULTILINE)
+_CONDITIONAL = re.compile(r"^[ \t]*(?:ifeq|ifneq|ifdef|ifndef|else|endif)(?![\w.-])")
+_DEFINE_LINE = re.compile(r"^[ \t]*(?:(?:export|override|private|unexport)[ \t]+)*(?:define|endef|undefine)(?![\w.-])", re.MULTILINE)
+
+
+def _literal_prefix(text: str) -> tuple[str, int]:
+    """T4: `(character, row)` of the recipe prefix of a make file whose only marker is one literal declaration of it (`_LITERAL_PREFIX`),
+    in no `define` block, after no conditional and after no line a backslash continues; `("", -1)` for any other file."""
+    if text.count("RECIPEPREFIX") != 1 or make_marker(text, prefix=False) is not None or _DEFINE_LINE.search(text):
+        return "", -1
+    found = _LITERAL_PREFIX.search(text)
+    if found is None:
+        return "", -1
+    before = text[:found.start()].split("\n")[:-1]
+    if any(_CONDITIONAL.match(line) for line in before) or (before and before[-1].rstrip("\r").endswith("\\")):
+        return "", -1
+    return found.group(1), len(before)
+
+
+def _make_rule_line(line: str) -> bool:
+    """A make rule line (`targets: prereqs`, `targets: ; command`): no blank, tab or `#` first, no assignment, a colon, and no `=` of a
+    target-specific variable before its `;`."""
+    if line[:1] in ("", "#", " ", "\t", "\r") or _ASSIGNMENT.match(line) or ":" not in line:
+        return False
+    colon = line.find(":")
+    semicolon = line.find(";", colon + 1)
+    return "=" not in line[colon + 1:semicolon if semicolon >= 0 else len(line)]
+
+
+def _prefix_recipes(text: str, certain: str, prefix: str, start: int) -> str:
+    """T4: the recipe lines a literal prefix (`_literal_prefix`) makes, as shell, in a text of the same rows: after the declaration's
+    row, a line that starts with `prefix` in a rule's context (after a rule line, its recipe lines, blank lines, comments and
+    conditionals) is a recipe line read as a tab line is (the prefix dropped, then a leading `@`, `-` or `+`, `$$` as `$`), with the
+    lines its backslash continues (their own leading prefix dropped, as make does; such a row is read even when the certain reading
+    holds it as a tab line). A prefixed row the certain reading holds is not read again here; every other row is blank. Read as a certain reading beside the doubtful ones, which still read the same lines (add-only)."""
+    kept: list[str] = []
+    in_rule = False
+    continued = False
+    for row, (line, held) in enumerate(zip(text.split("\n"), certain.split("\n"), strict=True)):
+        if continued:
+            kept.append((line[1:] if line.startswith(prefix) else line).replace("$$", "$"))  # held or not: the command is read whole
+            continued = bool(_CONTINUED.search(line))
+            continue
+        if row <= start:
+            kept.append("")
+            continue
+        if in_rule and line.startswith(prefix):
+            kept.append("" if held else line[1:].lstrip("@-+ \t").replace("$$", "$"))
+            continued = bool(_CONTINUED.search(line))
+            continue
+        kept.append("")
+        stripped = line.strip()
+        if _make_rule_line(line):
+            in_rule = True
+        elif stripped and not stripped.startswith("#") and not _CONDITIONAL.match(line):
+            in_rule = False  # an assignment, a directive or anything else ends the rule's context
+    return "\n".join(kept)
+
+
 _INSTRUCTION = re.compile(r"^\s*(RUN|ENV|ARG)\s+(.*)$", re.IGNORECASE)
 
 
@@ -413,12 +474,18 @@ def _block_reading(block: CodeBlock) -> tuple[str, str, str] | None:
 def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, meter: Meter | None) -> Iterator[Source]:
     lang, kind, via = reading
     doubtful: list[str] = []
+    extra: list[str] = []  # certain readings of their own (T4: the lines a literal recipe prefix makes recipe lines)
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
         just = name in JUST_FILES
         certain = _recipes(text, just=just)
         if not just and _MAKE_UNSURE.search(text) is not None:  # D1, D2: the other lines, as written and shifted, are doubtful
             doubtful = [part for part in _doubtful_recipes(text, certain) if part.strip("\n ")]
+            prefix, start = _literal_prefix(text)
+            if prefix:  # T4: the lines a literal prefix makes recipe lines are certain too, read apart from the tab lines
+                prefixed = _prefix_recipes(text, certain, prefix, start)
+                if prefixed.strip("\n "):
+                    extra.append(prefixed)
         text = certain
     elif via == "procfile":
         text = _procfile(text)
@@ -430,9 +497,9 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
     yield Source(path, lang, kind, text, first_line, meter, via)
-    for part in doubtful:  # D3: through the long-line floor like the first reading, a long row once
-        part, long_part = _without_long_lines(part)
-        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=True)
+    for part, unsure in [*((part, False) for part in extra), *((part, True) for part in doubtful)]:
+        part, long_part = _without_long_lines(part)  # D3: through the long-line floor like the first reading, a long row once
+        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=unsure)
         long_lines.extend(found for found in long_part if found not in long_lines)
     for row, line in long_lines:
         yield Source(path, "floor", "long", line, first_line + row, meter, via)
