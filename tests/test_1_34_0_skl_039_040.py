@@ -20,8 +20,8 @@ def scan(files: dict[str, str], **options):
 
 def test_the_two_rules_are_registered_with_their_titles_tags_and_fixes():
     one, two = BY_ID["SW-SKL-039"], BY_ID["SW-SKL-040"]
-    assert one.title == "Prints or writes every environment variable" and one.severity_default == "high"
-    assert two.title == "Changes where packages install from, or turns off their integrity checks" and two.severity_default == "medium"
+    assert one.title == "Prints or writes every environment variable" and one.severity_default == "low"
+    assert two.title == "Changes where packages install from, or turns off their integrity checks" and two.severity_default == "low"
     assert (one.owasp_agentic, one.owasp_mcp, one.nist, one.atlas) == (("ASI03",), ("MCP01",), ("IA-5",), ("AML.T0098", "AML.T0055"))
     assert (two.owasp_agentic, two.owasp_mcp, two.nist, two.atlas, two.owasp_ast) == (
         ("ASI04",), ("MCP04",), ("SR-3", "SI-7"), ("AML.T0010.001",), ("AST02",))
@@ -51,10 +51,11 @@ def test_the_two_rules_are_listed_in_the_rule_set_in_id_order():
 
 def test_c_a1_039_reasons_set_the_severity_and_the_evidence_names_the_form():
     (finding,) = scan({"scripts/a.py": "import os\nprint(os.environ)\n"}).findings
-    assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-039", "high", 2)
+    assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-039", "low", 2)
+    assert finding.evidence.startswith("reason U: Prints every environment variable")  # E1 withdrawn (spec 14.2, D92): folded into U
     (unproven,) = scan({"scripts/a.py": "import os\nhandle(os.environ)\nprint('done')\n"}).findings  # spec 3.4: a sink in the file
-    assert unproven.severity == "medium" and unproven.evidence.startswith("reason U:")
-    assert growth_skl_039.REASON_SEVERITY == {"E1": "high", "U": "medium", "Us": "medium"}
+    assert unproven.severity == "low" and unproven.evidence.startswith("reason U:")
+    assert growth_skl_039.REASON_SEVERITY == {"U": "low", "Us": "low"}
 
 
 def test_the_fingerprint_is_the_unit_as_written_so_a_moved_line_keeps_it_and_another_unit_changes_it():
@@ -70,9 +71,10 @@ def test_one_finding_for_each_occurrence_and_a_finding_for_each_file():
         ("scripts/a.py", 2), ("scripts/a.py", 3), ("scripts/b.sh", 2)]
 
 
-def test_040_is_medium_for_every_reason_it_ships_with_and_names_the_host():
+def test_040_is_low_for_every_reason_it_ships_with_and_names_the_host():
     (finding,) = scan({"scripts/a.sh": "#!/bin/sh\npip install -i https://mirror.corp.example.io/s x==1.0\n"}).findings
-    assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-040", "medium", 2)
+    assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-040", "low", 2)
+    assert growth_skl_040.REASON_SEVERITY == {"U": "low"} and growth_skl_040.SEVERITY == "low"  # measured below the medium bar (spec 14.2)
     assert "mirror.corp.example.io" in finding.evidence
 
 

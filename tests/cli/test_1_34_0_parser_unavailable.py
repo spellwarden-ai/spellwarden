@@ -29,4 +29,6 @@ def test_a_skill_that_needs_no_missing_grammar_is_judged(tmp_path, run_cli, monk
     monkeypatch.setattr(textparse, "_LANGUAGES", {})
     monkeypatch.setitem(sys.modules, "tree_sitter_bash", None)
     code, report, _out, _err = scan_json(run_cli, tmp_path)
-    assert [f["rule_id"] for f in report["findings"]] == ["SW-SKL-008"] and report["errors"] == [] and code == 1
+    # 1.34.0 as released: the send of the whole environment is SW-SKL-039 reason Us, low, which the default --fail-on passes
+    assert [(f["rule_id"], f["severity"]) for f in report["findings"]] == [("SW-SKL-039", "low")]
+    assert report["errors"] == [] and code == 0

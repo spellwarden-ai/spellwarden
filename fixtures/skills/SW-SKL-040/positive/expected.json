@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-SKL-040",
-   "severity": "medium",
+   "severity": "low",
    "path": "scripts/setup.sh",
    "line": 2
   }

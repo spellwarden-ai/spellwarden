@@ -64,10 +64,11 @@ def test_w4_the_readme_documents_the_guard_organisation_mode_and_the_connected_r
 def test_w4_the_changelog_entry_says_the_three_rules_the_withdrawn_reasons_and_the_new_codes():
     text = entry()
     for words in ("74 rules (72 and SW-SKL-039, SW-SKL-040)",
-                  "ships with reason U only, at medium", "`dev-env-setup` therefore stays not found at high",
-                  "High findings can newly fail CI at the default `--fail-on high`",
-                  "Its title is now \"Sends local files or the whole environment to an external host\"",
-                  "the SW-SKL-012 findings on the lines it now reports move to it",
+                  # the measured severities (spec 14.2, 14.3, D92): both rules low, E1 folded into U and Us, SW-SKL-008 as in 1.33.0
+                  "is low and ships with reason U only", "No finding of the rule fails a default CI run",
+                  "it is withdrawn as a reason and its findings are reported as U or Us, never silently",
+                  "SW-SKL-008 is as in 1.33.0, title and fix included",
+                  "both parts are switched off; a sent whole environment is SW-SKL-039 reason Us",
                   "`tree-sitter-bash` 0.25.1 and `tree-sitter-python` 0.25.0 are pinned to exact versions",
                   "New error code `parser_unavailable`", "`signature_check_unavailable`", "`package_sources_accepted`",
                   "Scanners up to 1.33.x end with exit 2 on the key", "`SW-DEP-002` counts as malicious"):

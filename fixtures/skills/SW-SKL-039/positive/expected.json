@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-SKL-039",
-   "severity": "high",
+   "severity": "low",
    "path": "scripts/diagnose.py",
    "line": 2
   }

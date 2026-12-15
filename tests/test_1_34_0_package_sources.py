@@ -1,6 +1,7 @@
 """Engine 1.34.0 (SR spec 6 and text reading model spec 5, claims C-A1, C-A2, C-A4 and C-A9 for SW-SKL-040): where a skill changes the place
 packages install from, or turns off their integrity checks, read at the claimed places only. The measurement of the labelled sets
-withdrew every reason of SR 6.1 but U, so each occurrence is reason U at medium; the cases check the shapes the spec names."""
+withdrew every reason of SR 6.1 but U, so each occurrence is reason U, at low (measured below the medium bar, text reading model
+spec 14.2); the cases check the shapes the spec names."""
 from __future__ import annotations
 
 import pytest
@@ -117,12 +118,12 @@ def test_an_entry_that_is_not_https_host_or_host_path_is_refused(entry):
     assert package_sources.valid_source("https://mirror.example.io/a/b") is None
 
 
-def test_the_findings_are_u_at_medium_with_the_line_as_the_fingerprint_input():
+def test_the_findings_are_u_at_low_with_the_line_as_the_fingerprint_input():
     package = Package.build({"scripts/a.sh": b"#!/bin/sh\nnpm i --registry https://m.corp.example.io/\n"})
     (finding,) = list(growth_skl_040.detect(package))
-    assert (finding.severity, finding.location.line) == ("medium", 2)
+    assert (finding.severity, finding.location.line) == ("low", 2)
     assert finding.evidence.startswith("Changes where packages install from (set to m.corp.example.io):")
-    assert growth_skl_040.REASON_SEVERITY == {"U": "medium"}
+    assert growth_skl_040.REASON_SEVERITY == {"U": "low"}
 
 
 def test_every_drop_is_a_named_predicate_of_the_table():
@@ -147,11 +148,11 @@ def _detect(files: dict[str, str], sources: tuple[str, ...] = ()):
     return list(growth_skl_040.detect(package)), growth_skl_040.accepted_notice(package)
 
 
-def test_040_is_medium_for_every_reason_it_ships_with_and_names_the_host():
+def test_040_is_low_for_every_reason_it_ships_with_and_names_the_host():
     (finding,), notice = _detect({"scripts/a.sh": "#!/bin/sh\npip install -i https://mirror.corp.example.io/s x==1.0\n"})
-    assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-040", "medium", 2)
+    assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-040", "low", 2)
     assert "mirror.corp.example.io" in finding.evidence and notice is None
-    assert growth_skl_040.REASON_SEVERITY == {"U": "medium"}
+    assert growth_skl_040.REASON_SEVERITY == {"U": "low"}
 
 
 def test_an_accepted_source_gives_no_finding_and_the_notice_names_the_host_with_its_count():
@@ -180,7 +181,7 @@ def test_c_a9_each_spelling_of_a_package_source_is_reported_at_its_line(name, te
 def test_c_a3_a_hand_made_bootstrap_script_is_u_at_each_write_with_the_host_of_its_binding():
     """C-A3 with the M2a outcome: the shape of dev-env-setup, written by hand (no upstream text): a registry bound on line 33 with a
     default the shell uses, then written to `~/.npmrc` (line 51) and `~/.yarnrc` (line 58). SW-SKL-040 ships reason U only, so each
-    write is U at medium and names the host of the binding."""
+    write is U (at low since the measurement, spec 14.2) and names the host of the binding."""
     text = ("#!/usr/bin/env bash\n" + "".join(f"# step {n}\n" for n in range(2, 33))
             + 'REGISTRY="${NPM_REGISTRY:-https://npm.artifacts.corp.example.io/}"\n' + "".join(f"# step {n}\n" for n in range(34, 51))
             + 'echo "registry=$REGISTRY" >> "$HOME/.npmrc"\n' + "".join(f"# step {n}\n" for n in range(52, 58))
