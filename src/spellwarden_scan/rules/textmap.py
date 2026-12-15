@@ -231,12 +231,14 @@ def _doubtful_recipes(text: str, certain: str) -> tuple[str, ...]:
     A line a backslash continues is read three ways, add-only: as it is written (a continuation may start with `|` or `>`, which
     no strip may take), stripped like the line it continues, and without its first character; the middle reading is a text of its
     own that holds only the rows of continued lines. A row of the second reading that equals the first and is no part of a continued
-    line is blank (D3), so a row is read once."""
+    line is blank (D3), so a row is read once. T2: a row that a doubtful row's backslash continues is read here even when the certain
+    reading holds it too (a tab-led continuation), add-only, so the doubtful command is read whole."""
     written: list[str] = []
     shifted: list[str] = []
     stripped: list[str] = []
-    for line, held in zip(text.split("\n"), certain.split("\n"), strict=True):
+    for line, kept in zip(text.split("\n"), certain.split("\n"), strict=True):
         chained = bool(written) and written[-1].rstrip().endswith("\\")  # the row goes on a line of its own reading: its pair stays
+        held = bool(kept) and not chained
         first = "" if held else line.replace("$$", "$") if chained else _possible_recipe(line)
         second = "" if held else _shifted_recipe(line)
         third = "" if held or not chained and not first.rstrip().endswith("\\") else _possible_recipe(line)
