@@ -652,7 +652,13 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
             raw, pattern = plain, re.split(r"[$`\"'\\]", plain, maxsplit=1)[0]
     table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
     flags = sorted((*table, *INTEGRITY_FLAGS), key=lambda flag: (flag in ANY_URL_ONLY if tool == "any" else False, flag))
-    if pattern != raw and "{" in raw and "-" in raw:  # C5: a brace group and a `-` in a word the scanner cannot read through (`$E{-q,-i}`,
+    braced = raw
+    while (shorter := re.sub(r"\$\{[^{}]*\}", "", braced)) != braced:
+        braced = shorter
+    # spec 6: for a command of unresolved name, `-I${srcdir}/include` is a compiler's include flag (a capital letter is no source letter
+    # of any tool): the `{` of a `${name}` expansion is no brace group. Every other word with an expansion and a `-` stays read toward U.
+    include = tool == "any" and re.fullmatch(r"-[A-Z]", pattern) is not None and "{" not in braced
+    if pattern != raw and "{" in raw and "-" in raw and not include:  # C5: a brace group and a `-` in a word the scanner cannot read through (`$E{-q,-i}`,
         return "source", next(flag for flag in flags if flag not in ANY_URL_ONLY), None  # an expansion or a quote): a possible source flag
     if not _GLOB.search(pattern):
         return None
