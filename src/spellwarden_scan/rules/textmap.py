@@ -293,7 +293,7 @@ def _recipes(text: str, just: bool = False) -> str:
 
 # T4: a declaration of the recipe prefix the reader can tell: `.RECIPEPREFIX` at the start of a line, set once with `=`, `:=`, `::=` or
 # `:::=` to one literal character (no `$`, no comment, no backslash), with only blanks after it
-_LITERAL_PREFIX = re.compile(r"^\.RECIPEPREFIX[ \t]*(?::{1,3})?=[ \t]*([^\s$#\\])[ \t\r]*$", re.MULTILINE)
+_LITERAL_PREFIX = re.compile(r"^\.RECIPEPREFIX[ \t]*(?::?:?:)?=[ \t]*([^\s$#\\])[ \t\r]*$", re.MULTILINE)
 _CONDITIONAL = re.compile(r"^[ \t]*(?:ifeq|ifneq|ifdef|ifndef|else|endif)(?![\w.-])")
 _DEFINE_LINE = re.compile(r"^[ \t]*(?:(?:export|override|private|unexport)[ \t]+)*(?:define|endef|undefine)(?![\w.-])", re.MULTILINE)
 
