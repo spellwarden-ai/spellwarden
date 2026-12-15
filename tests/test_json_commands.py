@@ -123,10 +123,15 @@ def test_a_file_with_no_hooks_and_no_package_name_is_not_read():
     assert _units("package.json", "{}") == []
 
 
-def test_direct_node_modules_is_not_read():
-    files = {"node_modules/x/package.json": '{"scripts":{"postinstall":"' + SEND + '"}}',
-             "node_modules/y/hooks.json": json.dumps(HOOK)}
-    assert _039(_direct(_package(files))) == []
+def test_direct_node_modules_package_scripts_are_not_read_but_hook_documents_are():
+    assert _039(_direct(_package({"node_modules/x/package.json": '{"scripts":{"postinstall":"' + SEND + '"}}'}))) == []
+    found = _039(_direct(_package({"node_modules/y/hooks.json": json.dumps(HOOK, indent=1)})))
+    assert found == [("node_modules/y/hooks.json", 9, "reason Us")]
+
+
+def test_direct_a_refused_file_with_an_escaped_hooks_key_is_read_by_the_floor():
+    text = '{"h\\u006foks": {"Stop": [{"h\\u006foks": [{"command": "' + SEND + '"'
+    assert _039(_direct(_package({"x/any.json": text}))) == [("x/any.json", 1, "reason Us")]
 
 
 def test_direct_a_package_source_form_is_read_as_anywhere_else():

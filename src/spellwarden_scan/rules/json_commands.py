@@ -3,8 +3,8 @@ every string of a `package.json`'s top-level `scripts` object (npm runs each wit
 typing them) and every `command` of every hook of a file that holds `hooks` (an agent runs it when the event fires). Each string is
 one `bash` unit of its own, in a text whose first row is the line of the string's key; a file that does not parse, is too deep, is
 refused by the bounded reader or has a `scripts` that is no object is read by the floor (spec 3.5) string by string, so a form and a
-sink on one line are never silent. A path under `node_modules` is not read (the package reader keeps none, and a vendored
-dependency's scripts are no part of the skill). Add-only (D108): nothing here removes a reading.
+sink on one line are never silent. The `scripts` of a `package.json` under `node_modules` are not read (the package reader keeps none, and a vendored
+dependency's scripts are no part of the skill); hook documents are read wherever they are. Add-only (D108): nothing here removes a reading.
 
 `sources(unit, package)` is the one entry point the reading map calls for each text file; `label(package, path, line)` is the
 evidence prefix that says which kind of string a finding was read from."""
@@ -122,18 +122,17 @@ def _hooks(unit: TextFile, package: Package) -> tuple[Iterator[textmap.Source], 
 
 def sources(unit: TextFile, package: Package) -> Iterator[textmap.Source]:
     """The command strings of `unit` as `Source`s, in the order of the file; nothing for a file that is neither a `package.json` nor
-    holds `hooks`, nor for a path under `node_modules`. Linear in the text; the scan's meter weighs every file it parses."""
+    holds `hooks`, nor for the `scripts` of a `package.json` under `node_modules` (hook documents are read wherever they are). Linear in the text; the scan's meter weighs every file it parses."""
     name = _name(unit)
-    if not name.endswith(".json") or _under_node_modules(unit):
+    if not name.endswith(".json"):
         return
     meter = package.meter
-    manifest = name == "package.json"
+    manifest = name == "package.json" and not _under_node_modules(unit)  # a vendored manifest's scripts are no part of the skill
     if not manifest and _HOOKS_HINT.search(unit.text) is None:
         return
     root = _parse(unit, meter)
-    if root is None:  # a file the reader refuses: its strings are read by the floor (a file that is no package and names no hooks has none)
-        if manifest or re.search("hooks", unit.text, re.IGNORECASE):
-            yield from _floor(unit, meter)
+    if root is None:  # a file the reader refuses: every file that passed the gate has its strings read by the floor
+        yield from _floor(unit, meter)
         return
     floor = manifest and not isinstance(root, Obj)
     readings: list[Iterator[textmap.Source]] = []
