@@ -17,8 +17,8 @@ from container_builders import docx, zip_bytes
 from spellwarden_cli import files
 from spellwarden_scan import RuleSet, archive, bytecode, containers, deadline, normalise, package
 from spellwarden_scan.package import ContentLimit, TextLimit
-from spellwarden_scan.rules import (environment, growth_skl_041, growth_skl_042, package_sources, sends, textlink, textmap, textparse,
-                                    textread)
+from spellwarden_scan.rules import (environment, growth_skl_041, growth_skl_042, json_commands, package_sources, sends, textlink,
+                                    textmap, textparse, textread)
 from spellwarden_scan.scan import scan_skill_package
 
 RULES = RuleSet.baseline()
@@ -96,6 +96,8 @@ CAPS = {
                                                                     "cp.spawn('env').stdout.pipe(s);\n"}, "SW-SKL-039"),
 }
 NOT_CAPS = {
+    ("json_commands", "FILE_MAX"): "the package reader's text limit restated (10 MiB): a larger file is `unreadable` before it reaches this "
+                                   "reader, and a file the bounded reader refuses is read by the floor (spec 5.4)",
     ("bytecode", "HEADER_SIZE"): "the size of a CPython 3.7+ cache header (format)",
     ("bytecode", "MIN_STRING"): "the names test's shortest string (spec 7.6 definition)",
     ("bytecode", "EVIDENCE_ITEMS"): "how many names the evidence quotes (evidence only)",
@@ -183,7 +185,8 @@ NOT_CAPS = {
 MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,
            "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042, "files": files,
            "normalise": normalise, "deadline": deadline, "textparse": textparse, "textmap": textmap, "textread": textread,
-           "textlink": textlink, "environment": environment, "package_sources": package_sources, "sends": sends}  # verification r7 AA19: where AA1 and AA4 sat
+           "textlink": textlink, "environment": environment, "package_sources": package_sources, "sends": sends,
+           "json_commands": json_commands}  # verification r7 AA19: where AA1 and AA4 sat
 # Verification r5 Y26: the bounds written inline, each with the source text that holds it (a changed bound fails
 # `test_every_inline_bound_is_in_the_table`) and why it is no silent cut: a format or a definition, or a refusal.
 INLINE = {
@@ -228,6 +231,8 @@ INLINE = {
     ("textread", "_JS_ESCAPE = re.compile("): "the escapes of a JavaScript string: `\\u{1 to 6 hex}`, `\\uXXXX`, `\\xXX` (format, ECMAScript)",
     ("textread", "_ANSI_C = re.compile("): "the escapes of a Bash `$'...'` string: one to eight hex digits, one to three octal digits (format, "
         "the Bash manual)",
+    ("json_commands", "\\u[0-9a-fA-F]{4}"): "the JSON escape of a character: four hexadecimal digits (format, RFC 8259); a file that holds "
+        "one may name `hooks` in escapes, so it is parsed",
     ("textread", "return chr(int(octal, 8) % 256)"): "an octal escape wraps at 256 as Bash reads it (format)",
 }
 # the archive reader's limits are built from these constants when the module loads
