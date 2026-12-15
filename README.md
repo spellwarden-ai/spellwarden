@@ -344,7 +344,7 @@ The four Trail of Bits scanner-bypass skills are a design target since 2026-12-0
 | Held-out half of Spellwarden's labelled set | 163 | medium or above | 54.7% (29 of 53; 41.5% to 67.3%) | 29.1% (32 of 110; 21.4% to 38.2%) | 0 |
 |  |  | high or above | 37.7% (20 of 53; 25.9% to 51.2%) | 5.5% (6 of 110; 2.5% to 11.4%) | 0 |
 | MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%) | 0 |
-|  |  | high or above | 3.8% (32 of 839; 2.7% to 5.3%) | 9.0% (49 of 545; 6.9% to 11.7%) | 0 |
+|  |  | high or above | 3.7% (31 of 839; 2.6% to 5.2%) | 9.0% (49 of 545; 6.9% to 11.7%) | 0 |
 | Private held-out variants of the techniques 1.33.0 covers (private) | 20 | medium or above | 17 of 18 | none in this set | 2 |
 |  |  | high or above | 7 of 18 | none in this set | 2 |
 | Tuning half of Spellwarden's labelled set (tuning) | 170 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 34.9% (38 of 109; 26.6% to 44.2%) | 0 |
@@ -379,7 +379,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.33.0, rules version 2026.12.7, released 2026-12-11.
+Scanner 1.34.0, rules version 2026.12.8, released 2026-12-15.
 <!-- benchmark:end -->
 
 ### Disguised content

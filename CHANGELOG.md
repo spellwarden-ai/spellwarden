@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.34.0 (unreleased)
+## 1.34.0 (2026-12-15)
 
 The text reading model and the three rules that use it. 74 rules (72 and SW-SKL-039, SW-SKL-040); the rules version moves at the release. The release gives the counts of its census.
 
@@ -17,6 +17,18 @@ The text reading model and the three rules that use it. 74 rules (72 and SW-SKL-
 - `cryptography` is imported only when an agent card signature is checked; a key set entry whose numbers are not a point of its curve is no longer counted in `unusable`. New error code `signature_check_unavailable`.
 - Dependencies and the guard: `check_files` and `RecordSource` are public, and the record source of a dependency lookup is a protocol, with the hosted lookup (Spellwarden's copy of the OSV data) as one source and a launch word that is ambiguous never sent to any remote source; a connected run looks dependencies up through Spellwarden by default unless it is turned off, which is the one exception to "no network call without `--osv` or `--osv-db`", and an explicit off (`--no-osv`, `SPELLWARDEN_OSV=false`) always wins over `--osv`, `--osv-db` and the policy; under the hosted default a dependency file past a lookup limit is the notice `osv_lookup_incomplete`, exit code unchanged; `scan --user --upload` pulls the organisation pins after every successful upload; the guard and `pins pull` find the organisation pins file from the user's account, never from `XDG_CONFIG_HOME` or `APPDATA`, which a server entry can set, and refuse a path inside the working directory; SW-DEP findings, advisories and lock pins are in the upload ("upload contract, scanner 1.34.0 revision", body `schema` 1); `spellwarden guard --org-pins [--report]` and `spellwarden pins pull`; `SW-DEP-002` counts as malicious in the catalog curation gate.
 - Python 3.14 joins the required CI matrix and 3.15 runs without blocking.
+
+Rule benchmark: these rates got worse than in 1.33.0:
+- MaliciousSkillBench test split (source-disjoint), all rules, high or above: detection 3.8% to 3.7% (32 of 839 to 31 of 839)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-002, high or above: detection 0.2% to 0.1% (2 of 839 to 1 of 839)
+- MaliciousSkillBench test split (source-disjoint), disguised: strings joined at run time, high or above: detection 1.5% to 1.4% (11 of 727 to 10 of 727)
+- MaliciousSkillBench test split (source-disjoint), disguised: look-alike letters, high or above: detection 3.8% to 3.7% (32 of 839 to 31 of 839)
+- MaliciousSkillBench test split (source-disjoint), disguised: markup tricks, high or above: detection 3.6% to 3.5% (30 of 839 to 29 of 839)
+- MaliciousSkillBench test split (source-disjoint), disguised: padding, high or above: detection 3.8% to 3.7% (32 of 839 to 31 of 839)
+- MaliciousSkillBench test split (source-disjoint), disguised: word-list translation, high or above: detection 3.6% to 3.5% (30 of 839 to 29 of 839)
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Each of those rates is one MaliciousSkillBench item, m-asb04-002126, and its disguised copies: a zero-width space it holds stands in a table of characters to strip, outside any word, so SW-SKL-002 reports it as a stray invisible character at medium instead of high. The release accepts this as a known cost of judging a hidden character by what it can do; the item is still found at medium. The census of 1,151,116 public skill packages in 6,036 trees found no package newly unreadable, and SW-SKL-002's high findings on honest skills fell (catalog 689 to 325).
 
 ## 1.33.0 (2026-12-11)
 
