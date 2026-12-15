@@ -407,7 +407,7 @@ def _first_operand(tool: str, words: list[str | None], start: int = 0) -> int | 
         if kind in ("ambiguous", "unknown"):
             return None
         index += 2 if kind in ("source", "valued") and rest is None else 1
-    return index
+    return min(index, len(words))  # a valued option as the last word (`uv run --with`) has no value: no command is named
 
 
 def _uv_command(words: list[str | None]) -> int | None:
@@ -471,7 +471,7 @@ def _module(words: list[str | None], end: int) -> tuple[int, str | None, int] | 
     `-mX`, `--module X` or `--module=X` among `words[:end]` of `uv run`: the module and the words after it are its own, not uv's. P4: `-m`
     is found in a letter group too (`-qm pip`, `-vmpip`), behind any letter that takes no value of its own (an unknown letter too, add-only)."""
     _plain, valued, source, _lenient = _SHORT["uv"]
-    for index in range(end):
+    for index in range(min(end, len(words))):
         word = words[index]
         if word is None:
             continue

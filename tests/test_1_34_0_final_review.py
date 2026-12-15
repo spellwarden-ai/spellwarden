@@ -128,3 +128,11 @@ def test_F2_one_statement_with_many_commands_or_many_sending_lines_is_read_in_li
     runner does not fail it."""
     small, big = _best(SHAPES[shape](250)), _best(SHAPES[shape](2000))
     assert big / max(small, 1e-3) < 24, f"{shape}: x{big / max(small, 1e-3):.1f} for 8x the lines"
+
+
+# --- census first pass: a valued uv run flag as the last word ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("flag", ["--with", "--python", "-p", "--directory", "--from", "-w", "--project", "--env-file", "--index"])
+def test_a_valued_runner_flag_as_the_last_word_is_read_and_never_raises(flag):
+    found = findings({"scripts/x.sh": f"uv run {flag}\n" + SEND})
+    assert ("scripts/x.sh", 2, "SW-SKL-008", "critical") in found
