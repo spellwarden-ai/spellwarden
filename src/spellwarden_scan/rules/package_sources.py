@@ -749,12 +749,18 @@ def _loose_inner(tool: str, words: list[str | None], start: int) -> tuple[int, s
     return None
 
 
-def _fed(node: Any, resolve: textread.Resolver) -> bool:
+def _unit_of(source: textmap.Source, lang: str, node: Any) -> Any:
+    """`textread.unit_of` through the tree's one parent index and unit memo (spec 6)."""
+    aids = environment.aids_of(source)
+    return textread.unit_of(lang, node, aids.memo, aids.index)
+
+
+def _fed(node: Any, resolve: textread.Resolver, index: dict[int, Any] | None = None) -> bool:
     """Whether a command has input the scanner can see is there: a here-document, an `echo` before it, or a pipeline stage that is not
     the first."""
-    if _piped_content(node, resolve) is not None:
+    if _piped_content(node, resolve, index) is not None:
         return True
-    parent = node.parent
+    parent = textread.up(node, index)
     if parent is not None and parent.type == "pipeline":
         named = [kid for kid in parent.children if kid.is_named and kid.type != "comment"]
         return bool(named) and named[0].start_byte != node.start_byte
@@ -780,14 +786,14 @@ def _echoed(cmd: textread.Cmd) -> tuple[str, bool] | None:
     return " ".join(parts).replace("\\n", "\n"), hole
 
 
-def _piped_content(node: Any, resolve: textread.Resolver) -> tuple[str, bool] | None:
+def _piped_content(node: Any, resolve: textread.Resolver, index: dict[int, Any] | None = None) -> tuple[str, bool] | None:
     """`(text, hole)`: the text a `tee` command receives (its own here-document, the here-document of the pipeline it ends, or the
     output of an `echo` or `printf` just before it) and whether an unresolved word of that echo makes it incomplete; None when the
     input is something else."""
-    parent = node.parent
+    parent = textread.up(node, index)
     if parent is None:
         return None
-    here = parent if parent.type == "redirected_statement" else parent.parent if parent.type == "pipeline" else None
+    here = parent if parent.type == "redirected_statement" else textread.up(parent, index) if parent.type == "pipeline" else None
     if here is not None and here.type == "heredoc_redirect":
         return "\n".join(textread.text(c) for c in here.children if c.type == "heredoc_body"), False
     if here is not None and here.type == "redirected_statement":
@@ -833,10 +839,10 @@ class _Reader:
             return value
 
         headers: dict[int, str] = {}  # a unit's header text, once per unit: a statement holds many commands (review F2a)
-        units: dict = {}
+        aids = environment.aids_of(source)  # spec 6: one parent index and one unit memo for the tree
 
         def header(node: Any) -> str:
-            unit = textread.unit_of("bash", node, units)
+            unit = textread.unit_of("bash", node, aids.memo, aids.index)
             found = headers.get(unit.id)
             if found is None:
                 found = headers[unit.id] = environment.header_text(unit)
@@ -847,7 +853,7 @@ class _Reader:
             text = header(node) if node.type in ("command", "variable_assignment", "declaration_command") else ""
             if node.type == "variable_assignment":
                 name = textread.text(node.child_by_field_name("name")) if node.child_by_field_name("name") is not None else ""
-                parent = node.parent
+                parent = textread.up(node, aids.index)
                 if ENV_SOURCES.match(name) or name.upper() in ENV_INTEGRITY or name.upper() in ("GOFLAGS", *CONFIG_REDIRECTS):
                     held = node.child_by_field_name("value")  # `PIP_INDEX_URL=` has no value child: the empty word
                     value = textread.sh_value(held, resolver(node.start_byte)) if held is not None else ""
@@ -993,7 +999,7 @@ class _Reader:
             value = word.partition("=")[2] if word is not None else None
             why = _env_why(name, value, self.sources, self.accepted, True)
             if why is not None:
-                self.report(source.path, line, environment.header_text(textread.unit_of("bash", node)), why)
+                self.report(source.path, line, environment.header_text(_unit_of(source, "bash", node)), why)
 
     def _opaque(self, source: textmap.Source, node: Any, cmd: textread.Cmd, line: int, text: str, resolve: textread.Resolver, *,
                 writes: bool = True) -> None:
@@ -1006,7 +1012,7 @@ class _Reader:
         self._config(source, cmd, [w for w in words if w is not None], line, text)
         operands = [w for w in _spelled(cmd) if w is None or not w.startswith("-")]
         if writes and operands and operands[-1] is not None and _last_segment(operands[-1]).lower() in _DISTINCT \
-                and (len(operands) >= (3 if cmd.unknown else 2) or _fed(node, resolve)):
+                and (len(operands) >= (3 if cmd.unknown else 2) or _fed(node, resolve, environment.aids_of(source).index)):
             self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
     def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
@@ -1083,7 +1089,7 @@ class _Reader:
         targets = [w for w in names if _last_segment(w).lower() in SOURCE_FILES]
         if not targets:
             return
-        piped = _piped_content(node, resolve)
+        piped = _piped_content(node, resolve, environment.aids_of(source).index)
         for target in targets:
             if piped is not None:
                 self._judged(piped[0], piped[1], source.path, line, text, target)
@@ -1176,7 +1182,7 @@ class _Reader:
                 content.append("\n".join(textread.text(c) for c in kid.children if c.type == "heredoc_body"))
         if target is None or target.rstrip("/").rsplit("/", 1)[-1].lower() not in SOURCE_FILES or body is None:
             return
-        shown = environment.header_text(textread.unit_of("bash", node))
+        shown = environment.header_text(_unit_of(source, "bash", node))
         distinct = _last_segment(target).lower() in _DISTINCT
         hole = False
         unread = "package source set from a value the scanner cannot resolve"
@@ -1189,7 +1195,7 @@ class _Reader:
                 hole = echoed[1]
             elif not content and distinct and (cmd is None or cmd.unknown or cmd.name not in (":", "true", "false") or cmd.words):
                 # a command the scanner does not read writes the file (an unresolved name, `curl URL >`): U; `cat SHIPPED >` is read
-                held = self._cat(source, cmd, _fed(body, resolve) or _fed(node, resolve))
+                held = self._cat(source, cmd, _fed(body, resolve, environment.aids_of(source).index) or _fed(node, resolve, environment.aids_of(source).index))
                 if held is None:
                     self.report(source.path, line, shown, unread)
                     return
@@ -1320,8 +1326,8 @@ def _assignments(reader: _Reader, source: textmap.Source) -> None:
         if key is not None and (ENV_SOURCES.match(key) or key.upper() in ENV_INTEGRITY or key.upper() == "GOFLAGS"):
             why = _env_why(key, value, reader.sources, reader.accepted, False)
             if why is not None:
-                reader.report(source.path, source.line(node), environment.header_text(textread.unit_of(
-                    "python" if source.lang == "python" else "javascript", node)), why)
+                reader.report(source.path, source.line(node), environment.header_text(_unit_of(
+                    source, "python" if source.lang == "python" else "javascript", node)), why)
     _writes(reader, source)
     for node, literal in environment.nested_of(source):
         inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), source.meter, via="process", nested=True)
@@ -1466,7 +1472,7 @@ def _writes(reader: _Reader, source: textmap.Source) -> None:
         if name is None or name.lower() not in SOURCE_FILES:
             continue
         text = textread.py_string(content) if lang == "python" else textread.js_string(content)
-        shown = environment.header_text(textread.unit_of(lang, node))
+        shown = environment.header_text(_unit_of(source, lang, node))
         if text is not None:
             reader.content(text, source.path, source.line(node), shown, name)
         elif name.lower() in _DISTINCT:

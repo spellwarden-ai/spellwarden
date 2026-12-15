@@ -130,6 +130,10 @@ class Adapter:
         self._loops: dict[str, list[Any]] | None = None
         self._loop_starts: dict[str, list[int]] = {}
 
+    def unit(self, node: Any) -> Any:
+        """The unit `node` stands in (spec 6: an adapter with a parent index and a unit memo overrides this to climb through them)."""
+        return textread.unit_of(self.lang, node)
+
     def _tick(self) -> None:
         """Reads the scan's clock; a language that has a meter overrides this."""
 
@@ -254,12 +258,11 @@ def resolve(adapter: Adapter, kinds: Iterable[str] | None = None) -> list[Resolu
     A form with a drop, and a names-only form, is resolved at once. A whole or indexed form is linked when a sink is in its unit,
     or a binding of it reaches a sink that uses the bound name, or the function it is passed to uses it in a sink. A form that is
     not linked is resolved when it is bound and every use of the bound name is in a drop position; otherwise it is unproven."""
-    lang = adapter.lang
     wanted = None if kinds is None else frozenset(kinds)
     sinks = [sink for sink in adapter.sinks if wanted is None or sink.kind in wanted]
     by_unit: dict[tuple[int, int], list[Sink]] = {}
     for sink in sinks:
-        unit = textread.unit_of(lang, sink.node)
+        unit = adapter.unit(sink.node)
         by_unit.setdefault((unit.start_byte, unit.end_byte), []).append(sink)
     users: dict[str, list[tuple[int, Sink]]] = defaultdict(list)
     for order, sink in enumerate(sinks):
@@ -277,7 +280,7 @@ def resolve(adapter: Adapter, kinds: Iterable[str] | None = None) -> list[Resolu
         if form.drop is not None:
             result.resolved = True
             continue
-        unit = textread.unit_of(lang, form.node)
+        unit = adapter.unit(form.node)
         for sink in by_unit.get((unit.start_byte, unit.end_byte), ()):
             result.links.append(Link(form, sink, "unit", adapter.narrowing(form, sink)))
         bindings = adapter.bindings_of(form)
