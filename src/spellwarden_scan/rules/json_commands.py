@@ -19,13 +19,16 @@ from spellwarden_scan import agentconfig
 from spellwarden_scan._json import Obj, Refused, load_json
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import SEPARATOR, Package, TextFile
-from spellwarden_scan.rules import textmap
+from spellwarden_scan.rules import environment, textmap
 
 FILE_MAX = 10 * 1024 * 1024  # the package reader's text limit (an over-limit file is `unreadable` before it reaches here)
 LIFECYCLE = frozenset(("preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare", "prepack"))
 _HOOKS_HINT = re.compile(r"hooks|\\u[0-9a-fA-F]{4}", re.IGNORECASE)
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _LABELS = "json_command_labels"
+# the commands the environment reader can read a whole-environment form from (its own list: `environment._FORM_NAMES`), as words
+_FORM_WORD = re.compile(r"\b(?:" + "|".join(sorted(environment._FORM_NAMES)) + r")\b")
+_OTHER_WORD = re.compile(r"\b(?:" + "|".join(sorted(environment._FORM_NAMES - {"env", "printenv"})) + r")\b")  # `env` has the floor's forms
 
 
 def _name(unit: TextFile) -> str:
@@ -78,13 +81,15 @@ def _unit(path: str, text: str, line: int, meter: Meter | None) -> Iterator[text
 
 
 def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
-    """The floor's reading of a file with no tree: each string literal of each line, decoded as JSON says (an invalid escape is kept
-    as written), a text of its own for the floor's loose forms of every language. A string that cannot hold the word `env` once
-    decoded can hold no form of the floor and is not kept."""
+    """The reading of a file with no tree: each string literal of each line, decoded as JSON says (an invalid escape is kept as
+    written). A string that holds `env` (so `printenv`, `environ`, `process.env`) is a text of its own for the floor's loose forms of
+    every language; a string that holds a command of the environment reader's list (`export -p`, `set`, `declare -x`,
+    `compgen -e`) is read as shell by the reader itself, which has the forms of them (an error region falls to its floor). A string
+    that holds none of the words can hold no whole-environment form and is not kept."""
     for number, line in enumerate(unit.lines, start=1):
         if meter is not None:
             meter.tick(len(line) + 1, unit.path)
-        if "env" not in line and "\\" not in line:
+        if "\\" not in line and _FORM_WORD.search(line) is None and "env" not in line:
             continue
         for found in _STRING.finditer(line):
             body = found.group(1)
@@ -95,6 +100,8 @@ def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
                     pass
             if "env" in body:
                 yield textmap.Source(unit.path, "floor", "long", _one_row(body), number, meter, "json")
+            if _OTHER_WORD.search(body):
+                yield from _unit(unit.path, body, number, meter)
 
 
 def _parse(unit: TextFile, meter: Meter | None) -> Any:
