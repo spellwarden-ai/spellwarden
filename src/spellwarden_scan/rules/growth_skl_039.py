@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from spellwarden_scan.evidence import bounded_evidence, fingerprint
+from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import environment, sends, textmap
@@ -33,12 +33,19 @@ FIX = ("Read only the named variables the task needs, and remove the code that p
 def detect(package: Package) -> Iterator[Finding]:
     """One finding for each print, write or unproven occurrence of the whole environment, in file and line order; on a line a
     doubtful reading of a make file reads, one medium finding at most, the strongest, and none under a stronger one (T3)."""
+    shown: dict[str, str] = {}
     for occurrence in textmap.once_per_line(environment.occurrences(package), textmap.doubtful_lines(package)):
         reason = occurrence.reason
         if reason == "E1":
             if occurrence.sink == "send" and sends.ENVIRONMENT_SOURCE_RELEASED:
                 continue  # SW-SKL-008 reports it
             reason = _FOLDED.get(occurrence.sink, "U")
-        evidence = f"reason {reason}: {occurrence.evidence} {occurrence.text}"
+        text = occurrence.text
+        if len(text) > EVIDENCE_MAX:  # a long statement (a heredoc) is masked once, however many of its lines report (as F2b)
+            masked = shown.get(text)
+            if masked is None:
+                masked = shown[text] = bounded_evidence(text)
+            text = masked
+        evidence = f"reason {reason}: {occurrence.evidence} {text}"
         yield Finding(RULE_ID, REASON_SEVERITY[reason], TITLE, Location(occurrence.path, occurrence.line),
                       bounded_evidence(evidence), fingerprint(RULE_ID, occurrence.path, occurrence.text))
