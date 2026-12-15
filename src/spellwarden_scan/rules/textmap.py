@@ -1293,6 +1293,8 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
     yield Source(path, lang, kind, text, first_line, meter, via)
     seen: set[tuple[str, bool]] = {(text, False)}
     readings = [*((part, False) for part in extra), *((part, True) for part in doubtful), *more]
+    certain = {part for part, unsure in readings if not unsure} | {text}
+    readings = [(part, unsure) for part, unsure in readings if not unsure or part not in certain]  # a doubtful text a certain reading also is: its findings are the certain reading's, read once
     spent = 0
     for part, unsure in readings:
         part, long_part = _without_long_lines(part)  # D3: through the long-line floor like the first reading, a long row once

