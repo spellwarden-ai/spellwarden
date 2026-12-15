@@ -51,7 +51,9 @@ README_START, README_END = "<!-- measured-sets:start -->", "<!-- measured-sets:e
 # The rules of this item that are released only with a record that says `measured` (P6-9 spec 8.6).
 PENDING_RULES = ("SW-SKL-038", "SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002",
                  # 1.33.0 (skill recall spec 11.3, owner decision D49): released only with a record that says `measured`
-                 "SW-SKL-041", "SW-SKL-042")
+                 "SW-SKL-041", "SW-SKL-042",
+                 # 1.34.0 (text reading model spec 14.2, 14.4): the two text rules, measured reason by reason
+                 "SW-SKL-039", "SW-SKL-040")
 STATUSES = ("pending", "measured", "verified", "withdrawn")  # `verified`: the rules of STRUCTURAL_RULES only (spec 11.3)
 REASONS = ("g0_failed", "precision_below_bar", "not_assessable")
 WHOLE_FRAME_REASONS = ("precision_below_bar", "not_assessable")  # a set below the band is withdrawn on its split record
@@ -144,6 +146,11 @@ KINDS = ("skill", "command_agent", "instruction", "tool", "mcp-config", "setting
          # file
          "bytecode", "container")
 TUNING_ROUNDS = (1, 2, 3)  # at most three rounds (spec 8.8)
+# Engine 1.34.0 (text reading model spec 14.2): the rules whose split reasons may hold `rounds` 0, with positive and benign 0:
+# no tuning round was run, the tuning half was never labelled; such a record says so in its limits with UNTUNED_LIMIT
+UNTUNED_RULES = ("SW-SKL-039", "SW-SKL-040")
+UNTUNED_LIMIT = ("No tuning round was run: the rule was frozen at the release build before labelling and scored on the held-out "
+                 "half once.")
 _PENDING = {"status", "set", "limits"}
 _SPLIT_ONLY, _WHOLE_ONLY = {"split", "tuning", "holdout"}, {"scored"}
 _MEASURED = {  # by design; recall and the planted catch may be null (an oracle record's recall may not)
@@ -591,8 +598,12 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
     if status == "withdrawn" and block.get("reason") not in REASONS:
         problems.append(f"{where}: reason is not one of {', '.join(REASONS)}")
     tuning = block.get("tuning")
-    if isinstance(tuning, Mapping) and tuning.get("rounds") not in TUNING_ROUNDS:
-        problems.append(f"{where}: tuning.rounds is not one of {', '.join(map(str, TUNING_ROUNDS))}")
+    untuned = isinstance(tuning, Mapping) and tuning.get("rounds") == 0 and rule_id in UNTUNED_RULES
+    if untuned and (tuning.get("positive") != 0 or tuning.get("benign") != 0):
+        problems.append(f"{where}: tuning.rounds 0 means the tuning half was never labelled, so positive and benign are 0")
+    elif isinstance(tuning, Mapping) and not untuned and tuning.get("rounds") not in TUNING_ROUNDS:
+        problems.append(f"{where}: tuning.rounds is not one of {', '.join(map(str, TUNING_ROUNDS))}"
+                        + (" (0 for a rule of UNTUNED_RULES only)" if tuning.get("rounds") == 0 else ""))
     if problems:
         return problems
     g0 = block.get("g0")
@@ -668,6 +679,10 @@ def _reason_record_problems(rule_id: str, record: Mapping, status: str) -> list[
         problems.append(f"{rule_id}: limits is not a list of sentences")
     elif sentence not in limits:
         problems.append(f"{rule_id}: the limits of this record hold the sentence {sentence!r}")
+    elif UNTUNED_LIMIT not in limits and isinstance(record.get("reasons"), Mapping) and any(
+            isinstance(block, Mapping) and isinstance(block.get("tuning"), Mapping) and block["tuning"].get("rounds") == 0
+            for block in record["reasons"].values()):
+        problems.append(f"{rule_id}: a record with a reason of tuning.rounds 0 holds the sentence {UNTUNED_LIMIT!r}")
     for key, pattern in (("frozen_sha256", _SHA256), ("candidate_commit", _COMMIT)):
         if key in record and (not isinstance(record[key], str) or pattern.fullmatch(record[key]) is None):
             problems.append(f"{rule_id}: {key} is not a hash")
