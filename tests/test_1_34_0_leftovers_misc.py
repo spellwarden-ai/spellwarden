@@ -122,6 +122,11 @@ def test_r0_f9_check_measured_reads_the_severity_of_each_reason_of_039_and_040()
     assert sets.R1_FALLBACK == {}  # SW-SKL-040's R reasons were withdrawn (D49)
     engine = bench.engine_reason_severities()
     assert engine["SW-SKL-039"] == growth_skl_039.REASON_SEVERITY and engine["SW-SKL-040"] == growth_skl_040.REASON_SEVERITY
-    for rule_id, reasons in sets.REASON_RULES.items():  # every reason of REASON_RULES has a severity and words
-        assert set(engine[rule_id]) == set(reasons) == set(sets.REASON_WORDS[rule_id]), rule_id
-        assert all(engine[rule_id][reason] in sets.SEVERITIES for reason in reasons), rule_id
+    # every reason of REASON_RULES has words; the engine reports a subset of them (spec 14.2: SW-SKL-039's E1 is withdrawn, its
+    # occurrences reported under U or Us), each at a severity of SEVERITIES, and every floor reason (D60: never withdrawn)
+    for rule_id, reasons in sets.REASON_RULES.items():
+        assert set(reasons) == set(sets.REASON_WORDS[rule_id]), rule_id
+        assert engine[rule_id] and set(engine[rule_id]) <= set(reasons), rule_id
+        assert set(sets.FLOOR_REASONS.get(rule_id, ())) <= set(engine[rule_id]), rule_id
+        assert all(severity in sets.SEVERITIES for severity in engine[rule_id].values()), rule_id
+    assert "E1" not in engine["SW-SKL-039"]

@@ -2212,8 +2212,11 @@ def test_check_measured_reads_the_engines_severity_by_reason(monkeypatch):
     every reason, a mapping gives each; a module or a name that is missing is left out, so `release_problems` refuses."""
     assert set(rb.REASON_TABLES) == set(rb.MEASURED_SETS.REASON_RULES)
     engine = rb.engine_reason_severities()  # the engine's own tables: a rename of a module or a name fails here first
+    # every reason of REASON_RULES but the withdrawn ones: SW-SKL-039's E1 (text reading model spec 14.2), whose occurrences are
+    # reported under U or Us
+    withdrawn = {"SW-SKL-039": {"E1"}}
     assert {rule_id: set(table) for rule_id, table in engine.items()} == {
-        rule_id: set(reasons) for rule_id, reasons in rb.MEASURED_SETS.REASON_RULES.items()}
+        rule_id: set(reasons) - withdrawn.get(rule_id, set()) for rule_id, reasons in rb.MEASURED_SETS.REASON_RULES.items()}
     one = types.ModuleType("fake_rule_one")
     one.SEVERITY = "high"
     many = types.ModuleType("fake_rule_many")

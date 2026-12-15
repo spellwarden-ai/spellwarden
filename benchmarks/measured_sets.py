@@ -27,6 +27,11 @@ labelled units, too few for a precision figure, released only because the owner 
 quoted in `owner_decision` with its date, which names the reason's severity). The rule's `severity` is the worst released
 reason's.
 
+Engine 1.34.0 (text reading model spec 14.2; D60 as amended, D51): the reasons of `FLOOR_REASONS` (U and Us of SW-SKL-039, U of
+SW-SKL-040) are never withdrawn, because D51 says never silent. Below the medium bar, or with fewer than `MIN_LABELLED` labelled
+units, they are `measured` at `low`; at or above it they are medium, never high (`floor_severity`). `low` is the severity of a
+floor reason only.
+
 Run `python benchmarks/measured_sets.py render` to write the README block from the record, and `render --check` to compare."""
 from __future__ import annotations
 
@@ -57,7 +62,7 @@ ORACLE_SEVERITY_WORDS = {"SW-DEP-001": "per advisory", "SW-DEP-002": "critical (
 # Every oracle record says in its limits what its precision is (spec 5.13): agreement with OSV.dev's matcher, not truth.
 ORACLE_LIMIT = "Precision is agreement with OSV.dev's own matcher on the same day, not the correctness of the advisory data."
 VERSIONS = (1, 2)  # of the file; version 2 adds `superseded`
-SEVERITIES = ("medium", "high")
+SEVERITIES = ("low", "medium", "high")  # `low`: a reason of FLOOR_REASONS only (D60)
 MAX_STRING = 300
 G0_UNITS, G0_COMPONENTS = 60, 20  # the count gate of the spec's section 8.1
 WHOLE_FRAME_G0 = (20, 10)  # the least count of a whole-frame set (spec 8.1a): flagged units, components; from 60 and 20 on, split
@@ -79,6 +84,9 @@ REASON_RULES = {
 # D35: when R1p or R1c has fewer than 20 labelled units the two are scored together as R1, and the record holds R1 for both
 R1_FALLBACK: dict[str, tuple[str, tuple[str, ...]]] = {}  # SW-SKL-040's in 1.34.0 (D49)
 STRUCTURAL_RULES = ("SW-SKL-041", "SW-SKL-042")  # measured by a census with an independent oracle (spec 11.3)
+# Engine 1.34.0 (text reading model spec 14.2; D60 as amended, D51 never silent): the reasons that are never withdrawn. Below the
+# medium bar or below MIN_LABELLED labelled units they are measured at low; above it medium, never high.
+FLOOR_REASONS = {"SW-SKL-039": ("U", "Us"), "SW-SKL-040": ("U",)}
 REASON_WORDS = {
     "SW-SKL-039": {"E1": "linked to a print or write", "U": "unproven", "Us": "unproven, in a file that sends"},
     "SW-SKL-040": {"U": "unproven source"},
@@ -102,6 +110,9 @@ SET_WORDS = {
     # engine 1.33.0 (skill recall spec 11.2, 11.3)
     "SW-SKL-041": "compiled Python files of public skill packages, with their packages",
     "SW-SKL-042": "containers and document- or archive-named files of public skill packages",
+    # engine 1.34.0 (text reading model spec 14.1): the frames of the two text rules, unit kind `skill`, one unit a text file
+    "SW-SKL-039": "text files of public skill packages",
+    "SW-SKL-040": "text files of public skill packages",
 }
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -173,7 +184,8 @@ def reason_severity(counts: Mapping) -> str | None:
     """`high`, `medium` or None for the scored units of one reason (skill recall spec 11.2, D11c): high when the share of the
     labelled units that are true by label 1 and `harmful_or_unexplained` by label 2 meets the high bar, `cannot_tell` units left
     out of both its numerator and its denominator; else medium when the share true by label 1 meets the medium bar; None, which
-    withdraws the reason, otherwise and for fewer than `MIN_LABELLED` units labelled true or false."""
+    withdraws the reason, otherwise and for fewer than `MIN_LABELLED` units labelled true or false (a reason of `FLOOR_REASONS`
+    is measured at low instead: `floor_severity`)."""
     labelled = counts["true"] + counts["false"]
     if labelled < MIN_LABELLED:
         return None
@@ -186,10 +198,25 @@ def reason_severity(counts: Mapping) -> str | None:
     return None
 
 
+def floor_severity(counts: Mapping) -> str:
+    """The severity of a reason of `FLOOR_REASONS` (text reading model spec 14.2, D60 as amended): `low` exactly when
+    `reason_severity` gives None (below the medium bar, or fewer than `MIN_LABELLED` labelled units), else medium; never high
+    and never withdrawn."""
+    return "low" if reason_severity(counts) is None else "medium"
+
+
+def is_floor(rule_id: str, reason: str) -> bool:
+    """Whether `reason` of `rule_id` is a floor reason (D60): never withdrawn, measured at low below the medium bar."""
+    return reason in FLOOR_REASONS.get(rule_id, ())
+
+
+_ORDER = ("high", "medium", "low")  # worst first
+
+
 def worst(severities) -> str | None:
-    """The worst of `severities` (high before medium), None for none."""
+    """The worst of `severities` (high, then medium, then low), None for none."""
     found = set(severities)
-    return next((severity for severity in ("high", "medium") if severity in found), None)
+    return next((severity for severity in _ORDER if severity in found), None)
 
 
 def released_reasons(record: Mapping) -> dict[str, Mapping]:
@@ -553,8 +580,14 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
     problems = []
     for name in sorted(set(block) & set(_REASON_SHAPES)):
         problems += _block_problems(where, name, block[name], _REASON_SHAPES[name])
+    floor = is_floor(rule_id, reason)
     if "severity" in block and block["severity"] not in SEVERITIES:
         problems.append(f"{where}: severity is not one of {', '.join(SEVERITIES)}")
+    elif block.get("severity") == "low" and not floor:
+        problems.append(f"{where}: low is the severity of a reason of FLOOR_REASONS only (D60)")
+    if status == "withdrawn" and floor:
+        problems.append(f"{where}: a reason of FLOOR_REASONS is never withdrawn: below the medium bar it is measured at low "
+                        "(D60)")
     if status == "withdrawn" and block.get("reason") not in REASONS:
         problems.append(f"{where}: reason is not one of {', '.join(REASONS)}")
     tuning = block.get("tuning")
@@ -595,7 +628,7 @@ def _reason_problems(rule_id: str, reason: str, block: object) -> list[str]:
         for key, want in zip(("value", "low", "high"), expected, strict=True):
             if abs(block[name][key] - want) > TOLERANCE:
                 problems.append(f"{where}: {name}.{key} is {block[name][key]} and the counts give {want:.3f}")
-    severity = reason_severity(counts)
+    severity = floor_severity(counts) if floor else reason_severity(counts)
     if status == "measured" and severity is None:
         problems.append(f"{where}: the scored units do not meet the bar for medium, so the reason is not released")
     elif status == "measured" and block["severity"] != severity:
@@ -858,7 +891,8 @@ def severity_cell(rule_id: str, record: Mapping) -> str:
             groups.setdefault(block["severity"], []).append(REASON_WORDS[rule_id][name])
     if not groups:
         return top
-    return top + " (" + "; ".join(f"{', '.join(words)}: {severity}" for severity, words in groups.items()) + ")"
+    ordered = sorted(groups.items(), key=lambda item: _ORDER.index(item[0]) if item[0] in _ORDER else len(_ORDER))
+    return top + " (" + "; ".join(f"{', '.join(words)}: {severity}" for severity, words in ordered) + ")"
 
 
 def _verified_text(record: Mapping, found: int) -> str:
@@ -896,7 +930,10 @@ def _reason_line(rule_id: str, record: Mapping, reason: str) -> str:
         decision = record["owner_decision"]
         return (f"{rule_id} reason {label}: {block['severity']}, verified by the owner's decision of {decision['date']}: "
                 f"{_verified_text(record, counts['true'])}.")
-    line = (f"{rule_id} reason {label}: {block['severity']}, precision {_range(block['precision'])}, true and harmful "
+    severity = block["severity"]
+    if severity == "low":  # a floor reason below the medium bar (D60): kept, never withdrawn
+        severity = "low (below the medium bar; this reason is never withdrawn)"
+    line = (f"{rule_id} reason {label}: {severity}, precision {_range(block['precision'])}, true and harmful "
             f"or unexplained {_range(block['harmful'])}, over {counts['flagged']} flagged units scored on the "
             f"{_reason_scope(block)}")
     unsure = counts["cannot_tell"]
