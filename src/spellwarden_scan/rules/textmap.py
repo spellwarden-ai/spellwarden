@@ -15,7 +15,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import SEPARATOR, CodeBlock, Package, TextFile
-from spellwarden_scan.rules import textparse
+from spellwarden_scan.rules import sends, textparse
 
 BASH_EXTENSIONS = (".sh", ".bash", ".zsh", ".ksh", ".command")
 PYTHON_EXTENSIONS = (".py", ".pyw")
@@ -757,11 +757,8 @@ def _computed_assignment(line: str) -> bool:
     return False
 
 
-def _computed(text: str) -> bool:
-    """Whether a make line holds a computed variable name: a `$(`/`${` reference whose name part (its text up to the first space,
-    comma, colon or close outside nested references, after a leading `call`, `value`, `origin`, `flavor` or `eval`) holds a `$`.
-    The lowering cannot link such a reference to an assignment; the line is read by the floor, whose reading needs no link (the line
-    that holds the command is read where it stands). Permissive: a name longer than `NAME_SCAN_CHARS` counts as computed."""
+def _computed_openers(text: str) -> Iterator[int]:
+    """The index of the `$` of each computed reference in `text` (see `_computed`)."""
     for opener in _OPENER.finditer(text):
         start = opener.end()
         word = _FUNCTION.match(text, start)
@@ -775,11 +772,80 @@ def _computed(text: str) -> bool:
         limit = min(len(text), start + NAME_SCAN_CHARS)
         while index < limit and text[index] not in ")} \t,:":
             if text[index] == "$":
-                return True
+                yield opener.start()
+                break
             index += 1
-        if index == limit and limit - start >= NAME_SCAN_CHARS and limit < len(text):
-            return True
-    return False
+        else:
+            if index == limit and limit - start >= NAME_SCAN_CHARS and limit < len(text):
+                yield opener.start()
+
+
+def _computed(text: str) -> bool:
+    """Whether a make line holds a computed variable name: a `$(`/`${` reference whose name part (its text up to the first space,
+    comma, colon or close outside nested references, after a leading `call`, `value`, `origin`, `flavor` or `eval`) holds a `$`.
+    The lowering cannot link such a reference to an assignment; the line is read by the floor, whose reading needs no link (the line
+    that holds the command is read where it stands). Permissive: a name longer than `NAME_SCAN_CHARS` counts as computed."""
+    return next(_computed_openers(text), None) is not None
+
+
+_WHOLE_ENVIRONMENT = re.compile(r"\$\([ \t]*(?:env|printenv|export[ \t]+-p|set|declare[ \t]+-[xp]+|typeset[ \t]+-[xp]+|compgen[ \t]+-e)[ \t]*(?:[|;)&>]|$)")
+_ASSIGNED_ROW = re.compile(r"[ \t;]*[A-Za-z_]\w*=")
+
+
+def _environment_bound(*row_sets: list[str]) -> bool:
+    """Whether some lowered row binds a variable to a command that reads the whole environment (`X := $(shell env)`, `X != printenv`)."""
+    return any(_ASSIGNED_ROW.match(row) and _WHOLE_ENVIRONMENT.search(row) for rows in row_sets for row in rows)
+
+
+_RAW_ENVIRONMENT = re.compile(r"(?:\$[({][ \t]*shell[ \t]+|![ \t]*=[ \t]*)(?:env|printenv|export[ \t]+-p|set|declare[ \t]+-[xp]+|typeset[ \t]+-[xp]+|compgen[ \t]+-e)[ \t]*(?:[|;)}&>]|$)")
+_REFERENCE_SPAN = re.compile(r"\$(?:[({][^(){}]*[)}]|[A-Za-z])")
+
+
+def _binds_through_computed_name(lines: list[str]) -> bool:
+    """Whether the file assigns the whole environment to a computed name (`$(N) := $(shell env)`): which variable that is cannot be
+    told, so any reference may hold it."""
+    return any("$" in line and _RAW_ENVIRONMENT.search(line) and _computed_assignment(_drop_comment(line)) for line in lines)
+
+
+def _holds_environment(line: str) -> str:
+    """A computed make line with each computed reference replaced by `$(env)` (it may name a variable bound to the environment)."""
+    out = []
+    done = 0
+    for start in _computed_openers(line):
+        if start < done:
+            continue  # inside a reference already replaced
+        end = _closing(line, start + 1, _Work(LOWER_WORK))
+        if end < 0:
+            end = len(line) - 1
+        out.append(line[done:start])
+        out.append("$(env)")
+        done = end + 1
+    out.append(line[done:])
+    return "".join(out)
+
+
+def _computed_sends(lines: list[str], anywhere: bool = False) -> list[str]:
+    """Rows of the same number: the first row of each logical line (joined over its backslashes) that holds a computed name and a
+    send, as the line with each computed reference read as `$(env)`; the rest blank. Read as doubtful (a variable the computed name
+    stands for may hold the environment) when the file binds one."""
+    size = len(lines)
+    out = [""] * size
+    row = 0
+    while row < size:
+        last = row
+        parts = [lines[row].rstrip("\r")]
+        while _CONTINUED.search(parts[-1]) and last + 1 < size:
+            parts[-1] = parts[-1].rstrip()[:-1]
+            last += 1
+            parts.append(lines[last].rstrip("\r"))
+        logical = _normalised(_drop_comment(" ".join(part.strip() for part in parts)))
+        if "$" in logical and sends.is_send(logical):
+            if _computed(logical):
+                out[row] = _holds_environment(logical).lstrip("@-+ \t")
+            elif anywhere and _REFERENCE_SPAN.search(logical):  # a computed name on the left: any reference may be the one bound
+                out[row] = _REFERENCE_SPAN.sub("$(env)", logical).lstrip("@-+ \t")
+        row = last + 1
+    return out
 
 
 def _budgeted(total: _Work, job: Callable[[_Work], Any]) -> Any:
@@ -1162,6 +1228,14 @@ def _make_readings(text: str, certain: str, prefix: str, start: int, prefixed: s
         if any(row.strip() for row in calm):
             more.append((_texts(calm), True))
         more.extend((_texts(alone), True) for alone in apart)
+    through = _binds_through_computed_name(lines)
+    if through or _environment_bound(lowered, generic):  # a computed name may stand for a variable bound to the environment: a send holding one is read as one
+        sent = _computed_sends(lines, through)
+        if any(row.strip() for row in sent):
+            calm, apart = _split_open(sent, budget)
+            if any(row.strip() for row in calm):
+                more.append((_texts(calm), True))
+            more.extend((_texts(alone), True) for alone in apart)
     floors = [(first, _floor_text(_texts(lines[first:last + 1]))) for first, last in unread]
     if budget.overflow is not None:  # the open lines past the budget: read by the floor, in the rows of the file
         floors.append((0, _texts(budget.overflow)))
