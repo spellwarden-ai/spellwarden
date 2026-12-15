@@ -1,0 +1,153 @@
+"""Engine 1.35.0 (spec 5.4): command strings in JSON. A string a tool runs as a shell command is text the reading map had no row for:
+every string of a `package.json`'s top-level `scripts` object (npm runs each with a shell; the install-time ones run without anyone
+typing them) and every `command` of every hook of a file that holds `hooks` (an agent runs it when the event fires). Each string is
+one `bash` unit of its own, in a text whose first row is the line of the string's key; a file that does not parse, is too deep, is
+refused by the bounded reader or has a `scripts` that is no object is read by the floor (spec 3.5) string by string, so a form and a
+sink on one line are never silent. A path under `node_modules` is not read (the package reader keeps none, and a vendored
+dependency's scripts are no part of the skill). Add-only (D108): nothing here removes a reading.
+
+`sources(unit, package)` is the one entry point the reading map calls for each text file; `label(package, path, line)` is the
+evidence prefix that says which kind of string a finding was read from."""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from typing import Any
+
+from spellwarden_scan import agentconfig
+from spellwarden_scan._json import Obj, Refused, load_json
+from spellwarden_scan.deadline import Meter
+from spellwarden_scan.package import SEPARATOR, Package, TextFile
+from spellwarden_scan.rules import textmap
+
+FILE_MAX = 10 * 1024 * 1024  # the package reader's text limit (an over-limit file is `unreadable` before it reaches here)
+LIFECYCLE = frozenset(("preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare", "prepack"))
+_HOOKS_HINT = re.compile(r"hooks|\\u[0-9a-fA-F]{4}", re.IGNORECASE)
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_LABELS = "json_command_labels"
+
+
+def _name(unit: TextFile) -> str:
+    return unit.path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
+
+
+def _under_node_modules(unit: TextFile) -> bool:
+    return "node_modules" in unit.path.replace(SEPARATOR, "/").split("/")
+
+
+def _note(package: Package, path: str, line: int, label: str) -> None:
+    held: dict[tuple[str, int], list[str]] = package.shared.setdefault(_LABELS, {})
+    labels = held.setdefault((path, line), [])
+    if label not in labels:
+        labels.append(label)
+
+
+def label(package: Package, path: str, line: int) -> str:
+    """The evidence prefix of a finding on `line` of `path` when that line holds a command string of a JSON file (`npm install-time
+    script postinstall: `, `npm script build: `, `agent hook PreToolUse: `), else the empty string."""
+    held = package.shared.get(_LABELS)
+    labels = held.get((path, line)) if held else None
+    return "; ".join(labels) + ": " if labels else ""
+
+
+def _unit(path: str, text: str, line: int, meter: Meter | None) -> Iterator[textmap.Source]:
+    """One command string as a `bash` unit, through the long-line floor as every other text."""
+    text, long_lines = textmap._without_long_lines(text)
+    yield textmap.Source(path, "bash", "bash", text, line, meter, "json")
+    for row, found in long_lines:
+        yield textmap.Source(path, "floor", "long", found, line + row, meter, "json")
+
+
+def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
+    """The floor's reading of a file with no tree: each string literal of each line, decoded as JSON says (an invalid escape is kept
+    as written), a text of its own for the floor's loose forms of every language. A string that cannot hold the word `env` once
+    decoded can hold no form of the floor and is not kept."""
+    for number, line in enumerate(unit.lines, start=1):
+        if meter is not None:
+            meter.tick(len(line) + 1, unit.path)
+        if "env" not in line and "\\" not in line:
+            continue
+        for found in _STRING.finditer(line):
+            body = found.group(1)
+            if "\\" in body:
+                try:
+                    body = json.loads(f'"{body}"')
+                except ValueError:
+                    pass
+            if "env" in body:
+                yield textmap.Source(unit.path, "floor", "long", body, number, meter, "json")
+
+
+def _parse(unit: TextFile, meter: Meter | None) -> Any:
+    """The bounded reader's tree of the file, None when it refuses it."""
+    if meter is not None:
+        meter.tick(len(unit.text) + 1, unit.path)
+    try:
+        return load_json(unit.text.encode("utf-8", "replace"), strict=False, max_depth=agentconfig.MAX_DEPTH, max_bytes=FILE_MAX)
+    except (Refused, RecursionError):
+        return None
+
+
+def _scripts(unit: TextFile, root: Any, package: Package) -> Iterator[textmap.Source] | None:
+    """The `scripts` strings of a parsed `package.json`, None when `scripts` is present but no object (the floor reads the file)."""
+    scripts = root.get("scripts") if isinstance(root, Obj) else None
+    if scripts is None:
+        return iter(())
+    if not isinstance(scripts, Obj):
+        return None
+
+    def each() -> Iterator[textmap.Source]:
+        for key, value in scripts.items():
+            if not isinstance(value, str):
+                continue
+            line = scripts.lines[key]
+            kind = "npm install-time script" if key in LIFECYCLE else "npm script"
+            _note(package, unit.path, line, f"{kind} {key}")
+            yield from _unit(unit.path, value, line, package.meter)
+    return each()
+
+
+def _hooks(unit: TextFile, package: Package) -> tuple[Iterator[textmap.Source], bool]:
+    """The hook commands of a file that holds `hooks`, and whether the floor must read the file too: the document is refused, or it
+    holds more hooks than the document reader keeps (`agentconfig.MAX_HOOKS`)."""
+    document = agentconfig.parse_document("hooks", unit.path, unit.text.encode("utf-8", "replace"))
+
+    def each() -> Iterator[textmap.Source]:
+        for hook in document.hooks:
+            _note(package, unit.path, hook.line, f"agent hook {hook.event}")
+            yield from _unit(unit.path, hook.command, hook.line, package.meter)
+    return each(), document.error is not None
+
+
+def sources(unit: TextFile, package: Package) -> Iterator[textmap.Source]:
+    """The command strings of `unit` as `Source`s, in the order of the file; nothing for a file that is neither a `package.json` nor
+    holds `hooks`, nor for a path under `node_modules`. Linear in the text; the scan's meter weighs every file it parses."""
+    name = _name(unit)
+    if not name.endswith(".json") or _under_node_modules(unit):
+        return
+    meter = package.meter
+    manifest = name == "package.json"
+    if not manifest and _HOOKS_HINT.search(unit.text) is None:
+        return
+    root = _parse(unit, meter)
+    if root is None:  # a file the reader refuses: its strings are read by the floor (a file that is no package and names no hooks has none)
+        if manifest or re.search("hooks", unit.text, re.IGNORECASE):
+            yield from _floor(unit, meter)
+        return
+    floor = manifest and not isinstance(root, Obj)
+    readings: list[Iterator[textmap.Source]] = []
+    if manifest and isinstance(root, Obj):
+        scripts = _scripts(unit, root, package)
+        if scripts is None:
+            floor = True
+        else:
+            readings.append(scripts)
+    if isinstance(root, Obj) and "hooks" in root:
+        hooks, refused = _hooks(unit, package)
+        readings.append(hooks)
+        floor = floor or refused
+    if floor:
+        yield from _floor(unit, meter)
+    for reading in readings:
+        yield from reading
