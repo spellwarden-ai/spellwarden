@@ -1067,6 +1067,9 @@ def _run_heredocs(rows: list[str], row: int, end: int, rest: str,
     return command, bodies, pos - 1, end == row and len(found) == 1 and _BARE_HEREDOC.fullmatch(command.strip()) is not None
 
 
+_SHELL_RUNNERS = frozenset(("sh", "bash", "dash", "ash", "zsh", "ksh"))
+
+
 def _dockerfile(text: str, heredocs: bool = True, bodies_of: set[int] | None = None, skip: frozenset[int] | set[int] = frozenset()) -> tuple[str, list[tuple[int, list[str]]]]:
     """A Dockerfile's shell as a shell text of the same rows: `RUN` in shell form is its command, `ENV NAME=value` and `ARG
     NAME=default` become `export NAME=value` (an `ENV NAME value` with no `=` too). `RUN` in exec form (`["sh", "-c", "..."]`) is
@@ -1100,7 +1103,8 @@ def _dockerfile(text: str, heredocs: bool = True, bodies_of: set[int] | None = N
                 if not (first.startswith("#!") and shebang_reading(first.rstrip("\r")) != ("bash", "bash")):  # another interpreter's body is no shell script
                     for extra in range(row + 1, last + 1):
                         out[extra] = rows[extra]
-                    if bodies_of is not None:  # only the rows this reading emitted (the script, or the body a shell runner reads): another interpreter's body stays instruction rows of the reading without heredocs
+                    runner = command.split(None, 1)[0].rpartition("/")[2] if command.strip() else ""
+                    if bodies_of is not None and (bare or runner in _SHELL_RUNNERS):  # only rows this reading emitted that a shell reads: a script, or the body of a shell runner; `cat <<EOF`'s body, or another interpreter's, stays instruction rows of the reading without heredocs
                         bodies_of.update(range(row + 1, last + 1))
                 if bare:
                     out[row] = ""
