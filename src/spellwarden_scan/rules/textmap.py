@@ -1096,12 +1096,12 @@ def _dockerfile(text: str, heredocs: bool = True, bodies_of: set[int] | None = N
                 exec_forms.append((row, words))
             elif heredocs is not None:  # spec 5.2: `RUN <<EOF` runs the body as its script; `RUN bash <<EOF` hands it to a shell runner
                 command, bodies, last, bare = heredocs
-                if bodies_of is not None and bare:  # a body handed to a shell runner stays an instruction row of the reading without heredocs
-                    bodies_of.update(range(row + 1, last + 1))
                 first = rows[bodies[0][0]] if bare and bodies[0][0] < bodies[0][1] else ""
                 if not (first.startswith("#!") and shebang_reading(first.rstrip("\r")) != ("bash", "bash")):  # another interpreter's body is no shell script
                     for extra in range(row + 1, last + 1):
                         out[extra] = rows[extra]
+                    if bodies_of is not None and bare:  # only the rows this reading emitted as the script: a body handed to a shell runner, or to another interpreter, stays instruction rows of the reading without heredocs
+                        bodies_of.update(range(row + 1, last + 1))
                 if bare:
                     out[row] = ""
                     out[bodies[0][1]] = ""
