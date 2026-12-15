@@ -2378,8 +2378,14 @@ class ShellAdapter(_Metered, textlink.Adapter):
         for stage in stages:
             cmd = self.command(stage) if stage.type == "command" else None
             if cmd is None or cmd.name not in LINE_KEEPERS or cmd.name in self.shadowed or cmd.wrapper or cmd.unknown \
-                    or self._by_path(stage):
+                    or self._by_path(stage) or any(word is None for word in cmd.words):
                 return False
+            words: list[str] = cmd.words  # type: ignore[assignment]
+            if cmd.name == "sort" and any(w == "-o" or w.startswith("--output") or w.startswith("--files0-from")
+                                          or (w.startswith("-") and not w.startswith("--") and "o" in w[1:]) for w in words):
+                return False  # `sort -o FILE` writes the lines to a file
+            if cmd.name == "uniq" and len([w for w in words if w == "-" or not w.startswith("-")]) > 1:
+                return False  # `uniq IN OUT` writes them to OUT
         return True
 
     def _silent(self, stage: Any) -> bool:

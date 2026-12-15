@@ -71,6 +71,10 @@ def test_F4_a_make_recipe_with_a_quiet_grep_gives_no_finding():
     "env | sed -n 'w /tmp/e' | grep -c x\n",
     "env | perl -ne 'print STDERR $_' | wc -l\n",
     "env | xargs -n1 echo | wc -l\n",
+    "env | sort -o /tmp/e | wc -l\n",   # a line keeper that writes its lines to a file
+    "env | sort -uo /tmp/e | grep -c x\n",
+    "env | sort --output=/tmp/e | wc -l\n",
+    "env | uniq - /tmp/e | wc -l\n",
 ])
 def test_F4_a_stage_on_the_way_or_an_option_the_reader_cannot_place_keeps_the_form(text):
     assert occurrences({"scripts/x.sh": text}) != [], text
