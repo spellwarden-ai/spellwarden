@@ -213,7 +213,8 @@ def _stray_selectors(line: str) -> list[str]:
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.13, T13a, T13b)
-_FENCE_ESCAPE = re.compile("\\s*\u200b(`{3,}|~{3,})")
+# 1.35.0 (spec 8.1): and inside a blockquote, after any run of `>` markers
+_FENCE_ESCAPE = re.compile("(?:\\s*>)*\\s*\u200b(`{3,}|~{3,})")
 _ZERO_WIDTH_SHORT = {"\u200b": "zwsp", "\u200c": "zwnj", "\u200d": "zwj"}
 
 
@@ -441,7 +442,13 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             if not hidden:
                 continue
             fenced = index is not None and number in index.opener
-            if fenced and hidden == ["\u200b"] and _FENCE_ESCAPE.match(text):
+            escape = _FENCE_ESCAPE.match(text) if hidden == ["\u200b"] else None
+            if escape and ">" in text[:escape.start(1)]:
+                # 1.35.0 (spec 8.1): the quote prefix counts only for a fence that opens inside a blockquote, which the one Markdown
+                # reader sees with its quote rule on; inside an unquoted block a `>` is no container
+                quotes = context.markdown_index(package, unit.path, quotes=True)
+                fenced = quotes is not None and number in quotes.quoted and number in quotes.opener
+            if fenced and escape:
                 continue  # T13a: one U+200B before an inner fence keeps it from closing the outer one; it hides nothing
             reported = _reported(classify_hidden(text), error_reading=error_reading)
             if not reported:
