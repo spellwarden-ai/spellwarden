@@ -126,3 +126,29 @@ def test_a_reading_1_34_0_had_is_unchanged(files, path, line):
 def test_goos_and_goarch_name_no_package_source():
     assert _found({"scripts/b.sh": "GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/x ./cmd\n"}) == []
     assert _found(_fence("build:\n\tGOOS=linux GOARCH=amd64 go build -o bin/x ./cmd")) == []
+
+
+# --- security review of 42e2e38: three fail-opens closed --------------------------------------------------------------------------
+
+MIRROR = "https://pkgs.mirror-corp.net"  # no reserved name (`.example` is one): a host that is not accepted
+
+
+def test_a_package_tool_npx_runs_reads_its_own_flags():
+    # npx runs pnpm: the words after it are pnpm's command, read as a runner's tail is (`poetry run pip`, P2)
+    assert ("package.json", 1) in _found(_scripts(f"npx -y pnpm install --registry {MIRROR}"))
+    assert ("package.json", 1) in _found(_scripts(f"pnpx npm config set registry {MIRROR}"))
+
+
+def test_the_floor_of_a_new_reading_keeps_a_package_tool_where_a_command_stands():
+    # `case x in ;` is a region the tree cannot read: the floor reads the line, and pip stands where a command does
+    assert ("build.mk", 2) in _found({"build.mk": f"setup:\n\tcase x in ; pip install --index-url {MIRROR}/simple x\n"})
+
+
+@pytest.mark.parametrize("operator", [":-", "-", ":=", "=", ":+", "+", ":?"])
+def test_an_expansion_with_an_operator_keeps_the_1_34_0_brace_reading(operator):
+    # `${OUT:-$D}` may expand to anything with a dash: read as 1.34.0 read it (toward U); a plain `${OUT}` is no brace group
+    assert ("hooks/hooks.json", 1) in _found(_hook(f'go build -o "${{OUT{operator}$D}}/x-static" ./cmd'))
+
+
+def test_a_plain_expansion_is_no_brace_group():
+    assert _found(_hook('go build -o "${OUT}/x-static" ./cmd')) == []

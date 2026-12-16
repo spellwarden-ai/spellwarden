@@ -668,10 +668,11 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True, alone: bool = False, n
     braced = raw
     while (shorter := re.sub(r"\$\{[^{}]*\}", "", braced)) != braced:
         braced = shorter
+    named = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", "", raw)  # only plain `${NAME}`: `${X:-a-b}` may expand to a dash, read as 1.34.0 did
     # spec 6: for a command of unresolved name, `-I${srcdir}/include` is a compiler's include flag (a capital letter is no source letter
     # of any tool): the `{` of a `${name}` expansion is no brace group. Every other word with an expansion and a `-` stays read toward U.
     include = alone and tool == "any" and re.fullmatch(r"-[A-Z]", pattern) is not None and "{" not in braced
-    grouped_text = braced if new else raw
+    grouped_text = named if new else raw
     if pattern != raw and "{" in grouped_text and "-" in grouped_text and not include:  # C5: a brace group and a `-` in a word the scanner cannot read through (`$E{-q,-i}`,
         return "source", next(flag for flag in flags if flag not in ANY_URL_ONLY), None  # an expansion or a quote): a possible source flag
     if not _GLOB.search(pattern):
@@ -968,6 +969,11 @@ class _Reader:
             return
         args = cmd.args if len(cmd.args) == len(words) else None
         if new and name in ("npx", "pnpx") and (at := _npx_operand(words)) is not None:  # the words after the package it runs are its own
+            inner = textread.base_name(words[at] or "")
+            if _tool(inner, words[at + 1:]) is not None:  # unless it is a package tool: its words are read as a runner's tail (P2)
+                self._handed(source, words, args, at, line, text)
+                self._config(source, textread.Cmd(node, inner, cmd.args[at + 1:], words[at + 1:], cmd.wrapper),
+                             [w for w in words[at + 1:] if w is not None], line, text)
             words, args, plain = words[:at], args[:at] if args is not None else None, [w for w in words[:at] if w is not None]
         self._tool_words(source, name, tool, words, args, line, text)
         self._config(source, cmd, plain, line, text)
@@ -1577,11 +1583,28 @@ _LONG_KEY = re.compile(r"(?i)--(?:index-url|extra-index-url|registry|trusted-hos
 
 def _long(reader: _Reader, source: textmap.Source) -> None:
     """A line too long for a tree (`textmap.LINE_MAX`): a package manager and a source or integrity key on it is reported as an
-    unproven reading (U), never silent (spec 3.4, 3.5). Not in a reading 1.35.0 added (decision 14: the floor alone adds nothing)."""
-    if reader.new(source, source.first_line):
+    unproven reading (U), never silent (spec 3.4, 3.5). In a reading 1.35.0 added only where a package tool stands as a command or a
+    setting the rule lists is assigned (decision 14, `_floor_known`)."""
+    if reader.new(source, source.first_line) and not _floor_known(source.text):
         return
     if _LONG_KEY.search(source.text) and _LONG_FAMILY.search(source.text):
         reader.report(source.path, source.first_line, source.text.strip(), "a line too long for the syntax tree names a package source")
+
+
+# Decision 14: in the floor of a reading 1.35.0 added, a package tool counts where a command stands (the start of the line, after
+# `;`, `&`, `|`, `(`, `$(`, a backtick, `then`, `do`, `else`, a runner such as `sudo` or `exec`, and `NAME=value` words), or a setting
+# the rule lists is assigned; `echo "uv"`, `[ -f uv.lock ]` and a command whose name the scanner cannot resolve are no package tool.
+_FLOOR_COMMAND = re.compile(r"(?:^|[;&|(`]|\$\(|\b(?:then|do|else|elif|if|while|until|sudo|exec|env|command|nohup|time|xargs)\s)\s*"
+                            r"(?:[A-Za-z_]\w*=\S*\s+)*(?:[\w.~/-]*/)?(?:(?:npm|pnpm|yarn|npx|pnpx|pip3?(?:\.\d+)?|pipx|uvx?|poetry|cargo|gem|go|"
+                            r"dotnet|nuget)\b|python(?:3(?:\.\d+)?)?\s+(?:-\S+\s+)*-m\s*pip\b)", re.IGNORECASE)
+_FLOOR_SETTING = re.compile(r"(?i)\b(?:PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|npm_config_registry|NODE_TLS_REJECT_UNAUTHORIZED|"
+                            r"YARN_NPM_REGISTRY_SERVER)\s*=")
+
+
+def _floor_known(logical: str) -> bool:
+    """Decision 14: whether a line the floor of a reading 1.35.0 added reads names a package tool where a command stands, or
+    assigns a setting the rule lists."""
+    return _FLOOR_COMMAND.search(logical) is not None or _FLOOR_SETTING.search(logical) is not None
 
 
 # `-f` is read in the floor only for a tool whose table has it (pip, uv): `poetry export -f` and `pipx install -f` are not sources (P3)
@@ -1632,7 +1655,7 @@ def _region(reader: _Reader, source: textmap.Source, seen: set[int]) -> None:
 
     def judged(logical: str, start: int) -> None:
         line = source.first_line + start
-        if reader.new(source, line):  # decision 14: in a reading 1.35.0 added, the floor of a region alone adds nothing
+        if reader.new(source, line) and not _floor_known(logical):  # decision 14: there a package tool must stand as a command
             return
         if line not in seen and (_LONG_KEY.search(logical) or _region_flag(logical)) and _LONG_FAMILY.search(logical):
             seen.add(line)
