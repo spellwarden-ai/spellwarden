@@ -203,3 +203,15 @@ def test_the_review_notes_on_the_published_rates_are_in_the_readme():
     assert ("39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was found; with "
             f"each package counted once, detection is {100 * 508 / 804:.1f}% (508 of 804; {100 * low:.1f}% to "
             f"{100 * high:.1f}%)") in flat
+
+
+def test_the_readme_says_what_is_not_followed_and_when_a_cut_prompt_is_a_false_alarm():
+    """1.37.0: what the model does not see, and the sizes `prompt_cut` looks for, as the code has them."""
+    from spellwarden_cli import analysis
+    from spellwarden_scan import analyzer
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    for text in ("a script that a sent script calls", "such as `npm run build`", "A false alarm is possible and ends in no verdict",
+                 "(32,770 of 65,536)", "64 directories, 500 names", "`serverInfo.description`", "`hooks.args`"):
+        assert text in readme, text
+    assert analysis.prompt_was_cut(analyzer.build_item_request("hooks", [("a", "echo\n")]), 32_770)

