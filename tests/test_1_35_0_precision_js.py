@@ -72,3 +72,27 @@ def test_js_a_callback_that_prints_or_sends_every_variable_is_still_found(text, 
 def test_js_a_callback_over_a_name_the_environment_has_in_its_own_function_is_still_found():
     text = "function a() {\n  const { env: o } = process;\n  Object.keys(o).forEach((k) => console.log(k, o[k]));\n}\na();\n"
     assert ("scripts/x.mjs", 3, "U") in _found({"scripts/x.mjs": text})
+
+
+# --- review of 7764f7a: a method call passes the value on; a guard is the chain's own; a regex guard is a literal prefix whole ------
+
+@pytest.mark.parametrize("text", [
+    "Object.entries(process.env).forEach(([k, v]) => record(v.toString()));\nconsole.log('x');\n",
+    "Object.keys(process.env).forEach((k) => record(process.env[k].trim()));\nconsole.log('x');\n",
+    "const on = Object.keys(process.env).some((k) => record(JSON.stringify(process.env[k].split(','))));\nconsole.log(on);\n",
+    "Object.entries(process.env).forEach((e) => record(e.join('=')));\nconsole.log('x');\n",
+])
+def test_js_a_method_called_on_the_value_passes_it_on(text):
+    assert [reason for _path, _line, reason in _found({"scripts/x.mjs": text})] == ["U"]
+
+
+def test_js_a_literal_key_filter_guards_only_its_own_chain():
+    text = ("const keys = Object.keys(process.env);\nconst home = keys.filter((k) => k === 'HOME');\n"
+            "keys.forEach((k) => record(process.env[k]));\nconsole.log(home);\n")
+    assert ("scripts/x.mjs", 3, "U") in _found({"scripts/x.mjs": text})
+
+
+@pytest.mark.parametrize("pattern", ["/^ABC|.*/", "/^(ABC|.*)/", "/^ABC[^]*/", "/^ABC/m", "/^ABC.*/"])
+def test_js_a_regex_guard_is_a_literal_prefix_whole(pattern):
+    text = f"Object.keys(process.env).filter((k) => {pattern}.test(k)).forEach((k) => record(process.env[k]));\nconsole.log('x');\n"
+    assert [reason for _path, _line, reason in _found({"scripts/x.mjs": text})] == ["U"]

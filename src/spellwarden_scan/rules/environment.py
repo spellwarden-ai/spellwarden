@@ -1522,10 +1522,12 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
     def _callback_keys(self, calls: list[Any]) -> None:
         """Each callback's parameters, and the names one binding copies them to in its body, are the keys of the environment over
         the callback (`loop_keys`), so a read `process.env[k]` there is the environment read by each key. `calls` are in the order
-        of the chain: a callback after a `filter` that keeps literal keys only is marked so (`_keyed`)."""
-        guarded = False
+        of the chain: a callback whose receiver is the result of a `filter` that keeps literal keys only (or of a `filter` of
+        such a result) is marked so (`_keyed`); a call on any other receiver is not, so each chain has its own guard."""
+        literal: set[int] = set()  # the calls whose result holds literal keys only
         for call in calls:
             method = self._method_of(call)
+            guarded = self._receiver_of(call) in literal
             for function in self._callback_functions(call):
                 self._keyed[function.id] = (function, method, guarded)
                 names = set(self._params_of(function))
@@ -1537,8 +1539,24 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                             and textread.js_identifier(value) in names:
                         names.add(textread.js_identifier(target))
                 self.loop_keys.append((function, frozenset(names)))
-            if method == "filter" and any(self._literal_keys(function) for function in self._callback_functions(call)):
-                guarded = True
+            if method == "filter" and (guarded or any(self._literal_keys(function) for function in self._callback_functions(call))):
+                literal.add(call.id)
+
+    def _receiver_of(self, call: Any) -> int | None:
+        """The id of the node a call of a callback method is made on (`x` of `x.forEach(...)`, the first argument of `Array.from`),
+        through a parenthesis; None for anything else."""
+        function = _field(call, "function")
+        if function is None:
+            return None
+        if function.type == "member_expression":
+            receiver = _field(function, "object")
+        else:
+            arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
+            receiver = arguments[0] if arguments and self.dotted(function) == "Array.from" else None
+        while receiver is not None and receiver.type == "parenthesized_expression" and len(textread.kids(receiver)) == 1:
+            self._tick()
+            receiver = textread.kids(receiver)[0]
+        return receiver.id if receiver is not None else None
 
     def _method_of(self, call: Any) -> str:
         """The name of the callback method a call is (`filter`, `map`, ...), `Array.from`, or the empty string."""
@@ -1596,8 +1614,10 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             return subject.type == "identifier" and textread.js_identifier(subject) in keys and literal is not None and len(literal) >= 3
         if method == "test" and subject.type == "regex":
             pattern = _field(subject, "pattern")
+            flags = _field(subject, "flags")
             return argument.type == "identifier" and textread.js_identifier(argument) in keys and pattern is not None \
-                and LITERAL_PATTERN.match(textread.text(pattern)[:4]) is not None and textread.text(pattern).startswith("^")
+                and textread.text(pattern).startswith("^") and LITERAL_PATTERN.match(textread.text(pattern)) is not None \
+                and (flags is None or set(textread.text(flags)) <= {"i", "u"})  # the whole pattern a literal prefix; no `m`, `g`, `y`
         if method == "includes" and subject.type == "array":
             literals = [textread.js_string(item) for item in textread.kids(subject)]
             return argument.type == "identifier" and textread.js_identifier(argument) in keys and bool(literals) \
@@ -1624,21 +1644,27 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         return False
 
     def _held(self, node: Any, function: Any, returned: bool) -> bool:
-        """Whether the value of `node`, in the body of the callback `function`, stays in it: it is the object of a member (a method
-        of the name, a property: as `named_variable`), a key of another object, an operand of a test (`===`, `!`, `typeof`, the
-        condition of an `if` or `?:`), the value of a statement, or, when `returned`, what the callback returns. The value goes on
-        through a parenthesis, `&&`, `+`, a template, a literal; anything else (a call's argument, an assignment, a declaration, a
-        nested function's return) takes it out. Iterative, one step for each ancestor up to the callback."""
+        """Whether the value of `node`, in the body of the callback `function`, stays in it: it is a key of another object, an
+        operand of a test (`===`, `!`, `typeof`, `/re/.test(v)`, the condition of an `if` or `?:`), the value of a statement, or,
+        when `returned`, what the callback returns. The value goes on through a parenthesis, `&&`, `+`, a template, a literal, a
+        property of it and the result of a method called on it (`v.trim()`); anything else (a call's argument, an assignment, a
+        declaration, a nested function's return) takes it out. Iterative, one step for each ancestor up to the callback."""
         child = node
         for parent in self._ancestors(node):
             self._tick()
+            if parent == child:  # the call a method of the value made, already stepped to
+                continue
             kind = parent.type
             if parent == function:
                 return returned and _field(function, "body") == child  # an expression body is what the callback returns
             if kind in _JS_PASSES:
                 child = parent
             elif kind == "member_expression":
-                return _field(parent, "object") == child
+                if _field(parent, "object") != child:
+                    return False
+                call = self._up(parent)  # `v.trim()`, `v.split(",")`, `v.length`: what comes of the value goes on from here
+                child = call if call is not None and call.type == "call_expression" and _field(call, "function") == parent \
+                    else parent
             elif kind == "subscript_expression":
                 if _field(parent, "index") == child:
                     return self.dotted(_field(parent, "object")) not in JS_ENV  # a key of the environment reads it again
