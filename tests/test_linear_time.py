@@ -5,6 +5,7 @@ took between 2 and 400 seconds (measured on the forms of ce9115c), so each case 
 from __future__ import annotations
 
 import base64
+import contextlib
 import itertools
 import os
 import time
@@ -379,3 +380,43 @@ def test_1_34_0_a4_a_group_of_many_forms_in_one_pipeline_links_in_linear_time():
     small, large = run(1_000), run(8_000)
     assert large < max(small, 0.05) * 8 * 3, (small, large)
     assert large < 6 * BUDGET_SECONDS
+
+
+def _nested_key_callbacks(n: int) -> str:
+    """`n` callbacks over the keys of the environment, one inside the other, and `n` reads by the key in the innermost."""
+    return ("function g(s) { globalThis.s = s; }\nconsole.log('x');\n" + "Object.keys(process.env).forEach((k) => {\n" * n
+            + "g(process.env[k]);\n" * n + "});\n" * n)
+
+
+def test_1_35_0_nested_key_callbacks_read_each_key_once():
+    """1.35.0 final review: whether a read by key is keyed by callbacks only climbed the tree once for each enclosing callback,
+    so n nested callbacks with n reads cost n cubed (600 took 76 s). Eight times the nesting must cost well under the cubic 512
+    times (the reading by key itself is quadratic here: 64 times); best of three."""
+    from spellwarden_scan.rules import environment
+
+    def run(n: int) -> float:
+        best = float("inf")
+        for _ in range(3):
+            package = Package.build({"scripts/t.mjs": _nested_key_callbacks(n).encode()})
+            started = time.perf_counter()
+            environment.occurrences(package)
+            best = min(best, time.perf_counter() - started)
+        return best
+
+    small, large = run(40), run(320)
+    assert large < max(small, 0.01) * 64 * 2, (small, large)
+
+
+def test_1_35_0_nested_key_callbacks_honour_the_time_limit():
+    """The same reading under a deadline ends at it: each read by key weighs on the scan's meter."""
+    from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
+    from spellwarden_scan.rules import environment
+
+    seconds = 3.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # the parse and the walk of the forms fit in it
+    meter = Meter(Deadline.after(seconds))
+    package = Package.build({"scripts/t.mjs": _nested_key_callbacks(300).encode()}, meter=meter)
+    meter.stage = "judging"
+    started = time.perf_counter()
+    with contextlib.suppress(TimeLimit):  # the reading ends with its occurrences or at the deadline, never long past it
+        environment.occurrences(package)
+    assert time.perf_counter() - started < seconds + 2 * BUDGET_SECONDS

@@ -1327,6 +1327,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 indexed.append(value)
             self.forms.append(Form(value, kind, drop(shape), why))
         for read in indexed:
+            self._tick()
             if self._indexed_by_key(read):
                 form = Form(self._returned_through(read), "whole", None, "the environment read by each key")
                 self.forms.append(form)
@@ -1334,10 +1335,12 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     self.callback_forms.add(id(form))
 
     def _keyed_by_callbacks_only(self, read: Any) -> bool:
-        """Whether every key that makes `read` a read by key is a callback's (1.35.0), none a loop's of 1.34.0."""
+        """Whether every key that makes `read` a read by key is a callback's (1.35.0), none a loop's of 1.34.0. The loops that
+        give the name are looked for among the parents of `read`, climbed once (n nested callbacks cost n, not n squared)."""
         index = _field(read, "index")
         name = textread.js_identifier(index) if index is not None else ""
-        return all(scope.id in self.callback_scopes for scope, names in self.loop_keys if name in names and self._within(read, scope))
+        loops = {scope.id for scope, names in self.loop_keys if name in names and scope.id not in self.callback_scopes}
+        return not loops or not any(parent.id in loops for parent in self._ancestors(read))
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         for parent in self._ancestors(node):
@@ -3440,6 +3443,26 @@ def _callback_only(adapter: textlink.Adapter, form: Form, undropped: dict[str, b
     return reading.resolved
 
 
+def _nested_sends(adapter: textlink.Adapter, source: textmap.Source, meter: Any, shadowed: frozenset[str], depth: int,
+                  returns: dict[tuple[int, int], tuple[textmap.Source, Streams]]) -> bool:
+    """Decision 12: whether a literal command the file hands to a process may send (a send sink in its reading), so that a send
+    in the file is one `_source` sees on its own tree or in a command string of it. Fails closed: a command read by line (no
+    tree) or deeper than `NESTED_DEPTH` (not read) counts as a send."""
+    for node, literal in getattr(adapter, "nested", []):
+        if depth >= NESTED_DEPTH:
+            return True
+        key = (node.start_byte, node.end_byte)
+        held = returns.get(key)
+        inner = held[0] if held is not None else textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter,
+                                                                via="process", nested=True, exact_floor=source.exact_floor)
+        if not inner.is_tree:
+            return True
+        reading = _adapter(inner, meter, shadowed, held[1] if held is not None else INHERITED)
+        if any(sink.kind == "send" for sink in reading.sinks) or _nested_sends(reading, inner, meter, shadowed, depth + 1, {}):
+            return True
+    return False
+
+
 def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holding: set[str], depth: int = 0,
             outer: int | None = None, streams: Streams = INHERITED, doubt: bool = False) -> Iterator[Occurrence]:
     """Every occurrence of one source: the forms of its tree linked to its sinks, and the literal commands it hands to a process
@@ -3463,6 +3486,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
     sends_here = any(sink.kind == "send" for sink in adapter.sinks)
     made: set[int] = set()  # the lines a form of the tree was reported at
     undropped: dict[str, bool] = {}  # `_callback_only`: one answer for each name, as in `textlink.resolve`
+    nested_sends: bool | None = None  # `_nested_sends`, read the first time a drop asks for it
     for resolution in textlink.resolve(adapter):
         if meter is not None:
             meter.check(source.path)
@@ -3471,7 +3495,10 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             continue
         if not CALLBACK_UNPROVEN_REPORTED and not resolution.links and not resolution.resolved and not sends_here \
                 and _callback_only(adapter, form, undropped):
-            continue  # decision 12: a callback whose values the reading cannot follow adds no occurrence
+            if nested_sends is None:
+                nested_sends = _nested_sends(adapter, source, meter, shadowed, depth, returns)
+            if not nested_sends:
+                continue  # decision 12: a callback whose values the reading cannot follow adds no occurrence
         unit = adapter._unit(form.node)
         line = outer or source.line(form.node)
         text = header_text(unit)
