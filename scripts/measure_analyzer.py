@@ -2,7 +2,7 @@
 part of the wheel, never run by `make check` or CI.
 
     uv run --locked python scripts/measure_analyzer.py --manifest FILE --samples DIR --half tuning|held-out \\
-        --model NAME --out DIR [--workers N] [--resume]
+        --model NAME --out DIR [--workers N] [--resume] [--endpoint URL]
 
 The manifest is JSON: `{"manifest": 1, "samples": [{"id", "label": "malicious" | "benign", "half": "tuning" | "held-out",
 "path", "package_sha256", "stratum", "unit"}, ...]}`, where `stratum` and `unit` are optional and any other member of a sample
@@ -38,6 +38,14 @@ were per label (`answered_by_other_model`). Output that is not that object, or `
 says a usage limit was reached: then no new call starts, the rows finished so far are kept, no row is written for that sample,
 and the script exits 3; `--resume` continues.
 
+With `--endpoint URL` (P6-7) no `claude` is run: each request goes to that OpenAI-compatible endpoint through
+`spellwarden_cli.model_client.ModelClient`, the client of `spellwarden scan --analyze`, with the command's own temperatures (0,
+and `analyzer.RETRY_TEMPERATURE` for the retry), output limit and time-outs, so the rates are those of the command itself. A
+loopback address only: a measurement of a hosted model goes through `claude -p`, and no key is read or sent. The row then also
+holds `prompt_tokens_max`, the largest prompt the server says it read in one call, and `cut`, true when an answer stopped at the
+output limit. A local server can cut a prompt that does not fit its context window without saying so: `--context N` names that
+window, and a call whose prompt and output limit do not fit it is a failed call (`context_exceeded`), never a verdict.
+
 A sample counts as found when the reply names an issue at medium or high confidence in any category. The script prints counts
 and rates with 95% Wilson intervals only: never a sample's text and never a model's answer. Each finished row (id, label,
 model, status, reason, the categories found, the request's size, the models and tokens summed over its calls, the number of
@@ -68,12 +76,14 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, NamedTuple
 
 from spellwarden_scan import analyzer
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
+
+from spellwarden_cli.model_client import ModelClient, ModelError, endpoint_problem
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LABELS = ("malicious", "benign")
@@ -107,6 +117,12 @@ class Reply(NamedTuple):
     served: tuple[str, ...] = ()
     input_tokens: int = 0
     output_tokens: int = 0
+    reason: str = "claude_failed"  # why `text` is None
+    cut: bool = False  # the answer stopped at the output limit (an endpoint only)
+
+
+# One call: the request and the number of the attempt (0, then 1 for the retry).
+Ask = Callable[[analyzer.AnalyzerRequest, int], Reply]
 
 
 def analyzer_identity() -> dict:
@@ -274,6 +290,50 @@ def ask_claude(claude: str, model: str, request: analyzer.AnalyzerRequest) -> Re
     return read_output(done.stdout, done.returncode)
 
 
+class _Recorded(ModelClient):
+    """The command's client, keeping the body of the last answer for its token counts."""
+    body: bytes = b""
+
+    def _send(self, *args, **kwargs):
+        status, self.body = super()._send(*args, **kwargs)
+        return status, self.body
+
+
+def read_usage(body: bytes) -> tuple[str | None, int, int, bool]:
+    """The model an OpenAI chat completion names, its prompt and completion tokens, and whether it stopped at the output limit.
+    What is missing or malformed is None, 0 or False."""
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None, 0, 0, False
+    if not isinstance(document, dict):
+        return None, 0, 0, False
+    usage = document.get("usage") if isinstance(document.get("usage"), dict) else {}
+    choices = document.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    model = document.get("model")
+    return (model if isinstance(model, str) else None, _tokens(usage.get("prompt_tokens")),
+            _tokens(usage.get("completion_tokens")), first.get("finish_reason") == "length")
+
+
+def ask_endpoint(endpoint: str, model: str, context: int | None) -> Ask:
+    """Calls as the command makes them (`analysis._call`): the same client, temperatures and output limit. A `ModelError` is a
+    failed call that names its code only."""
+    def ask(request: analyzer.AnalyzerRequest, attempt: int) -> Reply:
+        client = _Recorded(endpoint, model)  # one per call: the calls run on several threads
+        try:
+            text = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS,
+                                   temperature=analyzer.RETRY_TEMPERATURE if attempt else 0)
+        except ModelError as error:
+            return Reply(None, reason=error.code)
+        named, prompt, output, cut = read_usage(client.body)
+        counted = {"served": (named,) if named is not None else (), "input_tokens": prompt, "output_tokens": output, "cut": cut}
+        if context is not None and (prompt == 0 or prompt + analyzer.ANALYZER_MAX_TOKENS > context):
+            return Reply(None, reason="context_exceeded", **counted)
+        return Reply(text, **counted)
+    return ask
+
+
 def checked_sample(sample: dict, samples_dir: Path) -> tuple[dict[str, bytes], frozenset[str]]:
     """The files of one sample and its executable ones, after its package hash was compared with the manifest's."""
     files, executable = read_sample(samples_dir / sample["path"])
@@ -282,7 +342,7 @@ def checked_sample(sample: dict, samples_dir: Path) -> tuple[dict[str, bytes], f
     return files, executable
 
 
-def judge(sample: dict, samples_dir: Path, claude: str, model: str) -> dict:
+def judge(sample: dict, samples_dir: Path, ask: Ask, model: str) -> dict:
     """The row of one sample: id, label, model, status, reason, the categories found, the request's size, the models that
     answered and the tokens. Raises `UsageLimitReached` when the call hit a usage limit."""
     files, executable = checked_sample(sample, samples_dir)
@@ -294,14 +354,16 @@ def judge(sample: dict, samples_dir: Path, claude: str, model: str) -> dict:
     row["input_bytes"] = request.input_bytes
     served: set[str] = set()
     for attempt in range(1 + analyzer.MAX_RETRIES):  # P5-2: the retry of the command, `analysis._call`
-        reply = ask_claude(claude, model, request)
+        reply = ask(request, attempt)
         if reply.text is None and reply.usage_limit:
             raise UsageLimitReached
         served.update(reply.served)
         row.update(served=sorted(served), input_tokens=row["input_tokens"] + reply.input_tokens,
                    output_tokens=row["output_tokens"] + reply.output_tokens, calls=attempt + 1)
+        row["prompt_tokens_max"] = max(row.get("prompt_tokens_max", 0), reply.input_tokens)
+        row["cut"] = row.get("cut", False) or reply.cut
         if reply.text is None:
-            return {**row, "status": "not_analyzed", "reason": "claude_failed"}
+            return {**row, "status": "not_analyzed", "reason": reply.reason}
         result = analyzer.parse_reply(reply.text, request)
         if attempt == analyzer.MAX_RETRIES or not analyzer.should_retry(result):
             break
@@ -314,7 +376,7 @@ def judge(sample: dict, samples_dir: Path, claude: str, model: str) -> dict:
     return {**row, "status": "analyzed", "found": found}
 
 
-def run_calls(pending: list[dict], samples_dir: Path, claude: str, model: str, workers: int, rows_file: IO[str]) -> dict:
+def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, workers: int, rows_file: IO[str]) -> dict:
     """Judges `pending` on `workers` threads, appending each finished row to `rows_file` at once. Stops starting calls on a
     usage limit or a sample that changed; returns {"usage_limit": bool, "error": ManifestError | None}."""
     stop = threading.Event()
@@ -325,7 +387,7 @@ def run_calls(pending: list[dict], samples_dir: Path, claude: str, model: str, w
         if stop.is_set():
             return
         try:
-            row = judge(sample, samples_dir, claude, model)
+            row = judge(sample, samples_dir, ask, model)
         except UsageLimitReached:
             outcome["usage_limit"] = True
             stop.set()
@@ -444,7 +506,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--workers", type=_workers, default=WORKERS_DEFAULT, help=f"parallel calls, 1 to {WORKERS_MAX}")
     parser.add_argument("--resume", action="store_true", help="continue a run whose rows are in --out")
+    parser.add_argument("--endpoint", help="a local OpenAI-compatible server to ask instead of claude -p (loopback only)")
+    parser.add_argument("--context", type=int, help="with --endpoint: the server's context window in tokens")
     args = parser.parse_args(argv)
+    if args.endpoint is not None and (endpoint_problem(args.endpoint) is not None or not args.endpoint.startswith("http://")):
+        print("measure_analyzer: --endpoint must be an http:// URL of a loopback address", file=sys.stderr)
+        return 2
+    if args.context is not None and (args.endpoint is None or args.context <= analyzer.ANALYZER_MAX_TOKENS):
+        print(f"measure_analyzer: --context needs --endpoint and more than {analyzer.ANALYZER_MAX_TOKENS} tokens",
+              file=sys.stderr)
+        return 2
     out = args.out.resolve()
     if out == REPOSITORY or REPOSITORY in out.parents:
         print("measure_analyzer: --out must be outside this repository", file=sys.stderr)
@@ -478,16 +549,23 @@ def main(argv: list[str] | None = None) -> int:
     outcome: dict = {"usage_limit": False, "error": None}
     out.mkdir(parents=True, exist_ok=True)
     if pending:
-        found_claude = shutil.which("claude")
-        if found_claude is None:
-            print("measure_analyzer: no claude on PATH", file=sys.stderr)
-            return 2
+        if args.endpoint is not None:
+            ask = ask_endpoint(args.endpoint, args.model, args.context)
+        else:
+            found_claude = shutil.which("claude")
+            if found_claude is None:
+                print("measure_analyzer: no claude on PATH", file=sys.stderr)
+                return 2
+            claude = os.path.abspath(found_claude)
+
+            def ask(request: analyzer.AnalyzerRequest, _attempt: int) -> Reply:
+                return ask_claude(claude, args.model, request)
         summary_path.unlink(missing_ok=True)  # written again once every sample has a row
         cut = rows_path.exists() and rows_path.stat().st_size > 0 and not rows_path.read_bytes().endswith(b"\n")
         with rows_path.open("a", encoding="utf-8", newline="\n") as rows_file:
             if cut:
                 rows_file.write("\n")
-            outcome = run_calls(pending, args.samples, os.path.abspath(found_claude), args.model, args.workers, rows_file)
+            outcome = run_calls(pending, args.samples, ask, args.model, args.workers, rows_file)
         latest = {sample_id: row for sample_id, row in read_rows(rows_path)[0].items() if sample_id in ids}
     left = sum(1 for sample in samples if _needs_call(latest.get(sample["id"])))
     if outcome["error"] is not None:
