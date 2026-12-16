@@ -99,7 +99,9 @@ def test_the_packages_judged_before_the_limit_keep_their_findings(make_repo, tmp
 def test_a_limit_reached_between_two_steps_of_judging_gives_the_form_that_says_so(make_repo, tmp_path, run_cli, monkeypatch):
     """The clock allows the reads of the entry, the file build, the folding and the first rule of one small skill, then reports
     expiry: the error has no file and its stage is `judging`, so 'before this skill was read' would be false."""
-    clock = Clock(expire_after=4)  # `run.scan` reads it for the deadline, the engine for the entry, SKILL.md built, SKILL.md folded
+    # `run.scan` reads it for the deadline, discovery before and after reading the skill (verification r7 AA13), the engine for
+    # the entry, SKILL.md built, SKILL.md folded
+    clock = Clock(expire_after=6)
     monkeypatch.setattr(run, "CLOCK", clock)
     repo = make_repo(tmp_path / "repo", {"skills/a/SKILL.md": RISKY.format(name="a")})
     code, report, _out, err = scan_json(run_cli, repo, None, "--time-limit", "60")

@@ -440,21 +440,34 @@ def corpus_sha256(cases: list[Case]) -> str:
     return digest.hexdigest()
 
 
+_GUARDED_ROLES = {"test": "a test set", "target": "a design target, whose text is not copied"}
+
+
+def guarded_hashes(manifest: dict) -> dict[str, str]:
+    """The sha256 of every file of `TEST_SET_MIN_BYTES` or more of an item of a guarded set, with the set's role: `test` (a test
+    set, never opened in rule work) or `target` (engine 1.33.0, skill recall spec 11.1, D1: a design target such as the Trail of
+    Bits skills, opened for the rules but never copied, D2). An item of a private set (R3-7) holds package hashes only: no file of
+    it can be compared here. Raises `KeyError`, `TypeError` or `ValueError` on a manifest of another shape."""
+    roles = {name: value["role"] for name, value in manifest["sets"].items() if value["role"] in _GUARDED_ROLES}
+    return {file["sha256"]: roles[item["set"]] for item in manifest["items"] if item["set"] in roles for root in item["roots"]
+            if "files" in root for file in root["files"] if file["bytes"] >= TEST_SET_MIN_BYTES}
+
+
 def manifest_duplicates(files: dict[str, bytes], manifest_path: Path) -> list[str]:
-    """The files of the sample that equal, byte for byte, a file of an item of a set whose role is `test` in the benchmark's
-    manifest (only files of `TEST_SET_MIN_BYTES` or more are compared). The manifest holds hashes and sizes and no text, so this
-    opens no test-set sample; a problem names the sample's path and nothing of the set. Raises `CorpusError` when the manifest
-    cannot be read."""
+    """The files of the sample that equal, byte for byte, a file of an item of a set whose role is `test` or `target` in the
+    benchmark's manifest (only files of `TEST_SET_MIN_BYTES` or more are compared). The manifest holds hashes and sizes and no
+    text, so this opens no test-set sample; a problem names the sample's path and nothing of the set. Raises `CorpusError` when
+    the manifest cannot be read."""
     try:
-        manifest = json.loads(Path(manifest_path).read_bytes().decode("utf-8"))
-        test_sets = {name for name, value in manifest["sets"].items() if value["role"] == "test"}
-        hashes = {file["sha256"] for item in manifest["items"] if item["set"] in test_sets for root in item["roots"]
-                  for file in root["files"] if file["bytes"] >= TEST_SET_MIN_BYTES}
+        hashes = guarded_hashes(json.loads(Path(manifest_path).read_bytes().decode("utf-8")))
     except (OSError, ValueError, KeyError, TypeError):
         raise CorpusError(f"{Path(manifest_path).name} cannot be read as the benchmark's manifest") from None
-    return [f"{shown(path)}: the file equals a file of a set that the benchmark keeps as a test set"
-            for path, data in sorted(files.items())
-            if len(data) >= TEST_SET_MIN_BYTES and hashlib.sha256(data).hexdigest() in hashes]
+    found = []
+    for path, data in sorted(files.items()):
+        role = hashes.get(hashlib.sha256(data).hexdigest()) if len(data) >= TEST_SET_MIN_BYTES else None
+        if role is not None:
+            found.append(f"{shown(path)}: the file equals a file of a set that the benchmark keeps as {_GUARDED_ROLES[role]}")
+    return found
 
 
 # --- the text of an issue form ---------------------------------------------------------------------------------------------

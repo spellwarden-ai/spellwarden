@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from golden_1_29_0 import CHANGED_FIXTURES
+from golden_1_34_0 import strip_class_words
 from golden_record import GOLDEN, entries, render
 
 from spellwarden_scan.rules import RuleSet
@@ -32,7 +33,7 @@ def test_every_existing_fixture_finding_is_byte_identical_to_the_0_2_0_record():
     """1.29.0 (false-positives spec 8): but for the fixtures of `golden_1_29_0.CHANGED_FIXTURES`, which differ, each for the unit it
     names, and whose findings tests/test_fixture_coverage.py holds."""
     recorded = json.loads(GOLDEN.read_text())
-    live = entries(exclude_rules=EXCLUDED)
+    live = [{**row, "evidence": strip_class_words(row["evidence"])} for row in entries(exclude_rules=EXCLUDED)]  # 1.34.0, spec 7.1
     changed = {f"skills/{key}" for key in CHANGED_FIXTURES}
     assert [row for row in live if row["fixture"] not in changed] == [row for row in recorded if row["fixture"] not in changed]
     differing = {fixture for fixture in changed

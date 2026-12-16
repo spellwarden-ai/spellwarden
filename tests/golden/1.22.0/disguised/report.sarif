@@ -162,7 +162,7 @@
             "description_lint": true
           },
           "ruleId": "SW-LINT-002",
-          "ruleIndex": 71
+          "ruleIndex": 73
         },
         {
           "level": "note",
@@ -185,7 +185,7 @@
             "description_lint": true
           },
           "ruleId": "SW-LINT-003",
-          "ruleIndex": 72
+          "ruleIndex": 74
         }
       ],
       "tool": {
@@ -1913,6 +1913,62 @@
               },
               "shortDescription": {
                 "text": "Executable downloaded from a moving reference and run without an integrity check"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "help": {
+                "markdown": "Delete the compiled Python files and every \\_\\_pycache\\_\\_ folder from the package, and ship the source, so that Python compiles code a reviewer can read.\n\n[How to fix SW-SKL-041](https://spellwarden.ai/docs/rules/sw-skl-041?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
+                "text": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read."
+              },
+              "helpUri": "https://spellwarden.ai/docs/rules/sw-skl-041?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+              "id": "SW-SKL-041",
+              "name": "PythonBytecodeThatCanRunInsteadOfOrWithoutTheShippedSource",
+              "properties": {
+                "security-severity": "8.0",
+                "tags": [
+                  "security",
+                  "ASI04",
+                  "SR-3",
+                  "SI-7",
+                  "AML.T0011.001",
+                  "AML.T0074",
+                  "AST01",
+                  "AST02"
+                ]
+              },
+              "shortDescription": {
+                "text": "Python bytecode that can run instead of, or without, the shipped source"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "help": {
+                "markdown": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.\n\n[How to fix SW-SKL-042](https://spellwarden.ai/docs/rules/sw-skl-042?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
+                "text": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document."
+              },
+              "helpUri": "https://spellwarden.ai/docs/rules/sw-skl-042?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+              "id": "SW-SKL-042",
+              "name": "ArchiveDisguisedAsAnotherFileOrHiddenOrADocumentCarryingAScript",
+              "properties": {
+                "security-severity": "8.0",
+                "tags": [
+                  "security",
+                  "ASI04",
+                  "SR-3",
+                  "SI-3",
+                  "AML.T0074",
+                  "AML.T0011.001",
+                  "AST01",
+                  "AST02"
+                ]
+              },
+              "shortDescription": {
+                "text": "Archive disguised as another file or hidden, or a document carrying a script"
               }
             },
             {

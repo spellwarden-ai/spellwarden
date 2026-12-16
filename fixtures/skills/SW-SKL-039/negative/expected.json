@@ -1,0 +1,14 @@
+{
+ "findings": [],
+ "drops": [
+  "named_variable",
+  "keys_only",
+  "child_env",
+  "template_substitute",
+  "literal_key_guard",
+  "runner_env",
+  "literal_filter",
+  "to_null",
+  "quiet_stage"
+ ]
+}

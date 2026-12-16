@@ -20,7 +20,7 @@ def settings(root, *, flags: Flags | None = None, env=None, config: str | None =
 
 
 def test_osv_is_off_by_default_and_flag_beats_environment_beats_file(tmp_path):
-    assert (settings(tmp_path).osv, settings(tmp_path).osv_db) == (False, None)
+    assert (settings(tmp_path).osv, settings(tmp_path).osv_db) == (None, None)  # 1.34.0: three-valued, None when nothing says
     assert settings(tmp_path, config="version: 1\nosv: true\n").osv is True
     assert settings(tmp_path, env={"SPELLWARDEN_OSV": "false"}).osv is False
     assert settings(tmp_path, flags=Flags(osv=False), env={"SPELLWARDEN_OSV": "true"}).osv is False

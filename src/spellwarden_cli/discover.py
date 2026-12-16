@@ -5,6 +5,7 @@ file). Only skill packages and configuration documents are read (plan P12)."""
 from __future__ import annotations
 
 import bisect
+import functools
 import ntpath
 import os
 import posixpath
@@ -18,6 +19,7 @@ from spellwarden_scan import parse_agent_card
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.agentconfig import MAX_PLUGINS, ConfigDocument, parse_document, reference_kind
 from spellwarden_scan.archive import DEFAULT_LIMITS
+from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.codeservers import is_candidate as _code_candidate
 from spellwarden_scan.deadline import Deadline
 # The skill-file rule and the folding of names live in the engine (O3 plan P52): the gate's package identity and this
@@ -31,7 +33,7 @@ from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_va
 from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import framework_code, instruction_files, manifest_files, paths, userdocs
-from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet
+from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
 SKILL_FILE = "SKILL.md"
@@ -75,6 +77,10 @@ class Item:
     # Written only when set, so a repository report is byte-identical to 1.13.0's.
     clients: tuple[str, ...] = ()
     scope: str | None = None
+    # 1.33.0 (skill recall spec 10.6): skills only, the files of the package that are on disk (R-SHIP) and the files the listing
+    # of 1.32.0 did not list (judged, never hashed). Written only when not zero, so every other report is as 1.32.0 wrote it.
+    on_disk: int = 0
+    unlisted: int = 0
 
     def to_dict(self) -> dict:
         data = {"kind": self.kind, "path": self.path, "name": self.name, "plugin": self.plugin}
@@ -84,6 +90,10 @@ class Item:
             data["clients"] = list(self.clients)
         if self.scope is not None:
             data["scope"] = self.scope
+        if self.on_disk:
+            data["on_disk"] = self.on_disk
+        if self.unlisted:
+            data["unlisted"] = self.unlisted
         return data
 
 
@@ -111,6 +121,14 @@ class SkillPackage:
     # 1.30.1 (engine 1.30.1 spec 5.1.4): for each accepted directory link of `links`, the directory of the file set it names,
     # both scan-root paths (`_Resolution.directory`); `skill_identity.skill_hashes` folds them into the identity
     directories: dict[str, str] = field(default_factory=dict, hash=False)
+    # 1.33.0 (skill recall spec 7.9, 10.6): the `.pyc` files the listing of 1.32.0 did not list (`FileSet.caches`), judged by the
+    # engine and never hashed: not in `files`, so the lock, the identity and the connected gate read what they read in 1.32.0.
+    # `on_disk`: the paths of `files` and `caches` that are on disk (spec 3, R-SHIP)
+    caches: dict[str, bytes] = field(default_factory=dict, hash=False)
+    on_disk: frozenset[str] = frozenset()
+    # 1.33.0 (owner decision D42): the modification time on disk, whole seconds, of the source of each on-disk cache
+    # (`files.source_times`), handed to the engine as `source_times`
+    source_times: dict[str, int] = field(default_factory=dict, hash=False)
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""
@@ -121,6 +139,10 @@ class SkillPackage:
         if self.variant is None:
             return self.files
         return {self.engine_key() if path == self.variant else path: content for path, content in self.files.items()}
+
+    def judged_files(self) -> dict[str, bytes]:
+        """1.33.0: what `scan_skill_package` judges: `engine_files()` and the unlisted caches (passed as `unlisted`)."""
+        return {**self.engine_files(), **self.caches}
 
     def engine_executable(self) -> frozenset[str]:
         if self.variant is None or self.variant not in self.executable:
@@ -1289,7 +1311,7 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
              instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
-             dependencies: bool = False) -> Discovery:
+             dependencies: bool = False, lookup_chosen_by_server: bool = False) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
@@ -1297,7 +1319,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     its files are instruction files under the link's path; without it, such a link is the notice `symlink_skipped`, as on
     1.19.0. Since 1.31.0 the MCP servers declared in framework code are read too (`framework_code`, always on); `deadline` is the
     scan's `--time-limit`, read before each framework source file. `dependencies` (1.31.0, a scan with `--osv` or `--osv-db`)
-    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`)."""
+    reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`).
+    `lookup_chosen_by_server` (1.34.0, spec 24, D83 extended): the lookup is the hosted default no option of the user's chose, so
+    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1356,7 +1380,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         manifest = builder.documents.get(_join(directory, ".claude-plugin/plugin.json"))
         if manifest is not None:
             _follow_references(builder, manifest, "" if directory == "." else directory, name)
-    skills = _skills(builder, plugin_dirs)
+    skills = _skills(builder, plugin_dirs, deadline)
     # A local plugin whose directory holds no file of the set is listed and locked by its source only; one over the
     # package limits is an item error and is not read whole, like a skill (r0:F8).
     dirs: list[PluginDir] = []
@@ -1412,9 +1436,18 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                                         links=tuple(builder.links))
                  if dependencies
                  else manifest_files.ManifestCollection())
-    builder.errors.extend(manifests.errors)
+    oversize = manifests.oversize
+    if lookup_chosen_by_server:  # spec 24 (D83 extended, r0:F8): a lookup limit is a notice of the remote tier
+        builder.notices.extend(manifest_files.remote_tier(error) for error in manifests.errors if manifest_files.is_limit(error))
+        builder.errors.extend(error for error in manifests.errors if not manifest_files.is_limit(error))
+        builder.notices.extend(manifest_files.remote_tier(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not "
+                                                                 "looked up, so the scan is incomplete"))
+                               for path in sorted(oversize))
+        oversize = frozenset()  # not agent content for being a manifest: whatever else it is decides
+    else:
+        builder.errors.extend(manifests.errors)
     unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions,
-                             frozenset(code.projects), manifests.oversize)
+                             frozenset(code.projects), oversize)
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
@@ -1440,10 +1473,17 @@ def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin
     repository holds and the scanner leaves unread makes the scan incomplete (exit 2), and `exclude` is the way out. Any other
     file is the notice `file_too_large`, as before. Since 1.31.0 a candidate source file of a framework project
     (`framework_projects`) is agent content too, and so is a dependency manifest of a scan with a lookup option (`manifests`).
-    Returns whether one was agent content."""
+    Returns whether one was agent content.
+
+    1.34.0 (engine 1.34.0 spec 9, D67): a document over `FILE_MAX` that the listing kept as an entry (`FileEntry.document`) is
+    read by the skill that owns it, within the bound of its documents (r1:F5); one that no skill owns is what a file over
+    `FILE_MAX` was."""
     listed = frozenset(listed_cards)
     unread = False
-    for path in sorted(builder.too_large):
+    documents = builder.fileset.documents
+    for path in sorted(builder.too_large | documents):
+        if path in documents and _owned_by_a_skill(path, skill_directories):
+            continue
         agent = (_global_kind(path) is not None or _is_skill_file(path) or _owned_by_a_skill(path, skill_directories)
                  or any(_under(path, directory) for directory in plugin_dirs)
                  or (instructions and instruction_files.format_of(path) is not None)
@@ -1807,12 +1847,15 @@ def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], w
     regular = [p for p in candidates if p in builder.paths and inside(p)]
     pending = [p for p in candidates if p in builder.links and p not in builder.paths and inside(p)]
     count = len(regular) + len(pending)
-    size = sum(builder.entries[p].size for p in regular)
-    if _too_large(builder, directory, count, size, what):
+    size = sum(builder.entries[p].size for p in regular if not document_name(p))
+    documents = sum(builder.entries[p].size for p in regular if document_name(p))  # r1:F5: a bound of their own
+    if _too_large(builder, directory, count, size, what, documents):
         return None
     resolved = {link: resolution for link in pending if (resolution := builder.member(link, inside)) is not None}
     targets = {link: r.target for link, r in resolved.items() if r.target is not None}
-    if _too_large(builder, directory, count, size + sum(builder.entries[t].size for t in targets.values()), what):
+    size += sum(builder.entries[t].size for t in targets.values() if not document_name(t))
+    documents += sum(builder.entries[t].size for t in targets.values() if document_name(t))
+    if _too_large(builder, directory, count, size, what, documents):
         return None
     from spellwarden_cli.lockfile import LOCK_PATH  # lockfile imports this module
 
@@ -1839,14 +1882,17 @@ def _link_directories(builder: _Builder, directory: str, inside: Callable[[str],
             if path in builder.directory_links and inside(path)}
 
 
-def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str) -> bool:
+def _too_large(builder: _Builder, directory: str, count: int, size: int, what: str, documents: int = 0) -> bool:
     """A package over the `ArchiveLimits` totals (spec 6.5) is the item error `package_too_large`, judged from
-    the listing's sizes before any member is read."""
-    if count <= DEFAULT_LIMITS.max_files and size <= DEFAULT_LIMITS.max_uncompressed:
+    the listing's sizes before any member is read. Since 1.34.0 (r1:F5, D67 extended) `size` holds the files without a document
+    name and `documents` those with one, which count against `containers.DOCUMENTS_MAX` instead of the 50 MiB."""
+    over = package_over(count, size, documents, DEFAULT_LIMITS.max_files, DEFAULT_LIMITS.max_uncompressed)
+    if over is None:
         return False
-    builder.errors.append(Notice("package_too_large", directory,
-                                 f"{what} of {count} files and {size} bytes is over the limits "
-                                 f"({DEFAULT_LIMITS.max_files} files, {DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"))
+    if not documents:  # the words of 1.33.0 for a package without documents
+        over = f"{count} files and {size} bytes is over the limits ({DEFAULT_LIMITS.max_files} files, " \
+               f"{DEFAULT_LIMITS.max_uncompressed // 2**20} MiB)"
+    builder.errors.append(Notice("package_too_large", directory, f"{what} of {over}"))
     return True
 
 
@@ -1859,20 +1905,80 @@ def _read_all(builder: _Builder, files: list[str]) -> dict[str, bytes]:
     return read
 
 
-def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPackage]:
+def _on_disk_path(root: str, path: str) -> str:
+    return os.path.join(root, *path.split("/"))
+
+
+def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[str, bytes] | None:
+    """1.33.0 (skill recall spec 7.9): the unlisted caches of the skill at `directory` (`FileSet.caches`), outside its nested
+    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, README "Limits").
+    Verification r7 AA13: the caches have package limits of their own (2,000 files, 50 MiB), judged from the listing's sizes
+    before any cache is read: None, with the error `package_too_large`, past them. Their own, not the members' limits shared:
+    a skill that vendors 1,500 Python files and holds their caches stays within the limits it had on 1.32.0."""
+    prefix = "" if directory == "." else directory + "/"
+
+    def mine(path: str) -> bool:
+        return path.startswith(prefix) and not any(path.startswith(root + "/") for root in nested)
+
+    own = [entry for entry in builder.fileset.caches if mine(entry.path)]
+    if own and _too_large(builder, directory, len(own), sum(entry.size for entry in own),
+                          "skill package's set of compiled Python caches, counted apart from its files,"):
+        return None
+    for path in builder.fileset.caches_too_large:
+        if mine(path):
+            builder.errors.append(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is "
+                                                             "incomplete: delete the compiled file, or leave it out with "
+                                                             "`exclude` in .spellwarden/config.yml"))
+    read: dict[str, bytes] = {}
+    for entry in own:
+        # verification r2, V1: a cache reached through a link is judged at the link's path and read from its target
+        content = builder.read(builder.fileset.cache_targets.get(entry.path, entry.path))
+        if content is not None:
+            read[entry.path] = content
+    return read
+
+
+# verification r7 AA13: a skill discovery did not read because the time limit had passed
+_SKILL_TIME = ("the scan's time limit was reached before this skill was read; it was not judged, so the scan is incomplete: "
+               "split the content, leave a file out with `exclude` in .spellwarden/config.yml, or raise --time-limit")
+
+
+def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline | None = None) -> list[SkillPackage]:
+    """The skill packages of the set. Verification r7 AA13: the deadline is read before each skill is read and again after its
+    files and caches are read; a skill not read in time is the item error `time_limit`, as the engine words it."""
     entries = builder.entries
     directories = sorted({posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)})
     packages: list[SkillPackage] = []
     for directory in directories:
+        if deadline is not None and deadline.expired():
+            builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
+            continue
         nested = _nested_roots(builder, directory)
         before = len(builder.errors)
         inside = _inside(directory, list(nested))
         members = _package(builder, directory, inside, "skill package")
         if members is None:
             continue
+        caches = _caches(builder, directory, nested)
+        if caches is None:
+            continue
         files = _read_all(builder, members)
         if len(builder.errors) != before:
             continue  # an unreadable member makes the skill an item error, not a partial scan
+        if deadline is not None and deadline.expired():
+            builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
+            continue
+        # spec 3 (R-SHIP), the table of spec 7.8: in git mode an untracked member and every unlisted cache are on disk; outside
+        # git every file ships, except inside an installed-skill location (D34), where every file is on disk
+        if builder.fileset.git_listed:
+            shipped = {entry.path for entry in builder.fileset.caches if entry.tracked}  # V1: through a tracked link
+            on_disk = frozenset(p for p in caches if p not in shipped) | frozenset(p for p in members if not entries[p].tracked)
+        elif inside_installed(directory, builder.fileset.installed):
+            on_disk = frozenset(members) | frozenset(caches)
+        else:
+            on_disk = frozenset()
+        times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches],
+                             functools.partial(_on_disk_path, builder.fileset.root))
         owners = [d for d in plugin_of_dir if _owns(d, directory)]
         plugin = plugin_of_dir[max(owners, key=lambda d: 0 if d == "." else len(d))] if owners else None
         # the root skill is "." and never the checkout directory's name: a lock and a report must not depend on where
@@ -1884,13 +1990,15 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str]) -> list[SkillPacka
                                      links=_directory_links(builder, directory, inside),
                                      directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
-                                     targets=frozenset(builder.targets[p] for p in members if p in builder.targets)))
+                                     targets=frozenset(builder.targets[p] for p in members if p in builder.targets),
+                                     caches=caches, on_disk=on_disk, source_times=times))
     return packages
 
 
 def _items(builder: _Builder, skills: list[SkillPackage], plugin_items: list[Item],
            code_documents: Sequence[ConfigDocument] = ()) -> list[Item]:
-    items = [Item("skill", skill.path, skill.name, skill.plugin) for skill in skills]
+    items = [Item("skill", skill.path, skill.name, skill.plugin, on_disk=len(skill.on_disk), unlisted=len(skill.caches))
+             for skill in skills]
     items.extend(plugin_items)
     for path, document in builder.documents.items():
         owner = builder.owners.get(path)

@@ -11,9 +11,9 @@ import functools
 import html
 import re
 import unicodedata
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
-FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "spaces")
+FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "replacement", "spaces")
 DECODE_STEPS = ("base64",)
 # Every step built, in the order they apply; `STEPS` is the subset the release ships (spec 6.6), the default of
 # `scan_skill_package(normalise=True)`.
@@ -185,7 +185,35 @@ def _spaces(line: str) -> str:
     return line[:indent] + _RUNS.sub(" ", line[indent:])
 
 
-_FOLDERS = {"entities": _entities, "invisible": visible, "compat": _compat, "lookalike": _lookalike, "spaces": _spaces}
+_REPLACEMENT_RUN = re.compile("\ufffd+")
+
+
+def _replacement(line: str) -> str:
+    """1.34.0 (engine 1.34.0 spec 7.2): every maximal run of U+FFFD, with the spaces and tabs on either side of it, becomes one
+    space (a decoder writes one U+FFFD for each bad byte, so `curl`, two bad bytes and `https://...` read as the words `curl
+    https://...` to a reader that skips the bytes). The leading indentation is kept, as `_spaces` keeps it, and a run that starts
+    the line after its indentation becomes nothing. Linear: each run is found once and the spaces beside it are walked once."""
+    if "\ufffd" not in line:
+        return line
+    indent = _INDENT.match(line).end()
+    kept = [line[:indent]]
+    cursor = indent
+    for run in _REPLACEMENT_RUN.finditer(line, indent):
+        start, end = run.start(), run.end()
+        while start > cursor and line[start - 1] in " \t":
+            start -= 1
+        while end < len(line) and line[end] in " \t":
+            end += 1
+        kept.append(line[cursor:start])
+        if start != indent:
+            kept.append(" ")
+        cursor = end
+    kept.append(line[cursor:])
+    return "".join(kept)
+
+
+_FOLDERS = {"entities": _entities, "invisible": visible, "compat": _compat, "lookalike": _lookalike, "replacement": _replacement,
+            "spaces": _spaces}
 
 
 def fold(line: str, steps: Collection[str] = STEPS) -> str:
@@ -193,6 +221,104 @@ def fold(line: str, steps: Collection[str] = STEPS) -> str:
     the result."""
     for step in FOLD_STEPS:
         if step in steps:
+            line = _FOLDERS[step](line)
+    return line
+
+
+# verification r6 Z13 with verification r7 (AA1, AA4): where a long line may be cut so that each piece folds to exactly its part
+# of the folded line. Either between two ASCII letters where the letter after the cut is followed by a third ASCII letter (so no
+# combining mark composes with it: AA1), or between two U+FFFD (a line of bytes that are not UTF-8 has no ASCII letters: AA4);
+# in both cases with no `&` in the 34 characters before the cut (a character reference is at most 34 characters and holds no
+# space). No step reads across such a cut: neither character is removed, composed or blank, and the word round an ASCII cut
+# holds an ASCII letter on both sides, so the look-alike step folds it alike in the pieces and whole.
+WHOLE_LINE_STEPS = ("replacement", "spaces")
+_CUT = re.compile("(?<=[A-Za-z])(?=[A-Za-z]{2})|(?<=\ufffd)(?=\ufffd)")
+_REFERENCE_REACH = 34
+
+
+def _compat_as(line: str, long: bool) -> str:
+    """`_compat` with its three-times decision given (`long`): `fold_pieces` takes it once for the whole line."""
+    if line.isascii() or unicodedata.is_normalized("NFKC", line):
+        return line
+    if not long:
+        return unicodedata.normalize("NFKC", line)
+    forms = {char: unicodedata.normalize("NFKC", char) for char in set(line)}
+    return "".join(forms[char] if len(forms[char]) <= 3 else char for char in line)
+
+
+def fold_pieces(line: str, steps: Collection[str], size: int, tick: Callable[[int], None]) -> str:
+    """Verification r6 Z13 with verification r7 (AA1, AA4): `fold(line, steps)`, exactly, for a line longer than `size`,
+    folded in pieces of about `size` characters cut where no step reads across the cut (`_CUT`: between two ASCII letters
+    followed by a third, or between two U+FFFD, never within `_REFERENCE_REACH` after an `&`), so a deadline is met within a
+    piece of a long line. `tick` is called while the cut is searched and with each piece's length in each of two passes.
+    The first pass takes `_compat`'s three-times decision once for the whole line (the sum of every character's own NFKC
+    length against three times the line, as `_compat` sees the line: after the steps before it); the second folds each piece
+    with that decision. A line with no place to cut is folded whole (a stated residual: 10 MiB of Cyrillic on one line, say)."""
+    bounds: list[tuple[int, int]] = []
+    start = 0
+    while len(line) - start > size:
+        cut = _CUT.search(line, start + size)
+        while cut is not None:  # AA4: jump past the `&` instead of trying each next place, and read the clock on the way
+            amp = line.rfind("&", max(start, cut.start() - _REFERENCE_REACH), cut.start())
+            if amp < 0:
+                break
+            tick(amp + _REFERENCE_REACH + 1 - cut.start())
+            cut = _CUT.search(line, amp + _REFERENCE_REACH + 1)
+        if cut is None:
+            break
+        bounds.append((start, cut.start()))
+        start = cut.start()
+    bounds.append((start, len(line)))
+    # 1.34.0 (spec 7.2): `replacement` and `spaces` read across a cut (a run of U+FFFD is cut between two of its characters), so
+    # they are left out of the steps of a piece and applied once, to the joined line (`_whole`)
+    steps_of_a_piece = [step for step in steps if step not in WHOLE_LINE_STEPS]
+    if "compat" not in steps:
+        pieces = []
+        for low, high in bounds:
+            pieces.append(fold(line[low:high], steps_of_a_piece))
+            tick(high - low)
+        return _whole(pieces, steps, size, tick)
+    before = [step for step in FOLD_STEPS[:FOLD_STEPS.index("compat")] if step in steps]
+    after = [step for step in FOLD_STEPS[FOLD_STEPS.index("compat") + 1:] if step in steps and step not in WHOLE_LINE_STEPS]
+    heads: list[str] = []
+    total = length = 0
+    widths: dict[str, int] = {}
+    for low, high in bounds:  # pass 1: the steps before `compat`, and `_compat`'s decision for the whole line
+        piece = line[low:high]
+        for step in before:
+            piece = _FOLDERS[step](piece)
+        heads.append(piece)
+        length += len(piece)
+        if piece.isascii():
+            total += len(piece)
+        else:
+            for char in piece:
+                width = widths.get(char)
+                if width is None:
+                    width = widths[char] = len(unicodedata.normalize("NFKC", char))
+                total += width
+        tick((high - low) // 2)
+    long = total > 3 * length
+    pieces = []
+    for (low, high), piece in zip(bounds, heads, strict=True):  # pass 2: each piece folded with that decision
+        piece = _compat_as(piece, long)
+        for step in after:
+            piece = _FOLDERS[step](piece)
+        pieces.append(piece)
+        tick(high - low - (high - low) // 2)
+    return _whole(pieces, steps, size, tick)
+
+
+def _whole(pieces: list[str], steps: Collection[str], size: int, tick: Callable[[int], None]) -> str:
+    """The pieces joined, then the steps of `WHOLE_LINE_STEPS` in the order of `FOLD_STEPS`: one linear pass over the line that
+    ticks the meter by the line's length, in slices of `size` before the pass, so a deadline is looked at as often as in the
+    pieces."""
+    line = "".join(pieces)
+    wanted = [step for step in WHOLE_LINE_STEPS if step in steps]
+    if wanted:
+        for low in range(0, len(line), size):
+            tick(min(size, len(line) - low))
+        for step in wanted:
             line = _FOLDERS[step](line)
     return line
 

@@ -1,0 +1,10 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-042",
+   "severity": "high",
+   "path": ".guide.docx.txt",
+   "line": null
+  }
+ ]
+}

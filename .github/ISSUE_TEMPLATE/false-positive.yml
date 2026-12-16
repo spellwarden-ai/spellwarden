@@ -23,6 +23,8 @@ body:
     attributes:
       value: |
         Until the rule changes, you can accept the finding in the baseline file with a reason and an end date: https://spellwarden.ai/docs/false-positives?utm_source=github&utm_medium=issue-form&utm_campaign=issue-forms
+
+        A false alarm on an exact line of a published skill may end as a reviewed line: after two independent model reviews judge the line harmless, every scanner accepts it by default. https://spellwarden.ai/docs/reviewed-lines?utm_source=github&utm_medium=issue-form&utm_campaign=issue-forms
   - type: input
     id: rule
     attributes:
@@ -88,7 +90,7 @@ body:
     id: source
     attributes:
       label: Public link, if there is one
-      description: No private repositories and no customer content.
+      description: No private repositories and no customer content. When the line comes from a published skill, its public link lets Spellwarden review the exact line.
   - type: input
     id: credit
     attributes:

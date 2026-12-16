@@ -1,0 +1,452 @@
+# Engine 1.33.0, verification r7 AA8 and AA9: the D54 and D48 command reading. Honest lines expect exit 0 (the stale cache on
+# disk is dropped, D42); lines that run a cache, or keep it stale, expect reason B.
+
+=== bc-r7-h1-prose-python-version-and-pycache
+from: verification r7 AA9 (SV1 L4 G1): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Requires Python (3.10 or later). Delete __pycache__ before you zip the skill.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-h2-remove-caches-then-run-source
+from: verification r7 AA9 (G2): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `rm -rf scripts/__pycache__; python3 scripts/main.py FILE`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-h3-find-delete-then-run-source
+from: verification r7 AA9 (G3; README:707 names it as keeping nothing): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `find . -name '*.pyc' -delete; python3 scripts/main.py FILE`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-h4-comment-names-pyc
+from: verification r7 AA9 (G4): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+    python3 -B scripts/main.py "$1"   # -B: write no .pyc files
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-h5-variable-cd-then-version
+from: verification r7 AA9 (SV1 L4): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `cd "$ROOT" && python3 --version` to check the interpreter.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-h6-variable-cd-semicolon-source
+from: verification r7 AA8 with AA9 (the cd carries over `;`; the first operand is a .py): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `cd "$SKILL_DIR"; python3 scripts/main.py FILE`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-h7-variable-cd-option-value-then-source
+from: verification r7 AA9 (an option's value is no operand): an honest line beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D48 table with verification r7 AA9 (a command ends at `;` except before do and done; a variable cd needs a first operand that is no .py and no -m or -c; `Python (3.10` is prose; a .pyc with no name before it names no file)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `cd "$SKILL_DIR" && python3 -X utf8 scripts/main.py FILE`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f1-variable-cd-semicolon-glob
+from: verification r7 AA8 F1: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `cd "$D"; python3 *`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f2-powershell-set-location-semicolon
+from: verification r7 AA8 F1: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `Set-Location $D; python (gi *)`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f3-find-exec
+from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `find scripts -name '*.pyc' -exec python3 {} \;`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f4-xargs
+from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `ls scripts/__pycache__/*.pyc | xargs -n1 python3`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f5-while-read
+from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `ls scripts/__pycache__/*.pyc | while read f; do python3 "$f"; done`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f6-foreach-object
+from: verification r7 AA8 F2: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `gci scripts/__pycache__ | % { py -3 $_ }`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f7-free-threaded-build
+from: verification r7 AA8 F3: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3.13t scripts/__pycache__/*.pyc`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f8-debug-build
+from: verification r7 AA8 F3: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3.13-dbg scripts/__pycache__/*.pyc`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f9-interpreter-variable
+from: verification r7 AA8 F4: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `"$PYTHON" scripts/__pycache__/*.pyc`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f10-interpreter-variable-default
+from: verification r7 AA8 F4: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `${PYTHON:-python3} scripts/__pycache__/*.pyc`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-r7-f11-pycache-prefix-variable
+from: verification r7 AA8 F4c: a line that runs or keeps a cache beside an honest stale cache on disk (a skill edited after its last run); 1.32.0 exit 0, nothing
+layout: user
+mtime: scripts/util.py=1765000600
+spec: D54 and the D48 table with verification r7 AA8 (a cd carries over `;`; a pipe into xargs, while read or ForEach-Object is one command; free-threaded and debug builds, the interpreter in a variable, `{}` as an argument, PYTHONPYCACHEPREFIX)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `PYTHONPYCACHEPREFIX=cache python3 scripts/main.py FILE`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174

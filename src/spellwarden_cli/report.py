@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from spellwarden_scan import (SEVERITY_RANK, A2aScanResult, Finding, McpScanResult, Rule, RuleSet, in_tests_or_fixtures,
                               toolhash)
 from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
-from spellwarden_scan.model import LintNote
+from spellwarden_scan.model import LintNote, Location
 from spellwarden_scan.testfiles import under_test_directory
 
 from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
@@ -43,7 +43,10 @@ ERROR_CODES = (*DOCUMENT_ERRORS, "unsafe_path", "case_collision", "unreadable", 
                "framework_code_limit",
                # 1.31.0 (spec 8.3): more dependency manifests, entries or packages than a lookup reads; an --osv-db directory
                # that holds no database of format 1
-               "dependencies_limit", "osv_db_unusable")
+               "dependencies_limit", "osv_db_unusable",
+               # 1.34.0 (spec 11): a signature that could not be checked (`cryptography` missing), and a source file whose parser
+               # could not be loaded (run 2 of the text reading model)
+               "signature_check_unavailable", "parser_unavailable")
 # The error codes whose message says what to fix (O3 spec 6.9); the Markdown report prints them whole.
 CONNECTED_ERRORS = ERROR_CODES[ERROR_CODES.index("connected_config"):ERROR_CODES.index("registry_check_too_large") + 1]
 NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "symlink_skipped", "file_too_large",
@@ -82,7 +85,15 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "osv_fork_disabled", "osv_lookup_incomplete", "osv_record_unread", "osv_not_looked_up", "osv_db_age",
                 "dependency_findings_not_uploaded",
                 # 1.31.0 (review m5): an entry that starts spellwarden guard in a form the scanner does not read through
-                "guard_not_read")
+                "guard_not_read",
+                # 1.33.0 (skill recall spec 7.4, 8.3a, D41): the engine's notices (`model.ScanNotice`), shown, never a finding
+                "bytecode_not_judged", "archive_members_not_read", "document_text_not_read",
+                # 1.33.0 (verification r6 Z9): a text or script name whose bytes are an image, font, archive or other data file
+                "binary_named_as_text",
+                # 1.33.0 (verification r6, the security review of the patch round): a reading judged whose bytes do not decode
+                "text_read_with_errors",
+                # 1.34.0 (text reading model spec 5): the hosts the `package_sources` setting accepted for SW-SKL-040
+                "package_sources_accepted")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")
@@ -132,6 +143,12 @@ class ReportFinding:
     # 1.27.0's
     in_tests: bool = False
 
+    @property
+    def accepted_by_review(self) -> bool:
+        """Reviewed lines (spec 2026-12-07 section 5.5): accepted by Spellwarden's review (`run.apply_reviewed`), not by the
+        baseline: suppressed, no baseline entry, and the finding carries the reviewed-line mark."""
+        return self.suppressed and self.baseline is None and self.finding.reviewed is not None
+
     def to_dict(self) -> dict:
         entry = {**self.finding.to_dict(), "item": self.item, "suppressed": self.suppressed, "baseline": self.baseline}
         if self.preset_from is not None:
@@ -139,6 +156,16 @@ class ReportFinding:
         if self.in_tests:
             entry["in_tests"] = True
         return entry
+
+
+def member_text(location: Location) -> str:
+    """1.33.0 (skill recall spec 10.5): what a writer prints after a finding's path for a finding inside a container: " (member
+    NAME)" or " (member NAME, line N)"; "" for every other finding, so every other row is written as in 1.32.0. Each writer
+    escapes it as it escapes the path."""
+    if location.member is None:
+        return ""
+    line = f", line {location.member_line}" if location.member_line is not None else ""
+    return f" (member {location.member}{line})"
 
 
 def _in_tests(row: ReportFinding) -> bool:

@@ -20,13 +20,16 @@ ERROR = Notice("time_limit", "skills/setup", MESSAGE)
 
 
 def test_time_limit_follows_staged_unavailable_and_is_in_the_schema_of_the_report():
-    # 1.31.0 appended `framework_code_limit`, `dependencies_limit` and `osv_db_unusable` after it (engine 1.31.0 spec 8.3)
+    # 1.31.0 appended `framework_code_limit`, `dependencies_limit` and `osv_db_unusable` after it (engine 1.31.0 spec 8.3), and
+    # 1.34.0 `signature_check_unavailable` and `parser_unavailable` (engine 1.34.0 spec 11)
     index = ERROR_CODES.index("time_limit")
     assert ERROR_CODES.count("time_limit") == 1 and ERROR_CODES[index - 1] == "staged_unavailable"
-    assert ERROR_CODES[index + 1:] == ("framework_code_limit", "dependencies_limit", "osv_db_unusable")
+    assert ERROR_CODES[index + 1:] == ("framework_code_limit", "dependencies_limit", "osv_db_unusable",
+                                       "signature_check_unavailable", "parser_unavailable")
     schema = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
     codes = schema["$defs"]["error"]["properties"]["code"]["enum"]
-    assert codes[-5:] == ["staged_unavailable", "time_limit", "framework_code_limit", "dependencies_limit", "osv_db_unusable"]
+    assert codes[-7:] == ["staged_unavailable", "time_limit", "framework_code_limit", "dependencies_limit", "osv_db_unusable",
+                          "signature_check_unavailable", "parser_unavailable"]
     assert len(codes) == len(set(codes))
     assert set(ERROR_CODES) <= set(codes)
 

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from golden_fix import without_fix_guidance
 from golden_links import without_links_back
+from golden_new_rules import as_1_33_0
 
 from spellwarden_scan import RuleSet
 
@@ -40,7 +41,7 @@ def _golden(name: str) -> str:
 def test_each_report_is_the_recorded_one(produced, name):
     code, written = produced
     assert code == 1
-    assert without_links_back(name, written[name]) == _golden(name), name
+    assert as_1_33_0(name, without_links_back(name, written[name])) == _golden(name), name
 
 
 def test_every_rule_page_address_is_the_page_with_the_tags_of_its_format(produced):

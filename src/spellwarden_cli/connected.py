@@ -19,6 +19,7 @@ import os
 import posixpath
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -29,9 +30,10 @@ from spellwarden_scan import (RULES_VERSION, OrgRuleBudget, OrgRuleError, PackDo
 from spellwarden_scan import SEVERITY_RANK
 from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
+from spellwarden_scan import pins as tool_pins
 from spellwarden_scan.evidence import mask_credentials
 
-from spellwarden_cli import api, ci, discover, escape, paths, skill_identity
+from spellwarden_cli import api, ci, discover, escape, lockread, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, to_json_dict
@@ -91,6 +93,9 @@ class ConnectedState:
     limits: dict
     client: ApiClient
     scope: str
+    # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5, owner decision O1): the entry ids the organisation declined for this
+    # scan root (the policy answer's `reviewed_declined`); a server before the release sends none
+    reviewed_declined: frozenset[str] = frozenset()
 
 
 def activation(settings: Settings, ctx: CiContext, credentials: Credentials) -> str | None:
@@ -195,6 +200,20 @@ def _bad_answer(what: str) -> ConnectedFail:
     return ConnectedFail("connected_unavailable", f"Connected mode is not available: the policy answer {what}.")
 
 
+REVIEWED_DECLINED_MAX = 1000
+
+
+def _reviewed_declined(value: object) -> frozenset[str]:
+    """1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the answer's `reviewed_declined`, a list of at most 1000 entry ids of
+    the form `RL-NNNN`; anything else is `_bad_answer`."""
+    from spellwarden_scan import reviewed
+
+    if (not isinstance(value, list) or len(value) > REVIEWED_DECLINED_MAX
+            or not all(isinstance(item, str) and reviewed.ID_RE.fullmatch(item) for item in value)):
+        raise _bad_answer(f"has a reviewed_declined that is not a list of at most {REVIEWED_DECLINED_MAX} reviewed-line ids")
+    return frozenset(value)
+
+
 def _strict_bool(value: object, what: str) -> bool:
     if not isinstance(value, bool):
         raise _bad_answer(f"has no boolean {what}")
@@ -205,9 +224,14 @@ def _ci_policy(value: object) -> dict:
     gate = value.get("gate") if isinstance(value, dict) else None
     if not isinstance(gate, dict) or gate.get("scope") not in GATE_SCOPES:
         raise _bad_answer("has no gate posture")
+    from spellwarden_cli import osv_hosted
+
     return {"gate": {"enabled": _strict_bool(gate.get("enabled"), "gate.enabled"), "scope": gate["scope"],
                      "stdio": _strict_bool(gate.get("stdio"), "gate.stdio"),
-                     "plugins": _strict_bool(gate.get("plugins"), "gate.plugins")}}
+                     "plugins": _strict_bool(gate.get("plugins"), "gate.plugins")},
+            # 1.34.0 (engine 1.34.0 spec 12.2, review M14): what the answer says about the 1.34.0 revision of the contract; a
+            # server that sends no `dependencies` member is a 1.33.0 server in everything it adds
+            "revision": osv_hosted.revision_1_34(value)}
 
 
 def _skipped(value: object) -> list[dict]:
@@ -294,6 +318,11 @@ def establish(options: ScanOptions, ctx: CiContext, credentials: Credentials, sc
     params = {"scanner": __version__}
     if options.settings.connected.pack:
         params["pack"] = options.settings.connected.pack
+    if session.credential == "key" and ctx.repository_identity:
+        # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the scan root whose declines apply, named as the registry check
+        # names it; a CI token's scan root is the one it is bound to, so it sends neither
+        params["repository"] = ctx.repository_identity
+        params["scope"] = scope
     try:
         answer = client.get(f"/v1/orgs/{slug}/ci/policy", params)
     except ApiError as error:
@@ -309,13 +338,14 @@ def establish(options: ScanOptions, ctx: CiContext, credentials: Credentials, sc
     limits = _limits(answer.get("limits"))
     policy, document, compiled = _policy(answer)
     skipped = _skipped(policy.get("skipped"))
+    declined = _reviewed_declined(answer["reviewed_declined"]) if "reviewed_declined" in answer else frozenset()
     merged = {**session.org, "slug": slug, "name": organisation["name"]}
     if isinstance(organisation.get("plan"), str):
         merged["plan"] = organisation["plan"]
     return ConnectedState(session=Session(session.token, session.expires_at, merged, session.run, session.credential),
                           policy=policy, document=document, compiled=compiled, skipped=skipped, ci_policy=ci_policy,
                           registry_name=registry["name"] if registry else None, dashboard_url=dashboard, limits=limits,
-                          client=client, scope=scope)
+                          client=client, scope=scope, reviewed_declined=declined)
 
 
 # --- the decision before the session (6.4) ---------------------------------------------------------------------------
@@ -786,6 +816,16 @@ PROBE_FIELDS = ("item", "status", "skip_reason", "transport", "spec_version", "a
 AGENT_FIELDS = ("item", "source", "status", "skip_reason", "fail_reason", "card_format", "protocol_versions", "migration_status",
                 "signature_status")
 AGENTS_MAX = 200
+# 1.34.0 (engine 1.34.0 spec 12.2 E5): the stdio pins of the lock a connected run sends, at most this many
+PINS_MAX = 200
+PIN_ITEM_MAX, PIN_IDENTITY_MAX = 1024, 512  # the rows of `connected.pins[].item` and its two identities (r0:F6)
+PATH_MAX = 1024              # a notice or error `path` in the body (spec 12.1); `null` when longer
+# 1.34.0 (spec 12.2 E2): the longest value of each string member of `report.findings[].advisory`, the rows of the shared table; a
+# longer value is cut here so a record with a very long package name never makes the whole upload refused
+ADVISORY_MAX = {"id": 128, "url": 512, "summary": 200, "package": 256, "version": 128, "fixed": 128, "cvss_vector": 256,
+                "modified": 64}
+ADVISORY_ALIASES_MAX = 20
+ADVISORY_ALIAS_MAX = 128
 _KEY_UNSAFE = re.compile(r"[^A-Za-z0-9._:#/-]")
 
 
@@ -822,10 +862,21 @@ def _message(text: object) -> str:
     return masked if len(masked) <= MESSAGE_MAX else masked[:MESSAGE_MAX - 3] + "..."
 
 
+def _path(value: object) -> str | None:
+    """1.34.0 (engine 1.34.0 spec 12.1, D71): a notice's or error's `path` as the body carries it: masked like the message,
+    NFC-normalised, `None` when it is empty, not text or over `PATH_MAX` characters (the server stores `null` for those too)."""
+    if not isinstance(value, str):
+        return None
+    cleaned = unicodedata.normalize("NFC", mask_credentials(value))
+    return cleaned if cleaned and len(cleaned) <= PATH_MAX else None
+
+
 def _entries(entries: list[dict]) -> list[dict]:
     cut = []
     for entry in entries:
         reduced = {**entry, "message": _message(entry.get("message", ""))}
+        if "path" in entry:
+            reduced["path"] = _path(entry["path"])
         if entry.get("detail") is not None:
             reduced["detail"] = _message(entry["detail"])  # 8.4: at most 300, masked, like the message
         cut.append(reduced)
@@ -845,18 +896,20 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 
 # The keys of a report finding that the upload document leaves out (`reduce_report`); `in_tests` (1.28.0, spec 5.5) is
 # presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
-# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it
-REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from")
+# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it. 1.32.0
+# (reviewed lines spec 2026-12-07 section 5.6): `reviewed` too; the server finds review candidates itself, from the fingerprint
+REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed")
 # 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
 DEPENDENCY_PREFIX = "SW-DEP-"
 
 
-def dependency_notice(report: Report) -> Notice | None:
+def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
     """The notice `dependency_findings_not_uploaded`, when the report holds SW-DEP findings; None otherwise. Added before the
     upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It never changes the
-    exit code."""
+    exit code. `sent` (1.34.0): the policy answer says the server takes SW-DEP findings, so none stayed behind and there is no
+    notice."""
     count = sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX))
-    if not count:
+    if not count or sent:
         return None
     noun = "finding" if count == 1 else "findings"
     verb = "is" if count == 1 else "are"
@@ -875,29 +928,84 @@ def _fail_rank(finding: dict) -> int:
     return min(ranks)
 
 
-def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None) -> tuple[dict, int, list[str]]:
+def _advisory(advisory: dict) -> dict:
+    """1.34.0 (spec 12.2 E2): `advisory` within the rows of the shared table (`ADVISORY_MAX`, 20 aliases)."""
+    cut = {key: (value if not isinstance(value, str) or key not in ADVISORY_MAX or len(value) <= ADVISORY_MAX[key]
+                 else value[:ADVISORY_MAX[key]]) for key, value in advisory.items()}
+    if isinstance(cut.get("aliases"), list):
+        cut["aliases"] = [alias[:ADVISORY_ALIAS_MAX] if isinstance(alias, str) else alias
+                          for alias in cut["aliases"][:ADVISORY_ALIASES_MAX]]
+    return cut
+
+
+def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], bytes] | None = None
+              ) -> tuple[list[dict], int] | None:
+    """1.34.0 (engine 1.34.0 spec 12.2 E5): the stdio pins of `.spellwarden/lock.json` as the upload carries them, `(entries,
+    total)`, or None when the lock could not be read (no `pins` member then: an unread lock never reads as "no pins"). An entry
+    is `{item, command_identity, launch_identity, pin}` for each pin of format 2 with `definitions` whose item is a stdio server
+    of a judged document or framework declaration and whose launch has a command identity; `launch_identity` is the identity of
+    the same command without the configuration's `env` (all the guard can compute), `pin` the lock's item unchanged. Sorted by
+    item; at most `PINS_MAX` entries, `total` counts all of them. An absent lock file is a lock that holds no pins: `([], 0)`.
+    An entry whose item is over `PIN_ITEM_MAX` characters or an identity over `PIN_IDENTITY_MAX` (past the rows of the upload
+    table, so the server would refuse the body) is left out and counted in `total`, so the upload names `pins` as cut (r0:F6)."""
+    try:
+        stored = lockread.read_lock(root, read)
+    except lockread.LockUnreadable:
+        return None
+    if stored is None:
+        return [], 0
+    servers = {f"{document.path}#{server.name}": server for document in (*found.documents, *found.code_documents)
+               if document.error in (None, "truncated") for server in document.servers
+               if server.transport == "stdio" and server.command is not None}
+    entries = []
+    too_long = 0
+    for item in stored["items"]:
+        server = servers.get(item["path"]) if item["kind"] == lockread.PIN_KIND else None
+        if server is None:
+            continue
+        pin = tool_pins.parse_pin(item)  # the lock was read: every pin in it parses
+        command = ident.command_identity(server.command, server.args, server.env).identity
+        launch = ident.command_identity(server.command, server.args, {}).identity
+        if pin.format == 2 and pin.definitions is not None and command is not None and launch is not None:
+            if len(item["path"]) > PIN_ITEM_MAX or len(command) > PIN_IDENTITY_MAX or len(launch) > PIN_IDENTITY_MAX:
+                too_long += 1
+                continue
+            entries.append({"item": item["path"], "command_identity": command, "launch_identity": launch, "pin": item})
+    entries.sort(key=lambda entry: entry["item"])
+    return entries[:PINS_MAX], len(entries) + too_long
+
+
+def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
+                  pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
     most 200, written only when there are some); at most 50 notices and 50 errors
     with messages masked and cut to 300 characters; the caps of the policy answer for items, probes and findings
-    (highest severity first, suppressed ones included with their baseline). Over `upload_max_bytes` the items, then the
-    probes, then the lowest findings are dropped. Every cut is in `upload_truncated` and `upload_truncated_fields`.
+    (highest severity first, suppressed ones included with their baseline). Over `upload_max_bytes` the lock pins, then the items,
+    then the probes, then the lowest findings are dropped. Every cut is in `upload_truncated` and `upload_truncated_fields`.
     `envelope` is the rest of the body (`schema`, `run`): the server caps the whole body, so the size is measured with
-    it. `report_dict` is not changed."""
+    it. `report_dict` is not changed.
+
+    1.34.0 (engine 1.34.0 spec 12.2, the upload contract, scanner 1.34.0 revision): `dependency_findings` is the policy answer's
+    `ci_policy.dependency_findings`; only then are the SW-DEP findings (with their `advisory`) and the `dependencies` block kept.
+    `pins` is `lock_pins`' answer: None leaves `connected.pins` out; entries are written as `connected.pins`, and a list cut at
+    `PINS_MAX` or over the byte budget names `pins` in `upload_truncated_fields` (the server then changes no pin)."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
-    # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern does not admit SW-DEP, so those findings and the
-    # `dependencies` block stay with the report on the machine (`dependency_notice` says how many)
-    report = {key: value for key, value in report_dict.items() if key not in ("lint", "analysis", "dependencies")}
+    # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
+    # `dependencies` block stay with the report on the machine (`dependency_notice` says how many), unless the policy answer
+    # says the server takes them (1.34.0, `dependency_findings`)
+    left_out = ("lint", "analysis") if dependency_findings else ("lint", "analysis", "dependencies")
+    report = {key: value for key, value in report_dict.items() if key not in left_out}
     cut: list[str] = []
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
-    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(DEPENDENCY_PREFIX)),
+    ranked = sorted((f for f in report_dict["findings"] if dependency_findings or not f["rule_id"].startswith(DEPENDENCY_PREFIX)),
                     key=_fail_rank)  # stable: report order
     # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
-    report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else value) for key, value in f.items()
-                           if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
+    report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else _advisory(value) if key == "advisory"
+                                 else value) for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
     report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
     if report_dict.get("agents"):
@@ -911,6 +1019,10 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
         registry = block.get("registry")
         if isinstance(registry, dict) and len(registry.get("items", [])) > 3600:
             block["registry"] = {**registry, "items": registry["items"][:3600]}
+        if pins is not None:  # not clipped: a pin is the lock's own item, and a cut one would not match what it pins
+            block["pins"] = list(pins[0])
+            if pins[1] > len(pins[0]):
+                cut.append("pins")
         report["connected"] = block
     before = len(report["findings"])
     _cap(report, "findings", limits["upload_max_findings"], cut)
@@ -925,6 +1037,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
         body = report if envelope is None else {**envelope, "report": report}
         return len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
 
+    if size() > limits["upload_max_bytes"] and report.get("connected", {}).get("pins"):  # first: the pins go whole
+        report["connected"] = {**report["connected"], "pins": []}
+        cut.append("pins")
     for name in ("items", "probes", "agents"):  # still over the limit: these go whole, in this order
         if size() > limits["upload_max_bytes"] and report.get(name):
             report[name] = []
@@ -933,7 +1048,7 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None)
         report["findings"] = report["findings"][:max(1, len(report["findings"]) // 2)]
         cut.append("findings")
     dropped = before - len(report["findings"])
-    cut = [name for name in ("findings", "items", "probes", "agents", "notices", "errors") if name in cut]
+    cut = [name for name in ("findings", "items", "probes", "agents", "notices", "errors", "pins") if name in cut]
     if cut:
         report["upload_truncated"] = dropped
         report["upload_truncated_fields"] = cut
@@ -948,18 +1063,33 @@ def _upload_failure(error: ApiError) -> dict:
     return block
 
 
-def upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions) -> dict:
+def reviewed_body(report: Report, document: dict, *, listed: bool) -> dict:
+    """1.32.0 (reviewed lines spec 2026-12-07 sections 5.5 step 4 and 5.6): the report dict the upload reduces.
+    `to_json_dict(report)` as every output builds it, so `exit_code` is the process's; then each row Spellwarden's review accepted
+    is sent open (`suppressed: false`) for the server to judge from the fingerprint and its own copy of the list, and
+    `reviewed: false` is added when the settings turned the list off. `document` is not changed."""
+    findings = [{**entry, "suppressed": False} if row.accepted_by_review else entry
+                for row, entry in zip(report.findings, document["findings"], strict=True)]
+    sent = {**document, "findings": findings}
+    if not listed:
+        sent["reviewed"] = False
+    return sent
+
+
+def upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions,
+           pins: tuple[list[dict], int] | None = None) -> dict:
     """O3 spec 6.7: the report's `upload` block. Posts the run and the reduced report to `/ci/scans` once the exit code is
     known; never raises and never changes the exit code. `skipped` carries a `reason`, `failed` an `error` (and the
     `request_id` when the server sent one), `uploaded` the repository page `url` (only when it is under the dashboard
     address) and whether the scan is `attested` (a CI token's run; a key's is a key report)."""
     try:
-        return _upload(state, report, ctx, options)
+        return _upload(state, report, ctx, options, pins)
     except Exception as exc:  # noqa: BLE001 -- an upload failure is a notice, whatever it was
         return {"status": "failed", "error": type(exc).__name__}
 
 
-def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions) -> dict:
+def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions,
+            pins: tuple[list[dict], int] | None = None) -> dict:
     if not options.settings.connected.upload:
         return {"status": "skipped", "reason": "disabled"}
     if ctx.provider is None:
@@ -979,7 +1109,11 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
                  "kind": kind, "event": ctx.event or "unknown", "request_number": ctx.request_number,
                  "head_sha": ctx.head_sha, "head_ref": ctx.head_ref, "sha": ctx.sha, "ref_name": ctx.ref_name,
                  "default_branch": ctx.default_branch, "run_url": ctx.run_url, "idempotency_key": key}
-    body_report, _dropped, _cut = reduce_report(to_json_dict(report), state.limits, envelope={"schema": 1, "run": run_block})
+    revision = state.ci_policy["revision"]  # 1.34.0: what the policy answer says the server takes (osv_hosted.Revision)
+    body_report, _dropped, _cut = reduce_report(reviewed_body(report, to_json_dict(report), listed=options.settings.reviewed),
+                                                state.limits, envelope={"schema": 1, "run": run_block},
+                                                dependency_findings=revision.dependency_findings,
+                                                pins=pins if revision.capable else None)
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:
         answer = state.client.post(f"/v1/orgs/{state.session.org['slug']}/ci/scans", body, retry=False)
@@ -998,7 +1132,9 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
 
 
 _SKIPPED_BECAUSE = {
-    "branch": "this run is on a branch that is neither the default branch nor a pull or merge request",
+    # The run kind `branch` (ci.CiContext.run_kind): not a request, and not a trusted event on the default branch. A pipeline
+    # started through the API or a trigger on the default branch lands here too, so the text names the event, not the branch.
+    "branch": "this run is neither a pull or merge request nor a push, a schedule or a manual run on the default branch",
     "event_not_reportable": "the server does not take results from this kind of event",
     "default_branch_unconfirmed": "the default branch of this repository is not confirmed; ask someone who can edit the "
                                   "repository in the dashboard to confirm it",
@@ -1079,6 +1215,6 @@ def org_rules_incomplete_error(ids: tuple[str, ...], path: str) -> Notice:
                   f"within {int(ORG_RULE_SECONDS)} seconds. The scan is incomplete.")
 
 
-__all__ = ["ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
-           "dependabot_candidates_in_scope", "establish", "make_client", "org_rule_budget", "reduce_report", "report_block",
-           "run_gate", "state_notices", "upload", "upload_notice"]
+__all__ = ["PINS_MAX", "REVIEWED_DECLINED_MAX", "ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
+           "dependabot_candidates_in_scope", "establish", "lock_pins", "make_client", "org_rule_budget", "reduce_report",
+           "report_block", "reviewed_body", "run_gate", "state_notices", "upload", "upload_notice"]

@@ -22,6 +22,8 @@ An accepted report becomes a test: its sample goes into `fixtures/community/` ([
 
 Until a rule changes, a false positive can be accepted in the baseline file with a reason and an end date: [how to handle false positives](https://spellwarden.ai/docs/false-positives?utm_source=github&utm_medium=readme&utm_campaign=contributing).
 
+A false alarm on an exact line of a published skill may end as a reviewed line instead of a corpus case: when two independent model reviews judge the line harmless, the maintainers list it, every scanner from the next release accepts its finding by default, and no case is added to `fixtures/community/` ([reviewed lines](https://spellwarden.ai/docs/reviewed-lines?utm_source=github&utm_medium=readme&utm_campaign=contributing)). Give the published skill's link in the form's field "Public link, if there is one".
+
 ## Propose a rule
 
 Open an issue before you write code, so that the idea can be discussed first. Say:
@@ -39,11 +41,13 @@ A rule that is merged has:
 - a fixture it must find and a fixture it must not find. `tests/test_fixture_coverage.py` fails the build without both;
 - its row in the rules table of the README, its row in `tests/data/released_rule_ids.json` with the release it first ships in, and a line in `CHANGELOG.md`.
 
-A change to what a rule detects raises the rules version and the scanner's minor version. The maintainers make the release.
+A change to what a rule detects raises the rules version and the scanner's minor version. So does a change to the reviewed lines (`src/spellwarden_scan/reviewed.json`), which only the maintainers make. The maintainers make the release.
 
-A rule that is not a skill rule is measured on a set of its own before it is released, by the method in [benchmarks/README.md](benchmarks/README.md#rules-measured-on-a-set-of-their-own), and a rule whose precision does not meet the bar is not released.
+A rule that reads a script on its syntax tree (SW-SKL-008's sends, SW-SKL-039, SW-SKL-040) names every form it drops in a table, `DROPS`, with `drop(shape)`, and `tests/test_drops.py` checks the names against the `drops` of the negative fixture's `expected.json`. A numeric bound in a reader is written once, in the table of `tests/test_reader_caps.py`, with the input that shows it. The grammars `tree-sitter-bash` and `tree-sitter-python` are pinned to exact versions in `pyproject.toml`; a change of a pin is a reviewed change with a CHANGELOG line.
 
-Keep the benchmark's test sets out of rule work. A rule may be worked on with the tuning half of the rule benchmark, the repository's fixtures and samples people report. The same holds for the normalisation steps the skill rules read through and for the choice of which rules read through them. The held-out half, the MaliciousSkillBench test split and the Trail of Bits skills are test sets: a pull request that changes a rule does not cite, quote or add as a fixture any sample of a test set, and does not give a test-set result as its reason. Maintainers do not open test-set samples when working on a rule. [benchmarks/README.md](benchmarks/README.md) describes the sets, and the published history shows every release's test-set rates beside its tuning-set rates. The community corpus in `fixtures/community/` is not a test set: it holds samples that people reported and rule changes were made for, so it is never used for a claim about rates, and a sample of a test set is not accepted into it.
+A rule that is not a skill rule is measured on a set of its own before it is released, by the method in [benchmarks/README.md](benchmarks/README.md#rules-measured-on-a-set-of-their-own), and a rule whose precision does not meet the bar is not released. A reason of a structural rule (SW-SKL-041, SW-SKL-042) with fewer than 20 labelled units cannot be measured: it is released as `verified` only when the owner grants it for that rule in the owner's own message, quoted with its date in the record's `owner_decision`, which also names its severity; otherwise it is withdrawn. No contributor or reviewer can grant it, and no other rule has a `verified` reason.
+
+Keep the benchmark's test sets out of rule work. A rule may be worked on with the tuning half of the rule benchmark, the four Trail of Bits skills (a design target since 2026-12-04, opened for the 1.33.0 rules, so their results are no test of those rules; their text is not licensed to copy, so no file or passage of them goes into a fixture, a test or the community corpus), the repository's fixtures and samples people report. The same holds for the normalisation steps the skill rules read through and for the choice of which rules read through them. The held-out half, the MaliciousSkillBench test split and, once the release prepares it, the private set of harmless variants that replaces the Trail of Bits skills are test sets: a pull request that changes a rule does not cite, quote or add as a fixture any sample of a test set, and does not give a test-set result as its reason. Maintainers do not open test-set samples when working on a rule. [benchmarks/README.md](benchmarks/README.md) describes the sets, and the published history shows every release's test-set rates beside its tuning-set rates. The community corpus in `fixtures/community/` is not a test set: it holds samples that people reported and rule changes were made for, so it is never used for a claim about rates, and a sample of a test set is not accepted into it.
 
 ## Work on the code
 
@@ -67,7 +71,7 @@ The scanner's limits follow one rule, which a change must keep: content the scan
 ## Pull requests
 
 - One concern in each pull request, with a test that fails without the change.
-- The checks run on Linux and Windows and on Python 3.11, 3.12 and 3.13.
+- The checks run on Linux and Windows and on Python 3.11, 3.12, 3.13 and 3.14; a Linux job on the Python 3.15 pre-release runs too and may fail.
 - Keep fixtures harmless and free of real credentials and of other people's data.
 - Do not change a field, a value or an exit code that a report already has: the README's [Schemas and compatibility](README.md#schemas-and-compatibility) says what counts as a breaking change.
 

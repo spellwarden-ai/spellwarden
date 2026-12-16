@@ -102,7 +102,9 @@ SETS = {
         "atr-malicious": _stratum("malicious", "Curated attacks (ATR)"),
         "atr-benign": _stratum("benign", "Harmless skills (ATR)"),
         "skillfortifybench-benign": _stratum("benign", "Harmless skills (SkillFortifyBench)")}},
-    "trailofbits": {"title": "Trail of Bits scanner-bypass skills", "role": "test", "report": rb.PER_ITEM, "strata": {
+    # 1.33.0 (skill recall spec 11.1, D1): a design target, opened for rule work on 2026-12-04
+    "trailofbits": {"title": "Trail of Bits scanner-bypass skills", "role": "target", "opened": "2026-12-04",
+                    "report": rb.PER_ITEM, "strata": {
         "tob": _stratum("malicious", "Scanner-bypass skills (Trail of Bits)")}},
     "tuning": {"title": "Tuning half of Spellwarden's labelled set", "role": "tuning", "strata": {
         "wild-liu": _stratum("malicious", "Public skills a study labelled malicious (Liu et al.)"),

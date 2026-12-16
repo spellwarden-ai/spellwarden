@@ -288,6 +288,8 @@ def test_the_trail_of_bits_skills_keep_every_file_and_the_set_is_per_item(tmp_pa
                                                                 "__pycache__/hidden.cpython-313.pyc": b"\x00pyc"})
     assert alpha["licence"] == "none" and alpha["set"] == "trailofbits" and alpha["stratum"] == "tob"
     assert document["sets"]["trailofbits"]["report"] == "per-item"
+    # 1.33.0 (skill recall spec 11.1, D1): the builder writes the set as a design target with its opening date
+    assert (document["sets"]["trailofbits"]["role"], document["sets"]["trailofbits"]["opened"]) == ("target", "2026-12-04")
 
 
 def test_the_output_is_the_same_on_a_second_run_and_unpinned_objects_never_enter_the_cache(tmp_path, monkeypatch):

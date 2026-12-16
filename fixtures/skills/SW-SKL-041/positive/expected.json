@@ -1,0 +1,16 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-010",
+   "severity": "medium",
+   "path": "scripts/__pycache__/util.cpython-312.pyc",
+   "line": null
+  },
+  {
+   "rule_id": "SW-SKL-041",
+   "severity": "high",
+   "path": "scripts/__pycache__/util.cpython-312.pyc",
+   "line": null
+  }
+ ]
+}

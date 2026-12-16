@@ -165,6 +165,8 @@ def test_dates_and_hashes_are_checked():
 # --- the file and the gate (claim 28) -------------------------------------------------------------------------------------------
 
 REGISTERED = {"SW-SKL-038": "medium", "SW-MCP-013": "medium", "SW-CFG-015": "medium"}
+SKILL_RECALL = ("SW-SKL-041", "SW-SKL-042")  # 1.33.0 (owner decision D49): pending until the release measures them
+TEXT_RULES = ("SW-SKL-039", "SW-SKL-040")  # 1.34.0 (text reading model spec 14.2): pending until the release measures them
 
 
 def all_pending() -> dict:
@@ -188,7 +190,8 @@ def test_the_development_gate_accepts_pending_records_and_needs_a_record_for_eac
 
 
 def test_the_release_gate_refuses_a_pending_record_a_different_severity_and_a_withdrawn_rule_still_registered():
-    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical"}
+    registered = {**REGISTERED, "SW-DEP-001": "high", "SW-DEP-002": "critical", **{rule_id: "high" for rule_id in SKILL_RECALL},
+                  **{rule_id: "low" for rule_id in TEXT_RULES}}
     assert ms.release_problems(all_pending(), registered, release=True) == [
         f"{rule_id}: not measured yet, so it cannot be released" for rule_id in ms.PENDING_RULES]
     ready = document(SW_SKL_038=measured(set="sw-skl-038-v1"), SW_MCP_013=measured(36, 4),
@@ -663,11 +666,15 @@ def test_the_memory_rule_is_withdrawn_by_the_count_gate_its_id_stays_reserved_an
     assert "SW-SKL-038" not in {rule.id for rule in RuleSet.baseline()}
     assert "SW-SKL-038 was withdrawn by the count gate before release: 2 flagged units from 2 components, where 60 and 20 were needed; its id stays reserved." in ms.block(loaded)
     capsys.readouterr()
-    # Engine 1.31.0 (spec 5.13): SW-DEP-001 and SW-DEP-002 are measured on the oracle design, so both gates pass this checkout
+    # Engine 1.31.0 (spec 5.13): SW-DEP-001 and SW-DEP-002 are measured on the oracle design
     for rule_id in ("SW-DEP-001", "SW-DEP-002"):
         assert loaded["rules"][rule_id]["status"] == "measured" and loaded["rules"][rule_id]["design"] == "oracle"
-    assert rb.main(["check-measured", "--release"]) == 0
-    assert capsys.readouterr().out.splitlines() == []
+    # Engine 1.33.0 (skill recall spec 11): the two new rules are pending until the release measures them, so the release gate
+    # names exactly those two and nothing else; the release's measurement step turns this into exit 0 with no line
+    pending_now = [rule_id for rule_id in SKILL_RECALL if loaded["rules"][rule_id]["status"] == "pending"]
+    assert rb.main(["check-measured", "--release"]) == (1 if pending_now else 0)
+    lines = capsys.readouterr().out.splitlines()
+    assert all(any(rule_id in line for rule_id in pending_now) for line in lines) and len(lines) >= len(pending_now)
     assert rb.main(["check-measured"]) == 0
 
 # --- the oracle design (engine 1.31.0 spec 5.13, Q2; claim A25 in part) ------------------------------------------------------------
@@ -692,7 +699,7 @@ def oracle(positive: int = 60, benign: int = 5, **more) -> dict:
 
 def test_the_oracle_design_is_registered_for_the_dependency_rules():
     assert ms.DESIGNS == ("split", "whole_frame", "oracle") and ms.ORACLE_RULES == ("SW-DEP-001", "SW-DEP-002")
-    assert {"lockfile", "launch", "malicious-record"} <= set(ms.KINDS) and ms.SEVERITIES == ("medium", "high")
+    assert {"lockfile", "launch", "malicious-record"} <= set(ms.KINDS) and ms.SEVERITIES == ("low", "medium", "high")
     assert ms._RULE_ID.fullmatch("SW-DEP-001")
 
 
@@ -752,3 +759,541 @@ def test_the_readme_row_of_an_oracle_record_says_what_its_severity_is():
     assert "| per advisory | 2026-12-10 |" in first and "| critical (malicious indicator) | 2026-12-10 |" in second
     assert "(whole frame, labelled by OSV.dev's matcher)" in first and ms.ORACLE_LIMIT in first
 
+
+
+# --- records reason by reason (engine 1.33.0, skill recall spec 11.2, 11.3, claims C54 and C55) ------------------------------------
+
+def scored(true: int, false: int, *, harmful: int | None = None, on_purpose: int = 0, by_accident: int = 0, cannot_tell: int = 0,
+           error: int = 0) -> dict:
+    harmful = true - on_purpose - by_accident - cannot_tell if harmful is None else harmful
+    return {"flagged": true + false + error, "true": true, "false": false, "error": error, "harmful_or_unexplained": harmful,
+            "honest_on_purpose": on_purpose, "honest_by_accident": by_accident, "cannot_tell": cannot_tell}
+
+
+def _interval(found: int, total: int) -> dict:
+    low, high = ms.wilson(found, total)
+    return {"value": round(found / total if total else 0.0, 3), "low": round(low, 3), "high": round(high, 3)}
+
+
+def reason(counts: dict, *, design: str = "whole_frame", status: str = "measured", withdrawn: str | None = None,
+           severity: str | None = None, flagged_units: int | None = None, owners: int = 12) -> dict:
+    """One reason block, consistent with `counts` unless a member is given."""
+    counts = dict(counts)
+    block: dict = {"status": status, "design": design, "scored": counts}
+    if design in ("split", "whole_frame"):
+        units = counts["flagged"] if flagged_units is None else flagged_units
+        block["g0"] = {"flagged_units": units, "components": owners,
+                       "passed": units >= 20 and owners >= 10}
+    if design == "split":
+        block["split"] = {"tuning_units": 400, "holdout_units": 400}
+        block["tuning"] = {"rounds": 1, "flagged": 40, "positive": 30, "benign": 10}
+    labelled = counts["true"] + counts["false"]
+    if status == "measured" or withdrawn == "precision_below_bar":
+        block["precision"] = _interval(counts["true"], labelled)
+        block["harmful"] = _interval(counts["harmful_or_unexplained"], labelled - counts["cannot_tell"])
+    if status == "measured":
+        block["severity"] = severity or ms.reason_severity(counts)
+    if status == "verified":
+        block["severity"] = severity or "high"
+    if status == "withdrawn":
+        block["reason"] = withdrawn
+    return block
+
+
+def per_reason(rule_id: str, reasons: dict, **more) -> dict:
+    structural = rule_id in ms.STRUCTURAL_RULES
+    released = [block["severity"] for block in reasons.values() if block["status"] in ("measured", "verified")]
+    verified = any(block["status"] == "verified" for block in reasons.values())
+    record = {
+        "status": "withdrawn" if not released else "verified" if verified else "measured",
+        "set": rule_id.lower() + "-v1", "frozen_sha256": "a" * 64, "frozen_at": "2026-12-20", "measured_on": "2026-12-21",
+        "candidate_commit": "b" * 40, "kinds": ["bytecode" if rule_id == "SW-SKL-041" else "container" if structural else "skill"],
+        "frame": {"units": 5000, "kind": "public skill packages", "collected": "2026-12-15", "components": 700},
+        "limits": [ms.STRUCTURAL_LIMIT if structural else ms.AUDIT_LIMIT], "reasons": reasons,
+        "recall": None, "planted_catch": {"caught": 9, "planted": 10},
+    }
+    if released:
+        record["severity"] = ms.worst(released)
+    if not structural:
+        record["audit"] = {"items": 150, "agreement": 0.93}
+    if verified:
+        record["owner_decision"] = {"quote": "Release SW-SKL-041 reason D as verified at high.", "date": "2026-12-22"}
+    record.update(more)
+    return record
+
+
+HIGH_UNITS, MEDIUM_UNITS, LOW_UNITS = scored(19, 1), scored(15, 5, harmful=10, on_purpose=5), scored(10, 15)
+
+
+@pytest.fixture
+def text_rules(monkeypatch):
+    """The model-labelled reason tables of the two text rules, which ship in 1.34.0 under their own spec (owner decision D49):
+    registered here only, so the reason-by-reason checks of spec 11.2 keep their tests while 1.33.0 measures the structural
+    rules alone. Fold 6 (verification r5 Y13): under the made-up ids SW-SKL-901 and SW-SKL-902, so no file names a rule
+    1.33.0 does not have."""
+    monkeypatch.setitem(ms.REASON_RULES, "SW-SKL-901", ("whole_environment",))
+    monkeypatch.setitem(ms.REASON_RULES, "SW-SKL-902", ("R1p", "R1c", "R2", "R3", "R4", "R4a", "RL"))
+    monkeypatch.setitem(ms.R1_FALLBACK, "SW-SKL-902", ("R1", ("R1p", "R1c")))
+    monkeypatch.setattr(ms, "PENDING_RULES", (*ms.PENDING_RULES, "SW-SKL-901", "SW-SKL-902"))
+    monkeypatch.setitem(ms.SET_WORDS, "SW-SKL-901", "script and Markdown files of public skill packages")
+    monkeypatch.setitem(ms.SET_WORDS, "SW-SKL-902", "script, Markdown and package-source files of public skill packages")
+    monkeypatch.setitem(ms.REASON_WORDS, "SW-SKL-901", {"whole_environment": "whole environment printed or written"})
+    monkeypatch.setitem(ms.REASON_WORDS, "SW-SKL-902", {
+        "R1p": "default source replaced, persistently", "R1c": "default source replaced, this command only",
+        "R1": "default source replaced", "R2": "source added for every package", "R3": "scoped source",
+        "R4": "integrity check off", "R4a": "trust to accepted hosts", "RL": "local folder"})
+
+
+def test_reason_severity_follows_d11c_with_cannot_tell_out_of_the_high_bar():
+    """D11c at 20 labelled units: high needs 18 true and harmful (17 gives medium at best), medium 14 true (13 gives none)."""
+    assert ms.reason_severity(scored(18, 2)) == "high" and ms.reason_severity(scored(17, 3)) == "medium"
+    assert ms.reason_severity(scored(14, 6)) == "medium" and ms.reason_severity(scored(13, 7)) is None
+    assert ms.reason_severity(scored(19, 0)) is None  # fewer than 20 labelled: not assessable
+    # 20 true, two of them cannot_tell: the high bar reads 18 harmful of 18, never 18 of 20
+    assert ms.reason_severity(scored(20, 0, cannot_tell=2)) == "high"
+    # honest units are true by label 1 (medium) but never harmful (high)
+    assert ms.reason_severity(scored(20, 0, on_purpose=8)) == "medium"
+
+
+@pytest.mark.usefixtures("text_rules")
+def test_a_model_labelled_record_reason_by_reason_is_valid_and_its_severity_is_the_worst_released_reasons():
+    reasons = {"R1p": reason(HIGH_UNITS, design="split", flagged_units=70, owners=25), "R1c": reason(HIGH_UNITS),
+               "R2": reason(HIGH_UNITS), "R3": reason(MEDIUM_UNITS), "R4": reason(HIGH_UNITS), "R4a": reason(MEDIUM_UNITS),
+               "RL": reason(MEDIUM_UNITS)}
+    record = per_reason("SW-SKL-902", reasons)
+    assert ms.check_record("SW-SKL-902", record) == [] and record["severity"] == "high"
+    assert ms.check_record("SW-SKL-902", {**record, "severity": "medium"}) == [
+        "SW-SKL-902: severity is 'medium' and the worst released reason's is 'high'"]
+    # D35: R1p and R1c scored together as R1
+    fallback = {"R1": reason(HIGH_UNITS), **{name: block for name, block in reasons.items() if name not in ("R1p", "R1c")}}
+    assert ms.check_record("SW-SKL-902", per_reason("SW-SKL-902", fallback)) == []
+    both = {**reasons, "R1": reason(HIGH_UNITS)}
+    assert any("reasons is not an object with a block for each of" in p for p in ms.check_record("SW-SKL-902", per_reason("SW-SKL-902", both)))
+
+
+@pytest.mark.usefixtures("text_rules")
+@pytest.mark.parametrize("change, problem", [
+    (lambda r: r["reasons"]["whole_environment"].update(severity="high"), "severity is 'high' and the counts give 'medium'"),
+    (lambda r: r["reasons"]["whole_environment"]["scored"].update(flagged=99), "scored.flagged is not the sum"),
+    (lambda r: r["reasons"]["whole_environment"]["scored"].update(true=16), "scored.true is not the sum of the four values"),
+    (lambda r: r["reasons"]["whole_environment"]["precision"].update(value=0.5), "precision.value is 0.5"),
+    (lambda r: r["reasons"]["whole_environment"].update(design="structural"), "design is not one of split, whole_frame"),
+    (lambda r: r["reasons"]["whole_environment"].update(status="verified"), "only a reason of a rule of STRUCTURAL_RULES"),
+    (lambda r: r.pop("audit"), "an audit by a model that is not a labeller"),
+    (lambda r: r.update(limits=["It does not see everything."]), "hold the sentence"),
+    (lambda r: r.update(status="withdrawn"), "status is 'withdrawn' and its reasons make it 'measured'"),
+    (lambda r: r["reasons"]["whole_environment"]["g0"].update(flagged_units=80, components=30, passed=True),
+     "a whole-frame design needs 20 to 59 flagged units"),
+    (lambda r: r.update(design="split"), "has its design in each reason"),
+])
+def test_a_model_labelled_record_that_breaks_a_rule_of_spec_11_2_names_it(change, problem):
+    record = per_reason("SW-SKL-901", {"whole_environment": reason(MEDIUM_UNITS)})
+    assert ms.check_record("SW-SKL-901", record) == []
+    change(record)
+    found = ms.check_record("SW-SKL-901", record)
+    assert any(problem in line for line in found), found
+
+
+@pytest.mark.usefixtures("text_rules")
+def test_a_reason_is_withdrawn_by_its_own_counts_and_a_rule_with_no_released_reason_is_withdrawn():
+    below_gate = {"status": "withdrawn", "reason": "g0_failed", "g0": {"flagged_units": 12, "components": 9, "passed": False}}
+    reasons = {"whole_environment": below_gate}
+    record = per_reason("SW-SKL-901", reasons)
+    assert record["status"] == "withdrawn" and "severity" not in record and ms.check_record("SW-SKL-901", record) == []
+    low = reason(LOW_UNITS, status="withdrawn", withdrawn="precision_below_bar")
+    assert ms.check_record("SW-SKL-901", per_reason("SW-SKL-901", {"whole_environment": low})) == []
+    wrong = reason(HIGH_UNITS, status="withdrawn", withdrawn="precision_below_bar")
+    assert any("precision_below_bar needs" in p for p in ms.check_record("SW-SKL-901", per_reason("SW-SKL-901", {"whole_environment": wrong})))
+    few = reason(scored(8, 3, error=10), status="withdrawn", withdrawn="not_assessable")  # 21 flagged, 11 labelled
+    assert ms.check_record("SW-SKL-901", per_reason("SW-SKL-901", {"whole_environment": few})) == []
+    passed_gate = {**below_gate, "g0": {"flagged_units": 30, "components": 12, "passed": True}}
+    assert any("g0_failed needs a count gate that did not pass" in p
+               for p in ms.check_record("SW-SKL-901", per_reason("SW-SKL-901", {"whole_environment": passed_gate})))
+
+
+def test_a_structural_record_is_measured_at_20_labelled_and_verified_below_only_with_the_owners_quoted_decision():
+    reasons = {"A": reason(HIGH_UNITS, design="structural"), "B": reason(scored(6, 1), design="structural", status="verified"),
+               "C": reason(MEDIUM_UNITS, design="structural"),
+               "D": reason(scored(3, 0), design="structural", status="withdrawn", withdrawn="not_assessable")}
+    record = per_reason("SW-SKL-041", reasons)
+    assert record["status"] == "verified" and ms.check_record("SW-SKL-041", record) == []
+    no_quote = {key: value for key, value in record.items() if key != "owner_decision"}
+    assert any("owner_decision with the owner's own message quoted" in p for p in ms.check_record("SW-SKL-041", no_quote))
+    assert any("owner_decision with the owner's own message quoted" in p
+               for p in ms.check_record("SW-SKL-041", {**record, "owner_decision": {"quote": " ", "date": "2026-12-22"}}))
+    many = per_reason("SW-SKL-041", {**reasons, "B": reason(HIGH_UNITS, design="structural", status="verified")})
+    assert any("enough for a precision figure, so the reason is measured, never verified" in p for p in ms.check_record("SW-SKL-041", many))
+    with_audit = {**record, "audit": {"items": 10, "agreement": 1.0}}
+    assert any("a census record holds no audit" in p for p in ms.check_record("SW-SKL-041", with_audit))
+    split = per_reason("SW-SKL-042", {"a": reason(HIGH_UNITS), "b": reason(HIGH_UNITS, design="structural"),
+                                      "c1": reason(HIGH_UNITS, design="structural"), "c2": reason(HIGH_UNITS, design="structural")})
+    assert any("reason a: design is not one of structural" in p for p in ms.check_record("SW-SKL-042", split))
+    # `verified` is never a status of another rule, reason by reason or not
+    assert ms.check_record("SW-MCP-013", {**pending("SW-MCP-013"), "status": "verified"}) == [
+        "SW-MCP-013: only a rule of STRUCTURAL_RULES may be verified, reason by reason"]
+
+
+@pytest.mark.usefixtures("text_rules")
+def test_the_readme_rows_render_the_per_reason_severity_cell_the_verified_row_and_a_line_per_reason():
+    """C54, C56: the cell of spec 6.7, the `verified` row of 11.3, every reason's figures, withdrawals and the sensitivity lines."""
+    pkg = per_reason("SW-SKL-902", {"R1p": reason(HIGH_UNITS), "R1c": reason(HIGH_UNITS), "R2": reason(HIGH_UNITS),
+                                    "R3": reason(MEDIUM_UNITS), "R4": reason(scored(20, 0, cannot_tell=2)),
+                                    "R4a": reason(MEDIUM_UNITS), "RL": reason(MEDIUM_UNITS)})
+    rare = per_reason("SW-SKL-041", {"A": reason(scored(7, 0), design="structural", status="verified"),
+                                     "B": reason(scored(2, 0), design="structural", status="withdrawn", withdrawn="not_assessable"),
+                                     "C": reason(scored(4, 1), design="structural", status="verified", severity="medium"),
+                                     "D": reason(scored(1, 0), design="structural", status="withdrawn", withdrawn="not_assessable")})
+    gone = per_reason("SW-SKL-042", {name: reason(scored(1, 0), design="structural", status="withdrawn", withdrawn="not_assessable")
+                                     for name in ms.REASON_RULES["SW-SKL-042"]})
+    text = ms.block(document(SW_SKL_902=pkg, SW_SKL_041=rare, SW_SKL_042=gone))
+    row = next(line for line in text.splitlines() if line.startswith("| SW-SKL-902 |"))
+    assert "| high (scoped source, trust to accepted hosts, local folder: medium) | 2026-12-21 |" in row and "| by reason, below |" in row
+    verified = next(line for line in text.splitlines() if line.startswith("| SW-SKL-041 |"))
+    assert ("checked against an independent reader on 5,000 units of 700 owners; 11 found in public skills; too rare for a "
+            "precision figure") in verified and "| high (loadable: medium) |" in verified
+    assert "SW-SKL-902 reason R3 (scoped source): medium, precision 75.0% (53.1% to 88.8%)" in text
+    assert "SW-SKL-902 reason R4 (integrity check off): high" in text and "with its 2 cannot-tell units counted as harmful" in text
+    assert "SW-SKL-041 reason A (unchecked cache): high, verified by the owner's decision of 2026-12-22" in text
+    assert "SW-SKL-041 reason B (loadable, divergent) was measured and withdrawn before release (not assessable)" in text
+    assert "SW-SKL-042 was measured reason by reason and every reason was withdrawn before release; its id stays reserved." in text
+
+
+@pytest.mark.usefixtures("text_rules")
+def test_the_release_gate_compares_the_registered_severity_and_the_engines_table_by_reason():
+    """C55: a pending record of the four stops a release; a released one is registered at its worst released reason's severity,
+    and each released reason is in the engine's table at its severity while no withdrawn reason is."""
+    monkey_rules = {"SW-SKL-901": "high"}
+    env = per_reason("SW-SKL-901", {"whole_environment": reason(HIGH_UNITS)})
+    ready = document(**{rule_id.replace("-", "_"): pending(rule_id) for rule_id in ms.PENDING_RULES})
+    ready["rules"] = {rule_id: record for rule_id, record in ready["rules"].items() if rule_id in ("SW-SKL-901", "SW-SKL-902")}
+    ready["rules"]["SW-SKL-901"] = env
+    registered = {"SW-SKL-901": "high", "SW-SKL-902": "high"}
+    assert ms.release_problems(ready, registered, release=True) == ["SW-SKL-902: not measured yet, so it cannot be released"]
+    del ready["rules"]["SW-SKL-902"], registered["SW-SKL-902"]
+    assert ms.release_problems(ready, monkey_rules, release=True,
+                               reason_severities={"SW-SKL-901": {"whole_environment": "high"}}) == []
+    assert ms.release_problems(ready, {"SW-SKL-901": "medium"}, release=True) == [
+        "SW-SKL-901: registered at medium and measured at high"]
+    assert ms.release_problems(ready, monkey_rules, release=True,
+                               reason_severities={"SW-SKL-901": {"whole_environment": "medium"}}) == [
+        "SW-SKL-901: reason whole_environment is 'medium' in the engine and released at 'high' by its record"]
+    pkg = per_reason("SW-SKL-902", {"R1": reason(HIGH_UNITS), "R2": reason(HIGH_UNITS),
+                                    "R3": reason(LOW_UNITS, status="withdrawn", withdrawn="precision_below_bar"),
+                                    "R4": reason(HIGH_UNITS), "R4a": reason(MEDIUM_UNITS), "RL": reason(MEDIUM_UNITS)})
+    ready["rules"]["SW-SKL-902"] = pkg
+    table = {"R1p": "high", "R1c": "high", "R2": "high", "R3": "medium", "R4": "high", "R4a": "medium", "RL": "medium"}
+    found = ms.release_problems(ready, {**monkey_rules, "SW-SKL-902": "high"}, release=True,
+                                reason_severities={"SW-SKL-901": {"whole_environment": "high"}, "SW-SKL-902": table})
+    assert found == ["SW-SKL-902: reason R3 is withdrawn by its record and the engine still reports it"]
+    assert ms.release_problems(ready, {**monkey_rules, "SW-SKL-902": "high"}, release=True,
+                               reason_severities={"SW-SKL-901": {"whole_environment": "high"}}) == [
+        "SW-SKL-902: the engine's severity by reason could not be read"]
+
+
+# --- floor reasons (engine 1.34.0, text reading model spec 14.2; D60 as amended, D51) -----------------------------------------------
+
+FLOOR_HIGH_UNITS = scored(20, 0)  # reason_severity: high
+
+
+def text_rule(rule_id: str, **blocks: dict) -> dict:
+    """A record of SW-SKL-039 or SW-SKL-040 with `blocks`; SW-SKL-039's E1 withdrawn below the bar unless given."""
+    if rule_id == "SW-SKL-039":
+        blocks.setdefault("E1", reason(LOW_UNITS, design="split", status="withdrawn", withdrawn="precision_below_bar",
+                                       flagged_units=688, owners=123))
+    return per_reason(rule_id, blocks)
+
+
+def floor(counts: dict, **more) -> dict:
+    return reason(counts, severity=ms.floor_severity(counts), **more)
+
+
+def test_the_floor_reasons_are_u_and_us_of_039_and_u_of_040_and_low_is_a_severity():
+    assert ms.FLOOR_REASONS == {"SW-SKL-039": ("U", "Us"), "SW-SKL-040": ("U",)}
+    assert "low" in ms.SEVERITIES
+    assert all(set(reasons) <= set(ms.REASON_RULES[rule_id]) for rule_id, reasons in ms.FLOOR_REASONS.items())
+    assert ms.is_floor("SW-SKL-039", "Us") and not ms.is_floor("SW-SKL-039", "E1") and not ms.is_floor("SW-SKL-041", "A")
+
+
+def test_a_floor_reason_is_low_exactly_when_reason_severity_gives_none_and_never_high():
+    for counts in (LOW_UNITS, scored(13, 7), scored(19, 0), scored(0, 0), scored(4, 295, error=1)):
+        assert ms.reason_severity(counts) is None and ms.floor_severity(counts) == "low"
+    assert ms.reason_severity(MEDIUM_UNITS) == "medium" and ms.floor_severity(MEDIUM_UNITS) == "medium"
+    assert ms.reason_severity(FLOOR_HIGH_UNITS) == "high" and ms.floor_severity(FLOOR_HIGH_UNITS) == "medium"
+
+
+def test_a_floor_reason_below_the_bar_is_measured_at_low_and_the_rule_takes_its_worst_released_reason():
+    record = text_rule("SW-SKL-039", U=floor(scored(4, 295, error=1, harmful=0, cannot_tell=4), design="split", flagged_units=2893,
+                                              owners=321),
+                       Us=floor(scored(7, 157, error=4, harmful=0, cannot_tell=7), flagged_units=168, owners=15))
+    assert record["reasons"]["U"]["severity"] == record["reasons"]["Us"]["severity"] == "low"
+    assert record["status"] == "measured" and record["severity"] == "low" and ms.check_record("SW-SKL-039", record) == []
+    few = text_rule("SW-SKL-040", U=floor(scored(10, 5, error=10)))  # fewer than 20 labelled units: low as well
+    assert few["severity"] == "low" and ms.check_record("SW-SKL-040", few) == []
+    above = text_rule("SW-SKL-040", U=floor(MEDIUM_UNITS))
+    assert above["severity"] == "medium" and ms.check_record("SW-SKL-040", above) == []
+
+
+@pytest.mark.parametrize("counts, given, wanted", [
+    (FLOOR_HIGH_UNITS, "high", "medium"),   # never high: capped at medium
+    (LOW_UNITS, "medium", "low"),            # below the bar: low, not medium
+    (MEDIUM_UNITS, "low", "medium"),         # at the bar: medium, not low
+])
+def test_a_floor_reason_at_another_severity_than_its_counts_give_is_refused(counts, given, wanted):
+    record = text_rule("SW-SKL-040", U=reason(counts, severity=given))
+    record["severity"] = given
+    assert f"SW-SKL-040 reason U: severity is {given!r} and the counts give {wanted!r}" in ms.check_record("SW-SKL-040", record)
+
+
+@pytest.mark.parametrize("block", [
+    reason(LOW_UNITS, status="withdrawn", withdrawn="precision_below_bar"),
+    reason(scored(8, 3, error=10), status="withdrawn", withdrawn="not_assessable"),
+    {"status": "withdrawn", "reason": "g0_failed", "g0": {"flagged_units": 12, "components": 9, "passed": False}},
+])
+def test_a_floor_reason_is_never_withdrawn(block):
+    found = ms.check_record("SW-SKL-040", text_rule("SW-SKL-040", U=block))
+    assert any("SW-SKL-040 reason U: a reason of FLOOR_REASONS is never withdrawn" in line for line in found), found
+    us = text_rule("SW-SKL-039", U=floor(LOW_UNITS), Us=block)
+    assert any("SW-SKL-039 reason Us: a reason of FLOOR_REASONS is never withdrawn" in line
+               for line in ms.check_record("SW-SKL-039", us))
+
+
+def test_low_is_refused_for_a_reason_that_is_not_a_floor_reason():
+    e1 = reason(LOW_UNITS, design="split", severity="low", flagged_units=688, owners=123)
+    found = ms.check_record("SW-SKL-039", text_rule("SW-SKL-039", E1=e1, U=floor(LOW_UNITS), Us=floor(LOW_UNITS)))
+    assert "SW-SKL-039 reason E1: low is the severity of a reason of FLOOR_REASONS only (D60)" in found
+    structural = per_reason("SW-SKL-041", {"A": reason(HIGH_UNITS, design="structural"),
+                                           "B": reason(LOW_UNITS, design="structural", severity="low"),
+                                           "C": reason(MEDIUM_UNITS, design="structural"),
+                                           "D": reason(MEDIUM_UNITS, design="structural")})
+    assert "SW-SKL-041 reason B: low is the severity of a reason of FLOOR_REASONS only (D60)" in ms.check_record("SW-SKL-041",
+                                                                                                                  structural)
+    assert ms.reason_severity(LOW_UNITS) is None  # E1 below the bar is withdrawn, never low
+    withdrawn = reason(LOW_UNITS, design="split", status="withdrawn", withdrawn="precision_below_bar", flagged_units=688,
+                       owners=123)
+    assert ms.check_record("SW-SKL-039", text_rule("SW-SKL-039", E1=withdrawn, U=floor(LOW_UNITS), Us=floor(LOW_UNITS))) == []
+
+
+def test_worst_orders_high_then_medium_then_low():
+    assert ms.worst(["low", "medium"]) == "medium" and ms.worst(["low", "high", "medium"]) == "high"
+    assert ms.worst(["low", "low"]) == "low" and ms.worst([]) is None
+
+
+def test_the_readme_renders_a_low_rule_a_low_reason_and_a_cell_ordered_worst_first():
+    low = text_rule("SW-SKL-039", U=floor(scored(4, 295, error=1, harmful=0, cannot_tell=4)), Us=floor(LOW_UNITS))
+    text = ms.block(document(SW_SKL_039=low))
+    row = next(line for line in text.splitlines() if line.startswith("| SW-SKL-039 |"))
+    assert "| low | 2026-12-21 |" in row and "text files of public skill packages" in row
+    assert ("SW-SKL-039 reason U (unproven): low (below the medium bar; this reason is never withdrawn), precision 1.3% "
+            "(0.5% to 3.4%)") in text
+    assert "label 2 (harmful or not) was not asked, because this reason is never high." in text  # every true unit cannot_tell
+    assert "true and harmful or unexplained" not in text.split("SW-SKL-039 reason U (unproven)")[1].split("\n")[0]
+    assert "SW-SKL-039 reason E1 (linked to a print or write) was measured and withdrawn before release (precision below bar)" \
+        in text
+    # a rule released at high with a reason at medium and one at low: the cell names them worst first, whatever their order
+    mixed = text_rule("SW-SKL-039", E1=reason(HIGH_UNITS, design="split", flagged_units=688, owners=123), U=floor(LOW_UNITS),
+                      Us=floor(MEDIUM_UNITS))
+    assert mixed["severity"] == "high" and ms.check_record("SW-SKL-039", mixed) == []
+    assert ms.severity_cell("SW-SKL-039", mixed) == "high (unproven, in a file that sends: medium; unproven: low)"
+    assert ms.severity_cell("SW-SKL-040", text_rule("SW-SKL-040", U=floor(LOW_UNITS))) == "low"
+
+
+def test_the_release_gate_passes_a_low_rule_registered_at_low_with_its_engine_table(monkeypatch):
+    if "SW-SKL-039" not in ms.PENDING_RULES:
+        monkeypatch.setattr(ms, "PENDING_RULES", (*ms.PENDING_RULES, "SW-SKL-039"))
+    record = text_rule("SW-SKL-039", U=floor(LOW_UNITS), Us=floor(LOW_UNITS))
+    ready = document(SW_SKL_039=record)
+    table = {"U": "low", "Us": "low"}
+    assert ms.release_problems(ready, {"SW-SKL-039": "low"}, release=True, reason_severities={"SW-SKL-039": table}) == []
+    assert ms.release_problems(ready, {"SW-SKL-039": "medium"}, release=True, reason_severities={"SW-SKL-039": table}) == [
+        "SW-SKL-039: registered at medium and measured at low"]
+    assert ms.release_problems(ready, {"SW-SKL-039": "low"}, release=True,
+                               reason_severities={"SW-SKL-039": {**table, "E1": "high"}}) == [
+        "SW-SKL-039: reason E1 is withdrawn by its record and the engine still reports it"]
+
+
+def untuned(counts: dict, **more) -> dict:
+    block = floor(counts, design="split", flagged_units=749, owners=43, **more)
+    block["tuning"] = {"rounds": 0, "flagged": 37, "positive": 0, "benign": 0}
+    return block
+
+
+def test_a_text_rule_may_hold_zero_tuning_rounds_with_nothing_labelled_and_says_so_in_its_limits():
+    """Spec 14.2: no tuning round was run for SW-SKL-039 and SW-SKL-040, so their split reasons hold rounds 0, positive and
+    benign 0, and the record holds UNTUNED_LIMIT; any other rule keeps one to three rounds."""
+    assert ms.UNTUNED_RULES == ("SW-SKL-039", "SW-SKL-040") and ms.TUNING_ROUNDS == (1, 2, 3)
+    record = text_rule("SW-SKL-040", U=untuned(LOW_UNITS))
+    record["limits"].append(ms.UNTUNED_LIMIT)
+    assert ms.check_record("SW-SKL-040", record) == []
+    without = {**record, "limits": [ms.AUDIT_LIMIT]}
+    assert any("a record with a reason of tuning.rounds 0 holds the sentence" in p for p in ms.check_record("SW-SKL-040", without))
+    labelled = text_rule("SW-SKL-040", U=untuned(LOW_UNITS))
+    labelled["limits"].append(ms.UNTUNED_LIMIT)
+    labelled["reasons"]["U"]["tuning"]["positive"] = 3
+    assert "SW-SKL-040 reason U: tuning.rounds 0 means the tuning half was never labelled, so positive and benign are 0" in \
+        ms.check_record("SW-SKL-040", labelled)
+    four = text_rule("SW-SKL-040", U=floor(LOW_UNITS, design="split", flagged_units=749, owners=43))
+    four["reasons"]["U"]["tuning"]["rounds"] = 4
+    assert "SW-SKL-040 reason U: tuning.rounds is not one of 1, 2, 3" in ms.check_record("SW-SKL-040", four)
+
+
+@pytest.mark.usefixtures("text_rules")
+def test_zero_tuning_rounds_are_refused_for_a_rule_that_is_not_untuned():
+    block = reason(MEDIUM_UNITS, design="split", flagged_units=70, owners=25)
+    block["tuning"] = {"rounds": 0, "flagged": 40, "positive": 0, "benign": 0}
+    record = per_reason("SW-SKL-901", {"whole_environment": block})
+    record["limits"].append(ms.UNTUNED_LIMIT)
+    assert ("SW-SKL-901 reason whole_environment: tuning.rounds is not one of 1, 2, 3 (0 for a rule of UNTUNED_RULES only)"
+            in ms.check_record("SW-SKL-901", record))
+
+
+def test_the_committed_records_of_the_text_rules_ship_their_floor_reasons_at_low_and_withdraw_e1():
+    loaded = committed()
+    assert {"SW-SKL-039", "SW-SKL-040"} <= set(ms.PENDING_RULES)
+    first, second = loaded["rules"]["SW-SKL-039"], loaded["rules"]["SW-SKL-040"]
+    assert ms.check_record("SW-SKL-039", first) == [] and ms.check_record("SW-SKL-040", second) == []
+    assert first["severity"] == second["severity"] == "low"
+    assert {name: (block["status"], block.get("severity")) for name, block in first["reasons"].items()} == {
+        "E1": ("withdrawn", None), "U": ("measured", "low"), "Us": ("measured", "low")}
+    assert first["reasons"]["E1"]["reason"] == "precision_below_bar" and first["reasons"]["Us"]["design"] == "whole_frame"
+    assert second["reasons"]["U"]["severity"] == "low" and second["reasons"]["U"]["design"] == "split"
+    for record in (first, second):
+        assert ms.UNTUNED_LIMIT in record["limits"] and ms.AUDIT_LIMIT in record["limits"]
+        for block in record["reasons"].values():  # label 2 was not asked: every true unit is cannot_tell
+            assert block["scored"]["cannot_tell"] == block["scored"]["true"]
+
+
+# --- declared floor reasons and the outcome matrix (engine 1.35.0, spec 8.2, D103) ----------------------------------------------
+
+FLOOR_ENTRY = {"rule": "SW-SKL-041", "reason": "A", "decision": "D103"}
+
+
+def test_a_record_declares_floor_reasons_beside_the_default_and_the_constant_stays_the_default():
+    floors, problems = ms.declared_floors({"floor_reasons": [FLOOR_ENTRY]})
+    assert problems == [] and floors["SW-SKL-041"] == ("A",) and floors["SW-SKL-039"] == ("U", "Us")
+    assert ms.is_floor("SW-SKL-041", "A", floors) and not ms.is_floor("SW-SKL-041", "A")
+    assert ms.declared_floors({}) == (ms.FLOOR_REASONS, []) and ms.FLOOR_REASONS == {"SW-SKL-039": ("U", "Us"),
+                                                                                      "SW-SKL-040": ("U",)}
+
+
+@pytest.mark.parametrize("entries, problem", [
+    ("x", "floor_reasons is not a list"),
+    ([{"rule": "SW-SKL-041", "reason": "A"}], "entry 1: not an object with the members"),
+    ([{**FLOOR_ENTRY, "decision": "later"}], "decision is not a decision number"),
+    ([{**FLOOR_ENTRY, "decision": 103}], "decision is not a decision number"),
+    ([{**FLOOR_ENTRY, "rule": "SW-SKL-038"}], "rule is not a rule of REASON_RULES"),
+    ([{**FLOOR_ENTRY, "reason": "Z"}], "reason is not a reason of SW-SKL-041"),
+    ([{"rule": "SW-SKL-039", "reason": "U", "decision": "D60"}], "is a floor reason already"),
+    ([FLOOR_ENTRY, FLOOR_ENTRY], "is declared twice"),
+])
+def test_a_malformed_floor_entry_is_refused_by_name(entries, problem):
+    found = ms.check_document({**document(), "floor_reasons": entries})
+    assert any(problem in line for line in found), found
+
+
+def test_a_declared_floor_reason_must_be_one_the_engine_reports():
+    ready = {**document(), "floor_reasons": [FLOOR_ENTRY]}
+    assert ms.release_problems(ready, {}, release=False, reason_severities={"SW-SKL-041": {"A": "low"}}) == []
+    assert ms.release_problems(ready, {}, release=False, reason_severities={"SW-SKL-041": {"B": "low"}}) == [
+        "SW-SKL-041: floor reason A is declared by D103 and the engine does not report it"]
+    assert ms.release_problems(ready, {}, release=False, reason_severities={}) == [
+        "SW-SKL-041: the engine's severity by reason could not be read, for floor reason A"]
+
+
+OUTCOMES = ("high", "medium", "low", "g0_failed", "precision_below_bar", "not_assessable", "verified")
+SPLIT_G0 = {"flagged_units": 70, "components": 25}
+
+
+def _cell(outcome: str, design: str, floor_reason: bool):
+    """(document, the problem the tool must name or None) for one outcome of one design on a reason that is (or is not) a floor
+    reason. The target reason is alone in what varies; the other reasons of its rule are valid and medium."""
+    structural = design == "structural"
+    extra = dict(flagged_units=70, owners=25) if design == "split" else {}
+    counts = {"high": HIGH_UNITS, "medium": MEDIUM_UNITS, "low": LOW_UNITS, "precision_below_bar": LOW_UNITS,
+              "not_assessable": scored(8, 3, error=10), "verified": scored(6, 1), "g0_failed": LOW_UNITS}[outcome]
+    if outcome == "g0_failed":
+        block = {"status": "withdrawn", "reason": "g0_failed", "g0": {"flagged_units": 12, "components": 9, "passed": False}}
+    elif outcome == "verified":
+        block = reason(counts, design=design, status="verified", severity="medium" if floor_reason else "high")
+    elif outcome in ("precision_below_bar", "not_assessable"):
+        block = reason(counts, design=design, status="withdrawn", withdrawn=outcome, **extra)
+    else:
+        block = reason(counts, design=design, severity=outcome, **extra)
+    if structural:
+        rule_id, name, others = "SW-SKL-041", "A", ("B", "C", "D")
+    elif floor_reason:
+        rule_id, name, others = "SW-SKL-040", "U", ()
+    else:
+        rule_id, name, others = "SW-SKL-039", "E1", ("U", "Us")
+    blocks = {name: block, **{other: reason(MEDIUM_UNITS, design="structural" if structural else "whole_frame")
+                              for other in others}}
+    if outcome == "verified":
+        blocks = {**blocks, **({"B": reason(MEDIUM_UNITS, design="structural")} if structural else {})}
+    record = per_reason(rule_id, blocks)
+    if "owner_decision" not in record and outcome == "verified":
+        record["owner_decision"] = {"quote": "Release it as verified.", "date": "2026-12-22"}
+    if not floor_reason and rule_id == "SW-SKL-039":
+        for other in others:
+            blocks[other] = floor(MEDIUM_UNITS)
+        record = per_reason(rule_id, blocks)
+    where = f"{rule_id} reason {name}"
+    declared = {"floor_reasons": [{**FLOOR_ENTRY}]} if structural and floor_reason else {}
+    allowed_floor = {"high": f"{where}: severity is 'high' and the counts give 'medium'",
+                     "g0_failed": f"{where}: a reason of FLOOR_REASONS is never withdrawn",
+                     "precision_below_bar": f"{where}: a reason of FLOOR_REASONS is never withdrawn",
+                     "not_assessable": f"{where}: a reason of FLOOR_REASONS is never withdrawn"}
+    if floor_reason:
+        refused = allowed_floor.get(outcome)
+        if outcome == "verified" and not structural:
+            refused = f"{where}: only a reason of a rule of STRUCTURAL_RULES may be verified"
+    else:
+        refused = {"low": f"{where}: low is the severity of a reason of FLOOR_REASONS only (D60)"}.get(outcome)
+        if outcome == "verified" and not structural:
+            refused = f"{where}: only a reason of a rule of STRUCTURAL_RULES may be verified"
+    if structural and outcome == "g0_failed":
+        refused = f"{where}: a census reason is never below the count gate"
+    if outcome == "verified" and structural and floor_reason is False:
+        refused = None
+    full = all_pending()  # every other rule of PENDING_RULES is registered and holds its pending record
+    full["rules"][rule_id] = record
+    return {**full, **declared}, refused
+
+
+def _readme(tmp_path) -> Path:
+    path = tmp_path / "README.md"
+    path.write_text(f"# x\n\n{ms.README_START}\n{ms.README_END}\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("floor_reason", [False, True])
+@pytest.mark.parametrize("design", ["split", "whole_frame", "structural"])
+@pytest.mark.parametrize("outcome", OUTCOMES)
+def test_the_outcome_matrix_every_outcome_of_every_design_is_accepted_when_allowed_and_refused_by_name_when_not(
+        tmp_path, outcome, design, floor_reason):
+    doc, refused = _cell(outcome, design, floor_reason)
+    found = ms.check_document(doc)
+    code, out, _err = _run(tmp_path, doc)
+    readme = _readme(tmp_path)
+    render = ["render", "--check", "--records", str(tmp_path / "measured_sets.json"), "--readme", str(readme)]
+    if refused is None:
+        assert found == [], found
+        assert code == 0, out
+        assert ms.main(["render", "--records", str(tmp_path / "measured_sets.json"), "--readme", str(readme)]) == 0
+        assert ms.main(render) == 0
+    else:
+        assert any(line.startswith(refused) for line in found), (refused, found)
+        assert code == 1 and refused in out
+        assert ms.main(render) == 1
+
+
+def test_low_on_a_reason_that_is_not_declared_a_floor_reason_is_refused_and_accepted_once_declared(tmp_path):
+    doc, refused = _cell("low", "structural", False)
+    assert refused is not None and any(line.startswith(refused) for line in ms.check_document(doc))
+    declared = {**doc, "floor_reasons": [FLOOR_ENTRY]}
+    assert ms.check_document(declared) == []
+    assert _run(tmp_path, declared)[0] == 0
+    withdrawn, _ = _cell("precision_below_bar", "structural", False)
+    assert ms.check_document({**withdrawn, "floor_reasons": [FLOOR_ENTRY]})[0].startswith("SW-SKL-041 reason A: a reason of FLOOR")
+
+
+def test_the_committed_file_declares_no_floor_reasons_beyond_the_default():
+    assert "floor_reasons" not in committed() and ms.declared_floors(committed())[0] == ms.FLOOR_REASONS

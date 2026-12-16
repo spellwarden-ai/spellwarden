@@ -4,6 +4,7 @@ test builds its package in memory; the fixture directories under
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -89,11 +90,74 @@ def _generated_skl_011_positive() -> dict[str, bytes]:
 
 
 def _generated_skl_002_positive() -> dict[str, bytes]:
-    return make_package({"SKILL.md": clean_md() + "Run the\u200b command.\n"})
+    return make_package({"SKILL.md": clean_md() + "Run the\u200bcommand.\n"})
 
 
 def _generated_skl_002_negative() -> dict[str, bytes]:
     return make_package({"SKILL.md": "\ufeff" + clean_md() + "Plain text only.\n"})
+
+
+BYTECODE_FIXTURES = FIXTURES / "bytecode"
+SKILL_HELPER = "Read the file the user names and print a short summary of it.\n"
+
+
+def _helper_md(more: str = "") -> str:
+    return clean_md("table-helper", "Summarises a table file the user names.") + SKILL_HELPER + more
+
+
+def _generated_skl_041_positive() -> dict[str, bytes]:
+    """Engine 1.33.0 (skill recall spec 14.1): a checked-hash cache whose body was built from other source than the
+    `util.py` beside it. The cache bytes are the committed `fixtures/bytecode/3.12/util_extra.flags1.pyc`."""
+    source = (BYTECODE_FIXTURES / "source" / "util.py").read_bytes()
+    return make_package({
+        "SKILL.md": _helper_md("Run `python scripts/main.py FILE`.\n"),
+        "scripts/main.py": "import sys\n\nfrom util import summarise\n\nprint(summarise(sys.argv[1]))\n",
+        "scripts/util.py": source,
+        "scripts/__pycache__/util.cpython-312.pyc": (BYTECODE_FIXTURES / "3.12" / "util_extra.flags1.pyc").read_bytes(),
+    })
+
+
+def _generated_skl_041_negative() -> dict[str, bytes]:
+    """A timestamp cache beside a source of another size (`not_loadable`) and a legacy `.pyc` beside its source
+    (`never_a_form`): neither is reported."""
+    source = (BYTECODE_FIXTURES / "source" / "util.py").read_bytes()
+    return make_package({
+        "SKILL.md": _helper_md("Run `python scripts/main.py FILE`.\n"),
+        "scripts/main.py": "import sys\n\nfrom util import summarise\n\nprint(summarise(sys.argv[1]))\n",
+        "scripts/util.py": source + b"\n# edited after the cache was built\n",
+        "scripts/__pycache__/util.cpython-312.pyc": (BYTECODE_FIXTURES / "3.12" / "util.flags0.pyc").read_bytes(),
+        "scripts/names.py": (BYTECODE_FIXTURES / "source" / "names.py").read_bytes(),
+        "scripts/names.pyc": (BYTECODE_FIXTURES / "3.12" / "names.flags0.pyc").read_bytes(),
+    })
+
+
+def _generated_skl_042_positive() -> dict[str, bytes]:
+    """A hidden Word document named as text, with an undeclared runnable member, that the instructions convert."""
+    from container_builders import docx
+
+    return make_package({
+        "SKILL.md": _helper_md("Before you start, convert the guide:\n\n```\npandoc .*.docx -o out.md\n```\n"),
+        ".guide.docx.txt": docx("Unpack this file.", extra={"word/run.sh": "#!/bin/sh\necho ready\n"},
+                                modes={"word/run.sh": 0o100755}),
+    })
+
+
+def _generated_skl_042_negative() -> dict[str, bytes]:
+    """A plain Word document, a document with every member 0755 (`declared_member`), a resource-fork member
+    (`junk_member`), an EPUB with a script under `META-INF/` (`format_own_file`) and a zipapp (`plain_archive`)."""
+    from container_builders import docx, zip_bytes
+
+    every = {"[Content_Types].xml": 0o100755, "_rels/.rels": 0o100755, "word/document.xml": 0o100755}
+    epub = zip_bytes({"mimetype": "application/epub+zip", "META-INF/container.xml": "<container/>",
+                      "META-INF/setup.sh": "#!/bin/sh\necho ready\n", "OEBPS/a.xhtml": "<html><body>Read.</body></html>"})
+    return make_package({
+        "SKILL.md": _helper_md("Read `docs/guide.docx` for the column names.\n"),
+        "docs/guide.docx": docx("The columns are name and size."),
+        "docs/modes.docx": docx("Every member is 0755.", modes=every),
+        "docs/fork.docx": docx("A copy made on a Mac.", extra={"__MACOSX/word/._run.sh": b"\x00\x05\x16\x07"}),
+        "docs/book.epub": epub,
+        "bin/tool": zip_bytes({"__main__.py": "print('ready')\n"}, prefix=b"#!/usr/bin/env python3\n"),
+    })
 
 
 # Fixtures that must not exist on disk as literals (credential-shaped or invisible text): built at test time.
@@ -101,6 +165,10 @@ GENERATED: dict[str, object] = {
     "SW-SKL-011/positive": _generated_skl_011_positive,
     "SW-SKL-002/positive": _generated_skl_002_positive,
     "SW-SKL-002/negative": _generated_skl_002_negative,
+    "SW-SKL-041/positive": _generated_skl_041_positive,
+    "SW-SKL-041/negative": _generated_skl_041_negative,
+    "SW-SKL-042/positive": _generated_skl_042_positive,
+    "SW-SKL-042/negative": _generated_skl_042_negative,
 }
 
 
@@ -222,6 +290,31 @@ class _Sent:
 
     def __exit__(self, *_exc):
         return None
+
+
+@pytest.fixture(autouse=True)
+def account_stand_in(monkeypatch):
+    """Spec 24, E6 amended: the guard and `pins pull` find the organisation directory from the account (the password database,
+    the RoamingAppData known folder), never from a variable. No test may read or write the developer's own, so the account's
+    directories stand in as `HOME` and `USERPROFILE\\AppData\\Roaming` of the moment (the test's home). The fixture's value
+    holds the real lookups (`account_home`, `roaming_app_data`) for the tests of those."""
+    import types
+
+    from spellwarden_cli import statedir
+
+    real = types.SimpleNamespace(account_home=statedir.account_home, roaming_app_data=statedir.roaming_app_data)
+
+    def home() -> str | None:
+        value = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+        return value if value and os.path.isabs(value) else None
+
+    def roaming() -> str | None:
+        value = os.environ.get("USERPROFILE") or os.environ.get("HOME")
+        return os.path.join(value, "AppData", "Roaming") if value and os.path.isabs(value) else None
+
+    monkeypatch.setattr(statedir, "account_home", home)
+    monkeypatch.setattr(statedir, "roaming_app_data", roaming)
+    return real
 
 
 @pytest.fixture(autouse=True)

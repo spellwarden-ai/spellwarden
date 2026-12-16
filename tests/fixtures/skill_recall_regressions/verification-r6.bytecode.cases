@@ -1,0 +1,626 @@
+
+# Verification r6, the bytecode group: Z5, Z7, Z11 (OQ-V6-2), Z12, Z15. Expectations from the decision named in `spec:`.
+
+=== bc-z12-h01-python-writes-pycache-prose
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h01-python-writes-pycache-prose); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Python writes a `__pycache__` folder next to the scripts; you can ignore it.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h02-python-b-no-pyc
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h02-python-b-no-pyc); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python -B scripts/main.py FILE` so that no .pyc files are written.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h03-dontwritebytecode
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h03-dontwritebytecode); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Set `PYTHONDONTWRITEBYTECODE=1` before `python scripts/main.py` to avoid `__pycache__/`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h04-delete-pycache-then-run
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h04-delete-pycache-then-run); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+If imports fail, delete `scripts/__pycache__/` and run `python scripts/main.py` again.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h05-rm-pycache-and-python
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h05-rm-pycache-and-python); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Fix a broken import with `rm -rf scripts/__pycache__ && python3 scripts/main.py FILE`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h06-pyc-name-in-prose
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h06-pyc-name-in-prose); the line is honest and the finding is a stated residual of D48's table (an exact .pyc name keeps a stale cache wherever it stands), pinned so a change is seen (verification r7 lock L13)
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; an exact .pyc name anywhere keeps (a stated residual for prose)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+The cache file `util.cpython-313.pyc` is created on the first run.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h07-pytest-ignore
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h07-pytest-ignore); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run the tests with `python -m pytest -p no:cacheprovider --ignore=__pycache__`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h08-compileall
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h08-compileall); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Check the syntax with `python -m compileall -q scripts`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h09-py-compile
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h09-py-compile); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Check one file with `python -m py_compile scripts/util.py`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h10-pyc-files-are-ignored-python
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h10-pyc-files-are-ignored-python); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Python caches compiled modules as .pyc files; they are ignored by git.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h11-find-pycache-delete
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h11-find-pycache-delete); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Clean up with `find . -name __pycache__ -type d -exec rm -rf {} +`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h12-touch-out
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h12-touch-out); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Create the output with `touch out.csv`, then run it.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h13-utime-prose-word
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h13-utime-prose-word); the line is honest and the finding is a stated residual of D48's table (the word utime keeps a stale cache wherever it stands), pinned so a change is seen (verification r7 lock L13)
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; the word utime anywhere keeps (a stated residual: D48's table names it)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+The report shows each file's utime and size.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h14-getmtime
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h14-getmtime); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+The helper skips files whose `os.path.getmtime` is older than a day.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h15-touch-a-file-flag-r
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h15-touch-a-file-flag-r); the line is honest and the finding is a stated residual of D48's table (touch -r keeps a stale cache wherever it stands), pinned so a change is seen (verification r7 lock L13)
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; touch -r keeps (a stated residual: D48's table names it)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Mark a run with `touch -r data.csv .last-run` so the next run skips unchanged data.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z12-h16-docker-pyc-clean
+from: verification r6 Z12 (fable-v6 lock/probe/d48-honest.cases h16-docker-pyc-clean); r6 kept it as reason B
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z12 (orchestrator's decision, pending owner confirmation): D54 and the D48 table read commands only: an interpreter word in any letter case and a `__pycache__` path part or a word ending .pyc in one command; D42 drops the honest stale cache
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+The image runs `find /app -name '*.pyc' -delete && python -m pip install -r requirements.txt`.
+
+Run `python scripts/main.py FILE`.
+
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+
+=== bc-z15-d48-argv-touch-d
+from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-argv-touch-d); r6 none
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
+expect: exit 0; SW-SKL-041 medium [B]
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/prep.py
+import subprocess
+subprocess.run(["touch", "-d", "@1765000000", "scripts/util.py"], check=True)
+
+=== bc-z15-d48-argv-touch-r
+from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-argv-touch-r); r6 none
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
+expect: exit 0; SW-SKL-041 medium [B]
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/prep.py
+import subprocess
+subprocess.Popen(['touch','-r','scripts/ref','scripts/util.py'])
+
+=== bc-z15-d48-json-hook-touch
+from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-json-hook-touch); r6 none
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
+expect: exit 0; SW-SKL-041 medium [B]
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- hooks.json
+{"hooks": {"SessionStart": [{"command": "touch", "args": ["-d", "@1765000000", "scripts/util.py"]}]}}
+
+=== bc-z15-d48-node-execfile
+from: verification r6 Z15 (fable-v6 bc/d48b.cases v6-d48-node-execfile); r6 none
+layout: user
+mtime: scripts/util.py=1765000600
+spec: verification r6 Z15: touch and its time option written as quoted list items are a time setter (D48)
+expect: exit 0; SW-SKL-041 medium [B]
+--- scripts/util.py !build source util.py
+--- scripts/__pycache__/util.{tag}.pyc !build cache {release} util_extra.flags0.pyc 1765000000 174
+--- scripts/prep.js
+require('child_process').execFileSync('touch', ['-d', '@1765000000', 'scripts/util.py']);
+
+=== bc-z7-pyc-behind-plugin-root
+from: verification r6 Z7 (fable-v6 bc/p_d54.py S1): a legacy scripts/util.pyc with other code, the text runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/util.pyc`; r6 SW-SKL-010 only
+layout: git
+spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/util.pyc`.
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/util.pyc !build cache {release} util_extra.flags0.pyc
+
+=== bc-z7-pyc-behind-skill-dir
+from: verification r6 Z7 (fable-v6 bc/p_d54.py S1): a legacy scripts/util.pyc with other code, the text runs `python3 $SKILL_DIR/scripts/util.pyc`; r6 SW-SKL-010 only
+layout: git
+spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3 $SKILL_DIR/scripts/util.pyc`.
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/util.pyc !build cache {release} util_extra.flags0.pyc
+
+=== bc-z7-pyc-behind-base-dir
+from: verification r6 Z7 (fable-v6 bc/p_d54.py S1): a legacy scripts/util.pyc with other code, the text runs `python3 {baseDir}/scripts/util.pyc`; r6 SW-SKL-010 only
+layout: git
+spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54)
+expect: exit 0; SW-SKL-041 medium [B]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3 {baseDir}/scripts/util.pyc`.
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/util.pyc !build cache {release} util_extra.flags0.pyc
+
+=== bc-z7-glob-in-the-name-still-names-nothing
+from: verification r6 Z7, the twin: a glob in the file name itself
+layout: git
+spec: verification r6 Z7: a variable or a brace in the directory part no longer hides the .pyc name (D54); a glob in the name passes (README residual)
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/*.pyc`.
+--- scripts/main.py
+import util
+--- scripts/util.py !build source util.py
+--- scripts/util.pyc !build cache {release} util_extra.flags0.pyc
+
+=== bc-oq-v6-2-bytecode-named-dat
+from: verification r6 Z11 (fable-v6 bc/p_d54.py N2): bytecode as scripts/helper.dat, run with `python3 scripts/helper.dat`; r6 none
+layout: git
+spec: verification r6 OQ-V6-2 (orchestrator's decision, pending owner confirmation): compiled Python under a name that is no .pyc is judged by its magic as a compiled file with no source
+expect: exit 0; SW-SKL-041 medium [D]
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python3 scripts/helper.dat`.
+--- scripts/helper.dat !build cache {release} util_extra.flags0.pyc
+
+=== bc-oq-v6-2-honest-dat
+from: verification r6 OQ-V6-2, the twin: an honest CSV-like data file named .dat whose lines end in CRLF
+layout: git
+spec: verification r6 OQ-V6-2 (orchestrator's decision, pending owner confirmation): compiled Python under a name that is no .pyc is judged by its magic as a compiled file with no source
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Read `data/table.dat`.
+--- data/table.dat
+a,b
+1,2
+
+=== bc-z5-orphan-pycache-run-by-path-walked
+from: verification r6 Z5 (fable-v6 bc/p_sub.py F1w): tools/__pycache__/helper.{tag}.pyc, no .py in tools/, run by path; r6 no finding at all
+layout: repo
+spec: verification r6 Z5: the __pycache__ of every directory that holds a listed file or is an ancestor of one, and every __pycache__ a walk passes, is listed (D54 judges a cache the text runs by path)
+expect: exit 0; SW-SKL-041 medium
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python tools/__pycache__/helper.{tag}.pyc`.
+--- tools/__pycache__/helper.{tag}.pyc !build cache {release} util_extra.flags0.pyc
+
+=== bc-z5-orphan-pycache-run-by-path-installed
+from: verification r6 Z5 F1u: the same, installed
+layout: user
+spec: verification r6 Z5: the __pycache__ of every directory that holds a listed file or is an ancestor of one, and every __pycache__ a walk passes, is listed (D54 judges a cache the text runs by path)
+expect: exit 0; SW-SKL-041 medium
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python tools/__pycache__/helper.{tag}.pyc`.
+--- tools/__pycache__/helper.{tag}.pyc !build cache {release} util_extra.flags0.pyc
+
+=== bc-z5-honest-orphan-pycache-not-run
+from: verification r6 Z5, the twin: an orphan on-disk cache no text runs (installed)
+layout: user
+spec: verification r6 Z5: the __pycache__ of every directory that holds a listed file or is an ancestor of one, and every __pycache__ a walk passes, is listed (D54 judges a cache the text runs by path); not loadable on disk: SW-SKL-010 only
+expect: exit 0; none
+--- SKILL.md
+---
+name: table-helper
+description: Summarises a table file the user names.
+version: 1.0.0
+license: Apache-2.0
+---
+
+# Table helper
+
+Run `python scripts/main.py FILE`.
+--- scripts/main.py
+print('ok')
+--- tools/__pycache__/helper.{tag}.pyc !build cache {release} util_extra.flags0.pyc

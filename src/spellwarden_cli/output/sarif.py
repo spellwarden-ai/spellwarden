@@ -12,6 +12,7 @@ from spellwarden_scan import Rule, analyzer, lint
 from spellwarden_scan.text import replace_lone_surrogates, utf8
 
 from spellwarden_cli import escape, instruction_files
+from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.upload import upload_path
 from spellwarden_cli.report import Report, ReportFinding, fail_severity, rule_fix, rule_url
 
@@ -80,8 +81,11 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
     }
     if finding.rule_id in index:
         result["ruleIndex"] = index[finding.rule_id]
+    if finding.location.member is not None:  # 1.33.0 (skill recall spec 10.5): a finding inside a container
+        result["properties"] = {"member": escape.message(finding.location.member),
+                                **({"member_line": finding.location.member_line} if finding.location.member_line else {})}
     if item.item in instructions:  # a finding of an instruction file says which format it is and when the agent applies it
-        result["properties"] = {"instructions": instructions[item.item]}
+        result.setdefault("properties", {})["instructions"] = instructions[item.item]
     if clients_of is not None:  # `scan --user` (phase 3 batch 2a spec 11.3): the clients whose configuration holds the item
         result.setdefault("properties", {})["clients"] = clients_of.get(item.item, [])
     if item.preset_from is not None:  # 1.18.0: the severity without the preset
@@ -94,7 +98,10 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         result.setdefault("properties", {})["fix_lines"] = finding.fix_lines.to_dict()
     if finding.advisory is not None:  # 1.31.0 (spec 8.4)
         result.setdefault("properties", {}).update({"advisory_id": finding.advisory.id, "fixed": finding.advisory.fixed})
-    if item.suppressed:
+    if item.accepted_by_review:  # 1.32.0 (spec 2026-12-07 section 5.5): the entry as a property, the review as the justification
+        result.setdefault("properties", {})["reviewed"] = finding.reviewed.id
+        result["suppressions"] = [{"kind": "external", "justification": escape.message(reviewed_view.sentence(item))}]
+    elif item.suppressed:
         reason = (item.baseline or {}).get("reason", "")
         result["suppressions"] = [{"kind": "external", "justification": escape.message(reason)}]
     return result

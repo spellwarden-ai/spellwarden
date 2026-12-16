@@ -72,6 +72,9 @@ def python_text(content: bytes) -> str:
         if "invalid or missing encoding declaration" in str(exc):  # no coding line, and a first line that is not UTF-8
             raise SourceEncoding("not_utf8") from None
         raise SourceEncoding("encoding", f"its coding line: {exc}") from None
+    except (LookupError, ValueError) as exc:  # Python 3.14: a codec that is no text encoding (`rot13`: LookupError) or that
+        # refuses every text (`undefined`: UnicodeError, a ValueError) is raised by the coding line's own check
+        raise SourceEncoding("encoding", f"its coding line: {exc}") from None
     try:
         return content.decode(encoding)
     except UnicodeDecodeError as exc:
@@ -90,7 +93,7 @@ def _python_bytes(content: bytes) -> bytes:
         if encoding in ("utf-8", "utf-8-sig"):
             return content
         return python_text(content).encode("utf-8", "surrogatepass")
-    except (SyntaxError, SourceEncoding):
+    except (SyntaxError, LookupError, ValueError, SourceEncoding):
         return content
 
 

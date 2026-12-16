@@ -7,18 +7,18 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 
 from spellwarden_scan.model import Finding
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, is_script_file
+from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, is_script_file
 from spellwarden_scan.rules import patterns as P
 
 # Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate (1.30.0,
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
 # samples lowered the detection of the MaliciousSkillBench test split).
 TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
-                            "SW-SKL-014"})
+                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"
@@ -49,6 +49,8 @@ class MarkdownIndex:
     # 1.30.0 (spec 5.12 part 2): per fenced block (keyed by its opener's 0-based index, as `opener` holds it), the line number of its
     # first body line that is a marked comment (`_marked_comment`)
     comment: dict[int, int] = dataclasses.field(default_factory=dict)
+    # 1.35.0 (spec 8.1): the fenced lines that sit inside a blockquote (only an index built with `quotes=True` has any)
+    quoted: frozenset[int] = frozenset()
 
     def teaching(self, line: int) -> bool:
         """`TEACHING` matches the line, one of the three lines above it, the opener's info string and the three lines above the
@@ -94,7 +96,7 @@ def _front_matter(lines: tuple[str, ...]) -> frozenset[int]:
     return frozenset()
 
 
-def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
+def build_index(unit: TextFile, blocks: list[CodeBlock], quoted_blocks: Collection[CodeBlock] = ()) -> MarkdownIndex:
     lines = tuple(unit.lines[:])
     count = len(lines)
     opener: dict[int, int] = {}
@@ -109,6 +111,15 @@ def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
                 opener[number] = start
                 if start not in comment and number <= count and _marked_comment(lines[number - 1], block.language):
                     comment[start] = number
+    quoted: set[int] = set()
+    for block in quoted_blocks:
+        start = block.first_line - 1
+        quoted.update(range(start, block.first_line + block.line_count + 1))
+        fenced.add(start)
+        for number in range(block.first_line, block.first_line + block.line_count + 1):
+            fenced.add(number)
+            if number < block.first_line + block.line_count:
+                opener[number] = start
     front = _front_matter(lines)
     heading = [0] * (count + 1)
     current = 0
@@ -122,7 +133,7 @@ def build_index(unit: TextFile, blocks: list[CodeBlock]) -> MarkdownIndex:
         elif (number < count and text.strip() and number + 1 not in fenced and number + 1 not in front
               and _SETEXT.match(lines[number])):
             current = number
-    return MarkdownIndex(lines, opener, tuple(heading), front, comment)
+    return MarkdownIndex(lines, opener, tuple(heading), front, comment, frozenset(quoted))
 
 
 def eligible(package: Package, path: str) -> bool:
@@ -130,15 +141,49 @@ def eligible(package: Package, path: str) -> bool:
     return markdown_index(package, path) is not None
 
 
-def markdown_index(package: Package, path: str) -> MarkdownIndex | None:
-    """The `MarkdownIndex` of `path`, built once into `package.shared["markdown_index"]`; None when the path is not eligible."""
-    cache: dict[str, MarkdownIndex | None] = package.shared.setdefault("markdown_index", {})
+_QUOTE_PREFIX = re.compile(r"(?:[ \t]*>[ ]?)+")
+
+
+def _quoted_blocks(unit: TextFile, blocks: list[CodeBlock]) -> list[CodeBlock]:
+    """1.35.0 (spec 8.1): the fenced blocks that open inside a blockquote and outside every block of `blocks`. CommonMark puts a
+    blockquote's fence inside the quote's prefix, so each run of `>` lines is read by the one fence reader (`package._code_blocks`)
+    with its prefixes cut; the run ends with the quote, and so does a fence the quote opened."""
+    covered: set[int] = set()
+    for block in blocks:
+        covered.update(range(block.first_line - 1, block.first_line + block.line_count + 1))
+    found: list[CodeBlock] = []
+    run: list[str] = []
+    first = 0
+
+    def flush() -> None:
+        if run:
+            found.extend(dataclasses.replace(each, first_line=each.first_line + first - 1) for each in _code_blocks(unit.path, tuple(run)))
+            run.clear()
+
+    for number, line in enumerate(unit.lines, start=1):
+        cut = _QUOTE_PREFIX.match(line) if number not in covered else None
+        if cut is None:
+            flush()
+            continue
+        if not run:
+            first = number
+        run.append(line[cut.end():])
+    flush()
+    return found
+
+
+def markdown_index(package: Package, path: str, *, quotes: bool = False) -> MarkdownIndex | None:
+    """The `MarkdownIndex` of `path`, built once into `package.shared["markdown_index"]`; None when the path is not eligible.
+    1.35.0 (spec 8.1): with `quotes=True` (only SW-SKL-002's fence-escape exemption passes it) a fence that opens inside a blockquote
+    is a fenced block too; without it the index is exactly 1.34.0's."""
+    cache: dict[str, MarkdownIndex | None] = package.shared.setdefault("markdown_index_quotes" if quotes else "markdown_index", {})
     if path in cache:
         return cache[path]
     unit = package.file_at(path)
     index = None
     if unit is not None and (path.lower().endswith(".md") or path in package.markdown_paths) and not is_script_file(unit):
-        index = build_index(unit, [block for block in package.code_blocks if block.path == path])
+        blocks = [block for block in package.code_blocks if block.path == path]
+        index = build_index(unit, blocks, _quoted_blocks(unit, blocks) if quotes else ())
     cache[path] = index
     return index
 

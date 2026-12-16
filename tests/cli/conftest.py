@@ -168,7 +168,7 @@ def probe_rule(rule_id: str = "SW-ORG-020") -> dict:
 
 def policy_answer(org_rules=(), *, skipped=(), source: str = "org_rules", chosen_by: str = "organisation",
                   registry: str | None = "acme", gate: dict | None = None, pack_name: str = "Organisation rules",
-                  version: str = "1.3", rules_version: str | None = None) -> dict:
+                  version: str = "1.3", rules_version: str | None = None, ci_policy: dict | None = None) -> dict:
     from spellwarden_scan import pack_sha256
 
     document = pack_document(org_rules, name=pack_name, version=version)
@@ -176,7 +176,9 @@ def policy_answer(org_rules=(), *, skipped=(), source: str = "org_rules", chosen
         document["engine"] = {**document["engine"], "rules_version": rules_version}
     return {
         "org": {"slug": "acme", "name": "Acme", "plan": "enterprise"}, "dashboard_url": "https://dash.spellwarden.ai/acme",
-        "ci_policy": {"gate": {"enabled": True, "scope": "changed", "stdio": True, "plugins": True, **(gate or {})}},
+        # `ci_policy` (1.34.0): members the 1.34.0 revision adds, e.g. `{"dependencies": {"lookup": "spellwarden"}}`
+        "ci_policy": {"gate": {"enabled": True, "scope": "changed", "stdio": True, "plugins": True, **(gate or {})},
+                      **(ci_policy or {})},
         "policy": {"source": source, "chosen_by": chosen_by, "pack_id": document["pack"]["id"], "version": version,
                    "sha256": pack_sha256(document), "document": document, "skipped": list(skipped)},
         "registry": {"name": registry} if registry else None,

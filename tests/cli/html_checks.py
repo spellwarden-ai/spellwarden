@@ -16,6 +16,9 @@ RULE_LINK = re.compile(r"https://spellwarden\.ai/docs/rules/sw-(skl|mcp|cfg|reg|
                        r"\?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs")
 # 1.31.0 (engine 1.31.0 spec 8.4, plan decision PA21): the osv.dev record of a SW-DEP finding, for an id of the shape `osv.ID_RE`
 ADVISORY_LINK = re.compile(r"https://osv\.dev/vulnerability/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+# 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the reviewed lines page, an entry's anchor after the campaign tags
+REVIEWED_LINK = re.compile(r"https://spellwarden\.ai/docs/reviewed-lines\?utm_source=scanner&utm_medium=html-report"
+                           r"&utm_campaign=reviewed-lines#rl-[0-9]{4}")
 ALLOWED_TAGS = frozenset({"html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "h3", "p", "span", "a", "code",
                           "pre", "table", "tr", "th", "td", "ul", "li", "section", "article", "br",
                           # 1.28.0 (spec 5.4): the collapsed findings in tests and fixtures; no script needed
@@ -82,7 +85,8 @@ def inert_problems(text: str) -> list[str]:
             elif name not in ALLOWED_ATTRIBUTES:
                 problems.append(f"attribute {name} on {tag}")
             elif (name == "href" and not value.startswith("#") and RULE_LINK.fullmatch(value) is None
-                  and ADVISORY_LINK.fullmatch(value) is None and value != REPORT_PAGE):
+                  and ADVISORY_LINK.fullmatch(value) is None and REVIEWED_LINK.fullmatch(value) is None
+                  and value != REPORT_PAGE):
                 problems.append(f"link to {value!r}")
             elif name == "class" and re.fullmatch(r"[a-z0-9 -]+", value) is None:
                 problems.append(f"class {value!r}")

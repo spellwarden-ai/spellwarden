@@ -67,6 +67,19 @@ def _convert(cls, name: str, value: Any) -> Any:
 class Location(_Model):
     path: str
     line: int | None = None
+    # 1.33.0 (skill recall spec 10.5): a finding inside a container: `path` is the container, `line` None, `member` the member
+    # as stored (or a document's part), `member_line` the line in the member (paragraphs of a document's text). Both are None
+    # on every other finding, and then left out of `to_dict`, so every other location serialises as in 1.32.0
+    member: str | None = None
+    member_line: int | None = None
+
+    def to_dict(self) -> dict:
+        data = _Model.to_dict(self)
+        if self.member is None:
+            del data["member"]
+        if self.member_line is None:
+            del data["member_line"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +126,15 @@ class Advisory(_Model):
     lookup: str
 
 
+@dataclass(frozen=True, slots=True)
+class Reviewed(_Model):
+    """The mark of a reviewed line (spec 2026-12-07 section 5.4): the list entry's id (`RL-NNNN`) and its note, in Spellwarden's
+    words. Set by `scan_skill_package` only; the fingerprint, the baseline matching, `severity` and `fail_severity()` never read
+    it."""
+    id: str
+    note: str
+
+
 _FAIL_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -136,6 +158,9 @@ class Finding(_Model):
     # 1.31.0 (spec 5.3): the record a SW-DEP finding reports; None on every other finding, and then left out of `to_dict`, so
     # every other finding serialises as in 1.30.0. The fingerprint and baseline matching never read it
     advisory: Advisory | None = None
+    # spec 2026-12-07 section 5.4: the reviewed-line mark, set by `scan_skill_package` only; None on every other finding, and then
+    # left out of `to_dict`, so every other finding serialises as before. The fingerprint and baseline matching never read it
+    reviewed: Reviewed | None = None
 
     def fail_severity(self) -> str:
         """1.29.1 (owner decision 1, review N2 of round 2): the severity every threshold judges: the more severe of the severity
@@ -154,6 +179,8 @@ class Finding(_Model):
             del data["lowered_from"]
         if self.advisory is None:
             del data["advisory"]
+        if self.reviewed is None:
+            del data["reviewed"]
         return data
 
 
@@ -199,6 +226,17 @@ class LintNote(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class ScanNotice(_Model):
+    """1.33.0 (skill recall spec 7.4, 8.3a, D41): a notice the engine gives about a package it judged, never a finding:
+    `code` is `bytecode_not_judged`, `archive_members_not_read`, `document_text_not_read` (D41), `binary_named_as_text`
+    (verification r6 Z9) or `text_read_with_errors` (the security review of the patch round of verification r6);
+    `path` the file it concerns (a package path, never an internal path) or ""; `message` plain text."""
+    code: str
+    path: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class SkillScanResult(_Model):
     findings: tuple[Finding, ...]
     truncated: int
@@ -216,9 +254,18 @@ class SkillScanResult(_Model):
     # Phase 4 batch B spec 11.4 (1.17.0): the single-skill notes of the description lint (SW-LINT-001 to SW-LINT-003), what the
     # hosted scan stores; written by `to_dict` always, as a list. A dict written before 1.17.0 loads with ().
     lint: tuple[LintNote, ...] = ()
+    # 1.33.0 (skill recall spec 10.6): the engine's notices, how many files of the package were on disk and how many the
+    # listing of 1.32.0 would not have listed; each written by `to_dict` only when set, so a 1.32.0 result serialises unchanged
+    notices: tuple[ScanNotice, ...] = ()
+    on_disk: int = 0
+    unlisted: int = 0
 
     def to_dict(self) -> dict:
-        return _without_empty_incomplete(_Model.to_dict(self))
+        data = _without_empty_incomplete(_Model.to_dict(self))
+        for key in ("notices", "on_disk", "unlisted"):
+            if not data.get(key):
+                data.pop(key, None)
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -597,11 +644,13 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
     ("Finding", "location"): ("one", Location),
     ("Finding", "fix_lines"): ("one", FixLines),
     ("Finding", "advisory"): ("one", Advisory),
+    ("Finding", "reviewed"): ("one", Reviewed),
     ("ManifestRead", "dependencies"): ("many", Dependency),
     ("DependencyScanResult", "findings"): ("many", Finding),
     ("SkillScanResult", "findings"): ("many", Finding),
     ("SkillScanResult", "metadata"): ("one", Metadata),
     ("SkillScanResult", "lint"): ("many", LintNote),
+    ("SkillScanResult", "notices"): ("many", ScanNotice),
     ("ProbeResult", "auth_server_metadata"): ("one", AuthServerMetadata),
     ("ProbeResult", "tools"): ("many", ToolInfo),
     ("ProbeResult", "prompts"): ("many", PromptInfo),

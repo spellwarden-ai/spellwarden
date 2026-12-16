@@ -65,6 +65,9 @@ The first answer to a report is due within five working days. An answer is an ac
    way but never becomes a case: answer in writing, and the rule change brings its own fixture in its own pull request. A report
    that the current release already handles is answered in writing with the release that changed it. A report that is not accepted
    is answered with a written reason that names the rule and what it does, in plain English, and the issue is closed.
+   A false positive on an exact line of a published skill that the rule's page does describe may instead end as a reviewed line:
+   the maintainers run the two reviews of [reviewed lines](https://spellwarden.ai/docs/reviewed-lines?utm_source=github&utm_medium=readme&utm_campaign=community-corpus)
+   and, when both judge the line harmless, list it in `src/spellwarden_scan/reviewed.json`; no case is added.
 5. Accepted: `gh issue view N --json body --jq .body > body.md`, then
    `uv run python scripts/add_community_case.py body.md --kind miss --rule SW-SKL-009 --issue N` (`--kind false-positive` for a false
    alarm; `--keep-host HOST` for a host the rule judges; `--dry-run` runs every check and writes nothing). Open a pull request for

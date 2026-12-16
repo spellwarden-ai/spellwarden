@@ -25,8 +25,9 @@ PROPERTY_PREFIX = "spellwarden:"
 SOURCE_NAME = "Spellwarden"
 SEVERITY = {"critical": "critical", "high": "high", "medium": "medium", "low": "low"}
 # A finding's status to the CycloneDX analysis state and responses (spec D14): an open finding is being triaged, an accepted
-# one is a known risk that will not be fixed.
-ANALYSIS = {"open": ("in_triage", ()), "accepted": ("exploitable", ("will_not_fix",))}
+# one is a known risk that will not be fixed. A finding Spellwarden's review accepted (reviewed lines spec 2026-12-07, D12) is a
+# false positive, with no response.
+ANALYSIS = {"open": ("in_triage", ()), "accepted": ("exploitable", ("will_not_fix",)), "reviewed": ("false_positive", ())}
 
 
 def _drop_empty(entries: Iterable[tuple[str, object]]) -> dict:

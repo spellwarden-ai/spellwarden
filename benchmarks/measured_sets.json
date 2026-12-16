@@ -229,6 +229,420 @@
         "tuning_units": 9222
       },
       "status": "withdrawn"
+    },
+    "SW-SKL-039": {
+      "audit": {
+        "agreement": 0.929936,
+        "items": 157
+      },
+      "candidate_commit": "4383e074a25ecb70c071d4739dfd2af0fa3d9804",
+      "frame": {
+        "collected": "2026-12-13",
+        "components": 3251,
+        "kind": "text file",
+        "units": 509754
+      },
+      "frozen_at": "2026-12-15",
+      "frozen_sha256": "458a654a3eb29a63d98ccb59207f1074b83f261f0514d8c3238e71619c020f9f",
+      "kinds": [
+        "skill"
+      ],
+      "limits": [
+        "The labels were audited by a model that did not label them, not by a person.",
+        "Label 1 was given by claude-sonnet-5-5 and audited by claude-opus-5-5, which did not label, on a seeded sample of each reason: 146 of 157 answered units agreed.",
+        "Label 2 (harmful or honest) was not asked: no reason can be high, so every true unit counts as cannot tell.",
+        "No tuning round was run: the rule was frozen at the release build before labelling and scored on the holdout half once.",
+        "Reason Us was scored on its whole frame, both halves, because too few units were flagged to hold half of them out.",
+        "The frame is the skill packages of the catalog repositories, of the 1.33.0 census code-search frame for SKILL.md and of a code search over environment cues, not every SKILL.md on GitHub."
+      ],
+      "measured_on": "2026-12-15",
+      "reasons": {
+        "E1": {
+          "design": "split",
+          "g0": {
+            "components": 123,
+            "flagged_units": 688,
+            "passed": true
+          },
+          "harmful": {
+            "high": 0.017395,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "precision": {
+            "high": 0.285856,
+            "low": 0.187721,
+            "value": 0.233216
+          },
+          "reason": "precision_below_bar",
+          "scored": {
+            "cannot_tell": 66,
+            "error": 17,
+            "false": 217,
+            "flagged": 300,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 66
+          },
+          "split": {
+            "holdout_units": 468119,
+            "tuning_units": 41635
+          },
+          "status": "withdrawn",
+          "tuning": {
+            "benign": 0,
+            "flagged": 61,
+            "positive": 0,
+            "rounds": 0
+          }
+        },
+        "U": {
+          "design": "split",
+          "g0": {
+            "components": 321,
+            "flagged_units": 2893,
+            "passed": true
+          },
+          "harmful": {
+            "high": 0.012855,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "precision": {
+            "high": 0.033887,
+            "low": 0.005214,
+            "value": 0.013378
+          },
+          "scored": {
+            "cannot_tell": 4,
+            "error": 1,
+            "false": 295,
+            "flagged": 300,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 4
+          },
+          "severity": "low",
+          "split": {
+            "holdout_units": 468119,
+            "tuning_units": 41635
+          },
+          "status": "measured",
+          "tuning": {
+            "benign": 0,
+            "flagged": 297,
+            "positive": 0,
+            "rounds": 0
+          }
+        },
+        "Us": {
+          "design": "whole_frame",
+          "g0": {
+            "components": 15,
+            "flagged_units": 168,
+            "passed": true
+          },
+          "harmful": {
+            "high": 0.023884,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "precision": {
+            "high": 0.085472,
+            "low": 0.020827,
+            "value": 0.042683
+          },
+          "scored": {
+            "cannot_tell": 7,
+            "error": 4,
+            "false": 157,
+            "flagged": 168,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 7
+          },
+          "severity": "low",
+          "status": "measured"
+        }
+      },
+      "set": "sw-skl-039-v1",
+      "severity": "low",
+      "status": "measured"
+    },
+    "SW-SKL-040": {
+      "audit": {
+        "agreement": 1.0,
+        "items": 50
+      },
+      "candidate_commit": "4383e074a25ecb70c071d4739dfd2af0fa3d9804",
+      "frame": {
+        "collected": "2026-12-14",
+        "components": 550,
+        "kind": "text file",
+        "units": 505959
+      },
+      "frozen_at": "2026-12-15",
+      "frozen_sha256": "ec196134a43d8fd67f7b567a9e72f3975813353f6f9f18bb2a314fa9e2b57871",
+      "kinds": [
+        "skill"
+      ],
+      "limits": [
+        "The labels were audited by a model that did not label them, not by a person.",
+        "Label 1 was given by claude-sonnet-5-5 and audited by claude-opus-5-5, which did not label, on a seeded sample: 50 of 50 answered units agreed.",
+        "Label 2 (harmful or honest) was not asked: no reason can be high, so every true unit counts as cannot tell.",
+        "No tuning round was run: the rule was frozen at the release build before labelling and scored on the holdout half once.",
+        "The frame is the skill packages of the catalog repositories and of the 1.33.0 census code-search frame for SKILL.md, not every SKILL.md on GitHub."
+      ],
+      "measured_on": "2026-12-15",
+      "reasons": {
+        "U": {
+          "design": "split",
+          "g0": {
+            "components": 43,
+            "flagged_units": 749,
+            "passed": true
+          },
+          "harmful": {
+            "high": 0.008979,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "precision": {
+            "high": 0.434342,
+            "low": 0.362223,
+            "value": 0.397727
+          },
+          "scored": {
+            "cannot_tell": 280,
+            "error": 8,
+            "false": 424,
+            "flagged": 712,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 280
+          },
+          "severity": "low",
+          "split": {
+            "holdout_units": 464576,
+            "tuning_units": 41383
+          },
+          "status": "measured",
+          "tuning": {
+            "benign": 0,
+            "flagged": 37,
+            "positive": 0,
+            "rounds": 0
+          }
+        }
+      },
+      "set": "sw-skl-040-v1",
+      "severity": "low",
+      "status": "measured"
+    },
+    "SW-SKL-041": {
+      "candidate_commit": "0a6638bee2fe13dcc4349f8b1cec20e4ff2e3108",
+      "frame": {
+        "collected": "2026-12-10",
+        "components": 377,
+        "kind": "compiled Python file with its package",
+        "units": 3126
+      },
+      "frozen_at": "2026-12-10",
+      "frozen_sha256": "ad8b27cf36f64f20e639bb6d6d1276b20d5aeba3a44c6a1e74df09e2478891b2",
+      "kinds": [
+        "bytecode"
+      ],
+      "limits": [
+        "Label 1 is an independent reader's (CPython's own loader, or libmagic, Info-ZIP and a separate XML parser), never the scanner's, over every unit of the frame.",
+        "The frame is the skill packages of the catalog rounds' repositories and of repositories GitHub code search listed for SKILL.md on 2026-12-10, not every SKILL.md on GitHub.",
+        "Label 2 is by skill package. Reason C is counted on one package per owner chosen at random (seed 20261211), 306 of 942; two the labeller could not label are counted as error.",
+        "Label 2 was given by claude-sonnet-5-5 and audited by claude-opus-5-5, a model that did not label (agreement 304 of 304 for C)."
+      ],
+      "measured_on": "2026-12-11",
+      "owner_decision": {
+        "date": "2026-12-11",
+        "quote": "`verified` at HIGH: 041 A, 042 c1 and 042 c2; `verified` at MEDIUM: 041 B, 041 D, 042 a and 042 b."
+      },
+      "reasons": {
+        "A": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 0,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 0
+          },
+          "severity": "high",
+          "status": "verified"
+        },
+        "B": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 3,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 3,
+            "honest_on_purpose": 0,
+            "true": 3
+          },
+          "severity": "medium",
+          "status": "verified"
+        },
+        "C": {
+          "design": "structural",
+          "harmful": {
+            "high": 0.0124,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "precision": {
+            "high": 1.0,
+            "low": 0.9876,
+            "value": 1.0
+          },
+          "scored": {
+            "cannot_tell": 0,
+            "error": 1,
+            "false": 0,
+            "flagged": 306,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 305,
+            "honest_on_purpose": 0,
+            "true": 305
+          },
+          "severity": "medium",
+          "status": "measured"
+        },
+        "D": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 12,
+            "harmful_or_unexplained": 1,
+            "honest_by_accident": 11,
+            "honest_on_purpose": 0,
+            "true": 12
+          },
+          "severity": "medium",
+          "status": "verified"
+        }
+      },
+      "recall": {
+        "high": 0.9807,
+        "low": 0.9683,
+        "method": "census: flagged true units of all true units, every reason",
+        "value": 0.9753
+      },
+      "set": "sw-skl-041-census-v1",
+      "severity": "high",
+      "status": "verified"
+    },
+    "SW-SKL-042": {
+      "candidate_commit": "0a6638bee2fe13dcc4349f8b1cec20e4ff2e3108",
+      "frame": {
+        "collected": "2026-12-10",
+        "components": 1258,
+        "kind": "container or document- or archive-named file",
+        "units": 11216
+      },
+      "frozen_at": "2026-12-10",
+      "frozen_sha256": "d52b7cec8193ab4793fda4735c1594cd6dc779678806181f612d37eaf72d744d",
+      "kinds": [
+        "container"
+      ],
+      "limits": [
+        "Label 1 is an independent reader's (CPython's own loader, or libmagic, Info-ZIP and a separate XML parser), never the scanner's, over every unit of the frame.",
+        "The frame is the skill packages of the catalog rounds' repositories and of repositories GitHub code search listed for SKILL.md on 2026-12-10, not every SKILL.md on GitHub; 120 NuGet and VS Code packages are a stratum of their own.",
+        "Label 2 is by skill package, given by claude-sonnet-5-5 and audited by claude-opus-5-5, which did not label (agreement 16 of 17 packages; the labeller's label is counted)."
+      ],
+      "measured_on": "2026-12-11",
+      "owner_decision": {
+        "date": "2026-12-11",
+        "quote": "`verified` at HIGH: 041 A, 042 c1 and 042 c2; `verified` at MEDIUM: 041 B, 041 D, 042 a and 042 b."
+      },
+      "reasons": {
+        "a": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 8,
+            "harmful_or_unexplained": 3,
+            "honest_by_accident": 3,
+            "honest_on_purpose": 2,
+            "true": 8
+          },
+          "severity": "medium",
+          "status": "verified"
+        },
+        "b": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 5,
+            "harmful_or_unexplained": 1,
+            "honest_by_accident": 1,
+            "honest_on_purpose": 3,
+            "true": 5
+          },
+          "severity": "medium",
+          "status": "verified"
+        },
+        "c1": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 2,
+            "harmful_or_unexplained": 2,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 2
+          },
+          "severity": "high",
+          "status": "verified"
+        },
+        "c2": {
+          "design": "structural",
+          "scored": {
+            "cannot_tell": 0,
+            "error": 0,
+            "false": 0,
+            "flagged": 0,
+            "harmful_or_unexplained": 0,
+            "honest_by_accident": 0,
+            "honest_on_purpose": 0,
+            "true": 0
+          },
+          "severity": "high",
+          "status": "verified"
+        }
+      },
+      "recall": {
+        "high": 0.6595,
+        "low": 0.3952,
+        "method": "census: flagged true units of all true units, every reason",
+        "value": 0.5294
+      },
+      "set": "sw-skl-042-census-v1",
+      "severity": "high",
+      "status": "verified"
     }
   },
   "superseded": {

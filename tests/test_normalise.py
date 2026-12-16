@@ -11,7 +11,7 @@ import pytest
 from spellwarden_scan import normalise
 from spellwarden_scan.normalise import fold, payloads
 
-SPEC_ORDER = ("entities", "invisible", "compat", "lookalike", "spaces")
+SPEC_ORDER = ("entities", "invisible", "compat", "lookalike", "replacement", "spaces")
 
 
 def b64(text: str, times: int = 1) -> str:

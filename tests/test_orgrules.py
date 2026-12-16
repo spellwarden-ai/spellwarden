@@ -183,8 +183,10 @@ def test_a_package_with_binary_undecodable_crlf_and_bom_files_is_read_like_the_b
     }
     found, result = org_findings(files, pattern("^needle"), pattern("needle") | {"id": "SW-ORG-002"})
     by_rule = {rule_id: where(f for f in found if f.rule_id == rule_id) for rule_id in ("SW-ORG-001", "SW-ORG-002")}
-    assert by_rule["SW-ORG-001"] == [("bom.txt", 1)]
-    assert by_rule["SW-ORG-002"] == [("bom.txt", 1), ("cr.sh", 2), ("crlf.txt", 2)]
+    # owner decision D55 (fold 6): a file with a text name is never dropped; `latin1.txt`, which 1.32.0 skipped silently as
+    # binary, is read as UTF-8 with its bad bytes replaced
+    assert by_rule["SW-ORG-001"] == [("bom.txt", 1), ("latin1.txt", 1)]
+    assert by_rule["SW-ORG-002"] == [("bom.txt", 1), ("cr.sh", 2), ("crlf.txt", 2), ("latin1.txt", 1)]
     assert result.org_rules_incomplete == ()
 
 

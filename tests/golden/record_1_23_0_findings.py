@@ -42,14 +42,22 @@ conftest = _module("conftest_recorder", ROOT / "tests" / "conftest.py")
 from spellwarden_scan import RuleSet, normalise, scan_skill_package  # noqa: E402
 
 # `normalise=` of every case of the fixtures: on, off and each candidate step alone
-VARIANTS = (("true", True), ("false", False), *((f"step-{step}", [step]) for step in normalise.CANDIDATE_STEPS))
+# the steps of 1.23.0, the release that recorded the pin: 1.34.0's `replacement` (spec 7.2) is no case of it, so the pin keeps its 984
+PINNED_STEPS = tuple(step for step in normalise.CANDIDATE_STEPS if step != "replacement")
+VARIANTS = (("true", True), ("false", False), *((f"step-{step}", [step]) for step in PINNED_STEPS))
 ON_OFF = VARIANTS[:2]
+
+
+# 1.33.0 (skill recall spec 14.1) and 1.34.0: the fixtures of the rules added since 1.23.0, not in the record
+ADDED_AFTER_1_23_0 = frozenset({"SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042"})
 
 
 def fixture_packages() -> Iterator[tuple[str, dict[str, bytes]]]:
     """`(rule/kind, files)` of every directory `fixtures/skills/<rule>/positive` and `.../negative`, as the tests read them
     (`conftest.load_skill_fixture`, generated packages included)."""
     for rule in sorted(FIXTURES.iterdir()):
+        if rule.name in ADDED_AFTER_1_23_0:
+            continue
         for kind in ("positive", "negative"):
             files, _expected = conftest.load_skill_fixture(rule.name, kind)
             yield f"{rule.name}/{kind}", files
