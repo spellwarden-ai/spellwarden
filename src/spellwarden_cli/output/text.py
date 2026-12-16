@@ -166,25 +166,55 @@ def not_done_why(entry: dict) -> str:
 
 def retried(entry: dict) -> str:
     """P5-2 review B5: ", asked once more after <reason>" for an analysis whose first reply broke the format, else ""; the
-    reason is one of `analyzer.RETRY_REASONS`, never text of the reply."""
+    reason is one of `analyzer.RETRY_REASONS` or `answer_cut`, never text of the reply."""
     reason = entry.get("retry_reason")
     return f", asked once more after {reason}" if reason else ""
+
+
+# P6-7: how the reports name the kind of an `analysis` entry that is no skill, and what they say of its rates.
+ANALYSIS_KINDS = {"instructions": "instruction file", "hooks": "hooks", "mcp-server": "MCP server"}
+ANALYSIS_UNMEASURED = "unmeasured: the published rates are for skills only"
+
+
+def analysis_name(entry: dict) -> str:
+    """The name of an analysed item: the skill, or the item of another kind. Plain text: each writer escapes it."""
+    return entry["item"] if "kind" in entry else entry["skill"]
+
+
+def analysis_kind(entry: dict) -> str:
+    """P6-7: " (hooks, unmeasured: ...)" after the name of an entry that is no skill, else "": the rates are for skills only."""
+    return f" ({ANALYSIS_KINDS[entry['kind']]}, {ANALYSIS_UNMEASURED})" if "kind" in entry else ""
+
+
+def analysis_not_read(entry: dict) -> list[str]:
+    """P6-7: what an entry's model did not see, one sentence each, also after a full answer: the scripts a hook names that the
+    scan did not read, and the lists of a server that the probe read in part. Plain text: each writer escapes it."""
+    said = []
+    if entry.get("scripts_not_read"):
+        said.append("the scan did not read these scripts, so the model did not see them: " + ", ".join(entry["scripts_not_read"]))
+    if entry.get("read_in_part"):
+        said.append("the probe read only a part of: " + ", ".join(entry["read_in_part"]))
+    return said
 
 
 def analysis_lines(report: Report) -> list[str]:
     """Phase 4 batch B spec 11.3: under `--analyze`, each skill's analysis: the categories with an issue (confidence,
     summary, quoted spans), the categories where the rules found an issue and the model did not, the count of the rest; or
-    why there is no verdict. Advisory: the summary line and the exit code never count it. Nothing without `--analyze`."""
+    why there is no verdict. Since 1.37.0 the items of the other kinds too, each with its kind and what the model did not see.
+    Advisory: the summary line and the exit code never count it. Nothing without `--analyze`."""
     if report.analysis is None:
         return []
     lines = ["Model-assisted analysis (advisory, its verdicts never change the exit code)"]
     for entry in report.analysis:
         cached = ", cached" if entry["cached"] else ""
+        name = f"{terminal(analysis_name(entry))}{analysis_kind(entry)}"
+        unseen = [f"    {terminal(said)}" for said in analysis_not_read(entry)]
         if entry["status"] != "analyzed":
-            lines.append(f"  {terminal(entry['skill'])}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
+            lines.append(f"  {name}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
                          f"{terminal(retried(entry))}")
+            lines += unseen
             continue
-        lines.append(f"  {terminal(entry['skill'])}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
+        lines.append(f"  {name}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
         quiet = 0
         for category in entry["categories"]:
             if category["verdict"] == "issue":
@@ -199,6 +229,7 @@ def analysis_lines(report: Report) -> list[str]:
                 quiet += 1
         if quiet:
             lines.append(f"    no issue found by the model in {quiet} {'category' if quiet == 1 else 'categories'} (advisory)")
+        lines += unseen
     return [*lines, ""]
 
 

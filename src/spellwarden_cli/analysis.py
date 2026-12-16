@@ -3,19 +3,27 @@ model endpoint the user names (`model_client.py`), and the report gains one `ana
 6.4) and the notice `model_assisted`. Since P5-2 a reply whose first fault breaks the format (`analyzer.should_retry`) is asked
 once more with a fresh nonce (`analyzer.retry_request`) at `analyzer.RETRY_TEMPERATURE`, once at most, so a skill costs at most
 two calls; the entry then holds `retry_reason`, and the notice counts the skills asked once more. An endpoint error is never
-retried. Imported only under `--analyze`, so a scan without it builds no request and imports no
-module of the model client.
+retried. Since 1.37.0 (P6-7) the instruction files, the hook commands and, under `--probe`, the texts of each MCP server are items
+of their own (`analysis_items.py`), each with an entry that names its `kind`; an entry without `kind` is a skill's, as before. The
+published rates are for skills only, so an entry with a `kind` is never `measured`. Imported only under `--analyze`, so a scan
+without it builds no request and imports no module of the model client.
 
 Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code,
 a rule count or a `--fail-on` outcome. A skill the analyzer could not read (past `--analyze-max-bytes`, or a file that is
 not text) is `incomplete` with its limit and the notice `analysis_incomplete`; whether that also makes the scan incomplete
 is decided by `incomplete_analysis_is_scan_error` alone (spec:Q4, D23).
 
-The cache (`--analyze-cache DIR`) holds analysed results only, one JSON file per package hash, analyzer version and model;
+An answer the endpoint cut (P6-7): one that stopped at the output limit and fails a check is `no_verdict` with the reason
+`answer_cut`, and one to a prompt the endpoint read in part is `no_verdict` with `prompt_cut`, whatever it says: a model that did
+not see the whole prompt judged something else. An endpoint that reports neither is judged by the checks alone, as before.
+
+The cache (`--analyze-cache DIR`) holds analysed results only, one JSON file per package hash (for another kind, the hash of the
+texts sent), analyzer version (which names the kind) and model;
 it never holds the key, a request or an answer's text. A cache file that cannot be read is analysed again, and a directory
 that cannot be written is said in the notice `model_assisted`: neither ends the scan."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -29,16 +37,26 @@ from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.identity import LinkRefused, package_files, package_sha256
 from spellwarden_scan.package import TEXT_MAX
 
-from spellwarden_cli import skill_identity
+from spellwarden_cli import analysis_items, skill_identity
+from spellwarden_cli.analysis_items import AnalysisItem
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.files import FILE_MAX
-from spellwarden_cli.report import Notice, ReportFinding
+from spellwarden_cli.output.text import ANALYSIS_UNMEASURED
+from spellwarden_cli.report import Notice, ProbeReport, ReportFinding
 from spellwarden_cli.secret import Secret
 
 ANALYZER_GUIDE_URL = ("https://spellwarden.ai/docs/model-assisted-analyzer?utm_source=scanner&utm_medium=cli"
                       "&utm_campaign=analyzer")
 WAY = "endpoint"  # spec 6.4 `way`: the user's own endpoint (the hosted product's ways are `credits` and `gateway`)
 CACHE_VERSION = 1
+ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut")  # the reasons beside `analyzer.REPLY_REASONS`
+LOCAL_GUIDE = "the README section \"A local model without an account\""
+# The kinds as the notice counts them: one, and several.
+KIND_WORDS = {"instructions": ("instruction file", "instruction files"), "hooks": ("hooks file", "hooks files"),
+              "mcp-server": ("MCP server", "MCP servers")}
+# A local server (Ollama) drops the middle of a prompt that does not fit its context window and answers without an error; it then
+# says it read exactly the window, which is a power of two unless the user chose another size.
+_WINDOWS = frozenset(2**power for power in range(11, 21))  # 2,048 to 1,048,576 tokens
 
 
 def incomplete_analysis_is_scan_error(limit_code: str) -> bool:
@@ -79,13 +97,14 @@ def _reported_identity(found: Discovery, skill: SkillPackage) -> str | None:
         return None
 
 
-def cache_path(cache_dir: str, package_hash: str, model: str) -> str:
-    """Spec 11.3: the cache file of one package hash, analyzer version and model."""
-    digest = hashlib.sha256(f"{package_hash}\n{analyzer.ANALYZER_VERSION}\n{model}".encode()).hexdigest()
+def cache_path(cache_dir: str, package_hash: str, model: str, version: str = analyzer.ANALYZER_VERSION) -> str:
+    """Spec 11.3: the cache file of one package hash, analyzer version and model. `version` is `analyzer.kind_version` of the
+    kind, which holds the kind's name, so two kinds never share a file."""
+    digest = hashlib.sha256(f"{package_hash}\n{version}\n{model}".encode()).hexdigest()
     return os.path.join(cache_dir, f"{digest}.json")
 
 
-def _read_cache(path: str, package_hash: str, model: str) -> list[dict] | None:
+def _read_cache(path: str, package_hash: str, model: str, version: str = analyzer.ANALYZER_VERSION) -> list[dict] | None:
     """The cached categories, or None when there is no usable entry (absent, unreadable, or not this key's)."""
     try:
         with open(path, encoding="utf-8") as handle:
@@ -93,7 +112,7 @@ def _read_cache(path: str, package_hash: str, model: str) -> list[dict] | None:
     except (OSError, ValueError, RecursionError):  # RecursionError: a file nested deeper than the JSON reader's stack
         return None
     if not isinstance(document, dict) or (document.get("cache"), document.get("package_sha256"), document.get(
-            "analyzer_version"), document.get("model")) != (CACHE_VERSION, package_hash, analyzer.ANALYZER_VERSION, model):
+            "analyzer_version"), document.get("model")) != (CACHE_VERSION, package_hash, version, model):
         return None
     categories = document.get("categories")
     if (not isinstance(categories, list) or not all(_cached_category(entry) for entry in categories)
@@ -123,11 +142,12 @@ def _kept_text(text: object, limit: int) -> bool:
     return isinstance(text, str) and len(text) <= limit and mask_credentials(text) == text
 
 
-def _write_cache(path: str, package_hash: str, model: str, categories: list[dict]) -> bool:
+def _write_cache(path: str, package_hash: str, model: str, categories: list[dict],
+                 version: str = analyzer.ANALYZER_VERSION) -> bool:
     """Writes the cache file through a temporary file in its directory; False when the directory or the file cannot be
     written. A cache that cannot be kept never ends the scan (advisory, spec 11.3): the notice `model_assisted` says so."""
-    document = {"cache": CACHE_VERSION, "package_sha256": package_hash, "analyzer_version": analyzer.ANALYZER_VERSION,
-                "model": model, "categories": categories}
+    document = {"cache": CACHE_VERSION, "package_sha256": package_hash, "analyzer_version": version, "model": model,
+                "categories": categories}
     name = None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -248,9 +268,11 @@ def _unread_message(relative: str, why: str, limit: str | None = None) -> str:
 def analyse(found: Discovery, findings: Sequence[ReportFinding], options: AnalyzeOptions, notices: list[Notice],
             errors: list[Notice], *, client_factory: Callable[[AnalyzeOptions], object] | None = None,
             refused: Mapping[str, str] | None = None, text_limited: Collection[str] = (),
-            time_limited: Collection[str] = (), content_limited: Mapping[str, str] | None = None) -> tuple[dict, ...]:
-    """One `analysis` entry per skill, in path order; appends `analysis_incomplete` notices (or errors, by
-    `incomplete_analysis_is_scan_error`) and the one `model_assisted` notice. `findings` are the scan's, after the baseline:
+            time_limited: Collection[str] = (), content_limited: Mapping[str, str] | None = None,
+            probes: Sequence[ProbeReport] = ()) -> tuple[dict, ...]:
+    """One `analysis` entry per skill, in path order, then one per item of `analysis_items.items` (1.37.0; `probes` are the
+    run's). It appends `analysis_incomplete` notices (or errors, by `incomplete_analysis_is_scan_error`) and the one
+    `model_assisted` notice. `findings` are the scan's, after the baseline:
     a category whose rules have an open finding in the skill carries `rules_found: true`. `refused` is `run.engine_findings`'s
     map of the packages whose front matter it refused: such a skill is `incomplete` and nothing is sent for it.
     `content_limited` (1.33.0) maps the refused packages whose container or cache the engine did not read to the limit."""
@@ -299,13 +321,94 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
             entries.append(_entry(skill, reported, options, "incomplete", limit=request.to_dict()))
             continue
         entries.append(_call(skill, package_hash, options, client, request, rules, cached_path, unwritten, reported=reported))
+    for item in analysis_items.items(found, probes, refused or {}, options.max_bytes):
+        rules = analyzer.rules_found(open_ids.get(item.item, ()), item.kind)
+        entries.append(_item_entry(item, options, client, rules, notices, errors, unwritten))
     notices.append(summary_notice(entries, options, cache_unwritable=bool(unwritten)))
     return tuple(entries)
+
+
+def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict[str, bool], notices: list[Notice],
+                errors: list[Notice], unwritten: list[str]) -> dict:
+    """P6-7: the `analysis` entry of an item that is no skill. `skill` is the empty string, which names no skill (a skill at the
+    scan root is "."), so a reader that knows skills only cannot take it for one; `measured` is always false. A limit reached in
+    what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (README "Limits")."""
+    version = analyzer.kind_version(item.kind)
+    entry = {"kind": item.kind, "item": item.item, "skill": "", "location": {"path": item.path, "line": item.line}, "status": "",
+             "package_sha256": None, "content_sha256": None, "analyzer_version": version, "model": options.model,
+             "measured": False, "measured_on": None, "way": WAY, "run_id": None, "finished_at": None, "cached": False,
+             "categories": [], **{name: list(values) for name, values in item.extra.items()}}
+
+    def incomplete(limit: analyzer.NotAnalyzed, message: str) -> dict:
+        stops = not item.remote and incomplete_analysis_is_scan_error(limit.code)
+        (errors if stops else notices).append(Notice("analysis_incomplete", item.item, message))
+        return {**entry, "status": "incomplete", "limit": limit.to_dict()}
+
+    def placed(categories: list[dict]) -> list[dict]:
+        return [{**category, "spans": [item.placed(span) for span in category["spans"]], "rules_found": rules[category["id"]]}
+                for category in categories]
+
+    if item.unread is not None:
+        return incomplete(*item.unread)
+    request = analyzer.build_item_request(item.kind, item.texts, max_bytes=options.max_bytes)
+    if isinstance(request, analyzer.NotAnalyzed):
+        if request.path is not None:
+            request = dataclasses.replace(request, path=item.path_of(request.path))
+        return incomplete(request, item_limit_message(item, request))
+    content_hash = hashlib.sha256(json.dumps([item.kind, request.files], ensure_ascii=True).encode()).hexdigest()
+    entry["content_sha256"] = content_hash
+    cached_path = cache_path(options.cache_dir, content_hash, options.model, version) if options.cache_dir else None
+    cached = _read_cache(cached_path, content_hash, options.model, version) if cached_path else None
+    if cached is not None:
+        return {**entry, "status": "analyzed", "cached": True, "categories": placed(cached)}
+    status, categories, told = _ask(client, request, options)
+    if status == "analyzed" and cached_path is not None and not _write_cache(cached_path, content_hash, options.model, categories,
+                                                                            version):
+        unwritten.append(item.item)
+    return {**entry, "status": status, "categories": placed(categories), **told}
+
+
+def item_limit_message(item: AnalysisItem, limit: analyzer.NotAnalyzed) -> str:
+    """The notice `analysis_incomplete` of an item past the bound or not text: the limit and the way out."""
+    if limit.code == "not_text":
+        what = ("make it UTF-8 text" if limit.path == item.path else
+                "make it UTF-8 text, or have the hook run a script that is")
+        return f"Not analysed: {limit.path} is not UTF-8 text, and the analyzer reads text files only. The way out: {what}."
+    bound = f"more than the {limit.max:,} the analyzer reads"
+    if item.remote:
+        return (f"Not analysed: the server's instructions and descriptions are {limit.bytes:,} bytes, {bound}. Raise the bound "
+                "with --analyze-max-bytes.")
+    what, way = (("the file is", "Split the file") if item.kind == "instructions" else
+                 ("the hook commands and the scripts they run are", "Split the scripts"))
+    return f"Not analysed: {what} {limit.bytes:,} bytes, {bound}. {way}, or raise the bound with --analyze-max-bytes."
+
+
+def prompt_was_cut(request: analyzer.AnalyzerRequest, prompt_tokens: int | None) -> bool:
+    """P6-7: whether the endpoint's own count says it read less than it was sent: fewer tokens than half the words of the prompt
+    (a tokenizer gives a word at least one token; the half leaves room for one that joins words), or exactly a common context
+    window (`_WINDOWS`). A cut this cannot see, such as a small one at a window of another size, is why the README's recipe sets
+    the window. No count: nothing is known, so nothing is refused."""
+    if prompt_tokens is None:
+        return False
+    words = len(request.system.split()) + len(request.user.split())
+    return prompt_tokens < words / 2 or prompt_tokens in _WINDOWS
 
 
 def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions, client, request: analyzer.AnalyzerRequest,
           rules: dict[str, bool], cached_path: str | None, unwritten: list[str], *, reported: str | None) -> dict:
     """The model's answer for one skill: `package_hash` keys the cache, `reported` is the identity the entry names (1.30.1)."""
+    status, categories, told = _ask(client, request, options)
+    if status != "analyzed":
+        return _entry(skill, reported, options, status, **told)
+    if cached_path is not None and package_hash is not None:
+        if not _write_cache(cached_path, package_hash, options.model, categories):
+            unwritten.append(skill.path)
+    return _entry(skill, reported, options, "analyzed", categories=_with_rules(categories, rules, skill), **told)
+
+
+def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> tuple[str, list[dict], dict]:
+    """One request of any kind, and its one retry: the status, the categories of an analysed reply as `CategoryVerdict.to_dict()`
+    writes them, and the entry's members that say why (`reason`, `endpoint`, `retry_reason`)."""
     from spellwarden_cli.model_client import ModelError
 
     retried: dict = {}  # P5-2: `retry_reason`, the first reply's reason, only when the analyzer asked once more
@@ -315,32 +418,29 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
             reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS, **sampling)
         except ModelError as error:  # the endpoint's error is never retried
             endpoint = {"code": error.code, "status": error.status, "message": error.message}
-            return _entry(skill, reported, options, "not_analyzed", reason="endpoint_error", endpoint=endpoint, **retried)
+            return "not_analyzed", [], {"reason": "endpoint_error", "endpoint": endpoint, **retried}
+        if prompt_was_cut(request, getattr(reply, "prompt_tokens", None)):  # asking again would cut the same prompt
+            return "no_verdict", [], {"reason": "prompt_cut", **retried}
+        stopped = getattr(reply, "stopped", False)
         if options.key is not None and options.key.value:  # a model that repeats the key: it never reaches a report or the cache
             reply = reply.replace(options.key.value, "***")
         result = analyzer.parse_reply(reply, request)
+        # Every check of a cut answer is the measured one, its retry too: only the reason is said in plain words.
+        reason = "answer_cut" if stopped and result.status != "analyzed" else result.reason
         if attempt == analyzer.MAX_RETRIES or not analyzer.should_retry(result):
             break
-        retried = {"retry_reason": result.reason}
+        retried = {"retry_reason": reason}
         request = analyzer.retry_request(request)
     if result.status != "analyzed":
-        return _entry(skill, reported, options, "no_verdict", reason=result.reason, **retried)
-    categories = [category.to_dict() for category in result.categories]
-    if cached_path is not None and package_hash is not None:
-        if not _write_cache(cached_path, package_hash, options.model, categories):
-            unwritten.append(skill.path)
-    return _entry(skill, reported, options, "analyzed", categories=_with_rules(categories, rules, skill), **retried)
+        return "no_verdict", [], {"reason": reason, **retried}
+    return "analyzed", [category.to_dict() for category in result.categories], retried
 
 
-def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_unwritable: bool = False) -> Notice:
-    """The notice `model_assisted` (spec 11.3, 4.10): what was analysed by which model, how many skills were asked once more
-    (P5-2), that it is advisory, the measured label and the guide; with `cache_unwritable`, that the directory of
-    `--analyze-cache` could not be written."""
+def _counted(entries: Sequence[dict]) -> str:
+    """What a group of entries gave, as in "1 category with an issue, 2 without a verdict"."""
     counts = {status: sum(1 for entry in entries if entry["status"] == status) for status in analyzer.STATUSES}
     issues = sum(1 for entry in entries for category in entry["categories"] if category["verdict"] == "issue")
-    label = analyzer.measured_label(options.model)
-    parts = [f"Model-assisted analyzer ({options.model}): {counts['analyzed']} of {len(entries)} skills analysed, "
-             f"{issues} {'category' if issues == 1 else 'categories'} with an issue"]
+    parts = [f"{issues} {'category' if issues == 1 else 'categories'} with an issue"]
     for status, words in (("no_verdict", "without a verdict"), ("incomplete", "not read whole"),
                           ("not_analyzed", "not analysed")):
         if counts[status]:
@@ -348,7 +448,35 @@ def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_un
     retried = sum(1 for entry in entries if entry.get("retry_reason") is not None)  # P5-2 review B5: a second call each
     if retried:
         parts.append(f"{retried} asked once more")
-    message = ", ".join(parts) + ". Advisory: its verdicts never change the exit code."
+    return ", ".join(parts)
+
+
+def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_unwritable: bool = False) -> Notice:
+    """The notice `model_assisted` (spec 11.3, 4.10): what was analysed by which model, how many skills were asked once more
+    (P5-2), that it is advisory, the measured label and the guide; with `cache_unwritable`, that the directory of
+    `--analyze-cache` could not be written. The other kinds (1.37.0) have a sentence of their own, which says that no rate was
+    measured on them; so have the prompts and answers the endpoint cut, with the way out."""
+    skills = [entry for entry in entries if "kind" not in entry]
+    label = analyzer.measured_label(options.model)
+
+    def analysed(group: Sequence[dict]) -> int:
+        return sum(1 for entry in group if entry["status"] == "analyzed")
+
+    message = (f"Model-assisted analyzer ({options.model}): {analysed(skills)} of {len(skills)} skills analysed, "
+               f"{_counted(skills)}. Advisory: its verdicts never change the exit code.")
+    others = [entry for entry in entries if "kind" in entry]
+    if others:
+        groups = [(words, [entry for entry in others if entry["kind"] == kind]) for kind, words in KIND_WORDS.items()]
+        message += (" Beside the skills: " + ", ".join(f"{analysed(group)} of {len(group)} {words[len(group) != 1]}"
+                                                       for words, group in groups if group)
+                    + f" analysed, {_counted(others)}. These results are {ANALYSIS_UNMEASURED}.")
+    reasons = [entry.get("reason") for entry in entries]
+    if "prompt_cut" in reasons:
+        message += (f" The endpoint read only part of {reasons.count('prompt_cut')} of the prompts (prompt_cut): give the "
+                    f"model a larger context window, as {LOCAL_GUIDE} does.")
+    if "answer_cut" in reasons:
+        message += (f" {reasons.count('answer_cut')} of the answers stopped at the output limit (answer_cut): run the scan "
+                    "again, or make what is analysed smaller.")
     if cache_unwritable:
         message += " The directory of --analyze-cache could not be written, so results were not kept there."
     if label is not None:
@@ -356,5 +484,5 @@ def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_un
     return Notice("model_assisted", "", f"{message} Guide: {ANALYZER_GUIDE_URL}")
 
 
-__all__ = ["ANALYZER_GUIDE_URL", "AnalyzeOptions", "analyse", "cache_path", "incomplete_analysis_is_scan_error",
-           "limit_message", "summary_notice"]
+__all__ = ["ANALYZER_GUIDE_URL", "ENDPOINT_REASONS", "KIND_WORDS", "AnalyzeOptions", "analyse", "cache_path",
+           "incomplete_analysis_is_scan_error", "item_limit_message", "limit_message", "prompt_was_cut", "summary_notice"]

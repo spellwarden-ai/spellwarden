@@ -1,5 +1,5 @@
 """P6-7: a scan without `--analyze` writes what 1.35.0 wrote, in every format, on a repository that holds each thing the analyzer
-reads since 1.37.0 (recorded on the tree before the change by `tests/cli/analyzer_repo.py`), and imports no analyzer module."""
+reads since 1.37.0 (recorded on the tree before the change by `tests/cli/analyzer_repo.py`)."""
 from __future__ import annotations
 
 import pytest

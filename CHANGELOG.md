@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.37.0 (unreleased)
+
+The model-assisted analyzer reads more than skills, and runs on a local model without an account. No rule changes, and a scan without `--analyze` writes the reports it wrote before.
+
+### `--analyze` reads more
+
+- Instruction files (the Markdown of a local plugin's commands and agents among them), the hook commands of each file that holds hooks, with the local scripts they run when the scan read them, and, with `--probe`, the instructions and the tool, prompt and resource descriptions of each MCP server. Each is an item of its own with its own request, so a scan with `--analyze` makes more calls to your endpoint than before. The analyzer opens no file and makes no connection for them.
+- Each has its own entry in `analysis`, after the skills, with `kind` (`instructions`, `hooks`, `mcp-server`), `item`, `location` and `content_sha256`. The published rates were measured on skills only: an entry with a `kind` always has `measured: false`, and every report says so beside it. The request for a skill, its entry, its cache files and its rates are unchanged.
+- An item past the 120,000-byte bound, or not UTF-8 text, is `incomplete` and named with the way out. What an MCP server sends is content a remote party controls, so a limit reached there is only ever a notice. A script a hook names that the scan did not read is listed in `scripts_not_read`, and a list the probe read only a part of in `read_in_part`.
+
+### A cut prompt or answer is said in plain words
+
+- `no_verdict` gains the reason `prompt_cut`: the endpoint's own token count says it read only a part of the prompt. Such an answer was taken as a verdict before. It gains `answer_cut`: the answer stopped at the output limit and is not whole (`not_json` before). An endpoint that reports neither `usage` nor `finish_reason` is judged as before.
+- An answer without any text that stopped at the output limit, as a model gives that spent the limit on its reasoning, is asked once more and is then `answer_cut`; it was the endpoint error `answer_invalid`.
+
+### A local model without an account
+
+- The README has a recipe for `gpt-oss:20b` on Ollama, with a context window that holds the analyzer's prompt. No rates are published for it yet.
+
 ## 1.35.0 (2026-12-16)
 
 Reading gaps of the text reading model closed, and two fixes from 1.34.1 (which was not released; its lines are here). No rule is added or removed, no rule id, title, fix sentence or default severity changes. Every new SW-SKL-039 reading is low, as reason U (the whole environment is read and printed or written, or the scanner cannot prove where it goes) or Us (the same where it is sent).

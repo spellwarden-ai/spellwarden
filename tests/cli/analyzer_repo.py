@@ -6,7 +6,9 @@ of a scan without `--analyze`, recorded on the tree before P6-7 in `tests/golden
 `python tests/cli/analyzer_repo.py` writes the record again; only a change that means to change those reports may do it."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -87,6 +89,11 @@ def scan(run_cli, repo: Path, out: Path, *extra: str, env: dict | None = None, f
         argv += ["--format", fmt, "--output", str(out / f"report.{fmt}")]
     code, _, err = run_cli(argv, env=env)
     return code, {fmt: (out / f"report.{fmt}").read_text(encoding="utf-8") for fmt in formats}, err
+
+
+def prompt_sha256(prompt: str) -> str:
+    """The hash of a prompt without its random parts, so a recorded reply can say which prompt it answers."""
+    return hashlib.sha256(re.sub(r"\b[0-9a-f]{32}\b", "0" * 32, prompt).encode("utf-8")).hexdigest()
 
 
 def settled(fmt: str, text: str) -> str:

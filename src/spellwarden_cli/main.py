@@ -150,11 +150,12 @@ def _add_scan(commands) -> None:
     # 1.17.0 (Phase 4 batch B spec 11.3): the model-assisted analyzer, off by default; the key comes from
     # SPELLWARDEN_MODEL_KEY only, never a flag
     scan.add_argument("--analyze", action="store_true",
-                      help="also send each skill's SKILL.md and scripts to your model endpoint for an advisory review")
+                      help="also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with "
+                           "--probe, the MCP servers' descriptions to your model endpoint for an advisory review")
     scan.add_argument("--model-endpoint", metavar="URL", help="with --analyze: your OpenAI-compatible endpoint")
     scan.add_argument("--model", metavar="NAME", help="with --analyze: the model name the endpoint expects")
     scan.add_argument("--analyze-max-bytes", type=int, metavar="N",
-                      help="with --analyze: the bound of what one skill may send (default 120000)")
+                      help="with --analyze: the bound of what one skill, or one other item, may send (default 120000)")
     scan.add_argument("--analyze-cache", metavar="DIR", help="with --analyze: keep analysed results in DIR and reuse them")
     talk = scan.add_mutually_exclusive_group()
     talk.add_argument("--quiet", action="store_true", help="print only the requested outputs and errors")

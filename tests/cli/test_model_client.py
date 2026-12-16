@@ -116,6 +116,39 @@ def test_an_answer_that_is_not_a_chat_completion_is_invalid(fake):
     assert caught.value.code == "answer_invalid"
 
 
+def body(message: dict, finish: object = "stop", **more) -> bytes:
+    return json.dumps({"choices": [{"message": message, "finish_reason": finish}], **more}).encode()
+
+
+def test_the_answer_carries_what_the_endpoint_says_of_its_length_and_of_the_prompt(fake):
+    """P6-7: `finish_reason` and `usage.prompt_tokens` are optional; an endpoint that sends neither, or something else in their
+    place, gives the plain text as before."""
+    answers = iter([body({"content": "ok"}, "length", usage={"prompt_tokens": 12}), completion("ok"),
+                    body({"content": "ok"}, None, usage=None), body({"content": "ok"}, 7, usage={"prompt_tokens": "9"}),
+                    body({"content": "ok"}, usage={"prompt_tokens": 0}), body({"content": "ok"}, usage={"prompt_tokens": True}),
+                    body({"content": "ok"}, usage=[1]),
+                    body({"content": "ok"}, usage={"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 900}}),
+                    body({"content": "ok"}, usage={"prompt_tokens": 5, "cache_read_input_tokens": 900}),
+                    body({"content": "ok"}, usage={"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}})])
+    server = fake(lambda _h, _b: (200, {}, next(answers)))
+    client = ModelClient(server.url, "m")
+    told = [client.complete("s", "u", max_tokens=1) for _ in range(10)]
+    assert told == ["ok"] * 10
+    assert [(answer.stopped, answer.prompt_tokens) for answer in told] == [(True, 12), *[(False, None)] * 8, (False, 5)]
+
+
+def test_an_answer_that_stopped_before_any_text_is_empty_and_stopped(fake):
+    """A model that spent the output limit on its reasoning sends `content` null with `finish_reason` `length`; null without it
+    stays an invalid answer."""
+    answers = iter([body({"content": None, "reasoning": "hm"}, "length"), body({"content": None}, "stop")])
+    server = fake(lambda _h, _b: (200, {}, next(answers)))
+    answer = ModelClient(server.url, "m").complete("s", "u", max_tokens=1)
+    assert answer == "" and answer.stopped is True
+    with pytest.raises(ModelError) as caught:
+        ModelClient(server.url, "m").complete("s", "u", max_tokens=1)
+    assert caught.value.code == "answer_invalid"
+
+
 def test_a_body_nested_too_deep_is_an_error_of_the_call_never_a_crash(fake):
     """The endpoint is a remote party: a body that exhausts the JSON reader's stack (a RecursionError, which is no
     ValueError) is an invalid answer or an unread error message, never an exception that ends the scan."""

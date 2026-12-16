@@ -217,7 +217,8 @@ def scan(options: ScanOptions) -> Report:
         from spellwarden_cli import analysis  # here: a scan without --analyze imports neither it nor the model client
 
         analysed = analysis.analyse(found, findings, options.analyze, notices, errors, refused=refused,
-                                    text_limited=text_limited, time_limited=time_limited, content_limited=content_limited)
+                                    text_limited=text_limited, time_limited=time_limited, content_limited=content_limited,
+                                    probes=probes)
     report = Report(
         scanner_version=__version__, rules_version=RULES_VERSION, as_of=options.as_of.isoformat(),
         fail_on=options.settings.fail_on, items=found.items, findings=tuple(findings), probes=tuple(probes), lock=lock,

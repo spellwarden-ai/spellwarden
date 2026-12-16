@@ -13,6 +13,7 @@ from spellwarden_scan.text import replace_lone_surrogates, utf8
 
 from spellwarden_cli import escape, instruction_files
 from spellwarden_cli.output import reviewed as reviewed_view
+from spellwarden_cli.output.text import analysis_kind
 from spellwarden_cli.output.upload import upload_path
 from spellwarden_cli.report import Report, ReportFinding, fail_severity, rule_fix, rule_url
 
@@ -164,10 +165,15 @@ def _analyzer_rule(category: str) -> dict:
 def _analysis_results(report: Report, first_index: int) -> list[dict]:
     """One result of level `note` per category with the verdict `issue`, with `properties.model_assisted: true` (owner
     decision idea:Q4: advisory in every output), at its first span or, without one, the skill file as written (`skill_file`,
-    r0:F2); span paths are already as written."""
+    r0:F2); span paths are already as written. An item that is no skill (1.37.0) names its kind and item in the message and the
+    properties; its spans are repository paths, except a server's, whose texts are no file: its result stands at the
+    configuration line that names the server, and the message names the entry of the server the span quotes."""
     results = []
     for entry in report.analysis or ():
         if entry["status"] != "analyzed":
+            continue
+        if "kind" in entry:
+            results.extend(_item_results(report, entry, first_index))
             continue
         base = "" if entry["skill"] == "." else f"{entry['skill']}/"
         skill_file = entry.get("skill_file") or f"{base}SKILL.md"
@@ -190,6 +196,38 @@ def _analysis_results(report: Report, first_index: int) -> list[dict]:
                 "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
                                "measured": entry["measured"], "rules_found": category["rules_found"]},
             })
+    return results
+
+
+def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
+    """P6-7: `_analysis_results` for an analysed item that is no skill."""
+    results = []
+    for category in entry["categories"]:
+        if category["verdict"] != "issue":
+            continue
+        place, quoted = entry["location"], ""
+        if category["spans"]:
+            first = category["spans"][0]
+            if entry["kind"] == "mcp-server":
+                quoted = f" (in {first['path']})"
+            else:
+                place = first
+        physical: dict = {"artifactLocation": {"uri": _uri(report, place["path"])}}
+        if place["line"] is not None:
+            physical["region"] = {"startLine": place["line"]}
+        digest = hashlib.sha256(utf8(f"{category['id']}\n{entry['kind']}\n{entry['item']}")).hexdigest()
+        results.append({
+            "ruleId": analyzer_rule_id(category["id"]),
+            "ruleIndex": first_index + analyzer.CATEGORIES.index(category["id"]), "level": "note",
+            "message": {"text": escape.message(
+                f"Model-assisted, advisory ({entry['model']}, {category['confidence']} confidence), {entry['item']}"
+                f"{analysis_kind(entry)}: {category['summary']}{quoted}")},
+            "locations": [{"physicalLocation": physical}],
+            "partialFingerprints": {"spellwarden/v1": digest},
+            "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
+                           "measured": False, "rules_found": category["rules_found"], "kind": entry["kind"],
+                           "item": escape.message(entry["item"])},
+        })
     return results
 
 

@@ -328,7 +328,8 @@ def test_the_report_schema_describes_an_analysis_entry():
     jsonschema.validate(document, resolver)
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"analysis": [{**entry, "status": "clean"}]}, resolver)
-    assert set(schema["$defs"]["analysis_entry"]["properties"]["reason"]["enum"]) == {*analyzer.REPLY_REASONS, "endpoint_error"}
+    assert set(schema["$defs"]["analysis_entry"]["properties"]["reason"]["enum"]) == {
+        *analyzer.REPLY_REASONS, "endpoint_error", "answer_cut", "prompt_cut"}
 
 
 def test_a_span_must_sit_at_the_line_it_names_and_be_long_enough():
