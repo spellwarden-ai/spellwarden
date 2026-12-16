@@ -207,6 +207,15 @@ def test_1_31_0_adds_the_retry_and_the_span_search_to_the_analyzer():
         assert name not in spellwarden_scan.__all__, name
 
 
+def test_1_37_0_adds_the_other_kinds_to_the_analyzer():
+    """P6-7: what the hosted product needs to analyse an item that is no skill as the command does."""
+    from spellwarden_scan import analyzer
+
+    for name in ("ITEM_KINDS", "ITEM_SYSTEMS", "ITEM_VERSIONS", "KIND_RULES", "SKILL_KIND", "build_item_request", "kind_version"):
+        assert hasattr(analyzer, name) and name in analyzer.__all__, name
+        assert name not in spellwarden_scan.__all__, name
+
+
 def test_1_22_0_adds_the_normalise_module_and_no_package_name():
     """P6-4 spec 5.1: the public module `spellwarden_scan.normalise`; `__all__` of the package is unchanged."""
     from spellwarden_scan import normalise
