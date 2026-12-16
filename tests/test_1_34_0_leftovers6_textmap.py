@@ -33,7 +33,7 @@ def _skl_040(text: str) -> list[int]:
     return [f.location.line for f in growth_skl_040.detect(_package(text))]
 
 
-LIMIT = 2.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # these inputs take under 0.1 s here
+LIMIT = 2.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # 1.34.0 skipped these lines; 1.35.0 reads them (well under 1 s each here)
 
 
 def _timed(text: str) -> tuple[float, list[textmap.Source]]:
@@ -59,9 +59,13 @@ def test_T1_lines_just_below_the_limit_are_read_in_linear_time():
 
 
 def test_T1_a_long_chain_of_continued_computed_names_is_read_in_linear_time():
-    text = "a$(b\\\n" * 100000
-    elapsed, _found = _timed(text)
-    assert elapsed < LIMIT
+    # 1.35.0 reads every make line (about 20 microseconds a line here), so the bound is on growth, not on a fixed small time:
+    # best of three over an 8x range, bounded well below the quadratic 64x.
+    def best(lines: int) -> float:
+        return min(_timed("a$(b\\\n" * lines)[0] for _ in range(3))
+    small, large = best(5000), best(40000)
+    assert large < LIMIT
+    assert large <= 24 * small + 0.1
 
 
 def test_T1_a_two_megabyte_ordinary_makefile_is_read_in_linear_time():
