@@ -5,8 +5,10 @@ never an exit code. Every package and record is fictitious (`tests/osv_records.p
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 from conftest import POLICY_PATH, SCANS_PATH, admit_all, policy_answer, session_answer
 from osv_records import LEFT
 from test_connected_upload import SKILL, env_of, uploaded
@@ -195,6 +197,8 @@ def test_c_h3_a_connected_run_with_no_choice_looks_up_at_the_service_and_reports
     assert request[3] == {"schema": 1, "keys": [{"ecosystem": "npm", "name": "sw-fixture-left"}]}
     assert request[2]["Authorization"].startswith("Bearer swt_")  # the run's own credential
     assert not [n for n in report["notices"] if n["code"] == "osv_db_age"]  # the age of the copy is the server's notice
+    schema = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(report)
 
 
 @pytest.mark.parametrize(("args", "lookup", "member"), [(("--no-osv",), "spellwarden", True), ((), "off", True),
@@ -355,6 +359,25 @@ def test_c_h1_check_files_over_a_file_set_answers_as_the_scan_of_the_same_files(
     assert check.packages == frozenset({("npm", "sw-fixture-left", "1.2.0")})
     assert check.checked_files == frozenset({"package-lock.json"})
     assert [row.finding.rule_id for row in check.findings] == [f["rule_id"] for f in report["findings"] if f["rule_id"].startswith("SW-DEP")]
+
+
+@pytest.mark.parametrize(("name", "said"), [("spellwarden", "spellwarden"), ("offline", "offline"), ("osv.dev", "offline"),
+                                            ("another", "offline"), (None, "offline")])
+def test_1_36_0_a_source_names_itself_from_the_closed_list_only(database, name, said):  # noqa: F811
+    """The report's `lookup` is a closed list: a host's own word is never written, nor `osv.dev`, which would say that the
+    names went to OSV.dev."""
+    from datetime import date
+
+    from spellwarden_scan import RuleSet
+
+    with_name = osv_db.OsvDatabase.open(database)
+    with_name.lookup = name
+    try:
+        check = dependencies.check_files(["package-lock.json"], lambda _path: LOCK.encode(), (), RuleSet.baseline(), with_name,
+                                         as_of=date(2026, 12, 3))
+    finally:
+        with_name.close()
+    assert check.block["lookup"] == said and {row.finding.advisory.lookup for row in check.findings} == {said}
 
 
 def test_c_h3_without_a_connected_run_or_an_option_no_socket_is_opened(make_repo, run_cli, tmp_path, monkeypatch):

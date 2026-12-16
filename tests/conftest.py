@@ -38,6 +38,9 @@ def pytest_collection_modifyitems(config, items) -> None:
     if value is None:
         return
     part, count = read_shard(value)
+    if getattr(config, "_spellwarden_shard", False):  # tests/cli/conftest.py re-exports this hook: the part is taken once
+        return
+    config._spellwarden_shard = True
     kept = [item for item in items if shard_of(item.nodeid, count) == part]
     dropped = [item for item in items if shard_of(item.nodeid, count) != part]
     config.hook.pytest_deselected(items=dropped)

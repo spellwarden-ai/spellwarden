@@ -442,8 +442,8 @@ class RecordSource(Protocol):
     (an empty list for none) and leaves a key it could not look up out. `shortfalls` (plain words, one per kind of failure) and
     `label` and `unheld_code` (how a notice names the source) are optional. `remote` (optional, false by default) says the source
     sends the names it looks up off the machine: as for the online lookup, a launch word that may be an option's value is then
-    never looked up (r1:F2). `lookup` (optional, `offline` by default; 1.36.0) is what the report calls the source: the
-    block's and each advisory's `lookup`."""
+    never looked up (r1:F2). `lookup` (optional; 1.36.0) is what the report calls the source, the block's and
+    each advisory's `lookup`: `spellwarden` or `offline`, which is also what any other value and none give."""
     sources: Mapping[str, str]
     refused: Mapping[str, int]
 
@@ -509,6 +509,8 @@ def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of
     checked = {key for key in keys if (key[0], key[1]) in records} - unversioned
     label = getattr(source, "label", "the database")
     lookup = getattr(source, "lookup", OFFLINE)
+    if lookup not in (OFFLINE, SPELLWARDEN):  # a closed list of the report: never another word, and never "osv.dev"
+        lookup = OFFLINE
     shortfalls = tuple(getattr(source, "shortfalls", ()))
     shortfall = bool(shortfalls)
     if not shortfalls:  # after a failure the source's own words say why; an ecosystem it never answered is not "not held"
