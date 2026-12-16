@@ -1,0 +1,105 @@
+"""1.36.0: the scanner's git. A scan may run inside a repository nobody trusts yet, so git comes from the absolute directories of
+`PATH` only (Windows looks in the current directory first), and listing a work tree never makes git fetch what the repository's
+own `.git/config` names."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from spellwarden_cli import ci, files
+from spellwarden_cli.settings import Settings
+
+posix = pytest.mark.skipif(os.name != "posix", reason="a program is a shell script here")
+
+
+def program(path: Path, text: str = "#!/bin/sh\nexit 0\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_on_windows_a_git_in_the_current_directory_is_never_taken(tmp_path, monkeypatch):
+    planted, real = program(tmp_path / "repo" / "git.EXE"), program(tmp_path / "tools" / "git.EXE")
+    monkeypatch.chdir(planted.parent)
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE")
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "tools", str(real.parent)]))
+    found = files.find_git("win32")
+    assert found is not None and Path(found).parent == real.parent
+    monkeypatch.setenv("PATH", os.pathsep.join(["", "."]))
+    assert files.find_git("win32") is None
+
+
+@posix
+def test_a_relative_entry_of_path_is_passed_over(tmp_path, monkeypatch):
+    planted, real = program(tmp_path / "repo" / "git"), program(tmp_path / "tools" / "git")
+    monkeypatch.chdir(planted.parent)
+    for entries in (["", str(real.parent)], [".", str(real.parent)], ["../repo", str(real.parent)]):
+        monkeypatch.setenv("PATH", os.pathsep.join(entries))
+        assert files.find_git("linux") == str(real), entries
+    real.chmod(0o644)  # not a program
+    assert files.find_git("linux") is None
+
+
+@posix
+def test_every_call_starts_the_git_that_was_found(tmp_path, monkeypatch):
+    """`git_remote_of` started a bare `git`, which Windows looks up in the current directory too."""
+    repo, log = tmp_path / "repo", tmp_path / "log"
+    (repo / ".git").mkdir(parents=True)
+    real = program(tmp_path / "tools" / "git", f'#!/bin/sh\necho "$0" >> "{log}"\necho https://git.example/a/b\n')
+    program(repo / "git", f'#!/bin/sh\necho PLANTED >> "{log}"\n')
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(real.parent), "/usr/bin", "/bin"]))
+    assert ci.git_remote_of(str(repo)) == "https://git.example/a/b"
+    files.list_files(str(repo), Settings())
+    files.tracked_paths(str(repo))
+    assert set(log.read_text(encoding="utf-8").split()) == {str(real)}
+
+
+def git(directory: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(directory), *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+@posix
+def test_listing_a_hostile_work_tree_never_runs_the_program_its_configuration_names(tmp_path):
+    repo, marker = tmp_path / "repo", tmp_path / "ran"
+    for name in ("inside/SKILL.md", "outside/deep/notes.md"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("text\n", encoding="utf-8")
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "one")
+    git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", "inside")
+    tree = git(repo, "rev-parse", "HEAD:outside")
+    evil = program(tmp_path / "evil.sh", f'#!/bin/sh\necho ran >> "{marker}"\nexit 1\n')
+    for key, value in {"remote.origin.url": f"file://{repo}", "remote.origin.promisor": "true",
+                       "remote.origin.partialclonefilter": "blob:none", "remote.origin.uploadpack": str(evil),
+                       "extensions.partialClone": "origin", "core.repositoryformatversion": "1"}.items():
+        git(repo, "config", key, value)
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, check=False)
+    if not marker.exists():
+        pytest.skip("this git does not fetch a missing tree to list files")
+    marker.unlink()
+
+    on_disk = repo / "outside" / "deep" / "SKILL.md"
+    on_disk.parent.mkdir(parents=True)
+    on_disk.write_text("text\n", encoding="utf-8")
+    listed = files.list_files(str(repo), Settings())
+    files.tracked_paths(str(repo))
+    assert not marker.exists()
+    assert [entry.path for entry in listed.entries] == ["inside/SKILL.md", "outside/deep/SKILL.md"]  # nothing on the disk is lost
+
+
+def test_an_ordinary_repository_is_listed_by_git_as_before(tmp_path):
+    (tmp_path / "SKILL.md").write_text("text\n", encoding="utf-8")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    listed = files.list_files(str(tmp_path), Settings())
+    assert listed.git_listed and [entry.path for entry in listed.entries] == ["SKILL.md"] and not listed.errors
+    assert sys.platform == "win32" or files.tracked_paths(str(tmp_path)) == {str(tmp_path / "SKILL.md")}

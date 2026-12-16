@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import stat
 import subprocess
@@ -134,10 +133,11 @@ def git_remote_of(root: str, *, env: Mapping[str, str] | None = None) -> str | N
     from spellwarden_cli.files import work_tree_top
 
     top = work_tree_top(root)
-    if top is None:
+    executable = _which_git()
+    if top is None or executable is None:
         return None
     try:
-        done = subprocess.run(["git", "-c", f"safe.directory={top}", "-C", root, "remote", "get-url", "origin"],
+        done = subprocess.run([executable, "-c", f"safe.directory={top}", "-C", root, "remote", "get-url", "origin"],
                               capture_output=True, text=True, timeout=10, check=False,
                               env=dict(os.environ) if env is None else dict(env))
     except (OSError, subprocess.SubprocessError):
@@ -478,7 +478,9 @@ WORKING_TREE = RevisionSource()
 
 
 def _which_git() -> str | None:
-    return shutil.which("git")
+    from spellwarden_cli.files import find_git
+
+    return find_git()
 
 
 class _TemporaryUnusable(OSError):

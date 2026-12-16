@@ -9,7 +9,6 @@ import errno
 import os
 import posixpath
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -130,6 +129,35 @@ def work_tree_top(root: str) -> str | None:
         current = parent
 
 
+def find_git(platform: str = sys.platform) -> str | None:
+    """The `git` of `PATH`, from its absolute directories only (1.36.0). `shutil.which` on Windows looks in the current directory
+    first, and so does starting a bare `git`: a scan started inside a repository would run a `git.exe` the repository holds. An
+    empty or relative entry of `PATH` names the current directory too, on every system, and is passed over."""
+    names = [f"git{extension}" for extension in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if extension
+             ] if platform == "win32" else ["git"]
+    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        directory = directory.strip('"') if platform == "win32" else directory
+        if not os.path.isabs(directory):
+            continue
+        for name in names:
+            candidate = os.path.join(directory, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+# Listing a work tree needs no object of another repository. A repository's own `.git/config` can still name a promisor remote for
+# a tree it lacks, and git then fetches it by itself: over the network, or with a program the configuration names. With these,
+# git leaves the tree out (a file of it that is on the disk is then listed as untracked) or fails, and the directory is walked.
+# The staged index and the base revision are read without them: a partial clone may need its own remote there,
+# and the commit or the CI job runs git on that repository anyway.
+_NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"}
+
+
+def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
+    return {**(os.environ if env is None else env), **_NO_FETCH}
+
+
 def list_files(root: str, settings: Settings, *, git: str | None = None, platform: str = sys.platform,
                env: Mapping[str, str] | None = None) -> FileSet:
     """`git=None` looks git up on `PATH`; `git=""` disables it (the walk). Entries are sorted by path. Git runs with
@@ -138,13 +166,13 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     notices: list[Notice] = []
     errors: list[Notice] = []
     top = work_tree_top(root)
-    executable = shutil.which("git") if git is None else git
+    executable = find_git() if git is None else git
     listed: list[tuple[str, str | None]] | None = None  # (path, index mode or None when untracked)
     prefix: str | None = None
     listed_by_git = False
     if top is not None and executable:
         try:
-            prefix, listed = _git_listing(executable, top, root, notices, env)
+            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env))
             listed_by_git = True
         except _GitFailed as exc:
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
@@ -181,11 +209,11 @@ def _same_file(one: str, other: str) -> bool:
 def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | None = None) -> frozenset[str] | None:
     """1.33.0 (skill recall spec 7.8, the `scan --user` row): the absolute paths git tracks in the work tree at `top`, or None
     when git is missing or cannot list them."""
-    executable = shutil.which("git") if git is None else git
+    executable = find_git() if git is None else git
     if not executable:
         return None
     try:
-        raw = _git(executable, top, top, "ls-files", "-z", "--full-name", env=env)
+        raw = _git(executable, top, top, "ls-files", "-z", "--full-name", env=_without_fetch(env))
     except _GitFailed:
         return None
     return frozenset(os.path.normpath(os.path.join(top, *path.split("/")))
@@ -578,7 +606,7 @@ class StagedIndex:
         top = work_tree_top(self.root)
         if top is None:
             raise StagedUnavailable("--staged needs a git repository.")
-        executable = shutil.which("git") if git is None else git
+        executable = find_git() if git is None else git
         if not executable:
             raise StagedUnavailable("--staged needs git, and git was not found on PATH.")
         self.top = top

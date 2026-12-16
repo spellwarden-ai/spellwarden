@@ -2,8 +2,10 @@
 
 ## 1.36.0 (2026-12-17)
 
-The dependency lookup names its source, and the checks of this repository take less time. No rule is added, removed or changed, and the rules version stays 2026.12.9.
+Two ways in which a hostile repository could make a scan run a program are closed, the dependency lookup names its source, and the checks of this repository take less time. No rule is added, removed or changed, and the rules version stays 2026.12.9.
 
+- **Security, Windows.** The scanner takes `git` from the absolute directories of `PATH` only. Windows looks for a program in the current directory first, so a scan started inside a repository that holds a `git.exe` ran that file. On every system an empty or relative entry of `PATH` is passed over too.
+- **Security.** Listing the files of a repository no longer lets git fetch. A repository received as a folder or an archive, with its `.git` directory, could name in `.git/config` a remote for an object it lacks; git then contacted that address, or ran the program the configuration named. A repository you cloned yourself does not carry such a configuration. `--staged` and the read of a request's base revision still let git fetch from the repository's own remote, which a partial clone needs.
 - A connected run that looks packages up in Spellwarden's copy of the OSV database says so: `dependencies.lookup` of the report and `advisory.lookup` of each SW-DEP finding are `spellwarden`, in the JSON report and in the upload. 1.34.0 and 1.35.0 wrote `offline`, which now means a database of your own (`--osv-db`) only; `osv.dev` still means `--osv`. The text, Markdown and HTML reports say "looked up in Spellwarden's copy of the OSV database". A program that compares the member with `offline` to recognise a connected run's lookup needs the new value.
 - The function `spellwarden_cli.dependencies.check_files` takes the name of the source from the optional attribute `lookup` of the `RecordSource` it is given, and `offline` without one, as before.
 - For contributors: `benchmarks/rule_benchmark.py run` scans with one process per CPU (`--jobs N` sets the number); the entry it writes is the same for every number. The Windows check runs the suite in three parts side by side, and `check-os (windows-latest)` passes only when every part passed.
