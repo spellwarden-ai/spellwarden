@@ -251,9 +251,9 @@ def _tolerant_reading(unit: TextFile, root: Any, manifest: bool, package: Packag
 
 def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
     """The reading of a file no reading parses: each string literal of each line that is a value (a key is never run), decoded as
-    JSON says (an invalid escape is kept as written). A string that holds `env` is a text of its own for the floor's forms of a
-    command (`env`, `printenv` where a command stands), and, when it quotes, of a whole-environment form of any language
-    (`environment._FLOOR_FORMS["exact"]`: the snippet of `node -e "..."` is read by no reader); a string that holds a command of the environment reader's list (`export -p`,
+    JSON says (an invalid escape is kept as written). A string that holds `env` is a text of its own for the floor's exact forms
+    (`environment._FLOOR_FORMS["exact"]`: `env`, `printenv` where a command stands, and a whole-environment form of any language,
+    as the snippet of `node -e` is read by no reader; never the word "environment" of prose); a string that holds a command of the environment reader's list (`export -p`,
     `set`, `declare -x`, `compgen -e`) or a file of the environment (`/proc/self/environ`) is read as shell by the reader itself,
     as a parsed hook command is (an error region falls to its floor, which finds commands, never a word of prose). A string with a
     quote, a backslash, a dollar sign or a backtick is read as shell whatever it says (quoting hides a word from a filter on text),
@@ -272,12 +272,10 @@ def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
                     body = json.loads(f'"{body}"')
                 except ValueError:
                     pass
-            quoted = _QUOTED.search(body) is not None
-            if "env" in body:  # `env` and `printenv` where a command stands; in a string that quotes, a whole-environment form of
-                # any language too (`node -e "...process.env..."`: no reader reads the snippet a command runs)
-                yield textmap.Source(unit.path, "floor", "exact" if quoted else "command", _one_row(body), number, meter, "json",
-                                     exact_floor=True)
-            if quoted and strings < STRINGS_MAX and chars + len(body) <= CHARS_MAX:
+            if "env" in body:  # `env`, `printenv` where a command stands, and a whole-environment form of any language (`node -e
+                # fetch(u,{body:JSON.stringify(process.env)})`: no reader reads the snippet a command runs), never the word of prose
+                yield textmap.Source(unit.path, "floor", "exact", _one_row(body), number, meter, "json", exact_floor=True)
+            if _QUOTED.search(body) and strings < STRINGS_MAX and chars + len(body) <= CHARS_MAX:
                 strings += 1  # quoting hides words from a filter on text: the tree of the reader reads the string
                 chars += len(body)
                 yield from _unit(unit.path, body, number, meter)

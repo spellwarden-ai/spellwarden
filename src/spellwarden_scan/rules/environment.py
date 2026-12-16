@@ -3487,9 +3487,6 @@ _FLOOR_FORMS = {
                        r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
     # the same forms for a reading 1.35.0 added (`Source.exact_floor`: a make file read whole, a JSON command string): `environ` is
     # the name (`os.environ`, `environb`, `/proc/self/environ`), never the start of a word of prose ("environment", "environments")
-    # a JSON string of a file no reading parses (`json_commands`): `env` and `printenv` where a command stands; the other forms of a
-    # command string are read by the reader itself, as a parsed hook command is
-    "command": re.compile(r"(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
     "exact": re.compile(r"\b(?:environb?(?!\w)(?!\s*(?:\[|\.\s*(?:get|setdefault|pop|update|__getitem__)\b))"
                         r"|process\.env\b(?!\s*(?:\.\s*\w|\[)))"
                         r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
