@@ -50,6 +50,8 @@ ANALYZER_GUIDE_URL = ("https://spellwarden.ai/docs/model-assisted-analyzer?utm_s
 WAY = "endpoint"  # spec 6.4 `way`: the user's own endpoint (the hosted product's ways are `credits` and `gateway`)
 CACHE_VERSION = 1
 ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut")  # the reasons beside `analyzer.REPLY_REASONS`
+# and those of an item of another kind: nothing of it could be read, or its content raised an error
+ITEM_REASONS = ("not_read", "item_failed")
 LOCAL_GUIDE = "the README section \"A local model without an account\""
 # The kinds as the notice counts them: one, and several.
 KIND_WORDS = {"instructions": ("instruction file", "instruction files"), "hooks": ("hooks file", "hooks files"),
@@ -323,9 +325,32 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         entries.append(_call(skill, package_hash, options, client, request, rules, cached_path, unwritten, reported=reported))
     for item in analysis_items.items(found, probes, refused or {}, options.max_bytes):
         rules = analyzer.rules_found(open_ids.get(item.item, ()), item.kind)
-        entries.append(_item_entry(item, options, client, rules, notices, errors, unwritten))
+        said = (len(notices), len(errors))
+        try:
+            entry = _item_entry(item, options, client, rules, notices, errors, unwritten)
+        except Exception as error:  # noqa: BLE001 -- a repository's or a server's content: it never loses the scan's findings
+            del notices[said[0]:], errors[said[1]:]
+            entry = _item_failed(item, options, type(error).__name__, notices)
+        entries.append(entry)
     notices.append(summary_notice(entries, options, cache_unwritable=bool(unwritten)))
     return tuple(entries)
+
+
+def _item_members(item: AnalysisItem, options: AnalyzeOptions) -> dict:
+    """The members of every entry of an item that is no skill, before its status."""
+    return {"kind": item.kind, "item": item.item, "skill": "", "location": {"path": item.path, "line": item.line}, "status": "",
+            "package_sha256": None, "content_sha256": None, "analyzer_version": analyzer.kind_version(item.kind),
+            "model": options.model, "measured": False, "measured_on": None, "way": WAY, "run_id": None, "finished_at": None,
+            "cached": False, "categories": [],
+            **{name: list(value) if isinstance(value, list) else value for name, value in item.extra.items()}}
+
+
+def _item_failed(item: AnalysisItem, options: AnalyzeOptions, error: str, notices: list[Notice]) -> dict:
+    """The entry of an item whose content raised `error`, the type only (its text can hold the content), and its notice."""
+    notices.append(Notice("analysis_incomplete", item.item,
+                          f"Not analysed: the analyzer failed on this item ({error}). The scan's findings do not depend on it. "
+                          "Please report it: https://github.com/spellwarden-ai/spellwarden/issues"))
+    return {**_item_members(item, options), "status": "not_analyzed", "reason": "item_failed"}
 
 
 def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict[str, bool], notices: list[Notice],
@@ -334,10 +359,7 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
     scan root is "."), so a reader that knows skills only cannot take it for one; `measured` is always false. A limit reached in
     what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (README "Limits")."""
     version = analyzer.kind_version(item.kind)
-    entry = {"kind": item.kind, "item": item.item, "skill": "", "location": {"path": item.path, "line": item.line}, "status": "",
-             "package_sha256": None, "content_sha256": None, "analyzer_version": version, "model": options.model,
-             "measured": False, "measured_on": None, "way": WAY, "run_id": None, "finished_at": None, "cached": False,
-             "categories": [], **{name: list(values) for name, values in item.extra.items()}}
+    entry = _item_members(item, options)
 
     def incomplete(limit: analyzer.NotAnalyzed, message: str) -> dict:
         stops = not item.remote and incomplete_analysis_is_scan_error(limit.code)
@@ -348,8 +370,12 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
         return [{**category, "spans": [item.placed(span) for span in category["spans"]], "rules_found": rules[category["id"]]}
                 for category in categories]
 
+    if item.failed is not None:
+        return _item_failed(item, options, item.failed, notices)
     if item.unread is not None:
         return incomplete(*item.unread)
+    if item.nothing:
+        return {**entry, "status": "not_analyzed", "reason": "not_read"}
     request = analyzer.build_item_request(item.kind, item.texts, max_bytes=options.max_bytes)
     if isinstance(request, analyzer.NotAnalyzed):
         if request.path is not None:
@@ -484,5 +510,5 @@ def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_un
     return Notice("model_assisted", "", f"{message} Guide: {ANALYZER_GUIDE_URL}")
 
 
-__all__ = ["ANALYZER_GUIDE_URL", "ENDPOINT_REASONS", "KIND_WORDS", "AnalyzeOptions", "analyse", "cache_path",
+__all__ = ["ANALYZER_GUIDE_URL", "ENDPOINT_REASONS", "ITEM_REASONS", "KIND_WORDS", "AnalyzeOptions", "analyse", "cache_path",
            "incomplete_analysis_is_scan_error", "item_limit_message", "limit_message", "prompt_was_cut", "summary_notice"]

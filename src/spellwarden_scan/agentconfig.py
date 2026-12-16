@@ -70,6 +70,7 @@ class _Parts:
         self.enabled_plugins: list[EnabledPlugin] = []
         self.references: list[str] = []
         self.truncated = False
+        self.hooks_not_read = 0
 
 
 def _error_document(path: str, kind: str, code: str, content: bytes) -> ConfigDocument:
@@ -91,6 +92,7 @@ def _parse(kind: str, path: str, content: bytes, build, tree: Any = None) -> Con
         hooks=tuple(parts.hooks), settings=tuple(parts.settings), plugins=tuple(parts.plugins),
         references=tuple(parts.references), truncated=parts.truncated, sha256=_sha256(_canonical(root)),
         marketplaces=tuple(parts.marketplaces), enabled_plugins=tuple(parts.enabled_plugins),
+        hooks_not_read=parts.hooks_not_read,
     )
 
 
@@ -223,14 +225,17 @@ def _hooks(parts: _Parts, events: Any) -> None:
             continue
         for group in groups:
             if not isinstance(group, _Obj) or not isinstance(group.get("hooks"), _Arr):
+                parts.hooks_not_read += 1
                 continue
             matcher = group.get("matcher") if isinstance(group.get("matcher"), str) else None
             for hook in group["hooks"]:
                 if not isinstance(hook, _Obj) or not isinstance(hook.get("command"), str):
+                    parts.hooks_not_read += 1
                     continue
                 if hook.get("type", "command") != "command":
                     # Not a shell command (a `prompt` hook, say): the shell rules have nothing to read. It is still
                     # inventoried and locked: the document's canonical `sha256` covers every byte of it (5.2, 6.6).
+                    parts.hooks_not_read += 1
                     continue
                 if len(parts.hooks) >= MAX_HOOKS:
                     parts.truncated = True

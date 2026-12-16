@@ -215,6 +215,9 @@ class ProbeReport:
     # 1.15.0: the canonical listing of what the server advertised (`toolhash.listing_of`), which `--locked` compares with the
     # lock file's `mcp-tools` pins and `lock --probe` pins; not part of the report's probe entry
     listing: toolhash.ToolListing | None = field(default=None, compare=False)
+    # 1.37.0 (P6-7): the lists the server has and the probe could not read, and the members of entries it does not keep
+    # (`ProbeResult.members_not_read`): what the model-assisted analyzer says its model did not see; not part of the probe entry
+    not_read: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}

@@ -369,9 +369,14 @@ class ProbeResult(_Model):
     # not texts), so no rule changes; `spellwarden_scan.toolhash` treats such a list as read in part, because a change past
     # a cut is invisible to its hash. Left out of `to_dict` when empty.
     lists_cut: tuple[str, ...] = ()
+    # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
+    # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did
+    # not see; never serialised and never compared, so every stored probe stays as it was.
+    members_not_read: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     def to_dict(self) -> dict:
         data = _Model.to_dict(self)
+        del data["members_not_read"]
         for name, empty in _LISTING_DEFAULTS.items():
             if data[name] == empty:
                 del data[name]
@@ -538,9 +543,13 @@ class ConfigDocument(_Model):
     # byte-identical.
     marketplaces: tuple[MarketplaceDecl, ...] = ()
     enabled_plugins: tuple[EnabledPlugin, ...] = ()
+    # 1.37.0 (P6-7): how many hooks of the document are no shell command, so not in `hooks` (a `prompt` hook, say). Read by the
+    # model-assisted analyzer, which says so; never serialised and never compared, as `sha256` covers those hooks already.
+    hooks_not_read: int = field(default=0, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         data = _Model.to_dict(self)
+        del data["hooks_not_read"]
         for name in ("marketplaces", "enabled_plugins"):
             if not data.get(name):
                 data.pop(name, None)

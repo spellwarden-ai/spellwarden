@@ -174,6 +174,7 @@ def retried(entry: dict) -> str:
 # P6-7: how the reports name the kind of an `analysis` entry that is no skill, and what they say of its rates.
 ANALYSIS_KINDS = {"instructions": "instruction file", "hooks": "hooks", "mcp-server": "MCP server"}
 ANALYSIS_UNMEASURED = "unmeasured: the published rates are for skills only"
+UNSEEN_MAX = 20  # the files named in one sentence of `analysis_not_read`
 
 
 def analysis_name(entry: dict) -> str:
@@ -187,13 +188,20 @@ def analysis_kind(entry: dict) -> str:
 
 
 def analysis_not_read(entry: dict) -> list[str]:
-    """P6-7: what an entry's model did not see, one sentence each, also after a full answer: the scripts a hook names that the
-    scan did not read, and the lists of a server that the probe read in part. Plain text: each writer escapes it."""
+    """P6-7: what an entry's model did not see, one sentence each, also after a full answer: the files a hook names that were not
+    sent (the first 20 here, all in the JSON report), the hooks that are no shell command, and what the probe read of a server
+    in part or not at all. Plain text: each writer escapes it."""
     said = []
-    if entry.get("scripts_not_read"):
-        said.append("the scan did not read these scripts, so the model did not see them: " + ", ".join(entry["scripts_not_read"]))
+    if files := entry.get("scripts_not_read"):
+        more = f" and {len(files) - UNSEEN_MAX} more" if len(files) > UNSEEN_MAX else ""
+        said.append("the model did not see these files the hooks name: " + ", ".join(files[:UNSEEN_MAX]) + more)
+    if count := entry.get("hooks_not_read"):
+        said.append(f"{count} {'hook of this file is' if count == 1 else 'hooks of this file are'} no shell command and "
+                    f"{'was' if count == 1 else 'were'} not sent")
     if entry.get("read_in_part"):
         said.append("the probe read only a part of: " + ", ".join(entry["read_in_part"]))
+    if entry.get("not_read"):
+        said.append("the probe did not read: " + ", ".join(entry["not_read"]))
     return said
 
 

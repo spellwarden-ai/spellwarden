@@ -128,15 +128,14 @@ def test_a_hook_is_sent_with_the_script_the_scan_read_and_names_the_one_it_did_n
 
 @pytest.mark.parametrize("command, paths", [
     ("sh ${CLAUDE_PLUGIN_ROOT}/scripts/a.sh", {"p/scripts/a.sh"}), ('"$CLAUDE_PLUGIN_ROOT"/scripts/a.sh x', {"p/scripts/a.sh"}),
-    ("cd \"$CLAUDE_PROJECT_DIR\" && ./run.sh", {"run.sh", "p/run.sh"}), ("${CLAUDE_PROJECT_DIR}/run.sh", {"run.sh"}),
+    ("cd \"$CLAUDE_PROJECT_DIR\" && ./run.sh", {"run.sh"}), ("${CLAUDE_PROJECT_DIR}/run.sh", {"run.sh"}),
     ("'${CLAUDE_PLUGIN_ROOT}/my scripts/a.sh'", {"p/my scripts/a.sh"}), ("%CLAUDE_PLUGIN_ROOT%\\scripts\\a.cmd", {"p/scripts/a.cmd"}),
     ("sh ${CLAUDE_PLUGIN_ROOT}/../../../etc/x.sh", set()), ("sh /etc/x.sh", set()), ("sh ~/x.sh", set()),
     ("sh $HOME/x.sh", set()), ("sh ../x.sh", {"x.sh"})])
-def test_the_paths_a_command_names_stay_in_the_repository(command, paths):
-    named = set(analysis_items._local_paths(command, "", "p"))
-    assert paths <= named and not any(path.startswith(("/", "..", "~")) or "$" in path for path in named)
-    if not paths:
-        assert not any(path.endswith("x.sh") for path in named)
+def test_the_paths_a_command_names_stay_in_the_repository(make_repo, tmp_path, command, paths):
+    found = discover(list_files(str(make_repo(tmp_path / "repo", dict.fromkeys(
+        ("p/scripts/a.sh", "run.sh", "x.sh", "p/my scripts/a.sh", "p/scripts/a.cmd"), "x\n"))), Settings()))
+    assert analysis_items._Files(found, {}).named_by(command, "", "p")[0] == paths
 
 
 def test_the_paraphrase_the_rule_misses_is_an_issue_of_the_model(run, model):

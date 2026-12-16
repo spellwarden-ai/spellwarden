@@ -186,6 +186,39 @@ def entry_cut(entry: object, caps: Caps) -> bool:
     return False
 
 
+# 1.37.0 (P6-7): the members of an entry that the builders above keep and `toolhash` lists, and the other members of the
+# protocol, which `unread_members` may name. Any other member is `other`: its own name is the server's text.
+_KEPT = {"tools": ("name", "description", "inputSchema"), "prompts": ("name", "title", "description", "arguments"),
+         "resources": ("uri", "name", "title", "description"),
+         "resource_templates": ("uriTemplate", "name", "title", "description")}
+_OTHER_MEMBERS = ("title", "annotations", "outputSchema", "execution", "icons", "mimeType", "size", "_meta")
+
+
+def unread_members(kind: str, entry: object) -> set[str]:
+    """What `entry` of a list of `kind` holds that its builder does not keep, as `<kind>.<member>`: a member the builders do not
+    read, and one of the wrong type, which they read as absent (`well_typed`). A member that is null or empty holds nothing.
+    Cut texts and dropped entries are not here: `tool_cut`, `entry_cut` and the lists' `*_complete` flags say those."""
+    if not isinstance(entry, dict):
+        return set()
+    found: set[str] = set()
+    for name, value in entry.items():
+        if value is None or value == "" or value == {} or value == []:
+            continue
+        if name not in _KEPT[kind]:
+            found.add(name if name in _OTHER_MEMBERS else "other")
+        elif name == "inputSchema":
+            if not isinstance(value, dict):
+                found.add(name)
+        elif name == "arguments":
+            if not isinstance(value, list) or not all(
+                    isinstance(one, dict) and isinstance(one.get("name"), str) and isinstance(one.get("description"), str | None)
+                    and not any(one[key] for key in one if key not in ("name", "description", "required")) for one in value):
+                found.add(name)
+        elif not isinstance(value, str):
+            found.add(name)
+    return {f"{kind}.{name}" for name in found}
+
+
 class _Refused(ValueError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)

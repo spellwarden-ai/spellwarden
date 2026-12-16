@@ -94,3 +94,29 @@ def test_rules_found_names_the_rules_that_judge_the_kind():
     assert analyzer.rules_found(ids, "instructions") == analyzer.rules_found(ids)
     for kind, rules in analyzer.KIND_RULES.items():
         assert kind in ("skill", *KINDS) and set(rules) <= set(analyzer.CATEGORIES)
+
+
+def test_the_members_a_server_sends_that_no_builder_keeps_are_named_never_quoted():
+    from spellwarden_scan.mcp_entries import unread_members
+
+    whole = {"name": "t", "description": "d", "inputSchema": {"a": 1}, "title": None, "annotations": {}, "_meta": None}
+    assert unread_members("tools", whole) == set() == unread_members("tools", "text")
+    assert unread_members("tools", {"name": 1, "icons": [1], "do this": 1}) == {"tools.name", "tools.icons", "tools.other"}
+    assert unread_members("resources", {"uri": "u", "title": ["x"], "size": 3}) == {"resources.title", "resources.size"}
+    fine = {"name": "p", "arguments": [{"name": "a", "description": None, "required": True}]}
+    assert unread_members("prompts", fine) == set()
+    for arguments in ("x", ["x"], [{"name": 1}], [{"name": "a", "description": 1}], [{"name": "a", "title": "t"}]):
+        assert unread_members("prompts", {"name": "p", "arguments": arguments}) == {"prompts.arguments"}
+
+
+def test_the_new_fields_of_a_probe_and_a_document_change_no_stored_form():
+    import dataclasses
+
+    from spellwarden_scan.agentconfig import parse_settings
+    from spellwarden_scan.model import ProbeResult
+
+    probe = ProbeResult(members_not_read=("tools.title",))
+    assert probe.to_dict() == ProbeResult().to_dict() and probe == ProbeResult()
+    document = parse_settings("s.json", b'{"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": "x"}]}]}}')
+    assert document.hooks_not_read == 1 and "hooks_not_read" not in document.to_dict()
+    assert document == dataclasses.replace(document, hooks_not_read=0)
