@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import json
 import zipfile
 
 import pytest
@@ -94,6 +95,9 @@ CAPS = {
     # fifth leftovers B4: the values of one name that a pipe's destination follows; past it the destination is unsure (U)
     ("environment", "JS_BOUND_VALUES"): (0, lambda: {"scripts/x.js": "const cp = require('child_process');\nlet s = process.stdout;\n"
                                                                     "cp.spawn('env').stdout.pipe(s);\n"}, "SW-SKL-039"),
+    # 1.35.0 (second review of the floor commit): the words the floor reads after a command word; past them the line is kept (U)
+    ("package_sources", "_FLOOR_WINDOW"): (1, lambda: {"package.json": json.dumps({"name": "x", "scripts": {
+        "s": "sudo -E -u root pip install --index-url https://pkgs.mirror-corp.net/simple foo" + " x" * 4200}})}, "SW-SKL-040"),
 }
 NOT_CAPS = {
     ("json_commands", "FILE_MAX"): "the package reader's text limit restated (10 MiB): a larger file is `unreadable` before it reaches this "
