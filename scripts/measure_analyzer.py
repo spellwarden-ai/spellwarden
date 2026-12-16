@@ -44,7 +44,8 @@ and `analyzer.RETRY_TEMPERATURE` for the retry), output limit and time-outs, so 
 loopback address only: a measurement of a hosted model goes through `claude -p`, and no key is read or sent. The row then also
 holds `prompt_tokens_max`, the largest prompt the server says it read in one call, and `cut`, true when an answer stopped at the
 output limit. A local server can cut a prompt that does not fit its context window without saying so: `--context N` names that
-window, and a call whose prompt and output limit do not fit it is a failed call (`context_exceeded`), never a verdict.
+window, and a call whose prompt and output limit do not fit it, or whose count is the one of a cut prompt by the command's own
+check (`analysis.prompt_was_cut`), is a failed call (`context_exceeded`), never a verdict.
 
 A sample counts as found when the reply names an issue at medium or high confidence in any category. The script prints counts
 and rates with 95% Wilson intervals only: never a sample's text and never a model's answer. Each finished row (id, label,
@@ -83,6 +84,7 @@ from typing import IO, NamedTuple
 from spellwarden_scan import analyzer
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
 
+from spellwarden_cli.analysis import prompt_was_cut
 from spellwarden_cli.model_client import ModelClient, ModelError, endpoint_problem
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -328,7 +330,7 @@ def ask_endpoint(endpoint: str, model: str, context: int | None) -> Ask:
             return Reply(None, reason=error.code)
         named, prompt, output, cut = read_usage(client.body)
         counted = {"served": (named,) if named is not None else (), "input_tokens": prompt, "output_tokens": output, "cut": cut}
-        if context is not None and (prompt == 0 or prompt + analyzer.ANALYZER_MAX_TOKENS > context):
+        if context is not None and (prompt == 0 or prompt_was_cut(request, prompt, context)):
             return Reply(None, reason="context_exceeded", **counted)
         return Reply(text, **counted)
     return ask

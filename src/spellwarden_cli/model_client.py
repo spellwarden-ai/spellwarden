@@ -112,8 +112,8 @@ def clean_message(raw: bytes, key: Secret | None) -> str:
 class Answer(str):
     """The text of an answer, with what the endpoint said of it (P6-7), both optional in the protocol: `stopped`, true when the
     answer ended at the output limit (`finish_reason` `length`), and `prompt_tokens`, the tokens of the prompt the endpoint
-    says it read, None when it says none, no whole number above 0, or that it took a part from its cache (an endpoint may then
-    count only the rest, so the number says nothing of the whole prompt)."""
+    says it read, None when it says none, no whole number above 0, or one that leaves out what came from a cache
+    (`_without_cached`), which says nothing of the whole prompt."""
     stopped: bool
     prompt_tokens: int | None
 
@@ -123,12 +123,17 @@ class Answer(str):
         return answer
 
 
-def _from_cache(usage: dict) -> bool:
-    """Whether `usage` says a part of the prompt came from a cache, as OpenAI's and Anthropic's members say it."""
-    details = usage.get("prompt_tokens_details")
-    counts = [usage.get("cache_read_input_tokens"), usage.get("cache_creation_input_tokens"),
-              details.get("cached_tokens") if isinstance(details, dict) else None]
-    return any(type(count) is int and count > 0 for count in counts)
+def _without_cached(usage: dict) -> bool:
+    """Whether the prompt's count in `usage` leaves out the part that came from a cache. Anthropic's members
+    (`cache_read_input_tokens`, `cache_creation_input_tokens`) stand beside a count of the rest. OpenAI's
+    `prompt_tokens_details.cached_tokens`, which Ollama sends too, is a part of `prompt_tokens`, so the count is whole, unless
+    the cached part is the larger number, which no endpoint that follows OpenAI sends."""
+    if any(type(count) is int and count > 0 for count in (usage.get("cache_read_input_tokens"),
+                                                          usage.get("cache_creation_input_tokens"))):
+        return True
+    details, tokens = usage.get("prompt_tokens_details"), usage.get("prompt_tokens")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    return type(cached) is int and type(tokens) is int and cached > tokens
 
 
 def answer_text(body: bytes) -> Answer:
@@ -144,7 +149,7 @@ def answer_text(body: bytes) -> Answer:
     except (ValueError, UnicodeDecodeError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise ModelError("answer_invalid") from None
     usage = document.get("usage")
-    tokens = usage.get("prompt_tokens") if isinstance(usage, dict) and not _from_cache(usage) else None
+    tokens = usage.get("prompt_tokens") if isinstance(usage, dict) and not _without_cached(usage) else None
     told = {"stopped": stopped, "prompt_tokens": tokens if type(tokens) is int and tokens > 0 else None}
     if content is None and stopped:
         return Answer("", **told)

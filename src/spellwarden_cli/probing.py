@@ -203,13 +203,13 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
 
 def _not_read(result: ProbeResult) -> tuple[str, ...]:
     """1.37.0 (P6-7): `ProbeReport.not_read`. `tools` whenever `tools/list` gave no list (refused without a credential, say); the
-    other lists when the server declared the capability."""
+    other lists when the server declared the capability. Nothing for a server that never answered: the probe did not reach it."""
     declared = {"prompts": "prompts", "resources": "resources", "resource_templates": "resources"}
     lists = {name for name, capability in declared.items()
              if isinstance(result.capabilities.get(capability), dict) and name not in result.lists_read}
     if result.tools_source != "probe":
         lists.add("tools")
-    return tuple(sorted({*lists, *result.members_not_read}))
+    return tuple(sorted({*lists, *result.members_not_read})) if result.reachable else ()
 
 
 class ProbeTask(Protocol):

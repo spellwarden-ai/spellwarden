@@ -100,7 +100,7 @@ def test_each_kind_is_an_item_of_its_own_after_the_skills(run, model):
     for entry in entries[1:]:
         assert set(entry) - {"scripts_not_read"} == SKILL_KEYS - {"skill_file"} | {"kind", "item", "location", "content_sha256"}
         assert (entry["skill"], entry["package_sha256"], entry["status"]) == ("", None, "analyzed")
-        assert entry["analyzer_version"] == f"{entry['kind']}-1" and (entry["measured"], entry["measured_on"]) == (False, None)
+        assert entry["analyzer_version"] == analyzer.kind_version(entry["kind"]) and (entry["measured"], entry["measured_on"]) == (False, None)
     assert len(server.requests) == len(entries)  # one call each
     assert [system for system, _ in prompts(server)] == [
         analyzer.SYSTEM, *[analyzer.ITEM_SYSTEMS[entry["kind"]] for entry in entries[1:]]]
@@ -264,7 +264,9 @@ def told(content, finish="stop", prompt_tokens=None) -> bytes:
     return json.dumps({"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": finish}], **usage}).encode()
 
 
-@pytest.mark.parametrize("tokens, cut", [(4096, True), (8192, True), (40, True), (5001, False), (0, False), (None, False)])
+@pytest.mark.parametrize("tokens, cut", [(4096, True), (8192, True), (40, True), (5001, False), (0, False), (None, False),
+                                         # Ollama keeps half of what is over `num_keep`: windows of 4,096 and 65,536 tokens
+                                         (2050, True), (2051, True), (32770, True), (32771, True), (32768, True), (32769, False)])
 def test_a_prompt_the_endpoint_read_in_part_is_no_verdict_and_never_asked_again(run, model, tokens, cut):
     server = model(answer=lambda _h, body: (200, {}, told(reply(body["messages"][1]["content"], {}), prompt_tokens=tokens)))
     _, reports, _ = run(server)
@@ -273,6 +275,13 @@ def test_a_prompt_the_endpoint_read_in_part_is_no_verdict_and_never_asked_again(
     assert len(server.requests) == len(entries)
     notice = next(n["message"] for n in json.loads(reports["json"])["notices"] if n["code"] == "model_assisted")
     assert ("larger context window" in notice) is cut
+
+
+def test_a_known_window_must_hold_the_prompt_and_the_whole_answer():
+    sent = analyzer.build_item_request("hooks", [("a", "echo\n")])
+    assert not analysis.prompt_was_cut(sent, 62_000) and analysis.prompt_was_cut(sent, 62_000, 65_536)
+    assert not analysis.prompt_was_cut(sent, 61_440, 65_536) and not analysis.prompt_was_cut(sent, None, 65_536)
+    assert analysis.prompt_was_cut(sent, 3)  # an endpoint that counts something else: no verdict, as the README says
 
 
 def test_an_answer_that_stopped_at_the_output_limit_is_named_after_its_one_retry(run, model):

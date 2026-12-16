@@ -110,7 +110,7 @@ def _reads_value(word: str) -> bool:
     if word.endswith(("=", ":")):
         return True
     option = _READS_VALUE.fullmatch(word)
-    return option is not None and (option.group("name") is None or _secret_option(option.group("name")))
+    return option is not None and (option.group("name") is None or secret_option(option.group("name")))
 
 
 def _chain_end(text: str, word: str, end: int) -> int:
@@ -249,7 +249,8 @@ def _mask_secret_word(word: str, separator: str | None = None) -> str:
     return _mask_word(word, keep_user=separator is not None, separator=separator or ":")
 
 
-def _secret_option(name: str) -> bool:
+def secret_option(name: str) -> bool:
+    """Whether the long option `--<name>` takes a secret as its value."""
     tokens = name_tokens(name)
     return tokens[-1:] != ("stdin",) and (secret_named(name) or not _OPTION_TOKENS.isdisjoint(tokens))
 
@@ -262,7 +263,7 @@ def _mask_secret_options(text: str) -> str:
     while (match := _LONG_OPTION.search(text, position)) is not None:
         position = match.end("name")
         separator = match.group("sep")
-        if not separator or not _secret_option(match.group("name")):
+        if not separator or not secret_option(match.group("name")):
             continue
         word = _WORD.match(text, match.end())
         if word is None or (separator != "=" and word.group().startswith("-")) or _SEPARATORS_ONLY.fullmatch(word.group()):
@@ -329,6 +330,24 @@ def _mask_value(match: re.Match) -> str:
     return match.group(1) + match.group(2) + quote + "***" + (quote if closed else "")
 
 
+_NAME_RUN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{20,}")
+_DIGIT_GROUPS = re.compile(r"[0-9]+")
+
+
+def _mask_name_run(match: re.Match) -> str:
+    text = match.group(0)
+    mixed = _HAS_LETTER.search(text) is not None and len(_DIGIT_GROUPS.findall(text)) >= 3
+    return text[:4] + "***" if mixed else text
+
+
+def mask_name(text: str) -> str:
+    """1.37.0 (P6-7): `mask_credentials` for a file name or a path. A path is words, so the two rules that read words as a
+    credential are narrower: a run is 20 or more letters and digits with no separator in it and at least three groups of digits
+    (`scripts/build-release-2024/run.sh` and `convertUtf8ToBase64String.ts` stay as they are), and the word after `basic` or
+    `bearer` alone is a word. Every other rule is the same. A name without a credential comes back as it was."""
+    return _masked(text, name=True)
+
+
 def mask_credentials(text: str) -> str:
     """Every SW-SKL-011 pattern and every 20+ character mixed run becomes its
     first four characters and `***`; `Bearer` and `Basic` tokens are masked
@@ -338,7 +357,11 @@ def mask_credentials(text: str) -> str:
     masked to its closing quote, keeping only a known scheme word (r0:F2); whatever is left after a secret-like name and `=`
     or `:` becomes `***`. Idempotent: the program-scoped options are judged on the commands as written and again on
     the commands the masking leaves, and a value that is only a command separator is no value (r3:N3)."""
-    masked = _SCHEME.sub(lambda m: m.group(1) + " ***", text)
+    return _masked(text, name=False)
+
+
+def _masked(text: str, *, name: bool) -> str:
+    masked = text if name else _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     masked = _mask_auth_headers(masked)
     # Program-scoped options first, on the commands as written: a value masked whole below may swallow a separator
     # and the next command's name (`--token x;docker login -p pw`), and must not hide that command's password.
@@ -348,7 +371,7 @@ def mask_credentials(text: str) -> str:
     masked = ASSIGNED_SECRET.sub(_mask_assigned, masked)
     for pattern in CREDENTIAL_PATTERNS:
         masked = pattern.sub(_mask_match, masked)
-    masked = _MIXED_RUN.sub(_mask_run, masked)
+    masked = _NAME_RUN.sub(_mask_name_run, masked) if name else _MIXED_RUN.sub(_mask_run, masked)
     masked = _URL_PASSWORD.sub(r"\1***@", masked)
     masked = _URL_USERINFO.sub(_mask_userinfo, masked)
     masked = _sub_values(ASSIGNED_VALUE, masked, _mask_value, 3, rescan=True)

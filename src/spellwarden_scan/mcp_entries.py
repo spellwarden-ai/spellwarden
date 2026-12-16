@@ -219,6 +219,18 @@ def unread_members(kind: str, entry: object) -> set[str]:
     return {f"{kind}.{name}" for name in found}
 
 
+_SERVER_INFO = ("title", "description", "websiteUrl", "icons")
+
+
+def unread_server_info(info: object) -> set[str]:
+    """1.37.0 (P6-7): the texts a server's `serverInfo` holds beside its `name` and `version`, as `serverInfo.<member>`; `other`
+    for a member the protocol does not name, whose own name is the server's text."""
+    if not isinstance(info, dict):
+        return {"serverInfo"} if info else set()
+    return {f"serverInfo.{name if name in _SERVER_INFO else 'other'}" for name, value in info.items()
+            if name not in ("name", "version") and value not in (None, "", {}, [])}
+
+
 class _Refused(ValueError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)

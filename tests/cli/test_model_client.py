@@ -129,12 +129,14 @@ def test_the_answer_carries_what_the_endpoint_says_of_its_length_and_of_the_prom
                     body({"content": "ok"}, usage=[1]),
                     body({"content": "ok"}, usage={"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 900}}),
                     body({"content": "ok"}, usage={"prompt_tokens": 5, "cache_read_input_tokens": 900}),
-                    body({"content": "ok"}, usage={"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}})])
+                    body({"content": "ok"}, usage={"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}}),
+                    # review M1: Ollama's count includes the cached part, as OpenAI's does
+                    body({"content": "ok"}, usage={"prompt_tokens": 32770, "prompt_tokens_details": {"cached_tokens": 900}})])
     server = fake(lambda _h, _b: (200, {}, next(answers)))
     client = ModelClient(server.url, "m")
-    told = [client.complete("s", "u", max_tokens=1) for _ in range(10)]
-    assert told == ["ok"] * 10
-    assert [(answer.stopped, answer.prompt_tokens) for answer in told] == [(True, 12), *[(False, None)] * 8, (False, 5)]
+    told = [client.complete("s", "u", max_tokens=1) for _ in range(11)]
+    assert told == ["ok"] * 11
+    assert [(answer.stopped, answer.prompt_tokens) for answer in told] == [(True, 12), *[(False, None)] * 8, (False, 5), (False, 32770)]
 
 
 def test_an_answer_that_stopped_before_any_text_is_empty_and_stopped(fake):

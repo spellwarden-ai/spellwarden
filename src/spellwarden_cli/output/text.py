@@ -201,7 +201,8 @@ def analysis_not_read(entry: dict) -> list[str]:
     if entry.get("read_in_part"):
         said.append("the probe read only a part of: " + ", ".join(entry["read_in_part"]))
     if entry.get("not_read"):
-        said.append("the probe did not read: " + ", ".join(entry["not_read"]))
+        who = "the scan did not read" if entry["kind"] == "hooks" else "the probe did not read, or masking hid a part of"
+        said.append(f"{who}: " + ", ".join(entry["not_read"]))
     return said
 
 

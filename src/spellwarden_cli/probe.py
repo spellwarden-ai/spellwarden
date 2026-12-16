@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from spellwarden_scan import AuthServerMetadata, ProbeResult
 from spellwarden_scan.mcp_entries import (
     PROBE_CAPS, entry_cut, prompt_info, resource_info, schema_of, template_info, tool_cut, tool_info,
-    unread_members,
+    unread_members, unread_server_info,
 )
 from spellwarden_scan.text import replace_lone_surrogates_in_json
 
@@ -213,8 +213,12 @@ class _Probe:
             self.state["instructions"] = text[:MAX_INSTRUCTIONS]
             if len(text) > MAX_INSTRUCTIONS:
                 self.state["instructions_truncated"] = True
-        if any(one and one != text for one in sent):  # 1.37.0: no text, or another one than the text kept
-            self.state["members_not_read"] = tuple(sorted({*self.state.get("members_not_read", ()), "instructions"}))
+        unread = {"instructions"} if any(one and one != text for one in sent) else set()  # no text, or not the text kept
+        for source in (self.state.get("discover"), self.state.get("initialize")):
+            if isinstance(source, dict):
+                unread |= unread_server_info(source.get("serverInfo"))
+        if unread:  # 1.37.0
+            self.state["members_not_read"] = tuple(sorted({*self.state.get("members_not_read", ()), *unread}))
 
     def _read_listings(self) -> None:
         """Spec 8.1: after `tools/list`, one request each of `prompts/list`, `resources/list` and `resources/templates/list`, in

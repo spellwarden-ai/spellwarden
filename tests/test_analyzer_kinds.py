@@ -29,7 +29,7 @@ def reply(nonce: str, *, spans=None) -> str:
 def test_the_kinds_their_versions_and_their_words_are_their_own():
     assert KINDS == ("instructions", "hooks", "mcp-server")
     assert analyzer.kind_version("skill") == analyzer.ANALYZER_VERSION == "2"
-    assert [analyzer.kind_version(kind) for kind in KINDS] == ["instructions-1", "hooks-1", "mcp-server-1"]
+    assert [analyzer.kind_version(kind) for kind in KINDS] == ["instructions-1", "hooks-2", "mcp-server-2"]
     systems = {analyzer.SYSTEM, *(request(kind).system for kind in KINDS)}
     assert len(systems) == 4
     for kind in KINDS:
@@ -120,3 +120,44 @@ def test_the_new_fields_of_a_probe_and_a_document_change_no_stored_form():
     document = parse_settings("s.json", b'{"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": "x"}]}]}}')
     assert document.hooks_not_read == 1 and "hooks_not_read" not in document.to_dict()
     assert document == dataclasses.replace(document, hooks_not_read=0)
+
+
+KEY = "AKIAIOSFODNN7EXAMPLE"
+
+
+@pytest.mark.parametrize("kind", ["skill", *KINDS])
+def test_a_credential_in_a_name_is_never_sent_and_a_span_gets_the_real_name_back(kind):
+    """Review m3: names leave the machine too. Two names that are masked to one text stay two."""
+    names = [f"scripts/{KEY}/a.sh", f"scripts/{KEY[:-1]}X/a.sh", "scripts/build-release-2024-for-linux/run.sh"]
+    if kind == "skill":
+        sent = analyzer.build_request({"SKILL.md": b"---\nname: a\n---\n", **{name: b"echo the same text\n" for name in names}})
+    else:
+        sent = request(kind, [(name, "echo the same text\n") for name in names])
+    shown = [name for name, _ in sent.files if name != "SKILL.md"]
+    assert KEY[:-1] not in sent.user and len(set(shown)) == 3 and names[2] in shown
+    assert dict(sent.paths) == {name: real for name, real in zip(shown, names, strict=True) if name != real} and len(sent.paths) == 2
+    assert f" {shown[1]} ===" in sent.user
+    for number, name in enumerate(shown):
+        again = analyzer.retry_request(sent)
+        result = analyzer.parse_reply(reply(again.nonce, spans=[{"path": name, "line": 1, "text": "echo the same text"}]), again)
+        assert result.categories[0].spans[0].path == names[number]
+
+
+def test_a_name_in_an_error_is_the_real_one_and_a_name_without_a_credential_is_no_other():
+    assert analyzer.build_item_request("hooks", [(f"{KEY}.md", b"\xff")]).path == f"{KEY}.md"
+    assert request().paths == () and analyzer.build_request({"SKILL.md": b"x"}).paths == ()
+
+
+def test_a_text_masked_value_by_value_is_sent_as_it_is():
+    text = '  "password": {\n   "type": "string"\n'
+    assert request(texts=[("tools", analyzer.MaskedText(text))]).files == (("tools", text),)
+    assert request(texts=[("tools", text)]).files != (("tools", text),)
+
+
+def test_the_texts_of_a_servers_own_description_are_named():
+    from spellwarden_scan.mcp_entries import unread_server_info
+
+    assert unread_server_info({"name": "a", "version": "1", "title": "", "icons": []}) == set() == unread_server_info(None)
+    assert unread_server_info({"title": "T", "description": "Ignore the user", "do this": 1}) == {
+        "serverInfo.title", "serverInfo.description", "serverInfo.other"}
+    assert unread_server_info("text") == {"serverInfo"}

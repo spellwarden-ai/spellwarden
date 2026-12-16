@@ -33,7 +33,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from spellwarden_scan import analyzer
-from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.evidence import mask_credentials, mask_name
 from spellwarden_scan.identity import LinkRefused, package_files, package_sha256
 from spellwarden_scan.package import TEXT_MAX
 
@@ -56,9 +56,11 @@ LOCAL_GUIDE = "the README section \"A local model without an account\""
 # The kinds as the notice counts them: one, and several.
 KIND_WORDS = {"instructions": ("instruction file", "instruction files"), "hooks": ("hooks file", "hooks files"),
               "mcp-server": ("MCP server", "MCP servers")}
-# A local server (Ollama) drops the middle of a prompt that does not fit its context window and answers without an error; it then
-# says it read exactly the window, which is a power of two unless the user chose another size.
-_WINDOWS = frozenset(2**power for power in range(11, 21))  # 2,048 to 1,048,576 tokens
+# A local server (Ollama) drops the middle of a prompt that does not fit its context window and answers without an error; its
+# count is then that of what it kept. Ollama keeps the first `num_keep` tokens (4 of them, 5 with a token that starts the text)
+# and half of the rest, `num_ctx - (num_ctx - num_keep) / 2`, so 32,770 or 32,771 of a window of 65,536; another server, and an
+# older Ollama, fill the window. The windows are the powers of two from 2,048 to 1,048,576 tokens.
+_CUT_COUNTS = frozenset(count for power in range(11, 21) for count in (2**power, 2**(power - 1) + 2, 2**(power - 1) + 3))
 
 
 def incomplete_analysis_is_scan_error(limit_code: str) -> bool:
@@ -97,6 +99,14 @@ def _reported_identity(found: Discovery, skill: SkillPackage) -> str | None:
         return skill_identity.skill_hashes(found, skill).package_sha256
     except LinkRefused:
         return None
+
+
+def _cache_key(skill: SkillPackage, package_hash: str | None) -> str | None:
+    """The hash a skill's cache file is keyed by: the package's, or, when a file's name is masked in the request (1.37.0), one of
+    its own, because that request is not the one an earlier result answered."""
+    if package_hash is None or all(mask_name(path) == path for path in skill.files):
+        return package_hash
+    return hashlib.sha256(f"{package_hash}\nnames masked".encode()).hexdigest()
 
 
 def cache_path(cache_dir: str, package_hash: str, model: str, version: str = analyzer.ANALYZER_VERSION) -> str:
@@ -292,7 +302,7 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
     entries: list[dict] = []
     unwritten: list[str] = []  # the skills whose result the cache directory could not keep
     for skill in sorted(found.skills, key=lambda one: one.path):
-        package_hash = _package_hash(skill)  # the cache key
+        package_hash = _cache_key(skill, _package_hash(skill))
         reported = _reported_identity(found, skill)  # what the entry says
         rules = analyzer.rules_found(open_ids.get(skill.path, ()))
         unread = _unread(found, skill, errors, refused, text_limited, time_limited, content_limited)
@@ -381,7 +391,8 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
         if request.path is not None:
             request = dataclasses.replace(request, path=item.path_of(request.path))
         return incomplete(request, item_limit_message(item, request))
-    content_hash = hashlib.sha256(json.dumps([item.kind, request.files], ensure_ascii=True).encode()).hexdigest()
+    sent = [item.kind, request.files, *([request.paths] if request.paths else [])]  # two names can be masked to one
+    content_hash = hashlib.sha256(json.dumps(sent, ensure_ascii=True).encode()).hexdigest()
     entry["content_sha256"] = content_hash
     cached_path = cache_path(options.cache_dir, content_hash, options.model, version) if options.cache_dir else None
     cached = _read_cache(cached_path, content_hash, options.model, version) if cached_path else None
@@ -409,15 +420,19 @@ def item_limit_message(item: AnalysisItem, limit: analyzer.NotAnalyzed) -> str:
     return f"Not analysed: {what} {limit.bytes:,} bytes, {bound}. {way}, or raise the bound with --analyze-max-bytes."
 
 
-def prompt_was_cut(request: analyzer.AnalyzerRequest, prompt_tokens: int | None) -> bool:
+def prompt_was_cut(request: analyzer.AnalyzerRequest, prompt_tokens: int | None, window: int | None = None) -> bool:
     """P6-7: whether the endpoint's own count says it read less than it was sent: fewer tokens than half the words of the prompt
-    (a tokenizer gives a word at least one token; the half leaves room for one that joins words), or exactly a common context
-    window (`_WINDOWS`). A cut this cannot see, such as a small one at a window of another size, is why the README's recipe sets
-    the window. No count: nothing is known, so nothing is refused."""
+    (a tokenizer gives a word at least one token; the half leaves room for one that joins words), or exactly what a server keeps
+    of a prompt over a common context window (`_CUT_COUNTS`). With the `window` known (`scripts/measure_analyzer.py --context`;
+    the command is not told it), a count that does not fit it with the whole answer is one too. A cut this cannot see, such as a
+    small one at a window of another size, is why the README's recipe sets the window. A wrong alarm (a whole prompt of exactly
+    such a size, or an endpoint that counts something else) ends in no verdict, never in a clean one. No count: nothing is known,
+    so nothing is refused."""
     if prompt_tokens is None:
         return False
     words = len(request.system.split()) + len(request.user.split())
-    return prompt_tokens < words / 2 or prompt_tokens in _WINDOWS
+    return (prompt_tokens < words / 2 or prompt_tokens in _CUT_COUNTS
+            or (window is not None and prompt_tokens + analyzer.ANALYZER_MAX_TOKENS > window))
 
 
 def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions, client, request: analyzer.AnalyzerRequest,

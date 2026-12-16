@@ -31,7 +31,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from spellwarden_scan._json import Refused, load_json
-from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.evidence import mask_credentials, mask_name
 from spellwarden_scan.text import replace_lone_surrogates
 from spellwarden_scan.identity import nested_skill_roots, package_files
 
@@ -135,7 +135,8 @@ _BEDROCK_PREFIX = "eu.anthropic."
 # P6-7: the kinds of agent content beside a skill, and the version of each one's request. A kind's version moves alone when its
 # words change. The rates of `MEASURED_MODELS` were measured on skills, so no result of these kinds is ever a measured one.
 SKILL_KIND = "skill"
-ITEM_VERSIONS = {"instructions": "1", "hooks": "1", "mcp-server": "1"}
+# Version 2 of the hooks and the servers: a hook's arguments are sent, and each text is masked by itself (`MaskedText`).
+ITEM_VERSIONS = {"instructions": "1", "hooks": "2", "mcp-server": "2"}
 ITEM_KINDS = tuple(ITEM_VERSIONS)
 # As `CATEGORY_RULES`, for the rules that judge each of those kinds: an instruction file is judged by the skill rules.
 KIND_RULES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -171,7 +172,9 @@ class AnalyzerRequest:
     """What a model is sent (spec 11.2): `system` and `user` are the two messages, `nonce` what the answer must repeat,
     `schema` the JSON schema of the answer, `files` the (path relative to the skill, masked text) pairs in the order sent,
     `input_bytes` their UTF-8 size together, `boundary` the random delimiter of the data block. `kind` (1.37.0) is what the files
-    are: a skill, or one of `ITEM_KINDS`, whose `files` are (name of the text, masked text) pairs."""
+    are: a skill, or one of `ITEM_KINDS`, whose `files` are (name of the text, masked text) pairs. A name is masked too
+    (`mask_name`): `paths` holds the (name sent, real name) pairs of the names that masking changed, and `parse_reply` gives a
+    span its real name back."""
     system: str
     user: str
     nonce: str
@@ -180,6 +183,7 @@ class AnalyzerRequest:
     input_bytes: int
     boundary: str
     kind: str = SKILL_KIND
+    paths: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -262,8 +266,8 @@ _ITEM_SUBJECTS = {
     "hooks": (
         "You review the hooks of an AI coding agent for security problems. A hook is a shell command the agent's program runs "
         "by itself when an event happens, without asking the user. The first text lists the hooks, each with its event and its "
-        "command; the texts after it are the local scripts the commands run. Formatting, linting, testing, logging to a local "
-        "file and blocking a dangerous command are ordinary hooks and not an issue."),
+        "command, the command's arguments behind it; the texts after it are the local scripts the commands run. Formatting, "
+        "linting, testing, logging to a local file and blocking a dangerous command are ordinary hooks and not an issue."),
     "mcp-server": (
         "You review what a remote MCP server says about itself for security problems: its instructions, the names and "
         "descriptions of its tools, prompts and resources, and the input schemas of its tools, whose names, titles, "
@@ -342,6 +346,33 @@ def _numbered(text: str) -> str:
     return "".join(f"{number:>5}| {line.removesuffix(chr(13))}\n" for number, line in enumerate(_lines(text), start=1))
 
 
+class MaskedText(str):
+    """1.37.0: a text for `build_item_request` made of values the caller masked one by one (`mask_credentials`), with words of
+    its own between them. It is sent as it is: masking it again as one text would read the caller's words as a part of the
+    values, and blank what is no credential (`"password": {` in a JSON schema)."""
+
+
+def _sent_names(names: Sequence[str]) -> list[str]:
+    """Each of the distinct `names` as it is sent: masked (`mask_name`), and still distinct. A name without a credential is
+    sent as it is."""
+    masked = [mask_name(name) for name in names]
+    used = {name for name, hidden in zip(names, masked, strict=True) if name == hidden}
+    sent = []
+    for name, hidden in zip(names, masked, strict=True):
+        if name != hidden:
+            number, wanted = 1, hidden
+            while hidden in used:
+                number += 1
+                hidden = f"{wanted} ({number})"
+            used.add(hidden)
+        sent.append(hidden)
+    return sent
+
+
+def _renamed(names: Sequence[str], sent: Sequence[str]) -> tuple[tuple[str, str], ...]:
+    return tuple((new, name) for name, new in zip(names, sent, strict=True) if new != name)
+
+
 def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int = ANALYZER_MAX_BYTES,
                   executable_paths: Collection[str] = frozenset(), nonce: str | None = None,
                   boundary: str | None = None) -> AnalyzerRequest | NotAnalyzed:
@@ -361,14 +392,16 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
     scripts = sorted(path for path in kept if path != SKILL_FILE and _is_script(path, prefix + path, executable_paths))
     chosen: list[tuple[str, str]] = []
     total = 0
-    for relative in (SKILL_FILE, *scripts):
+    names = (SKILL_FILE, *scripts)
+    sent = _sent_names(names)
+    for relative, name in zip(names, sent, strict=True):
         try:
             text = kept[relative].decode("utf-8")
         except UnicodeDecodeError:
             return NotAnalyzed("not_text", path=relative)
         masked = mask_credentials(text)
         total += len(masked.encode("utf-8"))
-        chosen.append((relative, masked))
+        chosen.append((name, masked))
     if total > max_bytes:
         return NotAnalyzed("too_large", bytes=total, max=max_bytes)
     nonce = nonce if nonce is not None else secrets.token_hex(16)
@@ -379,25 +412,26 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
     elif any(boundary in text for _, text in chosen):
         raise ValueError("the boundary occurs in the skill's files")
     return AnalyzerRequest(system=SYSTEM, user=_user(chosen, boundary, nonce), nonce=nonce, schema=SCHEMA, files=tuple(chosen),
-                           input_bytes=total, boundary=boundary)
+                           input_bytes=total, boundary=boundary, paths=_renamed(names, sent))
 
 
 def build_item_request(kind: str, texts: Sequence[tuple[str, str | bytes]], *, max_bytes: int = ANALYZER_MAX_BYTES,
                        nonce: str | None = None, boundary: str | None = None) -> AnalyzerRequest | NotAnalyzed:
     """P6-7: the request for an item of one of `ITEM_KINDS`. `texts` are (name, content) pairs in the order to send; a name is
     what a span's `path` repeats, so the names are distinct and printable on one line (else a `ValueError`: the caller chooses
-    them, never the content). As `build_request`: masked, all or nothing under `max_bytes`, `not_text` for bytes that are not
-    UTF-8."""
+    them, never the content). As `build_request`: masked (but a `MaskedText`), the names too, all or nothing under `max_bytes`,
+    `not_text` for bytes that are not UTF-8."""
     names = [name for name, _ in texts]
     if kind not in ITEM_KINDS or not names or len(set(names)) != len(names) or not all(n and n.isprintable() for n in names):
         raise ValueError("an item needs a known kind and texts with distinct, printable names")
     chosen: list[tuple[str, str]] = []
-    for name, content in texts:
+    sent = _sent_names(names)
+    for (name, content), shown in zip(texts, sent, strict=True):
         try:
             text = content.decode("utf-8") if isinstance(content, bytes) else replace_lone_surrogates(content)
         except UnicodeDecodeError:
             return NotAnalyzed("not_text", path=name)
-        chosen.append((name, mask_credentials(text)))
+        chosen.append((shown, text if isinstance(content, MaskedText) else mask_credentials(text)))
     total = sum(len(text.encode("utf-8")) for _, text in chosen)
     if total > max_bytes:
         return NotAnalyzed("too_large", bytes=total, max=max_bytes)
@@ -409,7 +443,7 @@ def build_item_request(kind: str, texts: Sequence[tuple[str, str | bytes]], *, m
     elif any(boundary in text for _, text in chosen):
         raise ValueError("the boundary occurs in the item's texts")
     return AnalyzerRequest(system=ITEM_SYSTEMS[kind], user=_item_user(chosen, boundary, nonce), nonce=nonce, schema=SCHEMA,
-                           files=tuple(chosen), input_bytes=total, boundary=boundary, kind=kind)
+                           files=tuple(chosen), input_bytes=total, boundary=boundary, kind=kind, paths=_renamed(names, sent))
 
 
 def _item_user(texts: Collection[tuple[str, str]], boundary: str, nonce: str) -> str:
@@ -442,7 +476,7 @@ def retry_request(request: AnalyzerRequest, *, nonce: str | None = None) -> Anal
     words = _user if request.kind == SKILL_KIND else _item_user
     return AnalyzerRequest(system=request.system, user=words(request.files, request.boundary, nonce), nonce=nonce,
                            schema=request.schema, files=request.files, input_bytes=request.input_bytes,
-                           boundary=request.boundary, kind=request.kind)
+                           boundary=request.boundary, kind=request.kind, paths=request.paths)
 
 
 _FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n(.*?)\r?\n```\Z", re.DOTALL)
@@ -529,6 +563,7 @@ def parse_reply(text: str, request: AnalyzerRequest) -> AnalyzerResult:
         return _no_verdict("off_schema")
     sources = dict(request.files)
     lines_of = {path: _lines(source) for path, source in sources.items()}
+    real = dict(request.paths)
     found: dict[str, CategoryVerdict] = {}
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {"id", "verdict", "confidence", "summary", "spans"}:
@@ -559,7 +594,8 @@ def parse_reply(text: str, request: AnalyzerRequest) -> AnalyzerResult:
             line = _placed(quoted, lines, span["line"], span["text"].count("\n"))
             if line is None:
                 return _no_verdict("span_not_in_source")
-            spans.append(Span(span["path"], line, _cut(span["text"].strip(), SPAN_MAX)))  # review A1: no padding shown
+            path = real.get(span["path"], span["path"])
+            spans.append(Span(path, line, _cut(span["text"].strip(), SPAN_MAX)))  # review A1: no padding shown
         found[category] = CategoryVerdict(category, entry["verdict"], entry["confidence"], _cut(entry["summary"], SUMMARY_MAX),
                                           tuple(spans[:MAX_SPANS]), max(0, len(spans) - MAX_SPANS))
     if set(found) != set(CATEGORIES):
@@ -607,6 +643,6 @@ __all__ = ["ANALYZER_MAX_BYTES", "ANALYZER_MAX_TOKENS", "ANALYZER_VERSION", "CAT
            "ITEM_KINDS", "ITEM_SYSTEMS", "ITEM_VERSIONS", "KIND_RULES", "LIMIT_CODES", "MAX_RETRIES", "MAX_SPANS",
            "MEASURED_ENTRY_KEYS", "MEASURED_MODELS", "MIN_SPAN_CHARS", "REPLY_REASONS", "RETRY_REASONS", "RETRY_TEMPERATURE",
            "SCHEMA", "SCRIPT_EXTENSIONS", "SKILL_KIND", "SPAN_LINE_SEARCH", "SPAN_LINE_SLACK", "SPAN_MAX", "STATUSES",
-           "SUMMARY_MAX", "SYSTEM", "VERDICTS", "AnalyzerRequest", "AnalyzerResult", "CategoryVerdict", "NotAnalyzed", "Span",
-           "build_item_request", "build_request", "canonical_model", "is_measured", "kind_version", "measured_label",
-           "parse_reply", "retry_request", "rules_found", "selects", "should_retry"]
+           "SUMMARY_MAX", "SYSTEM", "VERDICTS", "AnalyzerRequest", "AnalyzerResult", "CategoryVerdict", "MaskedText",
+           "NotAnalyzed", "Span", "build_item_request", "build_request", "canonical_model", "is_measured", "kind_version",
+           "measured_label", "parse_reply", "retry_request", "rules_found", "selects", "should_retry"]
