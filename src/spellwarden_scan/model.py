@@ -111,7 +111,7 @@ class Dependency(_Model):
 class Advisory(_Model):
     """What a SW-DEP finding says about its record (engine 1.31.0 spec 5.3). Text from the record (the summary) is a remote
     party's, cut, and every output escapes it. Never read by the fingerprint or the baseline. `severity_source` is `database`,
-    `cvss_v3`, `unrated` or `unread`; `lookup` is `osv.dev` or `offline`."""
+    `cvss_v3`, `unrated` or `unread`; `lookup` is `osv.dev`, `offline` or `spellwarden`."""
     id: str
     aliases: tuple[str, ...]
     url: str

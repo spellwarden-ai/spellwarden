@@ -113,7 +113,8 @@ def test_c_h2_with_dependency_findings_true_the_body_has_sw_dep_the_advisory_and
     report, body = json.loads(out), posted(fake)
     assert [f["rule_id"] for f in body["report"]["findings"] if f["rule_id"].startswith("SW-DEP")] == ["SW-DEP-001"]
     (finding,) = [f for f in body["report"]["findings"] if f["rule_id"] == "SW-DEP-001"]
-    assert finding["advisory"]["id"] == "GHSA-sw00-test-0001" and finding["advisory"]["lookup"] == "offline"
+    assert finding["advisory"]["id"] == "GHSA-sw00-test-0001" and finding["advisory"]["lookup"] == "spellwarden"
+    assert body["report"]["dependencies"]["lookup"] == "spellwarden"
     assert body["report"]["dependencies"] == report["dependencies"] and body["report"]["dependencies"]["complete"] is True
     assert validate_fields(body) == [] and unlisted_fields(body) <= DROPPED_BY_THE_SERVER
     assert "dependency_findings_not_uploaded" not in {n["code"] for n in body["report"]["notices"] + report["notices"]}

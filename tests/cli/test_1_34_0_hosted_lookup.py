@@ -188,8 +188,9 @@ def test_c_h3_a_connected_run_with_no_choice_looks_up_at_the_service_and_reports
     code, report, err = scan(make_repo, run_cli, tmp_path)
     assert code == 1, err
     block = report["dependencies"]
-    assert block["lookup"] == "offline" and block["database"] == AS_OF and block["complete"] is True and block["checked"] == 1
-    assert [f["rule_id"] for f in report["findings"] if f["rule_id"].startswith("SW-DEP")] == ["SW-DEP-001"]
+    assert block["lookup"] == "spellwarden" and block["database"] == AS_OF and block["complete"] is True and block["checked"] == 1
+    assert [(f["rule_id"], f["advisory"]["lookup"]) for f in report["findings"] if f["rule_id"].startswith("SW-DEP")] == [
+        ("SW-DEP-001", "spellwarden")]  # 1.36.0: the scanner names the copy itself, `offline` is an --osv-db database only
     (request,) = posts(fake)
     assert request[3] == {"schema": 1, "keys": [{"ecosystem": "npm", "name": "sw-fixture-left"}]}
     assert request[2]["Authorization"].startswith("Bearer swt_")  # the run's own credential

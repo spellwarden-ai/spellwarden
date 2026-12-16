@@ -1,4 +1,5 @@
-"""The current release is 1.35.0, which closes reading gaps of the text reading model (make files, Dockerfile and stdin shells,
+"""The current release is 1.36.0, which names Spellwarden's copy of the OSV database `spellwarden` in the report without changing a
+rule (rules version 2026.12.9, unchanged, 74 rules); 1.35.0 closes reading gaps of the text reading model (make files, Dockerfile and stdin shells,
 JavaScript environment loops, JSON command strings) with no rule added (rules version 2026.12.9, 74 rules); 1.34.0 added SW-SKL-039 (the whole environment printed, written or sent) and SW-SKL-040 (the package
 source changed), both low as measured; 1.33.0 added SW-SKL-041 (bytecode) and SW-SKL-042 (disguised archives, documents carrying
 scripts) (rules version 2026.12.7, 72 rules); in 1.32.0 a finding of a line on the shipped list of reviewed lines is accepted by default (rules

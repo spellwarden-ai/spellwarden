@@ -21,6 +21,7 @@ import inspect
 import io
 import json
 import math
+import multiprocessing
 import os
 import re
 import sys
@@ -30,8 +31,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -1008,6 +1011,81 @@ def scan_variant(roots: list[dict[str, bytes]], rules: RuleSet, item_id: str, te
     return VariantReadings(True, scan_both(variants, rules, item_id, normalise))
 
 
+# --- the items in parallel (1.36.0) ---------------------------------------------------------------------------------------------
+#
+# An item is scanned 2 times, a malicious one up to 12 (as written and normalised, then every changed variant both ways), and the
+# scans are all of the run's time, so the items are read by several processes. The parent rebuilds and verifies every item, hands
+# its files to a process and counts the answers in the manifest's order: the entry does not depend on the number of processes.
+
+class ItemReading(NamedTuple):
+    """Everything the entry counts of one item: both readings of its roots and, for a malicious item read whole both ways, each
+    technique's variant."""
+    plain: BothReadings
+    variants: dict[str, VariantReadings]
+
+
+class ItemTask(NamedTuple):
+    item_id: str
+    roots: list[dict[str, bytes]]
+    disguised: bool  # read the variants too
+
+
+def read_item(task: ItemTask, rules: RuleSet) -> ItemReading:
+    plain = scan_both(task.roots, rules, task.item_id)
+    variants: dict[str, VariantReadings] = {}
+    if task.disguised and plain.written.unread is None and plain.normalised.unread is None:
+        variants = {technique: scan_variant(task.roots, rules, task.item_id, technique)
+                    for technique in DISGUISE.TECHNIQUE_IDS}
+    return ItemReading(plain, variants)
+
+
+_WORKER_RULES: RuleSet | None = None
+
+
+def _read_in_worker(task: ItemTask) -> ItemReading | tuple[str, str]:
+    """`read_item` in a process of the pool; a `BenchmarkError` comes back as its code and message (it does not pickle)."""
+    global _WORKER_RULES
+    if _WORKER_RULES is None:
+        _WORKER_RULES = RuleSet.baseline()
+    try:
+        return read_item(task, _WORKER_RULES)
+    except BenchmarkError as error:
+        return error.code, str(error)
+
+
+def read_items(tasks: Iterable[ItemTask], rules: RuleSet, jobs: int) -> Iterator[ItemReading]:
+    """The readings of `tasks`, in their order. With more than one job they are read by that many new processes, at most four
+    tasks a process waiting, so the files of few items are in memory at once. A process that dies stops the run: nothing is
+    counted."""
+    if jobs <= 1:
+        for task in tasks:
+            yield read_item(task, rules)
+        return
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
+        waiting: deque = deque()
+
+        def oldest() -> ItemReading:
+            try:
+                answer = waiting.popleft().result()
+            except BrokenProcessPool:
+                raise BenchmarkError("worker_failed", "a scanning process ended early (out of memory?); run again with a lower "
+                                                      "--jobs") from None
+            if isinstance(answer, ItemReading):
+                return answer
+            raise BenchmarkError(*answer)
+
+        try:
+            for task in tasks:
+                waiting.append(pool.submit(_read_in_worker, task))
+                if len(waiting) >= 4 * jobs:
+                    yield oldest()
+            while waiting:
+                yield oldest()
+        finally:
+            for future in waiting:
+                future.cancel()
+
+
 # --- counting (10.6) and the entry (10.7) ------------------------------------------------------------------------------------
 
 def count_stratum(title: str, label: str, results: list[tuple[str, ItemResult]], rule_ids: list[str], *,
@@ -1163,12 +1241,13 @@ def unfetched_sets(manifest: Manifest, not_fetched: frozenset) -> frozenset:
 
 
 def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None] | None = None,
-            community: Path | None = None, not_fetched: frozenset = frozenset()) -> dict:
+            community: Path | None = None, not_fetched: frozenset = frozenset(), jobs: int = 1) -> dict:
     """The measured part of the entry (10.6, 10.7): every item rebuilt, verified and scanned as written and normalised, and
     every changed variant of a malicious item read whole both ways scanned both ways (P6-4 spec 6.2), or an error that stops the
     run. `community` is the directory of the community corpus (default `COMMUNITY_DIR`), measured into the member `community`.
     A private set (1.33.0, skill recall spec 11.1, R3-7) is recorded by counts only (`private_stratum`) and is left out of the
-    disguised samples; one whose source is in `not_fetched` is recorded as not fetched, with no stratum."""
+    disguised samples; one whose source is in `not_fetched` is recorded as not fetched, with no stratum. `jobs` (1.36.0) is the
+    number of processes that scan (`read_items`); the entry is the same for every number."""
     rules = RuleSet.baseline()
     skill_rules = sorted(rules.by_area("skill"), key=lambda rule: rule.id)
     rule_ids = [rule.id for rule in skill_rules]
@@ -1183,31 +1262,30 @@ def measure(manifest: Manifest, cache: Cache, *, progress: Callable[[str], None]
     added: dict[str, dict] = {set_id: {} for set_id, value in public.items()
                               if any(s["label"] == "benign" for s in value["strata"].values())}
     reviewed_marks = 0
-    for number, item in enumerate(manifest.items, start=1):
-        if item["set"] in unfetched:
-            continue
-        roots = rebuild(item, objects)
-        if private_set(manifest.sets[item["set"]]):  # the counts of the normalised reading, as every set's, and nothing else
-            reading = scan_both(roots, rules, item["id"]).normalised
-            results.setdefault((item["set"], item["stratum"]), []).append((item["id"], reading))
-            continue
-        plain = scan_both(roots, rules, item["id"])
-        label = manifest.sets[item["set"]]["strata"][item["stratum"]]["label"]
+    measured = [item for item in manifest.items if item["set"] not in unfetched]
+
+    def label_of(item: dict) -> str:
+        return manifest.sets[item["set"]]["strata"][item["stratum"]]["label"]
+
+    tasks = (ItemTask(item["id"], rebuild(item, objects),
+                      label_of(item) == "malicious" and not private_set(manifest.sets[item["set"]])) for item in measured)
+    for number, (item, reading) in enumerate(zip(measured, read_items(tasks, rules, jobs), strict=True), start=1):
+        plain = reading.plain
         results.setdefault((item["set"], item["stratum"]), []).append((item["id"], plain.normalised))
+        if private_set(manifest.sets[item["set"]]):  # the counts of the normalised reading, as every set's, and nothing else
+            continue
+        label = label_of(item)
         written.setdefault((item["set"], label), []).append(plain.written)
-        read_both = plain.written.unread is None and plain.normalised.unread is None
-        if label == "benign" and read_both:
+        if label == "benign" and plain.written.unread is None and plain.normalised.unread is None:
             count_added(added[item["set"]], plain)
         if label == "malicious":  # 1.32.0 (reviewed lines spec 2026-12-07 C42): every reading of a malicious sample
             reviewed_marks += plain.written.marks + plain.normalised.marks
-        if label == "malicious" and read_both:
-            for technique in DISGUISE.TECHNIQUE_IDS:
-                variant = scan_variant(roots, rules, item["id"], technique)
-                if variant.readings is not None:
-                    reviewed_marks += variant.readings.written.marks + variant.readings.normalised.marks
-                count_technique(techniques[technique][item["set"]], plain, variant)
+        for technique, variant in reading.variants.items():
+            if variant.readings is not None:
+                reviewed_marks += variant.readings.written.marks + variant.readings.normalised.marks
+            count_technique(techniques[technique][item["set"]], plain, variant)
         if progress is not None and number % 250 == 0:
-            progress(f"measured {number} of {len(manifest.items)} items")
+            progress(f"measured {number} of {len(measured)} items")
     sets: dict = {}
     for set_id in sorted(manifest.sets):
         value = manifest.sets[set_id]
@@ -2365,7 +2443,10 @@ def command_run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     community_cases(COMMUNITY_DIR, RuleSet.baseline())  # an unreadable corpus stops the run before anything is fetched
     expected = parse_expect_found(args.expect_found, load_manifest(args.manifest))
     manifest, cache, report = _measure_from_sources(args, environ)
-    measured = measure(manifest, cache, progress=lambda text: print(text, file=sys.stderr), not_fetched=report.not_fetched)
+    # a new process imports this file as its main module, so only the script itself starts some (a test that loads it does not)
+    jobs = (args.jobs or os.cpu_count() or 1) if __name__ == "__main__" else 1
+    measured = measure(manifest, cache, progress=lambda text: print(text, file=sys.stderr), not_fetched=report.not_fetched,
+                       jobs=jobs)
     if measured["reviewed_marks"]:  # 1.32.0 (reviewed lines spec 2026-12-07 C42): the gate, before anything is printed or written
         print(f"reviewed_marks {measured['reviewed_marks']}: a reviewed line is marked in a malicious sample or a community "
               "case; remove that entry from the list before the release; nothing was recorded")
@@ -2627,6 +2708,12 @@ class _Parser(argparse.ArgumentParser):
         raise BenchmarkError("usage", message)
 
 
+def _jobs(value: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]{0,2}", value):
+        raise argparse.ArgumentTypeError("must be a whole number from 1 to 999")
+    return int(value)
+
+
 def parser() -> argparse.ArgumentParser:
     main_parser = _Parser(prog="rule_benchmark.py", description="The rule benchmark: rules only, no model.")
     commands = main_parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -2644,6 +2731,8 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--entry-out", type=Path, default=None)
     run.add_argument("--record", type=Path, default=None)
     run.add_argument("--note", default="")
+    run.add_argument("--jobs", type=_jobs, default=None,
+                     help="processes that scan (default: one per CPU); the entry is the same for every number")
     run.add_argument("--changelog", type=Path, default=REPOSITORY / "CHANGELOG.md")
     run.add_argument("--results", type=Path, default=results, help=argparse.SUPPRESS)
     render = commands.add_parser("render")

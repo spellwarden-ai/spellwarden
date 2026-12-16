@@ -57,7 +57,8 @@ before it is used, and content that differs is refused. The objects are kept as 
 by their hash) in a cache outside the repository: `--cache DIR`, else the variable `SPELLWARDEN_BENCHMARK_CACHE`, else
 `%LOCALAPPDATA%\spellwarden\benchmark-cache` on Windows and `~/.cache/spellwarden/benchmark-cache` (or
 `$XDG_CACHE_HOME/spellwarden/benchmark-cache`) elsewhere. Later runs read the cache and need no network; `--offline` makes sure
-of it. A cache inside the repository checkout is refused. The benchmark never writes a sample to disk as a file tree, prints or
+of it. `--jobs N` is the number of processes that scan (since 1.36.0; default: one per CPU). The items are counted in the
+manifest's order whatever process read them, so the entry is the same for every N. A cache inside the repository checkout is refused. The benchmark never writes a sample to disk as a file tree, prints or
 logs one. One development script does write samples, never in the benchmark's run and only for the measurement of the
 model-assisted analyzer, which reads skills from directories: `scripts/analyzer_samples.py` rebuilds one set from this cache,
 checked byte by byte against `manifest.json`, and writes it as skill directories outside the repository (a new or empty

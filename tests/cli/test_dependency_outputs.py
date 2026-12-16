@@ -46,6 +46,10 @@ def test_the_dependency_line_says_where_and_says_no_known_vulnerabilities_only_w
     assert lookup_line(report()) == ("Known vulnerabilities: 3 of 3 packages in 2 files looked up in the offline OSV database (PyPI "
                                      "downloaded 2026-12-02, npm downloaded 2026-12-01); no known vulnerabilities.")
     assert lookup_line(report([dep_finding()])).endswith("npm downloaded 2026-12-01).")
+    hosted = {**BLOCK, "lookup": "spellwarden"}  # 1.36.0: never "at OSV.dev", where no name was sent
+    assert lookup_line(report(block=hosted)) == ("Known vulnerabilities: 3 of 3 packages in 2 files looked up in Spellwarden's copy of "
+                                                 "the OSV database (PyPI as of 2026-12-02, npm as of 2026-12-01); no known "
+                                                 "vulnerabilities.")
     short = {"lookup": "osv.dev", "files": 1, "packages": 3, "checked": 1, "not_checked": 2, "complete": False}
     line = lookup_line(report(block=short))
     assert line == ("Known vulnerabilities: 1 of 3 packages in 1 file looked up at OSV.dev; 2 not looked up, see the notices; the "

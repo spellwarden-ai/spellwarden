@@ -12,10 +12,13 @@ import importlib.util
 import io
 import json
 import re
+import subprocess
 import sys
 import tarfile
 import tomllib
 import types
+from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import pytest
@@ -684,6 +687,67 @@ def test_measure_counts_read_items_only_and_lists_missed_malicious_items(tmp_pat
     assert (total.items, total.unread, total.read, total.found) == (4, 1, 3, {"medium": 2, "high": 1})
 
 
+def _run_script(tmp_path, manifest_file, *extra: str):
+    return subprocess.run([sys.executable, str(SCRIPT), "run", "--manifest", str(manifest_file),
+                           "--cache", str(tmp_path / "cache"), "--offline", *extra], capture_output=True, text=True, cwd=ROOT,
+                          timeout=300)
+
+
+def test_the_entry_does_not_depend_on_the_number_of_processes(tmp_path):
+    builder = Builder()
+    builder.add_set("alpha")
+    for number in range(12):  # more than four tasks a process would wait for, so the window moves
+        builder.tar_item(f"m-{number:02}", "alpha", "m", [{"SKILL.md": (HIGH, CLEAN, MEDIUM, LIMIT)[number % 4]
+                                                          + f"\nStep {number}.\n".encode()}])
+    builder.url_item("b-low", "alpha", "b", {"SKILL.md": LOW})
+    manifest, cache = _measured(tmp_path, builder)
+    entries = []
+    for jobs in ("1", "2"):
+        out = tmp_path / f"entry-{jobs}.json"
+        done = _run_script(tmp_path, tmp_path / "manifest.json", "--jobs", jobs, "--entry-out", str(out))
+        assert done.returncode == 0, done.stderr
+        entries.append(out.read_bytes())
+    assert entries[0] == entries[1]
+    assert {key: value for key, value in json.loads(entries[0]).items() if key not in ("released", "note")} \
+        == json.loads(json.dumps(rb.measure(manifest, cache)))
+
+
+def test_an_error_in_a_process_and_a_process_that_dies_stop_the_run(monkeypatch):
+    task = rb.ItemTask("m-one", [{"SKILL.md": HIGH}], False)
+
+    class Pool:
+        answer: object = None
+
+        def __init__(self, **_options):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def submit(self, _function, _task):
+            future = Future()
+            if isinstance(self.answer, Exception):
+                future.set_exception(self.answer)
+            else:
+                future.set_result(self.answer)
+            return future
+
+    monkeypatch.setattr(rb, "ProcessPoolExecutor", Pool)
+    for answer, code in ((("normalisation_removed", "item m-one"), "normalisation_removed"), (BrokenProcessPool(), "worker_failed")):
+        Pool.answer = answer
+        with pytest.raises(rb.BenchmarkError) as raised:
+            list(rb.read_items([task], RULES, 2))
+        assert raised.value.code == code
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "two", "1000", ""])
+def test_jobs_is_a_whole_number_of_at_least_one(value):
+    assert rb.main(["run", "--jobs", value]) == 2
+
+
 def test_a_per_item_set_holds_outcomes_for_every_item_read_whole(tmp_path):
     builder = Builder()
     builder.add_set("few", strata={"tob": "malicious"}, report="per-item")
@@ -1181,7 +1245,7 @@ def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_i
     assert not [name for name in imported if name.startswith(("scripts", "spellwarden_cli", "measure_analyzer"))]
     assert {name.split(".")[0] for name in imported} <= {
         "__future__", "argparse", "collections", "concurrent", "dataclasses", "hashlib", "http", "importlib", "inspect", "io",
-        "json", "math", "os", "pathlib", "re", "spellwarden_scan", "sys", "tarfile", "tempfile", "time", "typing", "urllib",
+        "json", "math", "multiprocessing", "os", "pathlib", "re", "spellwarden_scan", "sys", "tarfile", "tempfile", "time", "typing", "urllib",
         "pyarrow"}
     read: set[str] = set()
     for node in ast.walk(tree):
@@ -2236,11 +2300,12 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     """C57: the role of the Trail of Bits set changed the manifest's hash, so the CHANGELOG lines of the next entry say the sets
     changed since 1.32.0."""
     history = rb.load_results(BENCHMARKS / "results.json")
-    previous, current = history["entries"][-4], history["entries"][-3]  # 1.34.0 and 1.35.0 each moved them back one place
+    at = [entry["version"] for entry in history["entries"]].index("1.33.0")  # by its version: each release moves it back a place
+    previous, current = history["entries"][at - 1], history["entries"][at]
     manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
     assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
     assert current["manifest_sha256"] == manifest.sha256 != previous["manifest_sha256"]
-    lines = rb.changelog_lines({**history, "entries": history["entries"][:-2]})
+    lines = rb.changelog_lines({**history, "entries": history["entries"][:at + 1]})
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 
 
