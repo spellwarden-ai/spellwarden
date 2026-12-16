@@ -8,6 +8,10 @@ The dependency lookup names its source, and the checks of this repository take l
 - The function `spellwarden_cli.dependencies.check_files` takes the name of the source from the optional attribute `lookup` of the `RecordSource` it is given, and `offline` without one, as before.
 - For contributors: `benchmarks/rule_benchmark.py run` scans with one process per CPU (`--jobs N` sets the number); the entry it writes is the same for every number. The Windows check runs the suite in three parts side by side, and `check-os (windows-latest)` passes only when every part passed.
 
+Rule benchmark: no rate got worse than in 1.35.0.
+
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.35.0 (2026-12-16)
 
 Reading gaps of the text reading model closed, and two fixes from 1.34.1 (which was not released; its lines are here). No rule is added or removed, no rule id, title, fix sentence or default severity changes. Every new SW-SKL-039 reading is low, as reason U (the whole environment is read and printed or written, or the scanner cannot prove where it goes) or Us (the same where it is sent).
