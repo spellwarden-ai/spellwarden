@@ -33,6 +33,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -41,6 +42,7 @@ from typing import NamedTuple
 
 from spellwarden_scan import RULES_VERSION, SEVERITY_RANK, RuleSet, scan_skill_package
 from spellwarden_scan import __version__ as SCANNER_VERSION
+from spellwarden_scan import scan as scan_module
 from spellwarden_scan.frontmatter import FrontmatterLimit
 from spellwarden_scan.identity import is_skill_file, nested_skill_roots, package_files, package_sha256
 
@@ -964,6 +966,30 @@ class BothReadings(NamedTuple):
     added: dict[str, int]
 
 
+class _OnePackage:
+    """1.36.0: stands in for `scan.Package` while one root is read both ways. The two scans start from the same package (the
+    same files and options), and what a rule keeps on it (`Package.shared`) is kept once, as within one scan; the package is
+    built again for any other files or options, and nothing outlives the root."""
+
+    def __init__(self, real: type) -> None:
+        self._real, self._held = real, None
+
+    def build(self, files: Mapping[str, bytes], **options: object) -> object:
+        if self._held is None or self._held[0] is not files or self._held[1] != options:
+            self._held = (files, options, self._real.build(files, **options))
+        return self._held[2]
+
+
+@contextmanager
+def _one_package() -> Iterator[None]:
+    real = scan_module.Package
+    scan_module.Package = _OnePackage(real)
+    try:
+        yield
+    finally:
+        scan_module.Package = real
+
+
 def scan_both(roots: list[dict[str, bytes]], rules: RuleSet, item_id: str, normalise: object = True) -> BothReadings:
     """Each root as written and with `normalise` (P6-4 spec 6.2.1); a scanner without the keyword gives one reading for both
     (6.2.2). A finding of the reading as written that the normalised reading lacks stops the run (6.2.3,
@@ -973,8 +999,9 @@ def scan_both(roots: list[dict[str, bytes]], rules: RuleSet, item_id: str, norma
     normalised: list[RootReading] = []
     added: dict[str, int] = {}
     for files in roots:
-        plain = read_root(files, rules, False if both else None)
-        other = read_root(files, rules, normalise) if both else plain
+        with _one_package():
+            plain = read_root(files, rules, False if both else None)
+            other = read_root(files, rules, normalise) if both else plain
         if plain.unread is None and other.unread is None:
             lost = sorted(plain.keys - other.keys, key=lambda key: (key[0], key[1], key[2] or 0, key[3]))
             if lost:
@@ -1053,6 +1080,13 @@ def _read_in_worker(task: ItemTask) -> ItemReading | tuple[str, str]:
         return error.code, str(error)
 
 
+_JOBS_MAX = 61  # what Windows lets one process pool hold
+
+
+def _worker_failed() -> BenchmarkError:
+    return BenchmarkError("worker_failed", "a scanning process ended early (out of memory?); run again with a lower --jobs")
+
+
 def read_items(tasks: Iterable[ItemTask], rules: RuleSet, jobs: int) -> Iterator[ItemReading]:
     """The readings of `tasks`, in their order. With more than one job they are read by that many new processes, at most four
     tasks a process waiting, so the files of few items are in memory at once. A process that dies stops the run: nothing is
@@ -1061,22 +1095,24 @@ def read_items(tasks: Iterable[ItemTask], rules: RuleSet, jobs: int) -> Iterator
         for task in tasks:
             yield read_item(task, rules)
         return
-    with ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
+    with ProcessPoolExecutor(max_workers=min(jobs, _JOBS_MAX), mp_context=multiprocessing.get_context("spawn")) as pool:
         waiting: deque = deque()
 
         def oldest() -> ItemReading:
             try:
                 answer = waiting.popleft().result()
             except BrokenProcessPool:
-                raise BenchmarkError("worker_failed", "a scanning process ended early (out of memory?); run again with a lower "
-                                                      "--jobs") from None
+                raise _worker_failed() from None
             if isinstance(answer, ItemReading):
                 return answer
             raise BenchmarkError(*answer)
 
         try:
             for task in tasks:
-                waiting.append(pool.submit(_read_in_worker, task))
+                try:
+                    waiting.append(pool.submit(_read_in_worker, task))
+                except BrokenProcessPool:  # a process died while the parent was building the next item
+                    raise _worker_failed() from None
                 if len(waiting) >= 4 * jobs:
                     yield oldest()
             while waiting:
