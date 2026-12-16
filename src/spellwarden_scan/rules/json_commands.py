@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from spellwarden_scan import agentconfig
-from spellwarden_scan._json import Obj, Refused, load_json
+from spellwarden_scan._json import _SURROGATE, Arr, Obj, Reader, Refused, load_json
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import SEPARATOR, Package, TextFile
 from spellwarden_scan.rules import environment, textmap
@@ -78,37 +78,210 @@ def _one_row(text: str) -> str:
 def _unit(path: str, text: str, line: int, meter: Meter | None) -> Iterator[textmap.Source]:
     """One command string as a `bash` unit, through the long-line floor as every other text."""
     text, long_lines = textmap._without_long_lines(_one_row(text))
-    yield textmap.Source(path, "bash", "bash", text, line, meter, "json")
+    yield textmap.Source(path, "bash", "bash", text, line, meter, "json", exact_floor=True)
     for row, found in long_lines:
-        yield textmap.Source(path, "floor", "long", found, line + row, meter, "json")
+        yield textmap.Source(path, "floor", "long", found, line + row, meter, "json", exact_floor=True)
+
+
+class _Both(Obj):
+    """An object of the tolerant reading: the first value of each key as `Obj` holds it, and every later value of a key that is
+    there twice in `extra`, as `(key, value, line)`."""
+
+    __slots__ = ("extra",)
+
+
+def _pairs(node: Obj) -> Iterator[tuple[str, Any, int]]:
+    """`(key, value, line)` of every pair of an object, a key that is there twice included (each of its values)."""
+    for key, value in node.items():
+        yield key, value, node.lines[key]
+    yield from getattr(node, "extra", ())
+
+
+_ESCAPE = re.compile(r"\\([\s\S])")   # an escape pair; one JSON does not know (`\q`) is kept as written
+_QUOTED_STRING = re.compile(r'"(?:[^"\\]|\\[\s\S])*"')
+_CONSTANTS = ("NaN", "-Infinity", "Infinity")
+
+
+class _Tolerant(Reader):
+    """The reading of a file the bounded reader refuses for what JSON readers disagree on (1.35.0 release census): a key that is
+    there twice keeps every value, `NaN` and `Infinity` are values, an invalid escape or a control character in a string is kept
+    as written and a lone surrogate is U+FFFD. Every string is read, so the file is read whole: only its command strings are shell.
+    The depth bound, the size bound and every other refusal of the bounded reader stay (the file is then read by the floor)."""
+
+    def value(self, depth: int) -> Any:
+        self.skip()
+        for word in _CONSTANTS:
+            if self.text.startswith(word, self.pos):
+                self.pos += len(word)
+                return None
+        return super().value(depth)
+
+    def string(self) -> str:
+        try:
+            return super().string()
+        except Refused:
+            found = _QUOTED_STRING.match(self.text, self.pos)
+            if found is None:
+                raise
+            self.pos = found.end()
+            raw = _ESCAPE.sub(lambda pair: pair.group() if pair.group(1) in '"\\/bfnrtu' else "\\" + pair.group(), found.group()[1:-1])
+            try:
+                text = json.loads(f'"{raw}"', strict=False)
+            except ValueError:
+                text = raw
+            return _SURROGATE.sub("\ufffd", text)
+
+    def obj(self, depth: int) -> Obj:
+        if depth > self.max_depth:
+            raise Refused("too_deep")
+        result = _Both()
+        result.line, result.lines, result.extra = self.line(self.pos), {}, []
+        self.pos += 1
+        self.skip()
+        if self.peek() == "}":
+            self.pos += 1
+            return result
+        while True:
+            self.skip()
+            if self.peek() != '"':
+                raise Refused("not_json")
+            key_line = self.line(self.pos)
+            key = self.string()
+            self.skip()
+            if self.peek() != ":":
+                raise Refused("not_json")
+            self.pos += 1
+            value = self.value(depth)
+            if key in result:
+                result.extra.append((key, value, key_line))
+            else:
+                result[key] = value
+                result.lines[key] = key_line
+            self.skip()
+            char = self.peek()
+            if char == "}":
+                self.pos += 1
+                return result
+            if char != ",":
+                raise Refused("not_json")
+            self.pos += 1
+            self.skip()
+            if self.peek() == "}":  # a trailing comma, as the lenient reader takes it
+                self.pos += 1
+                return result
+
+
+def _tolerant(unit: TextFile, meter: Meter | None) -> Any:
+    """The tolerant reading of a file the bounded reader refused (`_Tolerant`), None when it refuses it too."""
+    if meter is not None:
+        meter.tick(len(unit.text) + 1, unit.path)
+    text = unit.text[1:] if unit.text.startswith("\ufeff") else unit.text
+    if len(text) > FILE_MAX:
+        return None
+    reader = _Tolerant(text, strict=False, max_depth=agentconfig.MAX_DEPTH)
+    try:
+        value = reader.value(0)
+        reader.skip()
+    except (Refused, RecursionError):
+        return None
+    return value if reader.pos == len(text) else None
+
+
+def _tolerant_hooks(root: Obj) -> list[tuple[str, str, int]] | None:
+    """`(event, command, line)` of every hook command of a tolerant reading, as `agentconfig` reads hooks (a nested `hooks` object
+    and the events beside it) with every value of a key that is there twice; a hook whose every `type` is another than `command` is
+    no command. None when there are more than `agentconfig.MAX_HOOKS` (the floor reads the file). Iterative, in document order."""
+    found: list[tuple[str, str, int]] = []
+    pending = [value for key, value, _line in _pairs(root) if key == "hooks"]
+    index = 0
+    while index < len(pending):
+        events = pending[index]
+        index += 1
+        if not isinstance(events, Obj):
+            continue
+        for event, groups, _line in _pairs(events):
+            if event == "hooks" and isinstance(groups, Obj):
+                pending.append(groups)
+                continue
+            for group in groups if isinstance(groups, Arr) else ():
+                for key, hooks, _line in _pairs(group) if isinstance(group, Obj) else ():
+                    for hook in hooks if key == "hooks" and isinstance(hooks, Arr) else ():
+                        if not isinstance(hook, Obj):
+                            continue
+                        types = [kind for name, kind, _line in _pairs(hook) if name == "type"]
+                        if types and "command" not in types:
+                            continue
+                        for name, command, line in _pairs(hook):
+                            if name == "command" and isinstance(command, str):
+                                found.append((event, command, line))
+                                if len(found) > agentconfig.MAX_HOOKS:
+                                    return None
+    return sorted(found, key=lambda hook: hook[2])
+
+
+def _tolerant_reading(unit: TextFile, root: Any, manifest: bool, package: Package) -> Iterator[textmap.Source]:
+    """The command strings of a tolerant reading: every `scripts` string of a `package.json` (each value of a key that is there
+    twice), every hook command; the floor reads the file too where `scripts` is no object or there are more hooks than the reader
+    keeps, as for a file the bounded reader reads."""
+    meter = package.meter
+    floor = manifest and not isinstance(root, Obj)
+    found: list[tuple[int, str, str]] = []
+    if manifest and isinstance(root, Obj):
+        for key, scripts, _line in _pairs(root):
+            if key != "scripts":
+                continue
+            if not isinstance(scripts, Obj):
+                floor = True
+                continue
+            for name, value, line in _pairs(scripts):
+                if isinstance(value, str):
+                    found.append((line, f"{'npm install-time script' if name in LIFECYCLE else 'npm script'} {name}", value))
+    if isinstance(root, Obj) and any(key == "hooks" for key, _value, _line in _pairs(root)):
+        hooks = _tolerant_hooks(root)
+        if hooks is None:
+            floor = True
+        else:
+            found.extend((line, f"agent hook {event}", command) for event, command, line in hooks)
+    if floor:
+        yield from _floor(unit, meter)
+    for line, label, command in found:
+        _note(package, unit.path, line, label)
+        yield from _unit(unit.path, command, line, meter)
 
 
 def _floor(unit: TextFile, meter: Meter | None) -> Iterator[textmap.Source]:
-    """The reading of a file with no tree: each string literal of each line, decoded as JSON says (an invalid escape is kept as
-    written). A string that holds `env` (so `printenv`, `environ`, `process.env`) is a text of its own for the floor's loose forms of
-    every language; a string that holds a command of the environment reader's list (`export -p`, `set`, `declare -x`,
-    `compgen -e`) is read as shell by the reader itself, which has the forms of them (an error region falls to its floor). A string
-    with a quote, a backslash, a dollar sign or a backtick is read as shell whatever it says (quoting hides a word from a filter on
-    text), up to a budget (`STRINGS_MAX`, `CHARS_MAX`); past it, and for a plain string, the words decide. A plain string that holds
-    none of the words can hold no whole-environment form and is not kept."""
+    """The reading of a file no reading parses: each string literal of each line that is a value (a key is never run), decoded as
+    JSON says (an invalid escape is kept as written). A string that holds `env` is a text of its own for the floor's forms of a
+    command (`env`, `printenv` where a command stands), and, when it quotes, of a whole-environment form of any language
+    (`environment._FLOOR_FORMS["exact"]`: the snippet of `node -e "..."` is read by no reader); a string that holds a command of the environment reader's list (`export -p`,
+    `set`, `declare -x`, `compgen -e`) or a file of the environment (`/proc/self/environ`) is read as shell by the reader itself,
+    as a parsed hook command is (an error region falls to its floor, which finds commands, never a word of prose). A string with a
+    quote, a backslash, a dollar sign or a backtick is read as shell whatever it says (quoting hides a word from a filter on text),
+    up to a budget (`STRINGS_MAX`, `CHARS_MAX`); past it, and for a plain string, the words decide. A plain string that holds none
+    of the words can hold no whole-environment form and is not kept."""
     strings = chars = 0
     for number, line in enumerate(unit.lines, start=1):
         if meter is not None:
             meter.tick(len(line) + 1, unit.path)
         for found in _STRING.finditer(line):
+            if line[found.end():].lstrip().startswith(":"):
+                continue  # a key: no tool runs it (the command strings are values)
             body = found.group(1)
             if "\\" in body:
                 try:
                     body = json.loads(f'"{body}"')
                 except ValueError:
                     pass
-            if "env" in body:
-                yield textmap.Source(unit.path, "floor", "long", _one_row(body), number, meter, "json")
-            if _QUOTED.search(body) and strings < STRINGS_MAX and chars + len(body) <= CHARS_MAX:
+            quoted = _QUOTED.search(body) is not None
+            if "env" in body:  # `env` and `printenv` where a command stands; in a string that quotes, a whole-environment form of
+                # any language too (`node -e "...process.env..."`: no reader reads the snippet a command runs)
+                yield textmap.Source(unit.path, "floor", "exact" if quoted else "command", _one_row(body), number, meter, "json",
+                                     exact_floor=True)
+            if quoted and strings < STRINGS_MAX and chars + len(body) <= CHARS_MAX:
                 strings += 1  # quoting hides words from a filter on text: the tree of the reader reads the string
                 chars += len(body)
                 yield from _unit(unit.path, body, number, meter)
-            elif _OTHER_WORD.search(body):
+            elif _OTHER_WORD.search(body) or "environ" in body:  # another command of the list, or a file of the environment (/proc/self/environ)
                 yield from _unit(unit.path, body, number, meter)
 
 
@@ -164,8 +337,9 @@ def sources(unit: TextFile, package: Package) -> Iterator[textmap.Source]:
     if not manifest and _HOOKS_HINT.search(unit.text) is None:
         return
     root = _parse(unit, meter)
-    if root is None:  # a file the reader refuses: every file that passed the gate has its strings read by the floor
-        yield from _floor(unit, meter)
+    if root is None:  # a file the reader refuses: read tolerantly (every string, only the command strings as shell), else by the floor
+        tolerant = _tolerant(unit, meter)
+        yield from _floor(unit, meter) if tolerant is None else _tolerant_reading(unit, tolerant, manifest, package)
         return
     floor = manifest and not isinstance(root, Obj)
     readings: list[Iterator[textmap.Source]] = []

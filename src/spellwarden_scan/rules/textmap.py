@@ -63,6 +63,9 @@ class Source:
     via: str = ""
     nested: bool = False  # a literal command handed to a process, read one level deep (spec 3.2)
     doubtful: bool = False  # a reading of lines that may be no command at all (D1): none of its forms is high, whatever the tree proves
+    # a reading 1.35.0 added (a make file read whole, a JSON command string): its floor finds a whole-environment command, never
+    # the word "environment" of prose (`environment._FLOOR_FORMS["exact"]`); the readings of 1.34.0 keep their floor (D108)
+    exact_floor: bool = False
     _root: Any = field(default=None, compare=False, repr=False)
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
@@ -346,6 +349,52 @@ _DIRECTIVES = frozenset(("ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "i
 # names as the fallback when the measured cost is over its bar: every line only in a file that has a line starting with `$(` or `${`,
 # or any `include`, `define`, `eval`, `RECIPEPREFIX` or `ONESHELL` text.
 EVERY_LINE = True
+# 1.34.0's markers (its `make_marker`, kept as it was): a Makefile that has one had its doubtful readings in 1.34.0, so their floor
+# stays the loose one there (D108, add-only); every other make reading is 1.35.0's and its floor finds commands only (`Source.exact_floor`).
+# The patterns are possessive and the name is read line by line (`_name_goes_on_1_34`), so the test is linear in the text (1.34.0 T1).
+_ANYWHERE_1_34 = re.compile(r"RECIPEPREFIX|\$[({]\s*eval\b")
+_NAME_REST_1_34 = r"(?>[^\s=:#]*?\$[({])[^=:\t]*+(?:[:+?!]*+=|(?<=\\)\Z)"   # ends at its `=`, or at a backslash that ends the line
+_COMPUTED_1_34 = (re.compile(r"[ \t]*+(?:(?:export|override|private|unexport|define|undefine)[ \t]++)*+" + _NAME_REST_1_34),
+                  re.compile(r"[^#=]*?:[ \t]*+(?:(?:export|override|private|unexport)[ \t]++)*+" + _NAME_REST_1_34))
+_DEFINE_1_34 = re.compile(r"[ \t]*+(?:(?:export|override)[ \t]++)*+(?:define|undefine)[ \t]+.*?\$[({]")
+_INCLUDE_1_34 = re.compile(r"[ \t]*+(?:-?include|sinclude)(?![\w.-])")
+_NAME_SCAN_1_34 = re.compile(r"[^=:\t]*+(?:[:+?!]*+=|(?<=\\)\Z)")   # the rest of a name on the line a backslash-newline goes on to
+
+
+def _name_goes_on_1_34(lines: list[str]) -> list[bool]:
+    """For each line, whether a name read on from its start (`_NAME_SCAN_1_34`, over backslash-newlines) reaches its `=`: from the last
+    line up, so each line is read once."""
+    goes_on = [False] * (len(lines) + 1)
+    for row in range(len(lines) - 1, -1, -1):
+        match = _NAME_SCAN_1_34.match(lines[row])
+        goes_on[row] = match is not None and (match.group().endswith("=") or goes_on[row + 1])
+    return goes_on[:len(lines)]
+
+
+def marked_in_1_34(text: str) -> bool:
+    """Whether 1.34.0 read the other lines of this Makefile as doubtful recipe text: it has a line longer than `LINE_MAX`, names
+    `RECIPEPREFIX`, holds `$(eval`, assigns or defines a computed name, or includes a file (1.34.0's `make_marker`, linear)."""
+    lines = text.split("\n")
+    if any(len(line) > LINE_MAX for line in lines) or _ANYWHERE_1_34.search(text) is not None:
+        return True
+    goes_on: list[bool] | None = None
+    for row, line in enumerate(lines):
+        if "$" in line:
+            for pattern in _COMPUTED_1_34:
+                match = pattern.match(line)
+                if match is None:
+                    continue
+                if match.group().endswith("="):
+                    return True
+                if goes_on is None:
+                    goes_on = _name_goes_on_1_34(lines)
+                if row + 1 < len(lines) and goes_on[row + 1]:
+                    return True
+        if ("define" in line and _DEFINE_1_34.match(line)) or ("include" in line and _INCLUDE_1_34.match(line)):
+            return True
+    return False
+
+
 _MIDDLE = re.compile(r"^[ \t]*\$[({]|include|define|eval|RECIPEPREFIX|ONESHELL", re.MULTILINE)
 _ONESHELL = re.compile(r"ONESHELL|^\.[^\s:=]*\$[({]", re.MULTILINE)
 _OPERATOR_START = re.compile(r"[:+?!]*=")  # what is left of an assignment line without its first character (`X := v` shifted)
@@ -1277,9 +1326,13 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
     extra: list[str] = []  # certain readings of their own (T4: the lines a literal recipe prefix makes recipe lines)
     more: list[tuple[str, bool]] = []  # 1.35.0: the readings a make file gains (spec 5.1)
     floors: list[tuple[int, str]] = []
+    exact = False  # the first reading is 1.35.0's (a `*.mk` or `*.mak` file, a make fence): its floor finds commands only
+    exact_kept = False  # the certain readings of its own and the doubtful readings are 1.35.0's (a Makefile 1.34.0 did not mark)
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
         just = name in JUST_FILES
+        exact = name not in RECIPE_FILES
+        exact_kept = exact or not marked_in_1_34(text)
         certain = _recipes(text, just=just)
         if not just:  # D1, D2: every other line, as written and shifted, is doubtful (spec 7.2: no marker, every make file)
             rows = _doubtful_rows(text, certain) if EVERY_LINE or _MIDDLE.search(text) else ([], [], [])
@@ -1307,27 +1360,35 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         for row, words in exec_forms:
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
-    yield Source(path, lang, kind, text, first_line, meter, via)
+    yield Source(path, lang, kind, text, first_line, meter, via, exact_floor=exact)
+    loose_long = set() if exact else set(long_lines)  # the long rows of a reading 1.34.0 had (D108: their floor stays the loose one)
     seen: set[tuple[str, bool]] = {(text, False)}
+    kept = set() if exact_kept else {*extra, *doubtful}  # the readings 1.34.0 had beside the first one (a marked Makefile's)
     readings = [*((part, False) for part in extra), *((part, True) for part in doubtful), *more]
     certain = {part for part, unsure in readings if not unsure} | {text}
     readings = [(part, unsure) for part, unsure in readings if not unsure or part not in certain]  # a doubtful text a certain reading also is: its findings are the certain reading's, read once
     spent = 0
+    over: list[tuple[str, bool]] = []  # the readings past the budget, each with the floor of its reading
     for part, unsure in readings:
+        exact_part = part not in kept
         part, long_part = _without_long_lines(part)  # D3: through the long-line floor like the first reading, a long row once
         long_lines.extend(found for found in long_part if found not in long_lines)
+        if not exact_part:
+            loose_long.update(long_part)
         if (part, unsure) in seen or not part.strip("\n "):
             continue
         seen.add((part, unsure))
         spent += len(part)
         if spent > READINGS_CHARS:  # spec 9: past the budget a reading is read by the floor
-            floors.append((0, part))
+            over.append((part, exact_part))
             continue
-        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=unsure)
+        yield Source(path, lang, kind, part, first_line, meter, via, doubtful=unsure, exact_floor=exact_part)
     for row, line in long_lines:
-        yield Source(path, "floor", "long", line, first_line + row, meter, via)
-    for row, line in floors:  # spec 5.1: a line `L` cannot read is read as written by the floor, never silent
-        yield Source(path, "floor", "long", line, first_line + row, meter, via)
+        yield Source(path, "floor", "long", line, first_line + row, meter, via, exact_floor=(row, line) not in loose_long)
+    for row, line in floors:  # spec 5.1: a line `L` cannot read is read as written by the floor, never silent (1.35.0's: commands only)
+        yield Source(path, "floor", "long", line, first_line + row, meter, via, exact_floor=True)
+    for part, exact_part in over:
+        yield Source(path, "floor", "long", part, first_line, meter, via, exact_floor=exact_part)
 
 
 def _without_long_lines(text: str) -> tuple[str, list[tuple[int, str]]]:

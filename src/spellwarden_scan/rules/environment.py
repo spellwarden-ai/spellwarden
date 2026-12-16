@@ -3232,6 +3232,14 @@ _FLOOR_FORMS = {
     # a line too long for a tree (textmap.LINE_MAX), whatever its language: the whole forms of the three languages, loosely
     "long": re.compile(r"\b(?:environ(?!\s*(?:\[|\.\s*(?:get|setdefault|pop|update|__getitem__)\b))|process\.env\b(?!\s*(?:\.\s*\w|\[)))"
                        r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
+    # the same forms for a reading 1.35.0 added (`Source.exact_floor`: a make file read whole, a JSON command string): `environ` is
+    # the name (`os.environ`, `environb`, `/proc/self/environ`), never the start of a word of prose ("environment", "environments")
+    # a JSON string of a file no reading parses (`json_commands`): `env` and `printenv` where a command stands; the other forms of a
+    # command string are read by the reader itself, as a parsed hook command is
+    "command": re.compile(r"(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
+    "exact": re.compile(r"\b(?:environb?(?!\w)(?!\s*(?:\[|\.\s*(?:get|setdefault|pop|update|__getitem__)\b))"
+                        r"|process\.env\b(?!\s*(?:\.\s*\w|\[)))"
+                        r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
 }
 _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
 # Shell text that may replace the filter a pipeline names (X11), each read as "every filter may be something else here": a function
@@ -3298,7 +3306,8 @@ def _floor(source: textmap.Source, outer: int | None = None, rows: tuple[int, in
     occurrence, reason `Us` with a send on it, otherwise `U`. `rows` is the error region of a tree (spec 3.5): only those rows
     (and the rows their last line continues) are read, with the loose pattern of every language; `every` is the cleaned rows of
     the text when the caller has them. Each row weighs its characters on the scan's meter (r1:F1)."""
-    pattern = _FLOOR_FORMS.get("long" if rows is not None else source.kind)
+    key = "long" if rows is not None else source.kind
+    pattern = _FLOOR_FORMS.get("exact" if key == "long" and source.exact_floor else key)
     if pattern is None:
         return
     join = _FLOOR_JOIN.get(source.kind, "\\")
@@ -3376,7 +3385,8 @@ def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, sha
         streams = getattr(adapter, "streams", {}).get(key, INHERITED)
         if streams == INHERITED or key in held:
             continue
-        inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True)
+        inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True,
+                               exact_floor=source.exact_floor)
         held[key] = (inner, streams)
         if streams.stdout == "captured" or streams.stderr == "captured":
             reading = _adapter(inner, meter, shadowed, streams)
@@ -3467,7 +3477,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             key = (node.start_byte, node.end_byte)
             held = returns.get(key)
             inner = held[0] if held is not None else textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter,
-                                                                    via="process", nested=True)
+                                                                    via="process", nested=True, exact_floor=source.exact_floor)
             yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), held[1] if held is not None else INHERITED,
                                doubt or key in getattr(adapter, "doubtful", ()))
         else:  # a command inside a command is read one level deep only: what lies deeper is reported, never passed (spec 3.4)
