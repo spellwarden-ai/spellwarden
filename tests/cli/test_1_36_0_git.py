@@ -128,6 +128,23 @@ def test_the_attributes_of_a_connected_run_are_asked_without_a_fetch(tmp_path):
     assert call.startswith("1 none ")
 
 
+@posix
+def test_a_path_below_an_attributes_file_the_clone_lacks_counts_as_attributed(tmp_path):
+    """Git says `unspecified`, exit 0, for a tracked `.gitattributes` that is neither on the disk nor in the object store."""
+    for name in ("a/x.md", "b/y.md", "a/.gitattributes", "b/.gitattributes"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("# none\n", encoding="utf-8")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "-m", "one")
+    for name in ("a", "b"):
+        (tmp_path / name / ".gitattributes").unlink()
+    ask = lambda root, paths: ci.export_attribute_paths(str(root), paths, git=None, env=dict(os.environ))  # noqa: E731
+    assert ask(tmp_path, ["a/x.md", "b/y.md"]) == []  # the index still holds both
+    git(tmp_path, "update-index", "--cacheinfo", f"100644,{'1' * 40},a/.gitattributes")
+    assert ask(tmp_path, ["a/x.md", "b/y.md"]) == ["a/x.md"] and ask(tmp_path / "a", ["x.md"]) == ["x.md"]
+
+
 def test_an_ordinary_repository_is_listed_by_git_as_before(tmp_path):
     (tmp_path / "SKILL.md").write_text("text\n", encoding="utf-8")
     git(tmp_path, "init", "-q")

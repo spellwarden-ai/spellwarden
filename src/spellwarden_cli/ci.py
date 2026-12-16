@@ -749,7 +749,7 @@ def export_attribute_paths(root: str, paths: Iterable[str], *, git: str | None, 
     git work tree, `git check-attr export-ignore export-subst --stdin` over the scan-root-relative `paths`: the sorted
     paths whose value for either attribute is anything but `unspecified` (`unset` and `set` count). None outside a work
     tree, or when git cannot answer: the caller then falls back to the `.gitattributes` text. Since 1.36.0 git may not fetch a
-    `.gitattributes` the work tree lacks (`files._without_fetch`)."""
+    `.gitattributes` the work tree lacks, and the paths below one it lacks count (`_unread_attributes`)."""
     from spellwarden_cli.files import _without_fetch
 
     names = sorted(set(paths))
@@ -759,12 +759,34 @@ def export_attribute_paths(root: str, paths: Iterable[str], *, git: str | None, 
             return []
         out = repository._git("check-attr", "-z", "--stdin", "export-ignore", "export-subst",
                               stdin=b"".join(name.encode("utf-8", "surrogateescape") + b"\0" for name in names))
+        unread = _unread_attributes(repository)
     except (RevisionUnavailable, OSError):
         return None
     fields = out.split(b"\0")
     found = {fields[index].decode("utf-8", "surrogateescape") for index in range(0, len(fields) - 2, 3)
              if fields[index + 2] != b"unspecified"}
+    found |= {name for name in names if any((repository.prefix + name).startswith(directory) for directory in unread)}
     return sorted(found)
+
+
+def _unread_attributes(repository: _Repository) -> list[str]:
+    """The directories (from the top of the work tree, `""` or ending in `/`) whose tracked `.gitattributes` is neither on the
+    disk nor among the clone's objects. Git passes over such a file without an error, so every path below it counts as
+    attributed: a gate that cannot look says no."""
+    absent: dict[str, str] = {}
+    for raw in repository._git("ls-files", "-s", "-z", "--full-name", "--", ":(top,glob)**/.gitattributes").split(b"\0"):
+        meta, _, name = raw.decode("utf-8", "surrogateescape").partition("\t")
+        if name and not os.path.lexists(os.path.join(repository.top, *name.split("/"))):
+            absent[name] = meta.split(" ")[1]
+    if not absent:
+        return []
+    try:
+        answers = repository._git("cat-file", "--batch-check", stdin="".join(f"{sha}\n" for sha in absent.values()).encode())
+        lines = answers.decode("ascii", "replace").splitlines()
+        present = {line.split(" ")[0] for line in lines if not line.endswith(" missing")}
+    except OSError:
+        present = set()
+    return [name.removesuffix(".gitattributes") for name, sha in absent.items() if sha not in present]
 
 
 def read_at_base(root: str, ctx: CiContext, path: str, *, git: str | None = None, env: Mapping[str, str]) -> bytes | None:
