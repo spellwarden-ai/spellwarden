@@ -10,6 +10,7 @@ ticks the scan's meter through `textread.descendants`."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
@@ -94,6 +95,16 @@ JS_CALLBACK_METHODS = frozenset(("forEach", "map", "flatMap", "filter", "reduce"
 # 1.35.0 release census: the methods whose inline callback, a test of the key alone (`_key_test`), holds what it is given (a truth
 # value comes out); any other callback, and any callback of a file that writes a prototype, gives it on (fail closed)
 JS_TEST_METHODS = frozenset(("filter", "some", "every", "find", "findLast"))
+# 1.35.0 release census: whether the package lets callbacks be narrowed at all (`_narrowable`), set by `occurrences` for its own
+# readings; any other reading narrows nothing (fail closed)
+_NARROWING: contextvars.ContextVar[bool] = contextvars.ContextVar("narrowing", default=False)
+# what in any JavaScript or TypeScript text of the package may change what a test or a callback method does (a prototype, a
+# property definition, a proxy, a reflection), or hide a name from the reader (an escape in a name, a string that spells `proto`)
+_UNNARROWABLE = re.compile(r"prototype|__proto__|getprototypeof|setprototypeof|defineproperty|definegetter|reflect\.|proxy",
+                           re.IGNORECASE)
+_JS_ESCAPE = re.compile(r"\\[ux]", re.IGNORECASE)  # anywhere: a name the reader would read otherwise than the runtime
+_JS_EXTENSIONS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+_JS_DYNAMIC = re.compile(r"\b(?:arguments|eval|Function|with)\b")
 _JS_EQUALS = frozenset(("===", "!==", "==", "!="))
 JS_FUNCTION_NODES = ("arrow_function", "function_expression", "function")
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
@@ -1107,7 +1118,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         # the callbacks over the names of the environment: function id -> (function, method, whether a `filter` before it in the
         # chain keeps literal keys only)
         self._keyed: dict[int, tuple[Any, bool]] = {}
-        self._prototype_write: bool | None = None
+        self._narrow = _NARROWING.get()  # the package's answer (`_narrowable`); False outside `occurrences`
         self._form_starts: tuple[list[int], list[Form]] | None = None  # the forms by start byte, for a search by position
         for node in self._each():
             self._bound(node)
@@ -1354,9 +1365,16 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             return None
         function, guarded = self._keyed[max(scopes, key=lambda scope: scope.start_byte).id]  # the innermost callback
         home = next((outer for outer in self._ancestors(read) if outer.type in textread.FUNCTIONS["javascript"]), None)
-        if not guarded or home != function or name not in self._params_of(function) or self._rebinds(function, name):
+        if not guarded or home != function or name not in self._params_of(function) or self._rebinds(function, name) \
+                or self._dynamic(function):
             return None
         return True
+
+    def _dynamic(self, function: Any) -> bool:
+        """Whether a name may change without a write the reader sees: `arguments`, `eval`, `Function` or a `with` statement in the
+        callback or in the function that holds its chain (the whole text, comments and strings too: fail closed)."""
+        holder = next((outer for outer in self._ancestors(function) if outer.type in textread.FUNCTIONS["javascript"]), function)
+        return any(_JS_DYNAMIC.search(textread.text(node)) is not None for node in (function, holder))
 
     def _rebinds(self, function: Any, name: str) -> bool:
         """Whether the body of `function` writes `name` or declares it again: an assignment, an update, a declaration, a pattern, a
@@ -1379,12 +1397,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         return False
 
     def _prototypes(self) -> bool:
-        """Whether the file names a prototype (`String.prototype.startsWith = ...`, `Object.defineProperty(X.prototype, ...)`,
-        `__proto__`, `setPrototypeOf`): a method of a test may then do anything, so no callback is narrowed. Found once."""
-        if self._prototype_write is None:
-            source = self.root.text
-            self._prototype_write = any(word in source for word in (b"prototype", b"__proto__", b"setPrototypeOf"))
-        return self._prototype_write
+        """Whether no callback of this reading may be narrowed: the package holds what may change a test or a callback method, or
+        a text the pre-pass did not read (`_narrowable`), or the reading is not one of `occurrences`."""
+        return not self._narrow
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         for parent in self._ancestors(node):
@@ -1650,7 +1665,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         argument = arguments[0]
         if subject is None:
             return False
-        if method in ("startsWith", "endsWith"):
+        if method == "startsWith" or (method == "endsWith" and not guard):  # a suffix (`KEY`, `TOKEN`) sweeps a family: no guard
             return self._is_key(subject, key) and self._literal(argument, guard)
         if method == "includes" and subject.type == "array":
             items = textread.kids(subject)
@@ -3725,6 +3740,61 @@ def occurrences(package: Any) -> list[Occurrence]:
         _shipped(unit.path) for unit in (*package.text_files, *package.binary_files)) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
+    with _stage(package.meter):
+        narrowable = _narrowable(package, sources)
+    narrowing = _NARROWING.set(narrowable)
+    try:
+        found = _occurrences(package, sources, shadowed, best, holding)
+    finally:
+        _NARROWING.reset(narrowing)
+    package.shared["environment"] = found
+    return found
+
+
+def _narrowable(package: Any, sources: list[textmap.Source]) -> bool:
+    """1.35.0 release census: whether callbacks over the environment's names may be narrowed anywhere in the package. Never when a
+    JavaScript or TypeScript file of the package was not read as a whole tree (a binary file, the floor, an error region), or any
+    JavaScript or TypeScript text of it (a file or a fence) holds, in any case, `prototype`, `__proto__`, `getPrototypeOf`,
+    `setPrototypeOf`, `defineProperty`, `defineGetter`, `Reflect.` or `Proxy`, a string that spells `proto`, a `\\u` or `\\x`
+    escape anywhere, or a write through a computed member (`X["a" + b] = ...`, `X[k].y = ...`; only `X[name] = ...` and
+    `X[0] = ...` are plain). One walk of each tree (the meter ticks it)."""
+    if any(unit.path.lower().endswith(_JS_EXTENSIONS) for unit in package.binary_files):
+        return False
+    for source in sources:
+        if textread.family(source.lang) != "javascript":
+            if source.path.lower().endswith(_JS_EXTENSIONS):
+                return False  # a JavaScript file read by the floor: not read as a tree
+            continue
+        if _UNNARROWABLE.search(source.text) is not None or _JS_ESCAPE.search(source.text) is not None:
+            return False
+        root = source.root
+        if root is None or root.has_error:
+            return False
+        for node in textread.descendants(root, meter=package.meter, path=source.path):
+            if node.type in ("string", "template_string") and "proto" in textread.text(node).lower():
+                return False
+            if node.type in ("assignment_expression", "augmented_assignment_expression") and not _plain_write(_field(node, "left")):
+                return False
+    return True
+
+
+def _plain_write(target: Any) -> bool:
+    """Whether the target of a JavaScript assignment is a name, a pattern, a member of a plain chain, or `X[name]` / `X[0]` with no
+    computed member under it."""
+    outer = True
+    while target is not None and target.type in ("member_expression", "subscript_expression", "parenthesized_expression"):
+        if target.type == "subscript_expression":
+            index = _field(target, "index")
+            if not outer or index is None or index.type not in ("identifier", "number"):
+                return False
+        if target.type != "parenthesized_expression":
+            outer = False
+        target = _field(target, "object") if target.type != "parenthesized_expression" else (textread.kids(target) or [None])[0]
+    return True
+
+
+def _occurrences(package: Any, sources: list[textmap.Source], shadowed: frozenset[str], best: dict[tuple[str, int, str], Occurrence],
+                 holding: set[str]) -> list[Occurrence]:
     for source in sources:
         produced: list[Occurrence] = []
         with _stage(package.meter):
@@ -3741,10 +3811,8 @@ def occurrences(package: Any) -> list[Occurrence]:
             held = best.get(key)
             if held is None or rank > _RANK["send" if held.sink == "send" else held.reason]:
                 best[key] = occurrence
-    found = sorted((o for o in best.values() if not (o.reason == "U" and o.sink == "" and o.path not in holding)),
-                   key=lambda o: (o.path, o.line, o.text))
-    package.shared["environment"] = found
-    return found
+    return sorted((o for o in best.values() if not (o.reason == "U" and o.sink == "" and o.path not in holding)),
+                  key=lambda o: (o.path, o.line, o.text))
 
 
 def environment_sends(package: Any) -> list[tuple[str, int, str]]:
