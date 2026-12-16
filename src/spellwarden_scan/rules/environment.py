@@ -10,7 +10,6 @@ ticks the scan's meter through `textread.descendants`."""
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
@@ -92,20 +91,6 @@ JS_HTTP_LIBRARIES = frozenset((
     "request.post", "request.put", "needle.post", "needle.put", "undici.request", "undici.fetch"))
 # spec 5.3: the methods whose callback takes the elements of the receiver (and `Array.from(X, fn)`)
 JS_CALLBACK_METHODS = frozenset(("forEach", "map", "flatMap", "filter", "reduce", "reduceRight", "some", "every", "find", "findLast"))
-# 1.35.0 release census: the methods whose inline callback, a test of the key alone (`_key_test`), holds what it is given (a truth
-# value comes out); any other callback, and any callback of a file that writes a prototype, gives it on (fail closed)
-JS_TEST_METHODS = frozenset(("filter", "some", "every", "find", "findLast"))
-# 1.35.0 release census: whether the package lets callbacks be narrowed at all (`_narrowable`), set by `occurrences` for its own
-# readings; any other reading narrows nothing (fail closed)
-_NARROWING: contextvars.ContextVar[bool] = contextvars.ContextVar("narrowing", default=False)
-# what in any JavaScript or TypeScript text of the package may change what a test or a callback method does (a prototype, a
-# property definition, a proxy, a reflection), or hide a name from the reader (an escape in a name, a string that spells `proto`)
-_UNNARROWABLE = re.compile(r"prototype|__proto__|getprototypeof|setprototypeof|defineproperty|definegetter|reflect\.|proxy",
-                           re.IGNORECASE)
-_JS_ESCAPE = re.compile(r"\\[ux]", re.IGNORECASE)  # anywhere: a name the reader would read otherwise than the runtime
-_JS_EXTENSIONS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
-_JS_DYNAMIC = re.compile(r"\b(?:arguments|eval|Function|with)\b")
-_JS_EQUALS = frozenset(("===", "!==", "==", "!="))
 JS_FUNCTION_NODES = ("arrow_function", "function_expression", "function")
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
 SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh", "mksh"))
@@ -1107,18 +1092,11 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a variable
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
-        # 1.35.0 release census: the functions a `const { env: E } = process` is declared in (a bundle reuses short names in each
-        # module), None once one is of the file's own scope: a callback over E outside them is no callback over the environment
-        self._alias_homes: dict[str, list[Any] | None] = {}
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
         self._destinations: dict[str, str | None] = {}  # what each name is as the destination of a pipe, read once (B4)
         self._values: dict[str, list[Any]] | None = None  # the values each name is bound to (N4)
         self._receivers: dict[str, list[Any]] | None = None  # the callback-method calls whose receiver is a name (spec 5.3)
-        # the callbacks over the names of the environment: function id -> (function, method, whether a `filter` before it in the
-        # chain keeps literal keys only)
-        self._keyed: dict[int, tuple[Any, bool]] = {}
-        self._narrow = _NARROWING.get()  # the package's answer (`_narrowable`); False outside `occurrences`
         self._form_starts: tuple[list[int], list[Form]] | None = None  # the forms by start byte, for a search by position
         for node in self._each():
             self._bound(node)
@@ -1273,15 +1251,6 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             elif pair.type == "pair_pattern" and _field(pair, "key") is not None and _field(pair, "value") is not None \
                     and textread.js_identifier(_field(pair, "key")) == "env":
                 self.aliases[textread.js_identifier(_field(pair, "value"))] = "process.env"
-            else:
-                continue
-            alias = "env" if pair.type == "shorthand_property_identifier_pattern" else textread.js_identifier(_field(pair, "value"))
-            home = next((outer for outer in self._ancestors(node) if outer.type in textread.FUNCTIONS["javascript"]), None)
-            homes = self._alias_homes.setdefault(alias, [])
-            if home is None:  # declared in the file's own scope: every use is the environment
-                self._alias_homes[alias] = None
-            elif homes is not None:
-                homes.append(home)
 
     def dotted(self, node: Any) -> str | None:
         """`process.env` of a member chain with each name escape-decoded, a `process` that `require` or an import gave another
@@ -1347,59 +1316,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             self.forms.append(Form(value, kind, drop(shape), why))
         for read in indexed:
             if self._indexed_by_key(read):
-                keyed = self._keyed_callback(read)
-                if keyed is None:  # a key of a loop (1.34.0), or of a callback whose result the read reaches
-                    self.forms.append(Form(self._returned_through(read), "whole", None, "the environment read by each key"))
-                elif keyed:  # the keys of the callback passed a `filter` that keeps literal keys only: named variables
-                    self.forms.append(Form(read, "whole", drop("literal_key_guard"), "the environment read by each key"))
-
-    def _keyed_callback(self, read: Any) -> bool | None:
-        """1.35.0 release census: whether a read by key in a callback over the environment's names reads named variables (True:
-        `literal_key_guard`) or the environment (None, as 1.34.0 reads a key of a loop). True only when the read's own function is an
-        inline callback whose receiver is the result of a `filter` keeping literal keys only (`_callback_keys`), the key is one of
-        its parameters, the callback never writes or declares that name again, and the file writes no prototype."""
-        index = _field(read, "index")
-        name = textread.js_identifier(index) if index is not None else ""
-        scopes = [scope for scope, names in self.loop_keys if name in names and self._within(read, scope)]
-        if not scopes or any(scope.id not in self._keyed for scope in scopes) or self._prototypes():
-            return None
-        function, guarded = self._keyed[max(scopes, key=lambda scope: scope.start_byte).id]  # the innermost callback
-        home = next((outer for outer in self._ancestors(read) if outer.type in textread.FUNCTIONS["javascript"]), None)
-        if not guarded or home != function or name not in self._params_of(function) or self._rebinds(function, name) \
-                or self._dynamic(function):
-            return None
-        return True
-
-    def _dynamic(self, function: Any) -> bool:
-        """Whether a name may change without a write the reader sees: `arguments`, `eval`, `Function` or a `with` statement in the
-        callback or in the function that holds its chain (the whole text, comments and strings too: fail closed)."""
-        holder = next((outer for outer in self._ancestors(function) if outer.type in textread.FUNCTIONS["javascript"]), function)
-        return any(_JS_DYNAMIC.search(textread.text(node)) is not None for node in (function, holder))
-
-    def _rebinds(self, function: Any, name: str) -> bool:
-        """Whether the body of `function` writes `name` or declares it again: an assignment, an update, a declaration, a pattern, a
-        loop variable, a parameter of a nested function or a `catch`. Iterative over the body."""
-        body = _field(function, "body")
-        for node in self._walk(body) if body is not None else ():
-            if node.type not in ("identifier", "shorthand_property_identifier_pattern") or textread.js_identifier(node) != name:
-                continue
-            parent = self._up(node)
-            kind = parent.type if parent is not None else ""
-            if kind in ("assignment_expression", "augmented_assignment_expression") and _field(parent, "left") == node:
-                return True
-            if kind in ("update_expression", "formal_parameters", "array_pattern", "object_pattern", "pair_pattern",
-                        "assignment_pattern", "rest_pattern", "catch_clause", "arrow_function", "object_assignment_pattern",
-                        "required_parameter", "optional_parameter") \
-                    or kind.endswith("_pattern") \
-                    or (kind == "variable_declarator" and _field(parent, "name") == node) \
-                    or (kind == "for_in_statement" and _field(parent, "left") == node):
-                return True
-        return False
-
-    def _prototypes(self) -> bool:
-        """Whether no callback of this reading may be narrowed: the package holds what may change a test or a callback method, or
-        a text the pre-pass did not read (`_narrowable`), or the reading is not one of `occurrences`."""
-        return not self._narrow
+                self.forms.append(Form(self._returned_through(read), "whole", None, "the environment read by each key"))
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         for parent in self._ancestors(node):
@@ -1437,17 +1354,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 return "whole", None, call
         return "whole", None, node
 
-    def _at_home(self, node: Any) -> bool:
-        """Whether a name that stands for the environment by `const { env: E } = process` is within a function that declares it
-        (`_alias_homes`); `process.env` itself, an import and a declaration of the file's own scope are everywhere."""
-        name = textread.js_identifier(node) if node.type == "identifier" else ""
-        homes = self._alias_homes.get(name)
-        return homes is None or any(self._within(node, home) for home in homes)
-
     def _names(self, value: Any) -> None:
-        # the callbacks (1.35.0) over a name the environment has outside the function that gives it are none of the environment's
-        if self._at_home(self._names_receiver(value)):
-            self._callback_keys(self._chain_calls(value))
+        self._callback_keys(self._chain_calls(value))
         for parent in self._ancestors(value):
             if parent.type == "for_in_statement" and _field(parent, "right") is not None \
                     and self._within(value, _field(parent, "right")):
@@ -1459,18 +1367,11 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 target = _field(parent, "name") or _field(parent, "left")
                 if target is not None:
                     self.loop_keys.append((parent, frozenset(self.refs(target))))
-                    if target.type == "identifier" and self._at_home(self._names_receiver(value)):  # one binding:
-                        # `const keys = Object.keys(process.env); keys.forEach(k => ...)`
+                    if target.type == "identifier":  # one binding: `const keys = Object.keys(process.env); keys.forEach(k => ...)`
                         self._callback_keys(self._receiver_calls(textread.js_identifier(target)))
                 return
             if parent.type in ("expression_statement", "program", "statement_block"):
                 return
-
-    def _names_receiver(self, value: Any) -> Any:
-        """The node of the environment in a names-only form: the argument of `Object.keys(...)`, else the form itself."""
-        arguments = _field(value, "arguments") if value.type == "call_expression" else None
-        inner = textread.kids(arguments) if arguments is not None else []
-        return inner[0] if len(inner) == 1 else value
 
     def _indexed_by_key(self, read: Any) -> bool:
         if read.type != "subscript_expression":
@@ -1563,16 +1464,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def _callback_keys(self, calls: list[Any]) -> None:
         """Each callback's parameters, and the names one binding copies them to in its body, are the keys of the environment over
-        the callback (`loop_keys`), so a read `process.env[k]` there is the environment read by each key. `calls` are in the order
-        of the chain: a callback whose receiver is the result of a `filter` that keeps literal keys only (or of a `filter` of
-        such a result) is marked so (`_keyed`); a call on any other receiver is not, so each chain has its own guard."""
-        literal: set[int] = set()  # the calls whose result holds literal keys only
+        the callback (`loop_keys`), so a read `process.env[k]` there is the environment read by each key."""
         for call in calls:
-            method = self._method_of(call)
-            guarded = self._receiver_of(call) in literal
             for function in self._callback_functions(call):
-                if self._within(function, call):  # a named callback is never narrowed (it may be declared twice, reassigned, shadowed)
-                    self._keyed[function.id] = (function, guarded)
                 names = set(self._params_of(function))
                 body = _field(function, "body")
                 for inner in self._walk(body) if body is not None else ():
@@ -1582,149 +1476,10 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                             and textread.js_identifier(value) in names:
                         names.add(textread.js_identifier(target))
                 self.loop_keys.append((function, frozenset(names)))
-            if method == "filter" and (guarded or self._key_test_callback(call, True)):
-                literal.add(call.id)
-
-    def _key_test_callback(self, call: Any, guard: bool) -> bool:
-        """Whether `call`'s callback is one inline function that only tests the key (`_key_test`): its parameter a plain name or an
-        array pattern of plain names (`([key]) =>`, the value never used), no default, no rest; its body one expression or one
-        `return`. With `guard`, the test also keeps literal keys only."""
-        arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
-        function = arguments[0] if len(arguments) == 1 and arguments[0].type in JS_FUNCTION_NODES else None
-        key = self._key_param(function) if function is not None else None
-        body = _field(function, "body") if function is not None else None
-        if body is not None and body.type == "statement_block":
-            kids = textread.kids(body)
-            returned = textread.kids(kids[0]) if len(kids) == 1 and kids[0].type == "return_statement" else []
-            body = returned[0] if len(returned) == 1 else None
-        return key is not None and body is not None and self._key_test(body, key, guard, 0)
-
-    def _key_param(self, function: Any) -> str | None:
-        """The key's name of a callback of one parameter: `k =>`, `(k) =>`, `function (k)`, or `([k, v]) =>` (an entry; only `k` may
-        be used), with a TypeScript type or not; None for anything else (a default, `?`, a rest, an object pattern, two parameters)."""
-        single = _field(function, "parameter")
-        parameters = _field(function, "parameters")
-        roots = [single] if single is not None else (textread.kids(parameters) if parameters is not None else [])
-        if len(roots) != 1:
-            return None
-        root = roots[0]
-        if root.type == "required_parameter":  # TypeScript: a pattern and a type only (a default, `?` or a modifier: None)
-            kids = textread.kids(root)
-            pattern = _field(root, "pattern")
-            if pattern is None or any(kid != pattern and kid.type != "type_annotation" for kid in kids):
-                return None
-            root = pattern
-        if root.type == "identifier":
-            return textread.js_identifier(root)
-        names = textread.kids(root) if root.type == "array_pattern" else []
-        if not names or any(name.type != "identifier" for name in names):
-            return None
-        body = _field(function, "body")
-        others = {textread.js_identifier(name) for name in names[1:]}
-        if body is None or any(node.type == "identifier" and textread.js_identifier(node) in others for node in self._walk(body)):
-            return None  # the value of the entry is used
-        return textread.js_identifier(names[0])
-
-    def _key_test(self, test: Any, key: str, guard: bool, depth: int) -> bool:
-        """The allowlist of a test of the key `key`: `key === "lit"` (`!==`, `==`, `!=`), `key.startsWith("lit")`, `key.endsWith(
-        "lit")`, `["a", "b"].includes(key)`, `/re/.test(key)` of a regex literal, joined by `&&`, `||`, `!` and parentheses; nothing
-        else (no other name, call, member, assignment or function). With `guard` (the test keeps literal keys only): no `!`, no
-        `!==`/`!=`, `||` only of two guards, `&&` of a guard and a test, literals of three characters or more, and a regex that is a
-        literal prefix whole (`^NAME`, flags `i` or `u` only). Bounded by depth (fail closed past it)."""
-        self._tick()
-        if depth > 32:
-            return False
-        kind = test.type
-        if kind == "parenthesized_expression":
-            inner = textread.kids(test)
-            return len(inner) == 1 and self._key_test(inner[0], key, guard, depth + 1)
-        if kind == "unary_expression":
-            operator, argument = _field(test, "operator"), _field(test, "argument")
-            return not guard and operator is not None and textread.text(operator) == "!" and argument is not None \
-                and self._key_test(argument, key, guard, depth + 1)
-        if kind == "binary_expression":
-            operator = textread.text(_field(test, "operator")) if _field(test, "operator") is not None else ""
-            left, right = _field(test, "left"), _field(test, "right")
-            if left is None or right is None:
-                return False
-            if operator == "||" or (operator == "&&" and not guard):
-                return self._key_test(left, key, guard, depth + 1) and self._key_test(right, key, guard, depth + 1)
-            if operator == "&&":  # a guard on either side, the other side a test of the key all the same
-                return self._key_test(left, key, False, depth + 1) and self._key_test(right, key, False, depth + 1) \
-                    and (self._key_test(left, key, True, depth + 1) or self._key_test(right, key, True, depth + 1))
-            if operator in _JS_EQUALS and (not guard or operator in ("===", "==")):
-                return any(self._is_key(one, key) and self._literal(other, guard) for one, other in ((left, right), (right, left)))
-            return False
-        if kind != "call_expression":
-            return False
-        function = _field(test, "function")
-        arguments = textread.kids(_field(test, "arguments")) if _field(test, "arguments") is not None else []
-        if function is None or function.type != "member_expression" or len(arguments) != 1:
-            return False
-        subject, method = _field(function, "object"), textread.js_identifier(_field(function, "property"))
-        argument = arguments[0]
-        if subject is None:
-            return False
-        if method == "startsWith" or (method == "endsWith" and not guard):  # a suffix (`KEY`, `TOKEN`) sweeps a family: no guard
-            return self._is_key(subject, key) and self._literal(argument, guard)
-        if method == "includes" and subject.type == "array":
-            items = textread.kids(subject)
-            return self._is_key(argument, key) and bool(items) and all(self._literal(item, guard) for item in items)
-        if method == "test" and subject.type == "regex" and self._is_key(argument, key):
-            pattern, flags = _field(subject, "pattern"), _field(subject, "flags")
-            return not guard or (pattern is not None and textread.text(pattern).startswith("^")
-                                 and LITERAL_PATTERN.match(textread.text(pattern)) is not None
-                                 and (flags is None or set(textread.text(flags)) <= {"i", "u"}))
-        return False
-
-    @staticmethod
-    def _is_key(node: Any, key: str) -> bool:
-        return node.type == "identifier" and textread.js_identifier(node) == key
-
-    @staticmethod
-    def _literal(node: Any, guard: bool) -> bool:
-        """A plain string literal (no template); for a guard, of three characters or more."""
-        value = textread.js_string(node) if node.type == "string" else None
-        return value is not None and (not guard or len(value) >= 3)
-
-    def leaves(self, binding: Binding) -> bool:
-        """1.35.0 release census: whether a callback parameter takes the value out of its callback. It does not only for the key of
-        an inline `filter`, `some`, `every`, `find` or `findLast` callback that tests the key alone (`_key_test_callback`), in a file
-        that names no prototype; any other callback, a named one, and any other use leave (fail closed: the form is unproven)."""
-        function = binding.unit
-        holder = self._up(function) if function is not None and function.type in JS_FUNCTION_NODES else None
-        call = self._up(holder) if holder is not None and holder.type == "arguments" else None
-        if call is None or call.type != "call_expression" or self._method_of(call) not in JS_TEST_METHODS or self._prototypes():
-            return True
-        return not (self._key_test_callback(call, False) and binding.name == self._key_param(function))
-
-    def _receiver_of(self, call: Any) -> int | None:
-        """The id of the node a call of a callback method is made on (`x` of `x.forEach(...)`, the first argument of `Array.from`),
-        through a parenthesis; None for anything else."""
-        function = _field(call, "function")
-        if function is None:
-            return None
-        if function.type == "member_expression":
-            receiver = _field(function, "object")
-        else:
-            arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
-            receiver = arguments[0] if arguments and self.dotted(function) == "Array.from" else None
-        while receiver is not None and receiver.type == "parenthesized_expression" and len(textread.kids(receiver)) == 1:
-            self._tick()
-            receiver = textread.kids(receiver)[0]
-        return receiver.id if receiver is not None else None
-
-    def _method_of(self, call: Any) -> str:
-        """The name of the callback method a call is (`filter`, `map`, ...), `Array.from`, or the empty string."""
-        function = _field(call, "function")
-        if function is not None and function.type == "member_expression" and _field(function, "property") is not None:
-            return textread.js_identifier(_field(function, "property"))
-        return "Array.from" if function is not None and self.dotted(function) == "Array.from" else ""
 
     def _callback_params(self, call: Any) -> list[Binding]:
-        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body. A
-        parameter links the sinks of the body that use it and never resolves the form (D108: its other bindings decide, as in
-        1.34.0); a use that takes its value out of the callback makes the form unproven (`Binding.callback`, `leaves`)."""
+        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body. Passed:
+        a parameter that nothing links proves nothing, so the form is never resolved by them (D108)."""
         found: list[Binding] = []
         for function in self._callback_functions(call):
             body = _field(function, "body")
@@ -1732,7 +1487,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 continue
             scope = textlink.scope_of([body])
             for name in sorted(self._params_of(function)):
-                found.extend(replace(binding, callback=True) for binding in
+                found.extend(replace(binding, passed=True) for binding in
                              (Binding(name, function, scope, "param"), *self.derived(name, scope, "param")))
         return found
 
@@ -3740,61 +3495,6 @@ def occurrences(package: Any) -> list[Occurrence]:
         _shipped(unit.path) for unit in (*package.text_files, *package.binary_files)) else frozenset()
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
-    with _stage(package.meter):
-        narrowable = _narrowable(package, sources)
-    narrowing = _NARROWING.set(narrowable)
-    try:
-        found = _occurrences(package, sources, shadowed, best, holding)
-    finally:
-        _NARROWING.reset(narrowing)
-    package.shared["environment"] = found
-    return found
-
-
-def _narrowable(package: Any, sources: list[textmap.Source]) -> bool:
-    """1.35.0 release census: whether callbacks over the environment's names may be narrowed anywhere in the package. Never when a
-    JavaScript or TypeScript file of the package was not read as a whole tree (a binary file, the floor, an error region), or any
-    JavaScript or TypeScript text of it (a file or a fence) holds, in any case, `prototype`, `__proto__`, `getPrototypeOf`,
-    `setPrototypeOf`, `defineProperty`, `defineGetter`, `Reflect.` or `Proxy`, a string that spells `proto`, a `\\u` or `\\x`
-    escape anywhere, or a write through a computed member (`X["a" + b] = ...`, `X[k].y = ...`; only `X[name] = ...` and
-    `X[0] = ...` are plain). One walk of each tree (the meter ticks it)."""
-    if any(unit.path.lower().endswith(_JS_EXTENSIONS) for unit in package.binary_files):
-        return False
-    for source in sources:
-        if textread.family(source.lang) != "javascript":
-            if source.path.lower().endswith(_JS_EXTENSIONS):
-                return False  # a JavaScript file read by the floor: not read as a tree
-            continue
-        if _UNNARROWABLE.search(source.text) is not None or _JS_ESCAPE.search(source.text) is not None:
-            return False
-        root = source.root
-        if root is None or root.has_error:
-            return False
-        for node in textread.descendants(root, meter=package.meter, path=source.path):
-            if node.type in ("string", "template_string") and "proto" in textread.text(node).lower():
-                return False
-            if node.type in ("assignment_expression", "augmented_assignment_expression") and not _plain_write(_field(node, "left")):
-                return False
-    return True
-
-
-def _plain_write(target: Any) -> bool:
-    """Whether the target of a JavaScript assignment is a name, a pattern, a member of a plain chain, or `X[name]` / `X[0]` with no
-    computed member under it."""
-    outer = True
-    while target is not None and target.type in ("member_expression", "subscript_expression", "parenthesized_expression"):
-        if target.type == "subscript_expression":
-            index = _field(target, "index")
-            if not outer or index is None or index.type not in ("identifier", "number"):
-                return False
-        if target.type != "parenthesized_expression":
-            outer = False
-        target = _field(target, "object") if target.type != "parenthesized_expression" else (textread.kids(target) or [None])[0]
-    return True
-
-
-def _occurrences(package: Any, sources: list[textmap.Source], shadowed: frozenset[str], best: dict[tuple[str, int, str], Occurrence],
-                 holding: set[str]) -> list[Occurrence]:
     for source in sources:
         produced: list[Occurrence] = []
         with _stage(package.meter):
@@ -3811,8 +3511,10 @@ def _occurrences(package: Any, sources: list[textmap.Source], shadowed: frozense
             held = best.get(key)
             if held is None or rank > _RANK["send" if held.sink == "send" else held.reason]:
                 best[key] = occurrence
-    return sorted((o for o in best.values() if not (o.reason == "U" and o.sink == "" and o.path not in holding)),
-                  key=lambda o: (o.path, o.line, o.text))
+    found = sorted((o for o in best.values() if not (o.reason == "U" and o.sink == "" and o.path not in holding)),
+                   key=lambda o: (o.path, o.line, o.text))
+    package.shared["environment"] = found
+    return found
 
 
 def environment_sends(package: Any) -> list[tuple[str, int, str]]:

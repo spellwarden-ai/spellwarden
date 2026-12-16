@@ -90,10 +90,6 @@ class Binding:
     scope: Scope
     kind: str  # "assign", "loop" or "param"
     passed: bool = False  # an assignment of the result of a call out of reach that took the form (spec 3.2): never proof of a drop
-    # 1.35.0 (spec 5.3): a parameter of a callback over the form. It links the sinks of the callback's body that use it, never
-    # resolves the form (D108: the form's other bindings decide, as in 1.34.0), and makes it unproven where a use of it leaves the
-    # callback (`Adapter.leaves`)
-    callback: bool = False
 
 
 @dataclass
@@ -169,11 +165,6 @@ class Adapter:
     def narrowing(self, form: Form, sink: Sink) -> str | None:  # noqa: ARG002
         """The narrowing that applies to a form flowing to a sink (spec 5.4), or None."""
         return None
-
-    def leaves(self, binding: Binding) -> bool:  # noqa: ARG002
-        """Whether a use of a callback parameter (`Binding.callback`) takes its value out of the callback where no link follows it;
-        a language that reads callbacks answers it, any other says yes (fail closed)."""
-        return True
 
     def uses_of(self, name: str) -> list[tuple[Any, str | None]]:
         """Every reference to `name` that is a use and not a definition, with the drop of its position or None. The tree is read
@@ -335,22 +326,16 @@ def _reached(adapter: Adapter, form: Form, binding: Binding,
 def _classify(adapter: Adapter, bindings: list[Binding], result: Resolution, undropped: dict[str, bool]) -> None:
     """A form no sink is linked to is resolved when it is bound and every use of the bound names is in a drop position (or there
     is none); it is unproven otherwise (spec 3.4): not bound at all, or a use the link did not prove."""
-    plain = [binding for binding in bindings if not binding.callback]  # a callback's parameters never resolve the form (D108)
-    if not plain:
+    if not bindings:
         result.reasons.append("the form is not in the unit of a print, write or send, and is not bound to a name")
         return
-    for binding in plain:
+    for binding in bindings:
         if binding.passed:  # the form went into a call the link cannot follow: what the result is kept in proves nothing
             result.reasons.append(f"the form is passed to a call out of reach and its result is kept in {binding.name}")
             return
         if binding.name not in undropped:  # one answer for each name, however many forms are bound to it
             undropped[binding.name] = any(drop is None for _use, drop in adapter.uses_of(binding.name))
         if undropped[binding.name]:
-            result.reasons.append(f"the value of {binding.name} is used where the link cannot be proven (assigned again, "
-                                  "in another function, or passed on)")
-            return
-    for binding in bindings:  # what the other bindings resolve stays unproven where a parameter's value leaves its callback
-        if binding.callback and adapter.leaves(binding):
             result.reasons.append(f"the value of {binding.name} is used where the link cannot be proven (assigned again, "
                                   "in another function, or passed on)")
             return
