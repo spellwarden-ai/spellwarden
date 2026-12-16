@@ -5,6 +5,7 @@ took between 2 and 400 seconds (measured on the forms of ce9115c), so each case 
 from __future__ import annotations
 
 import base64
+import contextlib
 import itertools
 import os
 import time
@@ -379,3 +380,103 @@ def test_1_34_0_a4_a_group_of_many_forms_in_one_pipeline_links_in_linear_time():
     small, large = run(1_000), run(8_000)
     assert large < max(small, 0.05) * 8 * 3, (small, large)
     assert large < 6 * BUDGET_SECONDS
+
+
+def _nested_key_callbacks(n: int) -> str:
+    """`n` callbacks over the keys of the environment, one inside the other, and `n` reads by the key in the innermost."""
+    return ("function g(s) { globalThis.s = s; }\nconsole.log('x');\n" + "Object.keys(process.env).forEach((k) => {\n" * n
+            + "g(process.env[k]);\n" * n + "});\n" * n)
+
+
+def test_1_35_0_nested_key_callbacks_read_each_key_once(monkeypatch: pytest.MonkeyPatch):
+    """1.35.0 final review: whether a read by key is keyed by callbacks only climbed the tree once for each enclosing callback,
+    so n nested callbacks with n reads cost n cubed (600 took 76 s). The parent steps of the reading are counted, not timed (a
+    wall-clock ratio over a small base failed on a shared CI runner): four times the nesting must cost well under the cubic 64
+    times (the reading by key itself is quadratic here, as in 1.34.0's loops: 16 times). Measured: 14.8 times; the cubic code of
+    b252cda took 56 times."""
+    from spellwarden_scan.rules import environment, textread
+
+    up = textread.up
+    steps = [0]
+
+    def counting(node, index=None):
+        steps[0] += 1
+        return up(node, index)
+
+    monkeypatch.setattr(textread, "up", counting)
+
+    def run(n: int) -> int:
+        steps[0] = 0
+        environment.occurrences(Package.build({"scripts/t.mjs": _nested_key_callbacks(n).encode()}))
+        return steps[0]
+
+    small, large = run(40), run(160)
+    assert small > 0
+    assert large <= 24 * small, (small, large)
+
+
+def test_1_35_0_nested_key_callbacks_honour_the_time_limit():
+    """The same reading under a deadline ends at it: each read by key weighs on the scan's meter."""
+    from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
+    from spellwarden_scan.rules import environment
+
+    seconds = 3.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # the parse and the walk of the forms fit in it
+    meter = Meter(Deadline.after(seconds))
+    package = Package.build({"scripts/t.mjs": _nested_key_callbacks(300).encode()}, meter=meter)
+    meter.stage = "judging"
+    started = time.perf_counter()
+    with contextlib.suppress(TimeLimit):  # the reading ends with its occurrences or at the deadline, never long past it
+        environment.occurrences(package)
+    assert time.perf_counter() - started < seconds + 2 * BUDGET_SECONDS
+
+
+def _floor_scripts(n: int) -> bytes:
+    """A `package.json` script of `n` empty commands with an assignment each, `'; a=b'`: past textmap.LINE_MAX, read by the floor."""
+    import json
+
+    return json.dumps({"name": "x", "scripts": {"s": "'; a=b'" * n}}).encode()
+
+
+def test_1_35_0_the_floor_of_a_new_reading_is_linear():
+    """Review of af8fc16 (M3): the floor's test for a package tool where a command stands was a regex with nested unbounded
+    repetition, quadratic in the line: a 100 KB script took 28.7 s. The line is now cut into tokens once. Eight times the line must
+    cost well under the quadratic 64 times (best of three, a floor of 50 ms under the small one)."""
+    from spellwarden_scan.rules import package_sources
+
+    def run(n: int) -> float:
+        best = float("inf")
+        for _ in range(3):
+            package = Package.build({"package.json": _floor_scripts(n)})
+            started = time.perf_counter()
+            package_sources.occurrences(package)
+            best = min(best, time.perf_counter() - started)
+        return best
+
+    small, large = run(2_500), run(20_000)
+    assert large < max(small, 0.05) * 8 * 3, (small, large)
+    assert large < 6 * BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("token", ["'; a=b'", "a=b ", "sudo ", "sudo -u ", "env A=1 ", "python -W ", "$(", "${", "\"\\", "x;"])
+def test_1_35_0_the_floor_test_for_a_command_reads_a_1_mib_line_in_linear_time(token):
+    from spellwarden_scan.rules import package_sources
+
+    line = (token * (1_048_576 // len(token) + 1))[:1_048_576]
+    started = time.perf_counter()
+    package_sources._floor_known(line)
+    assert time.perf_counter() - started < 2 * BUDGET_SECONDS
+
+
+def test_1_35_0_the_floor_of_a_new_reading_honours_the_time_limit():
+    """The same reading under a deadline ends at it: the floor's line weighs on the scan's meter before it is read."""
+    from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
+    from spellwarden_scan.rules import package_sources
+
+    seconds = 3.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+    meter = Meter(Deadline.after(seconds))
+    package = Package.build({"package.json": _floor_scripts(150_000)}, meter=meter)
+    meter.stage = "judging"
+    started = time.perf_counter()
+    with contextlib.suppress(TimeLimit):
+        package_sources.occurrences(package)
+    assert time.perf_counter() - started < seconds + 2 * BUDGET_SECONDS

@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
+from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules import sends, textlink, textmap, textread
 from spellwarden_scan.rules.textlink import Binding, Form, Sink
 from spellwarden_scan.rules.textread import Cmd, Occurrence
@@ -82,8 +83,26 @@ JS_EVENT_METHODS = frozenset(("on", "once", "addListener", "prependListener"))  
 PY_STREAM_CONSTANTS = {"subprocess.PIPE": "PIPE", "subprocess.DEVNULL": "DEVNULL", "subprocess.STDOUT": "STDOUT"}  # X9
 JS_WRITE = frozenset(("Bun.write", "Deno.writeTextFile", "Deno.writeFile"))
 JS_SEND_FUNCS = frozenset(("axios.post", "axios.put", "axios.patch", "navigator.sendBeacon", "axios"))
+# spec 5.3: Node's HTTP clients, by the module a name stands for, and a closed list of libraries by their package name (a list a
+# reviewed pull request changes, as the accepted hosts are). A library counts only where the file imports or requires it.
+JS_HTTP_SENDS = frozenset(("http.request", "https.request", "http2.request", "http.get", "https.get"))
+JS_HTTP_LIBRARIES = frozenset((
+    "got", "got.post", "got.put", "got.patch", "ky", "ky.post", "ky.put", "ky.patch", "superagent.post", "superagent.put",
+    "request.post", "request.put", "needle.post", "needle.put", "undici.request", "undici.fetch"))
+# spec 5.3: the methods whose callback takes the elements of the receiver (and `Array.from(X, fn)`)
+JS_CALLBACK_METHODS = frozenset(("forEach", "map", "flatMap", "filter", "reduce", "reduceRight", "some", "every", "find", "findLast"))
+# 1.35.0 release census (decision 12): whether the callback reading of 1.35.0 reports a callback over the environment
+# (`Object.entries/keys/values(process.env).forEach/map/reduce/filter/...`, `Array.from(...)`) whose values it cannot follow. Off:
+# such a callback is reported only when the reading links a print, write or send of the values (E1, a print or write, Us). Where
+# it cannot prove where they go, `_source` drops the occurrence when only the callback reading makes it unproven (`_callback_only`):
+# a read by a callback's key, or a form whose other bindings resolve it. The shared reading (`textlink.resolve`) is as in 47e341b;
+# the loop `for (k in process.env)`, a form whose other bindings are unproven or that callbacks alone bind (1.34.0: "not bound"),
+# and every 1.34.0 reading keep their occurrence. Proving a callback safe is an open-ended denylist against code the author
+# writes; reporting it unproven flagged ordinary filters of the environment. On: as 47e341b.
+CALLBACK_UNPROVEN_REPORTED = False
+JS_FUNCTION_NODES = ("arrow_function", "function_expression", "function")
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
-SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh"))
+SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh", "mksh"))
 # the names `_form_of` can read a whole form from (a command whose name the reader cannot resolve is tried under each word)
 _FORM_NAMES = frozenset(("printenv", "env", "export", "declare", "typeset", "set", "compgen"))
 FILTERS = frozenset(("grep", "rg", "findstr", "Select-String"))
@@ -230,9 +249,59 @@ class CallForm(Form):
 
 
 @dataclass
+class RequestSink(Sink):
+    """A call of one of Node's HTTP clients or a listed library (spec 5.3): its `env` option is the environment given to nothing."""
+
+
 class DoubtfulSink(Sink):
     """A print or a write of a command whose name the reader cannot resolve (an unknown wrapper option, an expansion in the name
     position, X2): the command may print nothing at all, so a form linked only to it is never high (U), and never dropped."""
+
+
+STAGE_WALK_MAX = 64  # the pipeline stages one walk back from a shell fed on its standard input passes (spec 9)
+
+
+# --- the send test of a command, with its text read once (spec 6) ----------------------------------------------------------------
+
+def _gates(matcher: Any) -> list[re.Pattern] | None:
+    """For each way `matcher` can match, a pattern its first mandatory part must satisfy, made context-free (the `\\b` of a word
+    boundary dropped, which only widens it) and wrapped in a lookahead so that overlapping starts are all found. None when a
+    matcher is of a kind or a shape this does not know: the caller then asks `sends.is_send` of every command, as before."""
+    if isinstance(matcher, P.AnyOf):
+        found: list[re.Pattern] = []
+        for inner in matcher.matchers:
+            part = _gates(inner)
+            if part is None:
+                return None
+            found.extend(part)
+        return found
+    if isinstance(matcher, re.Pattern):
+        first = matcher
+    elif isinstance(matcher, P.Then):
+        first = matcher.parts[0]
+    elif isinstance(matcher, P.Within):
+        first = matcher.opener
+    elif isinstance(matcher, P.Piped):
+        first = matcher.source
+    else:
+        return None
+    source = first.pattern
+    if not isinstance(source, str) or re.search(r"\\\\|\\[ABZzGg]|\(\?[<=!#P]|\^|\$|\[", source):
+        return None
+    return [re.compile("(?=(?:" + source.replace("\\b", "") + "))", first.flags)]
+
+
+def _send_gates() -> list[re.Pattern] | None:
+    found: list[re.Pattern] = []
+    for matcher in (sends._SEND, sends._MORE_SEND):
+        part = _gates(matcher)
+        if part is None:
+            return None
+        found.extend(part)
+    return found
+
+
+_SEND_GATES = _send_gates()
 
 
 # --- shared helpers ------------------------------------------------------------------------------------------------------------
@@ -249,12 +318,33 @@ def header_text(unit: Any) -> str:
     return textread.text(unit)
 
 
-def _in(node: Any, types: frozenset[str] | tuple[str, ...]) -> bool:
-    return any(parent.type in types for parent in textread.ancestors(node))
-
-
 def _field(node: Any, name: str) -> Any | None:
     return node.child_by_field_name(name)
+
+
+class Aids:
+    """Spec 6: the climbing aids of one tree, built once for it: the parent index (at the first need) and the memo `unit_of`
+    records the units it finds in. A `Source` and every adapter read from it share one."""
+
+    def __init__(self, root: Any, meter: Any = None, path: str | None = None) -> None:
+        self.root, self.meter, self.path = root, meter, path
+        self.memo: dict = {}
+        self._index: dict[int, Any] | None = None
+
+    @property
+    def index(self) -> dict[int, Any]:
+        if self._index is None:
+            self._index = textread.parent_index(self.root, self.meter, self.path)
+        return self._index
+
+
+def aids_of(source: textmap.Source, meter: Any = None) -> Aids:
+    """The aids of `source`'s tree, made at the first ask and kept on the source."""
+    found = getattr(source, "_aids", None)
+    if found is None:
+        found = Aids(source.root, meter if meter is not None else source.meter, source.path)
+        source._aids = found  # type: ignore[attr-defined]
+    return found
 
 
 class _Metered:
@@ -263,7 +353,55 @@ class _Metered:
 
     _meter: Any = None
     _where: str | None = None
+    _aids: Aids | None = None
     nodes: list[Any]
+    lang: str
+    root: Any
+
+    def _aid(self) -> Aids:
+        if self._aids is None:
+            self._aids = Aids(self.root, self._meter, self._where)
+        return self._aids
+
+    def _up(self, node: Any) -> Any:
+        """The parent of `node`, from the tree's parent index (spec 6)."""
+        return textread.up(node, self._aid().index)
+
+    def _ancestors(self, node: Any) -> Iterator[Any]:
+        return textread.ancestors(node, self._aid().index)
+
+    def _within(self, node: Any, outer: Any) -> bool:
+        return textread.within(node, outer, self._aid().index)
+
+    def unit(self, node: Any) -> Any:
+        aids = self._aid()
+        return textread.unit_of(self.lang, node, aids.memo, aids.index)
+
+    _unit = unit
+
+    def _in(self, node: Any, types: frozenset[str] | tuple[str, ...]) -> bool:
+        """Whether a parent of `node` has one of `types`. Asked of every node of a tree, so the answer is kept for each node the
+        climb passes: a node's answer is its parent's type or the parent's answer (spec 6)."""
+        memo = self._aid().memo
+        path: list[Any] = []
+        answer = False
+        current = node
+        while True:
+            held = memo.get(("in", types, current.id))
+            if held is not None:
+                answer = held
+                break
+            parent = self._up(current)
+            if parent is None:
+                break
+            path.append(current)
+            if parent.type in types:
+                answer = True
+                break
+            current = parent
+        for passed in path:
+            memo[("in", types, passed.id)] = answer
+        return answer
 
     def _tick(self) -> None:
         """Reads the clock: one visit of a node can walk its whole ancestry or its whole list of children, so a step that is
@@ -274,6 +412,48 @@ class _Metered:
     def _walk(self, node: Any, stop: frozenset[str] = frozenset()) -> Iterator[Any]:
         """`textread.descendants` that weighs each node on the scan's meter (spec 3.6)."""
         return textread.descendants(node, stop=stop, meter=self._meter, path=self._where)
+
+    _send_starts: list[int] | None = None
+
+    def _is_send(self, node: Any) -> bool:
+        """`sends.is_send` of the command's text. A command's text holds the text of every command nested in it, so asking each
+        of N nested commands scans N times the text (spec 6): the places where a send can start are found once for the tree
+        (`_SEND_GATES`: every send needs one of them), and a command with none inside it is no send without a scan."""
+        if _SEND_GATES is not None:
+            if self._send_starts is None:
+                raw = textread.text(self.root)
+                self._send_starts = sorted({m.start() for gate in _SEND_GATES for m in gate.finditer(raw)}) if raw.isascii() else []
+                self._send_exact = not raw.isascii()
+            if not self._send_exact:
+                at = bisect_left(self._send_starts, node.start_byte - self.root.start_byte)
+                if at == len(self._send_starts) or self._send_starts[at] >= node.end_byte - self.root.start_byte:
+                    return False
+        return sends.is_send(textread.text(node))
+
+    _send_exact = True
+
+    def _fold(self, node: Any, cache: dict[int, frozenset[str]], own: Any) -> frozenset[str]:
+        """The union of `own(n)` over `node` and every node under it, found bottom-up and kept for each node in `cache`: nested
+        forms that each ask for their own subtree share the work, so the sum is linear in the nodes and not in their sizes
+        (spec 6). Each new node weighs one on the meter, as a walk of it does."""
+        found = cache.get(node.id)
+        if found is not None:
+            return found
+        stack = [(node, False)]
+        while stack:
+            current, done = stack.pop()
+            if current.id in cache:
+                continue
+            kids = current.children
+            if not done:
+                if self._meter is not None:
+                    self._meter.tick(1, self._where)
+                stack.append((current, True))
+                stack.extend((kid, False) for kid in reversed(kids) if kid.id not in cache)
+                continue
+            parts = [part for part in [own(current), *(cache[kid.id] for kid in kids)] if part]
+            cache[current.id] = parts[0] if len(parts) == 1 else frozenset().union(*parts)
+        return cache[node.id]
 
     def _each(self) -> Iterator[Any]:
         """The nodes of the tree, each visit reading the clock."""
@@ -289,9 +469,9 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     lang = "python"
 
-    def __init__(self, root: Any, meter: Any, path: str) -> None:
+    def __init__(self, root: Any, meter: Any, path: str, aids: Aids | None = None) -> None:
         super().__init__(root)
-        self._meter, self._where = meter, path
+        self._meter, self._where, self._aids = meter, path, aids
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.aliases: dict[str, str] = {}
         self.functions: dict[str, Any] = {}
@@ -440,9 +620,9 @@ class PythonAdapter(_Metered, textlink.Adapter):
         for node in self._each():
             kind = node.type
             if kind in ("identifier", "attribute"):
-                if _in(node, ("import_statement", "import_from_statement", "aliased_import", "dotted_name")):
+                if self._in(node, ("import_statement", "import_from_statement", "aliased_import", "dotted_name")):
                     continue
-                parent = node.parent
+                parent = self._up(node)
                 if parent is not None and parent.type == "attribute" and _field(parent, "attribute") == node:
                     continue
                 if self.dotted(node) in PY_ENV:
@@ -462,7 +642,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
                     if self.dotted(base) in ("os.__dict__", "posix.__dict__", "nt.__dict__") or vars_call:
                         yield node, "vars(os)['environ']"
             elif kind in ("string", "concatenated_string", "binary_operator"):
-                parent = node.parent
+                parent = self._up(node)
                 if parent is not None and parent.type in ("concatenated_string", "binary_operator"):
                     continue
                 value = textread.py_string(node)
@@ -496,34 +676,34 @@ class PythonAdapter(_Metered, textlink.Adapter):
         `clear`, `__setitem__`, `__delitem__`, and `popitem` whose result is unused. The method itself, named and not called
         (`print(os.environ.update)`), is not this: the repr of a bound method holds the mapping. A `pop` or a `setdefault` is a
         named read (`named_variable`)."""
-        method = node.parent
+        method = self._up(node)
         if method is None or method.type != "attribute" or _field(method, "object") != node:
             return False
-        call = method.parent
+        call = self._up(method)
         if call is None or call.type != "call" or _field(call, "function") != method:
             return False
         name = textread.text(_field(method, "attribute"))
-        return name in MUTATING_METHODS or (name == "popitem" and call.parent is not None and call.parent.type == "expression_statement")
+        return name in MUTATING_METHODS or (name == "popitem" and self._up(call) is not None and self._up(call).type == "expression_statement")
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         """`(kind, drop, value node)` of an environment value: the expression that is the form (a method call, a builtin call),
         and what it is by the node that holds it (spec 5.2's table)."""
-        for parent in textread.ancestors(node):
+        for parent in self._ancestors(node):
             if parent.type in ("expression_statement", "assignment", "block", "module"):
                 break
             if parent.type == "keyword_argument" and _field(parent, "name") is not None \
                     and textread.text(_field(parent, "name")) == "env":
-                call = parent.parent.parent if parent.parent is not None else None
+                call = self._up(self._up(parent)) if self._up(parent) is not None else None
                 function = _field(call, "function") if call is not None and call.type == "call" else None
                 if function is not None and self.process_api(function):
                     return "whole", "child_env", node
-        parent = node.parent
+        parent = self._up(node)
         if parent is None:
             return "whole", None, node
         if parent.type == "attribute" and _field(parent, "object") == node:
             attribute = textread.text(_field(parent, "attribute"))
-            call = parent.parent if parent.parent is not None and parent.parent.type == "call" \
-                and _field(parent.parent, "function") == parent else None
+            call = self._up(parent) if self._up(parent) is not None and self._up(parent).type == "call" \
+                and _field(self._up(parent), "function") == parent else None
             value = call if call is not None else parent
             if attribute in NAMED_READS:  # S10: only a read of one name is a drop; every other attribute is the whole mapping
                 return "whole", "named_variable", value
@@ -536,8 +716,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
             return "names", "keys_only", node
         if parent.type == "comparison_operator":
             return "whole", "named_variable", parent
-        if parent.type == "argument_list" and parent.parent is not None and parent.parent.type == "call":
-            call = parent.parent
+        if parent.type == "argument_list" and self._up(parent) is not None and self._up(parent).type == "call":
+            call = self._up(parent)
             function = _field(call, "function")
             name = self.callee(function) if function is not None else None
             if name in NAMES_BUILTINS:
@@ -551,11 +731,11 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     def _names(self, value: Any) -> None:
         """A names-only form that a `for` or a comprehension iterates: its target names are keys of the loop's body."""
-        for parent in textread.ancestors(value):
+        for parent in self._ancestors(value):
             if parent.type in ("for_statement", "for_in_clause"):
                 target, right = _field(parent, "left"), _field(parent, "right")
-                if target is not None and right is not None and textread.within(value, right):
-                    scope = parent if parent.type == "for_statement" else parent.parent
+                if target is not None and right is not None and self._within(value, right):
+                    scope = parent if parent.type == "for_statement" else self._up(parent)
                     self.loop_keys.append((scope, frozenset(self.refs(target))))
                     return
             if parent.type in ("expression_statement", "module", "block"):
@@ -574,7 +754,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         if key is None:
             return False
         name = textread.py_identifier(key)
-        return any(name in names and textread.within(read, scope) for scope, names in self.loop_keys)
+        return any(name in names and self._within(read, scope) for scope, names in self.loop_keys)
 
     # -- sinks
     def _sinks(self) -> None:
@@ -710,15 +890,16 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     def bindings_of(self, form: Form) -> list[Binding]:
         self._tick()
-        unit = textread.unit_of("python", form.node)
+        unit = self._unit(form.node)
         found: list[Binding] = []
         child = form.node
+        holder = unit.parent  # a fresh node object, so `is` below is as 1.34.0 read it (it never holds); read once, not at each step
         passed = False  # the form went into a call that is neither a copy nor followed: an assignment above it proves nothing
-        for parent in textread.ancestors(form.node):
-            if parent is unit.parent:
+        for parent in self._ancestors(form.node):
+            if parent is holder:
                 break
             if parent.type in ("assignment", "augmented_assignment") and _field(parent, "right") is not None \
-                    and textread.within(child, _field(parent, "right")):
+                    and self._within(child, _field(parent, "right")):
                 target = _field(parent, "left")
                 names = [textread.py_identifier(n) for n in self._walk(target) if n.type == "identifier"] if target else []
                 for name in names:
@@ -726,12 +907,12 @@ class PythonAdapter(_Metered, textlink.Adapter):
                     found.append(Binding(name, unit, tail, "assign", passed))
                     found.extend(replace(binding, passed=passed) for binding in self.derived(name, tail))
             elif parent.type == "for_statement" and _field(parent, "right") is not None \
-                    and textread.within(child, _field(parent, "right")):
+                    and self._within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
-            elif parent.type == "argument_list" and parent.parent is not None and parent.parent.type == "call":
-                followed = self._param(parent.parent, child)
+            elif parent.type == "argument_list" and self._up(parent) is not None and self._up(parent).type == "call":
+                followed = self._param(self._up(parent), child)
                 found.extend(followed)
-                function = _field(parent.parent, "function")
+                function = _field(self._up(parent), "function")
                 callee = (self.callee(function) or "") if function is not None else ""
                 if not followed and callee not in PY_COPIES:
                     passed = True
@@ -766,8 +947,8 @@ class PythonAdapter(_Metered, textlink.Adapter):
             return []
         position = [kid for kid in textread.kids(arguments) if kid.type != "keyword_argument"]
         keyword = argument
-        while keyword.parent is not None and keyword.parent != arguments:
-            keyword = keyword.parent
+        while self._up(keyword) is not None and self._up(keyword) != arguments:
+            keyword = self._up(keyword)
         if keyword.type == "keyword_argument":
             name = textread.text(_field(keyword, "name"))
         else:
@@ -788,7 +969,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
         for node in self._each():
             if node.type != "identifier":
                 continue
-            parent = node.parent
+            parent = self._up(node)
             if parent is None or parent.type in ("function_definition", "parameters", "default_parameter") \
                     or (parent.type in ("assignment", "for_statement", "for_in_clause") and _field(parent, "left") == node):
                 continue
@@ -808,19 +989,19 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     def value_unused(self, form: Form) -> bool:
         """Whether the value of the call that is `form` is thrown away: the call stands alone as a statement."""
-        parent = form.node.parent
+        parent = self._up(form.node)
         while parent is not None and parent.type in ("await", "parenthesized_expression"):
-            parent = parent.parent
+            parent = self._up(parent)
         return parent is not None and parent.type == "expression_statement"
 
     def _child_env(self, node: Any) -> bool:
         """Whether `node` is (inside) the `env=` option of a child process call."""
-        for parent in textread.ancestors(node):
+        for parent in self._ancestors(node):
             if parent.type in ("expression_statement", "assignment", "block", "module"):
                 return False
             if parent.type == "keyword_argument" and _field(parent, "name") is not None \
                     and textread.text(_field(parent, "name")) == "env":
-                call = parent.parent.parent if parent.parent is not None else None
+                call = self._up(self._up(parent)) if self._up(parent) is not None else None
                 function = _field(call, "function") if call is not None and call.type == "call" else None
                 return function is not None and self.process_api(function)
         return False
@@ -830,12 +1011,12 @@ class PythonAdapter(_Metered, textlink.Adapter):
         the loop's key, joined by `and`, with no `else` on the way."""
         self._tick()
         for scope, keys in self.loop_keys:
-            if not textread.within(sink.node, scope):
+            if not self._within(sink.node, scope):
                 continue
             if self._guarded(sink.node, scope, keys):
                 return drop("literal_key_guard")
-        for loop in textread.ancestors(sink.node):
-            if loop.type == "for_statement" and _field(loop, "right") is not None and textread.within(form.node, _field(loop, "right")):
+        for loop in self._ancestors(sink.node):
+            if loop.type == "for_statement" and _field(loop, "right") is not None and self._within(form.node, _field(loop, "right")):
                 target = _field(loop, "left")
                 keys = frozenset(self.refs(target)) if target is not None else frozenset()
                 if self._guarded(sink.node, loop, keys):
@@ -844,12 +1025,12 @@ class PythonAdapter(_Metered, textlink.Adapter):
 
     def _guarded(self, node: Any, scope: Any, keys: frozenset[str]) -> bool:
         child = node
-        for parent in textread.ancestors(node):
+        for parent in self._ancestors(node):
             if parent == scope:
                 return False
             if parent.type == "if_statement":
                 consequence, condition = _field(parent, "consequence"), _field(parent, "condition")
-                if consequence is not None and textread.within(child, consequence) and condition is not None \
+                if consequence is not None and self._within(child, consequence) and condition is not None \
                         and self._key_test(condition, keys):
                     return True
             child = parent
@@ -908,9 +1089,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     lang = "javascript"
 
-    def __init__(self, root: Any, meter: Any, path: str) -> None:
+    def __init__(self, root: Any, meter: Any, path: str, aids: Aids | None = None) -> None:
         super().__init__(root)
-        self._meter, self._where = meter, path
+        self._meter, self._where, self._aids = meter, path, aids
         self.nodes = list(textread.descendants(root, meter=meter, path=path))
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
@@ -920,10 +1101,15 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a variable
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
+        self.callback_scopes: set[int] = set()  # the callbacks `_callback_keys` gave keys to (1.35.0)
+        self.callback_forms: set[int] = set()  # `id` of the forms only a callback's keys make (`CALLBACK_UNPROVEN_REPORTED`)
+        self.bound: dict[int, list[Binding]] = {}  # the bindings `bindings_of` gave each form, by `id` (`_callback_only`)
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
         self._destinations: dict[str, str | None] = {}  # what each name is as the destination of a pipe, read once (B4)
         self._values: dict[str, list[Any]] | None = None  # the values each name is bound to (N4)
+        self._receivers: dict[str, list[Any]] | None = None  # the callback-method calls whose receiver is a name (spec 5.3)
+        self._form_starts: tuple[list[int], list[Form]] | None = None  # the forms by start byte, for a search by position
         for node in self._each():
             self._bound(node)
             if node.type == "import_statement":
@@ -965,7 +1151,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 if inner.type == "import_specifier" and _field(inner, "name") is not None:
                     local = _field(inner, "alias") or _field(inner, "name")
                     self.imports[textread.js_identifier(local)] = f"{module}.{textread.js_identifier(_field(inner, 'name'))}"
-                elif inner.type == "identifier" and inner.parent is not None and inner.parent.type in ("import_clause", "namespace_import"):
+                elif inner.type == "identifier" and self._up(inner) is not None and self._up(inner).type in ("import_clause", "namespace_import"):
                     self.imports[textread.js_identifier(inner)] = module or ""
         elif kind in ("function_declaration", "generator_function_declaration", "class_declaration"):
             name = _field(node, "name")
@@ -1060,7 +1246,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 name, alias = _field(inner, "name"), _field(inner, "alias")
                 if name is not None and textread.js_identifier(name) == "env":
                     self.aliases[textread.js_identifier(alias if alias is not None else name)] = "process.env"
-            elif inner.type == "identifier" and inner.parent is not None and inner.parent.type in ("import_clause", "namespace_import"):
+            elif inner.type == "identifier" and self._up(inner) is not None and self._up(inner).type in ("import_clause", "namespace_import"):
                 self.aliases[textread.js_identifier(inner)] = "process"
 
     def _destructure(self, node: Any) -> None:
@@ -1114,23 +1300,23 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 continue
             why = None
             if node.type == "identifier":
-                parent = node.parent
-                if self.dotted(node) in JS_ENV and not _in(node, ("import_statement",)) and not (
+                parent = self._up(node)
+                if self.dotted(node) in JS_ENV and not self._in(node, ("import_statement",)) and not (
                         parent is not None and parent.type == "member_expression" and _field(parent, "property") == node) \
                         and not (parent is not None and parent.type in ("variable_declarator", "pair_pattern", "object_pattern")
                                  and _field(parent, "name") == node):
                     why = "process.env"
             elif node.type in ("member_expression", "subscript_expression"):
-                parent = node.parent
+                parent = self._up(node)
                 if parent is not None and parent.type == "member_expression" and _field(parent, "property") == node:
                     continue
                 if self.dotted(node) in JS_ENV:
                     why = "process.env"
             elif node.type == "call_expression" and self.dotted(_field(node, "function")) == "Deno.env.toObject":
                 why = "Deno.env.toObject()"
-            elif node.type in ("string", "template_string") and not _in(node, ("string", "template_string")):
+            elif node.type in ("string", "template_string") and not self._in(node, ("string", "template_string")):
                 value = textread.js_string(node)
-                if value is not None and PROC_ENVIRON.match(value) and not _in(node, ("subscript_expression",)):
+                if value is not None and PROC_ENVIRON.match(value) and not self._in(node, ("subscript_expression",)):
                     why = "a read of /proc/self/environ"
             if why is None:
                 continue
@@ -1141,28 +1327,40 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 indexed.append(value)
             self.forms.append(Form(value, kind, drop(shape), why))
         for read in indexed:
+            self._tick()
             if self._indexed_by_key(read):
-                self.forms.append(Form(read, "whole", None, "the environment read by each key"))
+                form = Form(self._returned_through(read), "whole", None, "the environment read by each key")
+                self.forms.append(form)
+                if self._keyed_by_callbacks_only(read):
+                    self.callback_forms.add(id(form))
+
+    def _keyed_by_callbacks_only(self, read: Any) -> bool:
+        """Whether every key that makes `read` a read by key is a callback's (1.35.0), none a loop's of 1.34.0. The loops that
+        give the name are looked for among the parents of `read`, climbed once (n nested callbacks cost n, not n squared)."""
+        index = _field(read, "index")
+        name = textread.js_identifier(index) if index is not None else ""
+        loops = {scope.id for scope, names in self.loop_keys if name in names and scope.id not in self.callback_scopes}
+        return not loops or not any(parent.id in loops for parent in self._ancestors(read))
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
-        for parent in textread.ancestors(node):
+        for parent in self._ancestors(node):
             if parent.type in ("expression_statement", "lexical_declaration", "variable_declaration", "statement_block", "program"):
                 break
             if parent.type == "pair":
                 key = _field(parent, "key")
                 if key is not None and (textread.js_identifier(key) if key.type != "string" else textread.js_string(key)) == "env":
-                    call = next((a for a in textread.ancestors(parent) if a.type == "call_expression"), None)
+                    call = next((a for a in self._ancestors(parent) if a.type == "call_expression"), None)
                     function = _field(call, "function") if call is not None else None
                     if function is not None and self.process_api(function):
                         return "whole", "child_env", node
-        parent = node.parent
+        parent = self._up(node)
         if parent is None:
             return "whole", None, node
         if parent.type == "member_expression" and _field(parent, "object") == node:
             prop = _field(parent, "property")
             if prop is not None and textread.js_identifier(prop) == "valueOf":  # S10: `valueOf()` returns the environment object itself
-                call = parent.parent if parent.parent is not None and parent.parent.type == "call_expression" \
-                    and _field(parent.parent, "function") == parent else None
+                call = self._up(parent) if self._up(parent) is not None and self._up(parent).type == "call_expression" \
+                    and _field(self._up(parent), "function") == parent else None
                 return "whole", None, call if call is not None else parent
             return "whole", "named_variable", parent
         if parent.type == "subscript_expression" and _field(parent, "object") == node:
@@ -1171,8 +1369,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             operator = _field(parent, "operator")
             return ("names", "keys_only", node) if operator is not None and textread.text(operator) == "in" \
                 else ("whole", None, node)
-        if parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression":
-            call = parent.parent
+        if parent.type == "arguments" and self._up(parent) is not None and self._up(parent).type == "call_expression":
+            call = self._up(parent)
             name = self.dotted(_field(call, "function")) or ""
             if name == "Object.keys":
                 return "names", "keys_only", call
@@ -1181,9 +1379,10 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         return "whole", None, node
 
     def _names(self, value: Any) -> None:
-        for parent in textread.ancestors(value):
+        self._callback_keys(self._chain_calls(value))
+        for parent in self._ancestors(value):
             if parent.type == "for_in_statement" and _field(parent, "right") is not None \
-                    and textread.within(value, _field(parent, "right")):
+                    and self._within(value, _field(parent, "right")):
                 left = _field(parent, "left")
                 if left is not None:
                     self.loop_keys.append((parent, frozenset(self.refs(left))))
@@ -1192,6 +1391,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 target = _field(parent, "name") or _field(parent, "left")
                 if target is not None:
                     self.loop_keys.append((parent, frozenset(self.refs(target))))
+                    if target.type == "identifier":  # one binding: `const keys = Object.keys(process.env); keys.forEach(k => ...)`
+                        self._callback_keys(self._receiver_calls(textread.js_identifier(target)))
                 return
             if parent.type in ("expression_statement", "program", "statement_block"):
                 return
@@ -1203,7 +1404,163 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         if index is None or index.type != "identifier":
             return False
         name = textread.js_identifier(index)
-        return any(name in names and textread.within(read, scope) for scope, names in self.loop_keys)
+        return any(name in names and self._within(read, scope) for scope, names in self.loop_keys)
+
+    # --- callbacks over the environment (spec 5.3 item 1): the loop link with the callback's parameter as the loop variable -----
+
+    def _callback_functions(self, call: Any) -> list[Any]:
+        """The functions (inline, or a function of the file named by the argument) that a call of a callback method (`forEach`,
+        `map`, `reduce`, ...) or `Array.from(X, fn)` is given."""
+        function = _field(call, "function")
+        arguments = textread.kids(_field(call, "arguments")) if _field(call, "arguments") is not None else []
+        if function is None:
+            return []
+        if function.type == "member_expression" and _field(function, "property") is not None \
+                and textread.js_identifier(_field(function, "property")) in JS_CALLBACK_METHODS:
+            given = arguments
+        elif self.dotted(function) == "Array.from":
+            given = arguments[1:2]
+        else:
+            return []
+        found = []
+        for argument in given:
+            if argument.type in JS_FUNCTION_NODES:
+                found.append(argument)
+            elif argument.type == "identifier" and textread.js_identifier(argument) in self.functions:
+                found.append(self.functions[textread.js_identifier(argument)])
+        return found
+
+    def _params_of(self, function: Any) -> frozenset[str]:
+        """Every name the parameters of a function declare (a pattern, a default and a rest included: any of them may hold an element)."""
+        names: set[str] = set()
+        single = _field(function, "parameter")
+        parameters = _field(function, "parameters")
+        for root in [single] if single is not None else (textread.kids(parameters) if parameters is not None else []):
+            for inner in (root, *self._walk(root)):
+                if inner.type in ("identifier", "shorthand_property_identifier_pattern"):
+                    names.add(textread.js_identifier(inner))
+        return frozenset(names)
+
+    def _chain_calls(self, node: Any) -> list[Any]:
+        """The calls of a callback method that `node` is the receiver of (or the first argument of, for `Array.from`), through
+        a chain of method calls (`.filter(...).map(...)`), a copy of the list and a parenthesis."""
+        found: list[Any] = []
+        current = node
+        while True:
+            self._tick()
+            parent = self._up(current)
+            if parent is None:
+                return found
+            if parent.type in ("parenthesized_expression", "await_expression", "non_null_expression", "as_expression",
+                               "satisfies_expression"):
+                current = parent
+            elif parent.type == "member_expression" and _field(parent, "object") == current:
+                call = self._up(parent)
+                if call is None or call.type != "call_expression" or _field(call, "function") != parent:
+                    return found
+                if self._callback_functions(call):
+                    found.append(call)
+                current = call
+            elif parent.type == "arguments" and self._up(parent) is not None and self._up(parent).type == "call_expression":
+                call = self._up(parent)
+                name = self.dotted(_field(call, "function")) or ""
+                if name == "Array.from" and textread.kids(parent)[:1] == [current]:
+                    if self._callback_functions(call):
+                        found.append(call)
+                    current = call
+                elif name in JS_COPIES:
+                    current = call
+                else:
+                    return found
+            else:
+                return found
+
+    def _receiver_calls(self, name: str) -> list[Any]:
+        """The calls of a callback method whose receiver is the name `name` (`keys.forEach(...)`), found once for the tree."""
+        if self._receivers is None:
+            self._receivers = {}
+            for node in self._each():
+                function = _field(node, "function") if node.type == "call_expression" else None
+                base = _field(function, "object") if function is not None and function.type == "member_expression" else None
+                if base is not None and base.type == "identifier" and self._callback_functions(node):
+                    self._receivers.setdefault(textread.js_identifier(base), []).append(node)
+        return self._receivers.get(name, [])
+
+    def _callback_keys(self, calls: list[Any]) -> None:
+        """Each callback's parameters, and the names one binding copies them to in its body, are the keys of the environment over
+        the callback (`loop_keys`), so a read `process.env[k]` there is the environment read by each key."""
+        for call in calls:
+            for function in self._callback_functions(call):
+                names = set(self._params_of(function))
+                body = _field(function, "body")
+                for inner in self._walk(body) if body is not None else ():
+                    value, target = (_field(inner, "value"), _field(inner, "name")) if inner.type == "variable_declarator" \
+                        else (None, None)
+                    if value is not None and target is not None and target.type == "identifier" and value.type == "identifier" \
+                            and textread.js_identifier(value) in names:
+                        names.add(textread.js_identifier(target))
+                self.loop_keys.append((function, frozenset(names)))
+                self.callback_scopes.add(function.id)
+
+    def _callback_params(self, call: Any) -> list[Binding]:
+        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body. Passed:
+        a parameter that nothing links proves nothing, so the form is never resolved by them (D108). Marked `callback` for
+        `_callback_only`."""
+        found: list[Binding] = []
+        for function in self._callback_functions(call):
+            body = _field(function, "body")
+            if body is None:
+                continue
+            scope = textlink.scope_of([body])
+            for name in sorted(self._params_of(function)):
+                found.extend(replace(binding, passed=True, callback=True) for binding in
+                             (Binding(name, function, scope, "param"), *self.derived(name, scope, "param")))
+        return found
+
+    def _returned_through(self, read: Any) -> Any:
+        """Spec 5.3: the value a callback returns is a use that links to the sink that holds the call
+        (`console.log(Object.keys(process.env).map(k => { return process.env[k]; }).join())`). A read in the `return` of a
+        callback's block body stands, for linking, at the top of the call chain that holds the callback; any other read stands
+        where it is."""
+        returned = False
+        between = False  # a call stands between the read and the return: it may be a sink of its own, which the read links to in place
+        for parent in self._ancestors(read):
+            if parent.type in ("call_expression", "new_expression") and not returned:
+                between = True
+            elif parent.type == "return_statement":
+                returned = not between
+                if between:
+                    return read
+            elif parent.type in textread.FUNCTIONS["javascript"]:
+                call = self._up(self._up(parent)) if self._up(parent) is not None and self._up(parent).type == "arguments" else None
+                if not returned or call is None or call.type != "call_expression" or parent not in self._callback_functions(call):
+                    return read
+                top = call
+                while True:
+                    outer = self._up(top)
+                    if outer is not None and outer.type in ("parenthesized_expression", "await_expression"):
+                        top = outer
+                    elif outer is not None and outer.type == "member_expression" and _field(outer, "object") == top \
+                            and self._up(outer) is not None and self._up(outer).type == "call_expression" \
+                            and _field(self._up(outer), "function") == outer:
+                        top = self._up(outer)
+                    else:
+                        return top
+        return read
+
+    def _forms_within(self, node: Any) -> list[Form]:
+        """The forms that stand inside `node` (by position: the forms are sorted once)."""
+        if self._form_starts is None:
+            ordered = sorted(self.forms, key=lambda form: form.node.start_byte)
+            self._form_starts = ([form.node.start_byte for form in ordered], ordered)
+        starts, ordered = self._form_starts
+        found = []
+        for form in ordered[bisect_left(starts, node.start_byte):]:
+            if form.node.start_byte >= node.end_byte:
+                break
+            if form.node.end_byte <= node.end_byte:
+                found.append(form)
+        return found
 
     def _sinks(self) -> None:
         for node in self._each():
@@ -1226,8 +1583,69 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                     kind = "send"
                 if kind is not None:
                     self.sinks.append(Sink(node, kind, name))
+                self.sinks.extend(self._request_sinks(node, function))
                 self.sinks.extend(self._pipeline_sinks(name, node))
                 self._nested(node, name)
+
+    def _http_client(self, call: Any) -> bool:
+        """Spec 5.3 item 2: whether `call` is a call of one of Node's HTTP clients (`https.request`, `http.get`, a name bound to the
+        module, an import of the member) or of a listed library the file imports or requires under its package name. A reading
+        added to the sinks (N1): the imports are read as `callee(strict=False)` reads them."""
+        function = _field(call, "function") if call.type == "call_expression" else None
+        name = self.callee(function, strict=False) if function is not None else None
+        if name is None:
+            return False
+        if name in JS_HTTP_SENDS:
+            return True
+        if name not in JS_HTTP_LIBRARIES:
+            return False
+        head = function
+        while head is not None and head.type in ("member_expression", "subscript_expression"):
+            head = _field(head, "object")
+        # an import or a `require` binds the head, or the package is required in place (`require("got").post(...)`)
+        return head is not None and (head.type == "call_expression" or textread.js_identifier(head) in self.imports)
+
+    def _socket_send(self, function: Any) -> bool:
+        """`NAME.send(X)` of a name the file binds to `new XMLHttpRequest()` or `new WebSocket(...)` (spec 5.3)."""
+        base = _field(function, "object")
+        if base is None or base.type != "identifier":
+            return False
+        for value in self._bound_values().get(textread.js_identifier(base), ())[:JS_BOUND_VALUES]:
+            self._tick()
+            constructor = _field(value, "constructor") if value.type == "new_expression" else None
+            if constructor is not None and textread.text(constructor) in ("XMLHttpRequest", "WebSocket"):
+                return True
+        return False
+
+    def _request_sinks(self, call: Any, function: Any) -> list[Sink]:
+        """The sinks spec 5.3 item 2 adds for one call: an HTTP client's call (the value in the URL, the options, a header or the
+        body), `.write(X)` and `.end(X)` of the object such a call returns (in place, or in a name bound to it: one binding), and
+        `.send(X)` of an `XMLHttpRequest` or a `WebSocket` held in a name."""
+        if function is None:
+            return []
+        self._tick()
+        if self._http_client(call):
+            held = self._forms_within(call)
+            if held and all(self._env_option(form.node, call) for form in held):
+                return []  # the environment is only an `env` option, which gives it to nothing: no send (1.34.0's reading, unchanged)
+            return [RequestSink(call, "send", self.callee(function, strict=False) or "")]
+        if function.type != "member_expression" or _field(function, "property") is None:
+            return []
+        method = textread.js_identifier(_field(function, "property"))
+        base = _field(function, "object")
+        if method in ("write", "end") and base is not None:
+            if base.type == "call_expression":
+                held = [base]
+            elif base.type == "identifier":
+                held = [value for value in self._bound_values().get(textread.js_identifier(base), ())[:JS_BOUND_VALUES]
+                        if value.type == "call_expression"]
+            else:
+                held = []
+            if any(self._http_client(value) for value in held):
+                return [Sink(call, "send", f"{self.callee(function, strict=False) or method}")]
+        elif method == "send" and self._socket_send(function):
+            return [Sink(call, "send", "send")]
+        return []
 
     def _piped_to(self, function: Any, call: Any) -> str | None:
         """What `STREAM.pipe(DESTINATION)` makes of the stream (N4, X4): see `_destination`; None for any other call, and for a pipe
@@ -1327,10 +1745,26 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         found = {self._destination(argument) for argument in textread.kids(_field(call, "arguments"))[1:]}
         return [Sink(call, kind, name) for kind in ("print", "write", "send") if kind in found]
 
-    def narrowing(self, form: Form, sink: Sink) -> str | None:  # noqa: ARG002
-        """JavaScript has no narrowing (spec 5.4 names `literal_filter` for the shell and `literal_key_guard` for Python)."""
+    def narrowing(self, form: Form, sink: Sink) -> str | None:
+        """JavaScript has no narrowing of its own (spec 5.4 names `literal_filter` for the shell and `literal_key_guard` for
+        Python). One link of spec 5.3 is narrowed out: a form that is the value of an `env` option of an HTTP client's call, which
+        gives the environment to nothing (the link only; any other sink of the form still links it, D108)."""
         self._tick()
+        if isinstance(sink, RequestSink) and self._within(form.node, sink.node) and self._env_option(form.node, sink.node):
+            return "request_env"
         return None
+
+    def _env_option(self, node: Any, call: Any) -> bool:
+        """Whether `node` is the value of an `env` option of `call`: the value of a pair keyed `env` of an object literal that is a
+        direct argument of `call`, and nothing else (an `env` key deeper in the arguments, or a form outside the call, is no option)."""
+        pair = self._up(node)
+        key = _field(pair, "key") if pair is not None and pair.type == "pair" else None
+        if key is None or _field(pair, "value") != node \
+                or (textread.js_string(key) if key.type == "string" else textread.js_identifier(key)) != "env":
+            return False
+        literal = self._up(pair)
+        arguments = self._up(literal) if literal is not None and literal.type == "object" else None
+        return arguments is not None and arguments.type == "arguments" and self._up(arguments) == call
 
     def _fetch_send(self, call: Any, name: str) -> bool:
         if name != "fetch":
@@ -1597,9 +2031,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         if self._streamed is None:  # one pass for every name: the identifiers that are the object of `.stdout` or `.stderr`
             self._streamed = {}
             for node in self._each():
-                if node.type == "identifier" and node.parent is not None and node.parent.type == "member_expression" \
-                        and _field(node.parent, "object") == node and _field(node.parent, "property") is not None:
-                    member = textread.js_identifier(_field(node.parent, "property"))
+                if node.type == "identifier" and self._up(node) is not None and self._up(node).type == "member_expression" \
+                        and _field(self._up(node), "object") == node and _field(self._up(node), "property") is not None:
+                    member = textread.js_identifier(_field(self._up(node), "property"))
                     if member in ("stdout", "stderr"):
                         self._streamed.setdefault(textread.js_identifier(node), []).append((node, False))
                     elif member in JS_EVENT_METHODS and textread.js_identifier(node) in ("stdout", "stderr"):
@@ -1608,9 +2042,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             self._tick()
             if binding.scope.unit_at(use.start_byte, use.end_byte) is None:
                 continue
-            stream = use if direct else use.parent
-            method = stream.parent if stream is not None else None
-            call = method.parent if method is not None else None
+            stream = use if direct else self._up(use)
+            method = self._up(stream) if stream is not None else None
+            call = self._up(method) if method is not None else None
             if stream is None or (not direct and (stream.type != "member_expression" or _field(stream, "object") != use
                                                   or textread.js_identifier(_field(stream, "property")) not in ("stdout", "stderr"))) \
                     or method is None or method.type != "member_expression" or _field(method, "object") != stream \
@@ -1675,14 +2109,14 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             if inner.type not in ("identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern") \
                     or textread.js_identifier(inner) != name:
                 continue
-            member = inner.parent
+            member = self._up(inner)
             if inner.type != "identifier" or member is None or member.type != "member_expression" or _field(member, "object") != inner \
                     or _field(member, "property") is None:
                 return False
             prop = textread.js_identifier(_field(member, "property"))
             if not direct and prop in ("pid", "exitCode", "killed", "signalCode", "connected"):
                 continue
-            read = member if direct else member.parent
+            read = member if direct else self._up(member)
             if not direct and prop not in ("stdout", "stderr"):
                 return False
             if direct and prop != "read":
@@ -1690,7 +2124,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             if not direct and (read is None or read.type != "member_expression" or _field(read, "object") != member
                                or _field(read, "property") is None or textread.js_identifier(_field(read, "property")) != "read"):
                 return False
-            call = read.parent
+            call = self._up(read)
             if call is None or call.type != "call_expression" or _field(call, "function") != read:
                 return False
         return True
@@ -1698,9 +2132,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
     def value_unused(self, form: Form) -> bool:
         """Whether nothing is done with the value of the call that is `form`: it stands alone as a statement, and it has no callback
         that takes its output (a callback the reader can read, whose parameters for the output are not given, takes none)."""
-        parent = form.node.parent
+        parent = self._up(form.node)
         while parent is not None and parent.type in ("await_expression", "parenthesized_expression"):
-            parent = parent.parent
+            parent = self._up(parent)
         if parent is None or parent.type != "expression_statement":
             return False
         function = _field(form.node, "function")
@@ -1711,35 +2145,44 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def bindings_of(self, form: Form) -> list[Binding]:
         self._tick()
-        unit = textread.unit_of("javascript", form.node)
+        unit = self._unit(form.node)
         found: list[Binding] = self._callback_bindings(form.node) if isinstance(form, CallForm) else []
         child = form.node
+        holder = unit.parent  # as in the Python reader: a fresh node object, read once
         passed = False  # the form went into a call that is neither a copy nor followed: an assignment above it proves nothing
-        for parent in textread.ancestors(form.node):
-            if parent is unit.parent:
+        for parent in self._ancestors(form.node):
+            if parent is holder:
                 break
             if parent.type in ("variable_declarator", "assignment_expression") and _field(parent, "value" if parent.type
                                                                                          == "variable_declarator" else "right") \
-                    is not None and textread.within(child, _field(parent, "value" if parent.type == "variable_declarator" else "right")):
+                    is not None and self._within(child, _field(parent, "value" if parent.type == "variable_declarator" else "right")):
                 target = _field(parent, "name") or _field(parent, "left")
                 for name in sorted(self.refs(target)) if target is not None else []:
                     tail = self.tail_after(unit)
                     found.append(Binding(name, unit, tail, "assign", passed))
                     found.extend(replace(binding, passed=passed) for binding in self.derived(name, tail))
+                    for call in self._receiver_calls(name) if len(tail) else []:  # `entries.forEach(([k, v]) => ...)` after it
+                        if tail.first_start <= call.start_byte and call.end_byte <= tail.last_end:
+                            found.extend(self._callback_params(call))
             elif parent.type == "for_in_statement" and _field(parent, "right") is not None \
-                    and textread.within(child, _field(parent, "right")):
+                    and self._within(child, _field(parent, "right")):
                 found.extend(self._loop(parent))
-            elif parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression":
-                followed = self._param(parent.parent, child)
+            elif parent.type == "arguments" and self._up(parent) is not None and self._up(parent).type == "call_expression":
+                followed = self._param(self._up(parent), child)
                 found.extend(followed)
-                function = _field(parent.parent, "function")
+                function = _field(self._up(parent), "function")
                 callee = (self.dotted(function) or "") if function is not None else ""
+                if callee == "Array.from" and textread.kids(parent)[:1] == [child]:
+                    found.extend(self._callback_params(self._up(parent)))
                 if not followed and callee not in JS_COPIES:
                     passed = True
+            elif parent.type == "call_expression" and child.type == "member_expression" and _field(parent, "function") == child:
+                found.extend(self._callback_params(parent))  # the form is the receiver of `.forEach(fn)`, `.reduce(fn, init)`, ...
             child = parent
         if isinstance(form, CallForm):  # the data events of a spawned process that is kept in a name
             for binding in [kept for kept in found if kept.kind == "assign" and not kept.passed]:
                 found.extend(self._handlers(binding))
+        self.bound[id(form)] = found
         return found
 
     def _loop(self, loop: Any) -> list[Binding]:
@@ -1781,12 +2224,12 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         for node in self._each():
             if node.type != "identifier":
                 continue
-            parent = node.parent
+            parent = self._up(node)
             if parent is None or (parent.type in ("variable_declarator", "for_in_statement") and _field(parent, "name") == node) \
                     or parent.type in ("formal_parameters", "function_declaration"):
                 continue
             if (parent.type in ("rest_pattern", "array_pattern", "object_pattern") or (
-                    parent.type == "assignment_pattern" and _field(parent, "left") == node)) and _in(node, ("formal_parameters",)):
+                    parent.type == "assignment_pattern" and _field(parent, "left") == node)) and self._in(node, ("formal_parameters",)):
                 continue  # a name a parameter pattern declares is no use of it
             shape = "named_variable" if parent.type in ("member_expression", "subscript_expression") \
                 and _field(parent, "object") == node and textread.js_identifier(node) not in self.value_names else None
@@ -1796,14 +2239,33 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
 # --- shell ---------------------------------------------------------------------------------------------------------------------
 
+# A shell fed its script on standard input (spec 5.2): the option walk of a shell runner. Short letters that take no value, the
+# letters that take the next word, the long options with and without a value; anything else is read as standard input (fail closed).
+_STDIN_FLAGS = frozenset("abefhiklmnprstuvxBCDEHILPTZ")
+_STDIN_VALUE_LETTERS = frozenset("oO")
+_STDIN_LONG_FLAGS = frozenset(("norc", "noprofile", "login", "posix", "restricted", "verbose", "debugger", "dump-strings",
+                               "dump-po-strings", "noediting", "nolineediting", "pretty-print", "no-rcs", "no-profile"))
+_STDIN_LONG_VALUES = frozenset(("rcfile", "init-file"))
+_STDIN_OPERANDS = frozenset(("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"))
+_HEREDOC_ESCAPE = re.compile(r"\\([$`\\\n])")  # what an unquoted heredoc resolves: `\$`, `` \` ``, `\\` and `\<newline>`
+_ECHO_OPTIONS = re.compile(r"-[neE]+")
+_PRINTF_PARTS = re.compile(r"(%%|%[sb])")
+
+
+def _has_expansion(node: Any) -> bool:
+    """Whether a double-quoted string holds an expansion or a substitution (anything but its text and escapes)."""
+    return any(kid.type not in ('"', "string_content", "escape_sequence") for kid in node.children)
+
+
 class ShellAdapter(_Metered, textlink.Adapter):
     """The bash tree (also zsh, ksh and `sh` text, and every fenced shell block, Makefile recipe and Dockerfile `RUN`)."""
 
     lang = "bash"
 
-    def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), streams: Streams = INHERITED) -> None:
+    def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), streams: Streams = INHERITED,
+                 aids: Aids | None = None) -> None:
         super().__init__(root)
-        self._meter, self._where = meter, path
+        self._meter, self._where, self._aids = meter, path, aids
         self.streams: dict[tuple[int, int], Streams] = {}  # `sh -c`, `bash -c`, `eval`: where the streams of the literal command go
         # where the output of a top-level command goes: `print` (the terminal), or `captured` or `discarded` when the text is a
         # literal command of a call whose stdout does not reach the terminal; and what the stderr of the text is
@@ -1813,8 +2275,14 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands read behind a name the reader cannot resolve (X2)
+        self.fresh: set[tuple[int, int]] = set()  # the nested commands that are scripts on a runner's standard input (1.35.0)
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._captured: dict[int, str] = {}
+        self._pipe_last: dict[int, Any] = {}
+        self._walk_cut = False
+        self.cut_runners: list[Any] = []  # the shell runners whose piped script lies past STAGE_WALK_MAX stages
+        self._refs_memo: dict[int, frozenset[str]] = {}  # spec 6: the names read and assigned under each node, found once
+        self._assigned_memo: dict[int, frozenset[str]] = {}
         self._routing: dict[int, tuple[dict[int, str], dict[int, tuple[str, str]]]] = {}
         self._call_sites: dict[str, list[Any]] | None = None  # E5: the commands that may call each name, found once
         self._call_unknown = False  # E5: a command whose name the reader cannot resolve stands in the text
@@ -1917,7 +2385,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             # E1 (add-only): the walk stops at an assignment (A3), and goes on past it only for the groups that read the name it
             # binds; a form whose output a redirect puts on fd 2 inside the substitution leaves the substitution, as before A3
             descriptor, leaves, bound = 1, False, None
-            for parent in textread.ancestors(form.node):
+            for parent in self._ancestors(form.node):
                 kind = parent.type
                 if kind == "function_definition":  # A5: what the definition redirects is what its body writes, at every call
                     carried += [sink for kid in parent.children if kid.type == "file_redirect"
@@ -2001,7 +2469,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             return
         for form in [form for form in self.forms if form.drop is None]:
             self._tick()
-            for parent in textread.ancestors(form.node):
+            for parent in self._ancestors(form.node):
                 if parent.type == "function_definition":
                     held = calls.get(textread.text(_field(parent, "name")) if _field(parent, "name") is not None else "", {})
                     have = {sink.kind for sink in at.get((form.node.start_byte, form.node.end_byte), [])}
@@ -2028,7 +2496,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         its plain name and by the name a wrapper runs (`command f`, `exec f`, `sudo f`, ...), a word of what `eval` or a shell
         runner is given counts as a call of that name, and a command whose name the reader cannot resolve (`$x`, `"$(...)"`) may
         be any function, so none is proven dropped."""
-        function = next((parent for parent in textread.ancestors(node) if parent.type == "function_definition"), None)
+        function = next((parent for parent in self._ancestors(node) if parent.type == "function_definition"), None)
         name = _field(function, "name") if function is not None else None
         if name is None:
             return False
@@ -2053,7 +2521,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             return True
         for call in self._call_sites.get(textread.text(name), ()):
             self._tick()
-            if any(parent.type == "function_definition" for parent in textread.ancestors(call)):
+            if any(parent.type == "function_definition" for parent in self._ancestors(call)):
                 return True
             if self._state(call, 2) not in ("stderr", "null"):
                 return True
@@ -2085,6 +2553,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
             literal = " ".join(w for w in cmd.words if w is not None) if all(w is not None for w in cmd.words) else None
         if literal is not None:
             self._nest(node, literal, state)
+        else:  # spec 5.2: the script comes on standard input, from a literal producer or a literal process substitution
+            for script in self._script_texts(node, cmd, c_option):
+                self._nest(node, script, state, fresh=True)
         if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
         if self._net_terminal(state):  # N6: the text opened fd 1 on the network (`exec 1<>/dev/tcp/...`): the terminal is the peer
@@ -2093,17 +2564,268 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.sinks.append(Sink(node, "print", cmd.name))
         if cmd.name == "tee" and [w for w in cmd.words if w and not w.startswith("-")]:
             self.sinks.append(Sink(node, "write", "tee"))
-        if sends.is_send(textread.text(node)):
+        if self._is_send(node):
             self.sinks.append(Sink(node, "send", cmd.name))
 
-    def _nest(self, node: Any, literal: str, state: str, doubtful: bool = False) -> None:
+    def _nest(self, node: Any, literal: str, state: str, doubtful: bool = False, fresh: bool = False) -> None:
         """A literal command handed to a shell runner: it is read as a source of its own (one level), and where its stdout goes
-        into the shell (a substitution, a pipeline stage that is not the last) it is the whole call's stream, not the terminal's."""
+        into the shell (a substitution, a pipeline stage that is not the last) it is the whole call's stream, not the terminal's.
+        `fresh`: a script on the runner's standard input (spec 5.2), which 1.34.0 did not read (`fresh_nested_of`)."""
         self.nested.append((node, literal))
+        if fresh:
+            self.fresh.add((node.start_byte, node.end_byte))
         if doubtful:
             self.doubtful.add((node.start_byte, node.end_byte))
         if state in ("captured", "piped"):
             self.streams[(node.start_byte, node.end_byte)] = Streams("captured", self._err)
+
+    # -- spec 5.2: a shell fed its script on standard input
+    def _script_texts(self, node: Any, cmd: Cmd, c_option: int | None) -> list[str]:
+        """The literal scripts a command hands to a shell that the reader can read (spec 5.2), each read one level as `sh -c` is: the
+        text of a heredoc or a here-string on a shell runner, the literal output of the producer piped into it, a literal process
+        substitution it or `source` is given, and the literal output of the `$(P)` of `eval "$(P)"` and `sh -c "$(P)"`. A script that
+        is not literal (a file, `curl -s URL`, a variable) is not read here and not claimed."""
+        self._tick()
+        name = cmd.name
+        if name == "eval":
+            return self._substituted(cmd.args[0], True) if len(cmd.args) == 1 else []
+        if name in ("source", "."):
+            return self._process_texts(cmd.args[0]) if cmd.args else []
+        if name not in SHELL_COMMAND_RUNNERS:
+            return []
+        if c_option is not None:  # `-c "$(P)"`
+            return self._substituted(cmd.args[c_option + 1], False) if c_option + 1 < len(cmd.args) else []
+        kind, index = self._stdin_walk(cmd.words, cmd.args)
+        if kind == "operand":
+            return self._process_texts(cmd.args[index]) if index < len(cmd.args) else []
+        redirect = self._stdin_redirect(node)
+        if redirect is not None:
+            text = self._redirect_text(redirect)
+            return [] if text is None else [text]
+        self._walk_cut = False
+        previous = self._previous_stage(node)
+        found = self._produced(previous) if previous is not None else []
+        if self._walk_cut:  # the walk back stopped at STAGE_WALK_MAX: the script is unknown, reported (U) at the runner
+            self.cut_runners.append(node)
+        return found
+
+    @staticmethod
+    def _stdin_walk(words: list[str | None], args: list[Any]) -> tuple[str, int]:
+        """`("stdin", index)` when the runner reads its script from standard input, `("operand", index)` when the first operand
+        (the script file or a process substitution) is at `index`: the options are walked as the shell walks them, an option that
+        is not known or a word that cannot be resolved before the operands reads standard input (spec 5.2)."""
+        index, count, positional = 0, len(words), False
+        while index < count:
+            word = words[index]
+            if word is None:
+                if args[index].type == "process_substitution":
+                    break
+                return "stdin", index
+            if word == "--":
+                index += 1
+                break
+            if word == "-" or len(word) < 2 or word[0] not in "-+":
+                break
+            if word.startswith("--"):
+                option, equals, _value = word[2:].partition("=")
+                if option in _STDIN_LONG_VALUES:
+                    index += 1 if equals else 2
+                elif option in _STDIN_LONG_FLAGS:
+                    index += 1
+                else:
+                    return "stdin", index
+                continue
+            needs = 0
+            for letter in word[1:]:
+                if letter in _STDIN_VALUE_LETTERS:
+                    needs += 1
+                elif letter in _STDIN_FLAGS:
+                    positional = positional or (letter == "s" and word[0] == "-")
+                else:
+                    return "stdin", index
+            index += 1 + needs
+        if positional or index >= count:
+            return "stdin", index
+        if words[index] in _STDIN_OPERANDS:
+            return "stdin", index
+        return "operand", index
+
+    def _stdin_redirect(self, node: Any) -> Any | None:
+        """The redirect that decides what the command reads on standard input: the last of its heredocs, here-strings and `<` files
+        (a `<` file is data, so its node stands for "not literal"). A heredoc is attached to the statement that holds the command
+        (the tree puts it on the `redirected_statement`, on the last stage when the body is a pipeline)."""
+        found = [kid for kid in node.children if kid.type in ("herestring_redirect", "file_redirect")]
+        parent = self._up(node)
+        if parent is not None and parent.type == "pipeline":
+            holder = self._up(parent)
+            stages = [kid for kid in parent.children if kid.is_named]
+            if holder is not None and holder.type == "redirected_statement" and stages and stages[-1].id == node.id:
+                found += [kid for kid in holder.children if kid.type in ("heredoc_redirect", "file_redirect")]
+        elif parent is not None and parent.type == "redirected_statement":
+            found += [kid for kid in parent.children if kid.type in ("heredoc_redirect", "file_redirect")]
+        chosen = None
+        for kid in sorted(found, key=lambda each: each.start_byte):
+            if kid.type == "file_redirect":
+                match = re.match(r"\s*(\d*)\s*<(?!<)", textread.text(kid))
+                if match is None or match.group(1) not in ("", "0"):
+                    continue  # an output redirect, or an input redirect of another descriptor
+            elif any(sub.type == "file_descriptor" and textread.text(sub) != "0" for sub in kid.children):
+                continue
+            chosen = kid
+        return chosen
+
+    def _redirect_text(self, redirect: Any) -> str | None:
+        """The text a heredoc or a here-string gives (spec 5.2); None for a `<` file or a form the reader cannot take."""
+        if redirect.type == "heredoc_redirect":
+            body = next((kid for kid in redirect.children if kid.type == "heredoc_body"), None)
+            start = next((kid for kid in redirect.children if kid.type == "heredoc_start"), None)
+            if start is None:
+                return None
+            text = textread.text(body) if body is not None else ""
+            if any(kid.type == "<<-" for kid in redirect.children):  # `<<-` strips the leading tabs of every line
+                text = "\n".join(line.lstrip("\t") for line in text.split("\n"))
+            if any(letter in textread.text(start) for letter in "'\"\\"):
+                return text  # a quoted delimiter: as written
+            return _HEREDOC_ESCAPE.sub(lambda match: "" if match.group(1) == "\n" else match.group(1), text)
+        if redirect.type == "herestring_redirect":
+            words = [kid for kid in redirect.children if kid.is_named and kid.type != "file_descriptor"]
+            if len(words) != 1:
+                return None
+            word = words[0]
+            if word.type == "string" and _has_expansion(word):
+                parts = ["" if kid.type == '"' else textread._dq_unescape(textread.text(kid)) if kid.type in ("string_content", "escape_sequence")
+                         else textread.text(kid) for kid in word.children]
+                return "".join(parts) + "\n"
+            value = textread.sh_value(word)
+            return (textread.text(word) if value is None else value) + "\n"
+        return None
+
+    def _previous_stage(self, node: Any) -> Any | None:
+        """The stage that feeds the standard input of `node` through a pipe: the stage before it in its pipeline, and, for the first
+        stage the tree puts after a heredoc (`cat <<EOF | bash`), the command that holds the heredoc."""
+        current = node
+        for _ in range(STAGE_WALK_MAX):
+            self._tick()
+            parent = self._up(current)
+            if parent is None:
+                return None
+            if parent.type == "pipeline":
+                stages = [kid for kid in parent.children if kid.is_named]
+                position = next((i for i, kid in enumerate(stages) if kid.id == current.id), 0)
+                if position > 0:
+                    return self._last_stage(stages[position - 1])
+                current = parent
+                continue
+            if parent.type == "heredoc_redirect" and self._up(parent) is not None and self._up(parent).type == "redirected_statement":
+                body = self._up(parent).child_by_field_name("body")
+                return None if body is None else self._last_stage(body)
+            return None
+        self._walk_cut = True
+        return None
+
+    @staticmethod
+    def _last_stage(stage: Any) -> Any:
+        while stage.type == "pipeline":
+            named = [kid for kid in stage.children if kid.is_named]
+            if not named:
+                break
+            stage = named[-1]
+        return stage
+
+    def _produced(self, stage: Any, depth: int = 0) -> list[str]:
+        """The literal text a stage writes to standard output (spec 5.2): `echo` and `printf` of literal words, `cat` of a heredoc or a
+        here-string (or of the literal stage before it). Alternatives are given where `echo` of a backslash differs between shells
+        (bash keeps it, dash resolves it): both are read. An empty list is a text the reader does not know."""
+        self._tick()
+        if depth >= STAGE_WALK_MAX:  # a chain of `cat -` stages is followed this far, then the text is not known (U)
+            self._walk_cut = True
+            return []
+        stage = self._last_stage(stage)
+        command = stage
+        if stage.type == "redirected_statement":
+            command = stage.child_by_field_name("body")
+            for kid in stage.children:
+                if kid.type == "file_redirect" and not re.match(r"\s*2\s*>", textread.text(kid)):
+                    return []  # the output of the command goes elsewhere
+            if command is None:
+                return []
+            command = self._last_stage(command)
+        if command.type != "command":
+            return []
+        cmd = self.command(command)
+        if cmd is None or cmd.unknown or cmd.name is None or any(word is None for word in cmd.words):
+            return []
+        words: list[str] = [word for word in cmd.words if word is not None]
+        if cmd.name == "echo":
+            newline = True
+            while words and _ECHO_OPTIONS.fullmatch(words[0]):
+                newline = newline and "n" not in words[0]
+                escapes = "e" in words[0] and not words[0].endswith("E")
+                words = words[1:]
+                if escapes:
+                    return [textread.ansi_c(" ".join(words)) + ("\n" if newline else "")]
+            text = " ".join(words) + ("\n" if newline else "")
+            return [text, textread.ansi_c(text)] if "\\" in text else [text]
+        if cmd.name == "printf":
+            if words and words[0] == "--":
+                words = words[1:]
+            return [] if not words or words[0].startswith("-") else self._printf(words[0], words[1:])
+        if cmd.name == "cat" and all(word == "-" for word in words):
+            redirect = self._stdin_redirect(command)
+            if redirect is not None:
+                text = self._redirect_text(redirect)
+                return [] if text is None else [text]
+            previous = self._previous_stage(command)
+            return self._produced(previous, depth + 1) if previous is not None else []
+        return []
+
+    @staticmethod
+    def _printf(format_: str, arguments: list[str]) -> list[str]:
+        """The output of `printf` whose format holds only literal text, `%%`, `%s` and `%b` (no other conversion is literal)."""
+        parts = _PRINTF_PARTS.split(format_)
+        if any("%" in part for part in parts[::2]):
+            return []
+        slots = sum(1 for part in parts[1::2] if part != "%%")
+        rounds = 1 if slots == 0 else max(1, -(-len(arguments) // slots))
+        out, taken = [], 0
+        for _ in range(rounds):
+            for position, part in enumerate(parts):
+                if position % 2 == 0:
+                    out.append(textread.ansi_c(part))
+                elif part == "%%":
+                    out.append("%")
+                else:
+                    value = arguments[taken] if taken < len(arguments) else ""
+                    taken += 1
+                    out.append(value if part == "%s" else textread.ansi_c(value))
+        return ["".join(out)]
+
+    def _substituted(self, argument: Any, split: bool) -> list[str]:
+        """The literal output of the `$(P)` that is the whole of an argument: `"$(P)"`, or `$(P)` (as `eval` joins its words)."""
+        substitution = argument
+        if argument.type == "string":
+            inner = [kid for kid in argument.children if kid.type != '"']
+            if len(inner) != 1:
+                return []
+            substitution = inner[0]
+        elif not split:
+            return []
+        if substitution.type != "command_substitution":
+            return []
+        stages = [kid for kid in substitution.children if kid.is_named]
+        if len(stages) != 1:
+            return []
+        out = [text.rstrip("\n") for text in self._produced(stages[0])]
+        if argument.type != "string":
+            out = [" ".join(text.split()) for text in out]
+        return out
+
+    def _process_texts(self, argument: Any) -> list[str]:
+        """The literal output of a process substitution `<(P)` (spec 5.2); any other command is remote or unknown text."""
+        if argument.type != "process_substitution" or not textread.text(argument).startswith("<("):
+            return []
+        stages = [kid for kid in argument.children if kid.is_named]
+        return self._produced(stages[0]) if len(stages) == 1 else []
 
     def _opaque(self, node: Any, cmd: Cmd) -> None:
         """A command whose name the reader cannot resolve: behind a wrapper option it does not know (`sudo --zzz ...`, r0:F2), or
@@ -2135,6 +2857,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.forms.append(Form(node, "whole", None, "an environment read behind a name the scanner cannot resolve", uncertain=True))
         if literal is not None:
             self._nest(node, literal, state, doubtful=True)
+        else:
+            for index, word in enumerate(words):  # a runner behind a name or an option the reader does not know (spec 5.2, fail closed)
+                if word is not None and textread.base_name(word) in SHELL_COMMAND_RUNNERS:
+                    rest = Cmd(node, textread.base_name(word), cmd.args[index + 1:], words[index + 1:], cmd.wrapper)
+                    for script in self._script_texts(node, rest, None):
+                        self._nest(node, script, state, doubtful=True, fresh=True)
+                    break
         names = {textread.base_name(w) for w in words if w is not None and not w.startswith("-")}
         if state == "print" or (state == "stderr" and self._err == "print") or names & SHELL_PRINT:
             self.sinks.append(DoubtfulSink(node, "print", cmd.wrapper))
@@ -2142,7 +2871,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self.sinks.append(DoubtfulSink(node, "write", "tee"))
         if self._net_terminal(state):  # A7: the same reading as for a command whose name is known
             self.sinks.append(Sink(node, "send", cmd.wrapper))
-        if sends.is_send(textread.text(node)):
+        if self._is_send(node):
             self.sinks.append(Sink(node, "send", cmd.wrapper))
 
     def _net_terminal(self, state: str) -> bool:
@@ -2186,7 +2915,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         """The sink a redirect makes (spec 3.2, section 25): a write when it opens a file or copies onto a descriptor of 3 or more
         (X1), a send when it opens `/dev/tcp` or `/dev/udp` or copies onto a descriptor the text opened there. A copy onto fd 1 or 2
         and a redirect to `/dev/null` are no sink."""
-        holder = self._holder.get(node.id) or node.parent
+        holder = self._holder.get(node.id) or self._up(node)
         kind, tag = self._routes(holder)[1].get(node.id, ("", "")) if holder is not None else ("", "")
         if tag == "net":
             if kind == "open":
@@ -2266,11 +2995,14 @@ class ShellAdapter(_Metered, textlink.Adapter):
         is what `2>&1` makes of it, a pipe does not take it, and only the outermost route of descriptor 2 decides where it ends.
         `descriptor` 2 walks the stderr of `node` instead (E5: where a call sends the stderr of the function it calls)."""
         child = node
-        for parent in textread.ancestors(node):
+        for parent in self._ancestors(node):
             kind = parent.type
             if kind == "pipeline" and descriptor == 1:
-                stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
-                if stages and stages[-1] != child:
+                if parent.id not in self._pipe_last:  # the last stage of a pipeline, found once (a long pipeline is asked about at each stage)
+                    stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
+                    self._pipe_last[parent.id] = stages[-1] if stages else None
+                last = self._pipe_last[parent.id]
+                if last is not None and last != child:
                     return "piped"
             elif kind in ("redirected_statement", "function_definition") and _field(parent, "body") == child:
                 where = self._routes(parent)[0][descriptor]  # where the descriptor ends once the redirects are applied
@@ -2293,7 +3025,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         return self._top if descriptor == 1 else "stderr"
 
     def _names(self, node: Any) -> None:
-        for parent in textread.ancestors(node):
+        for parent in self._ancestors(node):
             if parent.type == "for_statement":
                 variable = _field(parent, "variable")
                 if variable is not None:
@@ -2317,29 +3049,31 @@ class ShellAdapter(_Metered, textlink.Adapter):
                         self.forms.append(Form(inner, "whole", None, "the environment read by each key"))
 
     def refs_in(self, node: Any) -> frozenset[str]:
-        return frozenset(textread.text(n) for n in self._walk(node) if n.type == "variable_name")
+        return self._fold(node, self._refs_memo, lambda n: frozenset((textread.text(n),)) if n.type == "variable_name" else frozenset())
+
+    def _assigns(self, inner: Any) -> frozenset[str]:
+        """The names the node itself assigns (not the ones under it)."""
+        if inner.type == "variable_assignment" and _field(inner, "name") is not None:
+            return frozenset((textread.text(_field(inner, "name")),))
+        if inner.type == "for_statement" and _field(inner, "variable") is not None:
+            return frozenset((textread.text(_field(inner, "variable")),))
+        if inner.type == "command":
+            cmd = self.command(inner)
+            if cmd is not None and cmd.name == "read":
+                return frozenset(w for w in cmd.words if w and not w.startswith("-"))
+        return frozenset()
 
     def assigned_in(self, node: Any) -> frozenset[str]:
-        names: set[str] = set()
-        for inner in self._walk(node):
-            if inner.type == "variable_assignment" and _field(inner, "name") is not None:
-                names.add(textread.text(_field(inner, "name")))
-            elif inner.type == "for_statement" and _field(inner, "variable") is not None:
-                names.add(textread.text(_field(inner, "variable")))
-            elif inner.type == "command":
-                cmd = self.command(inner)
-                if cmd is not None and cmd.name == "read":
-                    names |= {w for w in cmd.words if w and not w.startswith("-")}
-        return frozenset(names)
+        return self._fold(node, self._assigned_memo, self._assigns)
 
     def bindings_of(self, form: Form) -> list[Binding]:
         self._tick()
-        unit = textread.unit_of("bash", form.node)
+        unit = self._unit(form.node)
         found: list[Binding] = []
         child = form.node
-        for parent in textread.ancestors(form.node):
-            if parent == unit.parent:  # the list that holds the unit: a group, a loop body or a branch is left for the statement that holds it
-                outer = textread.unit_of("bash", parent) if parent.type != "program" else parent
+        for parent in self._ancestors(form.node):
+            if parent == self._up(unit):  # the list that holds the unit: a group, a loop body or a branch is left for the statement that holds it
+                outer = self._unit(parent) if parent.type != "program" else parent
                 if outer == parent or outer.type == "function_definition":  # (N5), but never into the function that holds a body
                     break
                 unit = outer
@@ -2387,13 +3121,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
     def _index_uses(self) -> dict[str, list[tuple[Any, str | None]]]:
         found: dict[str, list[tuple[Any, str | None]]] = {}
         for node in self._each():
-            if node.type == "variable_name" and node.parent is not None and node.parent.type in ("simple_expansion", "expansion"):
+            if node.type == "variable_name" and self._up(node) is not None and self._up(node).type in ("simple_expansion", "expansion"):
                 found.setdefault(textread.text(node), []).append((node, None))
         return found
 
     def filtered(self, form: Form) -> bool:
         """Whether a filter stands after the form in its pipeline (a send of part of the environment, spec 5.7)."""
-        pipeline = form.node.parent
+        pipeline = self._up(form.node)
         if pipeline is None or pipeline.type != "pipeline":
             return False
         stages = [kid for kid in textread.kids(pipeline) if kid.type != "|"]
@@ -2405,7 +3139,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         the closed list of options, and the filter is the sink. Never when a function, alias or `PATH` change of the package may
         replace the filter."""
         self._tick()
-        pipeline = form.node.parent
+        pipeline = self._up(form.node)
         if pipeline is None or pipeline.type != "pipeline":
             return None
         stages = [kid for kid in textread.kids(pipeline) if kid.type != "|"]
@@ -2418,7 +3152,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             # a line keeper on the way that the reader counts as a print (`head`, `tail`, `cat`) prints into the pipe, not out:
             # its words are on the closed list (`_keep_lines`), so it has no redirect or file of its own
             piped_print = sink.kind == "print" and sink.node.id in middle
-            if piped_print or not any(node.id in on_the_way for node in (sink.node, *textread.ancestors(sink.node))):
+            if piped_print or not any(node.id in on_the_way for node in (sink.node, *self._ancestors(sink.node))):
                 return drop("quiet_stage")
         if stages.index(form.node) != len(stages) - 2 or stages[-1] != sink.node:
             return None
@@ -2485,7 +3219,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         pipeline, and no redirect of the statement that holds it takes the stdout elsewhere."""
         self._tick()
         child = form.node
-        for parent in textread.ancestors(form.node):
+        for parent in self._ancestors(form.node):
             if parent.type == "pipeline":
                 stages = [kid for kid in textread.kids(parent) if kid.type != "|"]
                 if child in stages and self._narrowed_by(stages[stages.index(child) + 1:]) and drop("literal_filter"):
@@ -2500,7 +3234,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         its stdout in the stderr (`env >&2`, `env 1>&2`, `env > /dev/stderr`). A literal filter after it narrows the stdout only."""
         self._tick()
         child = form.node
-        for parent in textread.ancestors(form.node):
+        for parent in self._ancestors(form.node):
             if parent.type == "redirected_statement" and _field(parent, "body") == child:
                 where = self._routes(parent)[0][1]
                 if where != "out":
@@ -2529,6 +3263,11 @@ _FLOOR_FORMS = {
     # a line too long for a tree (textmap.LINE_MAX), whatever its language: the whole forms of the three languages, loosely
     "long": re.compile(r"\b(?:environ(?!\s*(?:\[|\.\s*(?:get|setdefault|pop|update|__getitem__)\b))|process\.env\b(?!\s*(?:\.\s*\w|\[)))"
                        r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
+    # the same forms for a reading 1.35.0 added (`Source.exact_floor`: a make file read whole, a JSON command string): `environ` is
+    # the name (`os.environ`, `environb`, `/proc/self/environ`), never the start of a word of prose ("environment", "environments")
+    "exact": re.compile(r"\b(?:environb?(?!\w)(?!\s*(?:\[|\.\s*(?:get|setdefault|pop|update|__getitem__)\b))"
+                        r"|process\.env\b(?!\s*(?:\.\s*\w|\[)))"
+                        r"|(?:^|[;&|({`]\s*|\$\(\s*)(?:env|printenv)(?:\s+-\S+)*\s*(?:[|>;)&]|$)"),
 }
 _FLOOR_JOIN = {"powershell": "`", "batch": "^", "ruby": "\\", "shell": "\\"}
 # Shell text that may replace the filter a pipeline names (X11), each read as "every filter may be something else here": a function
@@ -2595,7 +3334,8 @@ def _floor(source: textmap.Source, outer: int | None = None, rows: tuple[int, in
     occurrence, reason `Us` with a send on it, otherwise `U`. `rows` is the error region of a tree (spec 3.5): only those rows
     (and the rows their last line continues) are read, with the loose pattern of every language; `every` is the cleaned rows of
     the text when the caller has them. Each row weighs its characters on the scan's meter (r1:F1)."""
-    pattern = _FLOOR_FORMS.get("long" if rows is not None else source.kind)
+    key = "long" if rows is not None else source.kind
+    pattern = _FLOOR_FORMS.get("exact" if key == "long" and source.exact_floor else key)
     if pattern is None:
         return
     join = _FLOOR_JOIN.get(source.kind, "\\")
@@ -2649,11 +3389,12 @@ def _stage(meter: Any) -> Iterator[None]:
 
 def _adapter(source: textmap.Source, meter: Any, shadowed: frozenset[str], streams: Streams = INHERITED) -> textlink.Adapter:
     root = source.root
+    aids = aids_of(source, meter)
     if source.lang == "python":
-        return PythonAdapter(root, meter, source.path)
+        return PythonAdapter(root, meter, source.path, aids)
     if source.lang == "bash":
-        return ShellAdapter(root, meter, source.path, shadowed, streams)
-    return JavaScriptAdapter(root, meter, source.path)
+        return ShellAdapter(root, meter, source.path, shadowed, streams, aids)
+    return JavaScriptAdapter(root, meter, source.path, aids)
 
 
 def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, shadowed: frozenset[str], depth: int) -> dict[
@@ -2672,7 +3413,8 @@ def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, sha
         streams = getattr(adapter, "streams", {}).get(key, INHERITED)
         if streams == INHERITED or key in held:
             continue
-        inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True)
+        inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter, via="process", nested=True,
+                               exact_floor=source.exact_floor)
         held[key] = (inner, streams)
         if streams.stdout == "captured" or streams.stderr == "captured":
             reading = _adapter(inner, meter, shadowed, streams)
@@ -2687,6 +3429,42 @@ def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, sha
             elif whole:
                 adapter.forms.append(Form(node, "whole", None, whole[0].why, uncertain=doubtful))
     return held
+
+
+def _callback_only(adapter: textlink.Adapter, form: Form, undropped: dict[str, bool]) -> bool:
+    """Decision 12 (`CALLBACK_UNPROVEN_REPORTED` off): whether only the callback reading of 1.35.0 makes the unproven `form` so: a
+    read by key that only a callback's keys make (1.34.0 has no such form), or a form with a callback's bindings whose other
+    bindings, read by the shared classifier unchanged, resolve it. A form with another binding the classifier leaves unproven, or
+    with a callback's bindings only (1.34.0 reported it: "not bound to a name"), keeps its occurrence."""
+    if id(form) in getattr(adapter, "callback_forms", ()):
+        return True
+    bindings = getattr(adapter, "bound", {}).get(id(form), [])
+    others = [binding for binding in bindings if not binding.callback]
+    if not others or len(others) == len(bindings):
+        return False
+    reading = textlink.Resolution(form)
+    textlink._classify(adapter, others, reading, undropped)
+    return reading.resolved
+
+
+def _nested_sends(adapter: textlink.Adapter, source: textmap.Source, meter: Any, shadowed: frozenset[str], depth: int,
+                  returns: dict[tuple[int, int], tuple[textmap.Source, Streams]]) -> bool:
+    """Decision 12: whether a literal command the file hands to a process may send (a send sink in its reading), so that a send
+    in the file is one `_source` sees on its own tree or in a command string of it. Fails closed: a command read by line (no
+    tree) or deeper than `NESTED_DEPTH` (not read) counts as a send."""
+    for node, literal in getattr(adapter, "nested", []):
+        if depth >= NESTED_DEPTH:
+            return True
+        key = (node.start_byte, node.end_byte)
+        held = returns.get(key)
+        inner = held[0] if held is not None else textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter,
+                                                                via="process", nested=True, exact_floor=source.exact_floor)
+        if not inner.is_tree:
+            return True
+        reading = _adapter(inner, meter, shadowed, held[1] if held is not None else INHERITED)
+        if any(sink.kind == "send" for sink in reading.sinks) or _nested_sends(reading, inner, meter, shadowed, depth + 1, {}):
+            return True
+    return False
 
 
 def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holding: set[str], depth: int = 0,
@@ -2705,24 +3483,33 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
     adapter = _adapter(source, meter, shadowed, streams)
     if source._nested is None:
         source._nested = list(getattr(adapter, "nested", []))
+        source._fresh = frozenset(getattr(adapter, "fresh", ()))
     returns = _captured(adapter, source, meter, shadowed, depth)
     if adapter.sinks or any((node.start_byte, node.end_byte) not in returns for node, _literal in getattr(adapter, "nested", [])) \
             or source.root.has_error:
         holding.add(source.path)
     sends_here = any(sink.kind == "send" for sink in adapter.sinks)
     made: set[int] = set()  # the lines a form of the tree was reported at
+    undropped: dict[str, bool] = {}  # `_callback_only`: one answer for each name, as in `textlink.resolve`
+    nested_sends: bool | None = None  # `_nested_sends`, read the first time a drop asks for it
     for resolution in textlink.resolve(adapter):
         if meter is not None:
             meter.check(source.path)
         form = resolution.form
         if form.drop is not None:
             continue
-        unit = textread.unit_of(adapter.lang, form.node)
+        if not CALLBACK_UNPROVEN_REPORTED and not resolution.links and not resolution.resolved and not sends_here \
+                and _callback_only(adapter, form, undropped):
+            if nested_sends is None:
+                nested_sends = _nested_sends(adapter, source, meter, shadowed, depth, returns)
+            if not nested_sends:
+                continue  # decision 12: a callback whose values the reading cannot follow adds no occurrence
+        unit = adapter._unit(form.node)
         line = outer or source.line(form.node)
         text = header_text(unit)
         broken = unit.has_error or form.uncertain or doubt
         made.add(line)
-        sent = [link for link in resolution.links if link.sink.kind == "send"]
+        sent = [link for link in resolution.links if link.sink.kind == "send" and link.narrow != "request_env"]
         kept = [link for link in resolution.links if link.sink.kind != "send" and link.narrow is None]
         if sent:
             part = isinstance(adapter, ShellAdapter) and adapter.filtered(form)
@@ -2735,7 +3522,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             # spec 4, "Evidence": "Prints every environment variable:" or "Writes every environment variable to FILE:"
             words = "Prints every environment variable" if sink.kind == "print" else "Writes every environment variable to a file"
             yield Occurrence(source.path, line, "U" if broken or doubtful else "E1", sink.kind, text, f"{words} ({form.why}):")
-        elif resolution.links or resolution.resolved:
+        elif any(link.narrow != "request_env" for link in resolution.links) or resolution.resolved:
             continue  # every link narrowed by a literal filter or key guard, or nothing is left to prove
         elif returned or (streams.stderr == "captured" and isinstance(adapter, ShellAdapter) and adapter.reaches_stderr(form)):
             continue  # the text of a call that returns its output: the call is the form of the outer tree, which links it
@@ -2746,6 +3533,10 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
                 "Reads the whole environment; the scanner cannot prove where it goes"
             yield Occurrence(source.path, line, "Us" if sends_here else "U", "", text,
                              f"{opening} ({form.why}): " + "; ".join(resolution.reasons))
+    for node in getattr(adapter, "cut_runners", ()):
+        holding.add(source.path)
+        yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(adapter._unit(node)),
+                         "The script on its standard input comes through more pipeline stages than the reader follows:")
     if source.root.has_error:  # spec 3.5: an error region has no tree to read, so the floor reads its lines
         seen = set(made)
         every = source.lines()  # once for the source, not for each error node (r1:F1)
@@ -2759,11 +3550,11 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
             key = (node.start_byte, node.end_byte)
             held = returns.get(key)
             inner = held[0] if held is not None else textmap.Source(source.path, "bash", "bash", literal, source.line(node), meter,
-                                                                    via="process", nested=True)
+                                                                    via="process", nested=True, exact_floor=source.exact_floor)
             yield from _source(inner, meter, shadowed, holding, depth + 1, source.line(node), held[1] if held is not None else INHERITED,
                                doubt or key in getattr(adapter, "doubtful", ()))
         else:  # a command inside a command is read one level deep only: what lies deeper is reported, never passed (spec 3.4)
-            yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(textread.unit_of(adapter.lang, node)),
+            yield Occurrence(source.path, outer or source.line(node), "U", "", header_text(adapter._unit(node)),
                              "A literal command inside a literal command is not read:")
 
 
@@ -2781,8 +3572,15 @@ def occurrences(package: Any) -> list[Occurrence]:
     best: dict[tuple[str, int, str], Occurrence] = {}
     holding: set[str] = set()
     for source in sources:
+        produced: list[Occurrence] = []
         with _stage(package.meter):
-            produced = list(_source(source, package.meter, shadowed, holding))
+            try:
+                for occurrence in _source(source, package.meter, shadowed, holding):
+                    produced.append(occurrence)
+            except RecursionError:  # a nesting the interpreter cannot follow: what the reader did not reach is unknown (U), not a crash
+                holding.add(source.path)
+                produced.append(Occurrence(source.path, source.first_line, "U", "", "(nesting too deep to read)",
+                                           "The text nests too deeply for the reader; the scanner cannot prove where the environment goes:"))
         for occurrence in produced:
             key = (occurrence.path, occurrence.line, occurrence.text)
             rank = _RANK["send" if occurrence.sink == "send" else occurrence.reason]
@@ -2806,5 +3604,14 @@ def nested_of(source: textmap.Source) -> list[tuple[Any, str]]:
     if not source.is_tree:
         return []
     if source._nested is None:
-        source._nested = list(getattr(_adapter(source, source.meter, frozenset()), "nested", []))
+        adapter = _adapter(source, source.meter, frozenset())
+        source._nested = list(getattr(adapter, "nested", []))
+        source._fresh = frozenset(getattr(adapter, "fresh", ()))
     return source._nested
+
+
+def fresh_nested_of(source: textmap.Source) -> frozenset[tuple[int, int]]:
+    """The `(start, end)` bytes of the literal commands of `nested_of(source)` that a 1.35.0 reading found: a script a shell reads
+    on its standard input (spec 5.2), for the readings decision 14 tells apart."""
+    nested_of(source)
+    return source._fresh or frozenset()

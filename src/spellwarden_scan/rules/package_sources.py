@@ -42,6 +42,19 @@ PYTHON_WORD = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|py)$")
 # `poetry export` and --framework in dotnet, `-i` is --install-dir in gem. The tools are `pip` (pip, pip3, pip3.12, `python -m pip`),
 # `uv-pip` (`uv pip`), `uv` (every other uv command and uvx), `pipx`, `poetry`, `npm`, `cargo`, `gem`, `dotnet` and `nuget` (r1:F3).
 _PIP_SOURCE = ("-i", "--index-url", "--extra-index-url", "-f", "--find-links")
+# 1.35.0 release census (decision 14): whether the readings 1.35.0 added report a command they cannot tie to a package tool. Those
+# readings are a make file read whole (a `*.mk` file, a make fence, the lines of a Makefile the lowering reads beyond the recipe
+# lines 1.34.0 read, `$(shell ...)` and `!=`), a JSON command string (a `package.json` script, an agent hook), the body of a
+# Dockerfile `RUN` here-document and a script a shell reads on its standard input (`Source.exact_floor`, `Source.fresh_rows`,
+# `environment.fresh_nested_of`). Off: there a finding needs a command word that is a package tool the rule knows (pip, uv, npm,
+# npx, pnpm, yarn, pipx, poetry, cargo, gem, go, dotnet, nuget, `python -m pip`, a `NAME=value` setting the rule lists); a command
+# word the scanner cannot resolve (`$(GO)`, `"$b"`, `$(NODE)`, `$PM`) with its options, and a form only the line-by-line floor of
+# such a reading finds, add none, as in 1.34.0, which did not read these places. A known tool with a value the scanner cannot
+# resolve (`pip install --extra-index-url $(PIP_INDEX)`) is still reported. In those readings the `{` of a `${NAME}` expansion (make's
+# `$(NAME)` as the lowering writes it) is no brace group, and the words after the package `npx` runs are that package's (`npx pnpm@8`
+# runs pnpm). A command word whose last path segment is literal is that command (`$(VENV)/bin/pip` is pip, review of af8fc16). Every
+# reading 1.34.0 had is unchanged. On: as 6edc6de.
+NEW_READING_UNRESOLVED_TOOL_REPORTED = False
 TOOL_SOURCE_FLAGS = {
     "pip": frozenset(_PIP_SOURCE), "uv-pip": frozenset((*_PIP_SOURCE, "--default-index", "--index")),
     # uv's help for every command that resolves packages (`uv add`, `sync`, `run`, `lock`, `build`, `export`, `tool install`, `tool run`
@@ -636,13 +649,14 @@ def _dash_in_group(pattern: str) -> bool:
     return False
 
 
-def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str | None] | None:
+def _glob_flag(tool: str, arg: Any, grouped: bool = True, alone: bool = False, new: bool = False) -> tuple[str, str, str | None] | None:
     """P5 (r0:F5), K9: a word that holds a glob or a brace group (`-{i,x}`, `-[i]`, `--ind{ex,ex-url}`, `-*i`, `{-i,x}`,
     `{--index-url=URL,x}`) can expand to a source or integrity flag of `tool`; the scanner cannot say which words it becomes, so it is read
     as such a flag with an unresolved value, toward U. Each alternative of a brace group is read as a word (an abbreviation or a grouped
     letter too, see `_variants`); a pattern with `*?[` is matched against the flags of the tool, as a whole or as an abbreviation of a long
     one. A part after a quote or an expansion is any text. None when no flag of the tool fits: `-{q,v}`, `-r*`, `--no-{cache-dir,deps}`
-    are no finding."""
+    are no finding. `new`: a reading 1.35.0 added (decision 14), where the `{` of a `${NAME}` expansion is no brace group either
+    (`-o ${DIR}/x-static`, make's `$(DIR)` as the lowering writes it)."""
     short, tool = tool, tool.split("/", 1)[0]  # `uv-pip/install`: the letters of that subcommand, the flags of the tool
     raw = textread.text(arg)
     pattern = re.split(r"[$`\"'\\]", raw, maxsplit=1)[0]
@@ -652,7 +666,15 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
             raw, pattern = plain, re.split(r"[$`\"'\\]", plain, maxsplit=1)[0]
     table = TOOL_SOURCE_FLAGS.get(tool, frozenset())
     flags = sorted((*table, *INTEGRITY_FLAGS), key=lambda flag: (flag in ANY_URL_ONLY if tool == "any" else False, flag))
-    if pattern != raw and "{" in raw and "-" in raw:  # C5: a brace group and a `-` in a word the scanner cannot read through (`$E{-q,-i}`,
+    braced = raw
+    while (shorter := re.sub(r"\$\{[^{}]*\}", "", braced)) != braced:
+        braced = shorter
+    named = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", "", raw)  # only plain `${NAME}`: `${X:-a-b}` may expand to a dash, read as 1.34.0 did
+    # spec 6: for a command of unresolved name, `-I${srcdir}/include` is a compiler's include flag (a capital letter is no source letter
+    # of any tool): the `{` of a `${name}` expansion is no brace group. Every other word with an expansion and a `-` stays read toward U.
+    include = alone and tool == "any" and re.fullmatch(r"-[A-Z]", pattern) is not None and "{" not in braced
+    grouped_text = named if new else raw
+    if pattern != raw and "{" in grouped_text and "-" in grouped_text and not include:  # C5: a brace group and a `-` in a word the scanner cannot read through (`$E{-q,-i}`,
         return "source", next(flag for flag in flags if flag not in ANY_URL_ONLY), None  # an expansion or a quote): a possible source flag
     if not _GLOB.search(pattern):
         return None
@@ -682,6 +704,58 @@ def _glob_flag(tool: str, arg: Any, grouped: bool = True) -> tuple[str, str, str
             if fnmatchcase(flag, word) or flag.startswith("--") and any(fnmatchcase(flag[:size], word) for size in range(3, len(flag))):
                 return "source", flag, None
     return ("source", found, None) if found is not None else None
+
+
+_NPX_PLAIN = frozenset(("--yes", "-y", "--no", "--no-install", "--ignore-existing", "--quiet", "-q", "--silent"))
+_NPX_VALUE = frozenset(("-p", "--package", "-c", "--call", "--registry", "--cache", "--userconfig", "--shell", "--node-options",
+                        "--prefix", "--loglevel"))
+
+
+def _npx_operand(words: list[str | None]) -> int | None:
+    """The index of the package `npx` runs (its first operand), when every word before it is an option of npx's that the scanner
+    knows; None when a word before it is unresolved or unknown (it may take the next word): every word is then read as npm's."""
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word is None:
+            return None
+        if not word.startswith("-"):
+            return index
+        name, equals, _value = word.partition("=")
+        if name in _NPX_VALUE:
+            index += 1 if equals else 2
+        elif name in _NPX_PLAIN and not equals:
+            index += 1
+        else:
+            return None
+    return None
+
+
+# M2 (review of af8fc16): the command a package that npx runs names when that is not its package name
+_PACKAGE_BINS = {"@pnpm/exe": "pnpm", "@yarnpkg/cli-dist": "yarn"}
+
+
+def _package_bin(spec: str) -> str:
+    """The command `npx` runs for the package `spec`: its name without a version (`pnpm@8` is pnpm) and a scoped package by the
+    command it is known to install (`@pnpm/exe@9` is pnpm); any other scoped package keeps its spelling (no package tool)."""
+    if spec.startswith("@"):
+        scope, _slash, rest = spec.partition("/")
+        package = scope + "/" + rest.split("@", 1)[0]
+        return _PACKAGE_BINS.get(package.lower(), package)
+    return textread.base_name(spec).split("@", 1)[0]
+
+
+def _literal_tail(node: Any) -> str | None:
+    """M1 (review of af8fc16): the command a word names whose directory holds an expansion and whose last path segment is literal
+    (`$(VENV)/bin/pip`, `"$VENV/bin/pip"`, `$(npm bin)/pnpm`): that segment, as `_spelled` reads the last segment of a path; None
+    for a word without a directory or with an expansion in its last segment (`$VENV/bin/$TOOL`)."""
+    if node is None:
+        return None
+    raw = textread.text(node).strip()
+    if "/" not in raw:
+        return None
+    tail = re.sub(r"[\\\"']", "", raw.rsplit("/", 1)[1])
+    return tail if re.fullmatch(r"[A-Za-z0-9_.+-]+", tail) else None
 
 
 def _spelled(cmd: textread.Cmd) -> list[str | None]:
@@ -749,12 +823,18 @@ def _loose_inner(tool: str, words: list[str | None], start: int) -> tuple[int, s
     return None
 
 
-def _fed(node: Any, resolve: textread.Resolver) -> bool:
+def _unit_of(source: textmap.Source, lang: str, node: Any) -> Any:
+    """`textread.unit_of` through the tree's one parent index and unit memo (spec 6)."""
+    aids = environment.aids_of(source)
+    return textread.unit_of(lang, node, aids.memo, aids.index)
+
+
+def _fed(node: Any, resolve: textread.Resolver, index: dict[int, Any] | None = None) -> bool:
     """Whether a command has input the scanner can see is there: a here-document, an `echo` before it, or a pipeline stage that is not
     the first."""
-    if _piped_content(node, resolve) is not None:
+    if _piped_content(node, resolve, index) is not None:
         return True
-    parent = node.parent
+    parent = textread.up(node, index)
     if parent is not None and parent.type == "pipeline":
         named = [kid for kid in parent.children if kid.is_named and kid.type != "comment"]
         return bool(named) and named[0].start_byte != node.start_byte
@@ -780,14 +860,14 @@ def _echoed(cmd: textread.Cmd) -> tuple[str, bool] | None:
     return " ".join(parts).replace("\\n", "\n"), hole
 
 
-def _piped_content(node: Any, resolve: textread.Resolver) -> tuple[str, bool] | None:
+def _piped_content(node: Any, resolve: textread.Resolver, index: dict[int, Any] | None = None) -> tuple[str, bool] | None:
     """`(text, hole)`: the text a `tee` command receives (its own here-document, the here-document of the pipeline it ends, or the
     output of an `echo` or `printf` just before it) and whether an unresolved word of that echo makes it incomplete; None when the
     input is something else."""
-    parent = node.parent
+    parent = textread.up(node, index)
     if parent is None:
         return None
-    here = parent if parent.type == "redirected_statement" else parent.parent if parent.type == "pipeline" else None
+    here = parent if parent.type == "redirected_statement" else textread.up(parent, index) if parent.type == "pipeline" else None
     if here is not None and here.type == "heredoc_redirect":
         return "\n".join(textread.text(c) for c in here.children if c.type == "heredoc_body"), False
     if here is not None and here.type == "redirected_statement":
@@ -815,6 +895,12 @@ class _Reader:
     def report(self, path: str, line: int, text: str, why: str) -> None:
         self.found.append(Occurrence(path, line, "U", "", text, f"Changes where packages install from ({why}):"))
 
+    @staticmethod
+    def new(source: textmap.Source, line: int) -> bool:
+        """Decision 14: whether `line` of `source` is read by a reading 1.35.0 added, where a command that names no package tool the
+        rule knows adds no finding (`NEW_READING_UNRESOLVED_TOOL_REPORTED`)."""
+        return not NEW_READING_UNRESOLVED_TOOL_REPORTED and (source.exact_floor or line - source.first_line in source.fresh_rows)
+
     # -- shell
     def shell(self, source: textmap.Source, nested_line: int | None = None) -> None:
         root = source.root
@@ -824,19 +910,23 @@ class _Reader:
                     and node.child_by_field_name("value") is not None:
                 assignments.append((node.end_byte, textread.text(node.child_by_field_name("name")), node.child_by_field_name("value")))
 
+        by_name: dict[str, list[tuple[int, Any]]] = {}  # the assignments of one name in order: a lookup reads those, not every assignment of the text
+        for end, held, node in assignments:
+            by_name.setdefault(held, []).append((end, node))
+
         def resolver(position: int) -> textread.Resolver:
             def value(name: str) -> str | None:
-                for end, held, node in reversed(assignments):
-                    if held == name and end <= position:
+                for end, node in reversed(by_name.get(name, ())):
+                    if end <= position:
                         return textread.sh_value(node)
                 return None
             return value
 
         headers: dict[int, str] = {}  # a unit's header text, once per unit: a statement holds many commands (review F2a)
-        units: dict = {}
+        aids = environment.aids_of(source)  # spec 6: one parent index and one unit memo for the tree
 
         def header(node: Any) -> str:
-            unit = textread.unit_of("bash", node, units)
+            unit = textread.unit_of("bash", node, aids.memo, aids.index)
             found = headers.get(unit.id)
             if found is None:
                 found = headers[unit.id] = environment.header_text(unit)
@@ -847,7 +937,7 @@ class _Reader:
             text = header(node) if node.type in ("command", "variable_assignment", "declaration_command") else ""
             if node.type == "variable_assignment":
                 name = textread.text(node.child_by_field_name("name")) if node.child_by_field_name("name") is not None else ""
-                parent = node.parent
+                parent = textread.up(node, aids.index)
                 if ENV_SOURCES.match(name) or name.upper() in ENV_INTEGRITY or name.upper() in ("GOFLAGS", *CONFIG_REDIRECTS):
                     held = node.child_by_field_name("value")  # `PIP_INDEX_URL=` has no value child: the empty word
                     value = textread.sh_value(held, resolver(node.start_byte)) if held is not None else ""
@@ -858,10 +948,12 @@ class _Reader:
                 self._command(source, node, line, text, resolver(node.start_byte))
             elif node.type == "redirected_statement":
                 self._write(source, node, line, resolver(node.start_byte))
+        fresh = environment.fresh_nested_of(source)
         for nested_node, literal in environment.nested_of(source):
             if nested_line is None:
                 inner = textmap.Source(source.path, "bash", "bash", literal, source.line(nested_node), source.meter, via="process",
-                                       nested=True)
+                                       nested=True, exact_floor=self.new(source, source.line(nested_node))
+                                       or (nested_node.start_byte, nested_node.end_byte) in fresh)
                 self.shell(inner, source.line(nested_node))
 
     def _command(self, source: textmap.Source, node: Any, line: int, text: str, resolve: textread.Resolver) -> None:
@@ -869,23 +961,36 @@ class _Reader:
         cmd = textread.shell_command(node, resolve)
         if cmd is None:
             return
+        new = self.new(source, line)  # decision 14: an unresolved command (`_opaque`) adds nothing in a reading 1.35.0 added
         if cmd.unknown:  # behind a wrapper option the code does not know: the first word that names a tool is read (r0:F2)
             for index, word in enumerate(cmd.words):
+                if word is None and new and len(cmd.args) == len(cmd.words):  # M1: `sudo -Z $(VENV)/bin/pip ...`
+                    word = _literal_tail(cmd.args[index])
                 if word is not None and not word.startswith("-"):
                     tail = textread.Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
                     if _tool(tail.name or "", tail.words) is not None:
                         cmd = tail
                         break
                     if tail.name in ("tee", "cp", "mv", "install"):  # `install` may be a word of an unresolved package tool: read both (X2)
-                        self._opaque(source, node, cmd, line, text, resolve, writes=False)
+                        if not new:
+                            self._opaque(source, node, cmd, line, text, resolve, writes=False)
                         cmd = tail
                         break
             else:
-                self._opaque(source, node, cmd, line, text, resolve)
+                if not new:
+                    self._opaque(source, node, cmd, line, text, resolve)
                 return
         if cmd.name is None:  # a name the scanner cannot resolve (`$PM install --registry URL`): the words after it are still read (X2)
-            self._opaque(source, node, cmd, line, text, resolve)
-            return
+            named = _literal_tail(cmd.head) if new else None  # M1: in a reading 1.35.0 added, `$(VENV)/bin/pip` is pip
+            if named is None:
+                if not new:
+                    self._opaque(source, node, cmd, line, text, resolve)
+                return
+            if named in textread.SHELL_WRAPPERS:  # `$(BIN)/env pip ...`: the wrapper is taken off as a runner's tail is (F6)
+                args = cmd.args if len(cmd.args) == len(cmd.words) else None
+                self._handed(source, [named, *cmd.words], [cmd.head, *args] if args is not None else None, 0, line, text)
+                return
+            cmd = textread.Cmd(node, named, cmd.args, cmd.words, cmd.wrapper, head=cmd.head)
         words, name = cmd.words, cmd.name
         if name == "tee":
             self._tee(source, node, cmd, line, text, resolve)
@@ -900,6 +1005,13 @@ class _Reader:
         if tool == "npm" and any(w in NEVER_READ for w in plain[:1]) and drop("never_read_subcommand"):
             return
         args = cmd.args if len(cmd.args) == len(words) else None
+        if new and name in ("npx", "pnpx") and (at := _npx_operand(words)) is not None:  # the words after the package it runs are its own
+            inner = _package_bin(words[at] or "")  # M2: `npx pnpm@8`, `npx @pnpm/exe` run pnpm
+            if _tool(inner, words[at + 1:]) is not None:  # unless it is a package tool: its words are read as a runner's tail (P2)
+                self._handed(source, [*words[:at], inner, *words[at + 1:]], args, at, line, text)
+                self._config(source, textread.Cmd(node, inner, cmd.args[at + 1:], words[at + 1:], cmd.wrapper),
+                             [w for w in words[at + 1:] if w is not None], line, text)
+            words, args, plain = words[:at], args[:at] if args is not None else None, [w for w in words[:at] if w is not None]
         self._tool_words(source, name, tool, words, args, line, text)
         self._config(source, cmd, plain, line, text)
 
@@ -948,6 +1060,8 @@ class _Reader:
         tail = words[at + 1:]
         tail_args = args[at + 1:] if args is not None else None
         word = words[at]
+        if word is None and args is not None and self.new(source, line):  # M1: `uv run $(VENV)/bin/pip install -i URL`
+            word = _literal_tail(args[at])
         if word is None:
             return
         name = textread.base_name(word)
@@ -993,7 +1107,7 @@ class _Reader:
             value = word.partition("=")[2] if word is not None else None
             why = _env_why(name, value, self.sources, self.accepted, True)
             if why is not None:
-                self.report(source.path, line, environment.header_text(textread.unit_of("bash", node)), why)
+                self.report(source.path, line, environment.header_text(_unit_of(source, "bash", node)), why)
 
     def _opaque(self, source: textmap.Source, node: Any, cmd: textread.Cmd, line: int, text: str, resolve: textread.Resolver, *,
                 writes: bool = True) -> None:
@@ -1006,7 +1120,7 @@ class _Reader:
         self._config(source, cmd, [w for w in words if w is not None], line, text)
         operands = [w for w in _spelled(cmd) if w is None or not w.startswith("-")]
         if writes and operands and operands[-1] is not None and _last_segment(operands[-1]).lower() in _DISTINCT \
-                and (len(operands) >= (3 if cmd.unknown else 2) or _fed(node, resolve)):
+                and (len(operands) >= (3 if cmd.unknown else 2) or _fed(node, resolve, environment.aids_of(source).index)):
             self.report(source.path, line, text, "package source set from a value the scanner cannot resolve")
 
     def _flags(self, source: textmap.Source, tool: str, words: list[str | None], line: int, text: str,
@@ -1016,6 +1130,10 @@ class _Reader:
         literal prefix may name a flag (`--registry=$R`, `-i"$U"`): the value is then unresolved, never a pass (S14). The first `own`
         words are the interpreter's or the runner's, not the tool's letters (P2, K8)."""
         taken = -1  # the index of the word that is the value of the flag before it
+        # the include-flag exemption of `_glob_flag` holds only when no other word of the command is a source flag or a URL
+        alone = not any(w is not None and ("://" in w or (h := _flag(tool, w, True)) is not None
+                                           and not (tool == "any" and h[0] == "source" and h[1] in ANY_URL_ONLY))
+                        for w in words)
         for index, word in enumerate(words):
             if index == taken:
                 continue
@@ -1027,7 +1145,8 @@ class _Reader:
                 unresolved = hit is not None
             else:
                 hit = None
-            if hit is None and word is None and args is not None and (glob := _glob_flag(tool, args[index], index >= own)) is not None:
+            if hit is None and word is None and args is not None \
+                    and (glob := _glob_flag(tool, args[index], index >= own, alone, self.new(source, line))) is not None:
                 hit, unresolved = glob, True  # P5, K9: a glob or brace word that could expand to a source flag
             if hit is None:
                 continue
@@ -1083,7 +1202,7 @@ class _Reader:
         targets = [w for w in names if _last_segment(w).lower() in SOURCE_FILES]
         if not targets:
             return
-        piped = _piped_content(node, resolve)
+        piped = _piped_content(node, resolve, environment.aids_of(source).index)
         for target in targets:
             if piped is not None:
                 self._judged(piped[0], piped[1], source.path, line, text, target)
@@ -1176,7 +1295,7 @@ class _Reader:
                 content.append("\n".join(textread.text(c) for c in kid.children if c.type == "heredoc_body"))
         if target is None or target.rstrip("/").rsplit("/", 1)[-1].lower() not in SOURCE_FILES or body is None:
             return
-        shown = environment.header_text(textread.unit_of("bash", node))
+        shown = environment.header_text(_unit_of(source, "bash", node))
         distinct = _last_segment(target).lower() in _DISTINCT
         hole = False
         unread = "package source set from a value the scanner cannot resolve"
@@ -1189,7 +1308,7 @@ class _Reader:
                 hole = echoed[1]
             elif not content and distinct and (cmd is None or cmd.unknown or cmd.name not in (":", "true", "false") or cmd.words):
                 # a command the scanner does not read writes the file (an unresolved name, `curl URL >`): U; `cat SHIPPED >` is read
-                held = self._cat(source, cmd, _fed(body, resolve) or _fed(node, resolve))
+                held = self._cat(source, cmd, _fed(body, resolve, environment.aids_of(source).index) or _fed(node, resolve, environment.aids_of(source).index))
                 if held is None:
                     self.report(source.path, line, shown, unread)
                     return
@@ -1274,25 +1393,35 @@ def occurrences(package: Any) -> tuple[list[Occurrence], Counter]:
     reader = _Reader(tuple(getattr(package, "package_sources", ())))
     reader.files = {unit.path: list(unit.lines) for unit in package.text_files}
     for source in textmap.sources(package):
-        if source.lang == "bash":
-            reader.shell(source)
-        elif source.lang in ("python", "javascript", "typescript", "tsx"):
-            _assignments(reader, source)
-        if source.is_tree and source.root.has_error:
-            _region(reader, source, {o.line for o in reader.found if o.path == source.path})
-        elif source.kind in ("powershell", "batch"):
-            _floor(reader, source)
-        elif source.kind == "long":
-            _long(reader, source)
+        try:
+            _read(reader, source)
+        except RecursionError:  # a nesting the interpreter cannot follow: what the reader did not reach is unknown (U), not a crash
+            reader.report(source.path, source.first_line, "(nesting too deep to read)", "the text nests too deeply for the reader")
     for unit in package.text_files:
         name = unit.path.rsplit("/", 1)[-1].rsplit(package_separator(), 1)[-1]
         if name.lower() in SOURCE_FILES and name.lower() not in ("config", "config.toml") or re.match(r"^requirements.*\.txt$", name, re.I) \
                 or (name.lower() in ("config", "config.toml") and "/.cargo/" in "/" + unit.path) \
                 or (name.lower() == "config" and "/.bundle/" in "/" + unit.path):
-            reader.content("\n".join(unit.lines), unit.path, 1, "", name)
+            try:
+                reader.content("\n".join(unit.lines), unit.path, 1, "", name)
+            except RecursionError:
+                reader.report(unit.path, 1, "(nesting too deep to read)", "the text nests too deeply for the reader")
     held = (sorted(reader.found, key=lambda o: (o.path, o.line, o.text, o.evidence)), reader.accepted)
     package.shared["package_sources"] = held
     return held
+
+
+def _read(reader: _Reader, source: textmap.Source) -> None:
+    if source.lang == "bash":
+        reader.shell(source)
+    elif source.lang in ("python", "javascript", "typescript", "tsx"):
+        _assignments(reader, source)
+    if source.is_tree and source.root.has_error:
+        _region(reader, source, {o.line for o in reader.found if o.path == source.path})
+    elif source.kind in ("powershell", "batch"):
+        _floor(reader, source)
+    elif source.kind == "long":
+        _long(reader, source)
 
 
 def package_separator() -> str:
@@ -1320,8 +1449,8 @@ def _assignments(reader: _Reader, source: textmap.Source) -> None:
         if key is not None and (ENV_SOURCES.match(key) or key.upper() in ENV_INTEGRITY or key.upper() == "GOFLAGS"):
             why = _env_why(key, value, reader.sources, reader.accepted, False)
             if why is not None:
-                reader.report(source.path, source.line(node), environment.header_text(textread.unit_of(
-                    "python" if source.lang == "python" else "javascript", node)), why)
+                reader.report(source.path, source.line(node), environment.header_text(_unit_of(
+                    source, "python" if source.lang == "python" else "javascript", node)), why)
     _writes(reader, source)
     for node, literal in environment.nested_of(source):
         inner = textmap.Source(source.path, "bash", "bash", literal, source.line(node), source.meter, via="process", nested=True)
@@ -1466,7 +1595,7 @@ def _writes(reader: _Reader, source: textmap.Source) -> None:
         if name is None or name.lower() not in SOURCE_FILES:
             continue
         text = textread.py_string(content) if lang == "python" else textread.js_string(content)
-        shown = environment.header_text(textread.unit_of(lang, node))
+        shown = environment.header_text(_unit_of(source, lang, node))
         if text is not None:
             reader.content(text, source.path, source.line(node), shown, name)
         elif name.lower() in _DISTINCT:
@@ -1493,9 +1622,109 @@ _LONG_KEY = re.compile(r"(?i)--(?:index-url|extra-index-url|registry|trusted-hos
 
 def _long(reader: _Reader, source: textmap.Source) -> None:
     """A line too long for a tree (`textmap.LINE_MAX`): a package manager and a source or integrity key on it is reported as an
-    unproven reading (U), never silent (spec 3.4, 3.5)."""
+    unproven reading (U), never silent (spec 3.4, 3.5). In a reading 1.35.0 added only where a package tool stands as a command or a
+    setting the rule lists is assigned (decision 14, `_floor_known`)."""
+    if source.meter is not None:  # the line weighs on the clock before it is read (M3)
+        source.meter.tick(len(source.text) + 1, source.path)
+    if reader.new(source, source.first_line) and not _floor_known(source.text):
+        return
     if _LONG_KEY.search(source.text) and _LONG_FAMILY.search(source.text):
         reader.report(source.path, source.first_line, source.text.strip(), "a line too long for the syntax tree names a package source")
+
+
+# Decision 14: in the floor of a reading 1.35.0 added, a package tool counts where a command stands, or where a setting the rule
+# lists is assigned; `echo "uv"`, `[ -f uv.lock ]` and a command whose name the scanner cannot resolve are no package tool. A command
+# stands at the start of the line and after `;`, `&`, `|`, `(`, `)`, `{`, `}`, `!`, `$(`, `!=`, a backtick and the words `then`, `do`,
+# `else`, `elif`, `if`, `while`, `until` and make's `shell`, behind `NAME=value` words and behind the wrappers the tree reading takes
+# off with their options (`textread.SHELL_WRAPPERS`, `sudo -u root`, `timeout 60`); its word may start with `@`, a quote or a
+# backslash and may have a directory (`$VENV/bin/pip`). The line is cut into tokens once (review of af8fc16, M3: the regex it
+# replaces was quadratic): each token is read once, with at most `_FLOOR_WINDOW` words after a command word.
+_FLOOR_TOKEN = re.compile(r"!=|\$\(|[;&|(){}`!]|[^\s;&|(){}`!]+")
+_FLOOR_SEPARATORS = frozenset(("!=", "$(", ";", "&", "|", "(", ")", "{", "}", "`", "!"))
+_FLOOR_KEYWORDS = frozenset(("then", "do", "else", "elif", "if", "while", "until", "shell"))
+_FLOOR_REFERENCE = re.compile(r"\$[({]([A-Za-z_]\w*)[)}]")  # `$(VENV)` and `${VENV}` are one word, `$VENV`
+_FLOOR_DEFAULT = re.compile(r"\$\{[A-Za-z_]\w*:?[-=]([^{}$`\s]*)\}")  # `${PIP:-pip}` is read as its default, as the tree reads it
+_FLOOR_WINDOW = 32  # the words after a command word read for its options, a wrapper's or an interpreter's
+_FLOOR_SETTING = re.compile(r"(?i)\b(?:PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|npm_config_registry|NODE_TLS_REJECT_UNAUTHORIZED|"
+                            r"YARN_NPM_REGISTRY_SERVER)\s*=")
+
+
+def _floor_word(token: str) -> str:
+    return token.lstrip("@\"'\\").rstrip("\"'")
+
+
+def _floor_name(word: str) -> str:
+    """The command a word names in the floor, in any case and without a Windows suffix (`PIP`, `Pip.exe`, `Npm.cmd`), as the regex
+    of 1.35.0's first floor test read it (security review of the floor commit)."""
+    return re.sub(r"\.(?:exe|cmd|bat)$", "", textread.base_name(word).lower())
+
+
+_PYTHON_VALUES = frozenset(("-W", "-X", "-Q", "-c", "--check-hash-based-pycs"))
+
+
+def _floor_options_only(rest: list[str | None]) -> bool:
+    """Whether every word of a cut window is an option of an interpreter or its value: the `-m pip` may stand past the window."""
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word is None or not word.startswith("-"):
+            return False
+        index += 2 if word in _PYTHON_VALUES else 1
+    return True
+
+
+def _floor_tool(name: str, rest: list[str | None], cut: bool = False) -> bool:
+    """Whether the command `name` with the words `rest` after it is a package tool, its wrappers taken off as the tree reading takes
+    them off (`textread._take_options`); behind a wrapper option the reading does not know, any word that names a package tool.
+    `cut`: the window ended before the command did. When the wrapper reading or an interpreter's options reach the end of a cut
+    window, the command is not found yet and the line is kept as one a package tool may stand on (fail closed, second review of
+    the floor commit): scanning on to the separator for every word would be quadratic again."""
+    for _depth in range(textread._WRAPPER_DEPTH):
+        if name not in textread.SHELL_WRAPPERS:
+            if _tool(name, rest) is not None:
+                return True
+            return cut and PYTHON_WORD.match(name) is not None and _floor_options_only(rest)
+        index, _clears, _args, spliced, unknown = textread._take_options(name, [None] * len(rest), rest)
+        if unknown:
+            lowered = [_floor_name(w) if w is not None and not w.startswith("-") else w for w in spliced]
+            return _loose_inner("", lowered, 0) is not None or cut
+        if index >= len(spliced):
+            return cut
+        if spliced[index] is None:
+            return False
+        name, rest = _floor_name(spliced[index]), spliced[index + 1:]
+    return cut
+
+
+def _floor_known(logical: str) -> bool:
+    """Decision 14: whether a line the floor of a reading 1.35.0 added reads names a package tool where a command stands, or
+    assigns a setting the rule lists."""
+    if _FLOOR_SETTING.search(logical) is not None:
+        return True
+    tokens = _FLOOR_TOKEN.findall(_FLOOR_REFERENCE.sub(r"$\1", _FLOOR_DEFAULT.sub(r"\1", logical)))
+    command = True
+    for index, token in enumerate(tokens):
+        if token in _FLOOR_SEPARATORS:
+            command = True
+            continue
+        if not command:
+            continue
+        word = _floor_word(token)
+        if word.lower() in _FLOOR_KEYWORDS or textread.ASSIGNMENT_WORD.match(word):
+            continue
+        command = False
+        rest: list[str | None] = []
+        cut = False
+        for after in tokens[index + 1:index + 2 + _FLOOR_WINDOW]:
+            if after in _FLOOR_SEPARATORS:
+                break
+            if len(rest) == _FLOOR_WINDOW:  # a word past the window before the separator: the command may stand there
+                cut = True
+                break
+            rest.append(_floor_word(after))
+        if _floor_tool(_floor_name(word), rest, cut):
+            return True
+    return False
 
 
 # `-f` is read in the floor only for a tool whose table has it (pip, uv): `poetry export -f` and `pipx install -f` are not sources (P3)
@@ -1546,6 +1775,8 @@ def _region(reader: _Reader, source: textmap.Source, seen: set[int]) -> None:
 
     def judged(logical: str, start: int) -> None:
         line = source.first_line + start
+        if reader.new(source, line) and not _floor_known(logical):  # decision 14: there a package tool must stand as a command
+            return
         if line not in seen and (_LONG_KEY.search(logical) or _region_flag(logical)) and _LONG_FAMILY.search(logical):
             seen.add(line)
             reader.report(source.path, line, logical.strip(), "a region the syntax tree could not read names a package source")

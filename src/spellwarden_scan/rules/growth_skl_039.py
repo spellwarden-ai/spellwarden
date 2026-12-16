@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import environment, sends, textmap
+from spellwarden_scan.rules import environment, json_commands, sends, textmap
 
 RULE_ID = "SW-SKL-039"
 TITLE = "Prints or writes every environment variable"
@@ -46,6 +46,7 @@ def detect(package: Package) -> Iterator[Finding]:
             if masked is None:
                 masked = shown[text] = bounded_evidence(text)
             text = masked
-        evidence = f"reason {reason}: {occurrence.evidence} {text}"
+        kind = json_commands.label(package, occurrence.path, occurrence.line)  # 1.35.0 (spec 5.4): which string of a JSON file, else empty
+        evidence = f"reason {reason}: {kind}{occurrence.evidence} {text}"
         yield Finding(RULE_ID, REASON_SEVERITY[reason], TITLE, Location(occurrence.path, occurrence.line),
                       bounded_evidence(evidence), fingerprint(RULE_ID, occurrence.path, occurrence.text))

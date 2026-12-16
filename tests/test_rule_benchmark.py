@@ -2236,11 +2236,11 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     """C57: the role of the Trail of Bits set changed the manifest's hash, so the CHANGELOG lines of the next entry say the sets
     changed since 1.32.0."""
     history = rb.load_results(BENCHMARKS / "results.json")
-    previous, current = history["entries"][-3], history["entries"][-2]  # 1.34.0 moved them back one place
+    previous, current = history["entries"][-4], history["entries"][-3]  # 1.34.0 and 1.35.0 each moved them back one place
     manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
     assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
     assert current["manifest_sha256"] == manifest.sha256 != previous["manifest_sha256"]
-    lines = rb.changelog_lines({**history, "entries": history["entries"][:-1]})
+    lines = rb.changelog_lines({**history, "entries": history["entries"][:-2]})
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 
 

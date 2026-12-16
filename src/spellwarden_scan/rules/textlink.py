@@ -90,6 +90,9 @@ class Binding:
     scope: Scope
     kind: str  # "assign", "loop" or "param"
     passed: bool = False  # an assignment of the result of a call out of reach that took the form (spec 3.2): never proof of a drop
+    # 1.35.0: a parameter of a callback over the form (JavaScript). The reading treats it as any binding; it marks the bindings
+    # 1.34.0 did not have, for `environment._source` (decision 12)
+    callback: bool = False
 
 
 @dataclass
@@ -129,6 +132,10 @@ class Adapter:
         self._uses: dict[str, list[tuple[Any, str | None]]] | None = None
         self._loops: dict[str, list[Any]] | None = None
         self._loop_starts: dict[str, list[int]] = {}
+
+    def unit(self, node: Any) -> Any:
+        """The unit `node` stands in (spec 6: an adapter with a parent index and a unit memo overrides this to climb through them)."""
+        return textread.unit_of(self.lang, node)
 
     def _tick(self) -> None:
         """Reads the scan's clock; a language that has a meter overrides this."""
@@ -254,12 +261,11 @@ def resolve(adapter: Adapter, kinds: Iterable[str] | None = None) -> list[Resolu
     A form with a drop, and a names-only form, is resolved at once. A whole or indexed form is linked when a sink is in its unit,
     or a binding of it reaches a sink that uses the bound name, or the function it is passed to uses it in a sink. A form that is
     not linked is resolved when it is bound and every use of the bound name is in a drop position; otherwise it is unproven."""
-    lang = adapter.lang
     wanted = None if kinds is None else frozenset(kinds)
     sinks = [sink for sink in adapter.sinks if wanted is None or sink.kind in wanted]
     by_unit: dict[tuple[int, int], list[Sink]] = {}
     for sink in sinks:
-        unit = textread.unit_of(lang, sink.node)
+        unit = adapter.unit(sink.node)
         by_unit.setdefault((unit.start_byte, unit.end_byte), []).append(sink)
     users: dict[str, list[tuple[int, Sink]]] = defaultdict(list)
     for order, sink in enumerate(sinks):
@@ -277,7 +283,7 @@ def resolve(adapter: Adapter, kinds: Iterable[str] | None = None) -> list[Resolu
         if form.drop is not None:
             result.resolved = True
             continue
-        unit = textread.unit_of(lang, form.node)
+        unit = adapter.unit(form.node)
         for sink in by_unit.get((unit.start_byte, unit.end_byte), ()):
             result.links.append(Link(form, sink, "unit", adapter.narrowing(form, sink)))
         bindings = adapter.bindings_of(form)
