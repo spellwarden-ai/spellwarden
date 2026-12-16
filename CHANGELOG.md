@@ -30,6 +30,10 @@ Reading gaps of the text reading model closed, and two fixes from 1.34.1 (which 
 - On Python 3.14 and later a ZIP member compressed with Zstandard is read; Python 3.13 and earlier cannot read one, so the scan refuses the archive there (`bad_zip`), as before.
 - The documentation of 1.34.0 is corrected: SW-SKL-040 does report an integrity check turned off and a local folder outside the package, as reason U at low; two rules use the text reading model, not three; the precisions of SW-SKL-039's reasons U and Us were measured before E1's findings joined them; the Trail of Bits skills stay at medium.
 
+Rule benchmark: no rate got worse than in 1.34.0.
+
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.34.0 (2026-12-15)
 
 The text reading model and the two rules that use it. 74 rules (72 and SW-SKL-039, SW-SKL-040); the rules version moves at the release. The release gives the counts of its census.
