@@ -90,6 +90,9 @@ class Binding:
     scope: Scope
     kind: str  # "assign", "loop" or "param"
     passed: bool = False  # an assignment of the result of a call out of reach that took the form (spec 3.2): never proof of a drop
+    # 1.35.0: a parameter of a callback over the form. It links the sinks of the callback's body; unless `passed`, it takes no part
+    # in proving the form dropped or unproven (`_classify`), which the form's other bindings decide as in 1.34.0
+    callback: bool = False
 
 
 @dataclass
@@ -326,6 +329,7 @@ def _reached(adapter: Adapter, form: Form, binding: Binding,
 def _classify(adapter: Adapter, bindings: list[Binding], result: Resolution, undropped: dict[str, bool]) -> None:
     """A form no sink is linked to is resolved when it is bound and every use of the bound names is in a drop position (or there
     is none); it is unproven otherwise (spec 3.4): not bound at all, or a use the link did not prove."""
+    bindings = [binding for binding in bindings if binding.passed or not binding.callback]
     if not bindings:
         result.reasons.append("the form is not in the unit of a print, write or send, and is not bound to a name")
         return

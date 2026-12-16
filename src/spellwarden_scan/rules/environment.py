@@ -91,6 +91,14 @@ JS_HTTP_LIBRARIES = frozenset((
     "request.post", "request.put", "needle.post", "needle.put", "undici.request", "undici.fetch"))
 # spec 5.3: the methods whose callback takes the elements of the receiver (and `Array.from(X, fn)`)
 JS_CALLBACK_METHODS = frozenset(("forEach", "map", "flatMap", "filter", "reduce", "reduceRight", "some", "every", "find", "findLast"))
+# 1.35.0 release census (decision 12): whether the callback reading of 1.35.0 reports a callback over the environment
+# (`Object.entries/keys/values(process.env).forEach/map/reduce/filter/...`, `Array.from(...)`) whose values it cannot follow. Off:
+# such a callback is reported only when the reading links a print, write or send of the values (E1, a print or write, Us); a read
+# by key in a callback whose destination is not proven (U, "cannot prove where it goes") adds no occurrence, and a callback's
+# parameters never make a form unproven ("passed to a call out of reach"), so such code reads as in 1.34.0. The loop
+# `for (k in process.env)` and every 1.34.0 reading are unchanged. Proving a callback safe is an open-ended denylist against code
+# the author writes; reporting it unproven flagged ordinary filters of the environment. On: as 47e341b.
+CALLBACK_UNPROVEN_REPORTED = False
 JS_FUNCTION_NODES = ("arrow_function", "function_expression", "function")
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
 SHELL_COMMAND_RUNNERS = frozenset(("sh", "bash", "dash", "zsh", "ksh", "mksh"))
@@ -1092,6 +1100,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.defined: set[str] = set()  # the names the file defines itself: a function, a class, a parameter, a variable
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
+        self.callback_scopes: set[int] = set()  # the callbacks `_callback_keys` gave keys to (1.35.0)
+        self.callback_forms: set[int] = set()  # `id` of the forms only a callback's keys make (`CALLBACK_UNPROVEN_REPORTED`)
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
         self._destinations: dict[str, str | None] = {}  # what each name is as the destination of a pipe, read once (B4)
@@ -1316,7 +1326,16 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             self.forms.append(Form(value, kind, drop(shape), why))
         for read in indexed:
             if self._indexed_by_key(read):
-                self.forms.append(Form(self._returned_through(read), "whole", None, "the environment read by each key"))
+                form = Form(self._returned_through(read), "whole", None, "the environment read by each key")
+                self.forms.append(form)
+                if self._keyed_by_callbacks_only(read):
+                    self.callback_forms.add(id(form))
+
+    def _keyed_by_callbacks_only(self, read: Any) -> bool:
+        """Whether every key that makes `read` a read by key is a callback's (1.35.0), none a loop's of 1.34.0."""
+        index = _field(read, "index")
+        name = textread.js_identifier(index) if index is not None else ""
+        return all(scope.id in self.callback_scopes for scope, names in self.loop_keys if name in names and self._within(read, scope))
 
     def _classify(self, node: Any) -> tuple[str, str | None, Any]:
         for parent in self._ancestors(node):
@@ -1476,10 +1495,13 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                             and textread.js_identifier(value) in names:
                         names.add(textread.js_identifier(target))
                 self.loop_keys.append((function, frozenset(names)))
+                self.callback_scopes.add(function.id)
 
     def _callback_params(self, call: Any) -> list[Binding]:
-        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body. Passed:
-        a parameter that nothing links proves nothing, so the form is never resolved by them (D108)."""
+        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body: they link
+        the sinks of the body that use them. With `CALLBACK_UNPROVEN_REPORTED` they are passed (a parameter nothing links makes the
+        form unproven); without it they take no part in proving it dropped or unproven (the form's other bindings decide, as in
+        1.34.0)."""
         found: list[Binding] = []
         for function in self._callback_functions(call):
             body = _field(function, "body")
@@ -1487,7 +1509,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 continue
             scope = textlink.scope_of([body])
             for name in sorted(self._params_of(function)):
-                found.extend(replace(binding, passed=True) for binding in
+                found.extend(replace(binding, passed=CALLBACK_UNPROVEN_REPORTED, callback=True) for binding in
                              (Binding(name, function, scope, "param"), *self.derived(name, scope, "param")))
         return found
 
@@ -3428,6 +3450,9 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         form = resolution.form
         if form.drop is not None:
             continue
+        if not CALLBACK_UNPROVEN_REPORTED and not resolution.links and not resolution.resolved and not sends_here \
+                and id(form) in getattr(adapter, "callback_forms", ()):
+            continue  # decision 12: a read by a callback's key whose values the reading cannot follow adds no occurrence
         unit = adapter._unit(form.node)
         line = outer or source.line(form.node)
         text = header_text(unit)
