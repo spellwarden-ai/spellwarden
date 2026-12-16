@@ -96,6 +96,38 @@ def test_listing_a_hostile_work_tree_never_runs_the_program_its_configuration_na
     assert [entry.path for entry in listed.entries] == ["inside/SKILL.md", "outside/deep/SKILL.md"]  # nothing on the disk is lost
 
 
+@posix
+def test_a_partial_clone_that_cannot_list_its_untracked_files_keeps_its_tracked_ones(tmp_path):
+    """Git reads a tracked `.gitignore` outside the sparse cone to list untracked files, and a blobless clone lacks it. The walk
+    that then finds the untracked files leaves `node_modules` out, a tracked one must not go with it."""
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    for name in ("inside/node_modules/skill/SKILL.md", "inside/a.md", "outside/.gitignore", "outside/b.md"):
+        (origin / name).parent.mkdir(parents=True, exist_ok=True)
+        (origin / name).write_text("*.log\n" if name.endswith("ignore") else "text\n", encoding="utf-8")
+    git(origin, "init", "-q")
+    git(origin, "add", "-f", ".")
+    git(origin, "commit", "-q", "-m", "one")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(tmp_path, "clone", "-q", "--filter=blob:none", "--sparse", f"file://{origin}", str(clone))
+    git(clone, "sparse-checkout", "set", "inside")
+    (clone / "outside").mkdir()
+    (clone / "outside" / "left.md").write_text("text\n", encoding="utf-8")
+    listed = files.list_files(str(clone), Settings())
+    tracked = {entry.path: entry.tracked for entry in listed.entries}
+    assert tracked["inside/node_modules/skill/SKILL.md"] is tracked["inside/a.md"] is True and tracked["outside/left.md"] is False
+    assert listed.git_listed and [n.code for n in listed.notices if n.code == "git_unavailable"] == ["git_unavailable"]
+
+
+@posix
+def test_the_attributes_of_a_connected_run_are_asked_without_a_fetch(tmp_path):
+    log = tmp_path / "log"
+    real = program(tmp_path / "tools" / "git", f'#!/bin/sh\necho "$GIT_NO_LAZY_FETCH $GIT_ALLOW_PROTOCOL $*" >> "{log}"\n')
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    ci.export_attribute_paths(str(tmp_path / "repo"), ["SKILL.md"], git=str(real), env={"PATH": "/usr/bin:/bin"})
+    (call,) = [line for line in log.read_text(encoding="utf-8").splitlines() if "check-attr" in line]
+    assert call.startswith("1 none ")
+
+
 def test_an_ordinary_repository_is_listed_by_git_as_before(tmp_path):
     (tmp_path / "SKILL.md").write_text("text\n", encoding="utf-8")
     git(tmp_path, "init", "-q")

@@ -149,8 +149,8 @@ def find_git(platform: str = sys.platform) -> str | None:
 # Listing a work tree needs no object of another repository. A repository's own `.git/config` can still name a promisor remote for
 # a tree it lacks, and git then fetches it by itself: over the network, or with a program the configuration names. With these,
 # git leaves the tree out (a file of it that is on the disk is then listed as untracked) or fails, and the directory is walked.
-# The staged index and the base revision are read without them: a partial clone may need its own remote there,
-# and the commit or the CI job runs git on that repository anyway.
+# The staged index, the base revision and a request's changed paths are read without them: a partial clone may need its own remote
+# there, and the commit or the CI job runs git on that repository anyway.
 _NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -170,13 +170,13 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     listed: list[tuple[str, str | None]] | None = None  # (path, index mode or None when untracked)
     prefix: str | None = None
     listed_by_git = False
+    skipped: list[str] = []
     if top is not None and executable:
         try:
-            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env))
+            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env), skipped)
             listed_by_git = True
         except _GitFailed as exc:
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
-    skipped: list[str] = []
     if listed is None:
         listed = _walk(root, notices, skipped)
         if top is not None:
@@ -438,11 +438,19 @@ def _decode(raw: bytes, notices: list[Notice]) -> str | None:
         return None
 
 
-def _git_listing(executable: str, top: str, root: str, notices: list[Notice],
-                 env: Mapping[str, str] | None = None) -> tuple[str, list[tuple[str, str | None]]]:
+def _git_listing(executable: str, top: str, root: str, notices: list[Notice], env: Mapping[str, str] | None,
+                 skipped: list[str]) -> tuple[str, list[tuple[str, str | None]]]:
+    """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
+    index whatever happens to the untracked ones: git needs a tracked `.gitignore` to list those, and one of a partial clone it
+    may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them."""
     prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
     staged = _git(executable, top, root, "ls-files", "-z", "--stage", "--full-name", env=env)
-    others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", env=env)
+    try:
+        others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", env=env)
+    except _GitFailed as exc:
+        notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
+                                                     "for them, files that git ignores included"))
+        others = None
     listed: dict[str, str | None] = {}
     for record in staged.split(b"\0"):
         if not record:
@@ -456,7 +464,10 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice],
         if mode == "160000":  # a submodule is not entered
             continue
         listed.setdefault(relative, mode)
-    for raw in others.split(b"\0"):
+    if others is None:
+        for path, _mode in _walk(root, notices, skipped):
+            listed.setdefault(path, None)
+    for raw in (others or b"").split(b"\0"):
         if not raw or raw.endswith(b"/"):  # an untracked nested repository is listed as a directory
             continue
         path = _decode(raw, notices)

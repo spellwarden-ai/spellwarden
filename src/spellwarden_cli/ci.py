@@ -748,10 +748,13 @@ def export_attribute_paths(root: str, paths: Iterable[str], *, git: str | None, 
     """O3 spec 5.1, P55: forge archives are `git archive` output, which honours `export-ignore` and `export-subst`. In a
     git work tree, `git check-attr export-ignore export-subst --stdin` over the scan-root-relative `paths`: the sorted
     paths whose value for either attribute is anything but `unspecified` (`unset` and `set` count). None outside a work
-    tree, or when git cannot answer: the caller then falls back to the `.gitattributes` text."""
+    tree, or when git cannot answer: the caller then falls back to the `.gitattributes` text. Since 1.36.0 git may not fetch a
+    `.gitattributes` the work tree lacks (`files._without_fetch`)."""
+    from spellwarden_cli.files import _without_fetch
+
     names = sorted(set(paths))
     try:
-        repository = _Repository(root, git, env)
+        repository = _Repository(root, git, _without_fetch(env))
         if not names:
             return []
         out = repository._git("check-attr", "-z", "--stdin", "export-ignore", "export-subst",

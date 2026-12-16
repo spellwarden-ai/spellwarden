@@ -776,7 +776,11 @@ def test_the_two_readings_of_a_root_share_one_package_and_give_what_two_give(mon
     built = []
     real = rb.scan_module.Package.build.__func__
     monkeypatch.setattr(rb.scan_module.Package, "build", classmethod(lambda cls, *a, **k: (built.append(1), real(cls, *a, **k))[1]))
-    both = rb.scan_both([files], RULES, "one")
+    tenth = next(name for name in map(str, range(100)) if rb.zlib.crc32(name.encode()) % 10 == 0)
+    other = next(name for name in map(str, range(100)) if rb.zlib.crc32(name.encode()) % 10)
+    assert rb.scan_both([files], RULES, tenth) == rb.scan_both([files], RULES, other) and len(built) == 3
+    built.clear()
+    both = rb.scan_both([files], RULES, other)
     assert len(built) == 1
     apart = [rb.fold_roots([rb.read_root(files, RULES, normalise)]) for normalise in (False, True)]
     assert len(built) == 3 and [both.written, both.normalised] == apart and both.written.rules
@@ -1285,7 +1289,7 @@ def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_i
     assert {name.split(".")[0] for name in imported} <= {
         "__future__", "argparse", "collections", "concurrent", "contextlib", "dataclasses", "hashlib", "http", "importlib", "inspect", "io",
         "json", "math", "multiprocessing", "os", "pathlib", "re", "spellwarden_scan", "sys", "tarfile", "tempfile", "time", "typing", "urllib",
-        "pyarrow"}
+        "pyarrow", "zlib"}
     read: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):

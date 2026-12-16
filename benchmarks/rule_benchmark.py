@@ -31,9 +31,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -969,7 +970,9 @@ class BothReadings(NamedTuple):
 class _OnePackage:
     """1.36.0: stands in for `scan.Package` while one root is read both ways. The two scans start from the same package (the
     same files and options), and what a rule keeps on it (`Package.shared`) is kept once, as within one scan; the package is
-    built again for any other files or options, and nothing outlives the root."""
+    built again for any other files or options, and nothing outlives the root. What the first reading kept, the second does not
+    work out again, so a reading that changed the package itself would go unseen: every tenth item, by its id, is read with a
+    package for each reading."""
 
     def __init__(self, real: type) -> None:
         self._real, self._held = real, None
@@ -999,7 +1002,7 @@ def scan_both(roots: list[dict[str, bytes]], rules: RuleSet, item_id: str, norma
     normalised: list[RootReading] = []
     added: dict[str, int] = {}
     for files in roots:
-        with _one_package():
+        with _one_package() if zlib.crc32(item_id.encode("utf-8")) % 10 else nullcontext():
             plain = read_root(files, rules, False if both else None)
             other = read_root(files, rules, normalise) if both else plain
         if plain.unread is None and other.unread is None:
