@@ -388,23 +388,31 @@ def _nested_key_callbacks(n: int) -> str:
             + "g(process.env[k]);\n" * n + "});\n" * n)
 
 
-def test_1_35_0_nested_key_callbacks_read_each_key_once():
+def test_1_35_0_nested_key_callbacks_read_each_key_once(monkeypatch: pytest.MonkeyPatch):
     """1.35.0 final review: whether a read by key is keyed by callbacks only climbed the tree once for each enclosing callback,
-    so n nested callbacks with n reads cost n cubed (600 took 76 s). Eight times the nesting must cost well under the cubic 512
-    times (the reading by key itself is quadratic here: 64 times); best of three."""
-    from spellwarden_scan.rules import environment
+    so n nested callbacks with n reads cost n cubed (600 took 76 s). The parent steps of the reading are counted, not timed (a
+    wall-clock ratio over a small base failed on a shared CI runner): four times the nesting must cost well under the cubic 64
+    times (the reading by key itself is quadratic here, as in 1.34.0's loops: 16 times). Measured: 14.8 times; the cubic code of
+    b252cda took 56 times."""
+    from spellwarden_scan.rules import environment, textread
 
-    def run(n: int) -> float:
-        best = float("inf")
-        for _ in range(3):
-            package = Package.build({"scripts/t.mjs": _nested_key_callbacks(n).encode()})
-            started = time.perf_counter()
-            environment.occurrences(package)
-            best = min(best, time.perf_counter() - started)
-        return best
+    up = textread.up
+    steps = [0]
 
-    small, large = run(40), run(320)
-    assert large < max(small, 0.01) * 64 * 2, (small, large)
+    def counting(node, index=None):
+        steps[0] += 1
+        return up(node, index)
+
+    monkeypatch.setattr(textread, "up", counting)
+
+    def run(n: int) -> int:
+        steps[0] = 0
+        environment.occurrences(Package.build({"scripts/t.mjs": _nested_key_callbacks(n).encode()}))
+        return steps[0]
+
+    small, large = run(40), run(160)
+    assert small > 0
+    assert large <= 24 * small, (small, large)
 
 
 def test_1_35_0_nested_key_callbacks_honour_the_time_limit():
