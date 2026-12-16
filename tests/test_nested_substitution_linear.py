@@ -11,6 +11,7 @@ from spellwarden_scan import RuleSet, scan_skill_package
 
 RULES = RuleSet.baseline()
 SMALL, LARGE, RATIO = 200, 1600, 24
+QUADRATIC = 64  # (LARGE / SMALL) ** 2
 
 
 def _scan(name: str, text: str) -> float:
@@ -27,8 +28,10 @@ def _best(name: str, text: str, runs: int = 3) -> float:
 
 def _assert_linear(name: str, make) -> None:
     base = _best(name, make(SMALL))
-    first = _scan(name, make(LARGE))  # the red run on 1.34.0 takes about 100 s: stop as soon as one run is over the bound
-    assert first <= RATIO * base, f"{LARGE} levels took {first:.2f} s, {first / base:.0f} times the {SMALL}-level {base:.3f} s"
+    # The red run on 1.34.0 takes about 100 s: one run over the quadratic shape stops at once. A single run is never held to RATIO:
+    # on a shared runner one cold run of a 20 ms base measured 28 times (Python 3.11, PR 109), so RATIO judges the best of three.
+    first = _scan(name, make(LARGE))
+    assert first <= QUADRATIC * base, f"{LARGE} levels took {first:.2f} s, {first / base:.0f} times the {SMALL}-level {base:.3f} s"
     big = min(first, _best(name, make(LARGE), 2))
     assert big <= RATIO * base, f"{LARGE} levels took {big:.2f} s, {big / base:.0f} times the {SMALL}-level {base:.3f} s"
 
