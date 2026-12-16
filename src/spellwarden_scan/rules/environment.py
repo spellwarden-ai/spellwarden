@@ -93,11 +93,12 @@ JS_HTTP_LIBRARIES = frozenset((
 JS_CALLBACK_METHODS = frozenset(("forEach", "map", "flatMap", "filter", "reduce", "reduceRight", "some", "every", "find", "findLast"))
 # 1.35.0 release census (decision 12): whether the callback reading of 1.35.0 reports a callback over the environment
 # (`Object.entries/keys/values(process.env).forEach/map/reduce/filter/...`, `Array.from(...)`) whose values it cannot follow. Off:
-# such a callback is reported only when the reading links a print, write or send of the values (E1, a print or write, Us); a read
-# by key in a callback whose destination is not proven (U, "cannot prove where it goes") adds no occurrence, and a callback's
-# parameters never make a form unproven ("passed to a call out of reach"), so such code reads as in 1.34.0. The loop
-# `for (k in process.env)` and every 1.34.0 reading are unchanged. Proving a callback safe is an open-ended denylist against code
-# the author writes; reporting it unproven flagged ordinary filters of the environment. On: as 47e341b.
+# such a callback is reported only when the reading links a print, write or send of the values (E1, a print or write, Us). Where
+# it cannot prove where they go, `_source` drops the occurrence when only the callback reading makes it unproven (`_callback_only`):
+# a read by a callback's key, or a form whose other bindings resolve it. The shared reading (`textlink.resolve`) is as in 47e341b;
+# the loop `for (k in process.env)`, a form whose other bindings are unproven or that callbacks alone bind (1.34.0: "not bound"),
+# and every 1.34.0 reading keep their occurrence. Proving a callback safe is an open-ended denylist against code the author
+# writes; reporting it unproven flagged ordinary filters of the environment. On: as 47e341b.
 CALLBACK_UNPROVEN_REPORTED = False
 JS_FUNCTION_NODES = ("arrow_function", "function_expression", "function")
 SHELL_PRINT = frozenset(("echo", "printf", "cat", "less", "more", "head", "tail", "logger", "print"))
@@ -1102,6 +1103,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         self.aliases: dict[str, str] = {}  # `import { env as E } from "node:process"`: E is `process.env`; one alias level
         self.callback_scopes: set[int] = set()  # the callbacks `_callback_keys` gave keys to (1.35.0)
         self.callback_forms: set[int] = set()  # `id` of the forms only a callback's keys make (`CALLBACK_UNPROVEN_REPORTED`)
+        self.bound: dict[int, list[Binding]] = {}  # the bindings `bindings_of` gave each form, by `id` (`_callback_only`)
         self.value_names: set[str] = set()  # the names that hold the value of a captured call (`CallForm`): no use of them is a drop
         self._streamed: dict[str, list[tuple[Any, bool]]] | None = None
         self._destinations: dict[str, str | None] = {}  # what each name is as the destination of a pipe, read once (B4)
@@ -1498,10 +1500,9 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 self.callback_scopes.add(function.id)
 
     def _callback_params(self, call: Any) -> list[Binding]:
-        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body: they link
-        the sinks of the body that use them. With `CALLBACK_UNPROVEN_REPORTED` they are passed (a parameter nothing links makes the
-        form unproven); without it they take no part in proving it dropped or unproven (the form's other bindings decide, as in
-        1.34.0)."""
+        """The bindings the parameters of a callback give the form that is the receiver of `call`, over the callback's body. Passed:
+        a parameter that nothing links proves nothing, so the form is never resolved by them (D108). Marked `callback` for
+        `_callback_only`."""
         found: list[Binding] = []
         for function in self._callback_functions(call):
             body = _field(function, "body")
@@ -1509,7 +1510,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 continue
             scope = textlink.scope_of([body])
             for name in sorted(self._params_of(function)):
-                found.extend(replace(binding, passed=CALLBACK_UNPROVEN_REPORTED, callback=True) for binding in
+                found.extend(replace(binding, passed=True, callback=True) for binding in
                              (Binding(name, function, scope, "param"), *self.derived(name, scope, "param")))
         return found
 
@@ -2178,6 +2179,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
         if isinstance(form, CallForm):  # the data events of a spawned process that is kept in a name
             for binding in [kept for kept in found if kept.kind == "assign" and not kept.passed]:
                 found.extend(self._handlers(binding))
+        self.bound[id(form)] = found
         return found
 
     def _loop(self, loop: Any) -> list[Binding]:
@@ -3422,6 +3424,22 @@ def _captured(adapter: textlink.Adapter, source: textmap.Source, meter: Any, sha
     return held
 
 
+def _callback_only(adapter: textlink.Adapter, form: Form, undropped: dict[str, bool]) -> bool:
+    """Decision 12 (`CALLBACK_UNPROVEN_REPORTED` off): whether only the callback reading of 1.35.0 makes the unproven `form` so: a
+    read by key that only a callback's keys make (1.34.0 has no such form), or a form with a callback's bindings whose other
+    bindings, read by the shared classifier unchanged, resolve it. A form with another binding the classifier leaves unproven, or
+    with a callback's bindings only (1.34.0 reported it: "not bound to a name"), keeps its occurrence."""
+    if id(form) in getattr(adapter, "callback_forms", ()):
+        return True
+    bindings = getattr(adapter, "bound", {}).get(id(form), [])
+    others = [binding for binding in bindings if not binding.callback]
+    if not others or len(others) == len(bindings):
+        return False
+    reading = textlink.Resolution(form)
+    textlink._classify(adapter, others, reading, undropped)
+    return reading.resolved
+
+
 def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holding: set[str], depth: int = 0,
             outer: int | None = None, streams: Streams = INHERITED, doubt: bool = False) -> Iterator[Occurrence]:
     """Every occurrence of one source: the forms of its tree linked to its sinks, and the literal commands it hands to a process
@@ -3444,6 +3462,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         holding.add(source.path)
     sends_here = any(sink.kind == "send" for sink in adapter.sinks)
     made: set[int] = set()  # the lines a form of the tree was reported at
+    undropped: dict[str, bool] = {}  # `_callback_only`: one answer for each name, as in `textlink.resolve`
     for resolution in textlink.resolve(adapter):
         if meter is not None:
             meter.check(source.path)
@@ -3451,8 +3470,8 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         if form.drop is not None:
             continue
         if not CALLBACK_UNPROVEN_REPORTED and not resolution.links and not resolution.resolved and not sends_here \
-                and id(form) in getattr(adapter, "callback_forms", ()):
-            continue  # decision 12: a read by a callback's key whose values the reading cannot follow adds no occurrence
+                and _callback_only(adapter, form, undropped):
+            continue  # decision 12: a callback whose values the reading cannot follow adds no occurrence
         unit = adapter._unit(form.node)
         line = outer or source.line(form.node)
         text = header_text(unit)

@@ -12,7 +12,7 @@ import pytest
 from conftest import make_package
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import environment, growth_skl_039
+from spellwarden_scan.rules import environment, growth_skl_039, textlink, textmap
 
 PROBES = json.loads((Path(__file__).parent / "fixtures" / "sw_skl_039_review_probes.json").read_text(encoding="utf-8"))
 SPAWN = "import { spawnSync } from 'node:child_process';\n"
@@ -24,8 +24,43 @@ def _found(files: dict[str, str]) -> list[tuple[str, int, str]]:
                   for f in growth_skl_039.detect(package))
 
 
+def _resolutions(text: str) -> list[tuple[bool, list[str]]]:
+    """The shared reading (`textlink.resolve`) of each form of one file, before the decision-12 step of `environment._source`."""
+    package = Package.build(make_package({"SKILL.md": "x\n", "scripts/x.mjs": text}))
+    source = next(s for s in textmap.sources(package) if s.is_tree and s.path == "scripts/x.mjs")
+    adapter = environment._adapter(source, None, frozenset())
+    return [(r.resolved, r.reasons) for r in textlink.resolve(adapter) if r.form.drop is None]
+
+
 def test_the_switch_is_off():
     assert environment.CALLBACK_UNPROVEN_REPORTED is False
+
+
+def test_the_shared_classifier_reads_a_callback_parameter_as_in_47e341b():
+    # review of 9c2860a: `textlink._classify` serves every language; decision 12 leaves it and the callback's bindings as they
+    # were (passed: "a call out of reach"), and drops occurrences in `environment._source` only
+    text = "Object.entries(process.env).forEach(([k, v]) => { globalThis[k] = v; });\nconsole.log('x');\n"
+    assert _resolutions(text) == [(False, ["the form is passed to a call out of reach and its result is kept in k"])]
+
+
+@pytest.mark.parametrize(("text", "line"), [
+    # a form bound to a name whose own uses are unproven, with a callback over the same name: reported as at 47e341b
+    ("const e = process.env;\nfor (const k in e) { record(e[k]); }\nObject.keys(e).forEach((k) => k.length);\nconsole.log('x');\n"
+     "function record(v) { globalThis.v = v; }\n", 1),
+    ("const ents = Object.entries(process.env);\nglobalThis.ents = ents;\nents.forEach(([k, v]) => k.length);\nconsole.log('x');\n", 1),
+    ("const ents = Object.entries(process.env);\nfor (const [k, v] of ents) { globalThis[k] = v; }\n"
+     "ents.forEach(([k, v]) => k.length);\nconsole.log('x');\n", 1),
+    # a read by the key of `for (k in process.env)` inside a callback: the loop's key, not the callback's
+    ("for (const k in process.env) {\n  [1].forEach(() => record(process.env[k]));\n}\nconsole.log('x');\n"
+     "function record(v) { globalThis.v = v; }\n", 2),
+    ("Object.keys(process.env).forEach((j) => {\n  for (const k in process.env) { record(process.env[k]); }\n});\n"
+     "console.log('x');\nfunction record(v) { globalThis.v = v; }\n", 2),
+    # bound by callbacks only, as 1.34.0 read it ("not bound to a name"): 1.34.0 reported it, so it stays (D108)
+    ("Object.entries(process.env).forEach(([k, v]) => { globalThis[k] = v; });\nconsole.log('x');\n", 1),
+    ("Object.values(process.env).map((v) => v.trim());\nconsole.log('x');\n", 1),
+])
+def test_a_form_with_another_unproven_reading_is_found_as_in_47e341b(text, line):
+    assert _found({"scripts/x.mjs": text}) == [("scripts/x.mjs", line, "U")]
 
 
 @pytest.mark.parametrize("text", [
