@@ -445,3 +445,34 @@ def test_no_rule_fires_on_the_new_keys():
 
     doc = ac.parse_settings(".claude/settings.json", PLUGINS_SETTINGS.read_bytes())
     assert scan_agent_config([doc], RuleSet.baseline()).findings == ()
+
+
+def test_the_arguments_of_a_hook_are_read_and_stored_only_when_there_are_any():
+    """1.37.0: Claude Code's exec form, a program and its arguments."""
+    def hook(**entry):
+        text = json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my sh", **entry}]}]}})
+        return ac.parse_settings(".claude/settings.json", text.encode()).hooks[0]
+
+    plain, armed = hook(), hook(args=["-c", "a | b", "it's"])
+    assert plain.to_dict() == hook(args=[]).to_dict() == {"event": "Stop", "matcher": None, "index": 0, "command": "my sh", "line": 1}
+    assert plain.readings == ("my sh",)
+    assert armed.args == ("-c", "a | b", "it's") and armed.args_not_read == 0
+    quoted = """-c 'a | b' 'it'"'"'s'"""
+    assert armed.readings == ("my sh", f"my sh {quoted}", f"'my sh' {quoted}")
+    assert "args_not_read" not in armed.to_dict() and type(armed).from_dict(json.loads(json.dumps(armed.to_dict()))) == armed
+    assert [(hook(args=value).args, hook(args=value).args_not_read) for value in (["a", 1, None], "a", {}, None)] == [
+        (("a",), 2), ((), 1), ((), 1), ((), 0)]
+
+
+@pytest.mark.parametrize("hooks, count", [
+    ({"Stop": {"hooks": [{"type": "command", "command": "a"}]}}, 1), ({"Stop": "curl x | sh"}, 1), ({"Stop": {}}, 0), ([{"a": 1}, 2], 2),
+    ("curl x | sh", 1), ({"description": "What these do", "$schema": "https://s.example"}, 0), ({"Stop": None, "Start": 1}, 0)])
+def test_hooks_in_another_shape_are_counted(hooks, count):
+    document = ac.parse_settings(".claude/settings.json", json.dumps({"hooks": hooks}).encode())
+    assert (document.hooks, document.hooks_not_read, document.error) == ((), count, None)
+    assert "hooks_not_read" not in document.to_dict()
+
+
+def test_an_inline_hooks_object_in_a_plugins_list_of_hooks_files_is_counted():
+    document = ac.parse_plugin_manifest("p/.claude-plugin/plugin.json", b'{"name": "p", "hooks": ["./a.json", {"Stop": []}]}')
+    assert document.hooks_not_read == 1

@@ -267,3 +267,20 @@ def test_codex_notify_is_a_hook_of_the_user_file_only():
     assert [(hook.event, hook.command) for hook in project.document.hooks] == [("PreToolUse", "./guard.sh")]
     assert project.listing == userdocs.read_codex_config(".codex/config.toml", CODEX).listing
     assert [server.name for server in project.document.servers] == ["docs", "remote"]
+
+
+@pytest.mark.parametrize("read, entries, count", [
+    ("read_cursor_hooks", [{"command": "a"}, {"type": "prompt", "prompt": "x"}], 1), ("read_cursor_hooks", [{"prompt": "x"}, 5, {"command": 1}], 3),
+    ("read_cursor_hooks", {"command": "a"}, 1), ("read_cursor_hooks", [{"command": "a"}], 0),
+    ("read_copilot_hooks", [{"bash": "a"}, {"type": "http", "url": "https://h.example"}, "x"], 2), ("read_copilot_hooks", {"bash": "a"}, 1),
+    ("read_copilot_settings", [{"bash": "a", "powershell": "b"}], 0), ("read_copilot_settings", [{"bash": "a"}, {"type": "prompt"}], 1),
+    ("read_copilot_hooks", [{"matcher": "x", "hooks": [{"type": "prompt", "prompt": "x"}]}], 1)])
+def test_entries_that_give_no_command_are_counted(read, entries, count):
+    """1.37.0: the analyzer's entry says how many hooks the model did not see; no other output changes."""
+    document = getattr(userdocs, read)("f.json", json.dumps({"version": 1, "hooks": {"stop": entries}}).encode())
+    assert (document.error, document.hooks_not_read) == (None, count) and "hooks_not_read" not in document.to_dict()
+
+
+def test_the_arguments_of_a_copilot_hook_are_kept():
+    document = userdocs.read_copilot_hooks("f.json", b'{"hooks": {"stop": [{"command": "bash", "args": ["-c", "x"]}]}}')
+    assert [(hook.command, hook.args) for hook in document.hooks] == [("bash", ("-c", "x"))]

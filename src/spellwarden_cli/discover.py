@@ -235,6 +235,9 @@ class Discovery:
     manifests_declared: tuple[tuple[str, str], ...] = ()
     # 1.31.1: the manifests and lock files of ecosystems the lookup does not read, `(path, the ecosystem's words)`
     manifests_other_ecosystems: tuple[tuple[str, str], ...] = ()
+    # 1.37.0 (P6-7): the instruction files this scan could not read (over 10 MiB, a chain of links not followed, a failed read),
+    # each an error of the scan already; the model-assisted analyzer gives each an `incomplete` entry. Sorted, no item.
+    instructions_unread: tuple[str, ...] = field(default=(), compare=False)
 
 
 def _lock_path() -> str:
@@ -877,6 +880,8 @@ class _Builder:
         path and hash stay (both parses hash the same canonical JSON). A document that is already an error stays
         as it is; a role that refuses the bytes (a server name under both `mcpServers` and `servers`, which the
         settings parser does not read) makes the document that error, as one parser alone would."""
+        if document.error in (None, "truncated"):  # the two parsers read the same hooks, so neither count is added to the other
+            document = replace(document, hooks_not_read=max(document.hooks_not_read, role.hooks_not_read))
         if document.error not in (None, "truncated") or role.error is None and not role.servers and not role.hooks:
             return document
         if role.error not in (None, "truncated"):
@@ -884,8 +889,8 @@ class _Builder:
             return replace(document, error=role.error, servers=(), hooks=(), settings=(), plugins=(), references=(),
                            truncated=False, sha256=role.sha256)
         names = {server.name for server in document.servers}
-        seen = {(hook.event, hook.matcher, hook.command, hook.line) for hook in document.hooks}
-        added = [hook for hook in role.hooks if (hook.event, hook.matcher, hook.command, hook.line) not in seen]
+        seen = {(hook.event, hook.matcher, hook.command, hook.args, hook.line) for hook in document.hooks}
+        added = [hook for hook in role.hooks if (hook.event, hook.matcher, hook.command, hook.args, hook.line) not in seen]
         hooks = document.hooks + tuple(replace(hook, index=len(document.hooks) + offset) for offset, hook in enumerate(added))
         truncated = document.truncated or role.truncated
         if truncated and not document.truncated:
@@ -1461,7 +1466,21 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
                      manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared,
-                     manifests_other_ecosystems=manifests.other_ecosystems)
+                     manifests_other_ecosystems=manifests.other_ecosystems,
+                     instructions_unread=_instructions_unread(builder, skill_directories, plugin_dirs, instruction_list)
+                     if instructions else ())
+
+
+def _instructions_unread(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: Mapping[str, str],
+                         read: Sequence[InstructionFile]) -> tuple[str, ...]:
+    """1.37.0 (P6-7): `Discovery.instructions_unread`: the paths of the errors that say a file was not read, where the path is an
+    instruction file's and no skill owns it (its skill's analysis says it then)."""
+    known = {one.path for one in read}
+    return tuple(sorted({notice.path for notice in (*builder.fileset.errors, *builder.errors)
+                         if notice.code in ("unreadable", "unsafe_path") and notice.path not in known
+                         and not _owned_by_a_skill(notice.path, skill_directories)
+                         and (instruction_files.format_of(notice.path) is not None
+                              or _plugin_instruction(notice.path, plugin_dirs) is not None)}))
 
 
 def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],
