@@ -138,3 +138,24 @@ REVIEW_PROBES = {
 @pytest.mark.parametrize("name", sorted(REVIEW_PROBES))
 def test_js_a_review_probe_is_still_found(name):
     assert _found({"scripts/x.mjs": REVIEW_PROBES[name]}) != []
+
+
+
+def _ts(parameter: str, test: str = "!key.startsWith('GIT_')") -> str:
+    return ("let repo: string;\nconst env = Object.fromEntries(\n  Object.entries(process.env).filter(" + parameter + " => " + test + "),\n);\n"
+            "function git(...args: string[]) {\n  const run = Bun.spawnSync(['git', ...args], { cwd: repo, env });\n"
+            "  if (run.exitCode !== 0) throw new Error(run.stderr.toString());\n}\n"
+            "function list(base: string): string {\n  return Bun.spawnSync(['bash', 'x.sh', base], { cwd: repo, env })\n"
+            "    .stdout.toString()\n    .trim();\n}\n")
+
+
+@pytest.mark.parametrize("parameter", ["([key])", "([key]: [string, unknown])", "(key: string)"])
+def test_ts_a_typed_parameter_that_only_tests_the_key_is_no_finding(parameter):
+    assert _found({"scripts/x.ts": _ts(parameter)}) == []
+
+
+@pytest.mark.parametrize(("parameter", "test"), [("([key] = ['GIT_X', ''])", "!key.startsWith('GIT_')"),
+                                                ("(key?: string)", "!String(key).startsWith('GIT_')"),
+                                                ("(key = 'GIT_X')", "!key.startsWith('GIT_')")])
+def test_ts_a_parameter_with_a_default_or_optional_is_read_as_before(parameter, test):
+    assert _found({"scripts/x.ts": _ts(parameter, test)}) == [("scripts/x.ts", 3, "U")]

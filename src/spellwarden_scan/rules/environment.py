@@ -1370,7 +1370,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
             if kind in ("assignment_expression", "augmented_assignment_expression") and _field(parent, "left") == node:
                 return True
             if kind in ("update_expression", "formal_parameters", "array_pattern", "object_pattern", "pair_pattern",
-                        "assignment_pattern", "rest_pattern", "catch_clause", "arrow_function", "object_assignment_pattern") \
+                        "assignment_pattern", "rest_pattern", "catch_clause", "arrow_function", "object_assignment_pattern",
+                        "required_parameter", "optional_parameter") \
                     or kind.endswith("_pattern") \
                     or (kind == "variable_declarator" and _field(parent, "name") == node) \
                     or (kind == "for_in_statement" and _field(parent, "left") == node):
@@ -1585,13 +1586,19 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def _key_param(self, function: Any) -> str | None:
         """The key's name of a callback of one parameter: `k =>`, `(k) =>`, `function (k)`, or `([k, v]) =>` (an entry; only `k` may
-        be used); None for anything else (a default, a rest, an object pattern, two parameters)."""
+        be used), with a TypeScript type or not; None for anything else (a default, `?`, a rest, an object pattern, two parameters)."""
         single = _field(function, "parameter")
         parameters = _field(function, "parameters")
         roots = [single] if single is not None else (textread.kids(parameters) if parameters is not None else [])
         if len(roots) != 1:
             return None
         root = roots[0]
+        if root.type == "required_parameter":  # TypeScript: a pattern and a type only (a default, `?` or a modifier: None)
+            kids = textread.kids(root)
+            pattern = _field(root, "pattern")
+            if pattern is None or any(kid != pattern and kid.type != "type_annotation" for kid in kids):
+                return None
+            root = pattern
         if root.type == "identifier":
             return textread.js_identifier(root)
         names = textread.kids(root) if root.type == "array_pattern" else []
