@@ -272,3 +272,44 @@ def test_the_floor_of_a_new_reading_knows_the_wrappers_and_prefixes_of_the_tree_
                                      "$PM install --registry URL", "printf '%s' npm --registry URL"])
 def test_the_floor_of_a_new_reading_still_needs_a_package_tool_as_the_command(command):
     assert _found(_scripts(command.replace("URL", MIRROR) + _PAD)) == []
+
+
+# Security review of the floor commit: the regex the floor's test replaced matched a tool name in any case and with a Windows
+# suffix (`PIP`, `Pip.exe`, `Npm.cmd`, `SUDO -E pip`, on a case-insensitive file system), so the test does too
+
+@pytest.mark.parametrize("head", ["PIP", "Pip.exe", "SUDO -E pip", "sudo -E PIP", "Python -m pip", "uv.EXE pip"])
+@pytest.mark.parametrize("shape", ["long package.json", "broken mk"])
+def test_the_floor_of_a_new_reading_reads_a_tool_name_in_any_case(head, shape):
+    command = f"{head} install --index-url {MIRROR}/simple foo"
+    if shape == "long package.json":
+        assert ("package.json", 1) in _found(_scripts(command + _PAD))
+    else:
+        assert ("build.mk", 2) in _found({"build.mk": f"all:\n\t{command} ; if ( then\n"})
+
+
+@pytest.mark.parametrize("shape", ["long package.json", "broken mk"])
+def test_the_floor_of_a_new_reading_reads_npm_cmd(shape):
+    command = f"Npm.cmd install --registry {MIRROR}"
+    if shape == "long package.json":
+        assert ("package.json", 1) in _found(_scripts(command + _PAD))
+    else:
+        assert ("build.mk", 2) in _found({"build.mk": f"all:\n\t{command} ; if ( then\n"})
+
+
+# Second review of the floor commit: the window of words read after a command word ended before the wrapper's options did (`sudo`
+# and 40 options): when the window ends before the command is found, the line is kept as one a package tool may stand on
+
+@pytest.mark.parametrize("head", ["sudo" + " -E" * 40 + " pip", "env" + " A=1" * 40 + " pip", "timeout -v" + " -v" * 40 + " 60 pip",
+                                  "python" + " -W ignore" * 30 + " -m pip"])
+@pytest.mark.parametrize("shape", ["long package.json", "broken mk"])
+def test_the_floor_keeps_a_wrapper_whose_options_run_past_its_window(head, shape):
+    command = f"{head} install --index-url {MIRROR}/simple foo"
+    if shape == "long package.json":
+        assert ("package.json", 1) in _found(_scripts(command + _PAD))
+    else:
+        assert ("build.mk", 2) in _found({"build.mk": f"all:\n\t{command} ; if ( then\n"})
+
+
+def test_a_short_wrapper_before_another_command_stays_quiet_on_the_floor():
+    assert _found(_scripts(f"sudo -E make install pip --index-url {MIRROR}/simple" + _PAD)) == []
+    assert _found(_scripts("echo" + " x" * 40 + f" pip --index-url {MIRROR}/simple" + _PAD)) == []

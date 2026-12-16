@@ -1653,19 +1653,47 @@ def _floor_word(token: str) -> str:
     return token.lstrip("@\"'\\").rstrip("\"'")
 
 
-def _floor_tool(name: str, rest: list[str | None]) -> bool:
+def _floor_name(word: str) -> str:
+    """The command a word names in the floor, in any case and without a Windows suffix (`PIP`, `Pip.exe`, `Npm.cmd`), as the regex
+    of 1.35.0's first floor test read it (security review of the floor commit)."""
+    return re.sub(r"\.(?:exe|cmd|bat)$", "", textread.base_name(word).lower())
+
+
+_PYTHON_VALUES = frozenset(("-W", "-X", "-Q", "-c", "--check-hash-based-pycs"))
+
+
+def _floor_options_only(rest: list[str | None]) -> bool:
+    """Whether every word of a cut window is an option of an interpreter or its value: the `-m pip` may stand past the window."""
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word is None or not word.startswith("-"):
+            return False
+        index += 2 if word in _PYTHON_VALUES else 1
+    return True
+
+
+def _floor_tool(name: str, rest: list[str | None], cut: bool = False) -> bool:
     """Whether the command `name` with the words `rest` after it is a package tool, its wrappers taken off as the tree reading takes
-    them off (`textread._take_options`); behind a wrapper option the reading does not know, any word that names a package tool."""
+    them off (`textread._take_options`); behind a wrapper option the reading does not know, any word that names a package tool.
+    `cut`: the window ended before the command did. When the wrapper reading or an interpreter's options reach the end of a cut
+    window, the command is not found yet and the line is kept as one a package tool may stand on (fail closed, second review of
+    the floor commit): scanning on to the separator for every word would be quadratic again."""
     for _depth in range(textread._WRAPPER_DEPTH):
         if name not in textread.SHELL_WRAPPERS:
-            return _tool(name, rest) is not None
+            if _tool(name, rest) is not None:
+                return True
+            return cut and PYTHON_WORD.match(name) is not None and _floor_options_only(rest)
         index, _clears, _args, spliced, unknown = textread._take_options(name, [None] * len(rest), rest)
         if unknown:
-            return _loose_inner("", spliced, 0) is not None
-        if index >= len(spliced) or spliced[index] is None:
+            lowered = [_floor_name(w) if w is not None and not w.startswith("-") else w for w in spliced]
+            return _loose_inner("", lowered, 0) is not None or cut
+        if index >= len(spliced):
+            return cut
+        if spliced[index] is None:
             return False
-        name, rest = textread.base_name(spliced[index]), spliced[index + 1:]
-    return False
+        name, rest = _floor_name(spliced[index]), spliced[index + 1:]
+    return cut
 
 
 def _floor_known(logical: str) -> bool:
@@ -1682,15 +1710,19 @@ def _floor_known(logical: str) -> bool:
         if not command:
             continue
         word = _floor_word(token)
-        if word in _FLOOR_KEYWORDS or textread.ASSIGNMENT_WORD.match(word):
+        if word.lower() in _FLOOR_KEYWORDS or textread.ASSIGNMENT_WORD.match(word):
             continue
         command = False
         rest: list[str | None] = []
-        for after in tokens[index + 1:index + 1 + _FLOOR_WINDOW]:
+        cut = False
+        for after in tokens[index + 1:index + 2 + _FLOOR_WINDOW]:
             if after in _FLOOR_SEPARATORS:
                 break
+            if len(rest) == _FLOOR_WINDOW:  # a word past the window before the separator: the command may stand there
+                cut = True
+                break
             rest.append(_floor_word(after))
-        if _floor_tool(textread.base_name(word), rest):
+        if _floor_tool(_floor_name(word), rest, cut):
             return True
     return False
 
