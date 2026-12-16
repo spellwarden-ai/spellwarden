@@ -1,0 +1,45 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": ".mcp.json#invoices",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".mcp.json"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Server lists tools without authentication: tools/list answered 200 with 2 tools"
+          },
+          "partialFingerprints": {
+            "spellwarden/v1": "6545c1aef3697574e9e9f5f19cc4e0ea830f7adaf5b4f48f8ce4209fe0943a98"
+          },
+          "ruleId": "SW-MCP-001"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/spellwarden-ai/spellwarden",
+          "name": "Spellwarden",
+          "semanticVersion": "SCANNER"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

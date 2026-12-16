@@ -1,0 +1,196 @@
+{
+  "as_of": "2026-12-17",
+  "errors": [],
+  "exit_code": 1,
+  "fail_on": "high",
+  "findings": [
+    {
+      "baseline": null,
+      "evidence": "tools/list answered 200 with 2 tools",
+      "fingerprint": "6545c1aef3697574e9e9f5f19cc4e0ea830f7adaf5b4f48f8ce4209fe0943a98",
+      "fix": "Require authentication before the server answers tools/list, using OAuth with protected resource metadata.",
+      "item": ".mcp.json#invoices",
+      "location": {
+        "line": 3,
+        "path": ".mcp.json"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-MCP-001",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-mcp-001?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "high",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0084.001",
+          "AML.T0132"
+        ],
+        "nist": [
+          "AC-3"
+        ],
+        "owasp_agentic": [],
+        "owasp_ast": [],
+        "owasp_mcp": [
+          "MCP07"
+        ]
+      },
+      "title": "Server lists tools without authentication"
+    }
+  ],
+  "items": [
+    {
+      "kind": "hooks",
+      "name": "hooks.json",
+      "path": "plugins/tools/hooks/hooks.json",
+      "plugin": "tools"
+    },
+    {
+      "format": "agents-md",
+      "front_matter": null,
+      "kind": "instructions",
+      "name": "AGENTS.md",
+      "path": "AGENTS.md",
+      "plugin": null
+    },
+    {
+      "format": "claude-agent",
+      "front_matter": {
+        "always_apply": null,
+        "description": "Reviews a diff",
+        "globs": null,
+        "trigger": null
+      },
+      "kind": "instructions",
+      "name": "reviewer.md",
+      "path": "plugins/tools/agents/reviewer.md",
+      "plugin": "tools"
+    },
+    {
+      "format": "claude-command",
+      "front_matter": {
+        "always_apply": null,
+        "description": "Ship a release",
+        "globs": null,
+        "trigger": null
+      },
+      "kind": "instructions",
+      "name": "ship.md",
+      "path": "plugins/tools/commands/ship.md",
+      "plugin": "tools"
+    },
+    {
+      "kind": "marketplace",
+      "name": "marketplace.json",
+      "path": ".claude-plugin/marketplace.json",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-config",
+      "name": ".mcp.json",
+      "path": ".mcp.json",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "invoices",
+      "path": ".mcp.json#invoices",
+      "plugin": null
+    },
+    {
+      "kind": "plugin",
+      "name": "tools",
+      "path": ".claude-plugin/marketplace.json#tools",
+      "plugin": null
+    },
+    {
+      "kind": "plugin-manifest",
+      "name": "plugin.json",
+      "path": "plugins/tools/.claude-plugin/plugin.json",
+      "plugin": "tools"
+    },
+    {
+      "kind": "settings",
+      "name": "settings.json",
+      "path": ".claude/settings.json",
+      "plugin": null
+    },
+    {
+      "kind": "skill",
+      "name": "deploy",
+      "path": ".claude/skills/deploy",
+      "plugin": null
+    }
+  ],
+  "lint": [
+    {
+      "left_out": 0,
+      "notes": [],
+      "skill": ".claude/skills/deploy"
+    }
+  ],
+  "lock": {
+    "added": [],
+    "changed": [],
+    "removed": [],
+    "status": "not_checked"
+  },
+  "notices": [
+    {
+      "code": "description_lint",
+      "message": "Description lint: 0 notes on 0 of 1 skill, informational, never changing the exit code. What each check means: https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli&utm_campaign=description-lint",
+      "path": ""
+    }
+  ],
+  "probes": [
+    {
+      "auth_mode": "none",
+      "checklist": [
+        {
+          "key": "oauth_cimd",
+          "order": 8,
+          "text": "Register a Client ID Metadata Document and enable OAuth with RFC 9728 Protected Resource Metadata and RFC 8707 resource indicators"
+        },
+        {
+          "key": "validate_iss",
+          "order": 9,
+          "text": "Validate `iss`"
+        },
+        {
+          "key": "rescan",
+          "order": 12,
+          "text": "Re-run the Spellwarden scan"
+        }
+      ],
+      "deprecated_features": [],
+      "findings": [
+        {
+          "evidence": "tools/list answered 200 with 2 tools",
+          "fingerprint": "6545c1aef3697574e9e9f5f19cc4e0ea830f7adaf5b4f48f8ce4209fe0943a98",
+          "location": {
+            "line": null,
+            "path": "https://mcp.example/mcp"
+          },
+          "malicious_indicator": false,
+          "rule_id": "SW-MCP-001",
+          "severity": "high",
+          "title": "Server lists tools without authentication"
+        }
+      ],
+      "issuer_problem": false,
+      "item": ".mcp.json#invoices",
+      "list_meta_missing": false,
+      "long_running_tools": [],
+      "migration_status": "to_migrate",
+      "rules_version": "RULES",
+      "scanner_version": "SCANNER",
+      "skip_reason": null,
+      "spec_version": "2026-07-28",
+      "status": "probed",
+      "tasks_supported": false,
+      "transport": "streamable-http",
+      "truncated": 0
+    }
+  ],
+  "rules_version": "RULES",
+  "scanner_version": "SCANNER",
+  "schema": 1
+}

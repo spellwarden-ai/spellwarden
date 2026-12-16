@@ -1,0 +1,14 @@
+[
+  {
+    "check_name": "SW-MCP-001",
+    "description": "Server lists tools without authentication: tools/list answered 200 with 2 tools",
+    "fingerprint": "6545c1aef3697574e9e9f5f19cc4e0ea830f7adaf5b4f48f8ce4209fe0943a98",
+    "location": {
+      "lines": {
+        "begin": 3
+      },
+      "path": ".mcp.json"
+    },
+    "severity": "major"
+  }
+]

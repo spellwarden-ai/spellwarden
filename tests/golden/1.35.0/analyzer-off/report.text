@@ -1,0 +1,12 @@
+.mcp.json#invoices
+  high SW-MCP-001 .mcp.json:3 Server lists tools without authentication
+
+How to fix
+  SW-MCP-001 Require authentication before the server answers tools/list, using OAuth with protected resource metadata.
+    https://spellwarden.ai/docs/rules/sw-mcp-001?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix
+
+probe .mcp.json#invoices: probed to_migrate
+notice description_lint : Description lint: 0 notes on 0 of 1 skill, informational, never changing the exit code. What each check means: https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli&utm_campaign=description-lint
+instruction files: 3 scanned
+1 findings (0 critical, 1 high, 0 medium, 0 low), 0 accepted; failed at high
+False alarm or miss? Report it: https://github.com/spellwarden-ai/spellwarden/issues/new/choose
