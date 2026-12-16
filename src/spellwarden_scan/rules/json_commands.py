@@ -18,6 +18,7 @@ from typing import Any
 from spellwarden_scan import agentconfig
 from spellwarden_scan._json import _SURROGATE, Arr, Obj, Reader, Refused, load_json
 from spellwarden_scan.deadline import Meter
+from spellwarden_scan.model import shell_quoted
 from spellwarden_scan.package import SEPARATOR, Package, TextFile
 from spellwarden_scan.rules import environment, textmap
 
@@ -211,9 +212,11 @@ def _tolerant_hooks(root: Obj) -> list[tuple[str, str, int]] | None:
                         types = [kind for name, kind, _line in _pairs(hook) if name == "type"]
                         if types and "command" not in types:
                             continue
+                        args = tuple(item for name, value, _line in _pairs(hook) if name == "args" and isinstance(value, Arr)
+                                     for item in value if isinstance(item, str))
                         for name, command, line in _pairs(hook):
                             if name == "command" and isinstance(command, str):
-                                found.append((event, command, line))
+                                found.append((event, _with_args(command, args), line))
                                 if len(found) > agentconfig.MAX_HOOKS:
                                     return None
     return sorted(found, key=lambda hook: hook[2])
@@ -312,6 +315,11 @@ def _scripts(unit: TextFile, root: Any, package: Package) -> Iterator[textmap.So
     return each()
 
 
+def _with_args(command: str, args: tuple[str, ...]) -> str:
+    """1.37.0: a hook's command with its `args` behind it, each quoted as a shell would need it (Claude Code's exec form)."""
+    return " ".join((command, *map(shell_quoted, args)))
+
+
 def _hooks(unit: TextFile, package: Package) -> tuple[Iterator[textmap.Source], bool]:
     """The hook commands of a file that holds `hooks`, and whether the floor must read the file too: the document is refused, or it
     holds more hooks than the document reader keeps (`agentconfig.MAX_HOOKS`)."""
@@ -320,7 +328,7 @@ def _hooks(unit: TextFile, package: Package) -> tuple[Iterator[textmap.Source], 
     def each() -> Iterator[textmap.Source]:
         for hook in document.hooks:
             _note(package, unit.path, hook.line, f"agent hook {hook.event}")
-            yield from _unit(unit.path, hook.command, hook.line, package.meter)
+            yield from _unit(unit.path, _with_args(hook.command, hook.args), hook.line, package.meter)
     return each(), document.error is not None
 
 
