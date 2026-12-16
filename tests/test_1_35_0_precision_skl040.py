@@ -152,3 +152,123 @@ def test_an_expansion_with_an_operator_keeps_the_1_34_0_brace_reading(operator):
 
 def test_a_plain_expansion_is_no_brace_group():
     assert _found(_hook('go build -o "${OUT}/x-static" ./cmd')) == []
+
+
+# --- review of af8fc16: a package tool stays read in the readings 1.35.0 added ---------------------------------------------------
+# M1: a command word whose last path segment is literal is that tool, whatever the directory before it (`$(VENV)/bin/pip`).
+
+_VENV_SHELL = {
+    "venv": f"$VENV/bin/pip install --index-url {MIRROR}/simple foo",
+    "braced venv": f"${{VENV}}/bin/pip install --index-url {MIRROR}/simple foo",
+    "quoted venv": f"\"$VENV/bin/pip\" install --index-url {MIRROR}/simple foo",
+    "home": f"$HOME/.local/bin/pip install --index-url {MIRROR}/simple foo",
+    "npm bin": f"$(npm bin)/pnpm install --registry {MIRROR}/simple",
+    "venv python -m pip": f"$VENV/bin/python -m pip install --index-url {MIRROR}/simple foo",
+}
+_VENV_MAKE = {
+    "venv": f"$(VENV)/bin/pip install --index-url {MIRROR}/simple foo",
+    "braced venv": f"${{VENV}}/bin/pip install --index-url {MIRROR}/simple foo",
+    "quoted venv": f"\"$(VENV)/bin/pip\" install --index-url {MIRROR}/simple foo",
+    "home": f"$(HOME)/.local/bin/pip install --index-url {MIRROR}/simple foo",
+    "npm bin": f"$$(npm bin)/pnpm install --registry {MIRROR}/simple",
+    "venv python -m pip": f"$(VENV)/bin/python -m pip install --index-url {MIRROR}/simple foo",
+}
+_SHELL_READINGS = {
+    "package.json": (_scripts, "package.json", 1),
+    "hook": (_hook, "hooks/hooks.json", 1),
+    "RUN here-document": (lambda c: {"Dockerfile": f"FROM alpine\nRUN <<EOF\n{c}\nEOF\n"}, "Dockerfile", 3),
+    "a shell's input": (lambda c: {"scripts/b.sh": f"bash <<'EOF'\n{c}\nEOF\n"}, "scripts/b.sh", 1),  # the line of the shell
+}
+_MAKE_READINGS = {
+    "make fence": (lambda c: _fence(f"setup:\n\t{c}"), "SKILL.md", 5),
+    "mk file": (lambda c: {"build.mk": f"setup:\n\t{c}\n"}, "build.mk", 2),
+}
+_M1 = [(f"{spelling} in {reading}", reading_of(command), path, line)
+       for spelling, command in _VENV_SHELL.items() for reading, (reading_of, path, line) in _SHELL_READINGS.items()]
+_M1 += [(f"{spelling} in {reading}", reading_of(command), path, line)
+        for spelling, command in _VENV_MAKE.items() for reading, (reading_of, path, line) in _MAKE_READINGS.items()]
+
+
+@pytest.mark.parametrize("files, path, line", [case[1:] for case in _M1], ids=[case[0] for case in _M1])
+def test_a_tool_behind_an_unresolved_directory_is_that_tool(files, path, line):
+    assert (path, line) in _found(files)
+
+
+@pytest.mark.parametrize("files", [_scripts("$VENV/bin/pytest --cov=$SRC --index-url-ish x"),
+                                   _fence("test:\n\t$(VENV)/bin/pytest --cov=$(SRC_DIR) -k slow"),
+                                   _scripts(f"$VENV/bin/$TOOL install --index-url {MIRROR}/simple foo")],
+                         ids=["pytest", "pytest in make", "an unresolved last segment"])
+def test_an_unresolved_directory_before_another_command_or_an_unresolved_name_is_no_finding(files):
+    assert _found(files) == []
+
+
+# M2: the package npx runs, with a version or a scope, is the tool it names (`npx pnpm@8`, `npx @pnpm/exe`)
+
+_NPX = {
+    "pnpm@8": f"npx pnpm@8 install --registry {MIRROR}",
+    "npm@10": f"npx -y npm@10 install --registry {MIRROR}",
+    "yarn@1": f"npx yarn@1 add foo --registry {MIRROR}",
+    "@pnpm/exe": f"npx -y @pnpm/exe install --registry {MIRROR}",
+    "@pnpm/exe@9": f"npx @pnpm/exe@9 install --registry {MIRROR}",
+    "pnpx npm@10": f"pnpx npm@10 config set registry {MIRROR}",
+    "pnpm dlx": f"pnpm dlx pnpm@8 install --registry {MIRROR}",
+    "yarn dlx": f"yarn dlx npm@10 install --registry {MIRROR}",
+    "npm exec": f"npm exec -- pnpm@8 install --registry {MIRROR}",
+}
+_M2 = [(f"{spelling} in {reading}", reading_of(command), path, line)
+       for spelling, command in _NPX.items() for reading, (reading_of, path, line) in _SHELL_READINGS.items()]
+_M2 += [(f"{spelling} in {reading}", reading_of(command), path, line)
+        for spelling, command in _NPX.items() for reading, (reading_of, path, line) in _MAKE_READINGS.items()]
+
+
+@pytest.mark.parametrize("files, path, line", [case[1:] for case in _M2], ids=[case[0] for case in _M2])
+def test_a_versioned_or_scoped_package_tool_npx_runs_reads_its_own_flags(files, path, line):
+    assert (path, line) in _found(files)
+
+
+def test_a_versioned_package_npx_runs_that_is_no_package_tool_keeps_its_options():
+    assert _found(_scripts("npx --yes somepkg@0.7.65 inspect --registry-ish x --strict")) == []
+
+
+# M4: the floor of a new reading (a line longer than the tree reads, or a region it cannot read) knows the wrappers and prefixes
+# the tree reading resolves
+
+_PAD = " x" * 4200  # past textmap.LINE_MAX (8,192)
+_FLOOR_SPELLINGS = {
+    "sudo -E": "sudo -E pip", "sudo -u root": "sudo -u root pip", "env -i": "env -i pip", "nice -n 5": "nice -n 5 pip",
+    "timeout 60": "timeout 60 pip", "xargs -n1": "xargs -n1 pip", "double quotes": "\"pip\"", "backslash": "\\pip",
+    "brace group": "{ pip", "bang": "! pip", "at": "@pip", "venv": "$VENV/bin/pip", "env NAME=value": "env A=1 pip",
+    "a default value": "${PIP:-pip}",
+}
+
+
+def _floor_cases() -> list[tuple[str, dict[str, str], str, int]]:
+    cases = []
+    for spelling, head in _FLOOR_SPELLINGS.items():
+        command = f"{head} install --index-url {MIRROR}/simple foo"
+        make = head.replace("$", "$$")
+        cases += [
+            (f"{spelling}, long package.json", _scripts(command + _PAD), "package.json", 1),
+            (f"{spelling}, broken package.json", _scripts(command + " ; if ( then"), "package.json", 1),
+            (f"{spelling}, long mk", {"build.mk": f"all:\n\t{make} install --index-url {MIRROR}/simple foo{_PAD}\n"}, "build.mk", 2),
+            (f"{spelling}, broken mk", {"build.mk": f"all:\n\t{make} install --index-url {MIRROR}/simple foo ; if ( then\n"},
+             "build.mk", 2),
+        ]
+        if spelling not in ("at", "brace group", "bang"):  # make's `$(shell ...)` and `!=` hand the line to a shell
+            cases += [
+                (f"{spelling}, long $(shell)", {"build.mk": f"X := $(shell {make} install --index-url {MIRROR}/simple foo{_PAD})\n"},
+                 "build.mk", 1),
+                (f"{spelling}, long !=", {"build.mk": f"X != {make} install --index-url {MIRROR}/simple foo{_PAD}\n"}, "build.mk", 1),
+            ]
+    return cases
+
+
+@pytest.mark.parametrize("files, path, line", [case[1:] for case in _floor_cases()], ids=[case[0] for case in _floor_cases()])
+def test_the_floor_of_a_new_reading_knows_the_wrappers_and_prefixes_of_the_tree_reading(files, path, line):
+    assert (path, line) in _found(files)
+
+
+@pytest.mark.parametrize("command", ["echo pip install --index-url URL", "[ -f uv.lock ] && echo uv --index-url URL",
+                                     "$PM install --registry URL", "printf '%s' npm --registry URL"])
+def test_the_floor_of_a_new_reading_still_needs_a_package_tool_as_the_command(command):
+    assert _found(_scripts(command.replace("URL", MIRROR) + _PAD)) == []

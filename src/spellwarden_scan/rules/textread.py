@@ -597,6 +597,7 @@ class Cmd:
     wrapper: str = ""
     clears_env: bool = False  # a runner `env` with `-i`, `--ignore-environment` or a lone `-` and no command: it prints only its assignments
     unknown: bool = False  # a wrapper option the code does not know: `name` is None, `words` the rest; a rule reports toward U, never a pass
+    head: Any = None  # the node of the command word (`$(VENV)/bin/pip`), None when no node is it (a wrapper with no command)
 
 
 def shell_words(args: list[Any], resolve: Resolver | None = None) -> list[str | None]:
@@ -726,7 +727,7 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
     args = [kid for kid in kids(node) if kid.type not in ("command_name", "file_redirect", "heredoc_redirect", "herestring_redirect",
                                                           "variable_assignment") and kid != name_node]
     first = sh_value(name_node, resolve) if name_node is not None else None
-    cmd = Cmd(node, base_name(first) if first else None, args, shell_words(args, resolve))
+    cmd = Cmd(node, base_name(first) if first else None, args, shell_words(args, resolve), head=name_node)
     depth = 0
     while cmd.name in SHELL_WRAPPERS and depth < _WRAPPER_DEPTH:
         depth += 1
@@ -738,7 +739,7 @@ def shell_command(node: Any, resolve: Resolver | None = None) -> Cmd | None:
         if not words:
             return Cmd(cmd.node, wrapper, [], [], wrapper, clears)
         first = words[0]
-        cmd = Cmd(cmd.node, base_name(first) if first else None, args[1:], words[1:], wrapper)
+        cmd = Cmd(cmd.node, base_name(first) if first else None, args[1:], words[1:], wrapper, head=args[0])
     if cmd.name in SHELL_WRAPPERS:  # more wrappers than `_WRAPPER_DEPTH`: read as the environment, toward reporting, never a pass
         return Cmd(cmd.node, "env", [], [], "depth")
     return cmd

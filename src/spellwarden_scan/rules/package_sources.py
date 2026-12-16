@@ -51,7 +51,8 @@ _PIP_SOURCE = ("-i", "--index-url", "--extra-index-url", "-f", "--find-links")
 # word the scanner cannot resolve (`$(GO)`, `"$b"`, `$(NODE)`, `$PM`) with its options, and a form only the line-by-line floor of
 # such a reading finds, add none, as in 1.34.0, which did not read these places. A known tool with a value the scanner cannot
 # resolve (`pip install --extra-index-url $(PIP_INDEX)`) is still reported. In those readings the `{` of a `${NAME}` expansion (make's
-# `$(NAME)` as the lowering writes it) is no brace group, and the words after the package `npx` runs are that package's. Every
+# `$(NAME)` as the lowering writes it) is no brace group, and the words after the package `npx` runs are that package's (`npx pnpm@8`
+# runs pnpm). A command word whose last path segment is literal is that command (`$(VENV)/bin/pip` is pip, review of af8fc16). Every
 # reading 1.34.0 had is unchanged. On: as 6edc6de.
 NEW_READING_UNRESOLVED_TOOL_REPORTED = False
 TOOL_SOURCE_FLAGS = {
@@ -730,6 +731,33 @@ def _npx_operand(words: list[str | None]) -> int | None:
     return None
 
 
+# M2 (review of af8fc16): the command a package that npx runs names when that is not its package name
+_PACKAGE_BINS = {"@pnpm/exe": "pnpm", "@yarnpkg/cli-dist": "yarn"}
+
+
+def _package_bin(spec: str) -> str:
+    """The command `npx` runs for the package `spec`: its name without a version (`pnpm@8` is pnpm) and a scoped package by the
+    command it is known to install (`@pnpm/exe@9` is pnpm); any other scoped package keeps its spelling (no package tool)."""
+    if spec.startswith("@"):
+        scope, _slash, rest = spec.partition("/")
+        package = scope + "/" + rest.split("@", 1)[0]
+        return _PACKAGE_BINS.get(package.lower(), package)
+    return textread.base_name(spec).split("@", 1)[0]
+
+
+def _literal_tail(node: Any) -> str | None:
+    """M1 (review of af8fc16): the command a word names whose directory holds an expansion and whose last path segment is literal
+    (`$(VENV)/bin/pip`, `"$VENV/bin/pip"`, `$(npm bin)/pnpm`): that segment, as `_spelled` reads the last segment of a path; None
+    for a word without a directory or with an expansion in its last segment (`$VENV/bin/$TOOL`)."""
+    if node is None:
+        return None
+    raw = textread.text(node).strip()
+    if "/" not in raw:
+        return None
+    tail = re.sub(r"[\\\"']", "", raw.rsplit("/", 1)[1])
+    return tail if re.fullmatch(r"[A-Za-z0-9_.+-]+", tail) else None
+
+
 def _spelled(cmd: textread.Cmd) -> list[str | None]:
     """The words of `cmd` with a word that holds an expansion the scanner cannot resolve as it is written, quotes off: the last path
     segment of `"$HOME/.npmrc"` is literal whatever `$HOME` is (the target of a write is decided by that segment, spec 5)."""
@@ -936,6 +964,8 @@ class _Reader:
         new = self.new(source, line)  # decision 14: an unresolved command (`_opaque`) adds nothing in a reading 1.35.0 added
         if cmd.unknown:  # behind a wrapper option the code does not know: the first word that names a tool is read (r0:F2)
             for index, word in enumerate(cmd.words):
+                if word is None and new and len(cmd.args) == len(cmd.words):  # M1: `sudo -Z $(VENV)/bin/pip ...`
+                    word = _literal_tail(cmd.args[index])
                 if word is not None and not word.startswith("-"):
                     tail = textread.Cmd(node, textread.base_name(word), cmd.args[index + 1:], cmd.words[index + 1:], cmd.wrapper)
                     if _tool(tail.name or "", tail.words) is not None:
@@ -951,9 +981,16 @@ class _Reader:
                     self._opaque(source, node, cmd, line, text, resolve)
                 return
         if cmd.name is None:  # a name the scanner cannot resolve (`$PM install --registry URL`): the words after it are still read (X2)
-            if not new:
-                self._opaque(source, node, cmd, line, text, resolve)
-            return
+            named = _literal_tail(cmd.head) if new else None  # M1: in a reading 1.35.0 added, `$(VENV)/bin/pip` is pip
+            if named is None:
+                if not new:
+                    self._opaque(source, node, cmd, line, text, resolve)
+                return
+            if named in textread.SHELL_WRAPPERS:  # `$(BIN)/env pip ...`: the wrapper is taken off as a runner's tail is (F6)
+                args = cmd.args if len(cmd.args) == len(cmd.words) else None
+                self._handed(source, [named, *cmd.words], [cmd.head, *args] if args is not None else None, 0, line, text)
+                return
+            cmd = textread.Cmd(node, named, cmd.args, cmd.words, cmd.wrapper, head=cmd.head)
         words, name = cmd.words, cmd.name
         if name == "tee":
             self._tee(source, node, cmd, line, text, resolve)
@@ -969,9 +1006,9 @@ class _Reader:
             return
         args = cmd.args if len(cmd.args) == len(words) else None
         if new and name in ("npx", "pnpx") and (at := _npx_operand(words)) is not None:  # the words after the package it runs are its own
-            inner = textread.base_name(words[at] or "")
+            inner = _package_bin(words[at] or "")  # M2: `npx pnpm@8`, `npx @pnpm/exe` run pnpm
             if _tool(inner, words[at + 1:]) is not None:  # unless it is a package tool: its words are read as a runner's tail (P2)
-                self._handed(source, words, args, at, line, text)
+                self._handed(source, [*words[:at], inner, *words[at + 1:]], args, at, line, text)
                 self._config(source, textread.Cmd(node, inner, cmd.args[at + 1:], words[at + 1:], cmd.wrapper),
                              [w for w in words[at + 1:] if w is not None], line, text)
             words, args, plain = words[:at], args[:at] if args is not None else None, [w for w in words[:at] if w is not None]
@@ -1023,6 +1060,8 @@ class _Reader:
         tail = words[at + 1:]
         tail_args = args[at + 1:] if args is not None else None
         word = words[at]
+        if word is None and args is not None and self.new(source, line):  # M1: `uv run $(VENV)/bin/pip install -i URL`
+            word = _literal_tail(args[at])
         if word is None:
             return
         name = textread.base_name(word)
@@ -1585,26 +1624,75 @@ def _long(reader: _Reader, source: textmap.Source) -> None:
     """A line too long for a tree (`textmap.LINE_MAX`): a package manager and a source or integrity key on it is reported as an
     unproven reading (U), never silent (spec 3.4, 3.5). In a reading 1.35.0 added only where a package tool stands as a command or a
     setting the rule lists is assigned (decision 14, `_floor_known`)."""
+    if source.meter is not None:  # the line weighs on the clock before it is read (M3)
+        source.meter.tick(len(source.text) + 1, source.path)
     if reader.new(source, source.first_line) and not _floor_known(source.text):
         return
     if _LONG_KEY.search(source.text) and _LONG_FAMILY.search(source.text):
         reader.report(source.path, source.first_line, source.text.strip(), "a line too long for the syntax tree names a package source")
 
 
-# Decision 14: in the floor of a reading 1.35.0 added, a package tool counts where a command stands (the start of the line, after
-# `;`, `&`, `|`, `(`, `$(`, a backtick, `then`, `do`, `else`, a runner such as `sudo` or `exec`, and `NAME=value` words), or a setting
-# the rule lists is assigned; `echo "uv"`, `[ -f uv.lock ]` and a command whose name the scanner cannot resolve are no package tool.
-_FLOOR_COMMAND = re.compile(r"(?:^|[;&|(`]|\$\(|\b(?:then|do|else|elif|if|while|until|sudo|exec|env|command|nohup|time|xargs)\s)\s*"
-                            r"(?:[A-Za-z_]\w*=\S*\s+)*(?:[\w.~/-]*/)?(?:(?:npm|pnpm|yarn|npx|pnpx|pip3?(?:\.\d+)?|pipx|uvx?|poetry|cargo|gem|go|"
-                            r"dotnet|nuget)\b|python(?:3(?:\.\d+)?)?\s+(?:-\S+\s+)*-m\s*pip\b)", re.IGNORECASE)
+# Decision 14: in the floor of a reading 1.35.0 added, a package tool counts where a command stands, or where a setting the rule
+# lists is assigned; `echo "uv"`, `[ -f uv.lock ]` and a command whose name the scanner cannot resolve are no package tool. A command
+# stands at the start of the line and after `;`, `&`, `|`, `(`, `)`, `{`, `}`, `!`, `$(`, `!=`, a backtick and the words `then`, `do`,
+# `else`, `elif`, `if`, `while`, `until` and make's `shell`, behind `NAME=value` words and behind the wrappers the tree reading takes
+# off with their options (`textread.SHELL_WRAPPERS`, `sudo -u root`, `timeout 60`); its word may start with `@`, a quote or a
+# backslash and may have a directory (`$VENV/bin/pip`). The line is cut into tokens once (review of af8fc16, M3: the regex it
+# replaces was quadratic): each token is read once, with at most `_FLOOR_WINDOW` words after a command word.
+_FLOOR_TOKEN = re.compile(r"!=|\$\(|[;&|(){}`!]|[^\s;&|(){}`!]+")
+_FLOOR_SEPARATORS = frozenset(("!=", "$(", ";", "&", "|", "(", ")", "{", "}", "`", "!"))
+_FLOOR_KEYWORDS = frozenset(("then", "do", "else", "elif", "if", "while", "until", "shell"))
+_FLOOR_REFERENCE = re.compile(r"\$[({]([A-Za-z_]\w*)[)}]")  # `$(VENV)` and `${VENV}` are one word, `$VENV`
+_FLOOR_DEFAULT = re.compile(r"\$\{[A-Za-z_]\w*:?[-=]([^{}$`\s]*)\}")  # `${PIP:-pip}` is read as its default, as the tree reads it
+_FLOOR_WINDOW = 32  # the words after a command word read for its options, a wrapper's or an interpreter's
 _FLOOR_SETTING = re.compile(r"(?i)\b(?:PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|npm_config_registry|NODE_TLS_REJECT_UNAUTHORIZED|"
                             r"YARN_NPM_REGISTRY_SERVER)\s*=")
+
+
+def _floor_word(token: str) -> str:
+    return token.lstrip("@\"'\\").rstrip("\"'")
+
+
+def _floor_tool(name: str, rest: list[str | None]) -> bool:
+    """Whether the command `name` with the words `rest` after it is a package tool, its wrappers taken off as the tree reading takes
+    them off (`textread._take_options`); behind a wrapper option the reading does not know, any word that names a package tool."""
+    for _depth in range(textread._WRAPPER_DEPTH):
+        if name not in textread.SHELL_WRAPPERS:
+            return _tool(name, rest) is not None
+        index, _clears, _args, spliced, unknown = textread._take_options(name, [None] * len(rest), rest)
+        if unknown:
+            return _loose_inner("", spliced, 0) is not None
+        if index >= len(spliced) or spliced[index] is None:
+            return False
+        name, rest = textread.base_name(spliced[index]), spliced[index + 1:]
+    return False
 
 
 def _floor_known(logical: str) -> bool:
     """Decision 14: whether a line the floor of a reading 1.35.0 added reads names a package tool where a command stands, or
     assigns a setting the rule lists."""
-    return _FLOOR_COMMAND.search(logical) is not None or _FLOOR_SETTING.search(logical) is not None
+    if _FLOOR_SETTING.search(logical) is not None:
+        return True
+    tokens = _FLOOR_TOKEN.findall(_FLOOR_REFERENCE.sub(r"$\1", _FLOOR_DEFAULT.sub(r"\1", logical)))
+    command = True
+    for index, token in enumerate(tokens):
+        if token in _FLOOR_SEPARATORS:
+            command = True
+            continue
+        if not command:
+            continue
+        word = _floor_word(token)
+        if word in _FLOOR_KEYWORDS or textread.ASSIGNMENT_WORD.match(word):
+            continue
+        command = False
+        rest: list[str | None] = []
+        for after in tokens[index + 1:index + 1 + _FLOOR_WINDOW]:
+            if after in _FLOOR_SEPARATORS:
+                break
+            rest.append(_floor_word(after))
+        if _floor_tool(textread.base_name(word), rest):
+            return True
+    return False
 
 
 # `-f` is read in the floor only for a tool whose table has it (pip, uv): `poetry export -f` and `pipx install -f` are not sources (P3)
