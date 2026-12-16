@@ -145,6 +145,21 @@ def test_a_path_below_an_attributes_file_the_clone_lacks_counts_as_attributed(tm
     assert ask(tmp_path, ["a/x.md", "b/y.md"]) == ["a/x.md"] and ask(tmp_path / "a", ["x.md"]) == ["x.md"]
 
 
+@posix
+def test_when_the_attributes_files_cannot_be_listed_every_path_counts_as_attributed(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("text\n", encoding="utf-8")
+    git(tmp_path, "init", "-q")
+    real = ci._Repository._git
+
+    def without_listing(self, *args, **options):
+        if args[0] == "ls-files":
+            raise OSError("timeout")
+        return real(self, *args, **options)
+
+    monkeypatch.setattr(ci._Repository, "_git", without_listing)
+    assert ci.export_attribute_paths(str(tmp_path), ["a.md"], git=None, env=dict(os.environ)) == ["a.md"]
+
+
 def test_an_ordinary_repository_is_listed_by_git_as_before(tmp_path):
     (tmp_path / "SKILL.md").write_text("text\n", encoding="utf-8")
     git(tmp_path, "init", "-q")

@@ -774,7 +774,11 @@ def _unread_attributes(repository: _Repository) -> list[str]:
     disk nor among the clone's objects. Git passes over such a file without an error, so every path below it counts as
     attributed: a gate that cannot look says no."""
     absent: dict[str, str] = {}
-    for raw in repository._git("ls-files", "-s", "-z", "--full-name", "--", ":(top,glob)**/.gitattributes").split(b"\0"):
+    try:
+        listed = repository._git("ls-files", "-s", "-z", "--full-name", "--", ":(top,glob)**/.gitattributes")
+    except OSError:
+        return [""]
+    for raw in listed.split(b"\0"):
         meta, _, name = raw.decode("utf-8", "surrogateescape").partition("\t")
         if name and not os.path.lexists(os.path.join(repository.top, *name.split("/"))):
             absent[name] = meta.split(" ")[1]
