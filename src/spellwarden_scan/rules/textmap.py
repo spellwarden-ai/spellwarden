@@ -66,9 +66,12 @@ class Source:
     # a reading 1.35.0 added (a make file read whole, a JSON command string): its floor finds a whole-environment command, never
     # the word "environment" of prose (`environment._FLOOR_FORMS["exact"]`); the readings of 1.34.0 keep their floor (D108)
     exact_floor: bool = False
+    # the rows of a reading 1.34.0 had that hold text 1.35.0 added to it: the body of a Dockerfile `RUN` here-document (decision 14)
+    fresh_rows: frozenset[int] = field(default=frozenset(), compare=False, repr=False)
     _root: Any = field(default=None, compare=False, repr=False)
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
+    _fresh: Any = field(default=None, compare=False, repr=False)  # of those, the ones a 1.35.0 reading found (environment.fresh_nested_of)
 
     @property
     def is_tree(self) -> bool:
@@ -1327,6 +1330,7 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
     more: list[tuple[str, bool]] = []  # 1.35.0: the readings a make file gains (spec 5.1)
     floors: list[tuple[int, str]] = []
     exact = False  # the first reading is 1.35.0's (a `*.mk` or `*.mak` file, a make fence): its floor finds commands only
+    fresh: set[int] = set()  # the rows of the first reading that are 1.35.0's (`Source.fresh_rows`)
     exact_kept = False  # the certain readings of its own and the doubtful readings are 1.35.0's (a Makefile 1.34.0 did not mark)
     if via == "makefile":
         name = path.rpartition(SEPARATOR)[2].rpartition("/")[2].lower()
@@ -1353,6 +1357,7 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         raw = text
         bodies: set[int] = set()
         text, exec_forms = _dockerfile(text, bodies_of=bodies)
+        fresh = bodies
         if "<<" in raw:  # spec 5.2, add-only: the reading without heredocs (1.34.0's) stays, so a heredoc the reader took for one never hides an instruction; the body rows of a heredoc it read are not instructions there (an `env | curl` line is no `ENV`)
             plain, _ = _dockerfile(raw, heredocs=False, skip=bodies)
             if plain != text:
@@ -1360,7 +1365,7 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         for row, words in exec_forms:
             yield exec_source(path, words, first_line + row, meter)
     text, long_lines = _without_long_lines(text) if lang != "floor" else (text, [])
-    yield Source(path, lang, kind, text, first_line, meter, via, exact_floor=exact)
+    yield Source(path, lang, kind, text, first_line, meter, via, exact_floor=exact, fresh_rows=frozenset(fresh))
     loose_long = set() if exact else set(long_lines)  # the long rows of a reading 1.34.0 had (D108: their floor stays the loose one)
     seen: set[tuple[str, bool]] = {(text, False)}
     kept = set() if exact_kept else {*extra, *doubtful}  # the readings 1.34.0 had beside the first one (a marked Makefile's)

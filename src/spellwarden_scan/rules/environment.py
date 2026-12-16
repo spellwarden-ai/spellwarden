@@ -2275,6 +2275,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands read behind a name the reader cannot resolve (X2)
+        self.fresh: set[tuple[int, int]] = set()  # the nested commands that are scripts on a runner's standard input (1.35.0)
         self.loop_keys: list[tuple[Any, frozenset[str]]] = []
         self._captured: dict[int, str] = {}
         self._pipe_last: dict[int, Any] = {}
@@ -2554,7 +2555,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
             self._nest(node, literal, state)
         else:  # spec 5.2: the script comes on standard input, from a literal producer or a literal process substitution
             for script in self._script_texts(node, cmd, c_option):
-                self._nest(node, script, state)
+                self._nest(node, script, state, fresh=True)
         if state == "print" or (state == "stderr" and self._err == "print"):
             self.sinks.append(Sink(node, "print", cmd.name))
         if self._net_terminal(state):  # N6: the text opened fd 1 on the network (`exec 1<>/dev/tcp/...`): the terminal is the peer
@@ -2566,10 +2567,13 @@ class ShellAdapter(_Metered, textlink.Adapter):
         if self._is_send(node):
             self.sinks.append(Sink(node, "send", cmd.name))
 
-    def _nest(self, node: Any, literal: str, state: str, doubtful: bool = False) -> None:
+    def _nest(self, node: Any, literal: str, state: str, doubtful: bool = False, fresh: bool = False) -> None:
         """A literal command handed to a shell runner: it is read as a source of its own (one level), and where its stdout goes
-        into the shell (a substitution, a pipeline stage that is not the last) it is the whole call's stream, not the terminal's."""
+        into the shell (a substitution, a pipeline stage that is not the last) it is the whole call's stream, not the terminal's.
+        `fresh`: a script on the runner's standard input (spec 5.2), which 1.34.0 did not read (`fresh_nested_of`)."""
         self.nested.append((node, literal))
+        if fresh:
+            self.fresh.add((node.start_byte, node.end_byte))
         if doubtful:
             self.doubtful.add((node.start_byte, node.end_byte))
         if state in ("captured", "piped"):
@@ -2858,7 +2862,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
                 if word is not None and textread.base_name(word) in SHELL_COMMAND_RUNNERS:
                     rest = Cmd(node, textread.base_name(word), cmd.args[index + 1:], words[index + 1:], cmd.wrapper)
                     for script in self._script_texts(node, rest, None):
-                        self._nest(node, script, state, doubtful=True)
+                        self._nest(node, script, state, doubtful=True, fresh=True)
                     break
         names = {textread.base_name(w) for w in words if w is not None and not w.startswith("-")}
         if state == "print" or (state == "stderr" and self._err == "print") or names & SHELL_PRINT:
@@ -3479,6 +3483,7 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
     adapter = _adapter(source, meter, shadowed, streams)
     if source._nested is None:
         source._nested = list(getattr(adapter, "nested", []))
+        source._fresh = frozenset(getattr(adapter, "fresh", ()))
     returns = _captured(adapter, source, meter, shadowed, depth)
     if adapter.sinks or any((node.start_byte, node.end_byte) not in returns for node, _literal in getattr(adapter, "nested", [])) \
             or source.root.has_error:
@@ -3599,5 +3604,14 @@ def nested_of(source: textmap.Source) -> list[tuple[Any, str]]:
     if not source.is_tree:
         return []
     if source._nested is None:
-        source._nested = list(getattr(_adapter(source, source.meter, frozenset()), "nested", []))
+        adapter = _adapter(source, source.meter, frozenset())
+        source._nested = list(getattr(adapter, "nested", []))
+        source._fresh = frozenset(getattr(adapter, "fresh", ()))
     return source._nested
+
+
+def fresh_nested_of(source: textmap.Source) -> frozenset[tuple[int, int]]:
+    """The `(start, end)` bytes of the literal commands of `nested_of(source)` that a 1.35.0 reading found: a script a shell reads
+    on its standard input (spec 5.2), for the readings decision 14 tells apart."""
+    nested_of(source)
+    return source._fresh or frozenset()
