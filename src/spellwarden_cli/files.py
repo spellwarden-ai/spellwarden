@@ -9,7 +9,6 @@ import errno
 import os
 import posixpath
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -130,6 +129,35 @@ def work_tree_top(root: str) -> str | None:
         current = parent
 
 
+def find_git(platform: str = sys.platform) -> str | None:
+    """The `git` of `PATH`, from its absolute directories only (1.36.0). `shutil.which` on Windows looks in the current directory
+    first, and so does starting a bare `git`: a scan started inside a repository would run a `git.exe` the repository holds. An
+    empty or relative entry of `PATH` names the current directory too, on every system, and is passed over."""
+    names = [f"git{extension}" for extension in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if extension
+             ] if platform == "win32" else ["git"]
+    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        directory = directory.strip('"') if platform == "win32" else directory
+        if not os.path.isabs(directory):
+            continue
+        for name in names:
+            candidate = os.path.join(directory, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+# Listing a work tree needs no object of another repository. A repository's own `.git/config` can still name a promisor remote for
+# a tree it lacks, and git then fetches it by itself: over the network, or with a program the configuration names. With these,
+# git leaves the tree out (a file of it that is on the disk is then listed as untracked) or fails, and the directory is walked.
+# The staged index, the base revision and a request's changed paths are read without them: a partial clone may need its own remote
+# there, and the commit or the CI job runs git on that repository anyway.
+_NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"}
+
+
+def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
+    return {**(os.environ if env is None else env), **_NO_FETCH}
+
+
 def list_files(root: str, settings: Settings, *, git: str | None = None, platform: str = sys.platform,
                env: Mapping[str, str] | None = None) -> FileSet:
     """`git=None` looks git up on `PATH`; `git=""` disables it (the walk). Entries are sorted by path. Git runs with
@@ -138,17 +166,17 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     notices: list[Notice] = []
     errors: list[Notice] = []
     top = work_tree_top(root)
-    executable = shutil.which("git") if git is None else git
+    executable = find_git() if git is None else git
     listed: list[tuple[str, str | None]] | None = None  # (path, index mode or None when untracked)
     prefix: str | None = None
     listed_by_git = False
+    skipped: list[str] = []
     if top is not None and executable:
         try:
-            prefix, listed = _git_listing(executable, top, root, notices, env)
+            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env), skipped)
             listed_by_git = True
         except _GitFailed as exc:
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
-    skipped: list[str] = []
     if listed is None:
         listed = _walk(root, notices, skipped)
         if top is not None:
@@ -181,11 +209,11 @@ def _same_file(one: str, other: str) -> bool:
 def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | None = None) -> frozenset[str] | None:
     """1.33.0 (skill recall spec 7.8, the `scan --user` row): the absolute paths git tracks in the work tree at `top`, or None
     when git is missing or cannot list them."""
-    executable = shutil.which("git") if git is None else git
+    executable = find_git() if git is None else git
     if not executable:
         return None
     try:
-        raw = _git(executable, top, top, "ls-files", "-z", "--full-name", env=env)
+        raw = _git(executable, top, top, "ls-files", "-z", "--full-name", env=_without_fetch(env))
     except _GitFailed:
         return None
     return frozenset(os.path.normpath(os.path.join(top, *path.split("/")))
@@ -410,11 +438,19 @@ def _decode(raw: bytes, notices: list[Notice]) -> str | None:
         return None
 
 
-def _git_listing(executable: str, top: str, root: str, notices: list[Notice],
-                 env: Mapping[str, str] | None = None) -> tuple[str, list[tuple[str, str | None]]]:
+def _git_listing(executable: str, top: str, root: str, notices: list[Notice], env: Mapping[str, str] | None,
+                 skipped: list[str]) -> tuple[str, list[tuple[str, str | None]]]:
+    """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
+    index whatever happens to the untracked ones: git needs a tracked `.gitignore` to list those, and one of a partial clone it
+    may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them."""
     prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
     staged = _git(executable, top, root, "ls-files", "-z", "--stage", "--full-name", env=env)
-    others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", env=env)
+    try:
+        others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", env=env)
+    except _GitFailed as exc:
+        notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
+                                                     "for them, files that git ignores included"))
+        others = None
     listed: dict[str, str | None] = {}
     for record in staged.split(b"\0"):
         if not record:
@@ -428,7 +464,10 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice],
         if mode == "160000":  # a submodule is not entered
             continue
         listed.setdefault(relative, mode)
-    for raw in others.split(b"\0"):
+    if others is None:
+        for path, _mode in _walk(root, notices, skipped):
+            listed.setdefault(path, None)
+    for raw in (others or b"").split(b"\0"):
         if not raw or raw.endswith(b"/"):  # an untracked nested repository is listed as a directory
             continue
         path = _decode(raw, notices)
@@ -578,7 +617,7 @@ class StagedIndex:
         top = work_tree_top(self.root)
         if top is None:
             raise StagedUnavailable("--staged needs a git repository.")
-        executable = shutil.which("git") if git is None else git
+        executable = find_git() if git is None else git
         if not executable:
             raise StagedUnavailable("--staged needs git, and git was not found on PATH.")
         self.top = top

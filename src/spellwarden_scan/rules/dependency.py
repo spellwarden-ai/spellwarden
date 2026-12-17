@@ -68,7 +68,7 @@ class Group:
 
 @dataclass(frozen=True)
 class DependencySubject:
-    """What the `dependency` rules see: the groups, and where the records came from (`osv.dev` or `offline`)."""
+    """What the `dependency` rules see: the groups, and where the records came from (`osv.dev`, `offline` or `spellwarden`)."""
     groups: tuple[Group, ...]
     lookup: str
 

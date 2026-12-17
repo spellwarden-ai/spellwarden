@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import zlib
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,39 @@ import pytest
 from spellwarden_scan.agentconfig import parse_document
 from spellwarden_scan import toolhash
 from spellwarden_scan.model import ConfigDocument, ProbeResult
+
+SHARD_VARIABLE = "SPELLWARDEN_TEST_SHARD"
+
+
+def shard_of(node_id: str, count: int) -> int:
+    """The part, 1 to `count`, that runs the test `node_id`: by the CRC-32 of the id, which is the same on every machine and in
+    every process, so each test is in exactly one part and a new test needs no list."""
+    return zlib.crc32(node_id.encode("utf-8")) % count + 1
+
+
+def read_shard(value: str) -> tuple[int, int]:
+    """`"2/3"` as (2, 3). Anything else is an error: a typing mistake must not run a part of the suite, or none of it."""
+    match = re.fullmatch(r"([1-9][0-9]?)/([1-9][0-9]?)", value)
+    if match is None or int(match[1]) > int(match[2]):
+        raise pytest.UsageError(f"{SHARD_VARIABLE} must be PART/PARTS, such as 2/3, not {value!r}")
+    return int(match[1]), int(match[2])
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    """Keeps the tests of one part when `SPELLWARDEN_TEST_SHARD` is set (CI on Windows, .github/workflows/check.yml)."""
+    value = os.environ.get(SHARD_VARIABLE)
+    if value is None:
+        return
+    part, count = read_shard(value)
+    if getattr(config, "_spellwarden_shard", False):  # tests/cli/conftest.py re-exports this hook: the part is taken once
+        return
+    config._spellwarden_shard = True
+    kept = [item for item in items if shard_of(item.nodeid, count) == part]
+    dropped = [item for item in items if shard_of(item.nodeid, count) != part]
+    config.hook.pytest_deselected(items=dropped)
+    print(f"\npart {part} of {count}: {len(kept)} of the suite's {len(items)} tests")
+    items[:] = kept
+
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SKILL_FIXTURES = FIXTURES / "skills"

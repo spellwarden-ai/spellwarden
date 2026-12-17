@@ -256,7 +256,8 @@ def test_the_report_validates_and_advisory_is_only_on_sw_dep_findings(tmp_path, 
     assert {f["rule_id"]: "advisory" in f for f in report["findings"]} == {"SW-CFG-001": False, "SW-DEP-001": True}
     properties = schema["properties"]["dependencies"]["properties"]
     advisory = schema["$defs"]["finding"]["properties"]["advisory"]["properties"]
-    assert properties["lookup"]["enum"] == [dependencies.ONLINE, dependencies.OFFLINE]
+    assert properties["lookup"]["enum"] == advisory["lookup"]["enum"] == [dependencies.ONLINE, dependencies.OFFLINE,
+                                                                               dependencies.SPELLWARDEN]  # 1.36.0
     assert advisory["severity_source"]["enum"] == ["database", "cvss_v3", "unrated", "unread"]
 
 

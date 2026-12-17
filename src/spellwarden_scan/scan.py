@@ -449,7 +449,7 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
     fixed version; an answered id whose record is not in `records` (its fetch failed) still gives a finding, rated medium
     `unread` (spec 5.7). A dependency without a version is matched by `osv.affects_every_version` in both modes. One finding per
     file, server, package, version and group of aliases; at most `max_findings` in all, SW-DEP-002 first, each rule's worst first.
-    `lookup` (`osv.dev` or `offline`) is copied into each advisory."""
+    `lookup` (`osv.dev`, `offline` or `spellwarden`) is copied into each advisory."""
     answered: dict[tuple[str, str, str], set[str]] = {}
     for ecosystem, name, version, identifier in confirmed or ():
         answered.setdefault((ecosystem, name, version), set()).add(identifier)
