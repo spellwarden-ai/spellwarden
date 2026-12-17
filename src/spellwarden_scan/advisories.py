@@ -36,7 +36,7 @@ RULE_ID = "SW-ADV-001"
 SCHEMA = 1
 ID_RE = re.compile(r"x_SWA-[0-9]{4}-[0-9]{4}")
 TEST_YEAR = "x_SWA-0000-"  # the ids of test advisories, which no pack and no feed may hold
-HOSTS = ("github.com", "gitlab.com")
+HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 BY_ORDER = ("hash", "address", "package")
 BY_WORDS = {"hash": "the package hash", "address": "the listed address and commit", "package": "the listed package and version"}
 DISPUTE_WORDS = {"open": " A dispute is open.", "overdue": " The answer to a dispute is overdue."}
@@ -57,20 +57,21 @@ class AdvisoryRefused(ValueError):
 # --- one normaliser for members and subjects ----------------------------------------------------------------------------
 
 def repository(value: object) -> str | None:
-    """`https://github.com/<owner>/<repo>` in lower case or `https://gitlab.com/<group>[/...]/<project>` with its case kept, for
-    an https address on one of these hosts: without a trailing `.git` or `/`, a query, a fragment and anything after the project
-    (`/-/`, `/tree/`, `/blob/`). None for any other address, one with a user name included."""
+    """`https://github.com/<owner>/<repo>`, `https://bitbucket.org/<workspace>/<repo>` or
+    `https://gitlab.com/<group>[/...]/<project>`, for an https address on one of these hosts: in lower case, since each of them
+    serves a repository whatever the case of its address, and without a trailing `.git` or `/`, a query, a fragment and anything
+    after the project (`/-/`, `/tree/`, `/blob/`). None for any other address, one with a user name included."""
     if not isinstance(value, str) or not value.strip() or len(value) > _SOURCE_MAX:
         return None
     parts = url_parts(value.strip())
     if parts is None or parts.scheme != "https" or parts.userinfo or parts.host not in HOSTS:
         return None
-    segments = [segment for segment in parts.path.split("/") if segment]
+    segments = [segment for segment in parts.path.lower().split("/") if segment]
     if parts.host == "gitlab.com":
         stop = next((index for index, segment in enumerate(segments) if segment in _GITLAB_STOPS), len(segments))
         segments = segments[:stop]
     else:
-        segments = [segment.lower() for segment in segments[:2]]
+        segments = segments[:2]
     if len(segments) < 2:
         return None
     segments[-1] = segments[-1].removesuffix(".git")
@@ -241,7 +242,7 @@ def _hash(value: object) -> Member:
 def _address(repo: object, folder_path: object, commit_id: object) -> Member:
     where, at = repository(repo), commit(commit_id)
     if where is None or at is None:
-        raise AdvisoryRefused("an address is not a repository of github.com or gitlab.com at a full commit")
+        raise AdvisoryRefused("an address is not a repository of github.com, gitlab.com or bitbucket.org at a full commit")
     return Member(1, address_key(where, folder(_line(folder_path, _TEXT_MAX, "a folder", empty=True)), at))
 
 

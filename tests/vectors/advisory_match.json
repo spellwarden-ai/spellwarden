@@ -158,7 +158,7 @@
    "expect": []
   },
   {
-   "name": "gitlab subgroup project, case kept",
+   "name": "gitlab subgroup project",
    "subject": {
     "hash": null,
     "repo": "https://gitlab.com/Group/Sub/Repo-A",
@@ -182,7 +182,12 @@
     "commit": "5555555555555555555555555555555555555555",
     "packages": []
    },
-   "expect": []
+   "expect": [
+    [
+     "x_SWA-0000-0010",
+     "address"
+    ]
+   ]
   },
   {
    "name": "folder-less subject at a root unit",

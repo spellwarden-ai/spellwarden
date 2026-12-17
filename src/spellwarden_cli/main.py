@@ -128,7 +128,7 @@ def _add_scan(commands) -> None:
     scan.add_argument("--advisories-cache", metavar="DIR", default=None,
                       help="with --advisories-live: keep the feed in DIR for six hours (default: your user cache directory)")
     scan.add_argument("--repo", metavar="URL", default=None,
-                      help="with --commit: the github.com or gitlab.com repository the scanned files come from, to match "
+                      help="with --commit: the github.com, gitlab.com or bitbucket.org repository the scanned files come from, to match "
                            "advisories by address (default: the CI job's)")
     scan.add_argument("--commit", metavar="SHA", default=None,
                       help="with --repo: the full commit the scanned files are, unchanged")
@@ -422,7 +422,7 @@ def _advisories_problem(args: argparse.Namespace) -> str | None:
     if (repo is None) != (commit is None):
         return "--repo and --commit go together"
     if repo is not None and advisories.repository(repo) is None:
-        return "--repo must be an https address of a repository on github.com or gitlab.com, without a user name"
+        return "--repo must be an https address of a repository on github.com, gitlab.com or bitbucket.org, without a user name"
     if commit is not None and advisories.commit(commit) is None:
         return "--commit must be a full commit id, 40 lower-case hexadecimal characters"
     live = getattr(args, "advisories_live", None)

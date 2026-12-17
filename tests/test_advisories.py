@@ -41,7 +41,7 @@ def vectors() -> list:
 def test_the_shared_vector_file_is_the_hosted_services():
     expected = (VECTORS / "advisory_match.sha256").read_text(encoding="ascii").split()[0]
     content = (VECTORS / "advisory_match.json").read_bytes().replace(b"\r\n", b"\n")
-    assert hashlib.sha256(content).hexdigest() == expected == "bb4426704567d1f661279cc725293d30c0169bf9fe5975a4331f5110e02577d7"
+    assert hashlib.sha256(content).hexdigest() == expected == "a2d39cf258a6fb02d3a7759b68224a32ffca66ef41b8ac38212f1b1b4d42fbe3"
 
 
 @pytest.mark.parametrize(("documents", "vector"), vectors())
