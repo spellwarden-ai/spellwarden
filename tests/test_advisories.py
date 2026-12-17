@@ -53,7 +53,8 @@ def test_git_never_rewrites_the_line_ends_of_what_is_compared_byte_for_byte():
 def test_a_vector(documents, vector):
     subject = vector["subject"]
     hits = listed(documents).matches(Subject(subject["hash"], subject["repo"], subject["folder"], subject["commit"],
-                                             tuple(tuple(package) for package in subject["packages"])))
+                                             tuple(tuple(package) for package in subject["packages"]),
+                                             subject.get("hash_all_files")))
     assert [[hit.advisory.id, hit.member.by] for hit in hits] == vector["expect"]
 
 

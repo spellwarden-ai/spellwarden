@@ -624,6 +624,90 @@
         "packages": []
       },
       "expect": []
+    },
+    {
+      "name": "the hash without the files git ignores",
+      "subject": {
+        "hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "hash_all_files": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0105",
+          "hash"
+        ]
+      ]
+    },
+    {
+      "name": "the hash with the files git ignores",
+      "subject": {
+        "hash": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+        "hash_all_files": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0106",
+          "hash"
+        ]
+      ]
+    },
+    {
+      "name": "each hash matches an advisory of its own",
+      "subject": {
+        "hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "hash_all_files": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0105",
+          "hash"
+        ],
+        [
+          "x_SWA-0000-0106",
+          "hash"
+        ]
+      ]
+    },
+    {
+      "name": "only the hash with every file is known",
+      "subject": {
+        "hash": null,
+        "hash_all_files": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0106",
+          "hash"
+        ]
+      ]
+    },
+    {
+      "name": "neither hash is listed",
+      "subject": {
+        "hash": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+        "hash_all_files": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": []
+      },
+      "expect": []
     }
   ],
   "advisories": [
@@ -724,6 +808,28 @@
           "repo": "https://gitlab.com/Group/Sub/Repo-A",
           "folder": "x",
           "commit": "6666666666666666666666666666666666666666",
+          "state": "active"
+        }
+      ]
+    },
+    {
+      "id": "x_SWA-0000-0105",
+      "state": "published",
+      "members": [
+        {
+          "kind": "hash",
+          "hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "state": "active"
+        }
+      ]
+    },
+    {
+      "id": "x_SWA-0000-0106",
+      "state": "published",
+      "members": [
+        {
+          "kind": "hash",
+          "hash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
           "state": "active"
         }
       ]

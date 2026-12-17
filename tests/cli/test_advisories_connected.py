@@ -10,7 +10,7 @@ from conftest import CHECK_PATH, POLICY_PATH, SCANS_PATH, admit_all, policy_answ
 from test_advisories_scan import FIRST, by_hash, folder_hash, use
 from test_connected_upload import env_of, uploaded
 
-from spellwarden_cli import connected, osv_hosted
+from spellwarden_cli import advisories, connected, osv_hosted
 from spellwarden_cli.report import ADVISORY_NOTICES
 
 LIMITS = {"upload_max_bytes": 4 * 2**20, "upload_max_findings": 2000, "upload_max_items": 2000, "upload_max_probes": 200}
@@ -56,6 +56,7 @@ def test_a_service_that_takes_them_gets_the_finding_and_there_is_no_notice(make_
     (finding,) = [finding for finding in sent["findings"] if finding["rule_id"] == "SW-ADV-001"]
     (local,) = [finding for finding in report["findings"] if finding["rule_id"] == "SW-ADV-001"]
     assert finding["severity"] == "critical" and FIRST in finding["title"]
+    assert "from_feed" not in local  # the advisories the scanner ships, so it keeps its place in a cut
     assert finding["fingerprint"] == local["fingerprint"] and set(finding) <= set(local)
     assert NOTICE not in codes(report) + codes(sent)
 
@@ -81,23 +82,61 @@ def test_the_notices_of_the_check_name_no_advisory_to_a_service_that_takes_none(
     own = [said(code) for code in (*ADVISORY_NOTICES, NOTICE, "uploaded")]
     report = {"findings": [], "items": [], "probes": [], "notices": own, "errors": []}
     body, dropped, cut = connected.reduce_report(report, LIMITS, advisory_findings=taken)
-    assert codes(body) == ([*ADVISORY_NOTICES] if taken else []) + [NOTICE, "uploaded"] and (dropped, cut) == (0, [])
+    assert codes(body) == [NOTICE, "uploaded"] + ([*ADVISORY_NOTICES] if taken else []) and (dropped, cut) == (0, [])
 
 
-def rows(rule: str, severity: str, count: int) -> list[dict]:
-    return [{"rule_id": rule, "severity": severity, "title": f"{rule} {n}", "evidence": "x" * 200, "fingerprint": f"{n:064d}"}
+def rows(rule: str, severity: str, count: int, **more) -> list[dict]:
+    return [{"rule_id": rule, "severity": severity, "title": f"{rule} {n}", "evidence": "x" * 200, "fingerprint": f"{n:064d}", **more}
             for n in range(count)]
 
 
-def test_advisory_findings_give_way_first_and_never_cause_a_cut_of_the_others():
-    """The service reads a cut of the findings as unread content, and the feed must not cause one."""
-    report = {"findings": [*rows("SW-ADV-001", "critical", 30), *rows("SW-SKL-001", "low", 8)], "items": [{"path": "a"}], "probes": [],
-              "notices": [], "errors": []}
-    body, dropped, cut = connected.reduce_report(report, {**LIMITS, "upload_max_findings": 10}, advisory_findings=True)
-    assert [ids(body).count(rule) for rule in ("SW-ADV-001", "SW-SKL-001")] == [2, 8] and (dropped, cut) == (0, [])
-    assert [n["message"] for n in body["notices"]] == ["28 advisory findings were not uploaded: the report was too large"]
-    assert codes(body) == ["advisory_findings_truncated"] and "upload_truncated" not in body
-    body, dropped, cut = connected.reduce_report(report, {**LIMITS, "upload_max_bytes": 6000}, advisory_findings=True)
-    assert ids(body).count("SW-SKL-001") == 8 and body["items"] and 0 < ids(body).count("SW-ADV-001") < 30 and (dropped, cut) == (0, [])
-    body, dropped, cut = connected.reduce_report(report, {**LIMITS, "upload_max_findings": 5}, advisory_findings=True)
-    assert ids(body) == ["SW-SKL-001"] * 5 and (dropped, cut) == (3, ["findings"])
+def of_feed(count: int) -> list[dict]:
+    return rows("SW-ADV-001", "critical", count, from_feed=True)
+
+
+def reduced(findings: list[dict], notices: tuple = (), **limits) -> tuple[dict, int, list[str]]:
+    report = {"findings": findings, "items": [{"path": "a"}], "probes": [], "notices": list(notices), "errors": []}
+    return connected.reduce_report(report, {**LIMITS, **limits}, advisory_findings=True)
+
+
+def test_a_match_of_the_shipped_advisories_keeps_its_place_by_severity():
+    """The lower severities go first, and a cut that reaches it is the cut of `findings` the service reads as incomplete."""
+    findings = [*rows("SW-SKL-001", "low", 30), *rows("SW-ADV-001", "critical", 4)]
+    for limits in ({"upload_max_findings": 10}, {"upload_max_bytes": 4000}):
+        body, dropped, cut = reduced(findings, **limits)
+        assert ids(body)[:4] == ["SW-ADV-001"] * 4 and "SW-SKL-001" in ids(body)
+        assert dropped == 34 - len(ids(body)) == body["upload_truncated"] and "findings" in cut == body["upload_truncated_fields"]
+        assert "upload_truncated_advisories" not in body and codes(body) == []
+    body, dropped, cut = reduced(findings, upload_max_findings=3)
+    assert ids(body) == ["SW-ADV-001"] * 3 and (dropped, cut) == (31, ["findings"])
+
+
+def test_a_match_only_the_feed_gives_goes_first_and_has_a_count_of_its_own():
+    """The service turns reviewed lines off on `upload_truncated` and on a cut of `findings` or `notices`: the feed causes none."""
+    findings = [*of_feed(30), *rows("SW-ADV-001", "critical", 1), *rows("SW-SKL-001", "low", 8)]
+    for limits, most in (({"upload_max_findings": 10}, 1), ({"upload_max_bytes": 6000}, 20)):
+        body, dropped, cut = reduced(findings, **limits)
+        left = ids(body).count("SW-ADV-001") - 1
+        assert ids(body).count("SW-SKL-001") == 8 and body["items"] and 0 < left <= most and (dropped, cut) == (0, [])
+        assert body["upload_truncated_advisories"] == 30 - left and "upload_truncated" not in body
+        assert codes(body) == ["advisory_findings_truncated"] and "from_feed" not in json.dumps(body)
+        assert body["notices"][0]["message"].startswith(f"{30 - left} findings of the live advisory feed were not uploaded")
+    body, dropped, cut = reduced(findings, upload_max_findings=5)  # and then the others are cut as ever
+    assert ids(body) == ["SW-ADV-001"] + ["SW-SKL-001"] * 4 and (dropped, cut) == (4, ["findings"])
+    assert (body["upload_truncated"], body["upload_truncated_advisories"]) == (4, 30)
+
+
+def test_what_the_scan_itself_left_out_of_the_feed_is_counted_too():
+    kept = {"code": "advisory_findings_truncated", "path": "", "message": f"7{advisories.NOT_KEPT}"}
+    assert reduced(of_feed(2), (kept,))[0]["upload_truncated_advisories"] == 7
+    body, _, cut = reduced(of_feed(6), (kept,), upload_max_findings=4)
+    assert body["upload_truncated_advisories"] == 9 and cut == []
+
+
+def test_the_notices_of_the_check_never_push_out_another_one():
+    own = [said(code) for code in ADVISORY_NOTICES if code != "advisory_findings_truncated"]
+    others = [{"code": "file_too_large", "path": f"{n}", "message": "m"} for n in range(50)]
+    body, dropped, cut = reduced(of_feed(6), (*own, *others), upload_max_findings=4)
+    assert codes(body) == ["file_too_large"] * 50 and (dropped, cut) == (0, []) and body["upload_truncated_advisories"] == 2
+    body, _, cut = reduced(of_feed(6), (*own, *others[:48]), upload_max_findings=4)
+    assert codes(body)[48:] == ["advisory_findings_truncated", "advisories_live"] and cut == []

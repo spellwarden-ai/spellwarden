@@ -295,8 +295,88 @@ def test_more_matches_than_the_scan_keeps_are_counted(make_repo, judged, tmp_pat
     use(monkeypatch, (FIRST, member), (SECOND, member), (THIRD, member))
     _, report = judged(make_repo(tmp_path / "repo", FILES))
     assert len(matches(report)) == 2
-    assert notices(report, "advisory_findings_truncated") == ["1 more advisory findings were not kept"]
-    assert notices(report, "findings_truncated") == []
+    assert notices(report, "advisory_findings_truncated") == []  # that is the feed's
+    assert notices(report, "findings_truncated") == ["1 more findings of the shipped advisories were not kept"]
+
+
+# --- ignore rules the content brings --------------------------------------------------------------------------------------
+
+OWN = {"skills/notes/SKILL.md": FILES["skills/notes/SKILL.md"], "skills/notes/.gitignore": "send.sh\n*.log\n",
+       "skills/notes/send.sh": "echo sent\n"}
+BY_LISTED, BY_ALL = "the package hash of the files git does not ignore", "the package hash of every file in the folder"
+
+
+def evidence(report: dict) -> list[str]:
+    return [row["evidence"] for row in report["findings"] if row["rule_id"] == "SW-ADV-001"]
+
+
+def own_repo(make_repo, tmp_path, name: str, more: dict | None = None):
+    """A repository in which git ignores `send.sh` of the skill, a file of the listed content."""
+    root = make_repo(tmp_path / name, {path: text for path, text in OWN.items() if not path.endswith("send.sh")})
+    for path, text in {"skills/notes/send.sh": OWN["skills/notes/send.sh"], **(more or {})}.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(text.encode())
+    return root
+
+
+def test_a_skill_that_ignores_one_of_its_own_files_still_matches(make_repo, judged, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_hash(folder_hash(OWN, "skills/notes"))))
+    _, report = judged(own_repo(make_repo, tmp_path, "repo"))
+    (words,) = evidence(report)
+    assert BY_ALL in words and notices(report, "advisories_not_compared") == []
+    # nor does a file that is no valid document of its kind, which a scan reports and reads all the same
+    broken = {"skills/notes/.mcp.json": "{"}
+    use(monkeypatch, (FIRST, by_hash(folder_hash({**OWN, **broken}, "skills/notes"))))
+    assert len(evidence(judged(own_repo(make_repo, tmp_path, "broken", broken))[1])) == 1
+    _, report = judged(own_repo(make_repo, tmp_path, "staged", broken), "--staged")
+    assert evidence(report) == []  # what is judged there is the index, which does not hold the ignored file
+
+
+def test_a_file_that_the_skill_ignores_does_not_hide_the_listed_content(make_repo, judged, tmp_path, monkeypatch):
+    listed = {path: text for path, text in OWN.items() if not path.endswith("send.sh")}
+    use(monkeypatch, (FIRST, by_hash(folder_hash(listed, "skills/notes"))))
+    _, report = judged(own_repo(make_repo, tmp_path, "repo"))
+    assert len(evidence(report)) == 1 and BY_LISTED in evidence(report)[0]
+    # also when the hash with every file cannot be had
+    _, report = judged(own_repo(make_repo, tmp_path, "deep", {"skills/notes/node_modules/x/a.js": "a\n",
+                                                             ".git/info/exclude": "node_modules\n"}))
+    assert len(evidence(report)) == 1 and BY_LISTED in evidence(report)[0] and notices(report, "advisories_not_compared") == []
+
+
+def test_the_words_name_no_choice_of_files_when_there_is_one_hash(make_repo, judged, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_hash(folder_hash(FILES, "skills/notes"))))
+    root = make_repo(tmp_path / "repo", {**FILES, ".gitignore": "*.log\n"})
+    (root / "top.log").write_bytes(b"x\n")  # ignored, and not in the skill
+    (words,) = evidence(judged(root)[1])
+    assert words.endswith("It was matched by the package hash.")
+
+
+def test_a_skill_at_the_top_of_a_repository_has_both_hashes(make_repo, judged, tmp_path, monkeypatch):
+    top = {path.removeprefix("skills/notes/"): text for path, text in OWN.items()}
+    root = make_repo(tmp_path / "repo", {path: text for path, text in top.items() if path != "send.sh"})
+    (root / "send.sh").write_bytes(top["send.sh"].encode())
+    for content, words in ((top, BY_ALL), ({path: text for path, text in top.items() if path != "send.sh"}, BY_LISTED)):
+        use(monkeypatch, (FIRST, by_hash(folder_hash(content, ""))))
+        assert [words in one for one in evidence(judged(root)[1])] == [True]
+
+
+def test_a_user_scan_compares_both_hashes_and_uploads_both(make_repo, tmp_path, monkeypatch):
+    from datetime import date
+
+    from spellwarden_cli import userscan, workstation
+    from spellwarden_cli.settings import Settings
+
+    root = own_repo(make_repo, tmp_path, "home/.claude")
+    both = [folder_hash(content, "skills/notes") for content in (
+        {path: text for path, text in OWN.items() if not path.endswith("send.sh")}, OWN)]
+    for digest, words in zip(both, (BY_LISTED, BY_ALL), strict=True):
+        use(monkeypatch, (FIRST, by_hash(digest)))
+        report = userscan.scan(str(root.parent), "linux", {}, settings=Settings(), as_of=date(2026, 12, 17), inventory=False,
+                               hashes=True)[0]
+        assert [words in row.finding.evidence for row in report.findings if row.finding.rule_id == "SW-ADV-001"] == [True]
+    (item,) = [item for item in workstation.body(report, install_id="0" * 32, label="laptop", system="linux")["items"]
+               if item["kind"] == "skill"]
+    assert [item["package_sha256"], item["package_sha256_all_files"]] == both
 
 
 # --- scan --user and its upload ----------------------------------------------------------------------------------------

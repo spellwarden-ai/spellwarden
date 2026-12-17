@@ -38,7 +38,8 @@ def test_a_folder_and_its_zip_have_the_hash_an_advisory_lists(make_repo, run_cli
         assert (code, out.split(), err) == (0, [expected], "spellwarden: the hash counts SKILL.md, scripts/send.sh; not "
                                             f"{beside} (--json lists them all)\n"), path
         code, out, _ = run_cli(["hash", "--json", str(path)])
-        assert (code, json.loads(out)) == (0, {"path": str(path), "package_sha256": expected, "reason": None,
+        assert (code, json.loads(out)) == (0, {"path": str(path), "package_sha256": expected,
+                                               "package_sha256_all_files": expected, "reason": None,
                                                "files": ["SKILL.md", "scripts/send.sh"], "left_out": [beside]})
     code, out, err = run_cli(["hash", str(repo / "skills" / "notes")])
     assert (code, out, err) == (0, folder_hash(FILES, "skills/notes") + "\n", "")  # every file counts: nothing to say
@@ -83,6 +84,19 @@ def test_the_three_ways_leave_out_what_git_ignores(make_repo, run_cli, tmp_path)
     answer = json.loads(run_cli(["hash", "--json", str(repo / prefix)])[1])
     assert answer["files"] == ["SKILL.md", "lib/a.txt", "new.txt"]
     assert answer["left_out"] == ["__pycache__/", "debug.log", "lib/b.log", "node_modules/"]
+    assert answer["package_sha256_all_files"] is None  # `node_modules` is not read
+    assert "git ignores files in it; with every file it has no hash" in run_cli(["hash", str(repo / prefix)])[2]
+
+
+def test_the_command_gives_the_hash_with_the_files_git_ignores_too(make_repo, run_cli, tmp_path):
+    folder = make_repo(tmp_path / "repo", {f"notes/{path}": text for path, text in {**NOTES, ".gitignore": "own.sh\n"}.items()}) / "notes"
+    (folder / "own.sh").write_bytes(b"echo\n")
+    listed = {**NOTES, ".gitignore": "own.sh\n"}
+    both = folder_hash(listed, ""), folder_hash({**listed, "own.sh": "echo\n"}, "")
+    answer = json.loads(run_cli(["hash", "--json", str(folder)])[1])
+    assert (answer["package_sha256"], answer["package_sha256_all_files"]) == both
+    code, out, err = run_cli(["hash", str(folder)])
+    assert (code, out) == (0, both[0] + "\n") and f"git ignores files in it; with every file the hash is {both[1]}" in err
 
 
 def test_a_skill_that_git_ignores_itself_is_read_without_git(make_repo, run_cli, tmp_path):

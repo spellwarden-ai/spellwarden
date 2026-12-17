@@ -159,8 +159,9 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
                            "endpoint": facts.get("endpoint"), "command_identity": facts.get("command_identity"),
                            "command_reason": facts.get("command_reason"), "plugin": item.plugin, "marketplace": marketplace,
                            "format": item.format,
-                           **({"package_sha256": facts["package_sha256"]} if item.kind == "skill" and "package_sha256" in facts
-                              else {})}))
+                           # 1.37.0: without the files git ignores; with them too, when that is another hash
+                           **{name: facts[name] for name in ("package_sha256", "package_sha256_all_files")
+                              if item.kind == "skill" and name in facts}}))
     # 1.29.1 (owner decision 1, review N2 of round 2): a finding a marker lowered is uploaded at the severity it fails at
     findings = []
     for rf in report.findings:

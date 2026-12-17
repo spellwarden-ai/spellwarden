@@ -151,6 +151,8 @@ class ReportFinding:
     # `exit_code()` or `finding_order`, and serialised only when true, so a report without a marked finding is byte-identical to
     # 1.27.0's
     in_tests: bool = False
+    # 1.37.0: a match only the live advisory feed gives, not the advisories the scanner ships; serialised only when true
+    from_feed: bool = False
 
     @property
     def accepted_by_review(self) -> bool:
@@ -164,6 +166,8 @@ class ReportFinding:
             entry["preset_from"] = self.preset_from
         if self.in_tests:
             entry["in_tests"] = True
+        if self.from_feed:
+            entry["from_feed"] = True
         return entry
 
 

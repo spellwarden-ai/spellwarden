@@ -924,9 +924,9 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
         findings.extend(advisories.check(found, advisories.PACK(), notices))  # 1.37.0: the shipped advisories, no live feed
     facts = dict(discovered.details)
     for skill in found.skills if hashes else ():
-        digest, _reason = advisories.skill_hash(found, skill)
-        if digest is not None:
-            facts[skill.path] = {**facts.get(skill.path, {}), "package_sha256": digest}
+        both = advisories.skill_hashes(found, skill)
+        own = {"package_sha256": both.listed, "package_sha256_all_files": both.every if both.every != both.listed else None}
+        facts[skill.path] = {**facts.get(skill.path, {}), **{name: digest for name, digest in own.items() if digest is not None}}
     report = Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of=as_of.isoformat(), fail_on=settings.fail_on,
                     items=found.items, findings=tuple(findings), probes=tuple(probes), lock=LockState(),
                     notices=tuple(notices), errors=tuple(errors), repo_prefix=None, rules=rules, clients=discovered.clients,

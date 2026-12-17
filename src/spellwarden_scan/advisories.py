@@ -40,6 +40,9 @@ TEST_YEAR = "x_SWA-0000-"  # the ids of test advisories, which no pack and no fe
 HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 BY_ORDER = ("hash", "address", "package")
 BY_WORDS = {"hash": "the package hash", "address": "the listed address and commit", "package": "the listed package and version"}
+# The package hash of a folder in which git ignores files is two hashes: what git ignores may be a file the folder was given
+# later, or one of its own
+BY_FILES = {"listed": "the package hash of the files git does not ignore", "all": "the package hash of every file in the folder"}
 DISPUTE_WORDS = {"open": " A dispute is open.", "overdue": " The answer to a dispute is overdue."}
 RECORD_MAX = 64 * 1024  # bytes of one record of the feed
 SUMMARY_MAX = 200
@@ -157,17 +160,20 @@ class Advisory:
 @dataclass(frozen=True, slots=True)
 class Subject:
     """What a scan knows of a skill or a server. `package_sha256` is None when the content has no hash; `repo`, `folder` and
-    `commit` say where the scanned content comes from; `packages` are the `(ecosystem, name, version)` a server launches."""
+    `commit` say where the scanned content comes from; `packages` are the `(ecosystem, name, version)` a server launches.
+    `package_sha256_all_files` is the hash with the files git ignores, `package_sha256` the one without them: either matches."""
     package_sha256: str | None = None
     repo: str | None = None
     folder: str | None = None
     commit: str | None = None
     packages: tuple[tuple[str, str, str], ...] = ()
+    package_sha256_all_files: str | None = None
 
     def members(self) -> Iterable[Member]:
         """The members that would match this subject."""
-        if isinstance(self.package_sha256, str) and _HASH.fullmatch(self.package_sha256):
-            yield Member(0, hash_key(self.package_sha256))
+        for digest in (self.package_sha256, self.package_sha256_all_files):
+            if isinstance(digest, str) and _HASH.fullmatch(digest):
+                yield Member(0, hash_key(digest))
         where, at = repository(self.repo), commit(self.commit)
         if where is not None and at is not None:
             yield Member(1, address_key(where, folder(self.folder), at))
@@ -187,7 +193,7 @@ class Advisories:
 
     def __init__(self, advisories: Iterable[Advisory] = (), *, shipped: Advisories | None = None) -> None:
         self._by_id = {advisory.id: advisory for advisory in advisories}
-        self._shipped = {} if shipped is None else {advisory.id: advisory.members for advisory in shipped}
+        self._shipped = None if shipped is None else {advisory.id: advisory.members for advisory in shipped}
         self._index: dict[Member, list[str]] = {}
         for advisory in self._by_id.values():
             for member in advisory.members:
@@ -218,10 +224,10 @@ class Advisories:
         return Advisories(merged.values(), shipped=self)
 
     def _rank(self, advisory_id: str, member: Member) -> tuple[bool, Member]:
-        return member not in self._shipped.get(advisory_id, frozenset()), member
+        return self._shipped is not None and member not in self._shipped.get(advisory_id, frozenset()), member
 
     def added_by_feed(self, hit: Hit) -> bool:
-        """Whether the hit is one only the feed gives (False sorts first)."""
+        """Whether the hit is one only the feed gives (False sorts first); never for a set no feed was added to."""
         return self._rank(hit.advisory.id, hit.member)[0]
 
     def matches(self, subject: Subject) -> list[Hit]:
@@ -399,11 +405,13 @@ def read_record(content: bytes, *, expected: str | None = None, allow_test: bool
 
 # --- the finding --------------------------------------------------------------------------------------------------------
 
-def finding(hit: Hit, path: str, line: int | None = 1, *, name: str | None = None) -> Finding:
+def finding(hit: Hit, path: str, line: int | None = 1, *, name: str | None = None, files: str | None = None) -> Finding:
     """The `SW-ADV-001` finding of a hit. The fingerprint is of the rule, the path, the advisory and the member's key; `name`
-    tells apart two servers of one configuration file that launch the same package."""
+    tells apart two servers of one configuration file that launch the same package. `files` (a key of `BY_FILES`) says which
+    hash of a folder matched when it has two; the fingerprint does not hold it."""
     advisory, member = hit.advisory, hit.member
-    evidence = (f"Advisory {advisory.id} states: {advisory.summary} It was matched by {BY_WORDS[member.by]}."
+    evidence = (f"Advisory {advisory.id} states: {advisory.summary} It was matched by "
+                f"{BY_FILES[files] if files is not None else BY_WORDS[member.by]}."
                 + DISPUTE_WORDS.get(advisory.dispute or "", ""))
     matched = f"{advisory.id}|{member.key}" + (f"|{name}" if name is not None else "")
     return Finding(RULE_ID, "critical", f"Matches advisory {advisory.id}", Location(path, line), bounded_evidence(evidence),

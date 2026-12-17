@@ -49,7 +49,7 @@ def test_the_body_has_the_documented_shape_and_the_key_goes_in_the_header(run_cl
     assert body["device_label"] == "Anna's laptop" and len(body["install_id"]) == 32
     assert body["complete"] is True and body["errors"] == [] and body["errors_total"] == 0
     # 1.37.0: an item of a skill whose files all were read also carries the hash of them
-    assert all(set(item) - {"package_sha256"} == ITEM for item in body["items"])
+    assert all(set(item) - {"package_sha256", "package_sha256_all_files"} == ITEM for item in body["items"])
     hashed = [item for item in body["items"] if "package_sha256" in item]
     assert hashed and all(item["kind"] == "skill" and re.fullmatch(r"[0-9a-f]{64}", item["package_sha256"]) for item in hashed)
     assert all(set(f) == FINDING for f in body["findings"])

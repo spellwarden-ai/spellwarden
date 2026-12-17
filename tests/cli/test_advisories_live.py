@@ -322,8 +322,9 @@ def test_a_flood_of_the_feed_never_pushes_out_a_match_of_the_pack(feed, look, mo
         feed.add("GET", f"{live.FEED_URL}/{identifier}.json", body=record(identifier))
     _, report = look()
     assert len(matches(report)) == 2 and f"Matches advisory {SECOND}" in [title for title, *_ in matches(report)]
-    assert said(report, "advisory_findings_truncated") == ["4 more advisory findings were not kept"]
+    assert said(report, "advisory_findings_truncated") == ["4 more findings of the live advisory feed were not kept"]
     assert said(report, "findings_truncated") == []  # a service reads that one as unread content
+    assert [row.get("from_feed", False) for row in report["findings"] if row["rule_id"] == "SW-ADV-001"].count(False) == 1
 
 
 # --- the cache ---------------------------------------------------------------------------------------------------------
