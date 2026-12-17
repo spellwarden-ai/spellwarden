@@ -97,7 +97,8 @@ def test_listing_a_hostile_work_tree_never_runs_the_program_its_configuration_na
 
 
 @posix
-def test_a_partial_clone_that_cannot_list_its_untracked_files_keeps_its_tracked_ones(tmp_path):
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_partial_clone_that_cannot_list_its_untracked_files_keeps_its_tracked_ones(tmp_path, monkeypatch, fails):
     """Git reads a tracked `.gitignore` outside the sparse cone to list untracked files, and a blobless clone lacks it. The walk
     that then finds the untracked files leaves `node_modules` out, a tracked one must not go with it."""
     origin, clone = tmp_path / "origin", tmp_path / "clone"
@@ -112,10 +113,20 @@ def test_a_partial_clone_that_cannot_list_its_untracked_files_keeps_its_tracked_
     git(clone, "sparse-checkout", "set", "inside")
     (clone / "outside").mkdir()
     (clone / "outside" / "left.md").write_text("text\n", encoding="utf-8")
+    real = files._git
+
+    def without_untracked(executable, top, root, *args, **options):  # git 2.43 fails by itself here, newer ones do not
+        if "--others" in args:
+            raise files._GitFailed("could not fetch")
+        return real(executable, top, root, *args, **options)
+
+    if fails:
+        monkeypatch.setattr(files, "_git", without_untracked)
     listed = files.list_files(str(clone), Settings())
     tracked = {entry.path: entry.tracked for entry in listed.entries}
     assert tracked["inside/node_modules/skill/SKILL.md"] is tracked["inside/a.md"] is True and tracked["outside/left.md"] is False
-    assert listed.git_listed and [n.code for n in listed.notices if n.code == "git_unavailable"] == ["git_unavailable"]
+    said = [notice.code for notice in listed.notices if notice.code == "git_unavailable"]
+    assert listed.git_listed and said in ([["git_unavailable"]] if fails else [[], ["git_unavailable"]])
 
 
 @posix
