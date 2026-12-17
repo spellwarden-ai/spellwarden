@@ -76,7 +76,7 @@ def test_sarif_validates_against_the_full_schema_and_carries_fingerprints_and_su
     (run,) = document["runs"]
     driver = run["tool"]["driver"]
     assert (driver["name"], driver["semanticVersion"]) == ("Spellwarden", "0.3.0")
-    assert [rule["id"] for rule in driver["rules"]] == [rule.id for rule in RULES]
+    assert [rule["id"] for rule in driver["rules"]] == [rule.id for rule in RULES if rule.area != "advisory"]  # 1.37.0
     high = next(rule for rule in driver["rules"] if rule["id"] == "SW-SKL-007")
     assert high["properties"]["security-severity"] == "8.0"
     assert high["defaultConfiguration"]["level"] == "error"
@@ -237,7 +237,7 @@ def test_the_rules_command_prints_every_rule_in_each_format(run_cli):
     assert code == 0 and [rule["id"] for rule in json.loads(out)] == [line.split(" | ")[0][2:] for line in
                                                                       rules_markdown(RULES).splitlines()[2:]]
     code, out, _err = run_cli(["rules"])
-    assert code == 0 and len(out.splitlines()) == len(RULES) == 74
+    assert code == 0 and len(out.splitlines()) == len(RULES) == 75
 
 
 def test_a_dash_led_password_is_masked_in_json_and_sarif(make_repo, tmp_path, run_cli):

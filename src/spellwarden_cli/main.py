@@ -13,7 +13,7 @@ import time
 from datetime import UTC, date, datetime
 from typing import TextIO
 
-from spellwarden_scan import RULES_VERSION, RuleSet, __version__
+from spellwarden_scan import RULES_VERSION, RuleSet, __version__, advisories
 
 import dataclasses
 
@@ -119,6 +119,19 @@ def _add_scan(commands) -> None:
                            "call")
     scan.add_argument("--osv-cache", metavar="DIR", default=None,
                       help="with --osv: keep the records fetched in DIR and reuse them")
+    # 1.37.0: content a Spellwarden advisory lists; the shipped advisories always apply
+    live = scan.add_mutually_exclusive_group()
+    live.add_argument("--advisories-live", dest="advisories_live", action="store_true", default=None,
+                      help="also read the public advisory feed at dash.spellwarden.ai (off by default): nothing about the scan "
+                           "is sent")
+    live.add_argument("--no-advisories-live", dest="advisories_live", action="store_false")
+    scan.add_argument("--advisories-cache", metavar="DIR", default=None,
+                      help="with --advisories-live: keep the feed in DIR for six hours (default: your user cache directory)")
+    scan.add_argument("--repo", metavar="URL", default=None,
+                      help="with --commit: the github.com, gitlab.com or bitbucket.org repository the scanned files come from, "
+                           "to match advisories by address (default: the CI job's)")
+    scan.add_argument("--commit", metavar="SHA", default=None,
+                      help="with --repo: the full commit the scanned files are, unchanged")
     scan.add_argument("--baseline", metavar="FILE", help="the baseline file, relative to the scan root")
     scan.add_argument("--config", metavar="FILE", help="a settings file instead of .spellwarden/config.yml")
     scan.add_argument("--as-of", type=_iso_date, metavar="YYYY-MM-DD", help="evaluation date (default: today, UTC)")
@@ -150,11 +163,12 @@ def _add_scan(commands) -> None:
     # 1.17.0 (Phase 4 batch B spec 11.3): the model-assisted analyzer, off by default; the key comes from
     # SPELLWARDEN_MODEL_KEY only, never a flag
     scan.add_argument("--analyze", action="store_true",
-                      help="also send each skill's SKILL.md and scripts to your model endpoint for an advisory review")
+                      help="also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with "
+                           "--probe, the MCP servers' descriptions to your model endpoint for an advisory review")
     scan.add_argument("--model-endpoint", metavar="URL", help="with --analyze: your OpenAI-compatible endpoint")
     scan.add_argument("--model", metavar="NAME", help="with --analyze: the model name the endpoint expects")
     scan.add_argument("--analyze-max-bytes", type=int, metavar="N",
-                      help="with --analyze: the bound of what one skill may send (default 120000)")
+                      help="with --analyze: the bound of what one skill, or one other item, may send (default 120000)")
     scan.add_argument("--analyze-cache", metavar="DIR", help="with --analyze: keep analysed results in DIR and reuse them")
     talk = scan.add_mutually_exclusive_group()
     talk.add_argument("--quiet", action="store_true", help="print only the requested outputs and errors")
@@ -199,6 +213,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import pinspull  # 1.34.0 (engine 1.34.0 spec 12.2 E7): `spellwarden pins pull --org SLUG`
 
     pinspull.add_parser(commands)
+    from spellwarden_cli import hashcmd  # 1.37.0: `spellwarden hash PATH`
+
+    hashcmd.add_parser(commands)
     return parser
 
 
@@ -244,7 +261,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                   telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
                   osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
                   reviewed=getattr(args, "reviewed", None),
-                  package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None)
+                  package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None,
+                  advisories_live=getattr(args, "advisories_live", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
     staged = None
@@ -299,7 +317,9 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
                               analyze=_analyze_options(args, model_key), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
-                              time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None))
+                              time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
+                              source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
+                              advisories_cache=getattr(args, "advisories_cache", None))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -396,6 +416,23 @@ def _analyze_problem(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _advisories_problem(args: argparse.Namespace) -> str | None:
+    """1.37.0: what the flags of the advisory check need."""
+    repo, commit = getattr(args, "repo", None), getattr(args, "commit", None)
+    if (repo is None) != (commit is None):
+        return "--repo and --commit go together"
+    if repo is not None and advisories.repository(repo) is None:
+        return "--repo must be an https address of a repository on github.com, gitlab.com or bitbucket.org, without a user name"
+    if commit is not None and advisories.commit(commit) is None:
+        return "--commit must be a full commit id, 40 lower-case hexadecimal characters"
+    live = getattr(args, "advisories_live", None)
+    if getattr(args, "advisories_cache", None) is not None and live is not True:
+        return "--advisories-cache needs --advisories-live"
+    if getattr(args, "staged", False) and (live or repo is not None):
+        return "--staged makes no network call and scans no commit: it cannot be used with --advisories-live, --repo or --commit"
+    return None
+
+
 def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None]]) -> str | None:
     """Phase 3 batch 2a spec 11.3: the flags `--user`, `--inventory` and `--device-label` allow and refuse, as argparse would
     word a usage error; then the flags of `--analyze` (1.17.0)."""
@@ -404,6 +441,9 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
         return analyze
     if getattr(args, "osv_cache", None) is not None and getattr(args, "osv", None) is not True:  # 1.31.0 (spec 5.1)
         return "--osv-cache needs --osv"
+    problem = _advisories_problem(args)
+    if problem is not None:
+        return problem
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"
@@ -420,7 +460,9 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
                         ("--time-limit", getattr(args, "time_limit", None) is not None),
                         ("--osv", getattr(args, "osv", None) is not None),
                         ("--osv-db", getattr(args, "osv_db", None) is not None),
-                        ("--osv-cache", getattr(args, "osv_cache", None) is not None)):
+                        ("--osv-cache", getattr(args, "osv_cache", None) is not None),
+                        ("--advisories-live", getattr(args, "advisories_live", None) is True),
+                        ("--repo", getattr(args, "repo", None) is not None)):
         if given:
             return f"--user scans the home directory and cannot be used with {flag}"
     if args.inventory and args.probe:

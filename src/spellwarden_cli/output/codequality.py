@@ -1,7 +1,8 @@
 """GitLab Code Quality (spec 6.9): one issue per unsuppressed finding, with the engine's fingerprint, the GitLab
 severity, and the repository-relative path GitLab resolves. Descriptions follow the terminal escaping of 6.13. With a preset
 other than balanced (1.18.0) the first issue's description gains the preset's notice as a second line, and a finding the preset
-moved says how; when no finding is left, one informational issue on an empty path carries the notice."""
+moved says how; when no finding is left, one informational issue on an empty path carries the notice. The notices of the advisory
+check (1.37.0) are written the same way."""
 from __future__ import annotations
 
 import hashlib
@@ -9,10 +10,11 @@ import json
 
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output.upload import upload_path
-from spellwarden_cli.report import Report, fail_severity
+from spellwarden_cli.report import ADVISORY_NOTICES, Report, fail_severity
 
 SEVERITY = {"critical": "critical", "high": "major", "medium": "minor", "low": "info"}
 PRESET_CHECK = "spellwarden-preset"
+ADVISORY_CHECK = "spellwarden-advisories"
 
 
 def render(report: Report) -> str:
@@ -38,4 +40,11 @@ def render(report: Report) -> str:
             issues.append({"description": escape.codequality(notice.message), "check_name": PRESET_CHECK,
                            "fingerprint": hashlib.sha256(f"{PRESET_CHECK}\n{report.preset['name']}".encode()).hexdigest(),
                            "severity": "info", "location": {"path": "", "lines": {"begin": 1}}})
+    said = [escape.codequality(notice.message) for notice in report.notices if notice.code in ADVISORY_NOTICES]
+    if said and issues:
+        issues[0]["description"] += "\n" + "\n".join(said)
+    elif said:
+        issues.append({"description": "\n".join(said), "check_name": ADVISORY_CHECK,
+                       "fingerprint": hashlib.sha256(ADVISORY_CHECK.encode()).hexdigest(), "severity": "info",
+                       "location": {"path": "", "lines": {"begin": 1}}})
     return json.dumps(issues, indent=2, sort_keys=True, ensure_ascii=True) + "\n"

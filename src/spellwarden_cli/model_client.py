@@ -1,7 +1,7 @@
 """The model client of `spellwarden scan --analyze` (Phase 4 batch B spec 11.3): one OpenAI-compatible chat completion per
-skill, and since P5-2 a second one when the first reply broke the format (`analysis.py` decides; the retry passes
-`analyzer.RETRY_TEMPERATURE`, the first call goes at temperature 0), sent to the endpoint the user names, with the user's key.
-Spellwarden's own service is never involved.
+skill (and since 1.37.0 per instruction file, hooks document and probed MCP server), and since P5-2 a second one when the first
+reply broke the format (`analysis.py` decides; the retry passes `analyzer.RETRY_TEMPERATURE`, the first call goes at temperature
+0), sent to the endpoint the user names, with the user's key. Spellwarden's own service is never involved.
 
 Rules for the endpoint (spec 11.3, D26): `https` for any host; `http` only for a loopback address (127.0.0.0/8, ::1 or
 `localhost`); no user name, password, query or fragment in the URL. The host is resolved and the connection pinned to the
@@ -109,19 +109,54 @@ def clean_message(raw: bytes, key: Secret | None) -> str:
     return text if len(text) <= MESSAGE_MAX else text[:MESSAGE_MAX - 3] + "..."
 
 
-def answer_text(body: bytes) -> str:
+class Answer(str):
+    """The text of an answer, with what the endpoint said of it (P6-7), both optional in the protocol: `stopped`, true when the
+    answer ended at the output limit (`finish_reason` `length`), and `prompt_tokens`, the tokens of the prompt the endpoint
+    says it read, None when it says none, no whole number above 0, or one that leaves out what came from a cache
+    (`_without_cached`), which says nothing of the whole prompt."""
+    stopped: bool
+    prompt_tokens: int | None
+
+    def __new__(cls, text: str, *, stopped: bool = False, prompt_tokens: int | None = None) -> Answer:
+        answer = super().__new__(cls, text)
+        answer.stopped, answer.prompt_tokens = stopped, prompt_tokens
+        return answer
+
+
+def _without_cached(usage: dict) -> bool:
+    """Whether the prompt's count in `usage` leaves out the part that came from a cache. Anthropic's members
+    (`cache_read_input_tokens`, `cache_creation_input_tokens`) stand beside a count of the rest. OpenAI's
+    `prompt_tokens_details.cached_tokens`, which Ollama sends too, is a part of `prompt_tokens`, so the count is whole, unless
+    the cached part is the larger number, which no endpoint that follows OpenAI sends."""
+    if any(type(count) is int and count > 0 for count in (usage.get("cache_read_input_tokens"),
+                                                          usage.get("cache_creation_input_tokens"))):
+        return True
+    details, tokens = usage.get("prompt_tokens_details"), usage.get("prompt_tokens")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    return type(cached) is int and type(tokens) is int and cached > tokens
+
+
+def answer_text(body: bytes) -> Answer:
     """The text of an OpenAI chat completion: `choices[0].message.content`, a string or a list of `{"type": "text", "text"}`
     parts joined. Anything else is `ModelError("answer_invalid")`, a body nested deeper than the JSON reader's stack
-    included: the endpoint is a remote party, and nothing it sends may end the scan."""
+    included: the endpoint is a remote party, and nothing it sends may end the scan. An answer that stopped at the output limit
+    before any text (`content` null: a model that spent the limit on its reasoning) is the empty text, `stopped`."""
     try:
         document = json.loads(body.decode("utf-8"))
-        content = document["choices"][0]["message"]["content"]
-    except (ValueError, UnicodeDecodeError, KeyError, IndexError, TypeError, RecursionError):
+        choice = document["choices"][0]
+        content = choice["message"]["content"]
+        stopped = choice.get("finish_reason") == "length"
+    except (ValueError, UnicodeDecodeError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise ModelError("answer_invalid") from None
+    usage = document.get("usage")
+    tokens = usage.get("prompt_tokens") if isinstance(usage, dict) and not _without_cached(usage) else None
+    told = {"stopped": stopped, "prompt_tokens": tokens if type(tokens) is int and tokens > 0 else None}
+    if content is None and stopped:
+        return Answer("", **told)
     if isinstance(content, str):
-        return content
+        return Answer(content, **told)
     if isinstance(content, list) and all(isinstance(part, dict) and isinstance(part.get("text"), str) for part in content):
-        return "".join(part["text"] for part in content)
+        return Answer("".join(part["text"] for part in content), **told)
     raise ModelError("answer_invalid")
 
 
@@ -154,7 +189,7 @@ class ModelClient:
     read_timeout: float = READ_TIMEOUT_SECONDS
     connect_timeout: float = CONNECT_TIMEOUT_SECONDS
 
-    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float = 0) -> str:
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float = 0) -> Answer:
         if endpoint_problem(self.endpoint) is not None:
             raise ModelError("endpoint_invalid")
         url = completions_url(self.endpoint)
@@ -228,5 +263,5 @@ class ModelClient:
                 connection.close()
 
 
-__all__ = ["ANSWER_MAX", "CONNECT_TIMEOUT_SECONDS", "ERROR_CODES", "MESSAGE_MAX", "READ_TIMEOUT_SECONDS", "ModelClient",
+__all__ = ["ANSWER_MAX", "CONNECT_TIMEOUT_SECONDS", "ERROR_CODES", "MESSAGE_MAX", "READ_TIMEOUT_SECONDS", "Answer", "ModelClient",
            "ModelError", "answer_text", "clean_message", "completions_url", "endpoint_problem"]

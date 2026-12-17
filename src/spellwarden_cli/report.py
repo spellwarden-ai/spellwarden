@@ -93,7 +93,28 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.33.0 (verification r6, the security review of the patch round): a reading judged whose bytes do not decode
                 "text_read_with_errors",
                 # 1.34.0 (text reading model spec 5): the hosts the `package_sources` setting accepted for SW-SKL-040
-                "package_sources_accepted")
+                "package_sources_accepted",
+                # 1.37.0: the advisory check: the live feed was read, was not read in full, no cache was used for it, its list and
+                # a record disagree, content that could not be compared, an advisory withdrawn since this version was released,
+                # matches past the limit, and the SW-ADV findings the upload leaves out
+                "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
+                "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded",
+                # 1.37.0: skills compared by two hashes of which neither is listed, since git ignores files in them
+                "advisories_ignored_files")
+# 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
+# uploaded to a service that does not take advisory findings
+ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
+                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")
+SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
+
+
+def of_advisory_check(code: str, message: str) -> bool:
+    """Whether the advisory check wrote the notice: one of `ADVISORY_NOTICES`, the plain fact `advisories_ignored_files`, which
+    only the outputs with a list of notices show, or its own `findings_truncated`, a code other rules write too."""
+    return (code in ADVISORY_NOTICES or code == "advisories_ignored_files"
+            or (code == "findings_truncated" and message.endswith(SHIPPED_NOT_KEPT)))
+
+
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")
@@ -142,6 +163,8 @@ class ReportFinding:
     # `exit_code()` or `finding_order`, and serialised only when true, so a report without a marked finding is byte-identical to
     # 1.27.0's
     in_tests: bool = False
+    # 1.37.0: a match only the live advisory feed gives, not the advisories the scanner ships; serialised only when true
+    from_feed: bool = False
 
     @property
     def accepted_by_review(self) -> bool:
@@ -155,6 +178,8 @@ class ReportFinding:
             entry["preset_from"] = self.preset_from
         if self.in_tests:
             entry["in_tests"] = True
+        if self.from_feed:
+            entry["from_feed"] = True
         return entry
 
 
@@ -215,6 +240,9 @@ class ProbeReport:
     # 1.15.0: the canonical listing of what the server advertised (`toolhash.listing_of`), which `--locked` compares with the
     # lock file's `mcp-tools` pins and `lock --probe` pins; not part of the report's probe entry
     listing: toolhash.ToolListing | None = field(default=None, compare=False)
+    # 1.37.0 (P6-7): the lists the server has and the probe could not read, and the members of entries it does not keep
+    # (`ProbeResult.members_not_read`): what the model-assisted analyzer says its model did not see; not part of the probe entry
+    not_read: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}

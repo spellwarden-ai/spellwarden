@@ -1,0 +1,37 @@
+{
+  "about": "Records of the advisory feed as a scanner that does not know the advisory rule meets them in an OSV lookup (osv.parse_record): the reduced record holds the npm and PyPI versions and nothing else; a record it does not understand is refused or reduced, never a crash.",
+  "reduced": [
+    {
+      "name": "a git unit, a package unit and keys from a later schema",
+      "record": {
+        "schema_version": "9.9.0", "id": "x_SWA-0000-0007", "published": "2026-12-01T00:00:00Z", "modified": "2026-12-02T00:00:00Z",
+        "summary": "A test advisory.", "upstream": ["x"], "later_key": {"deep": [1, {"a": null}]},
+        "affected": [
+          {"package": {"ecosystem": "SpellwardenTest", "name": "fixture"},
+           "ranges": [{"type": "GIT", "repo": "https://github.com/example-org/fixture-skills", "events": [{"introduced": "1111111111111111111111111111111111111111"}]}],
+           "database_specific": {"kind": "git", "folder": "skills/a", "members": [{"state": "active"}]}},
+          {"ranges": [{"type": "GIT", "repo": "https://github.com/example-org/fixture-skills", "events": []}]},
+          {"package": {"ecosystem": "npm", "name": "fixture-server"}, "versions": ["1.2.3"], "later_key": 1,
+           "database_specific": {"kind": "package", "members": [{"state": "active", "version": "1.2.3"}]}}
+        ],
+        "database_specific": {"rule": "SW-ADV-001", "dispute": {"state": "open"}, "later": [[[]]]}
+      },
+      "affected": [["npm", "fixture-server", ["1.2.3"]]]
+    },
+    {
+      "name": "every member of another type",
+      "record": {"id": "x_SWA-0000-0008", "aliases": {"a": 1}, "summary": ["x"], "severity": "high", "withdrawn": 5, "modified": {},
+                 "affected": {"package": "x"}, "database_specific": "x"},
+      "affected": []
+    },
+    {
+      "name": "entries of another type",
+      "record": {"id": "x_SWA-0000-0009", "affected": [null, 1, "x", [], {"package": []}, {"package": {"ecosystem": ["npm"], "name": "x"}},
+                 {"package": {"ecosystem": "npm", "name": {"x": 1}}},
+                 {"package": {"ecosystem": "npm", "name": "fixture"}, "versions": "1.0.0", "severity": {"type": 1},
+                  "ranges": [null, {"type": {}, "events": []}, {"type": "SEMVER", "events": [null, {}, {"introduced": 0}, {"a": "b", "c": "d"}]}]}]},
+      "affected": [["npm", "fixture", []]]
+    }
+  ],
+  "refused": [null, [], "x", 5, {}, {"id": 5}, {"id": null}, {"id": ["x_SWA-0000-0007"]}, {"id": ""}]
+}

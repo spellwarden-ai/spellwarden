@@ -21,12 +21,12 @@ BASELINE = RuleSet.baseline()
 REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003")
 
 
-def test_baseline_has_70_rules_three_in_area_registry_severity_high():
-    assert len(BASELINE) == 74
+def test_baseline_has_75_rules_three_in_area_registry_severity_high():
+    assert len(BASELINE) == 75
     rules = BASELINE.by_area("registry")
     assert tuple(rule.id for rule in rules) == REG_IDS
     assert {rule.severity_default for rule in rules} == {"high"}
-    assert AREAS == ("skill", "mcp", "config", "registry", "a2a", "dependency")
+    assert AREAS == ("skill", "mcp", "config", "registry", "a2a", "dependency", "advisory")
     assert not [rule for rule in rules if rule.targets or rule.malicious_indicator]
 
 
@@ -60,7 +60,7 @@ def test_no_engine_entry_point_emits_an_sw_reg_id_on_any_fixture():
 
 
 def test_rule_id_re_accepts_reg_a2a_and_org_and_refuses_xyz():
-    assert RULE_ID_RE.pattern == r"^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$"
+    assert RULE_ID_RE.pattern == r"^SW-(SKL|MCP|CFG|REG|A2A|DEP|ADV|ORG)-[0-9]{3}$"
     for good in ("SW-REG-001", "SW-A2A-018", "SW-ORG-123", "SW-SKL-007"):
         assert RULE_ID_RE.match(good)
     for bad in ("SW-XYZ-001", "SW-REG-01", "SW-REG-0001", "sw-reg-001"):
@@ -74,7 +74,7 @@ def test_make_rule_still_refuses_sw_org():
 
 
 def test_versions_are_1_35_0_and_2026_12_9():
-    assert (__version__, RULES_VERSION) == ("1.36.0", "2026.12.9")
+    assert (__version__, RULES_VERSION) == ("1.37.0", "2026.12.10")
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     assert tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"] == __version__
 

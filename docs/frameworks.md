@@ -37,6 +37,7 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-A2A-017 | AML.T0074 Masquerading | none |
 | SW-A2A-018 | no technique (card format, transport, authorization-flow and parser hygiene) | none |
 | SW-A2A-019 | no technique (card format, transport, authorization-flow and parser hygiene) | none |
+| SW-ADV-001 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
 | SW-CFG-001 | no technique (plain HTTP transport) | none |
 | SW-CFG-002 | AML.T0055 Unsecured Credentials; AML.T0083 Credentials from AI Agent Configuration | none |
 | SW-CFG-003 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST02, AST07 |

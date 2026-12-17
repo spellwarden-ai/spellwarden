@@ -1,6 +1,6 @@
 """SARIF 2.1.0 (spec 6.9): one run, every rule of the set, one result per finding with the engine's fingerprint;
 accepted findings carry an external suppression. No timestamps, and an invocation only after a failed workstation upload
-(phase 3 batch 2c spec 11.2, F1), with no time in it: the file is byte-deterministic."""
+(phase 3 batch 2c spec 11.2, F1), a time limit or a notice of the advisory check (1.37.0), with no time of the run in it."""
 from __future__ import annotations
 
 import hashlib
@@ -13,8 +13,9 @@ from spellwarden_scan.text import replace_lone_surrogates, utf8
 
 from spellwarden_cli import escape, instruction_files
 from spellwarden_cli.output import reviewed as reviewed_view
+from spellwarden_cli.output.text import analysis_kind
 from spellwarden_cli.output.upload import upload_path
-from spellwarden_cli.report import Report, ReportFinding, fail_severity, rule_fix, rule_url
+from spellwarden_cli.report import ADVISORY_NOTICES, Notice, Report, ReportFinding, fail_severity, rule_fix, rule_url
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 INFORMATION_URI = "https://github.com/spellwarden-ai/spellwarden"
@@ -107,11 +108,13 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
     return result
 
 
-def _invocation(report: Report) -> dict:
-    """The run did not complete: one tool execution notification per error, its code as the descriptor id."""
-    return {"executionSuccessful": False,
-            "toolExecutionNotifications": [{"descriptor": {"id": error.code}, "level": "error",
-                                            "message": {"text": escape.message(error.message)}} for error in report.errors]}
+def _invocation(report: Report, said: list[Notice]) -> dict:
+    """One tool execution notification per error, its code as the descriptor id (the run did not complete), and one of level
+    `note` per notice of the advisory check (1.37.0)."""
+    return {"executionSuccessful": not report.errors,
+            "toolExecutionNotifications": [{"descriptor": {"id": entry.code}, "level": level,
+                                            "message": {"text": escape.message(entry.message)}}
+                                           for level, entries in (("error", report.errors), ("note", said)) for entry in entries]}
 
 
 LINT_HELP_URI = ("https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli"
@@ -164,10 +167,15 @@ def _analyzer_rule(category: str) -> dict:
 def _analysis_results(report: Report, first_index: int) -> list[dict]:
     """One result of level `note` per category with the verdict `issue`, with `properties.model_assisted: true` (owner
     decision idea:Q4: advisory in every output), at its first span or, without one, the skill file as written (`skill_file`,
-    r0:F2); span paths are already as written."""
+    r0:F2); span paths are already as written. An item that is no skill (1.37.0) names its kind and item in the message and the
+    properties; its spans are repository paths, except a server's, whose texts are no file: its result stands at the
+    configuration line that names the server, and the message names the entry of the server the span quotes."""
     results = []
     for entry in report.analysis or ():
         if entry["status"] != "analyzed":
+            continue
+        if "kind" in entry:
+            results.extend(_item_results(report, entry, first_index))
             continue
         base = "" if entry["skill"] == "." else f"{entry['skill']}/"
         skill_file = entry.get("skill_file") or f"{base}SKILL.md"
@@ -193,8 +201,43 @@ def _analysis_results(report: Report, first_index: int) -> list[dict]:
     return results
 
 
+def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
+    """P6-7: `_analysis_results` for an analysed item that is no skill."""
+    results = []
+    for category in entry["categories"]:
+        if category["verdict"] != "issue":
+            continue
+        place, quoted = entry["location"], ""
+        if category["spans"]:
+            first = category["spans"][0]
+            if entry["kind"] == "mcp-server":
+                quoted = f" (in {first['path']})"
+            else:
+                place = first
+        physical: dict = {"artifactLocation": {"uri": _uri(report, place["path"])}}
+        if place["line"] is not None:
+            physical["region"] = {"startLine": place["line"]}
+        digest = hashlib.sha256(utf8(f"{category['id']}\n{entry['kind']}\n{entry['item']}")).hexdigest()
+        results.append({
+            "ruleId": analyzer_rule_id(category["id"]),
+            "ruleIndex": first_index + analyzer.CATEGORIES.index(category["id"]), "level": "note",
+            "message": {"text": escape.message(
+                f"Model-assisted, advisory ({entry['model']}, {category['confidence']} confidence), {entry['item']}"
+                f"{analysis_kind(entry)}: {category['summary']}{quoted}")},
+            "locations": [{"physicalLocation": physical}],
+            "partialFingerprints": {"spellwarden/v1": digest},
+            "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
+                           "measured": False, "rules_found": category["rules_found"], "kind": entry["kind"],
+                           "item": escape.message(entry["item"])},
+        })
+    return results
+
+
 def render(report: Report) -> str:
-    rules = list(report.rules)
+    # 1.37.0: the rule of the advisory check is described in a file that holds one of its findings, so a file without one is
+    # unchanged
+    matched = any(row.finding.rule_id.startswith("SW-ADV-") for row in report.findings)
+    rules = [rule for rule in report.rules if matched or rule.area != "advisory"]
     index = {rule.id: position for position, rule in enumerate(rules)}
     scopes = instruction_files.scopes(report.items)
     instructions = {entry.path: {"format": entry.format, "scope": escape.message(scopes[entry.path])}
@@ -219,6 +262,7 @@ def render(report: Report) -> str:
         first = len(run["tool"]["driver"]["rules"])
         run["tool"]["driver"]["rules"].extend(_analyzer_rule(category) for category in analyzer.CATEGORIES)
         run["results"].extend(_analysis_results(report, first))
-    if any(error.code in INVOCATION_ERRORS for error in report.errors):  # absent otherwise: every other SARIF file is unchanged
-        document["runs"][0]["invocations"] = [_invocation(report)]
+    said = [notice for notice in report.notices if notice.code in ADVISORY_NOTICES]
+    if said or any(error.code in INVOCATION_ERRORS for error in report.errors):  # absent otherwise: the file is unchanged
+        document["runs"][0]["invocations"] = [_invocation(report, said)]
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"

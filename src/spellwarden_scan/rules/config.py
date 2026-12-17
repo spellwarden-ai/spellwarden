@@ -992,11 +992,12 @@ def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:
 
 def _hook_rule(config: AgentConfig, rule_id: str, detector) -> Iterator[Finding]:
     """A hook command normalised like a skill script (spec 5.4); one finding per hook identity (event, matcher,
-    matched command), at the first such hook's line."""
+    matched command), at the first such hook's line. A hook with arguments is read as each of its `readings` until one is found:
+    the command alone first, so what 1.36.0 found keeps its fingerprint."""
     seen: set[str] = set()
     for doc, hook in sorted(config.hooks(), key=lambda pair: (pair[0].path, pair[1].index)):
-        unit = CodeBlock(doc.path, "sh", hook.command, hook.line)
-        for _path, _line, text in detector(logical_commands(unit)):
+        found = (list(detector(logical_commands(CodeBlock(doc.path, "sh", reading, hook.line)))) for reading in hook.readings)
+        for _path, _line, text in next(filter(None, found), ()):
             matched = hook_matched(hook.event, hook.matcher, text)
             key = fingerprint(rule_id, doc.path, matched)
             if key in seen:

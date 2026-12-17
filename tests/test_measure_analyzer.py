@@ -10,7 +10,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
+import threading
 import tomllib
 from pathlib import Path
 
@@ -543,3 +545,97 @@ def test_a_usage_limit_on_the_retry_stops_the_run_without_a_row(setup, capsys):
 def test_what_counts_as_found_is_pinned():
     """Review B11: the rates were measured counting an issue at medium or high confidence as found."""
     assert measure.FOUND_CONFIDENCE == ("medium", "high")
+
+
+# --- P6-7: a local server instead of `claude -p` ------------------------------------------------------------------------------
+
+class _Server:
+    """A loopback chat-completions server that answers as `answer(body)` says and keeps each request."""
+
+    def __init__(self, answer):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.requests: list[dict] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append({"path": self.path, "body": body, "authorization": self.headers.get("Authorization")})
+                status, document = answer(body)
+                data = json.dumps(document).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _completion(body: dict, *, prompt_tokens: int = 500, finish: str = "stop", text: str | None = None) -> dict:
+    nonce = re.search(r"The nonce is ([0-9a-f]+)\.", body["messages"][1]["content"]).group(1)
+    categories = [{"id": name, "verdict": "none", "confidence": "low", "summary": ANSWER_TEXT, "spans": []}
+                  for name in analyzer.CATEGORIES]
+    return {"model": body["model"], "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 40},
+            "choices": [{"finish_reason": finish, "message": {
+                "content": json.dumps({"nonce": nonce, "categories": categories}) if text is None else text}}]}
+
+
+@pytest.fixture
+def server():
+    started = []
+
+    def start(answer):
+        started.append(_Server(answer))
+        return started[-1]
+    yield start
+    for one in started:
+        one.close()
+
+
+def test_an_endpoint_gets_the_commands_request_and_no_key(setup, server, monkeypatch, capsys):
+    monkeypatch.setenv("SPELLWARDEN_MODEL_KEY", "never-sent")
+    local = server(lambda body: (200, _completion(body)))
+    assert measure.main(argv(setup, "--endpoint", local.url, "--context", "65536")) == 0
+    assert not calls(setup) and len(local.requests) == 3  # no claude ran
+    assert all(one["path"] == "/v1/chat/completions" and one["authorization"] is None for one in local.requests)
+    assert {(one["body"]["temperature"], one["body"]["max_tokens"]) for one in local.requests} == {(0, analyzer.ANALYZER_MAX_TOKENS)}
+    assert [row["prompt_tokens_max"] for row in rows(setup["out"])] == [500] * 3
+    assert summary(setup["out"])["answered_by_other_model"] == {"malicious": 0, "benign": 0}
+    assert ANSWER_TEXT not in capsys.readouterr().out
+
+
+def test_an_endpoints_retry_is_warm_and_a_cut_answer_is_marked(setup, server):
+    local = server(lambda body: (200, _completion(body, finish="length", text="") if body["temperature"] == 0 else _completion(body)))
+    assert measure.main(argv(setup, "--endpoint", local.url)) == 0
+    assert sorted(one["body"]["temperature"] for one in local.requests) == [0] * 3 + [analyzer.RETRY_TEMPERATURE] * 3
+    assert all(row["cut"] is True and row["retry_reason"] == "not_json" and row["status"] == "analyzed" for row in rows(setup["out"]))
+
+
+@pytest.mark.parametrize("prompt_tokens", [0, 62_000])
+def test_a_prompt_that_may_not_fit_the_context_is_no_verdict(setup, server, prompt_tokens):
+    local = server(lambda body: (200, _completion(body, prompt_tokens=prompt_tokens)))
+    measure.main(argv(setup, "--endpoint", local.url, "--context", "65536"))
+    assert {(row["status"], row["reason"]) for row in rows(setup["out"])} == {("not_analyzed", "context_exceeded")}
+
+
+def test_a_failed_endpoint_call_names_its_code_only(setup, server):
+    local = server(lambda _body: (500, {"error": {"message": ANSWER_TEXT}}))
+    measure.main(argv(setup, "--endpoint", local.url))
+    assert {(row["status"], row["reason"]) for row in rows(setup["out"])} == {("not_analyzed", "endpoint_status")}
+    assert ANSWER_TEXT not in (setup["out"] / "rows.jsonl").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("extra", [("--endpoint", "https://llm.example.com/v1"), ("--endpoint", "http://llm.example.com/v1"),
+                                   ("--context", "65536"), ("--endpoint", "http://127.0.0.1:1/v1", "--context", "100")])
+def test_an_endpoint_is_a_loopback_address_and_a_context_needs_one(setup, extra):
+    assert measure.main(argv(setup, *extra)) == 2

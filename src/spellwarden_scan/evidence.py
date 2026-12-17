@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from spellwarden_scan.text import utf8
 from spellwarden_scan.rules.patterns import (
@@ -110,7 +110,7 @@ def _reads_value(word: str) -> bool:
     if word.endswith(("=", ":")):
         return True
     option = _READS_VALUE.fullmatch(word)
-    return option is not None and (option.group("name") is None or _secret_option(option.group("name")))
+    return option is not None and (option.group("name") is None or secret_option(option.group("name")))
 
 
 def _chain_end(text: str, word: str, end: int) -> int:
@@ -249,7 +249,8 @@ def _mask_secret_word(word: str, separator: str | None = None) -> str:
     return _mask_word(word, keep_user=separator is not None, separator=separator or ":")
 
 
-def _secret_option(name: str) -> bool:
+def secret_option(name: str) -> bool:
+    """Whether the long option `--<name>` takes a secret as its value."""
     tokens = name_tokens(name)
     return tokens[-1:] != ("stdin",) and (secret_named(name) or not _OPTION_TOKENS.isdisjoint(tokens))
 
@@ -262,7 +263,7 @@ def _mask_secret_options(text: str) -> str:
     while (match := _LONG_OPTION.search(text, position)) is not None:
         position = match.end("name")
         separator = match.group("sep")
-        if not separator or not _secret_option(match.group("name")):
+        if not separator or not secret_option(match.group("name")):
             continue
         word = _WORD.match(text, match.end())
         if word is None or (separator != "=" and word.group().startswith("-")) or _SEPARATORS_ONLY.fullmatch(word.group()):
@@ -329,6 +330,24 @@ def _mask_value(match: re.Match) -> str:
     return match.group(1) + match.group(2) + quote + "***" + (quote if closed else "")
 
 
+_NAME_RUN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{20,}")
+_DIGIT_GROUPS = re.compile(r"[0-9]+")
+
+
+def _mask_name_run(match: re.Match) -> str:
+    text = match.group(0)
+    mixed = _HAS_LETTER.search(text) is not None and len(_DIGIT_GROUPS.findall(text)) >= 3
+    return text[:4] + "***" if mixed else text
+
+
+def mask_name(text: str) -> str:
+    """1.37.0 (P6-7): `mask_credentials` for a file name or a path. A path is words, so the two rules that read words as a
+    credential are narrower: a run is 20 or more letters and digits with no separator in it and at least three groups of digits
+    (`scripts/build-release-2024/run.sh` and `convertUtf8ToBase64String.ts` stay as they are), and the word after `basic` or
+    `bearer` alone is a word. Every other rule is the same. A name without a credential comes back as it was."""
+    return _masked(text, name=True)
+
+
 def mask_credentials(text: str) -> str:
     """Every SW-SKL-011 pattern and every 20+ character mixed run becomes its
     first four characters and `***`; `Bearer` and `Basic` tokens are masked
@@ -338,7 +357,55 @@ def mask_credentials(text: str) -> str:
     masked to its closing quote, keeping only a known scheme word (r0:F2); whatever is left after a secret-like name and `=`
     or `:` becomes `***`. Idempotent: the program-scoped options are judged on the commands as written and again on
     the commands the masking leaves, and a value that is only a command separator is no value (r3:N3)."""
-    masked = _SCHEME.sub(lambda m: m.group(1) + " ***", text)
+    return _masked(text, name=False)
+
+
+# 1.37.0 (P6-7): the programs that run the file or the code a word after them names, by the last part of their path.
+INTERPRETER = re.compile(
+    r"(?:(?:ba|z|da|k|fi)?sh|python[\d.]*|py|node|deno|bun|tsx|ts-node|perl|ruby|php|pwsh|powershell|source|\.)(?:\.exe)?", re.I)
+# `_SCOPED_OPTIONS` and mysql's `-p` for a program's arguments as a list: the option, up to where its secret starts. mysql's
+# takes none from the next argument. `login` is that of docker and podman.
+_ARGUMENT_OPTIONS = {
+    **dict.fromkeys(("mysql", "mysqldump", "mariadb"), re.compile(r"-p(?!\Z)")), "sshpass": re.compile(r"-p"),
+    "login": re.compile(r"-p"), "redis-cli": re.compile(r"-a"), "curl": re.compile(r"-[ac-zA-Z]*+b"),
+    "smbclient": re.compile(r"-U|--user="),
+}
+_USER_ARGUMENT = re.compile(r"(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)\Z|(?:-[uU]|--(?:proxy-)?user=)[^:]*:")
+_LONG_ARGUMENT = re.compile(r"--(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*+)(?:=|\Z)")
+
+
+def mask_arguments(command: str, args: Sequence[str], *, name: bool = False) -> list[str]:
+    """1.37.0 (P6-7): a program and its arguments given as a list, each masked by itself (`mask_credentials`, or `mask_name` with
+    `name`). An argument is one value, blanks and line breaks included, so a secret is hidden to its end: the whole argument after
+    an option that takes one (`--password`, `--token`, `-u`, `-p` of `docker login`), or what follows the option in its own
+    argument (`--token=x y`). `-u` right after an interpreter (`python3 -u run.py`) takes no value."""
+    shown = [_masked(command, name=name)]
+    program, scoped, hide = "", "", False  # the last word that is no option; the program of `_ARGUMENT_OPTIONS` it belongs to
+    words = command.split()
+    for index, word in enumerate((*words, *args)):
+        argument = index >= len(words)
+        if hide and argument:
+            shown.append("***" if word else word)
+        start = None  # where a secret starts in `word`; its end: the next argument is the secret
+        if (long := _LONG_ARGUMENT.match(word)) is not None and secret_option(long.group("name")):
+            start = long.end()
+        elif scoped in _ARGUMENT_OPTIONS and (option := _ARGUMENT_OPTIONS[scoped].match(word)) is not None:
+            start = option.end()
+            scoped = "" if scoped == "sshpass" else scoped  # a later `-p` is the wrapped command's
+        elif (user := _USER_ARGUMENT.match(word)) is not None and INTERPRETER.fullmatch(program) is None:
+            start = user.end()
+        if argument and not hide:
+            shown.append(_masked(word, name=name) if start in (None, len(word)) else _masked(word[:start], name=name) + "***")
+        if not hide and not word.startswith("-"):
+            program = word.replace("\\", "/").rsplit("/", 1)[-1]
+            if program in _SCOPED_PROGRAMS or (program == "login" and scoped in ("docker", "podman")):
+                scoped = program
+        hide = start == len(word)
+    return shown
+
+
+def _masked(text: str, *, name: bool) -> str:
+    masked = text if name else _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     masked = _mask_auth_headers(masked)
     # Program-scoped options first, on the commands as written: a value masked whole below may swallow a separator
     # and the next command's name (`--token x;docker login -p pw`), and must not hide that command's password.
@@ -348,7 +415,7 @@ def mask_credentials(text: str) -> str:
     masked = ASSIGNED_SECRET.sub(_mask_assigned, masked)
     for pattern in CREDENTIAL_PATTERNS:
         masked = pattern.sub(_mask_match, masked)
-    masked = _MIXED_RUN.sub(_mask_run, masked)
+    masked = _NAME_RUN.sub(_mask_name_run, masked) if name else _MIXED_RUN.sub(_mask_run, masked)
     masked = _URL_PASSWORD.sub(r"\1***@", masked)
     masked = _URL_USERINFO.sub(_mask_userinfo, masked)
     masked = _sub_values(ASSIGNED_VALUE, masked, _mask_value, 3, rescan=True)

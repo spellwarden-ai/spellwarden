@@ -55,12 +55,12 @@ def current_report(root: str, *, as_of: date, env: Mapping[str, str], follow_lin
                    osv_db: str | None = None) -> Report:
     """A scan of `root` as the baseline commands need it: the settings file's include and exclude apply, the
     probe never runs (these commands make no network call), the baseline in place is applied. `follow_links` is
-    `--follow-links` (Engine 1.20.0: scan selection, 7.20.1). The online OSV lookup never runs either, whatever the settings
-    file or SPELLWARDEN_OSV says; `osv_db` (1.31.0, the command's `--osv-db DIR`, never SPELLWARDEN_OSV_DB) looks the
-    dependencies up in the offline database, which makes no network call."""
+    `--follow-links` (Engine 1.20.0: scan selection, 7.20.1). The online OSV lookup and the live advisory feed never run either,
+    whatever the settings file or the environment says; `osv_db` (1.31.0, the command's `--osv-db DIR`, never SPELLWARDEN_OSV_DB)
+    looks the dependencies up in the offline database, which makes no network call."""
     # 1.18.0: no preset: a baseline accepts findings as the rules give them, whatever SPELLWARDEN_PRESET says
     settings = dataclasses.replace(settings_for(root, env), probe=False, preset=None, preset_source=None, preset_origin=None,
-                                   osv=False, osv_db=osv_db)
+                                   osv=False, osv_db=osv_db, advisories_live=False)
     return run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), follow_links=follow_links))
 
 

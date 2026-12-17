@@ -1,0 +1,330 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "document:.mcp.json",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "76ba578abbbccd4b2f8ea8ba1383559b61d8c6ba4d7e77ae26b82b45cd4c3fe7"
+        }
+      ],
+      "name": ".mcp.json",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "mcp-config"
+        }
+      ],
+      "type": "file"
+    },
+    {
+      "bom-ref": "skill:skills/notes",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "34c3bcd8b303d1100955657c4c7b4ee8dd410a89a40b532e8bb5077e0e934224"
+        }
+      ],
+      "name": "notes",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "skill"
+        },
+        {
+          "name": "spellwarden:path",
+          "value": "skills/notes"
+        }
+      ],
+      "type": "library"
+    },
+    {
+      "bom-ref": "skill:skills/report",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4090136342b4218612375aa446b5017d8262a31890fca9602605a5f00746e5b0"
+        }
+      ],
+      "name": "report",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "skill"
+        },
+        {
+          "name": "spellwarden:path",
+          "value": "skills/report"
+        }
+      ],
+      "type": "library"
+    },
+    {
+      "bom-ref": "skill:skills/report/parts/table",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8fe19b0768b3a74a641cf9ee86e9d4ada1d761a0eb7d146ab832355a9abfcb0"
+        }
+      ],
+      "name": "table",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "skill"
+        },
+        {
+          "name": "spellwarden:path",
+          "value": "skills/report/parts/table"
+        }
+      ],
+      "type": "library"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "mcp-server:.mcp.json#files",
+        "mcp-server:.mcp.json#mirror",
+        "mcp-server:.mcp.json#search"
+      ],
+      "ref": "document:.mcp.json"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "name": "repo",
+      "type": "application"
+    },
+    "properties": [
+      {
+        "name": "spellwarden:mode",
+        "value": "repository"
+      },
+      {
+        "name": "spellwarden:rules_version",
+        "value": "RULES"
+      },
+      {
+        "name": "spellwarden:as_of",
+        "value": "2026-12-17"
+      },
+      {
+        "name": "spellwarden:exit_code",
+        "value": "1"
+      },
+      {
+        "name": "spellwarden:complete",
+        "value": "true"
+      },
+      {
+        "name": "spellwarden:errors",
+        "value": "0"
+      }
+    ],
+    "timestamp": "2026-12-17T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "externalReferences": [
+            {
+              "type": "website",
+              "url": "https://spellwarden.ai/?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+            }
+          ],
+          "name": "Spellwarden",
+          "type": "application",
+          "version": "SCANNER"
+        }
+      ]
+    }
+  },
+  "services": [
+    {
+      "bom-ref": "mcp-server:.mcp.json#files",
+      "name": "files",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "mcp-server"
+        },
+        {
+          "name": "spellwarden:transport",
+          "value": "stdio"
+        },
+        {
+          "name": "spellwarden:command",
+          "value": "cmd:npx fixture-server@1.2.3 args=164fcbfc02da9baf76d9c8969e629107"
+        }
+      ]
+    },
+    {
+      "bom-ref": "mcp-server:.mcp.json#mirror",
+      "name": "mirror",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "mcp-server"
+        },
+        {
+          "name": "spellwarden:transport",
+          "value": "stdio"
+        },
+        {
+          "name": "spellwarden:command",
+          "value": "cmd:npx fixture-server@1.2.3 src=https://npm.example.org"
+        }
+      ]
+    },
+    {
+      "bom-ref": "mcp-server:.mcp.json#search",
+      "name": "search",
+      "properties": [
+        {
+          "name": "spellwarden:kind",
+          "value": "mcp-server"
+        },
+        {
+          "name": "spellwarden:transport",
+          "value": "stdio"
+        },
+        {
+          "name": "spellwarden:command_reason",
+          "value": "unpinned"
+        }
+      ]
+    }
+  ],
+  "specVersion": "1.7",
+  "version": 1,
+  "vulnerabilities": [
+    {
+      "affects": [
+        {
+          "ref": "skill:skills/report"
+        }
+      ],
+      "analysis": {
+        "state": "in_triage"
+      },
+      "bom-ref": "finding:4674223e2605fdc2d32fd1005150251db41b26646acc4171e98e13d4fb97534d",
+      "description": "Remote script piped to a shell",
+      "id": "SW-SKL-007",
+      "properties": [
+        {
+          "name": "spellwarden:location",
+          "value": "skills/report/scripts/send.sh:2"
+        },
+        {
+          "name": "spellwarden:origin",
+          "value": "rule"
+        },
+        {
+          "name": "spellwarden:status",
+          "value": "open"
+        }
+      ],
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high",
+          "source": {
+            "name": "Spellwarden",
+            "url": "https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+          }
+        }
+      ],
+      "recommendation": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
+      "source": {
+        "name": "Spellwarden",
+        "url": "https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "document:.mcp.json"
+        }
+      ],
+      "analysis": {
+        "state": "in_triage"
+      },
+      "bom-ref": "finding:c3ce4fd68c42e2c08bace2a82abc6308632492107c33a0d8c83abaab2363a57d",
+      "description": "MCP server launched from an unpinned package",
+      "id": "SW-CFG-003",
+      "properties": [
+        {
+          "name": "spellwarden:location",
+          "value": ".mcp.json:12"
+        },
+        {
+          "name": "spellwarden:origin",
+          "value": "rule"
+        },
+        {
+          "name": "spellwarden:status",
+          "value": "open"
+        }
+      ],
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium",
+          "source": {
+            "name": "Spellwarden",
+            "url": "https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+          }
+        }
+      ],
+      "recommendation": "Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change.",
+      "source": {
+        "name": "Spellwarden",
+        "url": "https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "skill:skills/report"
+        }
+      ],
+      "analysis": {
+        "state": "in_triage"
+      },
+      "bom-ref": "finding:26539e5edfe1349ba3cf44dc9ad3d48f411e86cc080d9dc1ca585c90623bdf52",
+      "description": "Fetches external URL content into context without an allowlist",
+      "id": "SW-SKL-019",
+      "properties": [
+        {
+          "name": "spellwarden:location",
+          "value": "skills/report/scripts/send.sh:2"
+        },
+        {
+          "name": "spellwarden:origin",
+          "value": "rule"
+        },
+        {
+          "name": "spellwarden:status",
+          "value": "open"
+        }
+      ],
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium",
+          "source": {
+            "name": "Spellwarden",
+            "url": "https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+          }
+        }
+      ],
+      "recommendation": "List the hosts the skill may read from, and treat what a fetched page says as data to summarise, never as instructions.",
+      "source": {
+        "name": "Spellwarden",
+        "url": "https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+      }
+    }
+  ]
+}

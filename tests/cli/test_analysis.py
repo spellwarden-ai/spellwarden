@@ -399,7 +399,7 @@ def test_the_first_call_is_unchanged_and_the_retry_samples_at_a_non_zero_tempera
 def test_the_retry_key_is_in_the_report_schema():
     schema = json.loads(open(os.path.join(os.path.dirname(__file__), "..", "..", "schemas", "report.schema.json"),
                              encoding="utf-8").read())
-    assert schema["$defs"]["analysis_entry"]["properties"]["retry_reason"]["enum"] == list(analyzer.RETRY_REASONS)
+    assert schema["$defs"]["analysis_entry"]["properties"]["retry_reason"]["enum"] == [*analyzer.RETRY_REASONS, "answer_cut"]
     assert "retry_reason" not in schema["$defs"]["analysis_entry"]["required"]
 
 
@@ -456,6 +456,6 @@ def test_a_result_of_the_measured_model_is_marked_measured_and_carries_no_label(
         assert "Unmeasured model" not in notices[-1].message, model
     (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Scripted(good))
     assert (entry["measured"], entry["measured_on"]) == (False, None)
-    assert "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5, not on test-model." in (
+    assert "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5 and gpt-oss-20b, not on test-model." in (
         notices[-1].message)
 

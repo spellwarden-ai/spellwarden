@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spellwarden scan report</title>
+<style>:root{color-scheme:light dark;--fg:#1d1d1f;--bg:#ffffff;--muted:#5f6368;--line:#d0d4d9;--critical:#a50e0e;--high:#c5221f;--medium:#b06000;--low:#1a73e8}@media (prefers-color-scheme:dark){:root{--fg:#e8eaed;--bg:#16181b;--muted:#9aa0a6;--line:#3c4043;--critical:#f28b82;--high:#ee675c;--medium:#fdd663;--low:#8ab4f8}}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}main{max-width:960px;margin:0 auto;padding:24px 16px}h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}h3{font-size:15px;margin:20px 0 8px}h3,td,th,pre,code,li{overflow-wrap:anywhere}.meta,.fingerprint{color:var(--muted)}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}.finding{border-left:4px solid var(--line);padding:4px 12px;margin:12px 0}.severity-critical{border-left-color:var(--critical)}.severity-high{border-left-color:var(--high)}.severity-medium{border-left-color:var(--medium)}.severity-low{border-left-color:var(--low)}.severity{font-weight:600;text-transform:uppercase;font-size:12px}pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}pre{white-space:pre-wrap;background:rgba(127,127,127,.12);padding:8px;margin:4px 0}.outcome-failed,.outcome-incomplete,.errors{font-weight:600}</style>
+</head>
+<body>
+<main>
+<h1>Spellwarden scan report</h1>
+<p class="meta">Spellwarden SCANNER, rules RULES, as of 2026-12-17</p>
+<p class="outcome outcome-failed">failed at high; exit code 1</p>
+<table class="counts">
+<tr><th>Severity</th><th>Open findings</th></tr>
+<tr><td>critical</td><td>0</td></tr>
+<tr><td>high</td><td>1</td></tr>
+<tr><td>medium</td><td>2</td></tr>
+<tr><td>low</td><td>0</td></tr>
+<tr><td>accepted</td><td>0</td></tr>
+</table>
+<h2>Notices</h2>
+<ul class="notices">
+<li><code>description_lint</code>: Description lint: 3 notes on 3 of 3 skills, informational, never changing the exit code. What each check means: https://spellwarden.ai/docs/activation-checks?utm_source=scanner&amp;utm_medium=cli&amp;utm_campaign=description-lint</li>
+</ul>
+<h2>Findings</h2>
+<section class="item">
+<h3>.mcp.json</h3>
+<article class="finding severity-medium" id="finding-1">
+<p><span class="severity">medium</span> <a href="https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">SW-CFG-003</a> MCP server launched from an unpinned package</p>
+<p>Location: <code>.mcp.json:12</code></p>
+<pre class="evidence">search: uvx helper-lib</pre>
+<p class="fingerprint">Fingerprint <code>c3ce4fd68c42e2c08bace2a82abc6308632492107c33a0d8c83abaab2363a57d</code></p>
+<p class="fix-sentence">Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change.</p>
+<p class="fix">How to fix: <a href="https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">the rule page</a></p>
+</article>
+</section>
+<section class="item">
+<h3>skills/report</h3>
+<article class="finding severity-high" id="finding-2">
+<p><span class="severity">high</span> <a href="https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">SW-SKL-007</a> Remote script piped to a shell</p>
+<p>Location: <code>skills/report/scripts/send.sh:2</code></p>
+<pre class="evidence">curl -s https://example.com/install.sh | sh</pre>
+<p class="fingerprint">Fingerprint <code>4674223e2605fdc2d32fd1005150251db41b26646acc4171e98e13d4fb97534d</code></p>
+<p class="fix-sentence">Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.</p>
+<p class="fix">How to fix: <a href="https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">the rule page</a></p>
+</article>
+<article class="finding severity-medium" id="finding-3">
+<p><span class="severity">medium</span> <a href="https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">SW-SKL-019</a> Fetches external URL content into context without an allowlist</p>
+<p>Location: <code>skills/report/scripts/send.sh:2</code></p>
+<pre class="evidence">curl -s https://example.com/install.sh | sh</pre>
+<p class="fingerprint">Fingerprint <code>26539e5edfe1349ba3cf44dc9ad3d48f411e86cc080d9dc1ca585c90623bdf52</code></p>
+<p class="fix-sentence">List the hosts the skill may read from, and treat what a fetched page says as data to summarise, never as instructions.</p>
+<p class="fix">How to fix: <a href="https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&amp;utm_medium=html-report&amp;utm_campaign=rule-docs">the rule page</a></p>
+</article>
+</section>
+<h2>Items scanned</h2>
+<table>
+<tr><th>Kind</th><th>Path</th><th>Name</th></tr>
+<tr><td>mcp-config</td><td><code>.mcp.json</code></td><td>.mcp.json</td></tr>
+<tr><td>mcp-server</td><td><code>.mcp.json#files</code></td><td>files</td></tr>
+<tr><td>mcp-server</td><td><code>.mcp.json#mirror</code></td><td>mirror</td></tr>
+<tr><td>mcp-server</td><td><code>.mcp.json#search</code></td><td>search</td></tr>
+<tr><td>skill</td><td><code>skills/notes</code></td><td>notes</td></tr>
+<tr><td>skill</td><td><code>skills/report</code></td><td>report</td></tr>
+<tr><td>skill</td><td><code>skills/report/parts/table</code></td><td>table</td></tr>
+</table>
+<h2>Description lint (informational, never changes the exit code)</h2>
+<table>
+<tr><th>Skill</th><th>Check</th><th>Note</th></tr>
+<tr><td><code>skills/notes</code></td><td>SW-LINT-003</td><td>The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.</td></tr>
+<tr><td><code>skills/report</code></td><td>SW-LINT-003</td><td>The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.</td></tr>
+<tr><td><code>skills/report/parts/table</code></td><td>SW-LINT-003</td><td>The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.</td></tr>
+</table>
+<p class="report-it">False alarm or miss? Report it: <a href="https://github.com/spellwarden-ai/spellwarden/issues/new/choose">https://github.com/spellwarden-ai/spellwarden/issues/new/choose</a></p>
+</main>
+</body>
+</html>

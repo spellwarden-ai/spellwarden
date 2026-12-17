@@ -188,7 +188,7 @@
  {
   "path": "report.findings[].rule_id",
   "type": "string",
-  "pattern": "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$"
+  "pattern": "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG|ADV)-[0-9]{3}$"
  },
  {
   "path": "report.findings[].severity",
@@ -574,6 +574,12 @@
  },
  {
   "path": "report.upload_truncated",
+  "type": "integer|null",
+  "min": 0,
+  "max": 1000000
+ },
+ {
+  "path": "report.upload_truncated_advisories",
   "type": "integer|null",
   "min": 0,
   "max": 1000000

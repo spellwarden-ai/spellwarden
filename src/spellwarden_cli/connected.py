@@ -33,10 +33,10 @@ from spellwarden_scan import identity as ident
 from spellwarden_scan import pins as tool_pins
 from spellwarden_scan.evidence import mask_credentials
 
-from spellwarden_cli import api, ci, discover, escape, lockread, paths, skill_identity
+from spellwarden_cli import advisories, api, ci, discover, escape, lockread, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
-from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, to_json_dict
+from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, of_advisory_check, to_json_dict
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings
 
@@ -898,7 +898,7 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 # presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
 # machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it. 1.32.0
 # (reviewed lines spec 2026-12-07 section 5.6): `reviewed` too; the server finds review candidates itself, from the fingerprint
-REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed")
+REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed", "from_feed")
 # 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
 DEPENDENCY_PREFIX = "SW-DEP-"
 
@@ -915,6 +915,22 @@ def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
     verb = "is" if count == 1 else "are"
     return Notice("dependency_findings_not_uploaded", "", f"{count} known-vulnerability {noun} (SW-DEP) {verb} in this report "
                   f"and {'was' if count == 1 else 'were'} not uploaded: the service does not accept them yet")
+
+
+# 1.37.0: the findings of the advisory check, left out until the policy answer says the server takes them
+ADVISORY_PREFIX = "SW-ADV-"
+ADVISORIES_CUT_MAX = 1_000_000  # the row of `report.upload_truncated_advisories` in the shared field table
+
+
+def advisory_notice(report: Report, *, sent: bool = False) -> Notice | None:
+    """The notice `advisory_findings_not_uploaded`, when the report holds SW-ADV findings the server does not take (`sent` is
+    `ci_policy.advisory_findings`); None otherwise. As `dependency_notice`, it never changes the exit code."""
+    count = sum(1 for row in report.findings if row.finding.rule_id.startswith(ADVISORY_PREFIX))
+    if not count or sent:
+        return None
+    noun, verb, was = ("finding", "is", "was") if count == 1 else ("findings", "are", "were")
+    return Notice("advisory_findings_not_uploaded", "", f"{count} advisory {noun} (SW-ADV) {verb} in this report and {was} not "
+                  "uploaded: the service does not accept them yet")
 
 
 _FAIL_NAMES = {rank: name for name, rank in SEVERITY_RANK.items()}
@@ -975,8 +991,37 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
     return entries[:PINS_MAX], len(entries) + too_long
 
 
+def _gives_way(notice: dict) -> bool:
+    """Whether the notice is one of the advisory check that takes no other's room. Its `findings_truncated` is not: a match of
+    the shipped advisories that was not kept makes the report incomplete, as for any other rule."""
+    return notice["code"] != "findings_truncated" and of_advisory_check(notice["code"], notice["message"])
+
+
+def _with_feed(report: dict, rows: list[tuple[bool, dict]], kept: int, already: int, notices: list[dict]) -> None:
+    """Puts the findings `rows` (`(only the live advisory feed gives it, finding)`) into the body with the first `kept` of the
+    feed's, and says how many of those are missing, `already` of them since the scan: the count `upload_truncated_advisories` and
+    the notice `advisory_findings_truncated`. The notices of the advisory check take the room the others leave."""
+    left, findings = kept, []
+    for fed, finding in rows:
+        if fed:
+            if not left:
+                continue
+            left -= 1
+        findings.append(finding)
+    report["findings"] = findings
+    cut = sum(fed for fed, _ in rows) - kept
+    if cut:
+        own = Notice("advisory_findings_truncated", "", f"{cut} findings of the live advisory feed were not uploaded: the "
+                     "report was too large").to_dict()
+        notices = [own, *notices]
+    if cut + already:
+        report["upload_truncated_advisories"] = min(cut + already, ADVISORIES_CUT_MAX)
+    others = [notice for notice in report["notices"] if not _gives_way(notice)]
+    report["notices"] = others + notices[:max(0, LIST_MAX - len(others))]
+
+
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
-                  pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
+                  advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
     most 200, written only when there are some); at most 50 notices and 50 errors
@@ -989,7 +1034,12 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     1.34.0 (engine 1.34.0 spec 12.2, the upload contract, scanner 1.34.0 revision): `dependency_findings` is the policy answer's
     `ci_policy.dependency_findings`; only then are the SW-DEP findings (with their `advisory`) and the `dependencies` block kept.
     `pins` is `lock_pins`' answer: None leaves `connected.pins` out; entries are written as `connected.pins`, and a list cut at
-    `PINS_MAX` or over the byte budget names `pins` in `upload_truncated_fields` (the server then changes no pin)."""
+    `PINS_MAX` or over the byte budget names `pins` in `upload_truncated_fields` (the server then changes no pin).
+    1.37.0: `advisory_findings` is `ci_policy.advisory_findings`; only then are the SW-ADV findings and the notices of the
+    advisory check kept (`advisory_findings_not_uploaded` always is: it names no advisory). A match of the shipped advisories is
+    a critical finding like any other: the lower severities go first, and a cut that reaches it is a cut of `findings`. A match
+    only the live feed gives goes before anything else is cut, counted in `upload_truncated_advisories` and not in
+    `upload_truncated`: the server turns reviewed lines off on that one, which a remote list must not do."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
@@ -1001,9 +1051,12 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
-    ranked = sorted((f for f in report_dict["findings"] if dependency_findings or not f["rule_id"].startswith(DEPENDENCY_PREFIX)),
+    held_back = tuple(prefix for prefix, taken in ((DEPENDENCY_PREFIX, dependency_findings), (ADVISORY_PREFIX, advisory_findings))
+                      if not taken)
+    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(held_back)),
                     key=_fail_rank)  # stable: report order
     # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
+    fed = [finding.get("from_feed") is True for finding in ranked]
     report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else _advisory(value) if key == "advisory"
                                  else value) for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
@@ -1012,7 +1065,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
         report["agents"] = [{name: agent.get(name) for name in AGENT_FIELDS} for agent in report_dict["agents"]]
     else:
         report.pop("agents", None)
-    report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES])
+    report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
+                                  and (advisory_findings or not of_advisory_check(notice["code"], notice["message"]))])
     report["errors"] = _entries(report_dict["errors"])
     if report_dict.get("connected") is not None:
         block = {key: _clip(value) for key, value in report_dict["connected"].items() if key != "upload"}
@@ -1024,19 +1078,30 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
             if pins[1] > len(pins[0]):
                 cut.append("pins")
         report["connected"] = block
-    before = len(report["findings"])
+    _cap(report, "errors", LIST_MAX, cut)
+    said = [notice for notice in report["notices"] if _gives_way(notice)]
+    report["notices"] = [notice for notice in report["notices"] if not _gives_way(notice)]
+    _cap(report, "notices", LIST_MAX, cut)
+    rows = list(zip(fed, report["findings"], strict=True))
+    already = advisories.not_kept(report_dict["notices"]) if advisory_findings else 0
+    before = len(rows) - sum(fed)
+    kept = min(sum(fed), max(0, limits["upload_max_findings"] - before))
+    _with_feed(report, rows, kept, already, said)
     _cap(report, "findings", limits["upload_max_findings"], cut)
     _cap(report, "items", limits["upload_max_items"], cut)
     _cap(report, "probes", limits["upload_max_probes"], cut)
     if "agents" in report:
         _cap(report, "agents", AGENTS_MAX, cut)
-    _cap(report, "notices", LIST_MAX, cut)
-    _cap(report, "errors", LIST_MAX, cut)
 
     def size() -> int:
         body = report if envelope is None else {**envelope, "report": report}
         return len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
 
+    while kept and size() > limits["upload_max_bytes"]:
+        kept //= 2
+        _with_feed(report, rows, kept, already, said)
+    if size() > limits["upload_max_bytes"]:  # nor do the words of the advisory check cost anything else its place
+        report["notices"] = [notice for notice in report["notices"] if not _gives_way(notice)]
     if size() > limits["upload_max_bytes"] and report.get("connected", {}).get("pins"):  # first: the pins go whole
         report["connected"] = {**report["connected"], "pins": []}
         cut.append("pins")
@@ -1047,7 +1112,7 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     while size() > limits["upload_max_bytes"] and len(report["findings"]) > 1:  # last: the lowest findings, in halves
         report["findings"] = report["findings"][:max(1, len(report["findings"]) // 2)]
         cut.append("findings")
-    dropped = before - len(report["findings"])
+    dropped = before - (len(report["findings"]) - kept)
     cut = [name for name in ("findings", "items", "probes", "agents", "notices", "errors", "pins") if name in cut]
     if cut:
         report["upload_truncated"] = dropped
@@ -1113,6 +1178,7 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
     body_report, _dropped, _cut = reduce_report(reviewed_body(report, to_json_dict(report), listed=options.settings.reviewed),
                                                 state.limits, envelope={"schema": 1, "run": run_block},
                                                 dependency_findings=revision.dependency_findings,
+                                                advisory_findings=revision.advisory_findings,
                                                 pins=pins if revision.capable else None)
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:

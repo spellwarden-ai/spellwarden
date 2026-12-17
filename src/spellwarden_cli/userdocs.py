@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan._json import MAX_DOCUMENT_BYTES, Arr, Obj, Refused, load_json
-from spellwarden_scan.agentconfig import MAX_DEPTH, MAX_PLUGINS, parse_document, parse_selected
+from spellwarden_scan.agentconfig import MAX_DEPTH, MAX_PLUGINS, holds_unread_hooks, parse_document, parse_selected
 from spellwarden_scan.cyclonedx import reduce_url
 from spellwarden_scan.model import ConfigDocument
 
@@ -81,16 +81,34 @@ def _gemini_server(entry: Obj) -> Obj:
     return entry
 
 
+def _unread(line: int) -> Obj:
+    """1.37.0 (P6-7): a hook group that holds nothing, which the engine's reader counts as one hook that was not read."""
+    return _obj({}, line, {})
+
+
+def _unread_event(event: str, value: Any, line: int) -> Arr | None:
+    """The groups of an event whose value is no list: one that was not read when it may hold a hook, else None."""
+    return _arr([_unread(line)], line, [line]) if holds_unread_hooks(event, value) else None
+
+
 def _cursor_events(hooks: Any) -> Any:
-    """Cursor's `hooks.json`: `{"hooks": {event: [{"command": ...}]}}`, each entry a hook group of its own."""
+    """Cursor's `hooks.json`: `{"hooks": {event: [{"command": ...}]}}`, each entry a hook group of its own. Windsurf's file has
+    the same shape. What gives no command (a `prompt` hook, Windsurf's `powershell` beside the command) is a group that was not
+    read, so that the document counts it (1.37.0)."""
     if not isinstance(hooks, Obj):
-        return None
+        return hooks  # the engine's reader counts a list or a text as hooks it did not read
     events: dict = {}
     for event, entries in hooks.items():
         if not isinstance(entries, Arr):
+            if (unread := _unread_event(event, entries, hooks.lines[event])) is not None:
+                events[event] = unread
             continue
         groups, lines = [], []
         for index, entry in enumerate(entries):
+            others = (sum(isinstance(entry.get(key), str) for key in ("bash", "powershell")) if isinstance(entry, Obj) else 0)
+            missed = others + (not isinstance(entry, Obj) or not isinstance(entry.get("command"), str) and not others)
+            groups += [_unread(entries.lines[index])] * missed
+            lines += [entries.lines[index]] * missed
             if not isinstance(entry, Obj) or not isinstance(entry.get("command"), str):
                 continue
             group = {"hooks": _arr([entry], entry.line, [entries.lines[index]])}
@@ -110,26 +128,35 @@ def _copilot_events(hooks: Any) -> Any:
     and `command`, in that order, each at its own key's line, grouped with the entry's `matcher` when it is a string: a shell
     command written next to a `hooks` array or under `type: http` is never left unlisted, since the scanner cannot know which
     of the two the client runs. An entry with none of the three keys (`http`, `prompt`) runs no shell and gives none; the
-    document's hash still covers it (Engine 1.20.0: scan selection, D6)."""
+    document's hash still covers it (Engine 1.20.0: scan selection, D6), and since 1.37.0 the document counts it as not read."""
     if not isinstance(hooks, Obj):
-        return None
+        return hooks  # the engine's reader counts a list or a text as hooks it did not read
     events: dict = {}
     event_lines: dict = {}
     for event, entries in hooks.items():
         if not isinstance(entries, Arr):
+            if (unread := _unread_event(event, entries, hooks.lines[event])) is not None:
+                events[event], event_lines[event] = unread, hooks.lines[event]
             continue
         groups, lines = [], []
         for index, entry in enumerate(entries):
             if not isinstance(entry, Obj):
+                groups.append(_unread(entries.lines[index]))
+                lines.append(entries.lines[index])
                 continue
             if isinstance(entry.get("hooks"), Arr):
                 groups.append(entry)
                 lines.append(entries.lines[index])
             shells = [key for key in ("bash", "powershell", "command") if isinstance(entry.get(key), str)]
             if not shells:
+                if not isinstance(entry.get("hooks"), Arr):
+                    groups.append(_unread(entries.lines[index]))
+                    lines.append(entries.lines[index])
                 continue
             made = [_obj({"type": "command", "command": entry[key]}, entry.lines[key],
                          {"type": entry.lines[key], "command": entry.lines[key]}) for key in shells]
+            if "args" in entry:
+                made = [_with(one, {"args": (entry["args"], entry.lines["args"])}) for one in made]
             group = {"hooks": _arr(made, entry.line, [entry.lines[key] for key in shells])}
             group_lines = {"hooks": entries.lines[index]}
             if isinstance(entry.get("matcher"), str):
@@ -194,7 +221,7 @@ def read_copilot_settings(path: str, content: bytes) -> ConfigDocument:
             return replace(document, error=refused.error, servers=(), hooks=(), settings=(), plugins=(), references=(),
                            truncated=False, marketplaces=(), enabled_plugins=(), sha256=refused.sha256)
     truncated = document.truncated or hooks.truncated
-    return replace(document, settings=(), hooks=hooks.hooks, truncated=truncated,
+    return replace(document, settings=(), hooks=hooks.hooks, hooks_not_read=hooks.hooks_not_read, truncated=truncated,
                    error="truncated" if truncated else None)
 
 

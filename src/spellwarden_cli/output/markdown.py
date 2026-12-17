@@ -18,8 +18,25 @@ from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
-from spellwarden_cli.output.text import client_lines, connected_lines, not_done_why, retried
-from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, member_text, split_in_tests
+from spellwarden_cli.output.text import (
+    ANALYSIS_KINDS,
+    ANALYSIS_UNMEASURED,
+    analysis_name,
+    analysis_not_read,
+    client_lines,
+    connected_lines,
+    not_done_why,
+    retried,
+)
+from spellwarden_cli.report import (
+    ADVISORY_NOTICES,
+    CONNECTED_ERRORS,
+    Report,
+    ReportFinding,
+    lowered_note,
+    member_text,
+    split_in_tests,
+)
 
 if TYPE_CHECKING:  # a type only: this module never imports `ci` when it runs
     from spellwarden_cli.ci import CiContext
@@ -366,22 +383,34 @@ def _lint(report: Report, medium: str = "cli") -> list[str]:
 
 def _analysis(report: Report, medium: str = "cli") -> list[str]:
     """Phase 4 batch B spec 11.3: the section "Model-assisted analysis" under `--analyze`: one row per skill (at most 25) with
-    its status and the categories with an issue; advisory. Nothing without `--analyze`."""
+    its status and the categories with an issue; advisory. Since 1.37.0 a second table holds the other kinds (at most 25 rows),
+    under a sentence that says no rate was measured on them. Nothing without `--analyze`."""
     if report.analysis is None:
         return []
+    skills = [entry for entry in report.analysis if "kind" not in entry]
+    others = [entry for entry in report.analysis if "kind" in entry]
+
+    def result_of(entry: dict) -> str:
+        if entry["status"] != "analyzed":
+            return f"{entry['status']}: {not_done_why(entry)}"
+        issues = [f"{category['id']} ({category['confidence']})" for category in entry["categories"]
+                  if category["verdict"] == "issue"]
+        return "issues: " + ", ".join(issues) if issues else "no issue found by the model"
+
     lines = [f"**Model-assisted analysis (advisory, its verdicts never change the exit code):** "
              f"[How it works and what it was measured on]({tagged(ANALYZER_GUIDE_PAGE, medium, 'analyzer')})", "",
              "| Skill | Model | Result |", "|---|---|---|"]
-    for entry in report.analysis[:MAX_ROWS]:
-        if entry["status"] == "analyzed":
-            issues = [f"{category['id']} ({category['confidence']})" for category in entry["categories"]
-                      if category["verdict"] == "issue"]
-            result = "issues: " + ", ".join(issues) if issues else "no issue found by the model"
-        else:
-            result = f"{entry['status']}: {not_done_why(entry)}"
-        lines.append(f"| {_code_cell(entry['skill'])} | {_text(entry['model'])} | {_text(result + retried(entry))} |")
-    if len(report.analysis) > MAX_ROWS:
-        lines += ["", f"{len(report.analysis) - MAX_ROWS} more skills are in the JSON report."]
+    lines += [f"| {_code_cell(entry['skill'])} | {_text(entry['model'])} | {_text(result_of(entry) + retried(entry))} |"
+              for entry in skills[:MAX_ROWS]]
+    if len(skills) > MAX_ROWS:
+        lines += ["", f"{len(skills) - MAX_ROWS} more skills are in the JSON report."]
+    if others:
+        lines += ["", f"Beside the skills ({ANALYSIS_UNMEASURED}):", "", "| Item | Kind | Model | Result |", "|---|---|---|---|"]
+        lines += [f"| {_code_cell(analysis_name(entry))} | {ANALYSIS_KINDS[entry['kind']]} | {_text(entry['model'])} | "
+                  f"{_text('; '.join([result_of(entry) + retried(entry), *analysis_not_read(entry)]))} |"
+                  for entry in others[:MAX_ROWS]]
+        if len(others) > MAX_ROWS:
+            lines += ["", f"{len(others) - MAX_ROWS} more items are in the JSON report."]
     return lines + [""]
 
 
@@ -453,6 +482,9 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
         lines += [escape.markdown(dependency_line), ""]
+    for notice in report.notices:  # 1.37.0: this report has no list of notices, and what was not looked up must not look clean
+        if notice.code in ADVISORY_NOTICES:
+            lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]
     section = connected_section(report)
     if section:
         lines.append(section)

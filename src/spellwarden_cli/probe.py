@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from spellwarden_scan import AuthServerMetadata, ProbeResult
 from spellwarden_scan.mcp_entries import (
     PROBE_CAPS, entry_cut, prompt_info, resource_info, schema_of, template_info, tool_cut, tool_info,
+    unread_members, unread_server_info,
 )
 from spellwarden_scan.text import replace_lone_surrogates_in_json
 
@@ -181,6 +182,7 @@ class _Probe:
             state["tools"] = tuple(_tool_of(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str))
             if any(_tool_cut(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str)):
                 state["lists_cut"] = (*state.get("lists_cut", ()), "tools")
+            self._note_unread("tools", tools[:MAX_TOOLS])
             state["tools_source"] = "probe"
             # 1.9.0: the whole list, or SW-MCP-001 stays high (a page not read, an entry past the cap or a dropped entry may
             # be the dangerous one). 1.16.1: every page is followed (`_later_pages`).
@@ -196,16 +198,27 @@ class _Probe:
             state.setdefault("error", "unreachable")
         return ProbeResult(**state)
 
+    def _note_unread(self, kind: str, entries: list) -> None:
+        """1.37.0 (P6-7): adds what `entries` hold that the probe does not keep to `members_not_read`, sorted."""
+        found = set(self.state.get("members_not_read", ())).union(*(unread_members(kind, entry) for entry in entries))
+        self.state["members_not_read"] = tuple(sorted(found))
+
     def _note_instructions(self) -> None:
         """The server's own `instructions` (spec 8.1): the first non-empty string of the `server/discover` result, else the
         `initialize` result, cut at MAX_INSTRUCTIONS. No request is made for it; both results are already held."""
+        sent = [source.get("instructions") for source in (self.state.get("discover"), self.state.get("initialize"))
+                if isinstance(source, dict)]
+        text = next((one for one in sent if isinstance(one, str) and one), None)
+        if text is not None:
+            self.state["instructions"] = text[:MAX_INSTRUCTIONS]
+            if len(text) > MAX_INSTRUCTIONS:
+                self.state["instructions_truncated"] = True
+        unread = {"instructions"} if any(one and one != text for one in sent) else set()  # no text, or not the text kept
         for source in (self.state.get("discover"), self.state.get("initialize")):
-            text = source.get("instructions") if isinstance(source, dict) else None
-            if isinstance(text, str) and text:
-                self.state["instructions"] = text[:MAX_INSTRUCTIONS]
-                if len(text) > MAX_INSTRUCTIONS:
-                    self.state["instructions_truncated"] = True
-                return
+            if isinstance(source, dict):
+                unread |= unread_server_info(source.get("serverInfo"))
+        if unread:  # 1.37.0
+            self.state["members_not_read"] = tuple(sorted({*self.state.get("members_not_read", ()), *unread}))
 
     def _read_listings(self) -> None:
         """Spec 8.1: after `tools/list`, one request each of `prompts/list`, `resources/list` and `resources/templates/list`, in
@@ -232,6 +245,7 @@ class _Probe:
             state[complete_field] = whole and len(kept) == len(entries)
             if any(_entry_cut(entry) for entry in entries[:MAX_LISTED]):
                 state["lists_cut"] = (*state.get("lists_cut", ()), field)
+            self._note_unread(field, entries[:MAX_LISTED])
             read.append(field)
         if read:
             state["lists_read"] = tuple(read)

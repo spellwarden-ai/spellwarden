@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from spellwarden_scan import RULES_VERSION, RuleSet, __version__
 
 from spellwarden_cli import api, clients
-from spellwarden_cli.report import LockState, Notice, Report
+from spellwarden_cli.report import LockState, Notice, Report, of_advisory_check
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
 from spellwarden_cli.statedir import state_directory  # noqa: F401  (moved in 1.34.0; the guard reads it without this module)
@@ -142,6 +142,8 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
     against its own copy of the list; `reviewed: false` when the list was turned off."""
     from spellwarden_scan import reviewed as reviewed_lines
 
+    # 1.37.0: what the advisory check says of itself stays on the machine, like its findings
+    notices = tuple(notice for notice in report.notices if not of_advisory_check(notice.code, notice.message))
     numbers = {item.path: index for index, item in enumerate(report.items, start=1)}
     items = []
     for item in report.items:
@@ -156,11 +158,14 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
                            "path": item.path, "scope": item.scope, "transport": facts.get("transport"),
                            "endpoint": facts.get("endpoint"), "command_identity": facts.get("command_identity"),
                            "command_reason": facts.get("command_reason"), "plugin": item.plugin, "marketplace": marketplace,
-                           "format": item.format}))
+                           "format": item.format,
+                           # 1.37.0: without the files git ignores; with them too, when that is another hash
+                           **{name: facts[name] for name in ("package_sha256", "package_sha256_all_files")
+                              if item.kind == "skill" and name in facts}}))
     # 1.29.1 (owner decision 1, review N2 of round 2): a finding a marker lowered is uploaded at the severity it fails at
     findings = []
     for rf in report.findings:
-        if rf.item not in numbers:
+        if rf.item not in numbers or rf.finding.rule_id.startswith("SW-ADV-"):  # 1.37.0: the server matches the hash itself
             continue
         row = {"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
                "line": rf.finding.location.line, "suppressed": rf.suppressed}
@@ -180,8 +185,8 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
         "clients": [{"client": entry["client"], "found": entry["found"], "roots": list(entry["roots"])[:ROOTS_MAX],
                      "roots_total": len(entry["roots"])} for entry in report.clients or ()],
         "items": items, "findings": findings,
-        "errors": _listed(report.errors), "notices": _listed(report.notices),
-        "errors_total": len(report.errors), "notices_total": len(report.notices),
+        "errors": _listed(report.errors), "notices": _listed(notices),
+        "errors_total": len(report.errors), "notices_total": len(notices),
     }
     if not reviewed:
         document["reviewed"] = False
@@ -368,7 +373,7 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
                         reviewed=reviewed)
     try:
         report, not_found = userscan.scan(home, _platform(), env, settings=settings, as_of=as_of, inventory=args.inventory,
-                                          log=log)
+                                          log=log, hashes=bool(args.upload))
     except Exception as exc:  # a scanner crash still writes every output (spec 6.2)
         report, not_found = _error_report(as_of.isoformat(), fail_on, "crash", f"internal error: {type(exc).__name__}: {exc}"), ()
     for client in not_found:

@@ -28,7 +28,11 @@ Anyone can report a miss, a false alarm or a new pattern with an issue form, and
 
 Engine 1.35.0 is done and released (16 December 2026). It closes reading gaps of the text reading model of 1.34.0: make files (`Makefile`, `GNUmakefile`, `*.mk`) and the make fences of Markdown, Dockerfile `RUN` heredocs, scripts fed to a shell on its standard input, the command strings of `package.json` and agent hooks, and Node's network clients are read for SW-SKL-039 and SW-SKL-040. A new reading reports only what it can follow to a print, a write or a send, or a command that is a package tool the scanner knows, so the release census gained 38 SW-SKL-039 and 11 SW-SKL-040 findings at low and lost one intended finding, with no package newly unreadable. No rule is added or removed.
 
-Candidates for 1.36.0, in no fixed order: name the dependency folders a plain directory scan skips ([issue 106](https://github.com/spellwarden-ai/spellwarden/issues/106)); and more shapes of script and command the text reading model does not read yet, each measured on its own census before it reports. A gap that a working bypass would use is reported privately, as in [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern), and is not listed here.
+Engine 1.36.0 is done and released (17 December 2026). It changes no rule: a connected run names the source of its dependency lookup, two ways in which a hostile repository could make a scan run a program are closed, and this repository's checks take less time.
+
+Engine 1.37.0 is done and released (17 December 2026). The model-assisted analyzer (`--analyze`) reads instruction files, hook commands and the texts of MCP servers as well as skills, and runs on a local model without an account; the README gives the detection and false-positive rates of two models. Every scan compares what it reads with the [published advisories](https://spellwarden.ai/advisories?utm_source=github&utm_medium=readme&utm_campaign=roadmap), without a network by default (SW-ADV-001); the list starts empty. The hook rules read a hook's arguments.
+
+Candidates for a later release, in no fixed order: name the dependency folders a plain directory scan skips ([issue 106](https://github.com/spellwarden-ai/spellwarden/issues/106)); and more shapes of script and command the text reading model does not read yet, each measured on its own census before it reports. A gap that a working bypass would use is reported privately, as in [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern), and is not listed here.
 
 Engine 1.33.0: two skill rules, for Python bytecode (SW-SKL-041) and disguised archives and documents (SW-SKL-042). Each is measured on a set of its own before it ships. The environment printed, written or sent (SW-SKL-039, and a send of it in SW-SKL-008), and package sources and integrity checks (SW-SKL-040), come in 1.34.0 with the syntax tree reading of shell, Python, JavaScript and TypeScript.
 
@@ -38,8 +42,7 @@ In 1.34.0, with those text rules: SW-SKL-002 judges a hidden character by what i
 
 In no fixed order.
 
-- **Published rates for the model-assisted analyzer.** `--analyze` says "Unmeasured model" today. Its detection and false-positive rates are to be measured on held-out skills and published.
-- **The analyzer beyond skills.** Today it reads a skill's `SKILL.md` and scripts. Next it reads instruction files, plugin commands and agents, hooks and the descriptions a probed MCP server sends, and a documented recipe covers one open model on a local server.
+- **Published rates for what the analyzer reads beyond skills.** Its rates are measured on skills. Instruction files, hooks and the texts of MCP servers have none yet, and every report says so beside each result.
 - **Rules for the OWASP entries that have none.** Where a check before install can honestly detect part of an entry, a measured rule; where it cannot, a plain statement of what answers it.
 - **Repositories the scan cannot read whole, in the hosted product.** The scanner's part shipped in 1.23.0. Next the hosted scan reads a repository's archive up to 50 MiB zipped and lists a marketplace without unpacking it, and the first catalog round is measured again. The rule does not change: content left unread never looks like a pass.
 - **More export targets for policy packs.** AWS AgentCore Policy and Cloudflare's sandbox egress proxy are named in the code as planned targets.

@@ -7,7 +7,7 @@ import time
 import pytest
 from conftest import credential
 
-from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint, mask_credentials
+from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint, mask_credentials, mask_name
 
 # Wall-clock budgets scale with SPELLWARDEN_SPEED_FACTOR when it is set (CI sets 3: shared runners, Windows above all, are
 # slower), as tests/otel/test_speed.py and tests/test_rules_mcp.py do.
@@ -457,3 +457,16 @@ def test_a_masked_value_that_reads_a_value_masks_the_next_word_too():
         masked = mask_credentials(written)
         assert masked == expected, written
         assert mask_credentials(masked) == masked, written
+
+
+def test_a_name_is_masked_only_where_it_holds_a_credential():
+    """1.37.0: names and paths go to the analyzer masked; an ordinary one comes back as it was."""
+    for name in ("SKILL.md", "scripts/build-release-2024/run.sh", "src/convertUtf8ToBase64String.ts", "docs/a/basic usage.md",
+                 "x/2026-12-16-notes-for-the-release.md", "Bearer tokens.md", "a b/c.sh"):
+        assert mask_name(name) == name
+    for kind in ("aws", "github", "anthropic", "gitlab"):
+        value = credential(kind)
+        masked = mask_name(f"scripts/{value}/run.sh")
+        assert value not in masked and "***" in masked and mask_name(masked) == masked
+    run = "a1b2c3d4e5f6" + "a7b8c9d0e1f2"
+    assert mask_name(f"x/{run}.sh") == "x/a1b2***.sh"

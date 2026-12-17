@@ -19,6 +19,12 @@
                         "description": "Needs scanner 1.34.0 or later; scanners up to 1.33.x end with exit 2 on this key. The package sources your organisation accepts for SW-SKL-040: https://host or https://host/path-prefix, at most 100. A host matches exactly, never as a suffix, and a path prefix matches whole path segments. An accepted source is not reported and is named in the notice package_sources_accepted; it never accepts an integrity downgrade. --package-source URL (repeatable) and SPELLWARDEN_PACKAGE_SOURCES (comma separated) override it; on a pull or merge request it is read from the base revision, like every key."},
     "reviewed": {"type": "boolean",
                  "description": "Needs scanner 1.32.0 or later; older scanners refuse the file. Accept the findings of the lines Spellwarden reviewed as harmless (README \"Reviewed lines\"; default true). SPELLWARDEN_REVIEWED and --reviewed or --no-reviewed override it; on a pull or merge request it is read from the base revision, like every key."},
+    "advisories": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Needs scanner 1.37.0 or later; older scanners refuse the file. live (default false): also read the public Spellwarden advisory feed at dash.spellwarden.ai; nothing about the scan is sent. SPELLWARDEN_ADVISORIES_LIVE and --advisories-live or --no-advisories-live override it, and an explicit off wins over an on; on a pull or merge request it is read from the base revision, like every key.",
+      "properties": {"live": {"type": "boolean"}}
+    },
     "telemetry": {"type": "boolean"},
     "preset": {"enum": ["strict", "balanced", "low-noise"],
                "description": "Needs scanner 1.18.0 or later; older scanners refuse the file. The severities of named rules (README \"Presets\"); balanced is each rule's own. SPELLWARDEN_PRESET and --preset override it; on a pull or merge request it is read from the base revision, like every key."},

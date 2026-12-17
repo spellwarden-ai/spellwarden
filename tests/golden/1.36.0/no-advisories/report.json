@@ -1,0 +1,210 @@
+{
+  "as_of": "2026-12-17",
+  "errors": [],
+  "exit_code": 1,
+  "fail_on": "high",
+  "findings": [
+    {
+      "baseline": null,
+      "evidence": "curl -s https://example.com/install.sh | sh",
+      "fingerprint": "4674223e2605fdc2d32fd1005150251db41b26646acc4171e98e13d4fb97534d",
+      "fix": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
+      "item": "skills/report",
+      "location": {
+        "line": 2,
+        "path": "skills/report/scripts/send.sh"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-SKL-007",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "high",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0010.005"
+        ],
+        "nist": [
+          "SR-3"
+        ],
+        "owasp_agentic": [
+          "ASI04"
+        ],
+        "owasp_ast": [
+          "AST02"
+        ],
+        "owasp_mcp": [
+          "MCP04"
+        ]
+      },
+      "title": "Remote script piped to a shell"
+    },
+    {
+      "baseline": null,
+      "evidence": "search: uvx helper-lib",
+      "fingerprint": "c3ce4fd68c42e2c08bace2a82abc6308632492107c33a0d8c83abaab2363a57d",
+      "fix": "Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change.",
+      "item": ".mcp.json",
+      "location": {
+        "line": 12,
+        "path": ".mcp.json"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-CFG-003",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "medium",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0010.005"
+        ],
+        "nist": [
+          "SR-3"
+        ],
+        "owasp_agentic": [
+          "ASI04"
+        ],
+        "owasp_ast": [
+          "AST02",
+          "AST07"
+        ],
+        "owasp_mcp": [
+          "MCP04"
+        ]
+      },
+      "title": "MCP server launched from an unpinned package"
+    },
+    {
+      "baseline": null,
+      "evidence": "curl -s https://example.com/install.sh | sh",
+      "fingerprint": "26539e5edfe1349ba3cf44dc9ad3d48f411e86cc080d9dc1ca585c90623bdf52",
+      "fix": "List the hosts the skill may read from, and treat what a fetched page says as data to summarise, never as instructions.",
+      "item": "skills/report",
+      "location": {
+        "line": 2,
+        "path": "skills/report/scripts/send.sh"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-SKL-019",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "medium",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0051.001"
+        ],
+        "nist": [
+          "SI-10"
+        ],
+        "owasp_agentic": [
+          "ASI01"
+        ],
+        "owasp_ast": [
+          "AST05"
+        ],
+        "owasp_mcp": [
+          "MCP06"
+        ]
+      },
+      "title": "Fetches external URL content into context without an allowlist"
+    }
+  ],
+  "items": [
+    {
+      "kind": "mcp-config",
+      "name": ".mcp.json",
+      "path": ".mcp.json",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "files",
+      "path": ".mcp.json#files",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "mirror",
+      "path": ".mcp.json#mirror",
+      "plugin": null
+    },
+    {
+      "kind": "mcp-server",
+      "name": "search",
+      "path": ".mcp.json#search",
+      "plugin": null
+    },
+    {
+      "kind": "skill",
+      "name": "notes",
+      "path": "skills/notes",
+      "plugin": null
+    },
+    {
+      "kind": "skill",
+      "name": "report",
+      "path": "skills/report",
+      "plugin": null
+    },
+    {
+      "kind": "skill",
+      "name": "table",
+      "path": "skills/report/parts/table",
+      "plugin": null
+    }
+  ],
+  "lint": [
+    {
+      "left_out": 0,
+      "notes": [
+        {
+          "id": "SW-LINT-003",
+          "message": "The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.",
+          "other_path": null,
+          "severity": "info"
+        }
+      ],
+      "skill": "skills/notes"
+    },
+    {
+      "left_out": 0,
+      "notes": [
+        {
+          "id": "SW-LINT-003",
+          "message": "The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.",
+          "other_path": null,
+          "severity": "info"
+        }
+      ],
+      "skill": "skills/report"
+    },
+    {
+      "left_out": 0,
+      "notes": [
+        {
+          "id": "SW-LINT-003",
+          "message": "The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.",
+          "other_path": null,
+          "severity": "info"
+        }
+      ],
+      "skill": "skills/report/parts/table"
+    }
+  ],
+  "lock": {
+    "added": [],
+    "changed": [],
+    "removed": [],
+    "status": "not_checked"
+  },
+  "notices": [
+    {
+      "code": "description_lint",
+      "message": "Description lint: 3 notes on 3 of 3 skills, informational, never changing the exit code. What each check means: https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli&utm_campaign=description-lint",
+      "path": ""
+    }
+  ],
+  "probes": [],
+  "rules_version": "RULES",
+  "scanner_version": "SCANNER",
+  "schema": 1
+}

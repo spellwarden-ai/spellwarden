@@ -3,6 +3,7 @@ frozen dataclass with `to_dict()` (JSON types only) and `from_dict()`; the
 hosted product stores exactly these dicts, a CLI prints them."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
@@ -39,6 +40,15 @@ class _Model:
                 continue
             values[name] = _convert(cls, name, data[name])
         return cls(**values)
+
+
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
+
+
+def shell_quoted(word: str) -> str:
+    """`word` as one word of a POSIX shell command: as it is when no character of it means anything to a shell, else in single
+    quotes."""
+    return word if _PLAIN_WORD.fullmatch(word) else "'" + word.replace("'", "'\"'\"'") + "'"
 
 
 def _without_empty_incomplete(data: dict) -> dict:
@@ -369,9 +379,14 @@ class ProbeResult(_Model):
     # not texts), so no rule changes; `spellwarden_scan.toolhash` treats such a list as read in part, because a change past
     # a cut is invisible to its hash. Left out of `to_dict` when empty.
     lists_cut: tuple[str, ...] = ()
+    # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
+    # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did
+    # not see; never serialised and never compared, so every stored probe stays as it was.
+    members_not_read: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     def to_dict(self) -> dict:
         data = _Model.to_dict(self)
+        del data["members_not_read"]
         for name, empty in _LISTING_DEFAULTS.items():
             if data[name] == empty:
                 del data[name]
@@ -458,12 +473,32 @@ class McpServerEntry(_Model):
 @dataclass(frozen=True, slots=True)
 class HookCommand(_Model):
     """One `{"type": "command", "command": ...}` hook; `index` is its position in the document's flattened hook
-    list and serves ordering only (its identity is event, matcher and command; spec 5.3)."""
+    list and serves ordering only (its identity is event, matcher and command; spec 5.3). `args` (1.37.0) are the arguments a
+    client gives the command without a shell (Claude Code's exec form), and `args_not_read` the ones that are no string; both
+    are serialised only as far as there are any, so a hook without `args` keeps its stored form."""
     event: str
     matcher: str | None
     index: int
     command: str
     line: int
+    args: tuple[str, ...] = ()
+    args_not_read: int = field(default=0, compare=False, repr=False)
+
+    @property
+    def readings(self) -> tuple[str, ...]:
+        """The shell texts a rule reads the hook as: the command as written, then, with `args`, the command followed by each
+        argument quoted as a shell would need it, and the same with the command quoted too (a program path with a blank)."""
+        if not self.args:
+            return (self.command,)
+        words = " ".join(shell_quoted(arg) for arg in self.args)
+        return tuple(dict.fromkeys((self.command, f"{self.command} {words}", f"{shell_quoted(self.command)} {words}")))
+
+    def to_dict(self) -> dict:
+        data = _Model.to_dict(self)
+        del data["args_not_read"]
+        if not data["args"]:
+            del data["args"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -538,9 +573,13 @@ class ConfigDocument(_Model):
     # byte-identical.
     marketplaces: tuple[MarketplaceDecl, ...] = ()
     enabled_plugins: tuple[EnabledPlugin, ...] = ()
+    # 1.37.0 (P6-7): how many hooks of the document are no shell command, so not in `hooks` (a `prompt` hook, say). Read by the
+    # model-assisted analyzer, which says so; never serialised and never compared, as `sha256` covers those hooks already.
+    hooks_not_read: int = field(default=0, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         data = _Model.to_dict(self)
+        del data["hooks_not_read"]
         for name in ("marketplaces", "enabled_plugins"):
             if not data.get(name):
                 data.pop(name, None)

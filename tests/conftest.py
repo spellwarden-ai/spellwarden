@@ -423,3 +423,11 @@ def cyclonedx_problems(document: dict) -> list[str]:
         problems += [f"dependency {ref!r} names no bom-ref" for ref in (entry["ref"], *entry.get("dependsOn", []))
                      if ref not in known]
     return problems
+
+
+def pytest_make_parametrize_id(config, val, argname):  # noqa: ARG001  pytest names the arguments
+    """A long text or byte string gets a short id. pytest puts a test's id into an environment variable, and Windows takes at most
+    32,767 characters there, so a test of a 60,000-character input ends as an error on Windows only."""
+    if isinstance(val, (str, bytes)) and len(val) > 1000:
+        return f"{argname}-{len(val)}-long"
+    return None

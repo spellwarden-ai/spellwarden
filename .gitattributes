@@ -1,5 +1,5 @@
 fixtures/repos/** -text
-tests/golden/** -text
+tests/golden/** -text eol=lf
 tests/fixtures/homes/** -text
 tests/fixtures/cyclonedx/** -text
 tests/fixtures/gateways/** -text
@@ -10,3 +10,5 @@ fixtures/dependencies/** -text
 tests/fixtures/guard/** -text
 fixtures/bytecode/** -text
 fixtures/skills/SW-SKL-041/** -text
+src/spellwarden_scan/data/** text eol=lf
+tests/vectors/** text eol=lf

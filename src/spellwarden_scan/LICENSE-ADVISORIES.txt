@@ -1,0 +1,6 @@
+The advisories in data/advisories.json, and the same text in data/__init__.py, are licensed under the Creative Commons
+Attribution 4.0 International licence (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: Spellwarden advisories, https://spellwarden.ai/advisories, CC BY 4.0
+
+Everything else in this package is licensed under the Apache License 2.0.

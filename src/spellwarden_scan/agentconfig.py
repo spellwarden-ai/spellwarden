@@ -70,6 +70,7 @@ class _Parts:
         self.enabled_plugins: list[EnabledPlugin] = []
         self.references: list[str] = []
         self.truncated = False
+        self.hooks_not_read = 0
 
 
 def _error_document(path: str, kind: str, code: str, content: bytes) -> ConfigDocument:
@@ -91,6 +92,7 @@ def _parse(kind: str, path: str, content: bytes, build, tree: Any = None) -> Con
         hooks=tuple(parts.hooks), settings=tuple(parts.settings), plugins=tuple(parts.plugins),
         references=tuple(parts.references), truncated=parts.truncated, sha256=_sha256(_canonical(root)),
         marketplaces=tuple(parts.marketplaces), enabled_plugins=tuple(parts.enabled_plugins),
+        hooks_not_read=parts.hooks_not_read,
     )
 
 
@@ -209,34 +211,60 @@ def _servers(parts: _Parts, maps: list[Any]) -> None:
             parts.servers.append(_server(name, servers.lines[name], entry))
 
 
+_NOT_EVENTS = frozenset(("description", "version", "name", "comment"))
+
+
+def holds_unread_hooks(event: str, value: Any) -> bool:
+    """1.37.0 (P6-7): whether `value`, which is no list, may hold a hook under the event `event`: an object or a text that is not
+    empty, except the text of a key that only describes the file (`$schema`, `description`, `version`)."""
+    if isinstance(value, str):
+        return bool(value) and event.lower() not in _NOT_EVENTS and not event.startswith(("$", "//", "_"))
+    return isinstance(value, _Obj) and bool(value)
+
+
+def _hook_args(value: Any) -> tuple[tuple[str, ...], int]:
+    """1.37.0: the string `args` of a hook, and how many other values are in their place."""
+    if isinstance(value, _Arr):
+        kept = tuple(item for item in value if isinstance(item, str))
+        return kept, len(value) - len(kept)
+    return (), int(value is not None)
+
+
 def _hooks(parts: _Parts, events: Any) -> None:
     """`{Event: [{"matcher"?: str, "hooks": [{"type": "command", "command": str}]}]}`, flattened in document
     order. Both shapes agents accept are read at once: a nested `{"hooks": {Event: ...}}` object and event keys
-    beside it, so a hook cannot hide as a sibling of the nested map."""
+    beside it, so a hook cannot hide as a sibling of the nested map. What has another shape is counted in `hooks_not_read`
+    (1.37.0), an event that holds an object or a text instead of a list included."""
     if not isinstance(events, _Obj):
+        parts.hooks_not_read += len(events) if isinstance(events, _Arr) else 1 if isinstance(events, str) and events else 0
         return
     for event, groups in events.items():
         if event == "hooks" and isinstance(groups, _Obj):
             _hooks(parts, groups)
             continue
         if not isinstance(groups, _Arr):
+            parts.hooks_not_read += holds_unread_hooks(event, groups)
             continue
         for group in groups:
             if not isinstance(group, _Obj) or not isinstance(group.get("hooks"), _Arr):
+                parts.hooks_not_read += 1
                 continue
             matcher = group.get("matcher") if isinstance(group.get("matcher"), str) else None
             for hook in group["hooks"]:
                 if not isinstance(hook, _Obj) or not isinstance(hook.get("command"), str):
+                    parts.hooks_not_read += 1
                     continue
                 if hook.get("type", "command") != "command":
                     # Not a shell command (a `prompt` hook, say): the shell rules have nothing to read. It is still
                     # inventoried and locked: the document's canonical `sha256` covers every byte of it (5.2, 6.6).
+                    parts.hooks_not_read += 1
                     continue
                 if len(parts.hooks) >= MAX_HOOKS:
                     parts.truncated = True
                     return
-                parts.hooks.append(HookCommand(event=event, matcher=matcher, index=len(parts.hooks),
-                                               command=hook["command"], line=hook.lines["command"]))
+                args, unread = _hook_args(hook.get("args"))
+                parts.hooks.append(HookCommand(event=event, matcher=matcher, index=len(parts.hooks), command=hook["command"],
+                                               line=hook.lines["command"], args=args, args_not_read=unread))
 
 
 def _references(parts: _Parts, value: Any) -> None:
@@ -336,6 +364,8 @@ def _build_plugin(parts: _Parts, root: _Obj, _path: str) -> None:
         _hooks(parts, hooks)
     else:
         _references(parts, hooks)
+        if isinstance(hooks, _Arr):
+            parts.hooks_not_read += sum(not isinstance(item, str) for item in hooks)
 
 
 def parse_mcp_config(path: str, content: bytes) -> ConfigDocument:
