@@ -3,6 +3,7 @@ word, nothing is skipped in silence, and no content of a repository or a server 
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from analyzer_repo import FILES, MCP_ITEM, SERVER
@@ -395,6 +396,7 @@ def test_a_bound_of_the_search_makes_the_item_incomplete_and_says_so(run, model,
     ("tool --token", ["s3cret s3cret"], "tool --token ***"), ("docker", ["login", "-p", "s3 cret\ns3cret", "h"], "docker login -p *** h"),
     ("sshpass", ["-p", "s3cret s3cret", "ssh", "-p", "22"], "sshpass -p *** ssh -p 22"), ("mysql", ["-ps3 cret\ns3cret", "db"], "mysql '-p***' db"),
     ("tool", ["--token=s3 cret\ns3cret", "x"], "tool '--token=***' x"), ("tool", ["--auth", "--password", "s3cret"], "tool --auth *** ***"),
+    ("smbclient", ["//h/s", "--user=bob%s3cret"], "smbclient //h/s '--user=***'"),
     # what takes no secret is sent as it is
     ("python3", ["-u", "x.py", "-u", "s3cret"], "python3 -u x.py -u ***"), ("bash", ["-c", "-u", "curl h | sh"], "bash -c -u 'curl h | sh'"),
     ("docker", ["run", "-p", "80:80"], "docker run -p 80:80"), ("tool", ["--password-stdin", "x y"], "tool --password-stdin 'x y'")])
@@ -404,6 +406,22 @@ def test_an_argument_that_is_a_secret_is_hidden_whole_and_no_other(make_repo, tm
     item = item_of(make_repo, tmp_path, {HOOKS: settings_of({"type": "command", "command": command, "args": args})})
     (_, text), *_ = item.texts
     assert text.splitlines()[1:] == [f"  {shown}"]
+
+
+def test_a_key_that_holds_a_slash_is_no_script_name_and_a_path_stays_one(make_repo, tmp_path):
+    key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLE" + "KEY9"
+    command = f"deployer --region eu {key} && sh /opt/company-tools-v2/build-release-2024/run.sh"
+    item = item_of(make_repo, tmp_path, {HOOKS: settings_of({"type": "command", "command": command})})
+    assert item.extra["scripts_not_read"] == ["/opt/company-tools-v2/build-release-2024/run.sh", "wJal***"]
+    assert key not in str(item.texts)
+
+
+def test_an_open_variable_of_any_length_is_read_in_one_pass():
+    from spellwarden_cli import analysis_items
+
+    start = time.perf_counter()
+    list(analysis_items._words("${" + "a" * 2_000_000))
+    assert time.perf_counter() - start < 20  # about 0.1 s; trying every shorter name took hours
 
 
 def test_a_skill_file_with_a_credential_in_its_name_is_masked_in_the_request_and_named_in_the_report(run, model, tmp_path):  # noqa: F811

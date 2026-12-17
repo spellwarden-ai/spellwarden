@@ -42,7 +42,7 @@ _NOUNS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resour
 # The words of a command: what stands between blanks, quotes, characters that mean something to a shell, `=` and `,`.
 _WORD = re.compile(r"""([^\s"'=,;|&()<>`]+)([\s"'=,;|&()<>`]*)""")
 _COMMAND_END = re.compile(r"[;|&)\n]")
-_DEFAULT = re.compile(r"\$\{(\w+)(?:[%#][^{}]*|:?[-=?+]?([^{}]*))\}")  # `${NAME:-default}`, `${NAME%/}`
+_DEFAULT = re.compile(r"\$\{(\w++)(?:[%#][^{}]*|:?[-=?+]?([^{}]*))\}")  # `${NAME:-default}`, `${NAME%/}`
 _CLOSED = re.compile(r"""(?<=[\w}%)`])["'](?=/)""")  # the quote of `"$NAME"/run.sh` ends no word
 _OUTPUT = re.compile(r"[)`](?=/)")  # `$(command)/run.sh`
 # A part of a path that is computed or a place of one machine: what follows the last one is the word's own path.
@@ -52,6 +52,7 @@ _ELSEWHERE = re.compile(r"/|~|[A-Za-z]:/|\$\{?HOME\b|\$env:USERPROFILE\b|%USERPR
 _MODULE = re.compile(r"\w+(?:\.\w+)*")
 _SCRIPT_ENDINGS = (*analyzer.SCRIPT_EXTENSIONS, ".cjs", ".mts", ".cts", ".tsx", ".jsx", ".zsh", ".fish", ".php",
                    ".lua", ".cmd", ".bat")
+_ENDING = re.compile(r"\.[A-Za-z]\w{0,5}\Z")  # a file's ending
 _ENTRY_FILES = ("index.js", "index.mjs", "index.cjs", "__main__.py")  # what a program runs of a directory it is given
 # The directories an operating system or its package manager fills: a program there is no file of the hook's author.
 _SYSTEM = re.compile(r"/(?:usr/(?:local/)?)?s?bin/|/usr/(?:lib|lib64|libexec|share)/|/lib(?:64)?/|/(?:opt/homebrew|snap)/bin/|"
@@ -309,10 +310,12 @@ def _is_text(content: bytes) -> bool:
 
 def _not_sent(files: _Files, hook: HookCommand, sendable: Callable[[str], bool]) -> tuple[set[str], set[str]]:
     """`(the files of the repository to send for a hook, the names of what else it names)`. Those names are the ones the masked
-    command has too: one that only the command as written has is the masked name in its place, or `***`."""
+    command has too: one that only the command as written has is the masked name in its place, or `***`. One that is no listed
+    file and has no file's ending is masked as text is: a key can hold a `/`."""
     found, names = files.named_by((hook.command, *hook.args))
     sent = {path for path in found if sendable(path)}
-    names |= found - sent
+    listed = found - sent
+    names |= listed
     masked = mask_arguments(hook.command, hook.args, name=True)
     if names and masked != [hook.command, *hook.args]:
         shown = set().union(*files.named_by(masked))
@@ -320,7 +323,7 @@ def _not_sent(files: _Files, hook: HookCommand, sendable: Callable[[str], bool])
         names &= shown
         if hidden:
             names |= instead | ({"***"} if len(hidden) > len(instead) else set())
-    return sent, {mask_name(name) for name in names}
+    return sent, {(mask_name if name in listed or _ENDING.search(name) else mask_credentials)(name) for name in names}
 
 
 def _hooks_of(document: ConfigDocument, line: int | None, read: Mapping[str, bytes], files: _Files,

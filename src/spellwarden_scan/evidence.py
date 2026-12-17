@@ -368,7 +368,7 @@ INTERPRETER = re.compile(
 _ARGUMENT_OPTIONS = {
     **dict.fromkeys(("mysql", "mysqldump", "mariadb"), re.compile(r"-p(?!\Z)")), "sshpass": re.compile(r"-p"),
     "login": re.compile(r"-p"), "redis-cli": re.compile(r"-a"), "curl": re.compile(r"-[ac-zA-Z]*+b"),
-    "smbclient": re.compile(r"-U"),
+    "smbclient": re.compile(r"-U|--user="),
 }
 _USER_ARGUMENT = re.compile(r"(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)\Z|(?:-[uU]|--(?:proxy-)?user=)[^:]*:")
 _LONG_ARGUMENT = re.compile(r"--(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*+)(?:=|\Z)")
