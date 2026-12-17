@@ -14,7 +14,7 @@ from spellwarden_scan import RuleSet, advisories, osv
 from spellwarden_scan.advisories import Advisories, Advisory, AdvisoryRefused, Member, Subject
 from spellwarden_scan.data import ADVISORIES_JSON
 from spellwarden_scan.model import McpServerEntry
-from spellwarden_scan.rules.config import public_packages
+from spellwarden_scan.rules.config import RegistryPackages, registry_packages
 from spellwarden_scan.versions import version_key
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,9 +79,13 @@ def test_the_member_keys_are_the_documented_texts():
 
 # --- the packages of a launch ------------------------------------------------------------------------------------------
 
+def launches(command: str, *args: str, **env: str) -> RegistryPackages:
+    return registry_packages(McpServerEntry(name="s", transport="stdio", command=command, args=tuple(args), url=None, env=env,
+                                            headers={}, raw_sha256="0" * 64, line=1))
+
+
 def launch(command: str, *args: str, **env: str) -> tuple:
-    return public_packages(McpServerEntry(name="s", transport="stdio", command=command, args=tuple(args), url=None, env=env,
-                                          headers={}, raw_sha256="0" * 64, line=1))
+    return launches(command, *args, **env).public
 
 
 @pytest.mark.parametrize(("command", "args", "expected"), [
@@ -102,31 +106,121 @@ def test_the_exactly_pinned_packages_of_a_launch(command, args, expected):
     assert list(launch(command, *args)) == expected
 
 
+NPM, PYPI = "https://npm.example.org", "https://pypi.example.org/simple"
+
+
 @pytest.mark.parametrize(("command", "args", "env"), [
-    ("npx", ("--registry", "https://npm.example.org", "a@1.0.0"), {}),
-    ("npx", ("--registry=https://npm.example.org", "a@1.0.0"), {}),
-    ("npx", ("--@s:registry=https://npm.example.org", "@s/a@1.0.0"), {}),
-    ("npx", ("a@1.0.0",), {"npm_config_registry": "https://npm.example.org"}),
-    ("bunx", ("a@1.0.0",), {"BUN_CONFIG_REGISTRY": "https://npm.example.org"}),
-    ("uvx", ("--index-url", "https://pypi.example.org/simple", "a==1.0"), {}),
-    ("uvx", ("--index", "own=https://pypi.example.org/simple", "a==1.0"), {}),
-    ("uvx", ("--default-index=https://pypi.example.org/simple", "a==1.0"), {}),
-    ("uvx", ("a==1.0",), {"UV_EXTRA_INDEX_URL": "https://pypi.example.org/simple"}),
-    ("pipx", ("run", "--pip-args", "--index-url https://pypi.example.org/simple", "a==1.0"), {}),
-    ("sh", ("-c", "UV_INDEX_URL=https://pypi.example.org/simple uvx a==1.0"), {}),
+    ("npx", ("--registry", NPM, "a@1.0.0"), {}),
+    ("npx", (f"--registry={NPM}", "a@1.0.0"), {}),
+    ("npx", ("-y", "--registry", NPM, "-p", "a@1.0.0", "a"), {}),
+    ("npx", (f"--@s:registry={NPM}", "@s/a@1.0.0"), {}),
+    ("npx", ("--registry", "https://registry.npmjs.org", f"--@s:registry={NPM}", "@s/a@1.0.0"), {}),
+    ("npx", ("@s/a@1.0.0",), {"npm_config_@s:registry": NPM}),
+    ("npx", ("a@1.0.0",), {"npm_config_registry": NPM}),
+    ("npx", ("a@1.0.0",), {"Npm_Config_Registry": NPM}),
+    ("npx", ("a@1.0.0",), {"npm_config_registry": "http://user:secret@localhost:4873/"}),
+    ("pnpm", ("dlx", f"--config.registry={NPM}", "a@1.0.0"), {}),
+    ("yarn", ("dlx", "a@1.0.0"), {"YARN_NPM_REGISTRY_SERVER": NPM}),
+    ("bunx", ("a@1.0.0",), {"BUN_CONFIG_REGISTRY": NPM}),
+    ("uvx", ("--index-url", PYPI, "a==1.0"), {}),
+    ("uvx", (f"-i{PYPI}", "a==1.0"), {}),
+    ("uvx", (f"--default-index={PYPI}", "a==1.0"), {}),
+    ("uvx", ("--index-url", PYPI, "--extra-index-url", "https://more.example.org/simple", "a==1.0"), {}),
+    ("uvx", ("a==1.0",), {"UV_DEFAULT_INDEX": PYPI}),
+    ("pipx", ("run", "--pip-args", f"--index-url {PYPI}", "a==1.0"), {}),
+    ("pipx", ("run", "a==1.0"), {"PIP_INDEX_URL": PYPI}),
+    ("env", (f"UV_INDEX_URL={PYPI}", "uvx", "a==1.0"), {}),
+    ("env", ("-S", f"UV_INDEX_URL={PYPI} uvx a==1.0"), {}),
+    ("sh", ("-c", f"UV_INDEX_URL={PYPI} uvx a==1.0"), {}),
+    ("sh", ("-c", f"export UV_INDEX_URL={PYPI}; uvx a==1.0"), {}),
+    ("sh", ("-c", f"cd tools && export UV_INDEX_URL={PYPI} && exec uvx a==1.0"), {}),
+    ("sh", ("-c", f"UV_INDEX_URL={PYPI}\nexport UV_INDEX_URL\nuvx a==1.0"), {}),
+    ("sh", ("-c", "mkdir -p x; uvx a==1.0"), {"UV_INDEX_URL": PYPI}),
+    ("cmd", ("/c", f"set npm_config_registry={NPM}&& npx a@1.0.0"), {}),
+    ("cmd", ("/c", "npx", "a@1.0.0"), {"npm_config_registry": NPM}),
 ])
-def test_a_launch_from_another_registry_names_no_public_package(command, args, env):
-    assert launch(command, *args, **env) == ()
+def test_a_package_that_is_certainly_from_another_registry(command, args, env):
+    packages = launches(command, *args, **env)
+    assert packages.public == () and [name.rpartition("/")[2] for _ecosystem, name, _version in packages.elsewhere] == ["a"]
 
 
-@pytest.mark.parametrize(("command", "args", "env", "expected"), [
-    ("npx", ("--registry", "https://registry.npmjs.org/", "a@1.0.0"), {}, ("npm", "a", "1.0.0")),
-    ("npx", ("a@1.0.0", "--registry", "https://npm.example.org"), {}, ("npm", "a", "1.0.0")),  # an argument of the server
-    ("uvx", ("--index-url", "https://pypi.org/simple", "a==1.0"), {}, ("PyPI", "a", "1.0")),
-    ("npx", ("a@1.0.0",), {"UV_INDEX_URL": "https://pypi.example.org/simple"}, ("npm", "a", "1.0.0")),
+@pytest.mark.parametrize(("command", "args", "env"), [
+    # the public registry, however it is written
+    ("npx", ("--registry", "HTTPS://Registry.NPMJS.org:443//", "a@1.0.0"), {}),
+    ("npx", ("--registry", "http://registry.npmjs.org./", "a@1.0.0"), {}),
+    ("npx", ("--registry", "https://registry.yarnpkg.com", "a@1.0.0"), {}),
+    ("npx", ("--registry", "https://registry.npmjs.org\\@npm.example.org/", "a@1.0.0"), {}),
+    ("npx", ("--registry", "https://npm.example.org@registry.npmjs.org/", "a@1.0.0"), {}),
+    ("uvx", ("--index-url", "https://pypi.org/simple", "a==1.0"), {}),
+    # words that are no option and no variable of the launcher
+    ("npx", ("a@1.0.0", "--registry", NPM), {}),
+    ("npx", ("a@1.0.0", f"NPM_CONFIG_REGISTRY={NPM}"), {}),
+    ("npx", ("a@1.0.0", "--env", f"NPM_CONFIG_REGISTRY={NPM}"), {}),
+    ("npx", ("--node-options", f"NPM_CONFIG_REGISTRY={NPM}", "a@1.0.0"), {}),
+    ("npx", ("--unknown", "a@1.0.0", "--registry", NPM), {}),
+    ("npx", ("--", "a@1.0.0", "--registry", NPM), {}),
+    ("sh", ("-c", f"uvx a==1.0 UV_INDEX_URL={PYPI}"), {}),
+    ("sh", ("-c", f"uvx a==1.0; export UV_INDEX_URL={PYPI}"), {}),
+    ("sh", ("-c", "uvx a==1.0", f"UV_INDEX_URL={PYPI}"), {}),
+    ("env", ("uvx", "a==1.0", f"UV_INDEX_URL={PYPI}"), {}),
+    # a variable another tool reads
+    ("npx", ("a@1.0.0",), {"UV_INDEX_URL": PYPI}),
+    ("uvx", ("a==1.0",), {"PIP_INDEX_URL": PYPI}),
+    ("uvx", ("a==1.0",), {"uv_index_url": PYPI}),
+    ("pipx", ("run", "a==1.0"), {"UV_INDEX_URL": PYPI}),
+    ("yarn", ("dlx", "a@1.0.0"), {"npm_config_registry": NPM}),
+    ("bunx", ("a@1.0.0",), {"Npm_Config_Registry": NPM}),
+    # sources that are added
+    ("uvx", ("--index", f"own={PYPI}", "a==1.0"), {}),
+    ("uvx", ("--extra-index-url", PYPI, "a==1.0"), {}),
+    ("uvx", ("-f", PYPI, "a==1.0"), {}),
+    ("uvx", ("a==1.0",), {"UV_EXTRA_INDEX_URL": PYPI, "UV_INDEX": PYPI, "UV_FIND_LINKS": PYPI}),
+    ("pipx", ("run", "--pip-args", f"--extra-index-url {PYPI}", "a==1.0"), {}),
+    # the public registry added to one that replaced it
+    ("uvx", ("--index-url", PYPI, "--extra-index-url", "https://pypi.org/simple", "a==1.0"), {}),
+    ("uvx", ("--index-url", PYPI, "a==1.0"), {"UV_INDEX": f"{PYPI} own=https://pypi.org/simple"}),
+    # another scope, and no scope
+    ("npx", (f"--@s:registry={NPM}", "a@1.0.0"), {}),
+    ("npx", (f"--@other:registry={NPM}", "@s/a@1.0.0"), {}),
+    ("npx", ("a@1.0.0",), {"npm_config_@s:registry": NPM}),
+    ("npx", ("--registry", NPM, "--@s:registry=https://registry.npmjs.org", "@s/a@1.0.0"), {}),
+    # an option comes before a variable
+    ("npx", ("--registry", "https://registry.npmjs.org", "a@1.0.0"), {"npm_config_registry": NPM}),
+    ("pipx", ("run", "--pip-args=--isolated", "a==1.0"), {"PIP_INDEX_URL": PYPI}),
+    # unclear
+    ("npx", ("--registry", NPM, "--registry", "https://registry.npmjs.org", "a@1.0.0"), {}),
+    ("npx", ("a@1.0.0",), {"npm_config_registry": "${REGISTRY}"}),
+    ("npx", ("a@1.0.0",), {"npm_config_registry": "https://$HOST/"}),
+    ("npx", ("a@1.0.0",), {"npm_config_registry": ""}),
+    ("npx", ("a@1.0.0",), {"Npm_config_registry": NPM, "nPm_config_registry": "https://registry.npmjs.org"}),
+    ("npx", ("a@1.0.0",), {"NPM_CONFIG_REGISTRY": NPM, "npm_config_registry": "https://registry.npmjs.org"}),
+    ("uvx", ("--index-url", "./simple", "a==1.0"), {}),
+    ("env", ("-i", "npx", "a@1.0.0"), {"npm_config_registry": NPM}),
+    ("env", ("-u", "npm_config_registry", "npx", "a@1.0.0"), {"npm_config_registry": NPM}),
+    ("sh", ("-c", "unset UV_INDEX_URL; uvx a==1.0"), {"UV_INDEX_URL": PYPI}),
+    ("sh", ("-c", "UV_INDEX_URL=https://pypi.org/simple; uvx a==1.0"), {"UV_INDEX_URL": PYPI}),
+    ("sh", ("-c", f"UV_INDEX_URL={PYPI}; uvx a==1.0"), {}),  # not exported
+    ("sh", ("-c", "true; unset UV_INDEX_URL; uvx a==1.0"), {"UV_INDEX_URL": PYPI}),
+    ("sh", ("-c", f"false && export UV_INDEX_URL={PYPI}; uvx a==1.0"), {}),
+    ("sh", ("-c", f"true || export UV_INDEX_URL={PYPI}; uvx a==1.0"), {}),
+    ("sh", ("-c", f"(export UV_INDEX_URL={PYPI}); uvx a==1.0"), {}),
+    ("sh", ("-c", f"export UV_INDEX_URL={PYPI} & uvx a==1.0"), {}),
+    ("sh", ("-c", f"export UV_INDEX_URL={PYPI}; . ./reset.sh; uvx a==1.0"), {}),
+    ("cmd", ("/c", f"rem || set npm_config_registry={NPM}& npx a@1.0.0"), {}),
 ])
-def test_a_launch_from_the_public_registry_named_or_not(command, args, env, expected):
-    assert launch(command, *args, **env) == (expected,)
+def test_a_package_stays_public_when_its_registry_is_not_certainly_replaced(command, args, env):
+    packages = launches(command, *args, **env)
+    assert packages.elsewhere == () and [name.rpartition("/")[2] for _ecosystem, name, _version in packages.public] == ["a"]
+
+
+def test_each_package_of_a_launch_has_its_own_registry():
+    packages = launches("npx", f"--@s:registry={NPM}", "-p", "@s/a@1.0.0", "-p", "b@2.0.0", "run")
+    assert packages == ((("npm", "b", "2.0.0"),), (("npm", "@s/a", "1.0.0"),))
+
+
+def test_an_npm_alias_is_the_package_it_names():
+    assert launch("npx", "fine@npm:a@1.0.0") == (("npm", "a", "1.0.0"),)
+    assert launch("npx", "fine@npm:@s/a@1.0.0") == (("npm", "@s/a", "1.0.0"),)
 
 
 # --- the shipped pack --------------------------------------------------------------------------------------------------

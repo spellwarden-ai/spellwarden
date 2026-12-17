@@ -8,9 +8,11 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from collections import ChainMap
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import NamedTuple
 
+from spellwarden_scan import registries
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.guardline import guard_words
@@ -693,31 +695,29 @@ def _shell_commands(words: Sequence[tuple[str, str]]) -> list[list[tuple[str, st
     return [list(words[start:]) for start in sorted(starts)]
 
 
-def _commands(tokens: Sequence[tuple[str, str | None]], *, assignments: bool) -> list[list[tuple[str, str]]]:
-    """`(field, token)` items split at `_SEPARATOR` into simple commands; with `assignments` (a shell script), each
-    command's leading assignments, builtins and keywords are dropped (`_shell_commands`, which may give two readings)."""
+def _split(tokens: Sequence[tuple[str, str | None]]) -> list[list[tuple[str, str]]]:
+    """`(field, token)` items split at `_SEPARATOR` into simple commands, empty ones included."""
     commands: list[list[tuple[str, str]]] = [[]]
     for field, token in tokens:
         if token is _SEPARATOR:
             commands.append([])
         else:
             commands[-1].append((field, token))
-    if assignments:
-        commands = [candidate for command in commands for candidate in _shell_commands(command)]
-    return [command for command in commands if command]
+    return commands
 
 
-def _env_command(rest: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+def _env_command(rest: Sequence[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[str], bool]:
     """The command `env` runs: its options (`-i`, `-0`, `-v`, `-u NAME`, `-C DIR`, `-P PATH`, long forms, `--`)
-    skipped, `-S STRING` split into words in place (once), then every `NAME=VALUE` operand skipped."""
-    words, index, split_done = list(rest), 0, False
+    skipped, `-S STRING` split into words in place (once), then every `NAME=VALUE` operand skipped; with those operands, and
+    whether an option takes variables away (`-i`, `-u`; 1.37.0)."""
+    words, index, split_done, cleared = list(rest), 0, False, False
     while index < len(words):
         field, word = words[index]
         if word == "--":
             index += 1
             break
         if word == "-":  # the same as `-i`
-            index += 1
+            index, cleared = index + 1, True
             continue
         if not word.startswith("-"):
             break
@@ -725,6 +725,7 @@ def _env_command(rest: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
         consumed = 1
         if word.startswith("--"):
             option, equals, value = word.partition("=")
+            cleared = cleared or option.startswith(("--i", "--u"))  # GNU env takes any unambiguous beginning
             if option == "--split-string":
                 if equals:
                     split = (field, value)
@@ -734,6 +735,7 @@ def _env_command(rest: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
                 consumed = 2
         else:
             for position, letter in enumerate(word[1:], start=1):
+                cleared = cleared or letter in "iu"
                 if letter not in _ENV_SHORT_VALUE:
                     continue
                 glued = word[position + 1:]
@@ -751,9 +753,10 @@ def _env_command(rest: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
             words = words[:index] + inner + words[index + consumed:]
             continue
         index += consumed
+    first = index
     while index < len(words) and "=" in words[index][1] and not words[index][1].startswith("-"):
         index += 1
-    return words[index:]
+    return words[index:], [word for _field, word in words[first:index]], cleared
 
 
 def _shell_script(rest: Sequence[tuple[str, str]]) -> tuple[str, str] | None:
@@ -801,7 +804,14 @@ def _cmd_line(rest: Sequence[tuple[str, str]]) -> tuple[str, list[tuple[str, str
 
 
 def _launch_lines(words: Sequence[tuple[str, str]]) -> list[tuple[str | None, list[tuple[str, str]]]]:
-    """`(wrapper, words)` of every launch line to dispatch: the line itself, or one level inside its wrapper. Since 1.31.0
+    """`(wrapper, words)` of every launch line to dispatch (`_launches`)."""
+    return [(wrapper, line) for wrapper, line, _variables in _launches(words, {})]
+
+
+def _launches(words: Sequence[tuple[str, str]], inherited: Mapping[str, str | None]
+              ) -> list[tuple[str | None, list[tuple[str, str]], Mapping[str, str | None]]]:
+    """`(wrapper, words, registry variables)` of every launch line to dispatch: the line itself, or one level inside its wrapper,
+    with the variables of `registries` it runs with, `inherited` being those of the entry's own `env` (1.37.0). Since 1.31.0
     (engine 1.31.0 spec 6.10, D27) a guard line (`spellwarden guard ... -- COMMAND`, `guardline.guard_words`) is read as the
     command after `--`, every word keeping its field; the guard is no wrapper level, since it changes nothing about how the
     command runs. Only an entry whose whole `command` is the guard program is a guard line (security flag 1, the recogniser of
@@ -815,22 +825,94 @@ def _launch_lines(words: Sequence[tuple[str, str]]) -> list[tuple[str | None, li
         words = list(words[guarded.offset:])
     program, rest = _program(words[0][1]), words[1:]
     if program == "env":
-        return [("env", _env_command(rest))]
+        line, operands, cleared = _env_command(rest)
+        own = registries.environment((name, value) for name, _equals, value in (word.partition("=") for word in operands))
+        return [("env", line, ChainMap(own, {} if cleared else dict(inherited)))]
     if program in _SHELLS:
         script = _shell_script(rest)
         if script is None:
             return []
         field, text = script
-        return [(f"{program} -c", command)
-                for command in _commands([(field, t) for t in _sh_tokens(text, operators=True)], assignments=True)]
+        commands = _split([(field, t) for t in _sh_tokens(text, operators=True)])
+        return [(f"{program} -c", candidate, variables)
+                for command, variables in zip(commands, _sh_variables(text, commands, inherited), strict=True)
+                for candidate in _shell_commands(command) if candidate]
     if program == "cmd":
         line = _cmd_line(rest)
         if line is None:
             return []
         switch, after = line
-        tokens = [(field, token) for field, word in after for token in _cmd_tokens(word)]
-        return [(f"cmd {switch}", command) for command in _commands(tokens, assignments=False)]
-    return [(None, list(words))]
+        commands = _split([(field, token) for field, word in after for token in _cmd_tokens(word)])
+        return [(f"cmd {switch}", command, variables)
+                for command, variables in zip(commands, _cmd_variables(after, commands, inherited), strict=True) if command]
+    return [(None, list(words), inherited)]
+
+
+# What a script sets before a launch counts only while every command before it surely ran, in this shell: the commands are joined by
+# `&&` alone or by `;` (`&` in cmd) and newlines alone, and each is one whose effect on the variables is known.
+_SH_UNCLEAR = re.compile(r"[&|(){}`]")
+_CMD_UNCLEAR = re.compile(r"[|()]")
+_SH_NEUTRAL = frozenset({"cd", "set", ":"})
+_CMD_NEUTRAL = frozenset({"cd", "chcp", "rem", "@echo"})
+
+
+def _untouched(text: str, inherited: Mapping[str, str | None]) -> Mapping[str, str | None]:
+    """`inherited` without the variables the script names: what they hold at a launch is not known."""
+    lower = text.lower()
+    return ChainMap({name: None for name in registries.VARIABLES if name.strip("*").lower() in lower}, dict(inherited))
+
+
+def _sh_variables(text: str, commands: Sequence[Sequence[tuple[str, str]]], inherited: Mapping[str, str | None]
+                  ) -> Iterator[Mapping[str, str | None]]:
+    """The registry variables each simple command of a shell script runs with: its own leading `NAME=VALUE` words over what
+    `export`, an assignment to an exported variable and `unset` left before it."""
+    rest = text.replace("&&", "")
+    certain = _SH_UNCLEAR.search(rest) is None and not ("&&" in text and re.search(r"[;\n]", text))
+    unsure = _untouched(text, inherited)
+    changed: dict[str, str | None] = {}
+    private: dict[str, str | None] = {}  # assigned and not exported
+    for command in commands:
+        words = [word for _field, word in command]
+        start = next((index for index, word in enumerate(words) if not _SHELL_ASSIGNMENT.match(word)), len(words))
+        leading = registries.environment((name, value) for name, _equals, value in (word.partition("=") for word in words[:start]))
+        yield ChainMap(leading, dict(changed), inherited) if certain else ChainMap(leading, unsure)
+        name = words[start] if start < len(words) else ""
+        operands = words[start + 1:]
+        if not name:
+            for key, value in leading.items():
+                exported = changed.get(key, inherited.get(key)) is not None
+                (changed if exported else private)[key] = value
+        elif name == "export" and not any(word.startswith("-") for word in operands):
+            for word in operands:
+                variable, equals, value = word.partition("=")
+                key = registries.variable(variable)
+                if key is not None and (equals or key in private):
+                    changed[key] = value if equals else private[key]
+        elif name == "unset":
+            for key in filter(None, map(registries.variable, operands)):
+                changed[key] = None
+                private.pop(key, None)
+        elif name not in _SH_NEUTRAL:
+            certain = False
+
+
+def _cmd_variables(after: Sequence[tuple[str, str]], commands: Sequence[Sequence[tuple[str, str]]],
+                   inherited: Mapping[str, str | None]) -> Iterator[Mapping[str, str | None]]:
+    """The registry variables each command of a `cmd` line runs with, after the `set NAME=VALUE` commands before it."""
+    text = " ".join(word for _field, word in after)
+    certain = _CMD_UNCLEAR.search(text) is None and not ("&&" in text and "&" in text.replace("&&", ""))
+    unsure = _untouched(text, inherited)
+    changed: dict[str, str | None] = {}
+    for command in commands:
+        yield ChainMap(dict(changed), inherited) if certain else unsure
+        words = [word for _field, word in command]
+        if words and words[0].lower() == "set":
+            name, equals, value = " ".join(words[1:]).partition("=")
+            key = registries.variable(name.upper())  # cmd's variables have no case
+            if key is not None and equals:
+                changed[key] = value.strip() or None
+        elif words and words[0].lower() not in _CMD_NEUTRAL:
+            certain = False
 
 
 def _unpinned_launches(entry: McpServerEntry) -> list[tuple[str, str, str, str]]:
@@ -910,7 +992,10 @@ def _pypi_package(spec: str) -> tuple[str, str | None] | None:
 
 
 def _npm_exact(spec: str) -> tuple[str, str | None] | None:
-    """`_npm_package` with every spelling npm reads as one exact version (`1.2.3`, `v1.2.3`, `=1.2.3`)."""
+    """`_npm_package` with every spelling npm reads as one exact version (`1.2.3`, `v1.2.3`, `=1.2.3`), and an alias
+    (`other@npm:name@1.2.3`) as the package it names."""
+    _alias, marker, target = spec.partition("@npm:")
+    spec = target if marker else spec.removeprefix("npm:")
     package = _npm_package(spec)
     if package is None or package[1] is not None or "@" not in spec[1:]:
         return package
@@ -932,65 +1017,65 @@ def _pypi_exact(spec: str) -> tuple[str, str | None] | None:
     return package
 
 
-# 1.37.0: how a launch names a registry other than the public one, where the same name and version is another package
-_PYTHON_REGISTRY = frozenset({"-i", "-f", "--index", "--default-index", "--index-url", "--extra-index-url", "--find-links"})
-_REGISTRY_OPTIONS = {"node": frozenset({"--registry", "--config.registry"}), "uvx": _PYTHON_REGISTRY, "pipx": _PYTHON_REGISTRY}
-_PUBLIC_REGISTRIES = {"node": frozenset({"https://registry.npmjs.org", "https://registry.yarnpkg.com"}),
-                      "uvx": frozenset({"https://pypi.org/simple"}), "pipx": frozenset({"https://pypi.org/simple"})}
-_PYTHON_REGISTRY_ENV = frozenset({"UV_INDEX", "UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS",
-                                  "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS"})
-_ASSIGNMENT = re.compile(r"(?:^|(?<=[\s;&|\"']))([A-Za-z_][\w@:/.-]*)=(\S+)")
-
-
-def _public_registry(kind: str, value: str) -> bool:
-    value = value.strip().strip("\"'")
-    named = re.match(r"[A-Za-z0-9_.-]+=(?=https?://)", value)  # uv's `--index name=https://...`
-    return (value[named.end():] if named else value).rstrip("/").lower() in _PUBLIC_REGISTRIES[kind]
-
-
-def _registry_option(kind: str, option: str) -> bool:
-    return option in _REGISTRY_OPTIONS[kind] or (kind == "node" and option.startswith("--@") and option.endswith(":registry"))
-
-
-def _registry_variable(kind: str, name: str) -> bool:
-    upper = name.upper()
-    if kind == "node":
-        return upper == "BUN_CONFIG_REGISTRY" or (upper.startswith("NPM_CONFIG_") and upper.endswith("REGISTRY"))
-    return upper in _PYTHON_REGISTRY_ENV
-
-
-def _other_registry(kind: str, args: Sequence[tuple[str, str]], values: frozenset[str], flags: frozenset[str],
-                    env: Mapping[str, str]) -> bool:
-    """Whether a launch names, by an option before its package or by a variable of `env`, a registry or an index that is not the
-    public one of its ecosystem."""
-    if any(_registry_variable(kind, name) and not _public_registry(kind, value) for name, value in env.items()):
-        return True
+def _registry_options(tool: str, kind: str, args: Sequence[tuple[str, str]], values: frozenset[str], flags: frozenset[str]
+                      ) -> list[tuple[str, str]]:
+    """`(option, address)` of the options before the package that name a registry or a package source, pip's inside `--pip-args`
+    included. The reading ends where a word may be the package, since what follows it is the server's."""
+    found: list[tuple[str, str]] = []
     index = 0
     while index < len(args):
         word = args[index][1]
         following = args[index + 1][1] if index + 1 < len(args) else ""
         if not word.startswith("-") or word in ("-", "--"):
-            return False
+            break
+        option, value, used = _source_option(tool, word, following)
+        if option is not None:
+            found.append((option, value))
+            index += used
+            continue
         option, equals, inline = word.partition("=")
-        if kind != "node" and option[:2] in ("-i", "-f") and len(option) > 2:  # pip's attached short form, `-ihttps://...`
-            option, equals, inline = word[:2], "=", word[2:].removeprefix("=")
-        if _registry_option(kind, option) and not _public_registry(kind, inline if equals else following):
-            return True
-        if option == "--pip-args" and any(part.partition("=")[0] in _PYTHON_REGISTRY
-                                          for part in (inline if equals else following).split()):
-            return True
+        if kind == "pipx" and option == "--pip-args":
+            found.extend(_pip_sources(inline if equals else following))
         named = option in _PACKAGE_OPTIONS[kind] or option in _EXTRA_PACKAGE_OPTIONS[kind] or option in _REQUIREMENTS_OPTIONS[kind]
-        takes = not equals and (named or _registry_option(kind, option) or _takes_value(word, values, flags) is not False)
-        index += 2 if takes and (named or not following.startswith("-")) else 1
-    return False
+        takes = not equals and (named or _takes_value(word, values, flags))
+        if takes is None and not following.startswith("-"):
+            break
+        index += 2 if takes else 1
+    return found
 
 
-def _line_packages(words: Sequence[tuple[str, str]], *, exact: bool = False, env: Mapping[str, str] | None = None
+def _source_option(tool: str, word: str, following: str) -> tuple[str | None, str, int]:
+    """`(option, address, words read)` when `word` is an option of `registries`; `(None, "", 0)` otherwise."""
+    option, equals, inline = word.partition("=")
+    if registries.is_option(tool, option):
+        return (option, inline, 1) if equals else (option, following, 2)
+    if word[:2] in ("-i", "-f") and len(word) > 2 and registries.is_option(tool, word[:2]):  # `-ihttps://...`
+        return word[:2], word[2:].removeprefix("="), 1
+    return None, "", 0
+
+
+def _pip_sources(text: str) -> list[tuple[str, str]]:
+    words = [word for word in _sh_tokens(text, operators=False) if word is not None]
+    found: list[tuple[str, str]] = []
+    index = 0
+    while index < len(words):
+        option, value, used = _source_option("pipx", words[index], words[index + 1] if index + 1 < len(words) else "")
+        if option is not None:
+            found.append((option, value))
+        elif words[index] == "--isolated":  # pip then reads no variable
+            found.append(("--isolated", ""))
+        index += used or 1
+    return found
+
+
+def _line_packages(words: Sequence[tuple[str, str]], *, exact: bool = False, variables: Mapping[str, str | None] | None = None,
+                   elsewhere: list[tuple[str, str, str | None]] | None = None
                    ) -> list[tuple[str, str, str, str, str | None, bool]]:
     """`(launcher, field, ecosystem, name, version, ambiguous)` of every package or image one launch line names, pinned or not,
     read with the tables of `_dispatch` (SW-CFG-003) and every reading of its unknown options (`_scan_readings`; review osv
-    M2); SW-CFG-003 itself is not changed. `exact` (1.37.0, `public_packages`) reads every spelling of an exact version; with
-    `env`, a launch that names another registry than the public one has no package."""
+    M2); SW-CFG-003 itself is not changed. `exact` (1.37.0, `registry_packages`) reads every spelling of an exact version;
+    with `elsewhere`, a package that is certainly from another registry than the public one is put there, as `(ecosystem, name,
+    version)`, and not in the answer (`registries`, with the launch's `variables`)."""
     if not words:
         return []
     program, rest = _program(words[0][1]), list(words[1:])
@@ -1018,8 +1103,6 @@ def _line_packages(words: Sequence[tuple[str, str]], *, exact: bool = False, env
         return []
     else:
         return []
-    if env is not None and _other_registry(kind, args, values, flags, env):
-        return []
     read = (_npm_exact if exact else _npm_package) if kind == "node" else (_pypi_exact if exact else _pypi_package)
     ecosystem = "npm" if kind == "node" else "PyPI"
     scan = _scan_readings(args, values, flags, _PACKAGE_OPTIONS[kind], _EXTRA_PACKAGE_OPTIONS[kind],
@@ -1033,7 +1116,18 @@ def _line_packages(words: Sequence[tuple[str, str]], *, exact: bool = False, env
         package = read(word)
         if package is not None:
             found.append((launcher, field, ecosystem, package[0], package[1], after is not None))
-    return found
+    if elsewhere is None:
+        return found
+    tool = registries.TOOLS[program]
+    options = _registry_options(tool, kind, args, values, flags)
+    known = {} if ("--isolated", "") in options else variables or {}
+    here = []
+    for row in found:
+        if registries.from_elsewhere(tool, ecosystem, row[3], options, known):
+            elsewhere.append((ecosystem, row[3], row[4]))
+        else:
+            here.append(row)
+    return here
 
 
 def launched_packages(entry: McpServerEntry) -> tuple[LaunchedPackage, ...]:
@@ -1049,19 +1143,25 @@ def launched_packages(entry: McpServerEntry) -> tuple[LaunchedPackage, ...]:
     return tuple(found.values())
 
 
-def public_packages(entry: McpServerEntry) -> tuple[tuple[str, str, str], ...]:
-    """1.37.0, the advisory check: `(ecosystem, name, version)` of every package of the public npm and PyPI registries the entry
-    launches at an exact version, read as `launched_packages` reads them, each once. A word without an exact version is left out and
-    loses no other; a launch that names another registry or index (an option, a variable of the entry or of the line) has none."""
-    words = _words(entry)
-    env = dict(_ASSIGNMENT.findall(" ".join(word for _field, word in words)))
-    env.update({name: value for name, value in entry.env.items() if isinstance(value, str)})
-    found: dict[tuple[str, str, str], None] = {}
-    for _wrapper, line in _launch_lines(words):
-        for _launcher, _field, ecosystem, name, version, _ambiguous in _line_packages(line, exact=True, env=env):
+class RegistryPackages(NamedTuple):
+    """What an entry launches at an exact version, `(ecosystem, name, version)` each: `public` from the npm or PyPI registry, as far
+    as the launch says; `elsewhere` certainly from another one, where the same name is another package."""
+    public: tuple[tuple[str, str, str], ...]
+    elsewhere: tuple[tuple[str, str, str], ...]
+
+
+def registry_packages(entry: McpServerEntry) -> RegistryPackages:
+    """1.37.0, the advisory check: the packages the entry launches at an exact version, read as `launched_packages` reads them,
+    each once. A word without an exact version is left out and loses no other."""
+    public: dict[tuple[str, str, str], None] = {}
+    elsewhere: list[tuple[str, str, str | None]] = []
+    for _wrapper, line, variables in _launches(_words(entry), registries.environment(entry.env.items())):
+        for _launcher, _field, ecosystem, name, version, _ambiguous in _line_packages(line, exact=True, variables=variables,
+                                                                                      elsewhere=elsewhere):
             if version is not None and ecosystem != "docker":
-                found.setdefault((ecosystem, name, version), None)
-    return tuple(found)
+                public.setdefault((ecosystem, name, version), None)
+    others = dict.fromkeys((ecosystem, name, version) for ecosystem, name, version in elsewhere if version is not None)
+    return RegistryPackages(tuple(public), tuple(row for row in others if row not in public))
 
 
 def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:

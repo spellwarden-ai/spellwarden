@@ -85,7 +85,7 @@ def test_with_the_shipped_pack_the_raw_reports_do_not_know_the_rule(make_repo, r
 
 def test_with_the_shipped_pack_nothing_is_hashed_or_worked_out(make_repo, judged, tmp_path, monkeypatch):
     calls = []
-    for owner, name in ((advisories, "skill_hash"), (advisories, "public_packages"), (advisories, "_source"), (ci, "scope_path")):
+    for owner, name in ((advisories, "skill_hash"), (advisories, "registry_packages"), (advisories, "_source"), (ci, "scope_path")):
         real = getattr(owner, name)
         monkeypatch.setattr(owner, name, lambda *args, _name=name, _real=real: calls.append(_name) or _real(*args))
     judged(make_repo(tmp_path / "repo", FILES))
@@ -134,6 +134,27 @@ def test_the_servers_launched_from_a_listed_package(make_repo, judged, tmp_path,
     lines = {name: next(n for n, line in enumerate(text, 1) if f'"{name}"' in line) for name in ("files", "search")}
     assert sorted(matches(report)) == [(f"Matches advisory {FIRST}", ".mcp.json#files", ".mcp.json", lines["files"]),
                                        (f"Matches advisory {SECOND}", ".mcp.json#search", ".mcp.json", lines["search"])]
+
+
+def test_a_package_of_another_registry_is_said_and_not_dropped_in_silence(make_repo, judged, run_cli, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_package("npm", "fixture-server", "1.2.3")))
+    repo = make_repo(tmp_path / "repo", FILES)
+    _, report = judged(repo)
+    (notice,) = [n["message"] for n in report["notices"] if n["code"] == "advisories_other_registry"]
+    assert notice == ("1 launched package is from another registry than the public one, so advisories were not compared by package: "
+                      f"fixture-server@1.2.3 of .mcp.json#mirror ({FIRST} lists this name and version of the public registry)")
+    _, out, _ = run_cli(["scan", str(repo), "--no-telemetry", "--format", "markdown"])
+    assert "1 launched package is from another registry" in out
+
+
+def test_the_notice_of_other_registries_names_the_listed_ones_first_and_counts_the_rest(make_repo, judged, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_package("npm", "z-listed", "1.0.0")))
+    servers = {"mcpServers": {f"s{n}": {"command": "npx", "args": ["--registry", "https://npm.example.org", f"p{n}@1.0.0"]}
+                              for n in range(7)}}
+    servers["mcpServers"]["z"] = {"command": "npx", "args": ["--registry=https://npm.example.org", "z-listed@1.0.0"]}
+    _, report = judged(make_repo(tmp_path / "repo", {".mcp.json": json.dumps(servers)}))
+    (notice,) = [n["message"] for n in report["notices"] if n["code"] == "advisories_other_registry"]
+    assert "by package: z-listed@1.0.0 of .mcp.json#z (" in notice and notice.endswith(" and 3 more")
 
 
 def test_two_servers_of_one_file_are_two_findings(make_repo, judged, tmp_path, monkeypatch):
