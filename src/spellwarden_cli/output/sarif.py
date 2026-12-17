@@ -1,6 +1,6 @@
 """SARIF 2.1.0 (spec 6.9): one run, every rule of the set, one result per finding with the engine's fingerprint;
 accepted findings carry an external suppression. No timestamps, and an invocation only after a failed workstation upload
-(phase 3 batch 2c spec 11.2, F1), with no time in it: the file is byte-deterministic."""
+(phase 3 batch 2c spec 11.2, F1), a time limit or a notice of the advisory check (1.37.0), with no time of the run in it."""
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +15,7 @@ from spellwarden_cli import escape, instruction_files
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.text import analysis_kind
 from spellwarden_cli.output.upload import upload_path
-from spellwarden_cli.report import Report, ReportFinding, fail_severity, rule_fix, rule_url
+from spellwarden_cli.report import ADVISORY_NOTICES, Notice, Report, ReportFinding, fail_severity, rule_fix, rule_url
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 INFORMATION_URI = "https://github.com/spellwarden-ai/spellwarden"
@@ -108,11 +108,13 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
     return result
 
 
-def _invocation(report: Report) -> dict:
-    """The run did not complete: one tool execution notification per error, its code as the descriptor id."""
-    return {"executionSuccessful": False,
-            "toolExecutionNotifications": [{"descriptor": {"id": error.code}, "level": "error",
-                                            "message": {"text": escape.message(error.message)}} for error in report.errors]}
+def _invocation(report: Report, said: list[Notice]) -> dict:
+    """One tool execution notification per error, its code as the descriptor id (the run did not complete), and one of level
+    `note` per notice of the advisory check (1.37.0)."""
+    return {"executionSuccessful": not report.errors,
+            "toolExecutionNotifications": [{"descriptor": {"id": entry.code}, "level": level,
+                                            "message": {"text": escape.message(entry.message)}}
+                                           for level, entries in (("error", report.errors), ("note", said)) for entry in entries]}
 
 
 LINT_HELP_URI = ("https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli"
@@ -260,6 +262,7 @@ def render(report: Report) -> str:
         first = len(run["tool"]["driver"]["rules"])
         run["tool"]["driver"]["rules"].extend(_analyzer_rule(category) for category in analyzer.CATEGORIES)
         run["results"].extend(_analysis_results(report, first))
-    if any(error.code in INVOCATION_ERRORS for error in report.errors):  # absent otherwise: every other SARIF file is unchanged
-        document["runs"][0]["invocations"] = [_invocation(report)]
+    said = [notice for notice in report.notices if notice.code in ADVISORY_NOTICES]
+    if said or any(error.code in INVOCATION_ERRORS for error in report.errors):  # absent otherwise: the file is unchanged
+        document["runs"][0]["invocations"] = [_invocation(report, said)]
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"

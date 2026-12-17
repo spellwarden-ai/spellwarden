@@ -28,7 +28,15 @@ from spellwarden_cli.output.text import (
     not_done_why,
     retried,
 )
-from spellwarden_cli.report import CONNECTED_ERRORS, Report, ReportFinding, lowered_note, member_text, split_in_tests
+from spellwarden_cli.report import (
+    ADVISORY_NOTICES,
+    CONNECTED_ERRORS,
+    Report,
+    ReportFinding,
+    lowered_note,
+    member_text,
+    split_in_tests,
+)
 
 if TYPE_CHECKING:  # a type only: this module never imports `ci` when it runs
     from spellwarden_cli.ci import CiContext
@@ -475,7 +483,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
         lines += [escape.markdown(dependency_line), ""]
     for notice in report.notices:  # 1.37.0: this report has no list of notices, and what was not looked up must not look clean
-        if notice.code in ("advisories_not_looked_up", "advisory_withdrawn"):
+        if notice.code in ADVISORY_NOTICES:
             lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]
     section = connected_section(report)
     if section:
