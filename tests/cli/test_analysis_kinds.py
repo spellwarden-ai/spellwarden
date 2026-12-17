@@ -129,13 +129,16 @@ def test_a_hook_is_sent_with_the_script_the_scan_read_and_names_the_one_it_did_n
 @pytest.mark.parametrize("command, paths", [
     ("sh ${CLAUDE_PLUGIN_ROOT}/scripts/a.sh", {"p/scripts/a.sh"}), ('"$CLAUDE_PLUGIN_ROOT"/scripts/a.sh x', {"p/scripts/a.sh"}),
     ("cd \"$CLAUDE_PROJECT_DIR\" && ./run.sh", {"run.sh"}), ("${CLAUDE_PROJECT_DIR}/run.sh", {"run.sh"}),
-    ("'${CLAUDE_PLUGIN_ROOT}/my scripts/a.sh'", {"p/my scripts/a.sh"}), ("%CLAUDE_PLUGIN_ROOT%\\scripts\\a.cmd", {"p/scripts/a.cmd"}),
-    ("sh ${CLAUDE_PLUGIN_ROOT}/../../../etc/x.sh", set()), ("sh /etc/x.sh", set()), ("sh ~/x.sh", set()),
-    ("sh $HOME/x.sh", set()), ("sh ../x.sh", {"x.sh"})])
-def test_the_paths_a_command_names_stay_in_the_repository(make_repo, tmp_path, command, paths):
+    ("'${CLAUDE_PLUGIN_ROOT}/my scripts/a.sh'", {"p/my scripts/a.sh", "p/scripts/a.sh"}),
+    ("%CLAUDE_PLUGIN_ROOT%\\scripts\\a.cmd", {"p/scripts/a.cmd"}), ("${CLAUDE_PLUGIN_ROOT:-/opt/y}/run.sh", {"run.sh"}),
+    # the end of the path of another machine counts when it is two parts or more
+    ("sh ${CLAUDE_PLUGIN_ROOT}/../../../etc/x.sh", set()), ("sh /etc/x.sh", set()), ("sh /home/me/repo/scripts/a.sh", {"p/scripts/a.sh"}),
+    ("C:\\repo\\p\\scripts\\a.cmd", {"p/scripts/a.cmd"}), ("sh /usr/bin/scripts/a.sh", {"p/scripts/a.sh"}),
+    ("sh ~/x.sh", {"x.sh"}), ("sh $HOME/x.sh", {"x.sh"}), ("sh ../x.sh", {"x.sh"})])
+def test_the_listed_files_a_command_names(make_repo, tmp_path, command, paths):
     found = discover(list_files(str(make_repo(tmp_path / "repo", dict.fromkeys(
         ("p/scripts/a.sh", "run.sh", "x.sh", "p/my scripts/a.sh", "p/scripts/a.cmd"), "x\n"))), Settings()))
-    assert analysis_items._Files(found, {}).named_by(command, "", "p")[0] == paths
+    assert analysis_items._Files(found, {}).named_by((command,))[0] == paths
 
 
 def test_the_paraphrase_the_rule_misses_is_an_issue_of_the_model(run, model):

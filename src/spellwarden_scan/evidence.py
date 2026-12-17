@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from spellwarden_scan.text import utf8
 from spellwarden_scan.rules.patterns import (
@@ -358,6 +358,50 @@ def mask_credentials(text: str) -> str:
     or `:` becomes `***`. Idempotent: the program-scoped options are judged on the commands as written and again on
     the commands the masking leaves, and a value that is only a command separator is no value (r3:N3)."""
     return _masked(text, name=False)
+
+
+# 1.37.0 (P6-7): the programs that run the file or the code a word after them names, by the last part of their path.
+INTERPRETER = re.compile(
+    r"(?:(?:ba|z|da|k|fi)?sh|python[\d.]*|py|node|deno|bun|tsx|ts-node|perl|ruby|php|pwsh|powershell|source|\.)(?:\.exe)?", re.I)
+# `_SCOPED_OPTIONS` and mysql's `-p` for a program's arguments as a list: the option, up to where its secret starts. mysql's
+# takes none from the next argument. `login` is that of docker and podman.
+_ARGUMENT_OPTIONS = {
+    **dict.fromkeys(("mysql", "mysqldump", "mariadb"), re.compile(r"-p(?!\Z)")), "sshpass": re.compile(r"-p"),
+    "login": re.compile(r"-p"), "redis-cli": re.compile(r"-a"), "curl": re.compile(r"-[ac-zA-Z]*+b"),
+    "smbclient": re.compile(r"-U"),
+}
+_USER_ARGUMENT = re.compile(r"(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)\Z|(?:-[uU]|--(?:proxy-)?user=)[^:]*:")
+_LONG_ARGUMENT = re.compile(r"--(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*+)(?:=|\Z)")
+
+
+def mask_arguments(command: str, args: Sequence[str], *, name: bool = False) -> list[str]:
+    """1.37.0 (P6-7): a program and its arguments given as a list, each masked by itself (`mask_credentials`, or `mask_name` with
+    `name`). An argument is one value, blanks and line breaks included, so a secret is hidden to its end: the whole argument after
+    an option that takes one (`--password`, `--token`, `-u`, `-p` of `docker login`), or what follows the option in its own
+    argument (`--token=x y`). `-u` right after an interpreter (`python3 -u run.py`) takes no value."""
+    shown = [_masked(command, name=name)]
+    program, scoped, hide = "", "", False  # the last word that is no option; the program of `_ARGUMENT_OPTIONS` it belongs to
+    words = command.split()
+    for index, word in enumerate((*words, *args)):
+        argument = index >= len(words)
+        if hide and argument:
+            shown.append("***" if word else word)
+        start = None  # where a secret starts in `word`; its end: the next argument is the secret
+        if (long := _LONG_ARGUMENT.match(word)) is not None and secret_option(long.group("name")):
+            start = long.end()
+        elif (user := _USER_ARGUMENT.match(word)) is not None and INTERPRETER.fullmatch(program) is None:
+            start = user.end()
+        elif scoped in _ARGUMENT_OPTIONS and (option := _ARGUMENT_OPTIONS[scoped].match(word)) is not None:
+            start = option.end()
+            scoped = "" if scoped == "sshpass" else scoped  # a later `-p` is the wrapped command's
+        if argument and not hide:
+            shown.append(_masked(word, name=name) if start in (None, len(word)) else _masked(word[:start], name=name) + "***")
+        if not hide and not word.startswith("-"):
+            program = word.replace("\\", "/").rsplit("/", 1)[-1]
+            if program in _SCOPED_PROGRAMS or (program == "login" and scoped in ("docker", "podman")):
+                scoped = program
+        hide = start == len(word)
+    return shown
 
 
 def _masked(text: str, *, name: bool) -> str:

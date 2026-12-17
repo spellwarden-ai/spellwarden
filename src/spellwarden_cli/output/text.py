@@ -188,13 +188,13 @@ def analysis_kind(entry: dict) -> str:
 
 
 def analysis_not_read(entry: dict) -> list[str]:
-    """P6-7: what an entry's model did not see, one sentence each, also after a full answer: the files a hook names that were not
-    sent (the first 20 here, all in the JSON report), the hooks that are no shell command, and what the probe read of a server
-    in part or not at all. Plain text: each writer escapes it."""
+    """P6-7: what an entry's model did not see, one sentence each, also after a full answer: the paths and scripts a hook
+    names that were not sent (the first 20 here, all in the JSON report), the hooks that are no shell command, and what the probe
+    read of a server in part or not at all. Plain text: each writer escapes it."""
     said = []
     if files := entry.get("scripts_not_read"):
         more = f" and {len(files) - UNSEEN_MAX} more" if len(files) > UNSEEN_MAX else ""
-        said.append("the model did not see these files the hooks name: " + ", ".join(files[:UNSEEN_MAX]) + more)
+        said.append("the model did not see these paths and scripts the hooks name: " + ", ".join(files[:UNSEEN_MAX]) + more)
     if count := entry.get("hooks_not_read"):
         said.append(f"{count} {'hook of this file is' if count == 1 else 'hooks of this file are'} no shell command and "
                     f"{'was' if count == 1 else 'were'} not sent")

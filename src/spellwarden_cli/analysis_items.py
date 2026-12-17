@@ -6,8 +6,8 @@ Everything here was already read by discovery or the probe: this module opens no
 is therefore not sent, and the item says so, so that no entry reads as analysed though a part was left out: the files a hook
 names (`scripts_not_read`), the hooks that are no shell command (`hooks_not_read`), and for a server the lists read in part
 (`read_in_part`) and the lists and members not read at all (`not_read`). An item of which nothing could be read is `nothing`.
-Reading a hook's command is no shell: what this module does not understand it names, and a search past its bounds
-(`_LOOKUP_MAX`, `_WORD_MAX`, `_BASES_MAX`, `_MISSING_MAX`) makes the item incomplete (`_TooMuch`).
+Reading a hook's command is no shell: each word is compared with the listed files by itself, and a search past its bounds
+(`_LOOKUP_MAX`, `_WORD_MAX`, `_MISSING_MAX`) makes the item incomplete (`_TooMuch`).
 
 Every value that goes out is masked by itself, before it is put into JSON or beside this module's own words (`MaskedText`).
 
@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import posixpath
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from spellwarden_scan import analyzer, toolhash
-from spellwarden_scan.evidence import mask_credentials, mask_name, secret_option
+from spellwarden_scan.evidence import INTERPRETER, mask_arguments, mask_credentials, mask_name
 from spellwarden_scan.model import ConfigDocument, HookCommand, shell_quoted
 
 from spellwarden_cli.discover import Discovery, InstructionFile
@@ -40,62 +39,28 @@ from spellwarden_cli.report import ProbeReport
 HOOK_TEXT = "hook commands"  # the name of the text that lists a document's hooks
 NAME_MAX = 200  # characters kept of a server's own name for a tool, prompt or resource in a span's `path`
 _NOUNS = {"tools": "tool", "prompts": "prompt", "resources": "resource", "resource_templates": "resource_template"}
-# The variables an agent sets to the project's or the plugin's directory when it runs a hook.
-_PROJECT_VARIABLES = ("CLAUDE_PROJECT_DIR", "CURSOR_PROJECT_DIR", "GEMINI_PROJECT_DIR")
-_PLUGIN_VARIABLES = ("CLAUDE_PLUGIN_ROOT", "CURSOR_PLUGIN_ROOT")
-_VARIABLE = re.compile(r"(?:\$\{(\w+)(?::?[-=?+][^}/]*)?\}|\$env:(\w+)|\$(\w+)|%(\w+)%)/", re.IGNORECASE)
-_TOP_LEVEL = re.compile(r"(?:\$\(|`)\s*git\s+rev-parse\s+--show-toplevel\s*(?:\)|`)")
-_HERE = re.compile(r"(?:\$\(\s*pwd\s*\)|`\s*pwd\s*`|\$\{PWD\}|\$PWD)/")
-_SUBSTITUTION = re.compile(r"\$\(([^()`]*)\)|`([^`]*)`")
-_SUBSTITUTIONS_MAX = 16  # command substitutions inside each other that are taken apart
-_QUOTED = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'")
-_TOKENS = re.compile(r">+|[;|&()\n`]+|[^\s;|&()`<>]+")
-_OUTPUT_AND = re.compile(r"&>>?|>>?&|>\|")  # redirections whose `&` or `|` ends no command
-_BREAKS = re.compile(r"[\s;|&()]+")
-_PATH_START = re.compile(r"(?:\.{0,2}|~|\$[\w{:}]+|[A-Za-z]:|%\w+%|\x01)/")
-_ASSIGNED = re.compile(r"\A\w+=")
-# The programs that run the file their first argument names: their options that take code, that read the program from the standard
-# input, and that take a value which is no program.
-_OPTIONS = (
-    (re.compile(r"(?:ba|z|da|k|fi)?sh"), re.compile(r"-[A-Za-z]*c[A-Za-z]*"), re.compile(r"-[A-Za-z]*s[A-Za-z]*"),
-     re.compile(r"[-+][A-Za-z]*[oO]|--(?:rc|init-)file")),
-    (re.compile(r"python[\d.]*|py"), re.compile(r"-[A-Za-z]*[cm]"), None, re.compile(r"-[WX]")),
-    (re.compile(r"node|deno|bun|tsx|ts-node"), re.compile(r"-[ep]+|--eval|--print"), None,
-     re.compile(r"-r|-C|-P|--(?:require|import|(?:experimental-)?loader|conditions|env-file|config|project|preload|cwd)")),
-    (re.compile(r"perl|ruby"), re.compile(r"-[A-Za-z]*[eE]"), None, re.compile(r"-[ICr]")),
-    (re.compile(r"php"), re.compile(r"-r"), None, re.compile(r"-[cd]")),
-    (re.compile(r"pwsh|powershell"), re.compile(r"-(?:c|command|e|ec|enc|encodedcommand)", re.IGNORECASE), None,
-     re.compile(r"-(?:ep|ex|executionpolicy|w|windowstyle|v|version|wd|workingdirectory|configurationname|inputformat|outputformat)",
-                re.IGNORECASE)),
-    (re.compile(r"source|\."), None, None, None),
-)
-# The word after one of these programs may be its own word for "run this": `deno run x.ts`.
-_RUN_WORDS = {"deno": frozenset(("run", "test", "bench", "serve", "task", "x", "check")),
-              "bun": frozenset(("run", "test", "x", "exec"))}
-# The words after which a command still starts, and the programs that start one after a word of their own (none: at once).
-_BEFORE_COMMAND = frozenset(("env", "exec", "sudo", "doas", "time", "timeout", "nice", "ionice", "nohup", "setsid", "stdbuf",
-                             "chronic", "caffeinate", "command", "eval", "xargs", "then", "do", "else", "elif", "if", "while",
-                             "until", "!", "{"))
-_LAUNCHERS = {"npx": (), "bunx": (), "uvx": (), "uv": ("run",), "poetry": ("run",), "pdm": ("run",), "pipenv": ("run",),
-              "rye": ("run",), "hatch": ("run",), "pipx": ("run",), "npm": ("exec", "x"), "pnpm": ("exec", "dlx"),
-              "yarn": ("exec", "dlx")}
-_AMOUNT = re.compile(r"[-+]?\d+(?:\.\d+)?[smhd]?")
+# The words of a command: what stands between blanks, quotes, characters that mean something to a shell, `=` and `,`.
+_WORD = re.compile(r"""([^\s"'=,;|&()<>`]+)([\s"'=,;|&()<>`]*)""")
+_COMMAND_END = re.compile(r"[;|&)\n]")
+_DEFAULT = re.compile(r"\$\{(\w+)(?:[%#][^{}]*|:?[-=?+]?([^{}]*))\}")  # `${NAME:-default}`, `${NAME%/}`
+_CLOSED = re.compile(r"""(?<=[\w}%)`])["'](?=/)""")  # the quote of `"$NAME"/run.sh` ends no word
+_OUTPUT = re.compile(r"[)`](?=/)")  # `$(command)/run.sh`
+# A part of a path that is computed or a place of one machine: what follows the last one is the word's own path.
+_COMPUTED = re.compile(r"[$\x01]|%\w+%|\A~|\A[A-Za-z]:\Z")
+# The start of a path that stands in no repository for certain.
+_ELSEWHERE = re.compile(r"/|~|[A-Za-z]:/|\$\{?HOME\b|\$env:USERPROFILE\b|%USERPROFILE%", re.IGNORECASE)
+_MODULE = re.compile(r"\w+(?:\.\w+)*")
 _SCRIPT_ENDINGS = (*analyzer.SCRIPT_EXTENSIONS, ".cjs", ".mts", ".cts", ".tsx", ".jsx", ".zsh", ".fish", ".php",
                    ".lua", ".cmd", ".bat")
 _ENTRY_FILES = ("index.js", "index.mjs", "index.cjs", "__main__.py")  # what a program runs of a directory it is given
-_SAME_NAME_MAX = 1000
-_HOME = re.compile(r"\A(?:~|\$\{?HOME\b\}?|\$env:USERPROFILE)/", re.IGNORECASE)
-_COMPUTED = re.compile(r"[$\x01][^/]*")
-_ANCHORED = re.compile(r"[/~$%\x01]|[A-Za-z]:/")  # a path that does not stand in the directory a command changed to
-_GLOB = re.compile(r"[*?\[]")
 # The directories an operating system or its package manager fills: a program there is no file of the hook's author.
 _SYSTEM = re.compile(r"/(?:usr/(?:local/)?)?s?bin/|/usr/(?:lib|lib64|libexec|share)/|/lib(?:64)?/|/(?:opt/homebrew|snap)/bin/|"
-                     r"/nix/store/|/dev/(?:null|std(?:in|out|err)|tty|fd/\d+)\Z|/?[a-z]:/(?:windows|program files(?: \(x86\))?)/",
+                     r"/nix/store/|/dev/(?:null|std(?:in|out|err)|tty|fd/\d+)\Z|[a-z]:/(?:windows|program files(?: \(x86\))?)/",
                      re.IGNORECASE)
 # The bounds of the search for the files one document's commands name.
-_LOOKUP_MAX = 8_000_000  # characters of paths compared, about a second
+_LOOKUP_MAX = 8_000_000  # characters of words and files found, and 32 for each word: about a second
 _WORD_MAX = 4096  # characters of a word: the longest path an operating system takes
-_BASES_MAX = 64  # the directories commands change to that are kept as places of their relative paths
+_SAME_NAME_MAX = 20  # files a word without a `/` may name
 _MISSING_MAX = 500  # names in `scripts_not_read`
 
 
@@ -209,304 +174,99 @@ def _read_files(found: Discovery) -> dict[str, bytes]:
     return read
 
 
-def _project_of(path: str) -> str:
-    """The project directory of a hooks document: the one that holds its agent folder (`.claude`, `.cursor`), else the root."""
-    parts = path.split("/")[:-1]
-    return next(("/".join(parts[:index]) for index, part in enumerate(parts) if part.startswith(".")), "")
+def _words(text: str) -> Iterator[tuple[str, str]]:
+    """The words of `text`, each with the characters that cut it from the next one. `\\` is `/`; `\x01` stands for the output of a
+    command, and the default of a variable is words of its own before it."""
+    def default(match: re.Match) -> str:
+        return f" {match.group(2)} ${{{match.group(1)}}}" if match.group(2) else f"${{{match.group(1)}}}"
+
+    text = re.sub(r"\\(?=\s)", "", text.replace("\x01", "\ufffd")).replace("\\", "/")
+    text = _OUTPUT.sub(" \x01", _CLOSED.sub("", _DEFAULT.sub(default, text))).replace("$(", " \x01 (")
+    for match in _WORD.finditer(text):
+        yield match.group(1), match.group(2)
+
+
+def _with_blanks(text: str) -> Iterator[str]:
+    """What can be one path with a blank in it: the text between two quotes, and a word whose blanks are escaped."""
+    for one in re.split(r"[\"'\n]", text):
+        if " " in one.strip():
+            yield one.replace("\\", "/")
+    for one in re.findall(r"(?:[^\s\\\"']|\\.)+", text):
+        if "\\ " in one:
+            yield one.replace("\\ ", " ").replace("\\", "/")
+
+
+def _own_path(word: str) -> list[str]:
+    """The parts of the path `word` is, after its last part that is computed, `..`, `~` or a drive. The last part is always
+    kept, whatever it holds, but for `..`."""
+    parts = [part for part in word.split("/") if part not in ("", ".")]
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index] == ".." or (index < len(parts) - 1 and _COMPUTED.search(parts[index])):
+            return parts[index + 1:]
+    return parts
 
 
 class _Files:
-    """The repository's files a hook command may name: `paths`, every one the scan listed, read or not."""
+    """The repository's files a hook command may name: every one the scan listed, read or not, by its name and by its last two
+    parts."""
 
     def __init__(self, found: Discovery, read: Mapping[str, bytes]) -> None:
-        self.paths = set(read)
+        paths = set(read)
         if found.fileset is not None:
             listed = found.fileset
-            self.paths.update(entry.path for entry in (*listed.entries, *listed.links, *listed.caches))
-            self.paths.update((*listed.too_large, *listed.deselected, *listed.caches_too_large))
-        self.root: str | None = None  # the scan root's own path, as `_place` writes an absolute one
-        if found.fileset is not None:
-            self.root = posixpath.normpath("/" + os.path.abspath(found.fileset.root).replace("\\", "/").lstrip("/"))
+            paths.update(entry.path for entry in (*listed.entries, *listed.links, *listed.caches))
+            paths.update((*listed.too_large, *listed.deselected, *listed.caches_too_large))
         self.left = _LOOKUP_MAX
-        self.by_name: dict[str, list[str]] = {}
-        for path in sorted(self.paths):
-            self.by_name.setdefault(posixpath.basename(path), []).append(path)
+        self.by_end: dict[str, list[str]] = {}
+        for path in sorted(paths):
+            parts = path.split("/")
+            for end in {parts[-1], "/".join(parts[-2:])}:
+                self.by_end.setdefault(end, []).append(path)
 
-        self.endings: dict[str, list[str]] = {}
-        self.directories = {"."}
-        for path in self.paths:
-            while (path := posixpath.dirname(path)) and path not in self.directories:
-                self.directories.add(path)
-
-    def ending(self, tail: str) -> list[str]:
-        """The listed files whose path ends with `tail`; none for a file name over `_SAME_NAME_MAX` files have, so that a long
-        command stays cheap: the caller then names the word itself."""
-        if tail not in self.endings:
-            same = self.by_name.get(posixpath.basename(tail), ())
-            self._spend(min(len(same), _SAME_NAME_MAX) * len(tail))
-            self.endings[tail] = [path for path in same if path == tail or path.endswith(f"/{tail}")
-                                  ] if len(same) <= _SAME_NAME_MAX else []
-        return self.endings[tail]
-
-    def _spend(self, characters: int) -> None:
-        self.left -= characters
+    def matches(self, word: str) -> list[str]:
+        """The listed files `word` can be, or a program can run of the directory it is: those whose path ends with the word's own
+        path, or shares its last two parts. None for a bare name that over `_SAME_NAME_MAX` files have."""
+        own = _own_path(word)
+        ends = (own, *([*own, name] for name in _ENTRY_FILES)) if own else ()
+        hits = [path for end in ends for path in self.by_end.get("/".join(end[-2:]), ())]
+        self.left -= len(word) + 32 + len(hits)
         if self.left < 0:
-            raise _TooMuch("its commands name more paths than the analyzer looks up")
+            raise _TooMuch("its commands hold more words than the analyzer looks up")
+        return hits if "/" in word or len(hits) <= _SAME_NAME_MAX else []
 
-    def known(self, path: str) -> list[str]:
-        """The file `path` is, or the ones a program runs of the directory it is."""
-        if path in self.paths:
-            return [path]
-        return [one for one in (posixpath.join(path, name) for name in _ENTRY_FILES) if one in self.paths]
-
-    def named_by(self, command: str, project: str, plugin: str | None) -> tuple[set[str], set[str]]:
-        """`(the listed files the command names, what else it names that can be a file)`. A path is placed below the project's or
-        the plugin's variable, or, when it is relative, below both directories and each directory the command changes to: every
-        listed file it can be is returned, so one of the same name hides none. The second set is why nothing is dropped in
-        silence: a path below those variables or after `./`, and a program's script or a command that the scan did not list (git
-        ignores it, it is gone, it is a pattern, it stands outside the repository) or that could not be placed for certain. A
-        word that can be any text (`origin/main`) names nothing, and neither does a program of the system.
-
-        The names of the second set are those of the masked command, `***` for one that only the command as written has. Raises
-        `_TooMuch` past a bound."""
-        found, unknown = self._read(command, project, plugin)
-        masked = mask_name(command)
-        if not unknown or masked == command:
-            return found, unknown
-        kept = self._read(masked, project, plugin)[1]
-        hidden = ({one for one in kept if "***" in one} or {"***"}) if unknown - kept else set()
-        return found, (unknown & kept) | hidden
-
-    def _read(self, command: str, project: str, plugin: str | None) -> tuple[set[str], set[str]]:
-        text = command.replace("\0", "\ufffd").replace("\1", "\ufffd").replace("\\ ", "\0").replace("\\", "/")
-        text = _HERE.sub("./", _TOP_LEVEL.sub("${CLAUDE_PROJECT_DIR}", text))
-        inner: list[str] = []  # the commands whose output is a part of a word: read as commands of their own
-
-        def substituted(match: re.Match) -> str:
-            inner.append(match.group(1) if match.group(1) is not None else match.group(2))
-            return "\1"
-
-        for _ in range(_SUBSTITUTIONS_MAX):
-            text, count = _SUBSTITUTION.subn(substituted, text)
-            if not count:
-                break
-        else:
-            if _SUBSTITUTION.search(text):
-                raise _TooMuch(f"a command has over {_SUBSTITUTIONS_MAX} command substitutions inside each other")
-        text = _OUTPUT_AND.sub(">", "\n".join([text, *inner]))
-        bases = [project, *([plugin] if plugin is not None else [])]
+    def named_by(self, texts: Sequence[str]) -> tuple[set[str], set[str]]:
+        """`(the listed files a command and its arguments name, what else they name that can be a script)`. This is no shell:
+        every word is looked at by itself, wherever it stands, and every listed file it can be counts. The second set holds the
+        words that are a path or have a script's ending and match no listed file, or that start outside every repository (`/`,
+        `~`), so that a listed file with the same end does not hide them; and the first word after an interpreter that is no
+        option, whatever it is. Raises `_TooMuch` past a bound."""
         found: set[str] = set()
-        unknown: set[str] = set()
-
-        def quoted(match: re.Match) -> str:
-            """A quoted text with blanks is one word when it is a listed file or stands where a path does; else it is its words,
-            as the code of `sh -c` is."""
-            words = match.group(1) if match.group(1) is not None else match.group(2)
-            if " " not in words:
-                return words
-            if hit := self._place(words, bases, project, plugin)[0]:
-                found.update(hit)
-            before = _BREAKS.split(text[max(0, match.start() - 64):match.start()].rstrip(" \t"))[-1].strip("\"'").lower()
-            path = bool(hit) or before == "-file" or (not before.startswith("-") and before != "eval" and (
-                _PATH_START.match(words) is not None or _options_of(before) is not None))
-            return words.replace(" ", "\0") if path else words
-
-        state, away = _Reading(), None
-        for token in _TOKENS.findall(_QUOTED.sub(quoted, text)):
-            if token[0] == ">":
-                state.output = True
-                continue
-            if token[0] in ";|&()\n`":
-                state = _Reading()
-                away = None if ")" in token else away
-                continue
-            token = token.replace("\0", " ").strip("\"'")
-            if not token:
-                continue
-            if len(token) > _WORD_MAX:
-                raise _TooMuch(f"a word of a command is longer than {_WORD_MAX:,} characters")
-            if state.directory:
-                state.directory = False
-                if token.startswith("-"):
-                    continue
-                places = self._directory(token, bases, project, plugin)
-                # a directory outside the repository, or a computed one: a path after it may be there or, if the command came
-                # back, here
-                away = None if places and away is None else f"{away}/{token}" if places else token.rstrip("/") or "/"
-                bases += [path for path in places if path not in bases]
-                if len(bases) > _BASES_MAX:
-                    raise _TooMuch(f"its commands change to more than {_BASES_MAX} directories")
-                continue
-            rule = state.next(token)
-            hits = False
-            for word in token.split("=") if "=" in token else [token]:
-                for part in word.split(",") if "," in word else [word]:
-                    hit, name, certain = self._place(part, bases, project, plugin)
-                    found.update(hit)
-                    hits = hits or bool(hit)
-                    runs = rule == "any" or (rule == "path" and _looks_like_a_path(part))
-                    if runs and away is not None and _ANCHORED.match(part) is None:
-                        name = posixpath.normpath(f"{away}/{part}")
-                    if name and (certain or runs):
-                        unknown.add("$(...)" if name == "$" else name.replace("\1", "$(...)"))
-            state.seen(token, hits)
-            if len(unknown) > _MISSING_MAX:
-                raise _TooMuch(f"its commands name more than {_MISSING_MAX} files the scan did not read")
-        for module in re.findall(r"\s-m\s+([\w.]+)", text):
-            path = module.replace(".", "/")
-            self._spend(len(bases) * len(path))
-            found.update(one for base in bases for name in (f"{path}.py", f"{path}/__main__.py")
-                         if (one := posixpath.normpath(posixpath.join(base, name))) in self.paths)
-        return found, unknown
-
-    def _candidates(self, word: str, bases: Sequence[str], project: str, plugin: str | None) -> tuple[list[str], bool]:
-        """Where `word` can stand, as scan-root paths, and whether it is certainly a path."""
-        certain = word.startswith(("./", "../"))
-        variable = _VARIABLE.match(word)
-        if variable is not None:
-            name = next(group for group in variable.groups() if group is not None).upper()
-            if name in _PLUGIN_VARIABLES and plugin is not None:
-                bases = [plugin]
-            elif name in _PROJECT_VARIABLES or name in _PLUGIN_VARIABLES:
-                bases = [project]
-            else:
-                return [], False
-            word, certain = word[variable.end():] or ".", True
-        if not word or word.startswith(("/", "~")) or re.match(r"[A-Za-z]:/", word) or "$" in word or "\1" in word:
-            return [], False
-        self._spend(sum(len(base) + len(word) + 32 for base in bases))
-        return [posixpath.normpath(posixpath.join(base, word)) for base in bases], certain
-
-    def _directory(self, word: str, bases: Sequence[str], project: str, plugin: str | None) -> list[str]:
-        """The directories of the repository `cd <word>` can lead to: the listed ones, else where the word stands below the
-        project and the plugin. None for a directory outside the repository or one the command computes."""
-        absolute = posixpath.normpath(word)
-        if self.root is not None and f"{absolute}/".startswith(f"{self.root}/"):
-            return [absolute[len(self.root) + 1:]]
-        places = self._candidates(f"{word}/", bases, project, plugin)[0]
-        kept = [place for place in places if place in self.directories] or places[:1 if plugin is None else 2]
-        return ["" if place == "." else place for place in kept]
-
-    def _place(self, word: str, bases: Sequence[str], project: str,
-               plugin: str | None) -> tuple[list[str], str | None, bool]:
-        """`(the listed files word can be, the name of the path it is when none of them is it for certain, whether it is a path
-        wherever it stands)`."""
-        places, certain = self._candidates(word, bases, project, plugin)
-        if places:
-            if hit := list(dict.fromkeys(one for place in places for one in self.known(place))):
-                return hit, None, False
-            return [], (places[-1] if certain else word) if places[-1] != "." else None, certain
-        if "://" in word:
-            return [], None, False
-        computed = [match.end() for match in _COMPUTED.finditer(_HOME.sub("/", word))]
-        if computed:  # a directory the command computes: every listed file with the same end may be the one
-            tail = _HOME.sub("/", word)[computed[-1]:].strip("/")
-            hits = self.ending(tail) if tail and not _GLOB.search(tail) else []
-            return hits, word, "/" in word
-        absolute = posixpath.normpath("/" + _HOME.sub("/", word).lstrip("/"))
-        if _SYSTEM.match(absolute):
-            return [], None, False
-        if self.root is not None and absolute.startswith(f"{self.root}/") and (hit := self.known(absolute[len(self.root) + 1:])):
-            return hit, None, False
-        parts = absolute.strip("/").split("/")[-64:]  # the repository may stand elsewhere on the machine that runs the hook
-        self._spend(len(parts) * (len(word) + 32))
-        ends = ("/".join(parts[start:]) for start in range(len(parts) - 1))
-        return [path for path in ends if path in self.paths], word, False
-
-
-def _options_of(program: str) -> tuple | None:
-    """The row of `_OPTIONS` for a program that runs a file, by its name or path."""
-    name = re.sub(r"\.exe\Z", "", posixpath.basename(program).lower())
-    return next((row for row in _OPTIONS if row[0].fullmatch(name)), None) if name else None
-
-
-def _looks_like_a_path(word: str) -> bool:
-    return not word.startswith("@") and ("/" in word or word.lower().endswith(_SCRIPT_ENDINGS))
-
-
-class _Reading:
-    """Where the words of one simple command stand, as far as it matters: the command itself, a program's script, or neither. It
-    is no shell: an option it does not know may take the next word as its value, so that word is named and the one after it is
-    still read as the script or the command."""
-
-    def __init__(self) -> None:
-        self.first = True  # a command starts here
-        self.runner: tuple | None = None  # the row of `_OPTIONS` whose script is next
-        self.strict = False  # a script may have been seen already: only what looks like a path is one
-        self.run_words: Collection[str] = ()  # words of the program's own that may stand before what it runs
-        self.launcher = False  # `run_words` must come before the command
-        self.option = self.secret = self.value = False  # the last word was an option; one whose value is a secret, or no script
-        self.output = self.directory = False  # the next word is the target of a redirection; of `cd`
-        self.skipped = False  # the word just given is no place of a script
-
-    def next(self, word: str) -> str | None:
-        """How the next word is named when no listed file is found for it: `any`, whatever it is; `path`, when it looks like one;
-        None, only when it is certainly a path."""
-        self.skipped = (self.output or self.secret or self.value or word.startswith("-") or "://" in word
-                        or (self.first and _ASSIGNED.match(word) is not None) or word in self.run_words)
-        if self.skipped:
-            return None
-        if self.runner is not None:
-            return "path" if self.strict else "any"
-        return "path" if self.first and not self.launcher else None
-
-    def seen(self, word: str, hit: bool) -> None:
-        """Moves on past `word`; `hit`: a listed file was found for it."""
-        if self.output:
-            self.output = False
-            return
-        if word.startswith("-"):
-            self._option(word)
-            return
-        option, self.option = self.option, False
-        if self.secret or self.value:
-            self.secret = self.value = False
-            return
-        if word in self.run_words:
-            self.run_words, self.strict = (), True
-            self.launcher = False
-            return
-        if self.skipped:  # an assignment, or an address a program runs
-            self.runner = None if not self.first else self.runner
-            return
-        if self.runner is not None:
-            if option and not hit and not _looks_like_a_path(word):
-                self.strict = True
-            else:
-                self.runner = None
-            return
-        if self.first:
-            self._command(word, option)
-
-    def _option(self, word: str) -> None:
-        name, has_value = word.partition("=")[0], "=" in word
-        self.option = not has_value
-        self.secret = not has_value and name.startswith("--") and secret_option(name[2:])
-        if self.runner is None:
-            return
-        _, code, stdin, value = self.runner
-        if code is not None and code.fullmatch(name):  # its next word is code, so a command may start there
-            self.first, self.runner, self.option = True, None, False
-        elif stdin is not None and stdin.fullmatch(name):
-            self.runner = None
-        elif value is not None and value.fullmatch(name):
-            self.value = not has_value
-
-    def _command(self, word: str, option: bool) -> None:
-        name = posixpath.basename(word)
-        if name in _BEFORE_COMMAND or _AMOUNT.fullmatch(word):
-            return
-        self.runner = _options_of(word)
-        if self.runner is None and name in _LAUNCHERS:
-            self.run_words = _LAUNCHERS[name]
-            self.launcher = bool(self.run_words)
-            return
-        if self.runner is None and option:  # the value of an option of `env`, `sudo` or a launcher, or the command
-            return
-        self.first = self.launcher = False
-        self.run_words = _RUN_WORDS.get(name, ())
-        self.strict = name in _RUN_WORDS
-        self.directory = name in ("cd", "pushd")
+        names: set[str] = set()
+        before, run = "", False  # the word before; an interpreter's name came and no word but options since
+        for text in texts:
+            for one in _with_blanks(text):
+                if len(one) <= _WORD_MAX:
+                    found.update(self.matches(one))
+            for word, gap in _words(text):
+                if len(word) > _WORD_MAX:
+                    raise _TooMuch(f"a word of a command is longer than {_WORD_MAX:,} characters")
+                hits = self.matches(word)
+                module = word if before == "-m" else word[2:] if word.startswith("-m") else ""
+                if _MODULE.fullmatch(module):
+                    path = module.replace(".", "/")
+                    hits = [*hits, *self.matches(f"{path}.py"), *self.matches(f"{path}/__main__.py")]
+                found.update(hits)
+                script = run and not word.startswith("-")
+                path_like = (("/" in word and _own_path(word)) or word.lower().endswith(_SCRIPT_ENDINGS)) and not (
+                    "://" in word or _SYSTEM.match(posixpath.normpath(word)))
+                if (script and not hits) or (path_like and (not hits or _ELSEWHERE.match(word))):
+                    names.add(word.replace("\x01", "$(...)"))
+                    if len(names) > _MISSING_MAX:
+                        raise _TooMuch(f"its commands name more than {_MISSING_MAX} files the scan did not read")
+                run = (INTERPRETER.fullmatch(word.rsplit("/", 1)[-1]) is not None or (run and not script)
+                       ) and _COMMAND_END.search(gap) is None
+                before = word
+        return found, names
 
 
 def _hooks(found: Discovery, max_bytes: int) -> Iterator[AnalysisItem]:
@@ -516,24 +276,22 @@ def _hooks(found: Discovery, max_bytes: int) -> Iterator[AnalysisItem]:
         return
     read = _read_files(found)
     files = _Files(found, read)
-    plugins = sorted((directory.path for directory in found.plugin_dirs), key=len, reverse=True)
     for document in documents:
         line = document.hooks[0].line if document.hooks else None
         yield from _guarded("hooks", document.path, document.path, line,
-                            lambda document=document, line=line: _hooks_of(document, line, read, files, plugins, max_bytes))
+                            lambda document=document, line=line: _hooks_of(document, line, read, files, max_bytes))
 
 
 def _hook_lines(number: int, hook: HookCommand) -> list[str]:
     """One hook of the listing, every value of it masked by itself: its event and matcher, then its command. Arguments follow the
-    command quoted as a shell would need them; the whole is masked once more, for an option and its value in two arguments."""
+    command quoted as a shell would need them."""
     def said(value: str) -> str:
         return json.dumps(mask_credentials(value), ensure_ascii=False)
 
     matcher = f", matcher {said(hook.matcher)}" if hook.matcher is not None else ""
     form = ", a program and its arguments" if hook.args else ""
-    command = mask_credentials(hook.command)
-    if hook.args:
-        command = mask_credentials(" ".join([command, *(shell_quoted(mask_credentials(arg)) for arg in hook.args)]))
+    command, *args = mask_arguments(hook.command, hook.args)
+    command = " ".join([command, *(arg if arg == "***" else shell_quoted(arg) for arg in args)])
     return [f"hook {number}: event {said(hook.event)}{matcher}{form}", *(f"  {one}" for one in command.split("\n"))]
 
 
@@ -549,20 +307,34 @@ def _is_text(content: bytes) -> bool:
     return True
 
 
-def _hooks_of(document: ConfigDocument, line: int | None, read: Mapping[str, bytes], files: _Files, plugins: Sequence[str],
+def _not_sent(files: _Files, hook: HookCommand, sendable: Callable[[str], bool]) -> tuple[set[str], set[str]]:
+    """`(the files of the repository to send for a hook, the names of what else it names)`. Those names are the ones the masked
+    command has too: one that only the command as written has is the masked name in its place, or `***`."""
+    found, names = files.named_by((hook.command, *hook.args))
+    sent = {path for path in found if sendable(path)}
+    names |= found - sent
+    masked = mask_arguments(hook.command, hook.args, name=True)
+    if names and masked != [hook.command, *hook.args]:
+        shown = set().union(*files.named_by(masked))
+        hidden, instead = names - shown, {one for one in shown - names if "***" in one}
+        names &= shown
+        if hidden:
+            names |= instead | ({"***"} if len(hidden) > len(instead) else set())
+    return sent, {mask_name(name) for name in names}
+
+
+def _hooks_of(document: ConfigDocument, line: int | None, read: Mapping[str, bytes], files: _Files,
               max_bytes: int) -> AnalysisItem:
     """The hook commands as a listing, then every file they name that the scan read. A file that is no script and no text (a
     sound) is named, not sent; a script that is no text makes the item `incomplete` (`build_item_request`), and so does a search
     past its bounds."""
-    plugin = next((path for path in plugins if path == "." or document.path.startswith(f"{path}/")), None)
-    base = None if plugin is None else "" if plugin == "." else plugin
-    project = "" if plugin is not None else _project_of(document.path)
     lines: list[str] = []
     places: list[tuple[str, int]] = []
     named: set[str] = set()
     missing: set[str] = set()
     too_much: str | None = None
     files.left = _LOOKUP_MAX
+    sendable = functools.cache(lambda path: path in read and (_is_script(path, read[path]) or _is_text(read[path])))
     for number, hook in enumerate(document.hooks, start=1):
         block = _hook_lines(number, hook)
         lines += block
@@ -570,18 +342,15 @@ def _hooks_of(document: ConfigDocument, line: int | None, read: Mapping[str, byt
         if too_much is not None:
             continue
         try:
-            listed, unknown = files.named_by(hook.readings[-1], project, base)
+            sent, unseen = _not_sent(files, hook, sendable)
         except _TooMuch as reached:
             too_much = str(reached)
             continue
-        named |= listed
-        missing.update(mask_name(one) for one in unknown)
+        named |= sent
+        missing |= unseen
     texts: list[tuple[str, str | bytes]] = [(HOOK_TEXT, analyzer.MaskedText("\n".join(lines) + "\n"))]
     where: dict[str, str | tuple[tuple[str, int], ...]] = {HOOK_TEXT: tuple(places)}
     for path in sorted(named):
-        if path not in read or not (_is_script(path, read[path]) or _is_text(read[path])):
-            missing.add(mask_name(path))
-            continue
         name = _name(path, where)
         texts.append((name, read[path]))
         where[name] = path
@@ -648,8 +417,12 @@ def _one_kind_of_line_end(text: str) -> list[str]:
 
 
 _JSON_PART = re.compile(r'"(?:[^"\\]|\\.)*"(?P<key>\s*:)?|[{}\[\],]|[^\s"{}\[\],:]+', re.DOTALL)
-# The members of a schema whose value is a value of the property itself, as against a text about it.
+# The members of a schema whose value is a value of the property itself, as against a text about it; the ones that hold
+# properties or schemas by name; and the ones that hold a further schema of the same property.
 _SCHEMA_VALUES = frozenset(("default", "const", "enum", "example", "examples"))
+_SCHEMA_NAMES = frozenset(("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"))
+_SCHEMA_PARTS = frozenset(("anyOf", "oneOf", "allOf", "not", "if", "then", "else", "items", "prefixItems", "additionalItems",
+                           "unevaluatedItems", "contains", "additionalProperties", "unevaluatedProperties"))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -659,24 +432,40 @@ def _names_secret(name: str) -> bool:
     return mask_credentials(pair) != pair
 
 
+def _below(place: tuple[str, bool], name: str) -> tuple[str, bool]:
+    """The place of the value of the member `name` of an object at `place`. A place is what the object is (a `schema`, the
+    `names` of properties, a `value` of a property, or a `secret` one, whole) and whether its nearest property, or the member it
+    is, is named like a secret."""
+    kind, secret = place
+    if kind == "secret":
+        return place
+    if kind == "value" or (kind == "schema" and name in _SCHEMA_VALUES):
+        return ("secret", True) if (_names_secret(name) if kind == "value" else secret) else ("value", False)
+    if kind == "schema" and name in _SCHEMA_NAMES:
+        return "names", False
+    if kind == "schema" and name in _SCHEMA_PARTS:
+        return place
+    return "schema", _names_secret(name)
+
+
 def _masked_json(text: str) -> tuple[str, bool]:
     """The JSON `text` with each string masked by itself, and whether that removed anything. A string or number is hidden whole
-    when its member is named like a secret, or it is the default, an example or an allowed value of a property that is. One pass
-    with a stack of the open members, so no depth fails."""
+    when its member is named like a secret; and the default, an example or an allowed value of a property that is, hidden whole
+    at any depth (`null` and an empty string are no value). One pass with a stack of the open members, so no depth fails."""
     removed = False
-    open_members: list[str] = []
-    key = ""
+    places: list[tuple[str, bool]] = [("schema", False)]
+    place = places[0]  # of the next value: an array's is that of its items
 
     def part(match: re.Match) -> str:
-        nonlocal removed, key
+        nonlocal removed, place
         token = match.group(0)
         if token in ("{", "["):
-            open_members.append(key)
-            if token == "{":
-                key = ""
+            places.append(place)
             return token
         if token in ("}", "]"):
-            key = open_members.pop() if open_members else ""
+            if len(places) > 1:
+                places.pop()
+            place = places[-1]
             return token
         if token == ",":
             return token
@@ -686,16 +475,12 @@ def _masked_json(text: str) -> tuple[str, bool]:
         except ValueError:
             value = literal
         if match.group("key") is not None:
-            key = value
+            place = _below(places[-1], value)
             shown = mask_credentials(value)
-        elif not isinstance(value, str) and (isinstance(value, bool) or value is None):
+        elif value is None or value == "" or (isinstance(value, bool) and place[0] != "secret"):
             return token
         else:
-            owner = next((one for one in reversed(open_members) if one and one != key), "")  # the property a default is of
-            if _names_secret(key) or (key in _SCHEMA_VALUES and _names_secret(owner)):
-                shown = "***" if value != "" else value
-            else:
-                shown = mask_credentials(value) if isinstance(value, str) else value
+            shown = "***" if place[1] else mask_credentials(value) if isinstance(value, str) else value
         if shown == value:
             return token
         removed = True

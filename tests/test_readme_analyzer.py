@@ -212,6 +212,6 @@ def test_the_readme_says_what_is_not_followed_and_when_a_cut_prompt_is_a_false_a
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     for text in ("a script that a sent script calls", "such as `npm run build`", "A false alarm is possible and ends in no verdict",
-                 "(32,770 of 65,536)", "64 directories, 500 names", "`serverInfo.description`", "`hooks.args`"):
+                 "(32,770 of 65,536)", "500 names and a fixed amount of looking up", "sends none of them", "such as `origin/main`", "`serverInfo.description`", "`hooks.args`"):
         assert text in readme, text
     assert analysis.prompt_was_cut(analyzer.build_item_request("hooks", [("a", "echo\n")]), 32_770)

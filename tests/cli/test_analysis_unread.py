@@ -92,40 +92,47 @@ def test_a_prompts_argument_without_a_description_is_sent_by_its_name(run, model
 # --- hooks --------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("command, named", [
-    ("sh ./setup", "setup"), ("sh setup", "setup"), ("setup", "setup"), ("cd tools && ./go", "tools/go"),
-    ("bash -c 'cd tools; sh go'", "tools/go"), ('"${CLAUDE_PROJECT_DIR:-.}"/tools/go x', "tools/go"),
-    ("$(git rev-parse --show-toplevel)/tools/go", "tools/go"), ("`git rev-parse --show-toplevel`/tools/go", "tools/go"),
-    ("powershell $env:CLAUDE_PROJECT_DIR\\tools\\go", "tools/go"), ("sh 'my dir/run it'", "my dir/run it"), ("sh my\\ dir/run\\ it", "my dir/run it"),
-    ("python3 -m tools.check", "tools/check.py"), ("node tools", "tools/index.js"), ("cat < data.txt", "data.txt"),
-    # not in the listing (ignored by git, or gone): named as the command places it
-    ("sh ./ignored/x", "ignored/x"), ("sh ignored/x", "ignored/x"), ("ignored/x --now", "ignored/x"),
-    ('"$CLAUDE_PROJECT_DIR"/gone.sh', "gone.sh"), ("sh $D/gone", "$D/gone"), ("./tools/*.sh", "tools/*.sh"), ("sh ../up.sh", "../up.sh"),
-    # review m5: a command behind another program, a program's own word for "run", a directory the command computes
-    ("uv run gone/x.py", "gone/x.py"), ("npx tsx gone/x.ts", "gone/x.ts"), ("timeout 5 gone/x", "gone/x"), ("env -i gone/x", "gone/x"),
-    ("nice gone/x", "gone/x"), ("nice -n 10 gone/x", "gone/x"), ("sudo -u bob gone/x", "gone/x"), ("deno run gone/x.ts", "gone/x.ts"),
-    ("bun run gone/x.ts", "gone/x.ts"), ("deno run --allow-read -c deno.json x.ts", "x.ts"), ('sh "$(pwd)/setup"', "setup"),
-    ('sh "$(dirname "$0")/gone"', "$(...)/gone"), ("sh $(cat name)", "$(...)"), ("bash -lc 'gone/x a'", "gone/x"),
-    ('sh "my dir/gone"', "my dir/gone"), ("powershell -ExecutionPolicy Bypass -File x.ps1", "x.ps1"),
-    ("node -r preload main.js", "main.js"), ("python3 -u x.py origin/main", "x.py"), ('x >/tmp/log 2>&1; sh gone', "gone"),
-    # review B4: a path outside the repository that the hook runs
-    ("sh ~/own.sh", "~/own.sh"), ("/opt/tool/run --x", "/opt/tool/run"), ("sh $HOME/own.sh", "$HOME/own.sh"),
-    ('"C:\\my tools\\x.cmd" y', "C:/my tools/x.cmd"), ("/usr/bin/../../opt/x", "/usr/bin/../../opt/x")])
-def test_every_file_a_hook_names_is_sent_or_named(make_repo, tmp_path, command, named):
+    # listed, and not read by the scan: wherever the word stands, and whatever is before it
+    ("sh ./setup", ["setup"]), ("sh setup", ["setup"]), ("setup", ["setup"]), ("cd tools && ./go", ["tools/go", "tools/index.js"]),
+    ("cd -- tools && sh go", ["tools/go", "tools/index.js"]), ("(cd tools; sh -e -- go)", ["tools/go", "tools/index.js"]),
+    ('"${CLAUDE_PROJECT_DIR:-.}"/tools/go x', ["tools/go"]), ("$(git rev-parse --show-toplevel)/tools/go", ["tools/go"]),
+    ("`git rev-parse --show-toplevel`/tools/go", ["tools/go"]), ('sh "$(pwd)/setup"', ["$(...)", "setup"]),
+    ("powershell $env:CLAUDE_PROJECT_DIR\\tools\\go", ["tools/go"]), ("curl -F f=setup,tools/go h", ["setup", "tools/go"]),
+    ("D=x; sh $D/tools/go", ["tools/go"]), ("./setup<data.txt", ["data.txt", "setup"]),
+    ("python3 -m tools.check", ["tools/check.py"]), ("python3 -mtools.check", ["tools/check.py"]), ("node tools", ["tools/index.js"]),
+    # a path with a blank is looked up whole and in its pieces
+    ("play 'my dir/run it'", ["dir/run", "my dir/run it"]), ("play my\\ dir/run\\ it", ["dir/run", "my dir/run it"]),
+    # not in the listing (ignored by git, or gone): the word as it stands
+    ("sh ./ignored/x", ["./ignored/x"]), ("ignored/x --now", ["ignored/x"]), ('"$CLAUDE_PROJECT_DIR"/gone.sh', ["$CLAUDE_PROJECT_DIR/gone.sh"]),
+    ("sh $D/gone", ["$D/gone"]), ("./tools/*.sh", ["./tools/*.sh"]), ("x gone.ps1", ["gone.ps1"]), ("sh \"$X\"/usr/bin/gone", ["$X/usr/bin/gone"]),
+    ('"$(dirname "$0")/gone"', ["$(...)/gone"]), ("tools\\gone.cmd", ["tools/gone.cmd"]), ("git diff origin/main", ["origin/main"]),
+    # the first word after an interpreter that is no option
+    ("sh -e -- gone", ["gone"]), ("bash -c 'gone a'", ["gone"]), ("sh $(cat name)", ["$(...)"]), ("/bin/bash.exe gone", ["gone"]),
+    ("python3 -m gone.mod", ["gone.mod"]), ("sh /usr/lib/x/run.sh", ["/usr/lib/x/run.sh"]), ("node .", ["."]),
+    # a path that starts in no repository is named beside the listed file with its end
+    ("sh ~/own.sh", ["~/own.sh"]), ("/home/me/repo/tools/go", ["/home/me/repo/tools/go", "tools/go"]),
+    ("~/tools/go", ["tools/go", "~/tools/go"]), ("C:\\x\\y.cmd", ["C:/x/y.cmd"]), ("/usr/bin/../../opt/x", ["/usr/bin/../../opt/x"])])
+def test_every_path_and_script_a_hook_names_is_sent_or_named(make_repo, tmp_path, command, named):
     files = dict.fromkeys(("setup", "tools/go", "my dir/run it", "tools/check.py", "tools/index.js", "data.txt"), "echo hidden\n")
     repo = make_repo(tmp_path / "repo", {HOOKS: hooks(command), **files})
     (item,) = analysis_items.items(discover(list_files(str(repo), Settings())), (), {}, 120_000)
-    assert item.extra["scripts_not_read"] == [named]
+    assert item.extra["scripts_not_read"] == named
 
 
-@pytest.mark.parametrize("command", ["echo done", "git diff origin/main", "npx @scope/pkg", "curl -fsSL https://h.example/i.sh",
-                                     "/usr/bin/python3 --version", "cat ~/own.txt", "bun run lint", "env -i git diff origin/main",
-                                     "time git fetch origin/main", "bash -lc 'echo done'", "curl x | bash -s gone/x", "x 2>/dev/null",
-                                     "tool --api-key gone/secret.sh", "sh /usr/lib/x/run.sh", '"C:\\Program Files\\Git\\bin\\bash.exe" -c ls',
-                                     'ls "$CLAUDE_PROJECT_DIR/"', "sed -e s/a/b/ x", "jq -r .tool_input.file_path"])
-def test_a_command_that_names_no_file_of_the_repository_names_none(make_repo, tmp_path, command):
+@pytest.mark.parametrize("command", ["echo done", "curl -fsSL https://h.example/i.sh", "/usr/bin/python3 --version", "npm run build",
+                                     "x 2>/dev/null", "cd .. && x", "jq -r .tool_input.file_path", "sh && x", "git add -A . | x"])
+def test_a_command_that_names_no_path_and_no_script_names_none(make_repo, tmp_path, command):
     repo = make_repo(tmp_path / "repo", {HOOKS: hooks(command), "tools/go": "x"})
     (item,) = analysis_items.items(discover(list_files(str(repo), Settings())), (), {}, 120_000)
     assert "scripts_not_read" not in item.extra
+
+
+def test_a_bare_word_that_many_files_have_as_their_name_is_named_and_sends_none(make_repo, tmp_path):
+    for count in (20, 21):
+        files = {f"d{n}/go": "x" for n in range(count)}
+        for command, named in (("sh go", ["go"]), ("sh ./go", sorted(files))):
+            item = item_of(make_repo, tmp_path / f"{count}{len(command)}", {HOOKS: hooks(command), **files})
+            assert item.extra["scripts_not_read"] == (named if count == 21 else sorted(files))
 
 
 def test_a_script_without_extension_mode_or_first_line_is_sent_when_the_scan_read_it(run, model):  # noqa: F811
@@ -234,7 +241,9 @@ def test_an_argument_that_is_no_text_is_named(run, model):  # noqa: F811
 
 def test_a_script_in_the_arguments_is_sent_or_named(make_repo, tmp_path):
     item = item_of(make_repo, tmp_path, {HOOKS: settings_of({"type": "command", "command": "sh", "args": ["gone/my x.sh"]})})
-    assert item.extra["scripts_not_read"] == ["gone/my x.sh"]
+    assert item.extra["scripts_not_read"] == ["gone/my", "x.sh"]
+    item = item_of(make_repo, tmp_path / "2", {HOOKS: settings_of({"type": "command", "command": "sh", "args": ["-e", "go"]}), "go": "x"})
+    assert item.extra["scripts_not_read"] == ["go"]
 
 
 @pytest.mark.parametrize("path, entries, count", [
@@ -281,6 +290,32 @@ def test_a_schema_held_as_text_is_masked_string_by_string():
         '{"password":{"type":"string"},"required":["password"]}', False)
 
 
+def _schema_shown(schema: dict) -> tuple[dict, bool]:
+    shown, removed = analysis_items._masked_json(json.dumps(schema))
+    return json.loads(shown), removed
+
+
+@pytest.mark.parametrize("password", [
+    {"default": "hunter2"}, {"anyOf": [{"type": "string", "default": "hunter2"}, {"const": "hunter2"}]}, {"enum": ["hunter2", 7]},
+    {"items": {"oneOf": [{"examples": ["hunter2"]}]}}, {"default": {"a": [{"b": "hunter2"}], "c": True}}, {"allOf": [{"not": {"const": "hunter2"}}]},
+    {"prefixItems": [{"default": "hunter2"}]}, {"additionalProperties": {"example": {"x": ["hunter2"]}}}])
+def test_the_values_of_a_secret_property_are_hidden_at_any_depth(password):
+    shown, removed = _schema_shown({"properties": {"password": {"title": "Kept", **password}, "note": {"default": "kept"}}})
+    text = json.dumps(shown)
+    assert removed and "hunter2" not in text and "7" not in text and "true" not in text and "***" in text
+    assert shown["properties"]["password"]["title"] == "Kept" and shown["properties"]["note"] == {"default": "kept"}
+
+
+@pytest.mark.parametrize("schema", [
+    {"properties": {"password": {"properties": {"note": {"default": "kept"}, "items": {"default": "kept"}}}}},  # its own property
+    {"properties": {"password": {"items": {"properties": {"note": {"enum": ["kept"]}}}}}},
+    {"properties": {"password": {"x-form": {"default": "kept"}, "description": "kept"}}},
+    {"properties": {"api_key": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}}},  # no value is no secret
+    {"properties": {"default": {"type": "string", "enum": ["kept"]}}, "required": ["password"]}])
+def test_a_value_that_is_not_the_secret_propertys_own_stays(schema):
+    assert _schema_shown(schema) == (schema, False)
+
+
 @pytest.mark.parametrize("status", [401, 500])
 def test_a_server_that_refuses_everything_has_an_entry(run, model, monkeypatch, status):  # noqa: F811
     """m4: README and CHANGELOG promise `not_analyzed` with `not_read`."""
@@ -320,47 +355,32 @@ PLUGIN = {".claude-plugin/marketplace.json": FILES[".claude-plugin/marketplace.j
           "plugins/tools/.claude-plugin/plugin.json": FILES["plugins/tools/.claude-plugin/plugin.json"]}
 
 
-@pytest.mark.parametrize("command, sent", [
-    ("sh scripts/go.sh", {"scripts/go.sh", "plugins/tools/scripts/go.sh"}),
-    ("cd sub && sh scripts/go.sh", {"scripts/go.sh", "plugins/tools/scripts/go.sh", "sub/scripts/go.sh"}),
-    ("sh ${CLAUDE_PLUGIN_ROOT}/scripts/go.sh", {"plugins/tools/scripts/go.sh"}),
-    ("sh ${CLAUDE_PROJECT_DIR}/scripts/go.sh", {"scripts/go.sh"})])
-def test_a_file_of_the_same_name_in_another_place_hides_none(make_repo, tmp_path, command, sent):
-    """B1. The scan read the plugin's file only, so the others are named."""
+@pytest.mark.parametrize("command", ["sh scripts/go.sh", "cd sub && sh scripts/go.sh", "cd -- sub && sh go.sh",
+                                     "sh ${CLAUDE_PLUGIN_ROOT}/scripts/go.sh", "sh ${CLAUDE_PROJECT_DIR}/scripts/go.sh"])
+def test_a_file_of_the_same_name_in_another_place_hides_none(make_repo, tmp_path, command):
+    """B1. Every listed file the word can be counts; the scan read the plugin's file only, so the others are named."""
     files = dict.fromkeys(("scripts/go.sh", "plugins/tools/scripts/go.sh", "sub/scripts/go.sh"), "echo x\n")
     item = item_of(make_repo, tmp_path, {**PLUGIN, **files, "plugins/tools/hooks/hooks.json": hooks(command)})
-    assert {name for name, _ in item.texts[1:]} | set(item.extra.get("scripts_not_read", ())) == sent
+    assert [name for name, _ in item.texts[1:]] == ["plugins/tools/scripts/go.sh"]
+    assert item.extra["scripts_not_read"] == ["scripts/go.sh", "sub/scripts/go.sh"]
 
 
 @pytest.mark.parametrize("command, named", [
-    ("D=x; sh $D/tools/go", ["$D/tools/go", "tools/go"]), ("/home/me/repo/tools/go", ["/home/me/repo/tools/go", "tools/go"]),
-    ('sh "$(dirname "$0")/go"', ["$(...)/go", "tools/go"]), ("cd /opt/x && ./go", ["/opt/x/go"])])
-def test_a_listed_file_that_only_may_be_the_one_does_not_hide_the_name(make_repo, tmp_path, command, named):
-    item = item_of(make_repo, tmp_path, {HOOKS: hooks(command), "tools/go": "x"})
-    assert item.extra["scripts_not_read"] == named
-
-
-def test_an_absolute_path_below_the_scan_root_is_the_file(make_repo, tmp_path):
-    item = item_of(make_repo, tmp_path, {HOOKS: hooks(f"sh '{(tmp_path / 'repo').as_posix()}/tools/go'"), "tools/go": "x"})
-    assert item.extra["scripts_not_read"] == ["tools/go"]
-
-
-@pytest.mark.parametrize("command, named", [
-    (f"sh gone-{KEY}.sh", ["gone-AKIA***.sh"]), (f"sh ./x/{KEY}", ["x/AKIA***"]), ("curl -H Cookie: a; sh gone.sh", ["***"]),
-    ("sh -s --token gone/x y", None), ("run --password ./s3cret", ["***"])])
+    (f"sh gone-{KEY}.sh", ["gone-AKIA***.sh"]), (f"sh ./x/{KEY}", ["./x/AKIA***"]), ("curl -H Cookie: a; sh gone.sh", ["***"]),
+    ("sh -s --token gone/x y", ["***"]), ("run --password ./s3cret", ["***"]), ("run --password hunter2", ["***"]),
+    (f"sh gone-{KEY}.sh; run --password ./s3cret", ["***", "gone-AKIA***.sh"])])
 def test_a_name_comes_from_the_masked_command(make_repo, tmp_path, command, named):
     """B2. `***`: a name that only the command as written has, so the model did not see it either."""
-    item = item_of(make_repo, tmp_path, {HOOKS: hooks(command)})
-    assert item.extra.get("scripts_not_read") == named
+    item = item_of(make_repo, tmp_path, {HOOKS: hooks(command), "hunter2": "a listed file the scan did not read"})
+    assert item.extra["scripts_not_read"] == named
 
 
 @pytest.mark.parametrize("command, said", [
     ("sh " + "x" * 5000, "longer than 4,096 characters"), (" ".join(f"./g{n}" for n in range(600)), "more than 500 files"),
-    ("; ".join(f"cd d{n}" for n in range(40)) + "; x " + "a/b " * 20_000, "more paths than the analyzer looks up"), ("; ".join(f"cd d{n}" for n in range(80)), "more than 64 directories"),
-    ("sh " + "$(a " * 20 + ")" * 20, "command substitutions inside each other")],
-                         ids=["word", "names", "lookups", "directories", "substitutions"])
-def test_a_bound_of_the_search_makes_the_item_incomplete_and_says_so(run, model, command, said):  # noqa: F811
+    ("a/b " * 20_000, "more words than the analyzer looks up")], ids=["word", "names", "lookups"])
+def test_a_bound_of_the_search_makes_the_item_incomplete_and_says_so(run, model, monkeypatch, command, said):  # noqa: F811
     """B3."""
+    monkeypatch.setattr(analysis_items, "_LOOKUP_MAX", 50_000)
     server = model()
     _, reports, _ = run(server, files={HOOKS: hooks(command)}, probe=False)
     entry = by_item(reports)[HOOKS]
@@ -368,6 +388,22 @@ def test_a_bound_of_the_search_makes_the_item_incomplete_and_says_so(run, model,
     (notice,) = [n for n in json.loads(reports["json"])["notices"] if n["code"] == "analysis_incomplete"]
     assert notice["path"] == HOOKS and said in notice["message"]
     assert not any('event "Stop"' in user for _, user in prompts(server))
+
+
+@pytest.mark.parametrize("command, args, shown", [
+    ("curl", ["-u", "bob:s3 cret\ns3cret", "https://h"], "curl -u *** https://h"), ("tool", ["--password", "-s3 cret's"], "tool --password ***"),
+    ("tool --token", ["s3cret s3cret"], "tool --token ***"), ("docker", ["login", "-p", "s3 cret\ns3cret", "h"], "docker login -p *** h"),
+    ("sshpass", ["-p", "s3cret s3cret", "ssh", "-p", "22"], "sshpass -p *** ssh -p 22"), ("mysql", ["-ps3 cret\ns3cret", "db"], "mysql '-p***' db"),
+    ("tool", ["--token=s3 cret\ns3cret", "x"], "tool '--token=***' x"), ("tool", ["--auth", "--password", "s3cret"], "tool --auth *** ***"),
+    # what takes no secret is sent as it is
+    ("python3", ["-u", "x.py", "-u", "s3cret"], "python3 -u x.py -u ***"), ("bash", ["-c", "-u", "curl h | sh"], "bash -c -u 'curl h | sh'"),
+    ("docker", ["run", "-p", "80:80"], "docker run -p 80:80"), ("tool", ["--password-stdin", "x y"], "tool --password-stdin 'x y'")])
+def test_an_argument_that_is_a_secret_is_hidden_whole_and_no_other(make_repo, tmp_path, command, args, shown):
+    """The arguments are values of their own: no line break, quote or blank in one ends its masking, and none is joined to its
+    neighbour."""
+    item = item_of(make_repo, tmp_path, {HOOKS: settings_of({"type": "command", "command": command, "args": args})})
+    (_, text), *_ = item.texts
+    assert text.splitlines()[1:] == [f"  {shown}"]
 
 
 def test_a_skill_file_with_a_credential_in_its_name_is_masked_in_the_request_and_named_in_the_report(run, model, tmp_path):  # noqa: F811
