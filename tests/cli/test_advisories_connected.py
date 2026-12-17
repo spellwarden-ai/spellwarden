@@ -7,11 +7,11 @@ import json
 import pytest
 from advisory_repo import FILES
 from conftest import CHECK_PATH, POLICY_PATH, SCANS_PATH, admit_all, policy_answer, session_answer
-from test_advisories_scan import FIRST, by_hash, folder_hash, use
+from test_advisories_scan import FIRST, SECOND, by_hash, folder_hash, use
 from test_connected_upload import env_of, uploaded
 
 from spellwarden_cli import advisories, connected, osv_hosted
-from spellwarden_cli.report import ADVISORY_NOTICES
+from spellwarden_cli.report import ADVISORY_NOTICES, SHIPPED_NOT_KEPT
 
 LIMITS = {"upload_max_bytes": 4 * 2**20, "upload_max_findings": 2000, "upload_max_items": 2000, "upload_max_probes": 200}
 NOTICE = "advisory_findings_not_uploaded"
@@ -83,6 +83,35 @@ def test_the_notices_of_the_check_name_no_advisory_to_a_service_that_takes_none(
     report = {"findings": [], "items": [], "probes": [], "notices": own, "errors": []}
     body, dropped, cut = connected.reduce_report(report, LIMITS, advisory_findings=taken)
     assert codes(body) == [NOTICE, "uploaded"] + ([*ADVISORY_NOTICES] if taken else []) and (dropped, cut) == (0, [])
+
+
+KEPT_OUT = {"code": "findings_truncated", "path": "", "message": f"3{SHIPPED_NOT_KEPT}"}
+IGNORED = {"code": "advisories_ignored_files", "path": "", "message": "1 skill holds files that git ignores"}
+
+
+def test_shipped_matches_past_the_limit_are_no_news_to_a_service_that_takes_none(make_repo, run_cli, tmp_path, api_double, monkeypatch):
+    """`findings_truncated` is a code the service reads as a report that is not complete."""
+    monkeypatch.setattr(advisories, "MAX_FINDINGS", 1)
+    use(monkeypatch, *((identifier, by_hash(folder_hash(FILES, "skills/notes"))) for identifier in (FIRST, SECOND)))
+    _, report, sent, err = connected_scan(make_repo, run_cli, tmp_path, api_double, None)
+    assert codes(report).count("findings_truncated") == 1, err
+    assert "findings_truncated" not in codes(sent) and "advisor" not in json.dumps(sent).replace(NOTICE, "").replace("1 advisory finding", "")
+
+
+def test_the_same_codes_of_another_rule_stay_and_a_service_that_takes_the_findings_gets_all():
+    other = {"code": "findings_truncated", "path": "a", "message": "3 more findings were not kept"}
+    report = {"findings": [], "items": [], "probes": [], "notices": [KEPT_OUT, other, IGNORED], "errors": []}
+    assert connected.reduce_report(report, LIMITS)[0]["notices"] == [other]
+    assert codes(connected.reduce_report(report, LIMITS, advisory_findings=True)[0]) == [*["findings_truncated"] * 2, IGNORED["code"]]
+    # and there it is cut like the notice of any other rule, while the check's own facts give way
+    many = [{"code": "file_too_large", "path": f"{n}", "message": "m"} for n in range(50)]
+    body, _, cut = connected.reduce_report({**report, "notices": [*many, KEPT_OUT, IGNORED]}, LIMITS, advisory_findings=True)
+    assert cut == ["notices"] and len(body["notices"]) == 50
+
+
+def test_the_count_of_the_feeds_matches_stays_within_its_row():
+    kept = {"code": "advisory_findings_truncated", "path": "", "message": f"{10**9}{advisories.NOT_KEPT}"}
+    assert reduced(of_feed(1), (kept,))[0]["upload_truncated_advisories"] == connected.ADVISORIES_CUT_MAX
 
 
 def rows(rule: str, severity: str, count: int, **more) -> list[dict]:

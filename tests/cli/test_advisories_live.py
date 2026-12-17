@@ -245,8 +245,8 @@ def test_the_notice_names_who_switched_it_on_how_much_was_read_and_how_old_the_l
         "the live advisory feed was read, as --advisories-live asks: 2 records; the list came from the feed during this scan"]
     now[0] += 3 * 3600 + 12 * 60 + 5
     assert said(look()[1], "advisories_live") == [
-        "the live advisory feed was read, as --advisories-live asks: 2 records, 2 of them from the cache; the list came from the cache, "
-        "which fetched it at 2027-01-15T08:00:00Z, 3 h 12 min ago"]
+        "the live advisory feed was read, as --advisories-live asks: 2 records, 2 of them from the cache, the oldest fetched at "
+        "2027-01-15T08:00:00Z, 3 h 12 min ago; the list came from the cache, which fetched it at 2027-01-15T08:00:00Z, 3 h 12 min ago"]
     home = {"HOME": str(tmp_path / "home"), "XDG_CACHE_HOME": str(tmp_path / "home"), "LOCALAPPDATA": str(tmp_path / "home")}
     _, report = look(live_flag=(), env={**home, "SPELLWARDEN_ADVISORIES_LIVE": "yes"})
     assert "as SPELLWARDEN_ADVISORIES_LIVE asks: 2 records;" in said(report, "advisories_live")[0]
@@ -342,6 +342,35 @@ def test_the_cache_is_used_for_six_hours_and_a_record_for_its_own_version(feed, 
     now[0] -= 60  # a file dated in the future is not used
     look()
     assert len(feed.requests) == 6
+
+
+def test_a_fresh_list_says_how_many_records_are_kept_ones_and_how_old(feed, look, monkeypatch, tmp_path):
+    now = [1_800_000_000.0]
+    monkeypatch.setattr(live, "NOW", lambda: now[0])
+    feed.add("GET", INDEX, body=index(row(), row(SECOND)))
+    for identifier in (FIRST, SECOND):
+        feed.add("GET", f"{live.FEED_URL}/{identifier}.json", body=record(identifier))
+    look()
+    now[0] += 65 * 60
+    (tmp_path / "cache" / f"{SECOND}.json").unlink()
+    look()  # the second record is an hour younger than the first
+    now[0] += 60 * 60
+    (tmp_path / "cache" / "index.json").unlink()
+    assert said(look()[1], "advisories_live") == [
+        "the live advisory feed was read, as --advisories-live asks: 2 records, 2 of them from the cache, the oldest fetched at "
+        "2027-01-15T08:00:00Z, 2 h 5 min ago; the list came from the feed during this scan"]
+
+
+def test_a_kept_record_of_another_time_than_the_lists_is_read_again(feed, look, tmp_path):
+    feed.add("GET", INDEX, body=index(row()))
+    feed.add("GET", f"{live.FEED_URL}/{FIRST}.json", body=record())
+    look()
+    kept = tmp_path / "cache" / f"{FIRST}.json"
+    kept.write_bytes(kept.read_bytes().replace(b'"modified": "2026-12-17', b'"modified": "2026-12-16', 1))
+    feed.requests.clear()
+    _, report = look()
+    assert [request["url"] for request in feed.requests] == [f"{live.FEED_URL}/{FIRST}.json"]
+    assert "from the cache, the oldest" not in said(report, "advisories_live")[0]
 
 
 @pytest.mark.parametrize("content", [b"", b"\x00" * 10, b'{"schema":1}', b'{"schema":1,"fetched_at":true,"modified":null}\n{}',

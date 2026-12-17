@@ -98,11 +98,23 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # a record disagree, content that could not be compared, an advisory withdrawn since this version was released,
                 # matches past the limit, and the SW-ADV findings the upload leaves out
                 "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
-                "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded")
+                "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded",
+                # 1.37.0: skills compared by two hashes of which neither is listed, since git ignores files in them
+                "advisories_ignored_files")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
                     "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")
+SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
+
+
+def of_advisory_check(code: str, message: str) -> bool:
+    """Whether the advisory check wrote the notice: one of `ADVISORY_NOTICES`, the plain fact `advisories_ignored_files`, which
+    only the outputs with a list of notices show, or its own `findings_truncated`, a code other rules write too."""
+    return (code in ADVISORY_NOTICES or code == "advisories_ignored_files"
+            or (code == "findings_truncated" and message.endswith(SHIPPED_NOT_KEPT)))
+
+
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")

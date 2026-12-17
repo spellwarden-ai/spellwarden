@@ -343,6 +343,46 @@ def test_a_file_that_the_skill_ignores_does_not_hide_the_listed_content(make_rep
     assert len(evidence(report)) == 1 and BY_LISTED in evidence(report)[0] and notices(report, "advisories_not_compared") == []
 
 
+def test_one_hash_of_two_that_does_not_match_is_not_compared(make_repo, run_cli, judged, tmp_path, monkeypatch):
+    """The file that makes the skill the listed one is ignored, and the hash that would count it cannot be had."""
+    use(monkeypatch, (FIRST, by_hash(folder_hash(OWN, "skills/notes"))))
+    deep = {"skills/notes/node_modules/x/a.js": "a\n", ".git/info/exclude": "node_modules\n"}
+    root = own_repo(make_repo, tmp_path, "deep", deep)
+    words = ("1 skill holds files that git ignores and only one of two package hashes, which no advisory lists, so the other was not "
+             "compared: skills/notes (with them: node_modules was not read)")
+    _, report = judged(root)
+    assert evidence(report) == [] and notices(report, "advisories_not_compared") == [words]
+    _, reports, err = scan(run_cli, root, tmp_path / "out", probe=False)
+    assert all("only one of two package hashes" in text for text in reports.values()), err
+    # and the other way round: the first hash is the one that cannot be had
+    use(monkeypatch, (FIRST, by_hash("0" * 64)))
+    files = {"skills/notes/extra.txt": "x\n", ".spellwarden/config.yml": "version: 1\nexclude: ['**/extra.txt']\n"}
+    _, report = judged(own_repo(make_repo, tmp_path, "left", files))
+    (message,) = notices(report, "advisories_not_compared")
+    assert message.endswith("skills/notes (without them: skills/notes/extra.txt was not read)")
+
+
+def test_two_hashes_that_do_not_match_are_one_plain_fact_for_the_scan(make_repo, run_cli, judged, tmp_path, monkeypatch):
+    """The listed content with one file more and one file that its own rules ignore. A local `.env` gives the same notice, so the
+    reports that a merge or pull request shows do not have it."""
+    use(monkeypatch, (FIRST, by_hash(folder_hash(OWN, "skills/notes"))))
+    more = {f"skills/s{n}/{name}": text for n in range(6) for name, text in (
+        ("SKILL.md", SKILL.format(f"s{n}", "Does it. Use when asked to do it.", "Do it.")), ("a.log", "x\n"))}
+    root = own_repo(make_repo, tmp_path, "repo", {"skills/notes/a.log": "x\n", ".git/info/exclude": "*.log\n", **more})
+    _, report = judged(root)
+    assert evidence(report) == [] and notices(report, "advisories_not_compared") == []
+    assert notices(report, "advisories_ignored_files") == [
+        "7 skills hold files that git ignores; no advisory lists the package hash without them or the one with all of them: "
+        "skills/notes; skills/s0; skills/s1; skills/s2; skills/s3; and 2 more"]
+    _, reports, _ = scan(run_cli, root, tmp_path / "out", probe=False)
+    assert {fmt for fmt, text in reports.items() if "files that git ignores" in text} == {"json", "text", "html"}
+    for skip in (by_package("npm", "other", "1.0.0"), None):  # no advisory lists a hash; no advisory at all
+        use(monkeypatch, *([(FIRST, skip)] if skip else []))
+        assert "advisor" not in json.dumps(judged(root)[1]["notices"])
+    use(monkeypatch, (FIRST, by_hash(folder_hash({**OWN, "skills/notes/a.log": "x\n"}, "skills/notes"))))
+    assert "skills/notes" not in notices(judged(root)[1], "advisories_ignored_files")[0]  # it matched
+
+
 def test_the_words_name_no_choice_of_files_when_there_is_one_hash(make_repo, judged, tmp_path, monkeypatch):
     use(monkeypatch, (FIRST, by_hash(folder_hash(FILES, "skills/notes"))))
     root = make_repo(tmp_path / "repo", {**FILES, ".gitignore": "*.log\n"})
@@ -407,6 +447,13 @@ def test_a_user_scan_matches_the_shipped_pack_and_uploads_hashes_not_matches(tmp
     assert "advisories_not_compared" in [notice.code for notice in report.notices]
     body = workstation.body(report, install_id="0" * 32, label="laptop", system="linux")
     assert not any(notice["code"].startswith("advisor") for notice in body["notices"])
+    use(monkeypatch, (FIRST, by_hash(digest)), (SECOND, by_hash(digest)))
+    with monkeypatch.context() as patch:
+        patch.setattr(advisories, "MAX_FINDINGS", 1)
+        capped = run()
+    assert "findings_truncated" in [notice.code for notice in capped.notices]
+    sent = workstation.body(capped, install_id="0" * 32, label="laptop", system="linux")["notices"]
+    assert "findings_truncated" not in [notice["code"] for notice in sent]
     assert body["notices_total"] == len(body["notices"])
     hashes = {item["path"]: item.get("package_sha256") for item in body["items"] if item["kind"] == "skill"}
     assert hashes["~/.claude/skills/notes"] == digest and hashes["~/.claude/skills/partial"] is None

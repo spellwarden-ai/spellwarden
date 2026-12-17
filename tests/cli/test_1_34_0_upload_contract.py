@@ -61,7 +61,11 @@ def test_c_g3_no_path_is_left_unlisted_and_the_dropped_set_names_neither():
 
 def test_the_table_revision_has_the_rule_pattern_the_advisory_the_dependencies_and_the_pins_rows():
     rows = {row["path"]: row for row in fields_table()}
-    assert rows["report.findings[].rule_id"]["pattern"] == "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}$"
+    assert rows["report.findings[].rule_id"]["pattern"] == "^SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG|ADV)-[0-9]{3}$"  # ADV: 1.37.0
+    assert rows["report.upload_truncated_advisories"] == {"path": "report.upload_truncated_advisories", "type": "integer|null", "min": 0,
+                                                          "max": connected.ADVISORIES_CUT_MAX}
+    assert all(rows[name]["enum"] == ["osv.dev", "offline", "spellwarden"]
+               for name in ("report.dependencies.lookup", "report.findings[].advisory.lookup"))
     assert rows["report.upload_truncated_fields"]["max"] == 7 and rows["report.upload_truncated_fields[]"]["enum"][-1] == "pins"
     assert rows["report.findings[].advisory.aliases"]["max"] == 20  # OSV spec 8.1: at most 20
     assert {"report.dependencies.lookup", "report.dependencies.database", "report.dependencies.complete"} <= set(rows)

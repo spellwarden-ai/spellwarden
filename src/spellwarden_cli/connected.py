@@ -36,7 +36,7 @@ from spellwarden_scan.evidence import mask_credentials
 from spellwarden_cli import advisories, api, ci, discover, escape, lockread, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
-from spellwarden_cli.report import ADVISORY_NOTICES, Notice, ProbeReport, Report, ReportFinding, to_json_dict
+from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, of_advisory_check, to_json_dict
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings
 
@@ -919,6 +919,7 @@ def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
 
 # 1.37.0: the findings of the advisory check, left out until the policy answer says the server takes them
 ADVISORY_PREFIX = "SW-ADV-"
+ADVISORIES_CUT_MAX = 1_000_000  # the row of `report.upload_truncated_advisories` in the shared field table
 
 
 def advisory_notice(report: Report, *, sent: bool = False) -> Notice | None:
@@ -990,6 +991,12 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
     return entries[:PINS_MAX], len(entries) + too_long
 
 
+def _gives_way(notice: dict) -> bool:
+    """Whether the notice is one of the advisory check that takes no other's room. Its `findings_truncated` is not: a match of
+    the shipped advisories that was not kept makes the report incomplete, as for any other rule."""
+    return notice["code"] != "findings_truncated" and of_advisory_check(notice["code"], notice["message"])
+
+
 def _with_feed(report: dict, rows: list[tuple[bool, dict]], kept: int, already: int, notices: list[dict]) -> None:
     """Puts the findings `rows` (`(only the live advisory feed gives it, finding)`) into the body with the first `kept` of the
     feed's, and says how many of those are missing, `already` of them since the scan: the count `upload_truncated_advisories` and
@@ -1008,8 +1015,8 @@ def _with_feed(report: dict, rows: list[tuple[bool, dict]], kept: int, already: 
                      "report was too large").to_dict()
         notices = [own, *notices]
     if cut + already:
-        report["upload_truncated_advisories"] = cut + already
-    others = [notice for notice in report["notices"] if notice["code"] not in ADVISORY_NOTICES]
+        report["upload_truncated_advisories"] = min(cut + already, ADVISORIES_CUT_MAX)
+    others = [notice for notice in report["notices"] if not _gives_way(notice)]
     report["notices"] = others + notices[:max(0, LIST_MAX - len(others))]
 
 
@@ -1059,7 +1066,7 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     else:
         report.pop("agents", None)
     report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
-                                  and (advisory_findings or notice["code"] not in ADVISORY_NOTICES)])
+                                  and (advisory_findings or not of_advisory_check(notice["code"], notice["message"]))])
     report["errors"] = _entries(report_dict["errors"])
     if report_dict.get("connected") is not None:
         block = {key: _clip(value) for key, value in report_dict["connected"].items() if key != "upload"}
@@ -1072,8 +1079,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
                 cut.append("pins")
         report["connected"] = block
     _cap(report, "errors", LIST_MAX, cut)
-    said = [notice for notice in report["notices"] if notice["code"] in ADVISORY_NOTICES]
-    report["notices"] = [notice for notice in report["notices"] if notice["code"] not in ADVISORY_NOTICES]
+    said = [notice for notice in report["notices"] if _gives_way(notice)]
+    report["notices"] = [notice for notice in report["notices"] if not _gives_way(notice)]
     _cap(report, "notices", LIST_MAX, cut)
     rows = list(zip(fed, report["findings"], strict=True))
     already = advisories.not_kept(report_dict["notices"]) if advisory_findings else 0
@@ -1094,7 +1101,7 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
         kept //= 2
         _with_feed(report, rows, kept, already, said)
     if size() > limits["upload_max_bytes"]:  # nor do the words of the advisory check cost anything else its place
-        report["notices"] = [notice for notice in report["notices"] if notice["code"] not in ADVISORY_NOTICES]
+        report["notices"] = [notice for notice in report["notices"] if not _gives_way(notice)]
     if size() > limits["upload_max_bytes"] and report.get("connected", {}).get("pins"):  # first: the pins go whole
         report["connected"] = {**report["connected"], "pins": []}
         cut.append("pins")

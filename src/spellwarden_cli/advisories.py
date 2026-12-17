@@ -21,7 +21,7 @@ from spellwarden_scan.launchwords import pinned_packages
 
 from spellwarden_cli import clients, files, skill_identity
 from spellwarden_cli.discover import Discovery, SkillPackage, discover
-from spellwarden_cli.report import Notice, ReportFinding
+from spellwarden_cli.report import SHIPPED_NOT_KEPT, Notice, ReportFinding
 from spellwarden_cli.settings import Settings
 
 PREFIX = "SW-ADV-"
@@ -43,7 +43,8 @@ PACK: Callable[[], advisories.Advisories] = advisories.shipped
 @dataclasses.dataclass(frozen=True)
 class Hashes:
     """The two package hashes of a skill: without what git ignores (`listed`) and with every file (`every`), each None when there
-    is none. A skill can bring the ignore rules itself, so neither alone says what it holds. `reason` says why both are None."""
+    is none. A skill can bring the ignore rules itself, so neither alone says what it holds. `reason` says why the
+    first is None, or else why the second is."""
     listed: str | None
     every: str | None
     reason: str | None = None
@@ -53,12 +54,14 @@ def skill_hashes(found: Discovery, skill: SkillPackage, ignored: Ignored | None 
     """Both hashes of a skill, of `scan` (`ignored` is what git ignores in the scan root) and of `scan --user`."""
     listed, reason = skill_hash(found, skill)
     if found.fileset is None:
-        every = listed if skill.work_tree is None else skill_hash(found, dataclasses.replace(skill, work_tree=None))[0]
+        every, other = listed, None
+        if skill.work_tree is not None:
+            every, other = skill_hash(found, dataclasses.replace(skill, work_tree=None))
     elif ignored is not None and ignored.touches(skill.path):
-        every = folder_hash(os.path.join(found.fileset.root, *skill.path.split("/")))[0]
+        every, other = folder_hash(os.path.join(found.fileset.root, *skill.path.split("/")))
     else:
-        every = listed
-    return Hashes(listed, every, reason if listed is None and every is None else None)
+        every, other = listed, None
+    return Hashes(listed, every, reason or other)
 
 
 class Ignored:
@@ -179,7 +182,8 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
           commit: str | None = None, scope: Callable[[], str | None] = lambda: "") -> list[ReportFinding]:
     """The `SW-ADV-001` findings of the skills and the servers of `found`. `scope()` is the scan root's folder in the
     repository, None when it is not known: no address is compared then. What could not be compared is the notice
-    `advisories_not_compared`."""
+    `advisories_not_compared`; a skill in which git ignores files and neither of whose hashes is listed is a fact of its own,
+    `advisories_ignored_files`."""
     if not len(listed):
         return []
     rows: list[tuple[advisories.Hit, ReportFinding]] = []
@@ -192,10 +196,12 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
                                   "repository is not known and no advisory was compared by address"))
     if by_hash or base is not None:
         unhashed: list[str] = []
+        half: list[str] = []  # the skills no hash matched that have one of the two only
+        both: list[str] = []  # and those that have two
         ignored = Ignored(found.fileset) if by_hash and found.skills else None
         for skill in found.skills:
             hashes = skill_hashes(found, skill, ignored) if by_hash else Hashes(None, None)
-            if hashes.reason is not None:
+            if by_hash and hashes.listed is None and hashes.every is None:
                 unhashed.append(f"{_cut(skill.path)} ({_cut(hashes.reason)})")
             subject = advisories.Subject(
                 package_sha256=hashes.listed, package_sha256_all_files=hashes.every,
@@ -203,7 +209,14 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
             path = skill.as_written(skill.engine_key())
             if path not in skill.files:
                 path = min(skill.files, default=skill.path)
-            for hit in listed.matches(subject):
+            hits = listed.matches(subject)
+            if hashes.listed != hashes.every and not any(hit.member.by == "hash" for hit in hits):
+                if hashes.reason is None:
+                    both.append(_cut(skill.path))
+                else:
+                    missing = "without" if hashes.listed is None else "with"
+                    half.append(f"{_cut(skill.path)} ({missing} them: {_cut(hashes.reason)})")
+            for hit in hits:
                 which = None  # said only when the two hashes are not one
                 if hit.member.by == "hash" and hashes.listed != hashes.every:
                     matched = None if hashes.listed is None else advisories.hash_key(hashes.listed)
@@ -211,6 +224,14 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
                 rows.append((hit, ReportFinding(advisories.finding(hit, path, files=which), skill.path)))
         if unhashed:
             notices.append(_not_hashed(unhashed))
+        if half:
+            lead = "1 skill holds" if len(half) == 1 else f"{len(half)} skills hold"
+            notices.append(Notice("advisories_not_compared", "", f"{lead} files that git ignores and only one of two package "
+                                  f"hashes, which no advisory lists, so the other was not compared: {_named(half)}"))
+        if both:
+            lead = "1 skill holds" if len(both) == 1 else f"{len(both)} skills hold"
+            notices.append(Notice("advisories_ignored_files", "", f"{lead} files that git ignores; no advisory lists the package "
+                                  f"hash without them or the one with all of them: {_named(both)}"))
     if listed.lists("package"):
         for document in (*found.documents, *found.code_documents):
             if document.error not in (None, "truncated"):
@@ -225,7 +246,7 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
         fed = sum(row.from_feed for row in marked[MAX_FINDINGS:])
         shipped = len(marked) - MAX_FINDINGS - fed
         if shipped:  # as for every other rule: a service reads this code as a report that is not complete
-            notices.append(Notice("findings_truncated", "", f"{shipped} more findings of the shipped advisories were not kept"))
+            notices.append(Notice("findings_truncated", "", f"{shipped}{SHIPPED_NOT_KEPT}"))
         if fed:
             notices.append(Notice("advisory_findings_truncated", "", f"{fed}{NOT_KEPT}"))
     return marked[:MAX_FINDINGS]
@@ -241,12 +262,15 @@ def _cut(text: str) -> str:
     return text if len(text) <= 120 else text[:117] + "..."
 
 
+def _named(skills: list[str]) -> str:
+    more = f"; and {len(skills) - MAX_NAMED} more" if len(skills) > MAX_NAMED else ""
+    return f"{'; '.join(sorted(skills)[:MAX_NAMED])}{more}"
+
+
 def _not_hashed(skills: list[str]) -> Notice:
     count = len(skills)
     lead = "1 skill has no package hash, so it was" if count == 1 else f"{count} skills have no package hash, so they were"
-    more = f"; and {count - MAX_NAMED} more" if count > MAX_NAMED else ""
-    return Notice("advisories_not_compared", "", f"{lead} not compared with the hashes the advisories list: "
-                  f"{'; '.join(sorted(skills)[:MAX_NAMED])}{more}")
+    return Notice("advisories_not_compared", "", f"{lead} not compared with the hashes the advisories list: {_named(skills)}")
 
 
 def run_phase(options, found: Discovery, notices: list[Notice], *, deadline: Deadline | None = None) -> list[ReportFinding]:
@@ -337,12 +361,16 @@ def _live_words(feed, origin: str | None, now: float) -> str:
     count = f"{feed.read} {'record' if feed.read == 1 else 'records'}"
     if feed.listed_at is None:
         return f"{lead}{count}, and no list of advisories"
+    if feed.oldest is not None:
+        count += f", {feed.cached} of them from the cache, the oldest fetched at {_fetched(feed.oldest, now)}"
     if not feed.list_cached:
         return f"{lead}{count}; the list came from the feed during this scan"
-    minutes = max(0, int(now - feed.listed_at)) // 60
-    at = datetime.fromtimestamp(feed.listed_at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return (f"{lead}{count}, {feed.cached} of them from the cache; the list came from the cache, which fetched it at {at}, "
-            f"{minutes // 60} h {minutes % 60} min ago")
+    return f"{lead}{count}; the list came from the cache, which fetched it at {_fetched(feed.listed_at, now)}"
+
+
+def _fetched(when: float, now: float) -> str:
+    minutes = max(0, int(now - when)) // 60
+    return f"{datetime.fromtimestamp(when, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, {minutes // 60} h {minutes % 60} min ago"
 
 
 __all__ = ["CHECKOUT_VARIABLES", "Hashes", "Ignored", "MAX_FINDINGS", "NOT_LOOKED_UP", "PREFIX", "check", "folder_hash",

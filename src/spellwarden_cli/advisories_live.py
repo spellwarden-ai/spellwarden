@@ -42,14 +42,16 @@ _HEADER_MAX = 1024  # bytes of a cache file's first line
 @dataclass
 class Feed:
     """What the feed gave: the advisories read, the ids that are withdrawn, the ids whose index entry and record disagree on a
-    withdrawal, one reason per kind of failure, how many records were read, how many of them from the cache, and when the list
-    was fetched (seconds of `NOW`, None when no list was read), and whether it came from the cache."""
+    withdrawal, one reason per kind of failure, how many records were read, how many of them from the cache, when the
+    oldest of those was fetched (seconds of `NOW`, None without one), when the list was fetched (None when no list was read), and
+    whether it came from the cache."""
     advisories: list[advisories.Advisory] = field(default_factory=list)
     withdrawn: set[str] = field(default_factory=set)
     disagree: list[str] = field(default_factory=list)
     shortfalls: list[str] = field(default_factory=list)
     read: int = 0
     cached: int = 0
+    oldest: float | None = None
     listed_at: float | None = None
     list_cached: bool = False
 
@@ -212,13 +214,15 @@ def _index(limit: _Limit, on_event, cache: str | None) -> tuple[_Index, float, b
     return index, NOW(), False
 
 
-def _record(limit: _Limit, on_event, identifier: str, modified: str, cache: str | None) -> tuple[advisories.FeedRecord, bool]:
-    """The record of one advisory, and whether the cache held it."""
+def _record(limit: _Limit, on_event, identifier: str, modified: str, cache: str | None
+            ) -> tuple[advisories.FeedRecord, int | None]:
+    """The record of one advisory, and when it was fetched if the cache held it. A kept record of another `modified` than the
+    list's is read again."""
     name = f"{identifier}.json"  # an id of `ID_RE`: a plain file name on every system
     kept = _cached(cache, name, advisories.RECORD_MAX, modified)
     if kept is not None:
         try:
-            return advisories.read_record(kept[0], expected=identifier), True
+            return advisories.read_record(kept[0], expected=identifier), kept[1]
         except advisories.AdvisoryRefused:
             pass
     body = _get(limit, on_event, name, advisories.RECORD_MAX)
@@ -227,7 +231,7 @@ def _record(limit: _Limit, on_event, identifier: str, modified: str, cache: str 
     except advisories.AdvisoryRefused as refused:
         raise _Failed(str(refused)) from None  # a fixed text: it quotes nothing of the record
     _store(cache, name, body, modified)
-    return record, False
+    return record, None
 
 
 def _tried(read: Callable[[], Any]) -> tuple[Any, str | None]:
@@ -315,9 +319,11 @@ def _fetch(cache: str | None, on_event, limit: _Limit, feed: Feed) -> None:
         if answer is None:
             failed[reason] = failed.get(reason, 0) + 1
             continue
-        record, cached = answer
+        record, fetched = answer
         feed.read += 1
-        feed.cached += cached
+        if fetched is not None:
+            feed.cached += 1
+            feed.oldest = fetched if feed.oldest is None else min(feed.oldest, fetched)
         partly += bool(record.unread)
         if (record.advisory is None) is not (identifier in said):
             feed.disagree.append(identifier)
