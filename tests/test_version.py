@@ -1,4 +1,5 @@
-"""The current release is 1.36.0, which names Spellwarden's copy of the OSV database `spellwarden` in the report without changing a
+"""The current release is 1.37.0, which adds SW-ADV-001 (content a published advisory lists), reads a hook's arguments, lets the analyzer read more than
+skills and publishes rates for a local model (rules version 2026.12.10, 75 rules); 1.36.0 names Spellwarden's copy of the OSV database `spellwarden` in the report without changing a
 rule (rules version 2026.12.9, unchanged, 74 rules); 1.35.0 closes reading gaps of the text reading model (make files, Dockerfile and stdin shells,
 JavaScript environment loops, JSON command strings) with no rule added (rules version 2026.12.9, 74 rules); 1.34.0 added SW-SKL-039 (the whole environment printed, written or sent) and SW-SKL-040 (the package
 source changed), both low as measured; 1.33.0 added SW-SKL-041 (bytecode) and SW-SKL-042 (disguised archives, documents carrying
@@ -52,10 +53,10 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.36.0"
+    assert __version__ == "1.37.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.9"
-    assert len(RuleSet.baseline()) == 75  # 1.37.0 (unreleased) adds SW-ADV-001; the version and the rules version are raised by the release
+    assert RULES_VERSION == "2026.12.10"
+    assert len(RuleSet.baseline()) == 75  # 1.37.0 adds SW-ADV-001
 
 
 def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_numeric_order():

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.37.0 (unreleased)
+## 1.37.0 (2026-12-17)
 
 The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments. One rule is new, SW-ADV-001, for content a published Spellwarden advisory lists; this release ships no advisory yet, so it reports something only with `--advisories-live`. No other rule changes, and a scan without `--analyze` and without `--advisories-live` writes the reports it wrote before.
 
@@ -33,6 +33,9 @@ The model-assisted analyzer reads more than skills, and runs on a local model wi
 
 - The README has a recipe for `gpt-oss:20b` on Ollama, with a context window that holds the analyzer's prompt.
 - Its rates are published, in `analyzer.MEASURED_MODELS` and the README: detection 27.7% (232 of 839; 24.7% to 30.8%), false positives 9.5% (52 of 545; 7.3% to 12.3%), measured on 2026-12-17 on the set of 1,384 skills on which Claude Sonnet 5.5 has 60.5% and 7.3%, and the rules 36.1% and 26.2%. It misses most malicious skills. Its results carry `measured: true`, and the "Unmeasured model" label of every other model names both measured models.
+
+Rule benchmark: no rate got worse than in 1.36.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.36.0 (2026-12-17)
 
