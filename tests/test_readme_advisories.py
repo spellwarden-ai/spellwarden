@@ -27,7 +27,7 @@ def test_the_section_names_the_rule_the_options_the_notices_and_the_feed():
                    "--repo URL --commit SHA", "spellwarden hash PATH", advisories_live.FEED_URL, "CC BY 4.0",
                    f"at most {advisories.MAX_FINDINGS:,} matches"):
         assert needle.lower() in text.lower(), needle
-    for code in (*ADVISORY_NOTICES, "advisory_findings_not_uploaded"):
+    for code in (*ADVISORY_NOTICES, "advisory_findings_not_uploaded", "advisories_ignored_files"):
         assert code in NOTICE_CODES and f"`{code}`" in text, code
     assert all(f"`{variable}`" in text for variable in ("CI_PROJECT_DIR", "GITHUB_WORKSPACE"))
     assert all(host in text for host in engine.HOSTS)
@@ -35,16 +35,19 @@ def test_the_section_names_the_rule_the_options_the_notices_and_the_feed():
 
 def test_the_forms_of_a_package_the_section_names_are_read_and_the_others_are_not():
     text = section()
-    for word in ("name@version", "alias@npm:name@version", "npm:name@version", "name==version", "name@>=1.2.3 <=1.2.3",
+    for word in ("name@version", "alias@npm:name@version", "name@npm:version", "npm:name@version", "name==version", "name@>=1.2.3 <=1.2.3",
                  ".../name/-/name-1.2.3.tgz"):
         assert f"`{word}`" in text and [name for _ecosystem, name, _version in word_packages([word.replace("version", "1.2.3")])
                                         if name == "name"], word
     for word in ("my-name@1.2.3", "@scope/name@1.2.3", "name@$VERSION"):
         assert f"`{word}`" in text and not [name for _ecosystem, name, _version in word_packages([word]) if name == "name"], word
-    for program in ("npx", "npm", "pnpm", "yarn", "bun", "deno", "node"):
+    for program in ("npx", "npm", "pnpm", "yarn", "bun", "deno"):
         assert f"`{program}`" in text and {row[0] for row in word_packages([program, "name@1.2.3"])} == {"npm"}, program
-    for program in ("uv", "uvx", "pipx", "pip", "python"):
+    for program in ("uv", "uvx", "pipx", "pip"):
         assert f"`{program}`" in text and {row[0] for row in word_packages([program, "name@1.2.3"])} == {"PyPI"}, program
+    for program in ("node", "python"):  # each runs any script
+        assert f"`{program}`" in text and {row[0] for row in word_packages([program, "name@1.2.3"])} == {"npm", "PyPI"}, program
+        assert {row[:2] for row in word_packages([program, "@scope/name@1.2.3"])} == {("npm", "@scope/name")}, program
 
 
 def test_the_limits_and_the_baseline_period_are_the_codes():
