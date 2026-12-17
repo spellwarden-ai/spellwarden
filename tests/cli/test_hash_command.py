@@ -35,14 +35,14 @@ def test_a_folder_and_its_zip_have_the_hash_an_advisory_lists(make_repo, run_cli
     for path, beside in ((repo / "skills" / "report", "parts/"), (tmp_path / "flat.zip", "parts/table/SKILL.md"),
                          (tmp_path / "top.zip", "parts/table/SKILL.md")):  # the skill inside it is another skill
         code, out, err = run_cli(["hash", str(path)])
-        assert (code, out.split(), err) == (0, [expected], "spellwarden: the hash counts SKILL.md, scripts/send.sh; not "
-                                            f"{beside} (--json lists them all)\n"), path
+        note = f"spellwarden: the hash counts SKILL.md, scripts/send.sh; not {beside} (--json lists them all)"
+        assert (code, out.splitlines(), err.splitlines()) == (0, [expected], [note]), path  # Windows ends a line with CR LF
         code, out, _ = run_cli(["hash", "--json", str(path)])
         assert (code, json.loads(out)) == (0, {"path": str(path), "package_sha256": expected,
                                                "package_sha256_all_files": expected, "reason": None,
                                                "files": ["SKILL.md", "scripts/send.sh"], "left_out": [beside]})
     code, out, err = run_cli(["hash", str(repo / "skills" / "notes")])
-    assert (code, out, err) == (0, folder_hash(FILES, "skills/notes") + "\n", "")  # every file counts: nothing to say
+    assert (code, out.splitlines(), err) == (0, [folder_hash(FILES, "skills/notes")], "")  # every file counts: nothing to say
 
 
 def three_hashes(run_cli, home, name: str, root=None) -> tuple:
