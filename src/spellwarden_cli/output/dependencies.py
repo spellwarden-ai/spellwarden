@@ -10,6 +10,9 @@ from spellwarden_scan.model import Finding
 from spellwarden_cli.report import Report
 
 DEPENDENCY_PREFIX = "SW-DEP-"
+# A lookup in a copy of the database: where, and the word for each ecosystem's date. Any other lookup is at OSV.dev.
+_COPIES = {"offline": ("in the offline OSV database", "downloaded"),
+           "spellwarden": ("in Spellwarden's copy of the OSV database", "as of")}
 
 
 def lookup_line(report: Report) -> str | None:
@@ -17,9 +20,10 @@ def lookup_line(report: Report) -> str | None:
     block = report.dependencies
     if block is None:
         return None
-    if block["lookup"] == "offline":
-        dates = ", ".join(f"{ecosystem} downloaded {when[:10]}" for ecosystem, when in sorted(block.get("database", {}).items()))
-        where = f"in the offline OSV database ({dates})" if dates else "in the offline OSV database"
+    if block["lookup"] in _COPIES:
+        where, word = _COPIES[block["lookup"]]
+        dates = ", ".join(f"{ecosystem} {word} {when[:10]}" for ecosystem, when in sorted(block.get("database", {}).items()))
+        where = f"{where} ({dates})" if dates else where
     else:
         where = "at OSV.dev"
     files = f"{block['files']} file" if block["files"] == 1 else f"{block['files']} files"

@@ -456,7 +456,10 @@ class _Metered:
         return cache[node.id]
 
     def _each(self) -> Iterator[Any]:
-        """The nodes of the tree, each visit reading the clock."""
+        """The nodes of the tree, each visit reading the clock (without a meter there is none to read)."""
+        if self._meter is None:
+            yield from self.nodes
+            return
         for node in self.nodes:
             self._tick()
             yield node
@@ -620,13 +623,14 @@ class PythonAdapter(_Metered, textlink.Adapter):
         for node in self._each():
             kind = node.type
             if kind in ("identifier", "attribute"):
+                if self.dotted(node) not in PY_ENV:  # first: it is the cheapest test and almost every name fails it
+                    continue
                 if self._in(node, ("import_statement", "import_from_statement", "aliased_import", "dotted_name")):
                     continue
                 parent = self._up(node)
                 if parent is not None and parent.type == "attribute" and _field(parent, "attribute") == node:
                     continue
-                if self.dotted(node) in PY_ENV:
-                    yield node, "os.environ"
+                yield node, "os.environ"
             elif kind == "call":
                 function, arguments = _field(node, "function"), _field(node, "arguments")
                 if function is not None and arguments is not None and textread.text(function) == "getattr":

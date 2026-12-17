@@ -30,7 +30,9 @@ from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.files import FILE_MAX
 from spellwarden_cli.report import Notice, ReportFinding
 
-ONLINE, OFFLINE = "osv.dev", "offline"
+# What `report.dependencies.lookup` and an advisory's `lookup` say: OSV.dev (`--osv`), a downloaded database (`--osv-db`), or
+# Spellwarden's own copy (a connected run; 1.36.0, until then `offline`).
+ONLINE, OFFLINE, SPELLWARDEN = "osv.dev", "offline", "spellwarden"
 MAX_PACKAGES = 200_000
 WAY_OUT = "fix the file, or leave it out with `exclude` in .spellwarden/config.yml"
 FORK_MESSAGE = ("--osv is off on a pull or merge request from a fork or Dependabot, as --probe is: the dependencies were not "
@@ -440,7 +442,8 @@ class RecordSource(Protocol):
     (an empty list for none) and leaves a key it could not look up out. `shortfalls` (plain words, one per kind of failure) and
     `label` and `unheld_code` (how a notice names the source) are optional. `remote` (optional, false by default) says the source
     sends the names it looks up off the machine: as for the online lookup, a launch word that may be an option's value is then
-    never looked up (r1:F2)."""
+    never looked up (r1:F2). `lookup` (optional; 1.36.0) is what the report calls the source, the block's and
+    each advisory's `lookup`: `spellwarden` or `offline`, which is also what any other value and none give."""
     sources: Mapping[str, str]
     refused: Mapping[str, int]
 
@@ -505,6 +508,9 @@ def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of
     held = set(source.sources)  # after the call: a hosted source learns what it holds from its answers
     checked = {key for key in keys if (key[0], key[1]) in records} - unversioned
     label = getattr(source, "label", "the database")
+    lookup = getattr(source, "lookup", OFFLINE)
+    if lookup not in (OFFLINE, SPELLWARDEN):  # a closed list of the report: never another word, and never "osv.dev"
+        lookup = OFFLINE
     shortfalls = tuple(getattr(source, "shortfalls", ()))
     shortfall = bool(shortfalls)
     if not shortfalls:  # after a failure the source's own words say why; an ecosystem it never answered is not "not held"
@@ -516,7 +522,7 @@ def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of
         unanswered = sum(1 for key in keys if (key[0], key[1]) not in records)
         notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not looked up "
                               f"({'; '.join(shortfalls)}); they may have known vulnerabilities"))
-    result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules, lookup=OFFLINE)
+    result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules, lookup=lookup)
     if getattr(source, "ages", True):
         ages = ", ".join(f"{ecosystem} {_age(when, as_of)}" for ecosystem, when in sorted(source.sources.items()))
         refused = "".join(f"; {_plural(count, 'record')} of {ecosystem} did not parse when it was downloaded and "
@@ -528,7 +534,7 @@ def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of
         notices.append(Notice("osv_record_unread", "", f"the record {identifier} holds a range whose versions the "
                               "scanner cannot read, so it was not evaluated for every package it names; they may be "
                               "affected"))
-    block = {"lookup": OFFLINE, "database": dict(sorted(source.sources.items()))}
+    block = {"lookup": lookup, "database": dict(sorted(source.sources.items()))}
     for finding in result.findings:
         findings.append(ReportFinding(finding, collected.item_of(finding)))
     if result.truncated:
@@ -661,5 +667,5 @@ def _unusable() -> type[Exception]:
     return osv_db.OsvDbUnusable
 
 
-__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "DependencyCheck", "Phase", "RecordSource", "active",
-           "check_files", "check_found", "choice", "run_phase"]
+__all__ = ["FORK_MESSAGE", "MAX_PACKAGES", "OFFLINE", "ONLINE", "SPELLWARDEN", "DependencyCheck", "Phase", "RecordSource",
+           "active", "check_files", "check_found", "choice", "run_phase"]
