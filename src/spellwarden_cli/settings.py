@@ -104,8 +104,10 @@ class Settings:
     # the key `package_sources` (at most 100 entries), the first that is given, then none
     package_sources: tuple[str, ...] = ()
     # 1.37.0: read the public advisory feed together with the shipped advisories (`--advisories-live`,
-    # `SPELLWARDEN_ADVISORIES_LIVE`, the key `advisories: {live: true}`); off by default
+    # `SPELLWARDEN_ADVISORIES_LIVE`, the key `advisories: {live: true}`); off by default. `advisories_live_origin` is which of
+    # them switched it on, as the report names it
     advisories_live: bool = False
+    advisories_live_origin: str | None = None
 
 
 def env_bool(value: str | None) -> bool | None:
@@ -164,15 +166,21 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
     package_sources = _package_sources(flags, env, values)
-    advisories_live = _first(flags.advisories_live, _env_flag(env, "SPELLWARDEN_ADVISORIES_LIVE"),
-                             values.get("advisories", {}).get("live"), False)
+    # 1.37.0: as for OSV, `--no-advisories-live` or `SPELLWARDEN_ADVISORIES_LIVE=false` wins, whichever source says on. The key
+    # `live: false` only withdraws the file's own yes: a scanned repository cannot switch off what the operator asked for
+    env_live = _env_flag(env, "SPELLWARDEN_ADVISORIES_LIVE")
+    live_origin = None
+    if flags.advisories_live is not False and env_live is not False:
+        live_origin = ("--advisories-live" if flags.advisories_live else "SPELLWARDEN_ADVISORIES_LIVE" if env_live
+                       else (CONFIG_PATH if config is None else "the --config file") if values.get("advisories", {}).get("live")
+                       else None)
     return Settings(include=tuple(values.get("include", ())), exclude=tuple(values.get("exclude", ())),
                     fail_on=fail_on, probe=probe, probe_private=probe_private, telemetry=not telemetry_off,
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
                     osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed,
-                    package_sources=package_sources, advisories_live=advisories_live)
+                    package_sources=package_sources, advisories_live=live_origin is not None, advisories_live_origin=live_origin)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:

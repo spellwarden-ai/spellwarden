@@ -319,13 +319,21 @@ class _Home:
 
     # -- items ----------------------------------------------------------------------------------------------------------
 
+    def work_tree(self, real: str) -> tuple[str, str] | None:
+        """The git work tree inside the home that holds the skill directory `real`, and that directory; None without one."""
+        top = work_tree_top(real)
+        if top is None or (clients.relative_to(top, self.home) is None and clients.relative_to(top, self.real_home) is None):
+            return None
+        return top, real
+
     def shipped(self, real: str, walked: Mapping[str, str]) -> frozenset[str]:
         """1.33.0 (skill recall spec 7.8): the shown paths of `walked` (shown path -> walked path) that a git work tree inside the
         home, holding the skill directory `real`, tracks. A work tree outside the home is never read (D39); when git cannot list
         the files, none is shipped and the notice `git_unavailable` says so."""
-        top = work_tree_top(real)
-        if top is None or (clients.relative_to(top, self.home) is None and clients.relative_to(top, self.real_home) is None):
+        held = self.work_tree(real)
+        if held is None:
             return frozenset()
+        top = held[0]
         key = os.path.normcase(os.path.normpath(top))
         if key not in self.tracked:
             self.tracked[key] = tracked_paths(top, self.env)
@@ -743,12 +751,14 @@ class _Home:
             return
         members: list[tuple[str, str, bool]] = []  # (shown path, real path, executable)
         size = documents = 0
+        left_out: list[str] = []  # 1.37.0: what the package hash would not cover
+
         def unlisted(exc: OSError) -> None:  # `os.walk` would skip it silently: unread content is an error (README "Limits")
             self.errors.append(Notice("unreadable", shown, "a directory of the skill cannot be listed "
                                       f"({exc.strerror or type(exc).__name__}); not read, so the scan is incomplete"))
+            left_out.append(shown)
 
         cached: list[tuple[str, str]] = []
-        left_out: list[str] = []  # 1.37.0: what the package hash would not cover
         walked: dict[str, str] = {}  # shown path -> the path the walk reached it by (a link's own path for a linked file)
         for directory, directories, names in os.walk(real, followlinks=False, onerror=unlisted):
             below = clients.relative_to(directory, real) or ""
@@ -782,11 +792,13 @@ class _Home:
             directories[:] = kept
             for name in sorted(names):
                 target = self.step(directory, name, prefix + name)
-                if target is None:
+                if target is None:  # a link that leads nowhere, or out of the home
+                    left_out.append(prefix + name)
                     continue
                 try:
                     info = os.stat(target)
                 except OSError as exc:
+                    left_out.append(prefix + name)
                     self.errors.append(Notice("unreadable", prefix + name, f"cannot be read ({exc.strerror})"))
                     continue
                 if not stat.S_ISREG(info.st_mode):
@@ -823,7 +835,8 @@ class _Home:
         times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches], walked.__getitem__)
         self.skills[shown] = SkillPackage(shown, posixpath.basename(shown), files,
                                           frozenset(path for path, _, executable in members if executable), plugin,
-                                          caches=caches, on_disk=on_disk, source_times=times, left_out=tuple(left_out))
+                                          caches=caches, on_disk=on_disk, source_times=times, left_out=tuple(left_out),
+                                          work_tree=self.work_tree(real))
         self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin, on_disk=len(on_disk),
                   unlisted=len(caches))
         if self.current is not None:

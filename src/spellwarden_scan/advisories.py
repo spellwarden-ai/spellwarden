@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from packaging.utils import canonicalize_version
@@ -47,6 +48,7 @@ _SOURCE_MAX = 2000
 _TEXT_MAX = 1024  # a folder, a package name or a version of a member
 _HASH = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{5,16}(?:Z|[+-][0-9]{2}:[0-9]{2})")
 _GITLAB_STOPS = ("-", "tree", "blob")  # GitLab's route separator and two names it reserves
 
 
@@ -87,6 +89,17 @@ def folder(value: object) -> str:
 def commit(value: object) -> str | None:
     """A full 40-character lower-case commit id, else None: never a short one, a tag or a branch."""
     return value if isinstance(value, str) and _COMMIT.fullmatch(value) else None
+
+
+def timestamp(value: object) -> bool:
+    """Whether the value is a date and a time with a time zone, as the feed writes them: `2026-12-17T10:00:00Z`."""
+    if not isinstance(value, str) or _TIMESTAMP.fullmatch(value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def package_name(ecosystem: str, name: str) -> str:
@@ -321,8 +334,8 @@ def shipped() -> Advisories:
 
 @dataclass(frozen=True, slots=True)
 class FeedRecord:
-    """One record of the feed. `advisory` is None when it is withdrawn. `unread` counts the listed units of a kind this version
-    does not know: the rest of the record is matched."""
+    """One record of the feed. `advisory` is None when it is withdrawn, which only a timestamp says. `unread` counts the listed
+    units of a kind this version does not know: the rest of the record is matched."""
     id: str
     advisory: Advisory | None
     unread: int = 0
@@ -369,7 +382,7 @@ def read_record(content: bytes, *, expected: str | None = None, allow_test: bool
     facts = facts if isinstance(facts, Mapping) else {}
     if "test" in facts and facts["test"] is not False and not allow_test:
         raise AdvisoryRefused("a test advisory belongs to no pack and no feed")
-    if document.get("withdrawn") is not None:
+    if timestamp(document.get("withdrawn")):
         return FeedRecord(identifier, None)
     units = document.get("affected")
     if not isinstance(units, list):
@@ -399,4 +412,4 @@ def finding(hit: Hit, path: str, line: int | None = 1, *, name: str | None = Non
 
 __all__ = ["ADVISORIES_JSON", "Advisories", "Advisory", "AdvisoryRefused", "BY_ORDER", "FeedRecord", "HOSTS", "Hit", "ID_RE",
            "Member", "RECORD_MAX", "RULE_ID", "SCHEMA", "Subject", "address_key", "canonical_version", "commit", "finding",
-           "folder", "hash_key", "package_key", "package_name", "read_pack", "read_record", "repository", "shipped"]
+           "folder", "hash_key", "package_key", "package_name", "read_pack", "read_record", "repository", "shipped", "timestamp"]

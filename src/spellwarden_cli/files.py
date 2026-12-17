@@ -220,6 +220,21 @@ def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | Non
                      for path in raw.decode("utf-8", "replace").split("\0") if path)
 
 
+def ignored_paths(top: str, directory: str, env: Mapping[str, str] | None = None, git: str | None = None) -> tuple[str, ...]:
+    """1.37.0: what git ignores below `directory`, which lies in the work tree at `top`: paths relative to it with `/`, an ignored
+    directory as one path that ends with `/`. Nothing when git is missing or cannot say: the directory is then read without git,
+    as a listing is."""
+    executable = find_git() if git is None else git
+    if not executable:
+        return ()
+    try:
+        raw = _git(executable, top, directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory",
+                   env=_without_fetch(env))
+    except _GitFailed:
+        return ()
+    return tuple(path for path in raw.decode("utf-8", "replace").split("\0") if path)
+
+
 def installed_directories(root: str, env: Mapping[str, str], platform: str = sys.platform) -> tuple[str, ...]:
     """1.33.0 (skill recall spec 3, R-SHIP, D34): the directories of the scan root `root` (absolute) that lie inside an
     installed-skill location of the user `env` names (`clients.installed_skill_locations`): `("",)` when the root itself does,

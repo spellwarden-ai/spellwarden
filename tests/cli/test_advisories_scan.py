@@ -62,6 +62,10 @@ def matches(report: dict) -> list[tuple]:
             if f["rule_id"] == "SW-ADV-001"]
 
 
+def notices(report: dict, code: str) -> list[str]:
+    return [n["message"] for n in report["notices"] if n["code"] == code]
+
+
 # --- the empty pack ----------------------------------------------------------------------------------------------------
 
 def test_with_the_shipped_pack_every_report_is_the_one_before_the_check(make_repo, run_cli, tmp_path):
@@ -124,7 +128,43 @@ def test_the_hash_is_of_the_skill_without_the_skills_nested_in_it(make_repo, jud
 def test_a_skill_whose_folder_was_not_read_whole_has_no_hash(make_repo, judged, tmp_path, monkeypatch):
     use(monkeypatch, (FIRST, by_hash(folder_hash(FILES, "skills/notes"))))
     files = {**FILES, "skills/notes/extra.txt": "more\n", ".spellwarden/config.yml": "version: 1\nexclude: ['**/extra.txt']\n"}
-    assert matches(judged(make_repo(tmp_path / "repo", files))[1]) == []
+    _, report = judged(make_repo(tmp_path / "repo", files))
+    assert matches(report) == [] and notices(report, "advisories_not_compared") == [
+        "1 skill has no package hash, so it was not compared with the hashes the advisories list: skills/notes (skills/notes/extra.txt was "
+        "not read)"]
+
+
+def test_the_skills_without_a_hash_are_counted_and_five_are_named_in_every_output(make_repo, run_cli, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_hash("0" * 64)))
+    files = {f"skills/s{n}/{name}": text for n in range(7) for name, text in (
+        ("SKILL.md", SKILL.format(f"s{n}", "Does it. Use when asked to do it.", "Do it.")), ("node_modules/x/a.js", "a\n"))}
+    _, reports, err = scan(run_cli, make_repo(tmp_path / "repo", files), tmp_path / "out", probe=False)
+    (message,) = notices(json.loads(reports["json"]), "advisories_not_compared")
+    assert message.startswith("7 skills have no package hash, so they were not compared with the hashes the advisories list: skills/s0 ("), err
+    assert message.count("node_modules") == 5 and "skills/s4 (" in message and message.endswith("; and 2 more")
+    for fmt in FORMATS:
+        assert "7 skills have no package hash" in reports[fmt], fmt
+
+
+def test_a_skill_without_a_hash_is_no_news_when_no_advisory_has_one(make_repo, judged, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_package("npm", "other", "1.0.0")))
+    files = {**FILES, "skills/notes/node_modules/x/a.js": "a\n"}
+    assert notices(judged(make_repo(tmp_path / "repo", files))[1], "advisories_not_compared") == []
+
+
+def test_a_cache_directory_of_python_does_not_count_whether_git_lists_it_or_not(make_repo, judged, tmp_path, monkeypatch):
+    use(monkeypatch, (FIRST, by_hash(folder_hash(FILES, "skills/notes"))))
+    cache = {"skills/notes/__pycache__/a.txt": "x\n", "skills/notes/lib/__pycache__/b.txt": "x\n"}
+    tracked = make_repo(tmp_path / "tracked", {**FILES, **cache})
+    untracked = make_repo(tmp_path / "untracked", FILES)
+    plain = tmp_path / "plain"
+    for root, files in ((untracked, cache), (plain, {**FILES, **cache})):
+        for path, text in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(text.encode())
+    for root in (tracked, untracked, plain):
+        _, report = judged(root)
+        assert len(matches(report)) == 1 and notices(report, "advisories_not_compared") == [], root
 
 
 def test_the_servers_launched_from_a_listed_package(make_repo, judged, tmp_path, monkeypatch):
@@ -168,6 +208,18 @@ def test_an_address_needs_the_commit_the_repository_and_the_folder(make_repo, ju
     below = make_repo(tmp_path / "below", {f"agents/{path}": text for path, text in FILES.items()})
     assert [title for title, *_ in matches(judged(below / "agents", *given)[1])] == [f"Matches advisory {SECOND}"]
 
+
+def test_outside_a_git_work_tree_no_address_is_compared(judged, tmp_path, monkeypatch):
+    """The scan root may be a subfolder of the repository: its own path in it is not known, so a match would be a guess."""
+    use(monkeypatch, (FIRST, by_address("skills/notes")), (SECOND, by_hash(folder_hash(FILES, "skills/notes"))))
+    for path, text in FILES.items():
+        (tmp_path / "plain" / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "plain" / path).write_bytes(text.encode())
+    _, report = judged(tmp_path / "plain", "--repo", REPO, "--commit", COMMIT)
+    assert [title for title, *_ in matches(report)] == [f"Matches advisory {SECOND}"]
+    assert notices(report, "advisories_not_compared") == ["the scan root is in no git work tree, so its folder in the repository is not "
+                                                          "known and no advisory was compared by address"]
+    assert notices(judged(tmp_path / "plain")[1], "advisories_not_compared") == []  # no address was given
 
 def test_in_ci_the_address_is_the_jobs(make_repo, judged, tmp_path, monkeypatch):
     use(monkeypatch, (FIRST, by_address("skills/notes")))
@@ -243,7 +295,8 @@ def test_more_matches_than_the_scan_keeps_are_counted(make_repo, judged, tmp_pat
     use(monkeypatch, (FIRST, member), (SECOND, member), (THIRD, member))
     _, report = judged(make_repo(tmp_path / "repo", FILES))
     assert len(matches(report)) == 2
-    assert [n["message"] for n in report["notices"] if n["code"] == "findings_truncated"] == ["1 more advisory findings were not kept"]
+    assert notices(report, "advisory_findings_truncated") == ["1 more advisory findings were not kept"]
+    assert notices(report, "findings_truncated") == []
 
 
 # --- scan --user and its upload ----------------------------------------------------------------------------------------
@@ -271,7 +324,10 @@ def test_a_user_scan_matches_the_shipped_pack_and_uploads_hashes_not_matches(tmp
 
     report = run(hashes=True)
     assert [row.item for row in report.findings if row.finding.rule_id == "SW-ADV-001"] == ["~/.claude/skills/notes"]
+    assert "advisories_not_compared" in [notice.code for notice in report.notices]
     body = workstation.body(report, install_id="0" * 32, label="laptop", system="linux")
+    assert not any(notice["code"].startswith("advisor") for notice in body["notices"])
+    assert body["notices_total"] == len(body["notices"])
     hashes = {item["path"]: item.get("package_sha256") for item in body["items"] if item["kind"] == "skill"}
     assert hashes["~/.claude/skills/notes"] == digest and hashes["~/.claude/skills/partial"] is None
     assert not any(row["rule_id"].startswith("SW-ADV") for row in body["findings"])

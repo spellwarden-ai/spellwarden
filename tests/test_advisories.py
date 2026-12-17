@@ -44,6 +44,11 @@ def test_the_shared_vector_file_is_the_hosted_services():
     assert hashlib.sha256(content).hexdigest() == expected == "a2d39cf258a6fb02d3a7759b68224a32ffca66ef41b8ac38212f1b1b4d42fbe3"
 
 
+def test_git_never_rewrites_the_line_ends_of_what_is_compared_byte_for_byte():
+    lines = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert {"src/spellwarden_scan/data/** text eol=lf", "tests/vectors/** text eol=lf", "tests/golden/** -text eol=lf"} <= set(lines)
+
+
 @pytest.mark.parametrize(("documents", "vector"), vectors())
 def test_a_vector(documents, vector):
     subject = vector["subject"]

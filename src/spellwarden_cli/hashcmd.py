@@ -1,15 +1,17 @@
 """`spellwarden hash PATH` (1.37.0): the package hash of a skill folder or of a zip archive, the value an advisory lists and the
-one a scan compares. A folder is listed as a scan lists it, so files git ignores are not in it. Exit 0 with the hash, 2
-without one."""
+one a scan compares. A folder is listed as a scan lists it: what git ignores and a `__pycache__` directory are not in the hash.
+When the folder holds a file that does not count, the command names the files it counted. Exit 0 with the hash, 2 without one."""
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
+from dataclasses import dataclass
 
 from spellwarden_scan import REPOSITORY_LIMITS, ArchiveError, unpack_zip
-from spellwarden_scan.identity import LinkRefused, nested_skill_roots, package_files, package_hashes
+from spellwarden_scan.identity import SKILL_FILE, LinkRefused, nested_skill_roots, package_files, package_hashes
 
 from spellwarden_cli import advisories, archive_links, discover, escape
 from spellwarden_cli.files import list_files
@@ -17,81 +19,133 @@ from spellwarden_cli.output import write_stdout
 from spellwarden_cli.settings import Settings
 
 
+MAX_NAMED = 20  # paths the command names outside --json; it counts the others
+
+
 def add_parser(commands) -> None:
     parser = commands.add_parser("hash", help="print the package hash of a skill folder or a zip archive")
     parser.add_argument("path", metavar="PATH", help="a skill folder, or a .zip of one")
     parser.add_argument("--json", action="store_true", dest="as_json",
-                        help="print {path, package_sha256, reason}; reason says why there is no hash")
+                        help="print {path, package_sha256, reason, files, left_out}; reason says why there is no hash")
     parser.set_defaults(handler=cmd_hash)
 
 
-def _of_files(files: dict[str, bytes], links: list[tuple[str, str]]) -> tuple[str | None, str | None]:
-    nested = nested_skill_roots(files, "")
-    package = package_files(files, "", nested)
+@dataclass(frozen=True)
+class Hashed:
+    """The answer: the hash or the reason there is none, the files that are in the hash, and what lies beside them and is not
+    (a directory of which nothing counts as one path that ends with `/`)."""
+    digest: str | None = None
+    reason: str | None = None
+    files: tuple[str, ...] = ()
+    left_out: tuple[str, ...] = ()
+
+
+def _of_files(files: dict[str, bytes], links: list[tuple[str, str]]) -> Hashed:
+    counted = {path: content for path, content in files.items() if not advisories.is_cache(path)}
+    nested = nested_skill_roots(counted, "")
+    package = package_files(counted, "", nested)
     if package.unhashable:
-        return None, f"{sorted(package.unhashable)[0]} has no place in a package hash"
+        return Hashed(reason=f"{sorted(package.unhashable)[0]} has no place in a package hash")
     if not package.files:
-        return None, "it holds no file"
+        return Hashed(reason="it holds no file")
     try:
-        return package_hashes(files, "", nested, links).package_sha256, None
+        digest = package_hashes(counted, "", nested, links).package_sha256
     except LinkRefused as refused:
-        return None, f"the link {refused.link} cannot be hashed"
+        return Hashed(reason=f"the link {refused.link} cannot be hashed")
+    return Hashed(digest, files=tuple(sorted(package.files)))
 
 
-def _of_folder(path: str) -> tuple[str | None, str | None]:
+def _of_folder(path: str) -> Hashed:
     fileset = list_files(path, Settings(), env=os.environ)
+    if fileset.git_listed and (os.path.isfile(os.path.join(path, SKILL_FILE)) and SKILL_FILE not in fileset.paths()
+                               or not fileset.paths()):
+        fileset = list_files(path, Settings(), git="", env=os.environ)  # git ignores the folder itself: it is read without git
     found = discover.discover(fileset)
     errors = (*fileset.errors, *found.errors)
     if errors:
-        return None, f"{errors[0].path or path}: {errors[0].message}"
-    for skill in found.skills:
-        if skill.path == ".":
-            return advisories.skill_hash(found, skill)
-    caches = [path for path in fileset.skipped_dirs if path.rpartition("/")[2] != "__pycache__"]
-    unread = sorted((*(link.path for link in fileset.links), *caches, *fileset.too_large))
-    if unread:
-        return None, f"{unread[0]} was not read"
-    return _of_files({name: fileset.read(name) for name in fileset.paths()}, [])
+        return Hashed(reason=f"{errors[0].path or path}: {errors[0].message}")
+    skill = next((skill for skill in found.skills if skill.path == "."), None)
+    if skill is not None:
+        digest, reason = advisories.skill_hash(found, skill)
+        counted = package_files({name: content for name, content in skill.files.items() if not advisories.is_cache(name)}, "",
+                                skill.nested).files
+        hashed = Hashed(digest, reason, tuple(sorted(counted)))
+    else:
+        unread = sorted((*(link.path for link in fileset.links), *fileset.too_large,
+                         *(name for name in fileset.skipped_dirs if not advisories.is_cache(name + "/"))))
+        hashed = (Hashed(reason=f"{unread[0]} was not read") if unread
+                  else _of_files({name: fileset.read(name) for name in fileset.paths()}, []))
+    return dataclasses.replace(hashed, left_out=_beside(path, hashed.files)) if hashed.digest is not None else Hashed(
+        reason=hashed.reason)
 
 
-def _of_zip(path: str) -> tuple[str | None, str | None]:
+def _beside(path: str, counted: tuple[str, ...]) -> tuple[str, ...]:
+    """What the folder holds that is not in `counted`, without `.git` at its top."""
+    known = set(counted)
+    above = {name[:index] for name in counted for index, char in enumerate(name) if char == "/"}
+    found: list[str] = []
+    for directory, directories, names in os.walk(path):
+        below = os.path.relpath(directory, path).replace(os.sep, "/")
+        prefix = "" if below == "." else below + "/"
+        for name in list(directories):
+            if prefix + name not in above:
+                directories.remove(name)
+                if prefix + name != ".git" and prefix + name not in known:
+                    found.append(prefix + name + "/")
+        found.extend(prefix + name for name in names if prefix + name not in known and prefix + name != ".git")
+    return tuple(sorted(found))
+
+
+def _of_zip(path: str) -> Hashed:
     if os.path.getsize(path) > REPOSITORY_LIMITS.max_compressed:
-        return None, f"the archive is over {REPOSITORY_LIMITS.max_compressed // 2**20} MiB"
+        return Hashed(reason=f"the archive is over {REPOSITORY_LIMITS.max_compressed // 2**20} MiB")
     with open(path, "rb") as handle:
         data = handle.read()
     links: list[tuple[str, str]] = []
     try:
         files, executable = unpack_zip(data, REPOSITORY_LIMITS, with_modes=True, root="", directory_links=links)
     except ArchiveError as error:
-        return None, f"the archive cannot be read ({error.code})"
+        return Hashed(reason=f"the archive cannot be read ({error.code})")
     refused = archive_links.judge(files, executable, links)
     if refused:
-        return None, f"{refused[0].path}: {refused[0].message}"
-    return _of_files(files, links)
+        return Hashed(reason=f"{refused[0].path}: {refused[0].message}")
+    hashed = _of_files(files, links)
+    if hashed.digest is None:
+        return hashed
+    return dataclasses.replace(hashed, left_out=tuple(sorted(files.keys() - set(hashed.files))))
 
 
-def package_hash(path: str) -> tuple[str | None, str | None]:
-    """`(hash, None)` or `(None, reason)`."""
+def package_hash(path: str) -> Hashed:
     try:
         if os.path.isdir(path):
             return _of_folder(os.path.abspath(path))
         if os.path.isfile(path):
             return _of_zip(path)
     except (OSError, ValueError) as error:
-        return None, f"cannot be read ({getattr(error, 'strerror', None) or type(error).__name__})"
-    return None, "there is no such folder or zip archive"
+        return Hashed(reason=f"cannot be read ({getattr(error, 'strerror', None) or type(error).__name__})")
+    return Hashed(reason="there is no such folder or zip archive")
+
+
+def _named(paths: tuple[str, ...]) -> str:
+    more = f" and {len(paths) - MAX_NAMED} more" if len(paths) > MAX_NAMED else ""
+    return ", ".join(escape.terminal(path) for path in paths[:MAX_NAMED]) + more
 
 
 def cmd_hash(args: argparse.Namespace) -> int:
-    digest, reason = package_hash(args.path)
+    hashed = package_hash(args.path)
     if args.as_json:
-        write_stdout(json.dumps({"path": args.path, "package_sha256": digest, "reason": reason}, indent=2, sort_keys=True) + "\n",
-                     sys.stdout)
-    elif digest is not None:
-        write_stdout(digest + "\n", sys.stdout)
+        answer = {"path": args.path, "package_sha256": hashed.digest, "reason": hashed.reason, "files": hashed.files,
+                  "left_out": hashed.left_out}
+        write_stdout(json.dumps(answer, indent=2, sort_keys=True) + "\n", sys.stdout)
+    elif hashed.digest is not None:
+        write_stdout(hashed.digest + "\n", sys.stdout)
+        if hashed.left_out:
+            print(f"spellwarden: the hash counts {_named(hashed.files)}; not {_named(hashed.left_out)} (--json lists them all)",
+                  file=sys.stderr)
     else:
-        print(f"spellwarden: no package hash for {escape.terminal(args.path)}: {escape.terminal(reason or '')}", file=sys.stderr)
-    return 0 if digest is not None else 2
+        print(f"spellwarden: no package hash for {escape.terminal(args.path)}: {escape.terminal(hashed.reason or '')}",
+              file=sys.stderr)
+    return 0 if hashed.digest is not None else 2
 
 
-__all__ = ["add_parser", "cmd_hash", "package_hash"]
+__all__ = ["Hashed", "add_parser", "cmd_hash", "package_hash"]

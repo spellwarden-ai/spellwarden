@@ -205,7 +205,7 @@ def scan(options: ScanOptions) -> Report:
     dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline,
                                               hosted=hosted_records)
     # 1.37.0: the advisory check, which costs nothing while no advisory is listed
-    findings.extend(advisories.run_phase(options, found, notices))
+    findings.extend(advisories.run_phase(options, found, notices, deadline=deadline))
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))

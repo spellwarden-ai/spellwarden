@@ -3,25 +3,29 @@ imports no network module): https, public addresses, no redirect followed, no cr
 
 1. `GET {FEED_URL}/index.json`: at most `INDEX_BYTES`, read for its first `INDEX_ENTRIES` advisories. Of an entry only `id`,
    `state` and `modified` are used; the addresses the index names are never followed.
-2. `GET {FEED_URL}/{id}.json` for each published id, newest first, four at a time, each read by `advisories.read_record`.
-3. Limits: 10 seconds a request, 120 seconds for all of them.
+2. `GET {FEED_URL}/{id}.json` for each published id, newest first, then for each withdrawn one, four at a time, each read by
+   `advisories.read_record`. When an index and a record disagree on a withdrawal, the record counts and `Feed.disagree` names it.
+3. Limits: 10 seconds a request, and 30 seconds for all of it, or what `--time-limit` leaves when that is less. The requests run
+   in threads the scan does not wait for past the limit, since looking up a name has no limit of its own.
 
 The cache directory holds each answer with the time it was fetched, valid for six hours. A cached file is read exactly as an
-answer is. Every failure is a reason in `Feed.shortfalls`, which the caller reports as a notice; `fetch` never raises, and no
-reason quotes what the feed sent."""
+answer is, and `Feed` says when the list was fetched and that it came from the cache. Every failure is a reason in
+`Feed.shortfalls`, which the caller reports as a notice; `fetch` never raises, and no reason quotes what the feed sent."""
 from __future__ import annotations
 
 import json
 import os
-import re
+import queue
+import stat
 import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Any
 
 from spellwarden_scan import advisories
+from spellwarden_scan.deadline import Deadline
 
 from spellwarden_cli import clients, net
 
@@ -29,27 +33,33 @@ FEED_URL = "https://dash.spellwarden.ai/api/public/advisories"
 INDEX_BYTES = 8 * 2**20
 INDEX_ENTRIES = 5000
 REQUEST_SECONDS = 10.0
-PHASE_SECONDS = 120.0
+PHASE_SECONDS = 30.0
 PARALLEL = 4
 CACHE_SECONDS = 6 * 3600
 _HEADER_MAX = 1024  # bytes of a cache file's first line
-_MODIFIED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{5,16}(?:Z|[+-][0-9]{2}:[0-9]{2})")
 
 
 @dataclass
 class Feed:
-    """What the feed gave: the advisories read, the ids it calls withdrawn, and one reason per kind of failure."""
+    """What the feed gave: the advisories read, the ids that are withdrawn, the ids whose index entry and record disagree on a
+    withdrawal, one reason per kind of failure, how many records were read, how many of them from the cache, and when the list
+    was fetched (seconds of `NOW`, None when no list was read), and whether it came from the cache."""
     advisories: list[advisories.Advisory] = field(default_factory=list)
     withdrawn: set[str] = field(default_factory=set)
+    disagree: list[str] = field(default_factory=list)
     shortfalls: list[str] = field(default_factory=list)
+    read: int = 0
+    cached: int = 0
+    listed_at: float | None = None
+    list_cached: bool = False
 
 
-def _make_fetcher(on_event: Callable[[str, dict], None] | None) -> net.Fetcher:
-    return net.Fetcher(timeout=REQUEST_SECONDS, on_event=on_event)
+def _make_fetcher(on_event: Callable[[str, dict], None] | None, seconds: float) -> net.Fetcher:
+    return net.Fetcher(timeout=seconds, on_event=on_event)
 
 
-# Seams the tests replace: the fetcher, the clock of the limit and the clock of the cache.
-FETCHER: Callable[[Callable[[str, dict], None] | None], object] = _make_fetcher
+# Seams the tests replace: the fetcher of one request, the clock of the limit and the clock of the cache.
+FETCHER: Callable[[Callable[[str, dict], None] | None, float], Any] = _make_fetcher
 CLOCK: Callable[[], float] = time.monotonic
 NOW: Callable[[], float] = time.time
 
@@ -69,14 +79,14 @@ def cache_directory(sys_platform: str, env: Mapping[str, str], home: str) -> str
 
 # --- the cache ----------------------------------------------------------------------------------------------------------
 
-def _cached(directory: str | None, name: str, limit: int, modified: str | None) -> bytes | None:
-    """The answer kept as `name`, or None when it is absent, over `limit`, older than `CACHE_SECONDS`, dated in the future or of
-    another `modified`."""
+def _cached(directory: str | None, name: str, limit: int, modified: str | None) -> tuple[bytes, int] | None:
+    """The answer kept as `name` and when it was fetched, or None when it is absent, a link, over `limit`, older than
+    `CACHE_SECONDS`, dated in the future or of another `modified`."""
     if directory is None:
         return None
     path = os.path.join(directory, name)
     try:
-        if not os.path.isfile(path):  # never a pipe or a device
+        if not stat.S_ISREG(os.lstat(path).st_mode):  # never a link, a pipe or a device
             return None
         with open(path, "rb") as handle:
             data = handle.read(_HEADER_MAX + limit + 1)
@@ -89,7 +99,7 @@ def _cached(directory: str | None, name: str, limit: int, modified: str | None) 
     fetched = header.get("fetched_at")
     if isinstance(fetched, bool) or not isinstance(fetched, int) or not 0 <= NOW() - fetched < CACHE_SECONDS:
         return None
-    return body
+    return body, fetched
 
 
 def _store(directory: str | None, name: str, body: bytes, modified: str | None) -> None:
@@ -117,10 +127,33 @@ class _Failed(Exception):
     """One answer that could not be used; the message is the reason, in this module's own words."""
 
 
-def _get(fetcher, name: str, limit: int) -> bytes:
+class _Limit:
+    """The time the whole reading may take: `PHASE_SECONDS` from the start, and never past the scan's own deadline."""
+
+    def __init__(self, scan: Deadline | None) -> None:
+        self._stop = CLOCK() + PHASE_SECONDS
+        self._scan = scan
+
+    def left(self) -> float:
+        own = self._stop - CLOCK()
+        return own if self._scan is None else min(own, self._scan.at - self._scan.clock())
+
+    def reason(self) -> str:
+        if self._scan is not None and self._scan.expired():
+            return "the scan's time limit was reached"
+        return f"the limit of {PHASE_SECONDS:.0f} seconds was reached"
+
+
+def _get(limit: _Limit, on_event, name: str, most: int) -> bytes:
+    left = limit.left()
+    if left <= 0:
+        raise _Failed(limit.reason())
     try:
-        response = fetcher.get(f"{FEED_URL}/{name}", max_bytes=limit, accept="application/json", redirects=0)
+        response = FETCHER(on_event, min(REQUEST_SECONDS, left)).get(f"{FEED_URL}/{name}", max_bytes=most,
+                                                                     accept="application/json", redirects=0)
     except net.FetchError as error:
+        if limit.left() <= 0:
+            raise _Failed(limit.reason()) from None
         raise _Failed("the feed sent more than the scanner reads" if error.code == "too_large"
                       else f"the feed could not be reached ({error.code})") from None
     if response.status != 200:
@@ -131,7 +164,7 @@ def _get(fetcher, name: str, limit: int) -> bytes:
 @dataclass(frozen=True)
 class _Index:
     published: tuple[tuple[str, str], ...]  # `(id, modified)`, newest first
-    withdrawn: frozenset[str]
+    withdrawn: tuple[tuple[str, str], ...]
     unread: int  # entries that are not advisories
     left_out: int  # entries past `INDEX_ENTRIES`, or that the feed says it left out
 
@@ -145,105 +178,161 @@ def _read_index(body: bytes) -> _Index:
     if not isinstance(listed, list):
         raise _Failed("the feed's index does not have the documented shape")
     published: dict[str, str] = {}
-    withdrawn: set[str] = set()
+    withdrawn: dict[str, str] = {}
     unread = 0
     for entry in listed[:INDEX_ENTRIES]:
         identifier, state, modified = ((entry.get("id"), entry.get("state"), entry.get("modified")) if isinstance(entry, dict)
                                        else (None, None, None))
         if (not isinstance(identifier, str) or advisories.ID_RE.fullmatch(identifier) is None
                 or identifier.startswith(advisories.TEST_YEAR) or state not in ("published", "withdrawn")
-                or not isinstance(modified, str) or _MODIFIED.fullmatch(modified) is None):
+                or not advisories.timestamp(modified)):
             unread += 1
         elif state == "withdrawn":
-            withdrawn.add(identifier)
+            withdrawn[identifier] = modified
         else:
             published[identifier] = modified
     said = document.get("left_out")
     more = said if isinstance(said, int) and not isinstance(said, bool) and 0 < said < 10**9 else 0
-    newest = sorted(sorted(published.items()), key=lambda pair: pair[1], reverse=True)
-    return _Index(tuple(newest), frozenset(withdrawn - published.keys()), unread, max(0, len(listed) - INDEX_ENTRIES) + more)
+    gone = {identifier: modified for identifier, modified in withdrawn.items() if identifier not in published}
+    newest, last = (tuple(sorted(sorted(rows.items()), key=lambda pair: pair[1], reverse=True)) for rows in (published, gone))
+    return _Index(newest, last, unread, max(0, len(listed) - INDEX_ENTRIES) + more)
 
 
-def _index(fetcher, cache: str | None) -> _Index:
-    body = _cached(cache, "index.json", INDEX_BYTES, None)
-    if body is not None:
+def _index(limit: _Limit, on_event, cache: str | None) -> tuple[_Index, float, bool]:
+    """The index, when it was fetched, and whether the cache held it."""
+    kept = _cached(cache, "index.json", INDEX_BYTES, None)
+    if kept is not None:
         try:
-            return _read_index(body)
+            return _read_index(kept[0]), kept[1], True
         except _Failed:
             pass  # a cache file that does not read is fetched again
-    body = _get(fetcher, "index.json", INDEX_BYTES)
+    body = _get(limit, on_event, "index.json", INDEX_BYTES)
     index = _read_index(body)
     _store(cache, "index.json", body, None)
-    return index
+    return index, NOW(), False
 
 
-def _record(fetcher, identifier: str, modified: str, cache: str | None) -> advisories.FeedRecord:
+def _record(limit: _Limit, on_event, identifier: str, modified: str, cache: str | None) -> tuple[advisories.FeedRecord, bool]:
+    """The record of one advisory, and whether the cache held it."""
     name = f"{identifier}.json"  # an id of `ID_RE`: a plain file name on every system
-    body = _cached(cache, name, advisories.RECORD_MAX, modified)
-    if body is not None:
+    kept = _cached(cache, name, advisories.RECORD_MAX, modified)
+    if kept is not None:
         try:
-            return advisories.read_record(body, expected=identifier)
+            return advisories.read_record(kept[0], expected=identifier), True
         except advisories.AdvisoryRefused:
             pass
-    body = _get(fetcher, name, advisories.RECORD_MAX)
+    body = _get(limit, on_event, name, advisories.RECORD_MAX)
     try:
         record = advisories.read_record(body, expected=identifier)
     except advisories.AdvisoryRefused as refused:
         raise _Failed(str(refused)) from None  # a fixed text: it quotes nothing of the record
     _store(cache, name, body, modified)
-    return record
+    return record, False
 
 
-def fetch(*, cache: str | None = None, on_event: Callable[[str, dict], None] | None = None) -> Feed:
-    """The feed, as far as it could be read. Never raises."""
-    feed = Feed()
+def _tried(read: Callable[[], Any]) -> tuple[Any, str | None]:
+    """`(what read() gives, None)` or `(None, the reason it gave nothing)`."""
     try:
-        _fetch(cache, on_event, feed)
+        return read(), None
     except _Failed as failed:
-        feed.shortfalls.append(str(failed))
+        return None, str(failed)
     except Exception as error:  # noqa: BLE001 -- a remote party's failure is a notice, whatever it was
-        feed.shortfalls.append(f"the lookup stopped ({type(error).__name__})")
+        return None, f"the lookup stopped ({type(error).__name__})"
+
+
+class _Jobs:
+    """`read(job)` for each job, `PARALLEL` at a time, in threads that are left behind when the limit is reached: a thread that
+    waits for an answer, or for the address of a name, cannot be stopped, and what it still gives is not used."""
+
+    def __init__(self, jobs: list, read: Callable[[Any], Any]) -> None:
+        self._read = read
+        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
+        for job in jobs:
+            self._jobs.put(job)
+        self._lock = threading.Lock()
+        self._done: list[tuple[Any, Any, str | None]] = []
+        self._closed = False
+        self._finished = threading.Event()
+        self._count = len(jobs)
+        if not jobs:
+            self._finished.set()
+
+    def _work(self) -> None:
+        while True:
+            try:
+                job = self._jobs.get_nowait()
+            except queue.Empty:
+                return
+            answer, reason = _tried(lambda job=job: self._read(job))
+            with self._lock:
+                if self._closed:
+                    return
+                self._done.append((job, answer, reason))
+                if len(self._done) == self._count:
+                    self._finished.set()
+
+    def run(self, seconds: float) -> list[tuple[Any, Any, str | None]]:
+        """`(job, answer, reason)` of each job that ended within `seconds`."""
+        for _ in range(min(PARALLEL, self._count)):
+            threading.Thread(target=self._work, name="advisories", daemon=True).start()
+        self._finished.wait(max(0.0, seconds))
+        with self._lock:
+            self._closed = True
+            return list(self._done)
+
+
+def fetch(*, cache: str | None = None, on_event: Callable[[str, dict], None] | None = None,
+          deadline: Deadline | None = None) -> Feed:
+    """The feed, as far as it could be read in the time there is. Never raises."""
+    feed = Feed()
+    ended = threading.Event()
+
+    def event(name: str, fields: dict) -> None:
+        if on_event is not None and not ended.is_set():  # nothing is said for a request the scan no longer waits for
+            on_event(name, fields)
+
+    _answer, reason = _tried(lambda: _fetch(cache, event, _Limit(deadline), feed))
+    ended.set()
+    if reason is not None:
+        feed.shortfalls.append(reason)
     return feed
 
 
-def _fetch(cache: str | None, on_event, feed: Feed) -> None:
-    fetcher = FETCHER(on_event)
-    deadline = CLOCK() + PHASE_SECONDS
-    index = _index(fetcher, cache)
-    feed.withdrawn |= index.withdrawn
-    lock = threading.Lock()
+def _fetch(cache: str | None, on_event, limit: _Limit, feed: Feed) -> None:
+    first = _Jobs([None], lambda _job: _index(limit, on_event, cache)).run(limit.left())
+    if not first:
+        raise _Failed(limit.reason())
+    (_job, found, reason), = first
+    if found is None:
+        raise _Failed(reason)
+    index, feed.listed_at, feed.list_cached = found
+    said = dict(index.withdrawn)
+    wanted = [*index.published, *index.withdrawn]
+    answers = _Jobs(wanted, lambda pair: _record(limit, on_event, *pair, cache)).run(limit.left())
     failed: dict[str, int] = {}
-    records: list[advisories.FeedRecord] = []
-
-    def read(pair: tuple[str, str]) -> None:
-        record = reason = None
-        if CLOCK() >= deadline:
-            reason = f"the limit of {PHASE_SECONDS:.0f} seconds was reached"
-        else:
-            try:
-                record = _record(fetcher, *pair, cache)
-            except _Failed as error:
-                reason = str(error)
-            except Exception as error:  # noqa: BLE001 -- one record's failure never loses the others
-                reason = f"the lookup stopped ({type(error).__name__})"
-        with lock:
-            if record is not None:
-                records.append(record)
-            else:
-                failed[reason] = failed.get(reason, 0) + 1
-
-    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-        list(pool.map(read, index.published))
-    for record in sorted(records, key=lambda record: record.id):
+    partly = 0
+    for (identifier, _modified), answer, reason in sorted(answers, key=lambda row: row[0]):
+        if answer is None:
+            failed[reason] = failed.get(reason, 0) + 1
+            continue
+        record, cached = answer
+        feed.read += 1
+        feed.cached += cached
+        partly += bool(record.unread)
+        if (record.advisory is None) is not (identifier in said):
+            feed.disagree.append(identifier)
         if record.advisory is None:
-            feed.withdrawn.add(record.id)
+            feed.withdrawn.add(identifier)
         else:
             feed.advisories.append(record.advisory)
-    total = len(index.published)
-    feed.shortfalls.extend(f"{count} of {total} could not be read: {reason}" for reason, count in sorted(failed.items()))
-    partly = sum(1 for record in records if record.unread)
+            said.pop(identifier, None)
+    feed.withdrawn |= said.keys()
+    if len(answers) < len(wanted):
+        reason = limit.reason()
+        failed[reason] = failed.get(reason, 0) + len(wanted) - len(answers)
+    feed.shortfalls.extend(f"{count} of {len(wanted)} could not be read: {reason}" for reason, count in sorted(failed.items()))
     if partly:
-        feed.shortfalls.append(f"{partly} of {total} list content of a kind this version does not know")
+        feed.shortfalls.append(f"{partly} of {len(wanted)} list content of a kind this version does not know")
     if index.unread:
         feed.shortfalls.append(f"{index.unread} entries of the index are not advisories this version reads")
     if index.left_out:
