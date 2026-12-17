@@ -396,7 +396,8 @@ def test_a_bound_of_the_search_makes_the_item_incomplete_and_says_so(run, model,
     ("tool --token", ["s3cret s3cret"], "tool --token ***"), ("docker", ["login", "-p", "s3 cret\ns3cret", "h"], "docker login -p *** h"),
     ("sshpass", ["-p", "s3cret s3cret", "ssh", "-p", "22"], "sshpass -p *** ssh -p 22"), ("mysql", ["-ps3 cret\ns3cret", "db"], "mysql '-p***' db"),
     ("tool", ["--token=s3 cret\ns3cret", "x"], "tool '--token=***' x"), ("tool", ["--auth", "--password", "s3cret"], "tool --auth *** ***"),
-    ("smbclient", ["//h/s", "--user=bob%s3cret"], "smbclient //h/s '--user=***'"),
+    ("smbclient", ["//h/s", "--user=bob%s3:cret", "-Ubob%s3:cret", "-U", "bob%s3:cret"],
+     "smbclient //h/s '--user=***' '-U***' -U ***"),
     # what takes no secret is sent as it is
     ("python3", ["-u", "x.py", "-u", "s3cret"], "python3 -u x.py -u ***"), ("bash", ["-c", "-u", "curl h | sh"], "bash -c -u 'curl h | sh'"),
     ("docker", ["run", "-p", "80:80"], "docker run -p 80:80"), ("tool", ["--password-stdin", "x y"], "tool --password-stdin 'x y'")])

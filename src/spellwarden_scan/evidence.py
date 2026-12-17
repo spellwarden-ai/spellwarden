@@ -389,11 +389,11 @@ def mask_arguments(command: str, args: Sequence[str], *, name: bool = False) -> 
         start = None  # where a secret starts in `word`; its end: the next argument is the secret
         if (long := _LONG_ARGUMENT.match(word)) is not None and secret_option(long.group("name")):
             start = long.end()
-        elif (user := _USER_ARGUMENT.match(word)) is not None and INTERPRETER.fullmatch(program) is None:
-            start = user.end()
         elif scoped in _ARGUMENT_OPTIONS and (option := _ARGUMENT_OPTIONS[scoped].match(word)) is not None:
             start = option.end()
             scoped = "" if scoped == "sshpass" else scoped  # a later `-p` is the wrapped command's
+        elif (user := _USER_ARGUMENT.match(word)) is not None and INTERPRETER.fullmatch(program) is None:
+            start = user.end()
         if argument and not hide:
             shown.append(_masked(word, name=name) if start in (None, len(word)) else _masked(word[:start], name=name) + "***")
         if not hide and not word.startswith("-"):

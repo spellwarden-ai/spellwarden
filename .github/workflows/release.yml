@@ -400,8 +400,8 @@ jobs:
     # version stop the release (owner decision idea:Q3). Linux and Windows, as `benchmarks/README.md` promises.
     name: rule benchmark on ${{ matrix.os }}
     needs: build
-    # About twice the slower of the two (Windows, 19 and 29 minutes in two runs) since 1.36.0, which scans with one process per CPU and reads
-    # each skill once for its two readings. Before: more than 60 minutes on Windows, against a limit of 90.
+    # About twice the slower of the two (Windows, 19 and 29 minutes in two runs) since 1.36.0, which scans with one process
+    # per CPU and reads each skill once for its two readings. Before: more than 60 minutes on Windows, against a limit of 90.
     timeout-minutes: 60
     strategy:
       fail-fast: false
