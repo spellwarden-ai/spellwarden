@@ -7,7 +7,7 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan import advisories as engine
 from spellwarden_scan.launchwords import word_packages
 from spellwarden_cli import advisories, advisories_live, baseline
-from spellwarden_cli.report import NOTICE_CODES
+from spellwarden_cli.report import ADVISORY_NOTICES, NOTICE_CODES
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -27,8 +27,9 @@ def test_the_section_names_the_rule_the_options_the_notices_and_the_feed():
                    "--repo URL --commit SHA", "spellwarden hash PATH", advisories_live.FEED_URL, "CC BY 4.0",
                    f"at most {advisories.MAX_FINDINGS:,} matches"):
         assert needle.lower() in text.lower(), needle
-    for code in ("advisory_withdrawn", "advisory_findings_not_uploaded", "findings_truncated"):
+    for code in (*ADVISORY_NOTICES, "advisory_findings_not_uploaded"):
         assert code in NOTICE_CODES and f"`{code}`" in text, code
+    assert all(f"`{variable}`" in text for variable in ("CI_PROJECT_DIR", "GITHUB_WORKSPACE"))
     assert all(host in text for host in engine.HOSTS)
 
 
@@ -51,7 +52,7 @@ def test_the_limits_and_the_baseline_period_are_the_codes():
     line = next(line for line in limits.splitlines() if line.startswith("- **What the advisory feed sends**"))
     for number in (f"{advisories_live.INDEX_BYTES // 2**20} MiB", f"{advisories_live.INDEX_ENTRIES:,} advisories",
                    f"{engine.RECORD_MAX // 1024} KiB", f"{advisories_live.REQUEST_SECONDS:.0f} seconds",
-                   f"for {advisories_live.PHASE_SECONDS:.0f}", "`advisories_not_looked_up`"):
+                   f"for {advisories_live.PHASE_SECONDS:.0f}, or for what `--time-limit` leaves", "`advisories_not_looked_up`"):
         assert number in line, number
     assert advisories_live.CACHE_SECONDS == 6 * 3600 and "kept for six hours" in section()
     assert "accepts it for at most 30 days" in section() and baseline.ADVISORY_PREFIX == "SW-ADV-"

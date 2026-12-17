@@ -22,7 +22,7 @@
     "advisories": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Needs scanner 1.37.0 or later; older scanners refuse the file. live (default false): also read the public Spellwarden advisory feed at dash.spellwarden.ai; nothing about the scan is sent. SPELLWARDEN_ADVISORIES_LIVE and --advisories-live or --no-advisories-live override it; on a pull or merge request it is read from the base revision, like every key.",
+      "description": "Needs scanner 1.37.0 or later; older scanners refuse the file. live (default false): also read the public Spellwarden advisory feed at dash.spellwarden.ai; nothing about the scan is sent. SPELLWARDEN_ADVISORIES_LIVE and --advisories-live or --no-advisories-live override it, and an explicit off wins over an on; on a pull or merge request it is read from the base revision, like every key.",
       "properties": {"live": {"type": "boolean"}}
     },
     "telemetry": {"type": "boolean"},
