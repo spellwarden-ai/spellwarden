@@ -276,23 +276,27 @@ def test_rules_found_per_category():
 MSB_TEST_SET = "7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f"
 
 
-def test_claude_sonnet_5_5_is_the_measured_model_and_every_other_model_is_unmeasured():
+def test_the_two_measured_models_and_every_other_model_is_unmeasured():
     """P5-2: the rates measured on 2026-12-03 for analyzer version 2 on the MaliciousSkillBench test split (1,384 skills), the
-    headline counting only answers by Claude Sonnet 5.5. The hosted Bedrock id and the plain name resolve to it; every other
-    model keeps the label "Unmeasured model"."""
+    headline counting only answers by Claude Sonnet 5.5. The hosted Bedrock id and the plain name resolve to it. P6-7: the README's
+    local model, measured on 2026-12-17 on the same set. Every other model keeps the label "Unmeasured model"."""
     assert analyzer.MEASURED_MODELS == {"claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5", "aliases": [], "detection_rate": 508 / 839, "false_positive_rate": 40 / 545,
-        "held_out_size": 1384, "measured_on": "2026-12-03", "set": MSB_TEST_SET}}
+        "held_out_size": 1384, "measured_on": "2026-12-03", "set": MSB_TEST_SET}, "gpt-oss-20b": {
+        "name": "gpt-oss-20b", "aliases": ["gpt-oss-20b-64k", "gpt-oss:20b"], "detection_rate": 232 / 839,
+        "false_positive_rate": 52 / 545, "held_out_size": 1384, "measured_on": "2026-12-17", "set": MSB_TEST_SET}}
     assert all(tuple(entry) == analyzer.MEASURED_ENTRY_KEYS for entry in analyzer.MEASURED_MODELS.values())
     assert analyzer.ANALYZER_VERSION == "2"  # the rates hold for this version only
     for name in ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"):
         assert analyzer.is_measured(name) == "claude-sonnet-5-5", name
         assert analyzer.measured_label(name) is None, name
-    for name in ("claude-sonnet-5", "claude-opus-5-5", "gpt-x", "eu.anthropic.claude-haiku-4-5", "Claude-Sonnet-5-5",
+    for name in ("gpt-oss-20b", "gpt-oss-20b-64k", "gpt-oss:20b"):
+        assert analyzer.is_measured(name) == "gpt-oss-20b" and analyzer.measured_label(name) is None, name
+    for name in ("gpt-oss", "gpt-oss:120b", "gpt-oss-64k", "claude-sonnet-5", "claude-opus-5-5", "gpt-x", "eu.anthropic.claude-haiku-4-5", "Claude-Sonnet-5-5",
                  "us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5-preview"):
         assert analyzer.is_measured(name) is None, name
         assert analyzer.measured_label(name) == ("Unmeasured model: the published detection rates were measured on Claude "
-                                                 f"Sonnet 5.5, not on {name}.")
+                                                 f"Sonnet 5.5 and gpt-oss-20b, not on {name}.")
 
 
 def test_is_measured_reads_aliases_and_says_when_nothing_is_measured(monkeypatch):

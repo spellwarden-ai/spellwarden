@@ -96,7 +96,7 @@ def test_the_last_command_runs_with_an_answer_shaped_as_ollama_s(run_cli, make_r
                      "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 1561, "completion_tokens": 700, "total_tokens": 2261}})])
     (entry,) = scan_as_written(run_cli, make_repo, tmp_path, monkeypatch, server)["analysis"]
-    assert (entry["item"], entry["status"], entry["model"], entry["measured"]) == (MCP_ITEM, "analyzed", "gpt-oss-20b-64k", False)
+    assert (entry["item"], entry["status"], entry["model"], entry["measured"]) == (MCP_ITEM, "analyzed", "gpt-oss-20b-64k", False)  # not a skill
     path, headers, body = server.requests[0]
     assert path == "/v1/chat/completions" and "authorization" not in headers
     assert (body["model"], body["temperature"], body["max_tokens"]) == ("gpt-oss-20b-64k", 0, 4096)

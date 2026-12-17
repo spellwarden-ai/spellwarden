@@ -50,8 +50,9 @@ def test_the_section_states_the_flags_the_key_and_the_rules():
 def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditions():
     """P5-2: the bullet gives the headline of `analyzer.MEASURED_MODELS` (only answers by the measured model count) with its
     counts and intervals; the table beside it gives the two other figures, the rules on the same set and the conditions."""
-    (key, entry), = analyzer.MEASURED_MODELS.items()
-    assert key == "claude-sonnet-5-5" and entry["held_out_size"] == 1384
+    assert list(analyzer.MEASURED_MODELS) == ["claude-sonnet-5-5", "gpt-oss-20b"]
+    entry, local = analyzer.MEASURED_MODELS.values()
+    assert entry["held_out_size"] == local["held_out_size"] == 1384 and entry["set"] == local["set"]
     text = section("### Model-assisted analyzer: `--analyze`")
     flat = " ".join(text.split())
     bullet = text[text.index("- **Measured rates.**"):].split("\n", 1)[0]
@@ -62,7 +63,12 @@ def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditi
                    "`measured: true`"):
         assert needle in bullet, needle
     rows = {line.split(" | ")[0].lstrip("| "): line for line in text.splitlines() if line.startswith("| ") and "%" in line}
-    assert len(rows) == 4
+    assert len(rows) == 6
+    both = (f"{100 * local['detection_rate']:.1f}% (232 of 839; 24.7% to 30.8%)", f"{100 * local['false_positive_rate']:.1f}% (52 of 545; 7.3% to 12.3%)")
+    assert " | ".join(both) in rows["gpt-oss-20b on a local machine"]
+    assert f"detection {both[0]}, false positives {both[1]}, so it misses most malicious skills" in bullet
+    assert "21.9% (184 of 839; 19.3% to 24.9%) | 8.3% (45 of 545; 6.2% to 10.9%)" in rows[
+        "gpt-oss-20b without the retry: a skill asked once more counts as not found"]
     assert "60.5% (508 of 839; 57.2% to 63.8%) | 7.3% (40 of 545; 5.4% to 9.8%)" in rows[
         "Claude Sonnet 5.5 only: answers by another model count as not found (the published rates)"]
     assert "67.7% (568 of 839; 64.5% to 70.8%)" in rows["As run: every answer counted, whichever model wrote it"]

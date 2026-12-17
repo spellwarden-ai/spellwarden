@@ -456,6 +456,6 @@ def test_a_result_of_the_measured_model_is_marked_measured_and_carries_no_label(
         assert "Unmeasured model" not in notices[-1].message, model
     (entry,), notices, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), Scripted(good))
     assert (entry["measured"], entry["measured_on"]) == (False, None)
-    assert "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5, not on test-model." in (
+    assert "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5 and gpt-oss-20b, not on test-model." in (
         notices[-1].message)
 

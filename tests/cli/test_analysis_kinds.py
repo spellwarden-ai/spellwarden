@@ -321,8 +321,8 @@ def test_the_notice_of_a_repository_with_skills_only_is_the_one_of_1_35_0(run, m
     _, reports, _ = run(model(), files=only)
     (notice,) = [n["message"] for n in json.loads(reports["json"])["notices"] if n["code"] == "model_assisted"]
     assert notice == ("Model-assisted analyzer (test-model): 1 of 1 skills analysed, 0 categories with an issue. Advisory: its verdicts "
-                      "never change the exit code. Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5, "
-                      f"not on test-model. Guide: {analysis.ANALYZER_GUIDE_URL}")
+                      "never change the exit code. Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5 "
+                      f"and gpt-oss-20b, not on test-model. Guide: {analysis.ANALYZER_GUIDE_URL}")
 
 
 def test_the_cache_holds_each_kind_under_its_own_version(run, model, tmp_path):

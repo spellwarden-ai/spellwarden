@@ -126,11 +126,13 @@ MEASURED_MODELS: dict[str, dict] = {
     "claude-sonnet-5-5": {"name": "Claude Sonnet 5.5", "aliases": [], "detection_rate": 508 / 839,
                           "false_positive_rate": 40 / 545, "held_out_size": 1384, "measured_on": "2026-12-03",
                           "set": "7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f"},
+    # P6-7: the README's local recipe, measured 2026-12-17 on the same set through Ollama's endpoint, with the recipe's window.
+    "gpt-oss-20b": {"name": "gpt-oss-20b", "aliases": ["gpt-oss-20b-64k", "gpt-oss:20b"], "detection_rate": 232 / 839,
+                    "false_positive_rate": 52 / 545, "held_out_size": 1384, "measured_on": "2026-12-17",
+                    "set": "7296e82e8a239fc69357a69bd80825b937535e91caec4aaa5ec7715d5245770f"},
 }
 # The members of a `MEASURED_MODELS` entry, which `scripts/measure_analyzer.py` writes into its summary (spec 11.6).
 MEASURED_ENTRY_KEYS = ("name", "aliases", "detection_rate", "false_positive_rate", "held_out_size", "measured_on", "set")
-# P6-7, for the release that publishes the rates of the README's local recipe: the entry of `gpt-oss:20b` goes into
-# `MEASURED_MODELS` above, with the recipe's variant (`gpt-oss-20b-64k`) and the name the measurement asked for as aliases.
 _BEDROCK_PREFIX = "eu.anthropic."
 # P6-7: the kinds of agent content beside a skill, and the version of each one's request. A kind's version moves alone when its
 # words change. The rates of `MEASURED_MODELS` were measured on skills, so no result of these kinds is ever a measured one.
