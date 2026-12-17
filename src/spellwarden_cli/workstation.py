@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from spellwarden_scan import RULES_VERSION, RuleSet, __version__
 
 from spellwarden_cli import api, clients
-from spellwarden_cli.report import LockState, Notice, Report
+from spellwarden_cli.report import ADVISORY_NOTICES, LockState, Notice, Report
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
 from spellwarden_cli.statedir import state_directory  # noqa: F401  (moved in 1.34.0; the guard reads it without this module)
@@ -142,6 +142,8 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
     against its own copy of the list; `reviewed: false` when the list was turned off."""
     from spellwarden_scan import reviewed as reviewed_lines
 
+    # 1.37.0: what the advisory check says of itself stays on the machine, like its findings
+    notices = tuple(notice for notice in report.notices if notice.code not in ADVISORY_NOTICES)
     numbers = {item.path: index for index, item in enumerate(report.items, start=1)}
     items = []
     for item in report.items:
@@ -182,8 +184,8 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
         "clients": [{"client": entry["client"], "found": entry["found"], "roots": list(entry["roots"])[:ROOTS_MAX],
                      "roots_total": len(entry["roots"])} for entry in report.clients or ()],
         "items": items, "findings": findings,
-        "errors": _listed(report.errors), "notices": _listed(report.notices),
-        "errors_total": len(report.errors), "notices_total": len(report.notices),
+        "errors": _listed(report.errors), "notices": _listed(notices),
+        "errors_total": len(report.errors), "notices_total": len(notices),
     }
     if not reviewed:
         document["reviewed"] = False

@@ -10,8 +10,10 @@ from conftest import CHECK_PATH, POLICY_PATH, SCANS_PATH, admit_all, policy_answ
 from test_advisories_scan import FIRST, by_hash, folder_hash, use
 from test_connected_upload import env_of, uploaded
 
-from spellwarden_cli import osv_hosted
+from spellwarden_cli import connected, osv_hosted
+from spellwarden_cli.report import ADVISORY_NOTICES
 
+LIMITS = {"upload_max_bytes": 4 * 2**20, "upload_max_findings": 2000, "upload_max_items": 2000, "upload_max_probes": 200}
 NOTICE = "advisory_findings_not_uploaded"
 
 
@@ -66,3 +68,36 @@ def test_without_a_match_nothing_is_said(make_repo, run_cli, tmp_path, api_doubl
 @pytest.mark.parametrize("value, taken", [(True, True), (False, False), ("true", False), (1, False), ([True], False), (None, False)])
 def test_only_the_boolean_true_is_the_capability(value, taken):
     assert osv_hosted.revision_1_34({"advisory_findings": value}).advisory_findings is taken
+
+
+# --- the notices and the cut ---------------------------------------------------------------------------------------------
+
+def said(code: str) -> dict:
+    return {"code": code, "path": "", "message": f"{FIRST} is named here"}
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_the_notices_of_the_check_name_no_advisory_to_a_service_that_takes_none(taken):
+    own = [said(code) for code in (*ADVISORY_NOTICES, NOTICE, "uploaded")]
+    report = {"findings": [], "items": [], "probes": [], "notices": own, "errors": []}
+    body, dropped, cut = connected.reduce_report(report, LIMITS, advisory_findings=taken)
+    assert codes(body) == ([*ADVISORY_NOTICES] if taken else []) + [NOTICE, "uploaded"] and (dropped, cut) == (0, [])
+
+
+def rows(rule: str, severity: str, count: int) -> list[dict]:
+    return [{"rule_id": rule, "severity": severity, "title": f"{rule} {n}", "evidence": "x" * 200, "fingerprint": f"{n:064d}"}
+            for n in range(count)]
+
+
+def test_advisory_findings_give_way_first_and_never_cause_a_cut_of_the_others():
+    """The service reads a cut of the findings as unread content, and the feed must not cause one."""
+    report = {"findings": [*rows("SW-ADV-001", "critical", 30), *rows("SW-SKL-001", "low", 8)], "items": [{"path": "a"}], "probes": [],
+              "notices": [], "errors": []}
+    body, dropped, cut = connected.reduce_report(report, {**LIMITS, "upload_max_findings": 10}, advisory_findings=True)
+    assert [ids(body).count(rule) for rule in ("SW-ADV-001", "SW-SKL-001")] == [2, 8] and (dropped, cut) == (0, [])
+    assert [n["message"] for n in body["notices"]] == ["28 advisory findings were not uploaded: the report was too large"]
+    assert codes(body) == ["advisory_findings_truncated"] and "upload_truncated" not in body
+    body, dropped, cut = connected.reduce_report(report, {**LIMITS, "upload_max_bytes": 6000}, advisory_findings=True)
+    assert ids(body).count("SW-SKL-001") == 8 and body["items"] and 0 < ids(body).count("SW-ADV-001") < 30 and (dropped, cut) == (0, [])
+    body, dropped, cut = connected.reduce_report(report, {**LIMITS, "upload_max_findings": 5}, advisory_findings=True)
+    assert ids(body) == ["SW-SKL-001"] * 5 and (dropped, cut) == (3, ["findings"])

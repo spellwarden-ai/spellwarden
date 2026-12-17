@@ -36,7 +36,7 @@ from spellwarden_scan.evidence import mask_credentials
 from spellwarden_cli import api, ci, discover, escape, lockread, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
-from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, to_json_dict
+from spellwarden_cli.report import ADVISORY_NOTICES, Notice, ProbeReport, Report, ReportFinding, to_json_dict
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings
 
@@ -990,6 +990,19 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
     return entries[:PINS_MAX], len(entries) + too_long
 
 
+def _keep_advisory(report: dict, count: int) -> int:
+    """Leaves the first `count` SW-ADV findings of the body, and every other one; returns `count`."""
+    left, kept = count, []
+    for finding in report["findings"]:
+        if finding["rule_id"].startswith(ADVISORY_PREFIX):
+            if not left:
+                continue
+            left -= 1
+        kept.append(finding)
+    report["findings"] = kept
+    return count
+
+
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
                   advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
@@ -1005,7 +1018,10 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     `ci_policy.dependency_findings`; only then are the SW-DEP findings (with their `advisory`) and the `dependencies` block kept.
     `pins` is `lock_pins`' answer: None leaves `connected.pins` out; entries are written as `connected.pins`, and a list cut at
     `PINS_MAX` or over the byte budget names `pins` in `upload_truncated_fields` (the server then changes no pin).
-    1.37.0: `advisory_findings` is `ci_policy.advisory_findings`; only then are the SW-ADV findings kept."""
+    1.37.0: `advisory_findings` is `ci_policy.advisory_findings`; only then are the SW-ADV findings and the notices of the
+    advisory check kept (`advisory_findings_not_uploaded` always is: it names no advisory). They give way before anything else is
+    cut, and the notice `advisory_findings_truncated` counts them: the feed never causes a cut that the server reads as
+    unread content."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
@@ -1030,7 +1046,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
         report["agents"] = [{name: agent.get(name) for name in AGENT_FIELDS} for agent in report_dict["agents"]]
     else:
         report.pop("agents", None)
-    report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES])
+    report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
+                                  and (advisory_findings or notice["code"] not in ADVISORY_NOTICES)])
     report["errors"] = _entries(report_dict["errors"])
     if report_dict.get("connected") is not None:
         block = {key: _clip(value) for key, value in report_dict["connected"].items() if key != "upload"}
@@ -1042,6 +1059,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
             if pins[1] > len(pins[0]):
                 cut.append("pins")
         report["connected"] = block
+    listed = sum(1 for finding in report["findings"] if finding["rule_id"].startswith(ADVISORY_PREFIX))
+    room = limits["upload_max_findings"] - (len(report["findings"]) - listed)
+    kept = _keep_advisory(report, min(listed, max(0, room)))
     before = len(report["findings"])
     _cap(report, "findings", limits["upload_max_findings"], cut)
     _cap(report, "items", limits["upload_max_items"], cut)
@@ -1055,6 +1075,13 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
         body = report if envelope is None else {**envelope, "report": report}
         return len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
 
+    while kept and size() > limits["upload_max_bytes"]:
+        before -= kept - kept // 2
+        kept = _keep_advisory(report, kept // 2)
+    if kept < listed:
+        report["notices"].append(Notice("advisory_findings_truncated", "", f"{listed - kept} advisory findings were not "
+                                        "uploaded: the report was too large").to_dict())
+        _cap(report, "notices", LIST_MAX, cut)
     if size() > limits["upload_max_bytes"] and report.get("connected", {}).get("pins"):  # first: the pins go whole
         report["connected"] = {**report["connected"], "pins": []}
         cut.append("pins")

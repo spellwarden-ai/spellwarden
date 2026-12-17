@@ -94,10 +94,15 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "text_read_with_errors",
                 # 1.34.0 (text reading model spec 5): the hosts the `package_sources` setting accepted for SW-SKL-040
                 "package_sources_accepted",
-                # 1.37.0: the advisory check: the live feed not read in full, no cache used for it, an advisory withdrawn since
-                # this version was released, and the SW-ADV findings the upload leaves out
-                "advisories_not_looked_up", "advisories_cache_unused", "advisory_withdrawn",
-                "advisory_findings_not_uploaded")
+                # 1.37.0: the advisory check: the live feed was read, was not read in full, no cache was used for it, its list and
+                # a record disagree, content that could not be compared, an advisory withdrawn since this version was released,
+                # matches past the limit, and the SW-ADV findings the upload leaves out
+                "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
+                "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded")
+# 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
+# uploaded to a service that does not take advisory findings
+ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
+                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")
 # The notices that say a run continued in free mode after connected mode could not start (O3 spec 6.4); the text and
 # Markdown outputs derive their "unavailable" line from them.
 FREE_MODE_NOTICES = ("connected_fallback", "fork_free_mode", "dependabot_free_mode")
