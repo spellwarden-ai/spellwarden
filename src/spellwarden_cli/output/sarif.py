@@ -232,7 +232,10 @@ def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
 
 
 def render(report: Report) -> str:
-    rules = list(report.rules)
+    # 1.37.0: the rule of the advisory check is described in a file that holds one of its findings, so a file without one is
+    # unchanged
+    matched = any(row.finding.rule_id.startswith("SW-ADV-") for row in report.findings)
+    rules = [rule for rule in report.rules if matched or rule.area != "advisory"]
     index = {rule.id: position for position, rule in enumerate(rules)}
     scopes = instruction_files.scopes(report.items)
     instructions = {entry.path: {"format": entry.format, "scope": escape.message(scopes[entry.path])}

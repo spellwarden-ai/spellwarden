@@ -129,6 +129,8 @@ class SkillPackage:
     # 1.33.0 (owner decision D42): the modification time on disk, whole seconds, of the source of each on-disk cache
     # (`files.source_times`), handed to the engine as `source_times`
     source_times: dict[str, int] = field(default_factory=dict, hash=False)
+    # 1.37.0, set by `scan --user` only: the paths under the skill that its walk did not read, so that it has no package hash
+    left_out: tuple[str, ...] = ()
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""

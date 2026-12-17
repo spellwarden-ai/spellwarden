@@ -21,7 +21,7 @@ from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
-         "reviewed", "package_sources")
+         "reviewed", "package_sources", "advisories")
 _A2A_KEYS = ("cards", "keys", "agents")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -50,6 +50,7 @@ class Flags:
     osv_db: str | None = None  # --osv-db DIR (1.31.0)
     reviewed: bool | None = None  # --reviewed / --no-reviewed (1.32.0, reviewed lines spec 2026-12-07 section 5.5)
     package_sources: tuple[str, ...] | None = None  # --package-source URL, repeatable (1.34.0, engine 1.34.0 spec 5)
+    advisories_live: bool | None = None  # --advisories-live / --no-advisories-live (1.37.0)
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,9 @@ class Settings:
     # `https://host/path-prefix` each: the flag `--package-source` (repeatable), `SPELLWARDEN_PACKAGE_SOURCES` (comma separated),
     # the key `package_sources` (at most 100 entries), the first that is given, then none
     package_sources: tuple[str, ...] = ()
+    # 1.37.0: read the public advisory feed together with the shipped advisories (`--advisories-live`,
+    # `SPELLWARDEN_ADVISORIES_LIVE`, the key `advisories: {live: true}`); off by default
+    advisories_live: bool = False
 
 
 def env_bool(value: str | None) -> bool | None:
@@ -160,13 +164,15 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
     package_sources = _package_sources(flags, env, values)
+    advisories_live = _first(flags.advisories_live, _env_flag(env, "SPELLWARDEN_ADVISORIES_LIVE"),
+                             values.get("advisories", {}).get("live"), False)
     return Settings(include=tuple(values.get("include", ())), exclude=tuple(values.get("exclude", ())),
                     fail_on=fail_on, probe=probe, probe_private=probe_private, telemetry=not telemetry_off,
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
                     osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed,
-                    package_sources=package_sources)
+                    package_sources=package_sources, advisories_live=advisories_live)
 
 
 def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
@@ -354,6 +360,10 @@ def _validate(document: object, name: str) -> dict:
         if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
             raise SettingsError(f"{name}: `package_sources` must be a list of strings")
         _checked_sources(listed, f"{name}: `package_sources`")
+    if "advisories" in document:  # 1.37.0
+        mapping = document["advisories"]
+        if not isinstance(mapping, dict) or set(mapping) - {"live"} or not isinstance(mapping.get("live", False), bool):
+            raise SettingsError(f"{name}: `advisories` must be a mapping with the key `live`, true or false")
     if "connected" in document:
         _validate_connected(document["connected"], name)
     values = dict(document)

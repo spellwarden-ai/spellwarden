@@ -44,7 +44,7 @@ from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import clients, details, instruction_files, userdocs
+from spellwarden_cli import advisories, clients, details, instruction_files, userdocs
 from spellwarden_cli.discover import _DOCUMENT_MESSAGES, Discovery, InstructionFile, Item, SkillPackage
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, source_times, tracked_paths, work_tree_top
 from spellwarden_cli.report import LockState, Notice, Report, ReportFinding
@@ -748,6 +748,7 @@ class _Home:
                                       f"({exc.strerror or type(exc).__name__}); not read, so the scan is incomplete"))
 
         cached: list[tuple[str, str]] = []
+        left_out: list[str] = []  # 1.37.0: what the package hash would not cover
         walked: dict[str, str] = {}  # shown path -> the path the walk reached it by (a link's own path for a linked file)
         for directory, directories, names in os.walk(real, followlinks=False, onerror=unlisted):
             below = clients.relative_to(directory, real) or ""
@@ -764,8 +765,11 @@ class _Home:
                         cached.extend(self.caches(linked, prefix + name + "/"))
                     continue
                 if name in SKIP_DIRS:
+                    if below or name != ".git":  # the top `.git` has no part in a package hash
+                        left_out.append(prefix + name)
                     continue
                 if os.path.islink(os.path.join(directory, name)):
+                    left_out.append(prefix + name)
                     if os.path.exists(os.path.join(directory, name)):  # files an agent loads with the skill, not judged
                         self.errors.append(Notice("unreadable", prefix + name, "symbolic link to a directory inside a skill; "
                                                   "not followed, so not judged, and the scan is incomplete: remove the link, "
@@ -788,6 +792,7 @@ class _Home:
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 if info.st_size > FILE_MAX:  # the user's own content left unread: an error, never a skip (README "Limits")
+                    left_out.append(prefix + name)
                     self.errors.append(Notice("unreadable", prefix + name, f"larger than {FILE_MAX // 2**20} MiB; not read, so "
                                               f"the scan is incomplete; {_WAY_OUT}"))
                     continue
@@ -818,7 +823,7 @@ class _Home:
         times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches], walked.__getitem__)
         self.skills[shown] = SkillPackage(shown, posixpath.basename(shown), files,
                                           frozenset(path for path, _, executable in members if executable), plugin,
-                                          caches=caches, on_disk=on_disk, source_times=times)
+                                          caches=caches, on_disk=on_disk, source_times=times, left_out=tuple(left_out))
         self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin, on_disk=len(on_disk),
                   unlisted=len(caches))
         if self.current is not None:
@@ -880,9 +885,10 @@ def _without_evidence(finding: ReportFinding, rules: RuleSet) -> ReportFinding:
 
 
 def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Settings, as_of: date, inventory: bool,
-         log: Callable[[str], None] = _silent) -> tuple[Report, tuple[str, ...]]:
+         log: Callable[[str], None] = _silent, hashes: bool = False) -> tuple[Report, tuple[str, ...]]:
     """The report of `scan --user` (with `inventory`, `--inventory`: discovery only, no rule and no probe) and the clients that
-    were not found. No baseline, lock, settings file, organisation rule or connected mode applies (11.3, D13)."""
+    were not found. No baseline, lock, settings file, organisation rule or connected mode applies (11.3, D13). `hashes` (1.37.0,
+    an upload) adds each skill's package hash to its details, so the server can match an advisory published later."""
     from spellwarden_cli import run  # here, not at the top, like the other seams of `run`
 
     system = clients.platform_of(sys_platform)
@@ -902,10 +908,16 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
         probes = run.run_probes(options, found, rules, findings, notices)
         # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no baseline and no organisation here, so no decline
         findings = run.apply_reviewed(findings)
+        findings.extend(advisories.check(found, advisories.PACK(), notices))  # 1.37.0: the shipped advisories, no live feed
+    facts = dict(discovered.details)
+    for skill in found.skills if hashes else ():
+        digest, _reason = advisories.skill_hash(found, skill)
+        if digest is not None:
+            facts[skill.path] = {**facts.get(skill.path, {}), "package_sha256": digest}
     report = Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of=as_of.isoformat(), fail_on=settings.fail_on,
                     items=found.items, findings=tuple(findings), probes=tuple(probes), lock=LockState(),
                     notices=tuple(notices), errors=tuple(errors), repo_prefix=None, rules=rules, clients=discovered.clients,
-                    user="inventory" if inventory else "scan", details=discovered.details)
+                    user="inventory" if inventory else "scan", details=facts)
     return report.sorted(), discovered.not_found
 
 

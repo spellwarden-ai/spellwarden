@@ -8,7 +8,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import NamedTuple
 
 from spellwarden_scan.agentconfig import has_declared_pin
@@ -28,6 +28,7 @@ from spellwarden_scan.shellwords import cmd_tokens as _cmd_tokens
 from spellwarden_scan.shellwords import sh_tokens as _sh_tokens
 from spellwarden_scan.rules.sends import sends_file_contents
 from spellwarden_scan.rules.skill import _host_of, _legacy_ipv4, decodes_and_runs, logical_commands, runs_remote_in_hook
+from spellwarden_scan.versions import semver_key
 
 TITLES = {
     "SW-CFG-001": "Remote MCP server over plain HTTP",
@@ -908,10 +909,88 @@ def _pypi_package(spec: str) -> tuple[str, str | None] | None:
     return name, None
 
 
-def _line_packages(words: Sequence[tuple[str, str]]) -> list[tuple[str, str, str, str, str | None, bool]]:
+def _npm_exact(spec: str) -> tuple[str, str | None] | None:
+    """`_npm_package` with every spelling npm reads as one exact version (`1.2.3`, `v1.2.3`, `=1.2.3`)."""
+    package = _npm_package(spec)
+    if package is None or package[1] is not None or "@" not in spec[1:]:
+        return package
+    name, version = spec.rsplit("@", 1)
+    return name, version if semver_key(version) is not None else None
+
+
+def _pypi_exact(spec: str) -> tuple[str, str | None] | None:
+    """`_pypi_package` with every version an exact pin can name: all of PEP 440 (`v2.0`, `2.0+local`, `1!2.0`) and, as written, an
+    old version PEP 440 does not read. A range, a wildcard and a list of specifiers are no exact version."""
+    package = _pypi_package(spec)
+    if package is None or package[1] is not None:
+        return package
+    rest = _PYPI_SPEC.fullmatch(spec.strip()).group(3).partition(";")[0].strip()
+    for operator in ("===", "==", "@"):
+        if rest.startswith(operator):
+            version = rest[len(operator):].strip()
+            return package[0], version if version and not re.search(r"[\s,*<>=~]", version) else None
+    return package
+
+
+# 1.37.0: how a launch names a registry other than the public one, where the same name and version is another package
+_PYTHON_REGISTRY = frozenset({"-i", "-f", "--index", "--default-index", "--index-url", "--extra-index-url", "--find-links"})
+_REGISTRY_OPTIONS = {"node": frozenset({"--registry", "--config.registry"}), "uvx": _PYTHON_REGISTRY, "pipx": _PYTHON_REGISTRY}
+_PUBLIC_REGISTRIES = {"node": frozenset({"https://registry.npmjs.org", "https://registry.yarnpkg.com"}),
+                      "uvx": frozenset({"https://pypi.org/simple"}), "pipx": frozenset({"https://pypi.org/simple"})}
+_PYTHON_REGISTRY_ENV = frozenset({"UV_INDEX", "UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS",
+                                  "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS"})
+_ASSIGNMENT = re.compile(r"(?:^|(?<=[\s;&|\"']))([A-Za-z_][\w@:/.-]*)=(\S+)")
+
+
+def _public_registry(kind: str, value: str) -> bool:
+    value = value.strip().strip("\"'")
+    named = re.match(r"[A-Za-z0-9_.-]+=(?=https?://)", value)  # uv's `--index name=https://...`
+    return (value[named.end():] if named else value).rstrip("/").lower() in _PUBLIC_REGISTRIES[kind]
+
+
+def _registry_option(kind: str, option: str) -> bool:
+    return option in _REGISTRY_OPTIONS[kind] or (kind == "node" and option.startswith("--@") and option.endswith(":registry"))
+
+
+def _registry_variable(kind: str, name: str) -> bool:
+    upper = name.upper()
+    if kind == "node":
+        return upper == "BUN_CONFIG_REGISTRY" or (upper.startswith("NPM_CONFIG_") and upper.endswith("REGISTRY"))
+    return upper in _PYTHON_REGISTRY_ENV
+
+
+def _other_registry(kind: str, args: Sequence[tuple[str, str]], values: frozenset[str], flags: frozenset[str],
+                    env: Mapping[str, str]) -> bool:
+    """Whether a launch names, by an option before its package or by a variable of `env`, a registry or an index that is not the
+    public one of its ecosystem."""
+    if any(_registry_variable(kind, name) and not _public_registry(kind, value) for name, value in env.items()):
+        return True
+    index = 0
+    while index < len(args):
+        word = args[index][1]
+        following = args[index + 1][1] if index + 1 < len(args) else ""
+        if not word.startswith("-") or word in ("-", "--"):
+            return False
+        option, equals, inline = word.partition("=")
+        if kind != "node" and option[:2] in ("-i", "-f") and len(option) > 2:  # pip's attached short form, `-ihttps://...`
+            option, equals, inline = word[:2], "=", word[2:].removeprefix("=")
+        if _registry_option(kind, option) and not _public_registry(kind, inline if equals else following):
+            return True
+        if option == "--pip-args" and any(part.partition("=")[0] in _PYTHON_REGISTRY
+                                          for part in (inline if equals else following).split()):
+            return True
+        named = option in _PACKAGE_OPTIONS[kind] or option in _EXTRA_PACKAGE_OPTIONS[kind] or option in _REQUIREMENTS_OPTIONS[kind]
+        takes = not equals and (named or _registry_option(kind, option) or _takes_value(word, values, flags) is not False)
+        index += 2 if takes and (named or not following.startswith("-")) else 1
+    return False
+
+
+def _line_packages(words: Sequence[tuple[str, str]], *, exact: bool = False, env: Mapping[str, str] | None = None
+                   ) -> list[tuple[str, str, str, str, str | None, bool]]:
     """`(launcher, field, ecosystem, name, version, ambiguous)` of every package or image one launch line names, pinned or not,
     read with the tables of `_dispatch` (SW-CFG-003) and every reading of its unknown options (`_scan_readings`; review osv
-    M2); SW-CFG-003 itself is not changed."""
+    M2); SW-CFG-003 itself is not changed. `exact` (1.37.0, `public_packages`) reads every spelling of an exact version; with
+    `env`, a launch that names another registry than the public one has no package."""
     if not words:
         return []
     program, rest = _program(words[0][1]), list(words[1:])
@@ -939,7 +1018,9 @@ def _line_packages(words: Sequence[tuple[str, str]]) -> list[tuple[str, str, str
         return []
     else:
         return []
-    read = _npm_package if kind == "node" else _pypi_package
+    if env is not None and _other_registry(kind, args, values, flags, env):
+        return []
+    read = (_npm_exact if exact else _npm_package) if kind == "node" else (_pypi_exact if exact else _pypi_package)
     ecosystem = "npm" if kind == "node" else "PyPI"
     scan = _scan_readings(args, values, flags, _PACKAGE_OPTIONS[kind], _EXTRA_PACKAGE_OPTIONS[kind],
                           _REQUIREMENTS_OPTIONS[kind])
@@ -966,6 +1047,21 @@ def launched_packages(entry: McpServerEntry) -> tuple[LaunchedPackage, ...]:
         for launcher, field, ecosystem, name, version, ambiguous in _line_packages(line):
             found.setdefault((field, name, version), LaunchedPackage(launcher, field, ecosystem, name, version, ambiguous))
     return tuple(found.values())
+
+
+def public_packages(entry: McpServerEntry) -> tuple[tuple[str, str, str], ...]:
+    """1.37.0, the advisory check: `(ecosystem, name, version)` of every package of the public npm and PyPI registries the entry
+    launches at an exact version, read as `launched_packages` reads them, each once. A word without an exact version is left out and
+    loses no other; a launch that names another registry or index (an option, a variable of the entry or of the line) has none."""
+    words = _words(entry)
+    env = dict(_ASSIGNMENT.findall(" ".join(word for _field, word in words)))
+    env.update({name: value for name, value in entry.env.items() if isinstance(value, str)})
+    found: dict[tuple[str, str, str], None] = {}
+    for _wrapper, line in _launch_lines(words):
+        for _launcher, _field, ecosystem, name, version, _ambiguous in _line_packages(line, exact=True, env=env):
+            if version is not None and ecosystem != "docker":
+                found.setdefault((ecosystem, name, version), None)
+    return tuple(found)
 
 
 def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:

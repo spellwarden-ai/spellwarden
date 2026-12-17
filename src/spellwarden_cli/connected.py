@@ -917,6 +917,21 @@ def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
                   f"and {'was' if count == 1 else 'were'} not uploaded: the service does not accept them yet")
 
 
+# 1.37.0: the findings of the advisory check, left out until the policy answer says the server takes them
+ADVISORY_PREFIX = "SW-ADV-"
+
+
+def advisory_notice(report: Report, *, sent: bool = False) -> Notice | None:
+    """The notice `advisory_findings_not_uploaded`, when the report holds SW-ADV findings the server does not take (`sent` is
+    `ci_policy.advisory_findings`); None otherwise. As `dependency_notice`, it never changes the exit code."""
+    count = sum(1 for row in report.findings if row.finding.rule_id.startswith(ADVISORY_PREFIX))
+    if not count or sent:
+        return None
+    noun, verb, was = ("finding", "is", "was") if count == 1 else ("findings", "are", "were")
+    return Notice("advisory_findings_not_uploaded", "", f"{count} advisory {noun} (SW-ADV) {verb} in this report and {was} not "
+                  "uploaded: the service does not accept them yet")
+
+
 _FAIL_NAMES = {rank: name for name, rank in SEVERITY_RANK.items()}
 
 
@@ -976,7 +991,7 @@ def lock_pins(root: str, found: discover.Discovery, read: Callable[[str, int], b
 
 
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
-                  pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
+                  advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
     most 200, written only when there are some); at most 50 notices and 50 errors
@@ -989,7 +1004,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     1.34.0 (engine 1.34.0 spec 12.2, the upload contract, scanner 1.34.0 revision): `dependency_findings` is the policy answer's
     `ci_policy.dependency_findings`; only then are the SW-DEP findings (with their `advisory`) and the `dependencies` block kept.
     `pins` is `lock_pins`' answer: None leaves `connected.pins` out; entries are written as `connected.pins`, and a list cut at
-    `PINS_MAX` or over the byte budget names `pins` in `upload_truncated_fields` (the server then changes no pin)."""
+    `PINS_MAX` or over the byte budget names `pins` in `upload_truncated_fields` (the server then changes no pin).
+    1.37.0: `advisory_findings` is `ci_policy.advisory_findings`; only then are the SW-ADV findings kept."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
@@ -1001,7 +1017,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
     # tables, which the server holds as well: leaving them out keeps the body, and so what the size limit lets through, as it was
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
-    ranked = sorted((f for f in report_dict["findings"] if dependency_findings or not f["rule_id"].startswith(DEPENDENCY_PREFIX)),
+    held_back = tuple(prefix for prefix, taken in ((DEPENDENCY_PREFIX, dependency_findings), (ADVISORY_PREFIX, advisory_findings))
+                      if not taken)
+    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(held_back)),
                     key=_fail_rank)  # stable: report order
     # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
     report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else _advisory(value) if key == "advisory"
@@ -1113,6 +1131,7 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
     body_report, _dropped, _cut = reduce_report(reviewed_body(report, to_json_dict(report), listed=options.settings.reviewed),
                                                 state.limits, envelope={"schema": 1, "run": run_block},
                                                 dependency_findings=revision.dependency_findings,
+                                                advisory_findings=revision.advisory_findings,
                                                 pins=pins if revision.capable else None)
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:

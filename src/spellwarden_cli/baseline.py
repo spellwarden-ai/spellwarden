@@ -18,6 +18,7 @@ from spellwarden_cli.report import Notice, ReportFinding
 
 BASELINE_PATH = ".spellwarden/baseline.yml"
 MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-CFG-006", "SW-CFG-007", "SW-DEP-002"})
+ADVISORY_PREFIX = "SW-ADV-"  # 1.37.0: content a published advisory lists, accepted for as long as a malicious indicator
 MAX_SPAN_DAYS = 365
 MALICIOUS_SPAN_DAYS = 30
 REG_SPAN_DAYS = 90  # O3 spec 6.6: a third cap, for the registry gate's rules (SW-REG-001 to SW-REG-003)
@@ -27,13 +28,14 @@ REG_PREFIX = "SW-REG-"
 CONNECTED_PREFIXES = (REG_PREFIX, "SW-ORG-")
 # 1.31.0 (engine 1.31.0 spec 5.12, D29): rules whose findings only a scan with a dependency lookup produces. A baseline command
 # compared with a report that ran no lookup (no `--osv-db`) cannot judge such an entry: it keeps it and lists it as `lookup`.
-LOOKUP_PREFIXES = ("SW-DEP-",)
+# 1.37.0: so does an SW-ADV entry: its finding may come from the live feed, the CI job's address or a later version's advisories.
+LOOKUP_PREFIXES = ("SW-DEP-", ADVISORY_PREFIX)
 DEFAULT_DAYS = 90
 PRUNE_GRACE_DAYS = 30
 REASON_MAX = 1000
 _FINGERPRINT = re.compile(r"[0-9a-fA-F]{64}")
 # The shape of a rule id, as `schemas/baseline.schema.json` states it (always used with `fullmatch`; ASCII digits only).
-RULE_ID = re.compile(r"SW-(SKL|MCP|CFG|REG|A2A|DEP|ORG)-[0-9]{3}")
+RULE_ID = re.compile(r"SW-(SKL|MCP|CFG|REG|A2A|DEP|ADV|ORG)-[0-9]{3}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TOP_KEYS = frozenset({"version", "accepted"})
 _ENTRY_KEYS = frozenset({"fingerprint", "rule", "path", "reason", "added", "expires"})
@@ -99,6 +101,8 @@ def _entry_of(raw: Mapping) -> tuple[Entry | None, str | None]:
     rule = raw.get("rule") or ""
     if rule in MALICIOUS_RULES and span > MALICIOUS_SPAN_DAYS:
         return None, f"{rule} is a malicious-indicator rule: at most {MALICIOUS_SPAN_DAYS} days between added and expires"
+    if rule.startswith(ADVISORY_PREFIX) and span > MALICIOUS_SPAN_DAYS:
+        return None, f"{rule} is an advisory match: at most {MALICIOUS_SPAN_DAYS} days between added and expires"
     if rule.startswith(REG_PREFIX) and span > REG_SPAN_DAYS:
         return None, f"{rule} is a registry gate rule: at most {REG_SPAN_DAYS} days between added and expires"
     return Entry(fingerprint.lower(), rule, raw.get("path") or "", reason, added, expires), None
@@ -186,6 +190,9 @@ def _problem_at(entry: Entry, finding: Finding, as_of: date) -> str | None:
     if finding.malicious_indicator and _span(entry) > MALICIOUS_SPAN_DAYS:
         return (f"{finding.rule_id} is a malicious indicator: at most {MALICIOUS_SPAN_DAYS} days between added and "
                 f"expires, this entry has {_span(entry)}")
+    if finding.rule_id.startswith(ADVISORY_PREFIX) and _span(entry) > MALICIOUS_SPAN_DAYS:
+        return (f"{finding.rule_id} is an advisory match: at most {MALICIOUS_SPAN_DAYS} days between added and expires, "
+                f"this entry has {_span(entry)}")
     if finding.rule_id.startswith(REG_PREFIX) and _span(entry) > REG_SPAN_DAYS:
         return (f"{finding.rule_id} is a registry gate rule: at most {REG_SPAN_DAYS} days between added and expires, "
                 f"this entry has {_span(entry)}")
@@ -249,7 +256,8 @@ def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding],
     if finding is None:
         if is_connected_rule(entry.rule):
             return "connected"
-        return "lookup" if is_lookup_rule(entry.rule) and entry.path not in checked_files else "unmatched"
+        judged = entry.path in checked_files and not entry.rule.startswith(ADVISORY_PREFIX)
+        return "lookup" if is_lookup_rule(entry.rule) and not judged else "unmatched"
     return "active"
 
 
@@ -294,13 +302,14 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     which.add_argument("--all", action="store_true", help="Accept every current finding not yet accepted.")
     add.add_argument("--reason", required=True, help="Why the finding is acceptable; kept in the file.")
     add.add_argument("--rule", metavar="RULE", help="With one --fingerprint taken from a connected report or a report with a "
-                     "dependency lookup: the finding's SW-REG, SW-ORG or SW-DEP rule id (this command cannot see such a "
-                     "finding without them).")
+                     "dependency lookup or an advisory match: the finding's SW-REG, SW-ORG, SW-DEP or SW-ADV rule id (this "
+                     "command cannot see such a finding without them).")
     add.add_argument("--finding-path", metavar="PATH", dest="finding_path", default="",
                      help="With --rule: the finding's path, kept in the entry.")
     until = add.add_mutually_exclusive_group()
     until.add_argument("--expires", type=commands.iso_date, metavar="YYYY-MM-DD")
-    until.add_argument("--days", type=_days, metavar="N", help="Expiry after N days (default 90; 30 for a malicious indicator).")
+    until.add_argument("--days", type=_days, metavar="N", help="Expiry after N days (default 90; 30 for a malicious "
+                       "indicator or an advisory match).")
     add.set_defaults(handler=cmd_add)
     prune = actions.add_parser("prune", help="Remove entries that match nothing or expired more than 30 days ago.")
     prune.add_argument("path", nargs="?", default=".")
@@ -333,7 +342,8 @@ def _prepare(args: argparse.Namespace, *, rewrite: bool) -> tuple[str, date, Bas
 def _expiry(args: argparse.Namespace, finding: Finding, as_of: date) -> date:
     malicious = finding.malicious_indicator or finding.rule_id in MALICIOUS_RULES
     gate = finding.rule_id.startswith(REG_PREFIX)
-    limit = MALICIOUS_SPAN_DAYS if malicious else REG_SPAN_DAYS if gate else MAX_SPAN_DAYS
+    advisory = finding.rule_id.startswith(ADVISORY_PREFIX)
+    limit = MALICIOUS_SPAN_DAYS if malicious or advisory else REG_SPAN_DAYS if gate else MAX_SPAN_DAYS
     if args.expires is not None:
         expires = args.expires
     elif args.days is not None:
@@ -344,7 +354,8 @@ def _expiry(args: argparse.Namespace, finding: Finding, as_of: date) -> date:
     if span < 0:
         raise commands.CommandError(f"the expiry {expires.isoformat()} is before the addition date {as_of.isoformat()}")
     if span > limit:
-        kind = "a malicious indicator" if malicious else "a registry gate finding" if gate else "a finding"
+        kind = "a malicious indicator" if malicious else "a registry gate finding" if gate else "an advisory match" if advisory \
+            else "a finding"
         raise commands.CommandError(f"{finding.rule_id} {finding.fingerprint[:12]}: {kind} can be accepted for at most "
                                     f"{limit} days; {expires.isoformat()} is {span} days after {as_of.isoformat()}")
     return expires
@@ -352,10 +363,11 @@ def _expiry(args: argparse.Namespace, finding: Finding, as_of: date) -> date:
 
 def _connected_finding(args: argparse.Namespace) -> Finding:
     """The finding `--rule` names for the one `--fingerprint`: it comes from a connected report or (1.31.0) from a report with
-    a dependency lookup, so this scan cannot look it up. Only a registry, organisation or dependency rule may be named this
-    way."""
+    a dependency lookup or a match with an advisory, so this scan cannot look it up. Only a registry, organisation, dependency or
+    advisory rule may be named this way."""
     if not RULE_ID.fullmatch(args.rule) or not (is_connected_rule(args.rule) or is_lookup_rule(args.rule)):
-        raise commands.CommandError(f"--rule takes an SW-REG, SW-ORG or SW-DEP rule id (SW-REG-001, SW-ORG-012, SW-DEP-001); "
+        raise commands.CommandError(f"--rule takes an SW-REG, SW-ORG, SW-DEP or SW-ADV rule id (SW-REG-001, SW-ORG-012, "
+                                    "SW-DEP-001, SW-ADV-001); "
                                     f"{args.rule!r} is judged by the scan itself, so name it without --rule")
     if len(args.fingerprint) != 1:
         raise commands.CommandError("--rule describes one finding: give exactly one --fingerprint")
@@ -410,7 +422,7 @@ def _judged(report, entry: Entry) -> bool:
     """Whether an SW-DEP entry that matches no finding is judged: the scan looked up every package of the file it names, with
     nothing of that file left unread (review r1:F1). One file that could not be checked elsewhere in the repository (a docker
     launch, a git dependency, a package.json without a lock) no longer keeps a stale entry for a fully checked lock."""
-    return entry.path in report.dependency_files_checked
+    return entry.path in report.dependency_files_checked and not entry.rule.startswith(ADVISORY_PREFIX)
 
 
 def cmd_prune(args: argparse.Namespace) -> int:

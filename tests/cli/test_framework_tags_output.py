@@ -54,6 +54,9 @@ def test_sarif_rule_tags_list_every_framework(run_cli, tmp_path):
     assert rules["SW-SKL-007"]["properties"]["tags"] == ["security", "ASI04", "MCP04", "SR-3", "AML.T0010.005", "AST02"]
     assert rules["SW-CFG-001"]["properties"]["tags"] == ["security", "SC-7"]
     for rule in RULES:
+        if rule.area == "advisory":  # 1.37.0: described only in a file that holds one of its findings
+            assert rule.id not in rules
+            continue
         assert rules[rule.id]["properties"]["tags"] == ["security", *rule.owasp_agentic, *rule.owasp_mcp, *rule.nist, *rule.atlas,
                                                          *rule.owasp_ast]
 
@@ -70,7 +73,7 @@ def test_the_rules_listing_carries_the_two_new_kinds_and_the_markdown_table_two_
     assert "| SW-SKL-007 | Remote script piped to a shell | high | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02 |" in lines
     assert "| SW-CFG-001 | Remote MCP server over plain HTTP | high |  | SC-7 |  |  |" in lines
     code, text, _ = run_cli(["rules"])
-    assert len(text.splitlines()) == 74  # the plain listing, one line per rule
+    assert len(text.splitlines()) == 75  # the plain listing, one line per rule
 
 
 def test_an_organisation_rule_lists_its_own_tags_and_no_atlas_or_ast_id():

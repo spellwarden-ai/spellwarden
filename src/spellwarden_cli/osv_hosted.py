@@ -29,10 +29,12 @@ class Revision:
     """What a `GET /ci/policy` answer says about the 1.34.0 revision of the contract. `capable` is the presence of the member
     `ci_policy.dependencies` (review M14, D86): a server without it is treated as 1.33.0 for the hosted lookup, the SW-DEP upload
     and the lock pins. `lookup` is `spellwarden` (the default) or `off`; `dependency_findings` is
-    `ci_policy.dependency_findings`."""
+    `ci_policy.dependency_findings`; `advisory_findings` (1.37.0) is `ci_policy.advisory_findings`, which a server that knows the
+    rule SW-ADV-001 sends as true."""
     capable: bool = False
     lookup: str = "off"
     dependency_findings: bool = False
+    advisory_findings: bool = False
 
     @property
     def hosted_lookup(self) -> bool:
@@ -41,14 +43,17 @@ class Revision:
 
 def revision_1_34(ci_policy: object) -> Revision:
     """The `Revision` of a policy answer's `ci_policy` member. A `lookup` that is neither `spellwarden` nor `off` is read as `off`
-    (nothing is sent to a service whose answer is not understood); `dependency_findings` is true only for the boolean true."""
+    (nothing is sent to a service whose answer is not understood); `dependency_findings` and `advisory_findings` are true only for
+    the boolean true."""
     if not isinstance(ci_policy, Mapping):
         return Revision()
+    advisory_findings = ci_policy.get("advisory_findings") is True
     dependencies = ci_policy.get("dependencies")
     if not isinstance(dependencies, Mapping):
-        return Revision()
+        return Revision(advisory_findings=advisory_findings)
     lookup = dependencies.get("lookup")
-    return Revision(True, lookup if lookup in LOOKUPS else "off", ci_policy.get("dependency_findings") is True)
+    return Revision(True, lookup if lookup in LOOKUPS else "off", ci_policy.get("dependency_findings") is True,
+                    advisory_findings)
 
 
 class SpellwardenRecords:

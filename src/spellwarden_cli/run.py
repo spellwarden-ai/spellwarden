@@ -25,7 +25,7 @@ from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import dependencies, details, discover, files
+from spellwarden_cli import advisories, dependencies, details, discover, files
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -75,6 +75,10 @@ class ScanOptions:
     time_limit: float | None = None
     # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
     osv_cache: str | None = None
+    # 1.37.0: `--repo` and `--commit`, the repository and the commit the scanned files are, for the advisory check; None: the CI
+    # job's. `--advisories-cache DIR`, where `--advisories-live` keeps the feed; None: the user's cache directory
+    source: tuple[str, str] | None = None
+    advisories_cache: str | None = None
 
 
 def connected_config_problem(options: ScanOptions) -> Notice | None:
@@ -200,6 +204,8 @@ def scan(options: ScanOptions) -> Report:
         hosted_records = osv_hosted.SpellwardenRecords(state.client, state.session.org["slug"])
     dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline,
                                               hosted=hosted_records)
+    # 1.37.0: the advisory check, which costs nothing while no advisory is listed
+    findings.extend(advisories.run_phase(options, found, notices))
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -235,7 +241,9 @@ def scan(options: ScanOptions) -> Report:
         # the dashboard shows why a run they failed failed, and in the report when the upload went through
         revision = state.ci_policy["revision"]
         held_back = connected.dependency_notice(report, sent=revision.dependency_findings)
-        sent = report if held_back is None else dataclasses.replace(report, notices=(*report.notices, held_back)).sorted()
+        own = connected.advisory_notice(report, sent=revision.advisory_findings)  # 1.37.0: the same for SW-ADV findings
+        added = tuple(notice for notice in (held_back, own) if notice is not None)
+        sent = dataclasses.replace(report, notices=(*report.notices, *added)).sorted() if added else report
         # 1.34.0 (spec 12.2 E5): the lock's stdio pins travel with the upload of a server that says it takes them, never in the
         # report written here; None (the lock could not be read) leaves `connected.pins` out
         pins = connected.lock_pins(options.root, found, options.staged.read if options.staged is not None else None) \

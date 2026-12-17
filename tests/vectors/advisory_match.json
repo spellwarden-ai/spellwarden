@@ -1,0 +1,694 @@
+{
+ "vectors": [
+  {
+   "name": "hash match at another address",
+   "subject": {
+    "hash": "4dc776a81b9ac9c85a9364a5050815faf826211393fae0b7fbce9b93f45a4cdf",
+    "repo": "https://github.com/example-org/elsewhere",
+    "folder": "a",
+    "commit": "7777777777777777777777777777777777777777",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0008",
+     "hash"
+    ]
+   ]
+  },
+  {
+   "name": "address folder and commit equal",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0001",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "same address, other commit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": "6666666666666666666666666666666666666666",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "same address, no commit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "short commit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": "111111111111",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "branch ref as commit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": "main",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "same address and commit, other folder",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/another",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "github address in another case",
+   "subject": {
+    "hash": null,
+    "repo": "https://GitHub.com/Example-Org/Fixture-Skills",
+    "folder": "skills/fixture-skill",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0001",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "github address with .git",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills.git",
+    "folder": "skills/fixture-skill",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0001",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "github address with a trailing slash",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills/",
+    "folder": "skills/fixture-skill",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0001",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "github address over http",
+   "subject": {
+    "hash": null,
+    "repo": "http://github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "github address with www",
+   "subject": {
+    "hash": null,
+    "repo": "https://www.github.com/example-org/fixture-skills",
+    "folder": "skills/fixture-skill",
+    "commit": "1111111111111111111111111111111111111111",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "gitlab subgroup project, case kept",
+   "subject": {
+    "hash": null,
+    "repo": "https://gitlab.com/Group/Sub/Repo-A",
+    "folder": "x",
+    "commit": "5555555555555555555555555555555555555555",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0010",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "gitlab subgroup project in another case",
+   "subject": {
+    "hash": null,
+    "repo": "https://gitlab.com/group/sub/repo-a",
+    "folder": "x",
+    "commit": "5555555555555555555555555555555555555555",
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "folder-less subject at a root unit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": null,
+    "commit": "4444444444444444444444444444444444444444",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0008",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "dot folder at a root unit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": ".",
+    "commit": "4444444444444444444444444444444444444444",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0008",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "package at the exact version",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "npm",
+      "fixture-server",
+      "1.2.3"
+     ]
+    ]
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0002",
+     "package"
+    ]
+   ]
+  },
+  {
+   "name": "package at another version",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "npm",
+      "fixture-server",
+      "1.2.4"
+     ]
+    ]
+   },
+   "expect": []
+  },
+  {
+   "name": "package one patch higher",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "npm",
+      "fixture-server",
+      "1.2.30"
+     ]
+    ]
+   },
+   "expect": []
+  },
+  {
+   "name": "pypi name with an underscore and capitals",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "PyPI",
+      "Foo_Bar",
+      "2.0.0"
+     ]
+    ]
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0002",
+     "package"
+    ]
+   ]
+  },
+  {
+   "name": "npm name is exact",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "npm",
+      "Fixture-Server",
+      "1.2.3"
+     ]
+    ]
+   },
+   "expect": []
+  },
+  {
+   "name": "npm scope",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "npm",
+      "@scope/Pkg",
+      "3.0.0"
+     ]
+    ]
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0002",
+     "package"
+    ]
+   ]
+  },
+  {
+   "name": "one package of a launch of two matches",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": [
+     [
+      "npm",
+      "left-pad",
+      "1.0.0"
+     ],
+     [
+      "npm",
+      "fixture-server",
+      "1.2.3"
+     ]
+    ]
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0002",
+     "package"
+    ]
+   ]
+  },
+  {
+   "name": "a hash in upper case",
+   "subject": {
+    "hash": "4DC776A81B9AC9C85A9364A5050815FAF826211393FAE0B7FBCE9B93F45A4CDF",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "no hash and a matching address and commit",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "skills/other",
+    "commit": "2222222222222222222222222222222222222222",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0007",
+     "address"
+    ]
+   ]
+  },
+  {
+   "name": "a withdrawn advisory never matches",
+   "subject": {
+    "hash": "dfd5922f5aa9441e95d21ed58bb9f2209a004912a1232e89f75f725bd37f3d4a",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "a draft advisory never matches",
+   "subject": {
+    "hash": "8c09b37123eb0d9dcec63788149e576b1614ed481ad002512d0a47a09cbf59fc",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "a confirmed advisory never matches",
+   "subject": {
+    "hash": "c1db13ab836db24060490c83b83c089adb1ce9e6e1899d81e02d398cec22e6b1",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "a waiting advisory never matches",
+   "subject": {
+    "hash": "01dc6054f16adcd6557fd9261016d679b2b3ad2b4b1da6d19449e8ebe02697bf",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "a not_affected member never matches",
+   "subject": {
+    "hash": "bf7be128c7d4dc05da04c62f93c864bf00620d58d53613b228ba8085440cf858",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "a removed member never matches",
+   "subject": {
+    "hash": "f3bc822097333cae6697b15854e917ef62e98a4a6a6be0ca0cc616912f3dea9a",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "an advisory with two members of which one matches",
+   "subject": {
+    "hash": "4dc776a81b9ac9c85a9364a5050815faf826211393fae0b7fbce9b93f45a4cdf",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0008",
+     "hash"
+    ]
+   ]
+  },
+  {
+   "name": "both members of one advisory match, one hit by hash",
+   "subject": {
+    "hash": "4dc776a81b9ac9c85a9364a5050815faf826211393fae0b7fbce9b93f45a4cdf",
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": "",
+    "commit": "4444444444444444444444444444444444444444",
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0008",
+     "hash"
+    ]
+   ]
+  },
+  {
+   "name": "two advisories on one hash",
+   "subject": {
+    "hash": "042896dc1966b8a6214e5383aba5b8b931cfa049d17aafa37eb8a77c859b95da",
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": [
+    [
+     "x_SWA-0000-0001",
+     "hash"
+    ],
+    [
+     "x_SWA-0000-0009",
+     "hash"
+    ]
+   ]
+  },
+  {
+   "name": "the repository alone",
+   "subject": {
+    "hash": null,
+    "repo": "https://github.com/example-org/fixture-skills",
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  },
+  {
+   "name": "a subject with nothing",
+   "subject": {
+    "hash": null,
+    "repo": null,
+    "folder": null,
+    "commit": null,
+    "packages": []
+   },
+   "expect": []
+  }
+ ],
+ "advisories": [
+  {
+   "id": "x_SWA-0000-0001",
+   "state": "published",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "042896dc1966b8a6214e5383aba5b8b931cfa049d17aafa37eb8a77c859b95da",
+     "state": "active"
+    },
+    {
+     "kind": "address",
+     "repo": "https://github.com/example-org/fixture-skills",
+     "folder": "skills/fixture-skill",
+     "commit": "1111111111111111111111111111111111111111",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0002",
+   "state": "published",
+   "members": [
+    {
+     "kind": "package",
+     "ecosystem": "npm",
+     "name": "fixture-server",
+     "version": "1.2.3",
+     "state": "active"
+    },
+    {
+     "kind": "package",
+     "ecosystem": "PyPI",
+     "name": "foo-bar",
+     "version": "2.0.0",
+     "state": "active"
+    },
+    {
+     "kind": "package",
+     "ecosystem": "npm",
+     "name": "@scope/Pkg",
+     "version": "3.0.0",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0003",
+   "state": "withdrawn",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "dfd5922f5aa9441e95d21ed58bb9f2209a004912a1232e89f75f725bd37f3d4a",
+     "state": "active"
+    },
+    {
+     "kind": "address",
+     "repo": "https://github.com/example-org/fixture-skills",
+     "folder": "",
+     "commit": "3333333333333333333333333333333333333333",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0004",
+   "state": "draft",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "8c09b37123eb0d9dcec63788149e576b1614ed481ad002512d0a47a09cbf59fc",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0005",
+   "state": "confirmed",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "c1db13ab836db24060490c83b83c089adb1ce9e6e1899d81e02d398cec22e6b1",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0006",
+   "state": "waiting",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "01dc6054f16adcd6557fd9261016d679b2b3ad2b4b1da6d19449e8ebe02697bf",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0007",
+   "state": "published",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "bf7be128c7d4dc05da04c62f93c864bf00620d58d53613b228ba8085440cf858",
+     "state": "not_affected"
+    },
+    {
+     "kind": "hash",
+     "hash": "f3bc822097333cae6697b15854e917ef62e98a4a6a6be0ca0cc616912f3dea9a",
+     "state": "removed"
+    },
+    {
+     "kind": "address",
+     "repo": "https://github.com/example-org/fixture-skills",
+     "folder": "skills/other",
+     "commit": "2222222222222222222222222222222222222222",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0008",
+   "state": "published",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "4dc776a81b9ac9c85a9364a5050815faf826211393fae0b7fbce9b93f45a4cdf",
+     "state": "active"
+    },
+    {
+     "kind": "address",
+     "repo": "https://github.com/example-org/fixture-skills",
+     "folder": "",
+     "commit": "4444444444444444444444444444444444444444",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0009",
+   "state": "published",
+   "members": [
+    {
+     "kind": "hash",
+     "hash": "042896dc1966b8a6214e5383aba5b8b931cfa049d17aafa37eb8a77c859b95da",
+     "state": "active"
+    }
+   ]
+  },
+  {
+   "id": "x_SWA-0000-0010",
+   "state": "published",
+   "members": [
+    {
+     "kind": "address",
+     "repo": "https://gitlab.com/Group/Sub/Repo-A",
+     "folder": "x",
+     "commit": "5555555555555555555555555555555555555555",
+     "state": "active"
+    }
+   ]
+  }
+ ]
+}

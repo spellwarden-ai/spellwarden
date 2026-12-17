@@ -63,6 +63,7 @@ ROWS: tuple[Row, ...] = (
     Row("SW-A2A-017", "high", "medium", "unverifiable signature: strict raises"),
     Row("SW-A2A-018", "high", "high", "high: never lowered"),
     Row("SW-A2A-019", "high", "high", "high: never lowered"),
+    Row("SW-ADV-001", "critical", "critical", "a published advisory: never lowered"),
     Row("SW-CFG-001", "high", "high", "high: never lowered"),
     Row("SW-CFG-002", "critical", "critical", "critical"),
     Row("SW-CFG-003", "high", "low", "`npx -y package` style launches are the common way configurations are written; strict "

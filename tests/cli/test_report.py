@@ -128,7 +128,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.33.0 (verification r6 Z9): a text or script name whose bytes start as a data file, read as text
         "binary_named_as_text", "text_read_with_errors",
         # 1.34.0 (text reading model spec 5): the hosts the `package_sources` setting accepted
-        "package_sources_accepted")
+        "package_sources_accepted",
+        # 1.37.0: the advisory check
+        "advisories_not_looked_up", "advisories_cache_unused", "advisory_withdrawn", "advisory_findings_not_uploaded")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",

@@ -31,6 +31,7 @@ from spellwarden_scan import cyclonedx, frameworks, gate, identity, toolhash  # 
 from spellwarden_scan import lint  # noqa: F401 (`spellwarden_scan.lint`, the description lint: Phase 4 batch B spec 11.4, 1.17.0)
 from spellwarden_scan import analyzer  # noqa: F401 (`spellwarden_scan.analyzer`, the analyzer's interface: Phase 4 batch B spec 11.2)
 from spellwarden_scan import codeservers  # MCP servers declared in agent framework code (engine 1.31.0 spec 6.2)
+from spellwarden_scan import advisories  # noqa: F401 (`spellwarden_scan.advisories`, the advisory matcher and the shipped pack: 1.37.0)
 from spellwarden_scan import osv  # OSV records and their matcher (engine 1.31.0 spec 5.6)
 from spellwarden_scan.manifests import read_manifest
 from spellwarden_scan.rules.config import launched_packages

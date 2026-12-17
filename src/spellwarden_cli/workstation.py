@@ -156,11 +156,13 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
                            "path": item.path, "scope": item.scope, "transport": facts.get("transport"),
                            "endpoint": facts.get("endpoint"), "command_identity": facts.get("command_identity"),
                            "command_reason": facts.get("command_reason"), "plugin": item.plugin, "marketplace": marketplace,
-                           "format": item.format}))
+                           "format": item.format,
+                           **({"package_sha256": facts["package_sha256"]} if item.kind == "skill" and "package_sha256" in facts
+                              else {})}))
     # 1.29.1 (owner decision 1, review N2 of round 2): a finding a marker lowered is uploaded at the severity it fails at
     findings = []
     for rf in report.findings:
-        if rf.item not in numbers:
+        if rf.item not in numbers or rf.finding.rule_id.startswith("SW-ADV-"):  # 1.37.0: the server matches the hash itself
             continue
         row = {"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
                "line": rf.finding.location.line, "suppressed": rf.suppressed}
@@ -368,7 +370,7 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
                         reviewed=reviewed)
     try:
         report, not_found = userscan.scan(home, _platform(), env, settings=settings, as_of=as_of, inventory=args.inventory,
-                                          log=log)
+                                          log=log, hashes=bool(args.upload))
     except Exception as exc:  # a scanner crash still writes every output (spec 6.2)
         report, not_found = _error_report(as_of.isoformat(), fail_on, "crash", f"internal error: {type(exc).__name__}: {exc}"), ()
     for client in not_found:

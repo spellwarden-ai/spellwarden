@@ -1,0 +1,620 @@
+{
+  "vectors": [
+    {
+      "name": "pypi trailing zeros are one version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "foo-bar",
+            "2"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "pypi leading v",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "foo-bar",
+            "v2.0"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "pypi another version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "foo-bar",
+            "2.0.1"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "pypi post release is another version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "foo-bar",
+            "2.0.0.post1"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "pypi local version is another version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "foo-bar",
+            "2.0.0+local"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "pypi candidate in another spelling",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "pre-tool",
+            "1.0.0-RC.1"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "pypi epoch",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "epoch-tool",
+            "1!2"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "pypi without the epoch",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "epoch-tool",
+            "2.0"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "pypi version that does not parse, as written",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "old-tool",
+            "2004d"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "pypi version that does not parse, in another case",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "old-tool",
+            "2004D"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "npm leading v",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "fixture-server",
+            "v1.2.3"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "npm leading equals sign",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "fixture-server",
+            "=1.2.3"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "npm build metadata is no part of the version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "fixture-server",
+            "1.2.3+build.5"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "npm prerelease is another version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "fixture-server",
+            "1.2.3-rc.1"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "npm prerelease",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "second-server",
+            "v4.0.0-beta.1"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0103",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "npm two-part version is no version",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "fixture-server",
+            "1.2"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "pypi name with an extra",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "Foo_Bar[cli]",
+            "2.0.0"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "pypi name with two extras and a space",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "PyPI",
+            "foo.bar [cli,web]",
+            "2.0.0"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "npm name with brackets is another name",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "fixture-server[cli]",
+            "1.2.3"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "every package of a launch counts",
+      "subject": {
+        "hash": null,
+        "repo": null,
+        "folder": null,
+        "commit": null,
+        "packages": [
+          [
+            "npm",
+            "unlisted",
+            "1.0.0"
+          ],
+          [
+            "npm",
+            "second-server",
+            "4.0.0-beta.1"
+          ],
+          [
+            "npm",
+            "fixture-server",
+            "1.2.3"
+          ]
+        ]
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0101",
+          "package"
+        ],
+        [
+          "x_SWA-0000-0103",
+          "package"
+        ]
+      ]
+    },
+    {
+      "name": "folder with a space",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills/fixture skill",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0102",
+          "address"
+        ]
+      ]
+    },
+    {
+      "name": "folder with empty and dot segments",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "/./skills//fixture skill/",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0102",
+          "address"
+        ]
+      ]
+    },
+    {
+      "name": "folder segment with a leading space",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills/ leading",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0102",
+          "address"
+        ]
+      ]
+    },
+    {
+      "name": "folder segment without its leading space",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills/leading",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": []
+    },
+    {
+      "name": "folder in another case",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "Skills/fixture skill",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": []
+    },
+    {
+      "name": "long folder, whole",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": [
+        [
+          "x_SWA-0000-0102",
+          "address"
+        ]
+      ]
+    },
+    {
+      "name": "long folder, cut",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": []
+    },
+    {
+      "name": "folder above",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": []
+    },
+    {
+      "name": "folder with a parent segment is kept as written",
+      "subject": {
+        "hash": null,
+        "repo": "https://github.com/example-org/fixture-skills",
+        "folder": "skills/x/../fixture skill",
+        "commit": "1111111111111111111111111111111111111111",
+        "packages": []
+      },
+      "expect": []
+    }
+  ],
+  "advisories": [
+    {
+      "id": "x_SWA-0000-0101",
+      "state": "published",
+      "members": [
+        {
+          "kind": "package",
+          "ecosystem": "PyPI",
+          "name": "foo-bar",
+          "version": "2.0.0",
+          "state": "active"
+        },
+        {
+          "kind": "package",
+          "ecosystem": "npm",
+          "name": "fixture-server",
+          "version": "1.2.3",
+          "state": "active"
+        },
+        {
+          "kind": "package",
+          "ecosystem": "PyPI",
+          "name": "old-tool",
+          "version": "2004d",
+          "state": "active"
+        },
+        {
+          "kind": "package",
+          "ecosystem": "PyPI",
+          "name": "pre-tool",
+          "version": "1.0rc1",
+          "state": "active"
+        },
+        {
+          "kind": "package",
+          "ecosystem": "PyPI",
+          "name": "epoch-tool",
+          "version": "1!2.0",
+          "state": "active"
+        }
+      ]
+    },
+    {
+      "id": "x_SWA-0000-0102",
+      "state": "published",
+      "members": [
+        {
+          "kind": "address",
+          "repo": "https://github.com/example-org/fixture-skills",
+          "folder": "skills/fixture skill",
+          "commit": "1111111111111111111111111111111111111111",
+          "state": "active"
+        },
+        {
+          "kind": "address",
+          "repo": "https://github.com/example-org/fixture-skills",
+          "folder": "skills/ leading",
+          "commit": "1111111111111111111111111111111111111111",
+          "state": "active"
+        },
+        {
+          "kind": "address",
+          "repo": "https://github.com/example-org/fixture-skills",
+          "folder": "skills/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "commit": "1111111111111111111111111111111111111111",
+          "state": "active"
+        }
+      ]
+    },
+    {
+      "id": "x_SWA-0000-0103",
+      "state": "published",
+      "members": [
+        {
+          "kind": "package",
+          "ecosystem": "npm",
+          "name": "second-server",
+          "version": "4.0.0-beta.1",
+          "state": "active"
+        }
+      ]
+    }
+  ]
+}

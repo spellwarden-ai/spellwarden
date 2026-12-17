@@ -40,6 +40,8 @@ MCP_TAGS = {
     # MCP04 also: a dependency with a known vulnerability or a malicious-package record (SW-DEP-001, SW-DEP-002, 1.31.0).
     "SW-DEP-001": ("MCP04",),
     "SW-DEP-002": ("MCP04",),
+    # 1.37.0: content a published advisory lists
+    "SW-ADV-001": ("MCP04",),
     # MCP06: instructions in content the agent retrieves into its context (here external content fetched without an
     # allowlist). Rules on a skill's own text or an agent card do not read MCP context and carry ASI01 only.
     "SW-SKL-019": ("MCP06",),

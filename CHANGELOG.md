@@ -2,7 +2,16 @@
 
 ## 1.37.0 (unreleased)
 
-The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments; otherwise no rule changes, and a scan without `--analyze` writes the reports it wrote before.
+The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments. One rule is new, SW-ADV-001, for content a published Spellwarden advisory lists; this release ships no advisory yet, so it reports something only with `--advisories-live`. No other rule changes, and a scan without `--analyze` and without `--advisories-live` writes the reports it wrote before.
+
+### Advisories
+
+- SW-ADV-001 (critical, "Matches advisory <id>"): a skill or an MCP server whose exact content an advisory of https://spellwarden.ai/advisories lists, by the package hash, by the repository, folder and commit, or by the npm or PyPI package and version a server starts. The advisories ship with the scanner under CC BY 4.0, and comparing them needs no network. A baseline entry accepts a match for at most 30 days; no preset changes it.
+- `--advisories-live`, `SPELLWARDEN_ADVISORIES_LIVE` and the settings key `advisories: {live: true}` also read the public feed (off by default). It sends nothing about the scan and only adds findings and notices: a feed that cannot be read is the notice `advisories_not_looked_up` and changes no exit code. Answers are cached for six hours (`--advisories-cache DIR`). A scanner older than 1.37.0 refuses a settings file with `advisories` and a baseline with an `SW-ADV` entry.
+- `--repo URL --commit SHA` say which commit an unchanged checkout is, for the advisories that list an address. In CI the job says it.
+- `spellwarden hash PATH` prints the package hash of a skill folder or a zip archive.
+- `scan --user --upload` sends the package hash of each skill. In connected mode SW-ADV-001 findings are uploaded only to a service that says it takes them; otherwise the notice `advisory_findings_not_uploaded` counts them.
+- A SARIF file describes SW-ADV-001 only when it holds one of its findings, so a file without one is unchanged.
 
 ### `--analyze` reads more
 

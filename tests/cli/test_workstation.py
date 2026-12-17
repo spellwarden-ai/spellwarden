@@ -4,6 +4,7 @@ caps, keeps the device's identity in the state file, and a failing answer exits 
 from __future__ import annotations
 
 import json
+import re
 import stat
 import sys
 from pathlib import Path
@@ -47,7 +48,11 @@ def test_the_body_has_the_documented_shape_and_the_key_goes_in_the_header(run_cl
     assert set(body) == TOP and body["schema"] == 1 and body["os"] == "linux" and body["mode"] == "scan"
     assert body["device_label"] == "Anna's laptop" and len(body["install_id"]) == 32
     assert body["complete"] is True and body["errors"] == [] and body["errors_total"] == 0
-    assert all(set(item) == ITEM for item in body["items"]) and all(set(f) == FINDING for f in body["findings"])
+    # 1.37.0: an item of a skill whose files all were read also carries the hash of them
+    assert all(set(item) - {"package_sha256"} == ITEM for item in body["items"])
+    hashed = [item for item in body["items"] if "package_sha256" in item]
+    assert hashed and all(item["kind"] == "skill" and re.fullmatch(r"[0-9a-f]{64}", item["package_sha256"]) for item in hashed)
+    assert all(set(f) == FINDING for f in body["findings"])
     assert [item["n"] for item in body["items"]] == list(range(1, len(body["items"]) + 1))
     by_path = {item["path"]: item for item in body["items"]}
     assert by_path["~/.claude.json#~/work/app#db"]["scope"] == "~/work/app"

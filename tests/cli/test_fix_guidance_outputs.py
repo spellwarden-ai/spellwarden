@@ -54,6 +54,9 @@ def test_each_sarif_baseline_rule_has_help_and_its_own_help_uri():
     jsonschema.validators.validator_for(schema)(schema).validate(document)
     rules = {entry["id"]: entry for entry in document["runs"][0]["tool"]["driver"]["rules"]}
     for rule in BASELINE:
+        if rule.area == "advisory":  # 1.37.0: described only in a file that holds one of its findings
+            assert rule.id not in rules
+            continue
         url = f"{rule.page}?{FIX_TAGS}"
         assert rules[rule.id]["helpUri"] == url, rule.id
         assert rules[rule.id]["help"] == {"text": rule.fix,
