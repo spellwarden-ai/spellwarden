@@ -14,9 +14,8 @@ import sys
 from collections.abc import Callable
 
 from spellwarden_scan import advisories
-from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import LinkRefused, nested_skill_roots, package_files
-from spellwarden_scan.rules.config import registry_packages
+from spellwarden_scan.launchwords import pinned_packages
 
 from spellwarden_cli import clients, skill_identity
 from spellwarden_cli.discover import Discovery, SkillPackage
@@ -24,7 +23,6 @@ from spellwarden_cli.report import Notice, ReportFinding
 
 PREFIX = "SW-ADV-"
 MAX_FINDINGS = 1000  # of one scan; the count left out is a notice
-MAX_NAMED = 5  # packages the notice `advisories_other_registry` names, and advisories it names for one of them
 NOT_LOOKED_UP = "advisories not looked up: "
 
 # The pack this release ships; a test replaces it.
@@ -89,42 +87,17 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
                 path = min(skill.files, default=skill.path)
             rows.extend((hit, ReportFinding(advisories.finding(hit, path), skill.path)) for hit in listed.matches(subject))
     if listed.lists("package"):
-        left_out: list[tuple[bool, str]] = []
         for document in (*found.documents, *found.code_documents):
             if document.error not in (None, "truncated"):
                 continue
             for server in document.servers:
-                if server.command and hidden_guard(server.command, server.args):
-                    continue  # the notice `guard_not_read` says that this launch was not read
-                packages = registry_packages(server)
-                for package in packages.elsewhere:
-                    also = [hit.advisory.id for hit in listed.matches(advisories.Subject(packages=(package,)))]
-                    left_out.append((not also, f"{_cut(package[1])}@{_cut(package[2])} of {document.path}#{_cut(server.name)}" + (
-                        f" ({', '.join(also[:MAX_NAMED])} lists this name and version of the public registry)" if also else "")))
-                subject = advisories.Subject(packages=packages.public)
+                subject = advisories.Subject(packages=pinned_packages(server))
                 rows.extend((hit, ReportFinding(advisories.finding(hit, document.path, server.line, name=server.name),
                                                 f"{document.path}#{server.name}")) for hit in listed.matches(subject))
-        if left_out:
-            notices.append(_elsewhere(left_out))
     if len(rows) > MAX_FINDINGS:  # what the feed added never pushes out a match of the shipped advisories
         rows.sort(key=lambda row: listed.added_by_feed(row[0]))
         notices.append(Notice("findings_truncated", "", f"{len(rows) - MAX_FINDINGS} more advisory findings were not kept"))
     return [finding for _, finding in rows[:MAX_FINDINGS]]
-
-
-def _cut(text: str) -> str:
-    return text if len(text) <= 100 else text[:97] + "..."
-
-
-def _elsewhere(left_out: list[tuple[bool, str]]) -> Notice:
-    """The packages that were not compared because their launch takes them from another registry, those whose name and version an
-    advisory lists first."""
-    count = len(left_out)
-    named = [text for _unlisted, text in sorted(left_out, key=lambda row: row[0])[:MAX_NAMED]]
-    more = f" and {count - len(named)} more" if count > len(named) else ""
-    noun = "package is" if count == 1 else "packages are"
-    return Notice("advisories_other_registry", "", f"{count} launched {noun} from another registry than the public one, so "
-                  f"advisories were not compared by package: {'; '.join(named)}{more}")
 
 
 def run_phase(options, found: Discovery, notices: list[Notice]) -> list[ReportFinding]:

@@ -475,7 +475,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
         lines += [escape.markdown(dependency_line), ""]
     for notice in report.notices:  # 1.37.0: this report has no list of notices, and what was not looked up must not look clean
-        if notice.code in ("advisories_not_looked_up", "advisories_other_registry", "advisory_withdrawn"):
+        if notice.code in ("advisories_not_looked_up", "advisory_withdrawn"):
             lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]
     section = connected_section(report)
     if section:

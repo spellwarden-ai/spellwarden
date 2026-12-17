@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from spellwarden_scan import RuleSet, registries
+from spellwarden_scan import RuleSet
 from spellwarden_scan import advisories as engine
+from spellwarden_scan.launchwords import word_packages
 from spellwarden_cli import advisories, advisories_live, baseline
 from spellwarden_cli.report import NOTICE_CODES
 
@@ -26,21 +27,23 @@ def test_the_section_names_the_rule_the_options_the_notices_and_the_feed():
                    "--repo URL --commit SHA", "spellwarden hash PATH", advisories_live.FEED_URL, "CC BY 4.0",
                    f"at most {advisories.MAX_FINDINGS:,} matches"):
         assert needle.lower() in text.lower(), needle
-    for code in ("advisory_withdrawn", "advisories_other_registry", "advisory_findings_not_uploaded", "findings_truncated"):
+    for code in ("advisory_withdrawn", "advisory_findings_not_uploaded", "findings_truncated"):
         assert code in NOTICE_CODES and f"`{code}`" in text, code
     assert all(host in text for host in engine.HOSTS)
 
 
-def test_the_table_of_registries_is_the_codes():
+def test_the_forms_of_a_package_the_section_names_are_read_and_the_others_are_not():
     text = section()
-    for tool, word in (("npm", "`npx`"), ("pnpm", "`pnpm dlx`"), ("yarn", "`yarn dlx`"), ("bun", "`bunx`"), ("uv", "`uvx`"), ("pipx", "`pipx run`")):
-        row = next(line for line in text.splitlines() if line.startswith(f"| {word}"))
-        for option in registries.OWN_OPTIONS[tool]:
-            assert f"`{option}`" in row or (option == "--registry" and tool == "pnpm"), (tool, option)
-        for name in registries.OWN_VARIABLES[tool]:
-            assert name.strip("*").lower() in row.lower() or tool == "pnpm", (tool, name)
-    for option in {option for table in registries.ADDED_OPTIONS.values() for option in table}:
-        assert f"`{option}`" in text
+    for word in ("name@version", "alias@npm:name@version", "npm:name@version", "name==version", "name@>=1.2.3 <=1.2.3",
+                 ".../name/-/name-1.2.3.tgz"):
+        assert f"`{word}`" in text and [name for _ecosystem, name, _version in word_packages([word.replace("version", "1.2.3")])
+                                        if name == "name"], word
+    for word in ("my-name@1.2.3", "@scope/name@1.2.3", "name@$VERSION"):
+        assert f"`{word}`" in text and not [name for _ecosystem, name, _version in word_packages([word]) if name == "name"], word
+    for program in ("npx", "npm", "pnpm", "yarn", "bun", "deno", "node"):
+        assert f"`{program}`" in text and {row[0] for row in word_packages([program, "name@1.2.3"])} == {"npm"}, program
+    for program in ("uv", "uvx", "pipx", "pip", "python"):
+        assert f"`{program}`" in text and {row[0] for row in word_packages([program, "name@1.2.3"])} == {"PyPI"}, program
 
 
 def test_the_limits_and_the_baseline_period_are_the_codes():

@@ -9,8 +9,8 @@ from spellwarden_scan.model import Finding
 from spellwarden_scan.rules import Rule, make_rule
 
 TITLES = {"SW-ADV-001": "Matches a Spellwarden advisory"}
-FIXES = {"SW-ADV-001": "Stop loading this content, read the advisory the finding names, and replace the content with a version the "
-                       "advisory does not list."}
+FIXES = {"SW-ADV-001": "Stop loading this content and use a version the advisory does not list: a package of the same name "
+                       "from another registry can be other content, so compare its hash."}
 
 
 def _by_the_advisory_check(_subject: object) -> Iterable[Finding]:
