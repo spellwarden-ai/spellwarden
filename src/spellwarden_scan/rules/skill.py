@@ -1785,6 +1785,20 @@ def _local_bins(units: list[TextFile | CodeBlock]) -> frozenset[str]:
     return frozenset(names)
 
 
+# 1.39.0: a quoted scoped npm name with no version (`npm install "@scope/pkg"`), the whole token in one kind of quote. Read only on a
+# line the 1.28.0 chain leaves unreported, and kept apart from that chain's per-file dedupe, so every line 1.38.1 reports keeps its
+# finding, its place and its fingerprint (build review of 1.39.0, finding 1).
+_QUOTED_SCOPED = re.compile(r"""^(["'`])(@[^/@\s"'`]+/[^/@\s"'`]+)\1$""")
+
+
+def _quoted_scoped_names(line: str) -> frozenset[str]:
+    """The quoted scoped names, without a version, that an `npm`, `yarn` or `pnpm` install on `line` installs."""
+    if not (m := _NPM.search(line)):
+        return frozenset()
+    return frozenset(match.group(2) for token in _args(m.group(3))
+                     if (match := _QUOTED_SCOPED.match(token)) and not _is_path_or_url(match.group(2)))
+
+
 def _skl_009(package: Package) -> Iterator[Finding]:
     units = package.scripts()
     by_path: dict[str, list[TextFile | CodeBlock]] = {}
@@ -1795,9 +1809,12 @@ def _skl_009(package: Package) -> Iterator[Finding]:
     for unit in units:
         for path, number, line in logical_commands(unit):
             install = _unpinned_install(line, bins[path])
-            if install is None:
+            if install is not None:
+                family, names, _start = install
+            elif quoted := _quoted_scoped_names(line):
+                family, names = "npm-quoted", quoted  # 1.39.0: a dedupe key of its own
+            else:
                 continue
-            family, names, _start = install
             seen = reported.setdefault((path, family), set())
             if names <= seen:
                 continue  # T11c: one finding per file, installer family and package

@@ -8,7 +8,7 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from conftest import clean_md, make_package
+from conftest import as_of_1_39_0, clean_md, make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
@@ -52,4 +52,4 @@ def test_the_sw_skl_009_reading_is_1_37_0s():
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("the v1.37.0 tag is not in this checkout")
     with open(skill.__file__, encoding="utf-8") as handle:
-        assert section(handle.read()) == section(old)
+        assert section(handle.read()) == section(as_of_1_39_0("rules/skill.py", old))  # 1.39.0: quoted scoped npm names

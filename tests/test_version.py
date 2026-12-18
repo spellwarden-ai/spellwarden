@@ -1,5 +1,6 @@
-"""The current release is 1.38.1, which reads SW-SKL-009 as 1.37.0 did and lowers fewer SW-SKL-019 lines than 1.38.0, each kept
-in the place 1.37.0 gave it (rules version 2026.12.12, 75 rules); 1.38.0 shows a prose line that only names the fetch tool at low;
+"""The current release is 1.39.0, which reads a quoted scoped npm name as an unpinned install (rules version 2026.12.13, 75 rules);
+1.38.1 withdraws the precision pass of 1.38.0 and reads every rule as 1.37.0 (rules version 2026.12.12); 1.38.0 shows a prose line
+that only names the fetch tool at low;
 1.37.0 adds SW-ADV-001 (content a published advisory lists), reads a hook's arguments, lets the analyzer read more than
 skills and publishes rates for a local model (rules version 2026.12.10, 75 rules); 1.36.0 names Spellwarden's copy of the OSV database `spellwarden` in the report without changing a
 rule (rules version 2026.12.9, unchanged, 74 rules); 1.35.0 closes reading gaps of the text reading model (make files, Dockerfile and stdin shells,
@@ -55,9 +56,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.38.1"
+    assert __version__ == "1.39.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.12"
+    assert RULES_VERSION == "2026.12.13"
     assert len(RuleSet.baseline()) == 75  # 1.37.0 adds SW-ADV-001
 
 
