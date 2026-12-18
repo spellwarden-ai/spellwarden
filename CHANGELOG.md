@@ -10,7 +10,7 @@ No skill of the benchmark sets holds a quoted scoped install, so every rate and 
 
 ## 1.38.1 (2026-12-18)
 
-1.38.1 withdraws the precision pass of 1.38.0. Every rule reads as in 1.37.0 again: the source of the rules, the scan and the reports is 1.37.0's, and only the version and the rules version (2026.12.12) moved. No rule is added, and no report field, notice or exit code changes from 1.37.0. It changes what SW-SKL-009 and SW-SKL-019 report under a patch version, an exception to the rule that a change to what a rule detects bumps the minor version, because it restores the reading of the previous minor release: a project pinned to `~=1.38.0` receives it, and a line 1.38.0 missed, such as `npm install && npm test`, fails `--fail-on medium` again.
+1.38.1 withdraws the precision pass of 1.38.0. Every rule reads as in 1.37.0 again: the source of the rules, the scan and the reports is 1.37.0's, and only the version and the rules version (2026.12.12) moved. No rule is added, and no report field, notice or exit code changes from 1.37.0. It changes what SW-SKL-009 and SW-SKL-019 report under a patch version, an exception to the rule that a change to what a rule detects bumps the minor version, because it restores the reading of the previous minor release: a project pinned to `~=1.38.0` receives it, and a line 1.38.0 did not report, such as `npm install && npm test`, fails `--fail-on medium` again.
 
 ### Why
 
