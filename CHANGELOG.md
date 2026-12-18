@@ -26,6 +26,8 @@ The precision pass on SW-SKL-009 and SW-SKL-019 (roadmap P5-24): one shape that 
 Rule benchmark: no rate got worse than in 1.37.0.
 Rule benchmark: normalisation adds no finding on harmless skills.
 
+On the benchmark sets every change shows in the report only. Harmless skills shown at medium or above fall from 34.9% to 32.1% on the tuning half and from 29.1% to 28.2% on the held-out half, and stay 26.2% on the MaliciousSkillBench test split; all of that is the fetch-tool marker, which every threshold still judges at medium. Counted the way `--fail-on` judges, each rate is 1.37.0's, since no harmless skill of these sets was found only through an `npm install` line. Every detection count is unchanged.
+
 ## 1.37.0 (2026-12-17)
 
 The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments. One rule is new, SW-ADV-001, for content a published Spellwarden advisory lists; this release ships no advisory yet, so it reports something only with `--advisories-live`. No other rule changes, and a scan without `--analyze` and without `--advisories-live` writes the reports it wrote before.
