@@ -16,8 +16,8 @@ def flat(text: str) -> str:
 
 
 def test_the_changelog_has_the_1_38_0_section_above_1_37_0():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.38.0 (unreleased)\n")
-    start = CHANGELOG.index("## 1.38.0 (unreleased)")
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.38.0 (2026-12-18)\n")
+    start = CHANGELOG.index("## 1.38.0 (2026-12-18)")
     entry = flat(CHANGELOG[start:CHANGELOG.index("## 1.37.0 (2026-12-17)")])
     for needle in ("SW-SKL-009", "SW-SKL-019", "`npm install && npm test`", "`npm install && npm install evil-pkg`",
                    "`lowered_from` medium", "the fetch tool is only named", "`--preset strict`", "read to its end as in 1.37.0",

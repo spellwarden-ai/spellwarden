@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.38.0 (unreleased)
+## 1.38.0 (2026-12-18)
 
 The precision pass on SW-SKL-009 and SW-SKL-019 (roadmap P5-24): one shape that is harmless in almost every skill is shown at low instead of medium, and one parser fault is fixed. Two other planned lowerings, an `npx` run of a well-known tool and a headers-only `curl`, were withdrawn in review and stay medium. No rule is added, and no report field, notice or exit code changes. A finding that is lowered stays in the report.
 
@@ -22,6 +22,9 @@ The precision pass on SW-SKL-009 and SW-SKL-019 (roadmap P5-24): one shape that 
 
 - SW-SKL-019 keeps the most severe finding of a line across the text as written, the normalised readings and the second reading of a file with a byte order mark, so a lowering decided on the text as written never hides a medium finding that a normalised reading gives (a full-width `requests.get(url)` beside `WebFetch`). Its lowered findings come after its other findings, so a flood of them never fills `max_per_rule` before a medium finding.
 - `--preset strict` and `--preset low-noise` give a lowered finding the severity it had before: SW-SKL-019 is high and low in the presets table.
+
+Rule benchmark: no rate got worse than in 1.37.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.37.0 (2026-12-17)
 
