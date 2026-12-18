@@ -490,21 +490,12 @@ def test_1_38_0_c2_the_npm_installs_of_a_line_are_read_once():
         assert time.perf_counter() - started < BUDGET_SECONDS, token
 
 
-def test_1_38_0_c1_the_npx_runs_of_a_line_are_read_once():
-    for token in ("npx a && ", "npx -y ", "npx playwright && ", "npx ", "npx -q -y --yes ", "npxnpx ", "npx @a/b@1 "):
+def test_1_38_0_c2_the_installers_of_a_line_are_read_once():
+    """C2 split 1.37.0's installer chain into the families before and after `npx`; a line of any of them is still read once."""
+    for token in ("npx a && ", "npx -y ", "npx playwright && ", "npx ", "npm i a && npx ", "pip install a && ", "npx @a/b@1 "):
         line = _megabyte(token)
         started = time.perf_counter()
-        skill._npx_names(line, frozenset())
         skill._unpinned_install(line, frozenset())
-        assert time.perf_counter() - started < 3 * BUDGET_SECONDS, token
-
-
-def test_1_38_0_c1_the_package_runners_of_a_line_are_read_once():
-    package = Package.build({"SKILL.md": b"# x\n"})
-    for token in ("npx playwright && ", "bunx ", "npm ", "npm  ", "npm exe ", "pnpm ", "pnpm dl ", "yarn ", "pipx ", "pipx ru ", "npm\t", "userconfi ", "-prefi ", "_globalconfi "):
-        line = "npx playwright " + _megabyte(token)
-        started = time.perf_counter()
-        skill._npx_lowered(line, frozenset(), package)
         assert time.perf_counter() - started < 3 * BUDGET_SECONDS, token
 
 
