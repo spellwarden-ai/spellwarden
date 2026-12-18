@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.39.0 (2026-12-18)
+
+SW-SKL-009 reports a quoted scoped npm name with no version as an unpinned install: `npm install "@scope/pkg"`, `npm install '@scope/pkg'` and `npm i -g "@scope/cli"`. 1.37.0 and 1.38.1 skipped them, because the quote hid the `@` that marks a scoped name and the `/` in it read as a path. A pinned name (`"@scope/pkg@1.2.3"`), a local path and a URL stay unreported. The quoted name is read only on a line that 1.38.1 leaves unreported, and such findings are counted apart from the others, so every line 1.38.1 reports keeps its finding, its line and its fingerprint, and a baseline written with 1.38.1 matches as before. When 1.38.1 found such a line only in a decoded reading (an install hidden in base64 on the same line), 1.39.0 quotes the line as written in the evidence instead of the decoded reading. One new finding can still take a place under the per-rule cap of 100, as any new finding does, with the usual `findings_truncated` notice. No rule is added, and no report field, notice or exit code changes.
+Rule benchmark: no rate got worse than in 1.38.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+No skill of the benchmark sets holds a quoted scoped install, so every rate and count is 1.38.1's (and 1.37.0's).
+
 ## 1.38.1 (2026-12-18)
 
 1.38.1 withdraws the precision pass of 1.38.0. Every rule reads as in 1.37.0 again: the source of the rules, the scan and the reports is 1.37.0's, and only the version and the rules version (2026.12.12) moved. No rule is added, and no report field, notice or exit code changes from 1.37.0.

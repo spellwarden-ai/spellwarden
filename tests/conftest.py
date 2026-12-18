@@ -431,3 +431,22 @@ def pytest_make_parametrize_id(config, val, argname):  # noqa: ARG001  pytest na
     if isinstance(val, (str, bytes)) and len(val) > 1000:
         return f"{argname}-{len(val)}-long"
     return None
+
+
+# Engine 1.39.0: the changes to `rules/skill.py` since 1.37.0 (a quoted scoped npm name, read on a line the older chain leaves
+# unreported). The parity tests of 1.38.1 apply them to the v1.37.0 text, so they still fail on any other difference.
+ENGINE_1_39_0_SKILL_CHANGES = (
+    ('def _skl_009(package: Package) -> Iterator[Finding]:',
+     '# 1.39.0: a quoted scoped npm name with no version (`npm install "@scope/pkg"`), the whole token in one kind of quote. Read only on a\n# line the 1.28.0 chain leaves unreported, and kept apart from that chain\'s per-file dedupe, so every line 1.38.1 reports keeps its\n# finding, its place and its fingerprint (build review of 1.39.0, finding 1).\n_QUOTED_SCOPED = re.compile(r"""^(["\'`])(@[^/@\\s"\'`]+/[^/@\\s"\'`]+)\\1$""")\n\n\ndef _quoted_scoped_names(line: str) -> frozenset[str]:\n    """The quoted scoped names, without a version, that an `npm`, `yarn` or `pnpm` install on `line` installs."""\n    if not (m := _NPM.search(line)):\n        return frozenset()\n    return frozenset(match.group(2) for token in _args(m.group(3))\n                     if (match := _QUOTED_SCOPED.match(token)) and not _is_path_or_url(match.group(2)))\n\n\ndef _skl_009(package: Package) -> Iterator[Finding]:'),
+    ('            install = _unpinned_install(line, bins[path])\n            if install is None:\n                continue\n            family, names, _start = install',
+     '            install = _unpinned_install(line, bins[path])\n            if install is not None:\n                family, names, _start = install\n            elif quoted := _quoted_scoped_names(line):\n                family, names = "npm-quoted", quoted  # 1.39.0: a dedupe key of its own\n            else:\n                continue'),
+)
+
+
+def as_of_1_39_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 changes applied (only `rules/skill.py` changed)."""
+    if path.endswith("rules/skill.py"):
+        for old, new in ENGINE_1_39_0_SKILL_CHANGES:
+            assert text.count(old) == 1
+            text = text.replace(old, new)
+    return text

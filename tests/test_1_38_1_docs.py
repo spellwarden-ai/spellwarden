@@ -16,8 +16,9 @@ def flat(text: str) -> str:
 
 
 def test_the_changelog_has_the_1_38_1_section_first():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.38.1 (2026-12-18)\n")
-    entry = flat(CHANGELOG[:CHANGELOG.index("## 1.38.0 (2026-12-18)")])
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.39.0 (2026-12-18)\n")  # 1.39.0 sits above it
+    assert CHANGELOG.index("## 1.39.0 (2026-12-18)") < CHANGELOG.index("## 1.38.1 (2026-12-18)")
+    entry = flat(CHANGELOG[CHANGELOG.index("## 1.38.1 (2026-12-18)"):CHANGELOG.index("## 1.38.0 (2026-12-18)")])
     for needle in ("withdraws the precision pass of 1.38.0", "Every rule reads as in 1.37.0 again",
                    "`npm install && bun run npm install evil-pkg`", "`npm -g install evil-cli && npm install && npm test`",
                    "`npm install && npm test` is reported again", "cut by `max_per_rule`", "reported at medium, as in 1.37.0",
