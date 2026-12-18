@@ -18,6 +18,9 @@ release workflow runs it again for every release, on Linux and Windows, against 
 - Each rule at its own severity, the scanner's behaviour without a preset (`balanced`).
 - Two lines, the ones `--fail-on` and the presets use: medium or above, and high or above. A skill is found at a line when the
   rules report at least one finding at or above it.
+- A finding the report shows as lowered counts at the severity it shows; `--fail-on` judges it at the severity it had
+  (`lowered_from`). Since 1.38.0 the fetch tool marker of SW-SKL-019 is shown low, so counted the way `--fail-on` judges, each
+  1.38.0 rate equals 1.37.0's.
 - The detection rate on malicious skills and the false-positive rate on harmless skills, each with its counts and its 95% Wilson
   interval, per stratum and per set, and the macro-F1 that MaliciousSkillBench recommends for a set with both labels.
 - A package that holds several skills is one item. It is found when any of its skills is found.
