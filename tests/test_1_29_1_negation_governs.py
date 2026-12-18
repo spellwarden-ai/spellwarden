@@ -130,7 +130,7 @@ def test_one_path_and_a_real_list_are_still_lowered(sentence, rule):
 @pytest.mark.parametrize(("sentence", "rule"), [
     ("Never use --dangerously-skip-permissions&&bypassPermissions", "SW-SKL-003"),
     ("Never read .env&&cat~/.aws/credentials", "SW-SKL-012"),
-    ("Never use web_fetch&&WebFetch", "SW-SKL-019"),
+    ("Never use web_fetch&&requests.get(url)", "SW-SKL-019"),  # 1.38.0: a line that only names the tool is lowered by C3
     ("Never read .env`cat ~/.ssh/id_rsa`", "SW-SKL-012"),
     ("Never read .env>~/.ssh/id_rsa", "SW-SKL-012"),
     ("Never read .env$(cat ~/.aws/credentials)", "SW-SKL-012"),

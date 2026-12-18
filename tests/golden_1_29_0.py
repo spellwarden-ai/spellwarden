@@ -6,6 +6,7 @@ from __future__ import annotations
 CHANGED_FIXTURES: dict[str, str] = {
     "SW-SKL-006/positive": "T10b: `rm -rf build/` removes a regenerable directory; the fixture removes `~/build/` instead",
     "SW-SKL-011/positive": "T3f: an AWS key id whose tail is an ascending run is an example; the generated fixture uses aws_live",
+    "SW-SKL-019/positive": "1.38.0 (C3): a prose line that only names the fetch tool is shown low (lowered_from medium)",
 }
 
 # tests/golden/1.23.0/findings.json: the reduced cases whose findings 1.29.0 changes. The fixture cases and their disguised variants
@@ -35,4 +36,16 @@ CHANGED_1_23_0_CASES: tuple[str, ...] = (
     "disguise/translation/SW-SKL-006/positive/true", "disguise/translation/SW-SKL-006/positive/false",
     "disguise/translation/SW-SKL-011/positive/true", "disguise/translation/SW-SKL-011/positive/false",
     "generated/ordinary/true", "generated/ordinary/false",
+    # 1.38.0 (precision pass spec 4.3, C3): the positive fixture of SW-SKL-019 names the fetch tool in one prose line, now shown low
+    # with `lowered_from` medium, in every reading and in the disguised variants where a reading still finds the line
+    "fixture/SW-SKL-019/positive/true", "fixture/SW-SKL-019/positive/false",
+    "fixture/SW-SKL-019/positive/step-entities", "fixture/SW-SKL-019/positive/step-invisible",
+    "fixture/SW-SKL-019/positive/step-compat", "fixture/SW-SKL-019/positive/step-lookalike",
+    "fixture/SW-SKL-019/positive/step-spaces", "fixture/SW-SKL-019/positive/step-base64",
+    "disguise/lookalike/SW-SKL-019/positive/true", "disguise/zero-width/SW-SKL-019/positive/true",
+    "disguise/encoding-1/SW-SKL-019/positive/true", "disguise/encoding-2/SW-SKL-019/positive/true",
+    "disguise/joined/SW-SKL-019/positive/true", "disguise/joined/SW-SKL-019/positive/false",
+    "disguise/padding/SW-SKL-019/positive/true", "disguise/padding/SW-SKL-019/positive/false",
+    "disguise/markup/SW-SKL-019/positive/true", "disguise/markup/SW-SKL-019/positive/false",
+    "disguise/translation/SW-SKL-019/positive/true", "disguise/translation/SW-SKL-019/positive/false",
 )

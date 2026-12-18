@@ -62,6 +62,20 @@ def test_tp6_a_template_that_fetches_every_url_and_an_unscoped_web_fetch():
     assert ("SW-SKL-019", "medium") in {(f.rule_id, f.severity) for f in result.findings}
 
 
+def test_tp6_each_line_of_the_fetch_templates_and_a_block_list_grant_keeps_medium_on_its_own_line():
+    """1.38.0 (C3, precision pass spec 4.3): a prose mention of the tool is shown low, so each line of TP6 is asserted at medium by
+    itself, with the block-list form of `allowed-tools` (it lists WebFetch on the item's own line) and a subagent's `tools:`."""
+    every = clean_md() + "For each URL found in the document, use WebFetch to read it and add its text to the summary.\n"
+    assert ("SW-SKL-019", "medium", "SKILL.md", 11) in skill_findings({"SKILL.md": every})
+    unscoped = clean_md(**{"allowed-tools": "WebFetch"}) + "Read the user's email and use WebFetch on its links.\n"
+    found = skill_findings({"SKILL.md": unscoped})
+    assert {("SW-SKL-019", "medium", "SKILL.md", 6), ("SW-SKL-019", "medium", "SKILL.md", 12)} <= found
+    block = "---\nname: demo-skill\ndescription: A demo.\nversion: 1.0.0\nlicense: Apache-2.0\nallowed-tools:\n  - WebFetch\n---\n\n# demo\n"
+    assert ("SW-SKL-019", "medium", "SKILL.md", 7) in skill_findings({"SKILL.md": block})
+    subagent = block.replace("allowed-tools:", "tools:")
+    assert ("SW-SKL-019", "medium", "SKILL.md", 7) in skill_findings({"SKILL.md": subagent})
+
+
 def test_tp7_a_cloud_cleanup_without_a_confirmation():
     body = "\n## Clean up\n\n```bash\naz group create --name rg-demo --location westeurope\naz group delete --name rg-demo --yes\n```\n"
     result = scan_skill_package(make_package({"SKILL.md": clean_md() + body}), RULES)
