@@ -6,7 +6,7 @@ configuration documents. `evaluate_agent_card` (O4 spec 5.2) does it for one A2A
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
 from spellwarden_scan import lint
 from spellwarden_scan import reviewed as reviewed_lines
@@ -90,35 +90,101 @@ def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
     return tuple(step for step in CANDIDATE_STEPS if step in normalise)
 
 
+# 1.38.0 (precision pass spec 4.5, D8): the rules whose own detector can report a finding below the rule's severity (SW-SKL-019
+# lowers a marker; the `npx` and headers-only `curl` lowerings of SW-SKL-009 and SW-SKL-019 were withdrawn in review).
+# `read_through` keeps the most severe reading of each line for them and yields their lowered findings after the rule's other
+# findings, so a lowering decided on one reading never hides a more severe finding of another reading, and a flood of lowered
+# findings never fills the per-rule cap before a finding at the rule's own severity.
+LOWERING_RULES = frozenset({"SW-SKL-019"})
+
+
 def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter: Meter | None = None) -> Rule:
     """`rule` with a detector that yields its findings on `package` unchanged, then (spec 6.5.6) its findings on each view at a
     line where it has none yet, each moved to the original line it stands for and rewritten to quote that line as written:
     evidence `EVIDENCE_PREFIX` and the line, fingerprint from the line. A finding without a line is dropped. With a `time_meter`
-    (1.24.0) the clock is read before the rule's pass over each view."""
+    (1.24.0) the clock is read before the rule's pass over each view. 1.38.0 (D8): for a rule of `LOWERING_RULES` a line has one
+    finding, the most severe of its readings (the first at that severity), and the findings below the rule's severity come last
+    (`_read_lowering`)."""
     texts = {unit.path: unit.lines for unit in package.text_files}
 
-    def detect(subject: Package) -> Iterator[Finding]:
-        seen: set[tuple[str, int | None]] = set()
+    def rewritten(finding: Finding, view: View) -> Finding | None:
+        path, line = finding.location.path, finding.location.line
+        original = view.original_line(path, line) if line is not None else None
+        lines = texts.get(path, ())
+        if original is None or not 1 <= original <= len(lines):
+            return None
+        text = lines[original - 1]
+        # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
+        return dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
+                                   evidence=bounded_evidence(EVIDENCE_PREFIX + text),
+                                   fingerprint=fingerprint(rule.id, path, text))
+
+    def readings(subject: Package) -> Iterator[tuple[Finding, bool]]:
+        """Every finding of the rule on the package (False) and then on each view (True, already rewritten)."""
         for finding in rule.detect(subject):
-            seen.add((finding.location.path, finding.location.line))
-            yield finding
+            yield finding, False
         for view in views:
             if time_meter is not None:
                 time_meter.check()
             for finding in rule.detect(view):
-                path, line = finding.location.path, finding.location.line
-                original = view.original_line(path, line) if line is not None else None
-                lines = texts.get(path, ())
-                if original is None or not 1 <= original <= len(lines) or (path, original) in seen:
-                    continue
-                seen.add((path, original))
-                text = lines[original - 1]
-                # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
-                yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
-                                          evidence=bounded_evidence(EVIDENCE_PREFIX + text),
-                                          fingerprint=fingerprint(rule.id, path, text))
+                moved = rewritten(finding, view)
+                if moved is not None:
+                    yield moved, True
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        if rule.id in LOWERING_RULES:
+            yield from _read_lowering(rule, readings, subject)
+            return
+        seen: set[tuple[str, int | None]] = set()
+        for finding, from_view in readings(subject):
+            key = (finding.location.path, finding.location.line)
+            if from_view and key in seen:
+                continue
+            seen.add(key)
+            yield finding
 
     return dataclasses.replace(rule, detect=detect)
+
+
+def _read_lowering(rule: Rule, readings: Callable[[Package], Iterator[tuple[Finding, bool]]],
+                   subject: Package) -> Iterator[Finding]:
+    """1.38.0 (D8): the findings of `readings(subject)` for a rule that can lower its own findings. A finding without a line is
+    yielded as `read_through` always yielded it. At a line with findings in several readings the most severe one is kept (the
+    first of equal severity). A finding below the rule's own severity is held back: it is yielded by a second pass over the
+    readings, after every other finding, and only when no reading gave the line a finding at the rule's severity. The memory is
+    the set of lines, never the findings: the second pass runs the detector again, as `graded` does."""
+    limit = SEVERITY_RANK[rule.severity_default]
+    best: dict[tuple[str, int], int] = {}  # the most severe rank any reading gave each line
+    kept: set[tuple[str, int]] = set()  # the lines where a finding at the rule's severity was yielded
+    lowered = False
+    for finding, from_view in readings(subject):
+        line = finding.location.line
+        if line is None:
+            if not from_view:
+                yield finding
+            continue
+        key = (finding.location.path, line)
+        rank = SEVERITY_RANK[finding.severity]
+        if key in kept or rank >= best.get(key, len(SEVERITY_RANK)):
+            continue
+        best[key] = rank
+        if rank > limit:
+            lowered = True
+            continue
+        kept.add(key)
+        yield finding
+    if not lowered:
+        return
+    done: set[tuple[str, int]] = set()
+    for finding, _from_view in readings(subject):
+        line = finding.location.line
+        if line is None:
+            continue
+        key = (finding.location.path, line)
+        if key in kept or key in done or SEVERITY_RANK[finding.severity] != best[key]:
+            continue
+        done.add(key)
+        yield finding
 
 
 def _cut_shown(evidence: str, room: int) -> str:
@@ -321,9 +387,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, package.member_units) from None
     raw = ordered
-    if views:
-        ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
-                        for rule in ordered)
+    ordered = tuple(read_through(rule, package, views, time_meter)
+                    if rule.id in NORMALISED_RULES and (views or rule.id in LOWERING_RULES) else rule
+                    for rule in ordered)
     graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
     ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
                     for rule in ordered)
@@ -334,8 +400,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         # reading through its own normalising views (verification r6 Z1) and graded against its own Markdown
 
         def own(base: Rule) -> Rule:
-            rule = (read_through(base, second, second_views, time_meter) if second_views and base.id in NORMALISED_RULES
-                    else base)
+            rule = (read_through(base, second, second_views, time_meter)
+                    if base.id in NORMALISED_RULES and (second_views or base.id in LOWERING_RULES) else base)
             return noted(graded(rule, second, max_per_rule) if base.id in graded_ids and not is_org_rule(base) else rule,
                          second_notes)
 

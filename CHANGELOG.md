@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.38.0 (unreleased)
+
+The precision pass on SW-SKL-009 and SW-SKL-019 (roadmap P5-24): one shape that is harmless in almost every skill is shown at low instead of medium, and one parser fault is fixed. Two other planned lowerings, an `npx` run of a well-known tool and a headers-only `curl`, were withdrawn in review and stay medium. No rule is added, and no report field, notice or exit code changes. A finding that is lowered stays in the report.
+
+### SW-SKL-009: `npm install && npm test`, and `npx` stays medium
+
+- The packages of an `npm install` end at the first word that is or starts with `&&`, `||`, `;` or `|`, and every `npm install`, `npm i`, `npm add`, `yarn add` and `pnpm add` of a line is read. `npm install && npm test` installs the project's own dependencies and is no unpinned install any more; `npm install && npm install evil-pkg` is still found. A line is read to its end as in 1.37.0 in two cases:
+  - when it holds a quote, a backslash or a backtick, since a separator there can be part of a word (`npm install --message="a; b" evil-pkg`);
+  - when anything after the separator is not a package-manager command with a verb that installs nothing (`npm test`) or one of a few plain commands (`echo`, `tee`, `grep`) with plain words. So `npm install && npm -g install evil-cli`, `... && yarn global add evil-cli`, `... && npm --prefix x install evil-cli`, `... && npx evil-cli` and `... && pip install evil-cli` are all still found.
+
+- An unpinned `npx` run of a well-known command-line tool (`npx playwright test`) stays medium, as in 1.37.0. Its planned lowering was withdrawn in review: four rounds in a row each found a skill whose `npx` run of a listed tool still runs code the author chose, through the skill's own `package.json` (`directories.bin`, a package `name` set to the tool), a config file the tool runs commands from (`nodemon.json`, `cdk.json`, `netlify.toml`, `vercel.json`), a path split by quotes (`node_mod''ules/.bin`), or a Windows script named `npx.js` beside it. Which program an `npx` run starts cannot be told from the skill alone, so the run is reported as an unpinned install.
+
+### SW-SKL-019: the fetch tool named in prose, and a headers-only `curl` stays medium
+
+- A prose line of a Markdown file that only names the agent's fetch tool (`WebFetch`, `web_fetch`) is shown low, with `lowered_from` medium: the author wrote a marker for free, so every threshold still judges it at medium (`--fail-on`, the curated flag and score, the uploads, a hosted policy), as for every marker since 1.29.1. The text, Markdown and HTML reports say "lowered from medium (the fetch tool is only named)" under it; when the evidence is cut at its 300 characters they name both reasons, "teaching or negated context, or the fetch tool is only named".
+- It stays medium in front matter (`allowed-tools`, `tools`, the block-list form included), in a fenced block, in a file that is no Markdown (a settings file, a hooks file, a script), where the tool is called (`web_fetch(url)`), where the line holds an address (`http://`, `https://`, `www.`), says every, each, all or any URL, link or page, names `urls` or `links`, orders a fetch of `whatever` the task names or to do what it says, sets an `enabled` key (the 1.30.0 kept shapes), or holds a code fetch (`requests.get(`, `curl -s https://`, `Invoke-WebRequest`).
+- A headers-only `curl -sI` stays medium, as in 1.37.0. Its planned lowering was withdrawn in review. Three rounds in a row each found a line whose headers still reach a shell through the test of the line's shape: `eval "$(curl -sI URL)"`, a quoted or commented parenthesis, a continued line. And the headers are text the server chooses, read into the agent's context all the same.
+
+### Every reading of a line
+
+- SW-SKL-019 keeps the most severe finding of a line across the text as written, the normalised readings and the second reading of a file with a byte order mark, so a lowering decided on the text as written never hides a medium finding that a normalised reading gives (a full-width `requests.get(url)` beside `WebFetch`). Its lowered findings come after its other findings, so a flood of them never fills `max_per_rule` before a medium finding.
+- `--preset strict` and `--preset low-noise` give a lowered finding the severity it had before: SW-SKL-019 is high and low in the presets table.
+
 ## 1.37.0 (2026-12-17)
 
 The model-assisted analyzer reads more than skills, and runs on a local model without an account. The hook rules read a hook's arguments. One rule is new, SW-ADV-001, for content a published Spellwarden advisory lists; this release ships no advisory yet, so it reports something only with `--advisories-live`. No other rule changes, and a scan without `--analyze` and without `--advisories-live` writes the reports it wrote before.
