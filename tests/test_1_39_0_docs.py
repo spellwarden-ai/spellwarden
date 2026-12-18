@@ -17,7 +17,7 @@ def flat(text: str) -> str:
 def test_the_changelog_has_the_1_39_0_section_first():
     assert CHANGELOG.startswith("# Changelog\n\n## 1.39.0 (2026-12-18)\n")
     entry = flat(CHANGELOG[:CHANGELOG.index("## 1.38.1 (2026-12-18)")])
-    for needle in ('`npm install "@scope/pkg"`', "every line 1.38.1 reports keeps its finding, its line and its fingerprint", "the line as written", '`"@scope/pkg@1.2.3"`',
+    for needle in ('`npm install "@scope/pkg"`', "every line 1.38.1 reports keeps its finding", "the fingerprint then covers the joined command", "stands alone between spaces", "the overall cap of 500 findings", "the line as written", '`"@scope/pkg@1.2.3"`',
                    "Rule benchmark:"):
         assert needle in entry, needle
     assert not re.search("[\u2013\u2014!]", entry)
