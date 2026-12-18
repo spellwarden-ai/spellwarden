@@ -1313,7 +1313,7 @@ def test_the_readme_has_the_measured_rates_section_after_the_rules_and_names_the
     section = text[text.index("## Measured rates\n"):text.index("## Org rules, packs and exports\n")]
     paragraph = " ".join(section[:section.index(rb.README_START)].split())
     for needle in ("Rules only: no model is called.", "never as found and never as clean",
-                   "each of its skills is shown as found or not found", "Only the 22 skill rules can be measured on skills",
+                   "each of its skills is shown as found or not found", "Only the 24 skill rules can be measured on skills",
                    "[benchmarks/RESULTS.md](benchmarks/RESULTS.md)", "[benchmarks/README.md](benchmarks/README.md)"):
         assert needle in paragraph, needle
     for character in ("\u2014", "\u2013", "!"):

@@ -57,10 +57,6 @@ FIXTURES_CHANGED_IN_1_30_0 = ("fixtures/orgrules/skills/raw-ip",)
 # word and before a space, which is a stray character: SW-SKL-002 reports it at medium, with the class in its evidence. The records
 # of 1.17.0 to 1.20.0 keep the root; their tests skip it, and tests/golden/1.18.0/html-escape.html is the report as 1.34.0 writes it.
 FIXTURES_CHANGED_IN_1_34_0 = ("fixtures/html-escape",)
-# The fixture roots whose reports 1.38.0 changes (precision pass spec 4.3, C3): the positive fixture of SW-SKL-019 names the
-# agent's fetch tool in one prose line, which is shown low (it still fails at medium). The records of 1.17.0 to 1.20.0 keep the
-# root; their tests skip it.
-FIXTURES_CHANGED_IN_1_38_0 = ("fixtures/skills/SW-SKL-019/positive",)
 
 
 def clean_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:

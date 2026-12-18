@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-SKL-019",
-   "severity": "low",
+   "severity": "medium",
    "path": "SKILL.md",
    "line": 11
   }

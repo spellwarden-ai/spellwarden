@@ -480,37 +480,3 @@ def test_1_35_0_the_floor_of_a_new_reading_honours_the_time_limit():
     with contextlib.suppress(TimeLimit):
         package_sources.occurrences(package)
     assert time.perf_counter() - started < seconds + 2 * BUDGET_SECONDS
-
-
-# 1.38.0 (precision pass spec 2 constraint 5): the readers of C1 to C4 read a megabyte line once
-def test_1_38_0_c2_the_npm_installs_of_a_line_are_read_once():
-    for token in ("npm i && ", "npm i a ", "npm i; ", "yarn add a | ", "npm i `", "npm install ", "npm i -g "):
-        started = time.perf_counter()
-        skill._npm_install_names(_megabyte(token))
-        assert time.perf_counter() - started < BUDGET_SECONDS, token
-
-
-def test_1_38_0_c2_the_installers_of_a_line_are_read_once():
-    """C2 split 1.37.0's installer chain into the families before and after `npx`; a line of any of them is still read once."""
-    for token in ("npx a && ", "npx -y ", "npx playwright && ", "npx ", "npm i a && npx ", "pip install a && ", "npx @a/b@1 "):
-        line = _megabyte(token)
-        started = time.perf_counter()
-        skill._unpinned_install(line, frozenset())
-        assert time.perf_counter() - started < 3 * BUDGET_SECONDS, token
-
-
-def test_1_38_0_c3_the_fetch_tool_helper_reads_a_line_once():
-    for token in ("WebFetch ", "web_fetch(", "all ", "all a ", "all a b c d ", "every url ", "WebFetch and all of ", "www.", "urls ",
-                  "WebFetch all a b c ", "a" * 1000 + " all ", "enabled ", "whatever ", "what ", "what the ", "what the a "):
-        started = time.perf_counter()
-        skill.fetch_tool_only(_megabyte(token))
-        assert time.perf_counter() - started < 3 * BUDGET_SECONDS, token[:20]
-
-
-def test_1_38_0_the_npm_install_reading_reads_a_line_once():
-    for token in ("npm test ", "npm test a ", "&& ", "echo a ", "npm -a ", "npm install a && "):
-        text = _megabyte(token)
-        started = time.perf_counter()
-        skill._only_safe_after(text, 0)
-        skill._npm_install_names("npm install a && " + text)
-        assert time.perf_counter() - started < 3 * BUDGET_SECONDS, token

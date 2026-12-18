@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.38.1 (2026-12-18)
+
+1.38.1 withdraws the precision pass of 1.38.0. Every rule reads as in 1.37.0 again: the source of the rules, the scan and the reports is 1.37.0's, and only the version and the rules version (2026.12.12) moved. No rule is added, and no report field, notice or exit code changes from 1.37.0.
+
+### Why
+
+- SW-SKL-009: 1.38.0 ended the packages of an `npm install` at a shell separator and judged the commands after it. Lines that 1.37.0 reported were then missed: a second install behind a command that runs its arguments (`npm install && bun run npm install evil-pkg`, `... && yarn run npm install evil-pkg`), an unpinned install before the first `npm install` (`npm -g install evil-cli && npm install && npm test`, `bun add evil-pkg && npm install && npm test`), and quoted names (`npm install "evil.tgz"`). `npm install && npm test` is reported again.
+- SW-SKL-019: 1.38.0 showed a prose line that only names the fetch tool at low, as a marker still judged at medium. It moved that finding behind the rule's other findings, so with a baseline that had accepted a skill's first 100 SW-SKL-019 findings, a new such line was cut by `max_per_rule` and `--fail-on medium` passed where 1.37.0 failed. Lines that name an address in other forms (`ftp://`, an IPv4 address, `evil.example/install.md`) or order the agent to act on what it fetches were shown low too. A fix round found more such cases (a negated line, a full-width address), so the marker is withdrawn instead of narrowed again: the line is reported at medium, as in 1.37.0.
+- Counted the way `--fail-on` judges, neither change of 1.38.0 had cleared a harmless skill on any benchmark set.
+
+Rule benchmark: these rates got worse than in 1.38.0:
+- Held-out half of Spellwarden's labelled set, all rules, medium or above: false positives 28.2% to 29.1% (31 of 110 to 32 of 110)
+- Held-out half of Spellwarden's labelled set, SW-SKL-019, medium or above: false positives 9.1% to 10.0% (10 of 110 to 11 of 110)
+- Tuning half of Spellwarden's labelled set, all rules, medium or above: false positives 32.1% to 34.9% (35 of 109 to 38 of 109)
+- Tuning half of Spellwarden's labelled set, SW-SKL-019, medium or above: false positives 5.5% to 8.3% (6 of 109 to 9 of 109)
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the rule benchmark is 1.37.0's again, on every set. The rates above are the ones 1.38.0 showed lower in the report only: counted the way `--fail-on` judges, they were 1.37.0's in 1.38.0 too, so no scan that fails or passes on `--fail-on` changes against 1.38.0 except the lines 1.38.0 missed.
+
 ## 1.38.0 (2026-12-18)
 
 The precision pass on SW-SKL-009 and SW-SKL-019 (roadmap P5-24): one shape that is harmless in almost every skill is shown at low instead of medium, and one parser fault is fixed. Two other planned lowerings, an `npx` run of a well-known tool and a headers-only `curl`, were withdrawn in review and stay medium. No rule is added, and no report field, notice or exit code changes. A finding that is lowered stays in the report.

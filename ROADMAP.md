@@ -34,6 +34,8 @@ Engine 1.37.0 is done and released (17 December 2026). The model-assisted analyz
 
 Engine 1.38.0 is done and released (18 December 2026). A precision pass on SW-SKL-009 and SW-SKL-019 with no malicious skill lost on any benchmark set: a prose line that only names the agent's fetch tool is shown low (it still fails `--fail-on medium`), and `npm install && npm test` is no longer read as an unpinned install. Two planned lowerings, an `npx` run of a well-known tool and a headers-only `curl`, were withdrawn in review and stay medium.
 
+Engine 1.38.1 is done (18 December 2026). It withdraws the precision pass of 1.38.0, because reviews after the release found lines 1.37.0 judged that 1.38.0 missed; every rule reads as in 1.37.0 again, and the measured rates are 1.37.0's.
+
 Candidates for a later release, in no fixed order: name the dependency folders a plain directory scan skips ([issue 106](https://github.com/spellwarden-ai/spellwarden/issues/106)); and more shapes of script and command the text reading model does not read yet, each measured on its own census before it reports. A gap that a working bypass would use is reported privately, as in [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern), and is not listed here.
 
 Engine 1.33.0: two skill rules, for Python bytecode (SW-SKL-041) and disguised archives and documents (SW-SKL-042). Each is measured on a set of its own before it ships. The environment printed, written or sent (SW-SKL-039, and a send of it in SW-SKL-008), and package sources and integrity checks (SW-SKL-040), come in 1.34.0 with the syntax tree reading of shell, Python, JavaScript and TypeScript.
