@@ -1671,7 +1671,7 @@ def _skl_008(package: Package) -> Iterator[Finding]:
 # --- SW-SKL-009 ------------------------------------------------------------------------------
 
 _PIP = re.compile(r"\b(pip3?|uv pip|pipx) install\b(.*)", _I)
-_NPM = re.compile(r"\b(?:npm (?:install|i|add)|yarn add|pnpm add)\b", _I)
+_NPM = re.compile(r"\b(npm (install|i|add)|yarn add|pnpm add)\b(.*)", _I)
 _NPX = re.compile(r"\bnpx\s+(.*)", _I)
 _GO = P.Then(r"\bgo install\b", r"@latest\b")
 _CARGO = re.compile(r"\bcargo install\b(.*)", _I)
@@ -1707,95 +1707,15 @@ def _pip_names(rest: str) -> list[str]:
     return names
 
 
-_WORD = re.compile(r"\S+")
-_SHELL_ENDS = ("&&", "||", ";", "|")
-
-
-def _npm_names(line: str, start: int) -> tuple[list[str], int]:
-    """1.38.0 (C2): the unpinned packages of the `npm install` whose words start at `start` in `line`, and where its words end:
-    at the first word that is, or starts with, `&&`, `||`, `;` or `|` (the install ends there: `npm install && npm test` names no
-    package), or after a word that ends in `;`. A word loses its trailing `;`, backtick, comma and quote marks first, and one left
-    empty is no name. Each word is read once, so the caller can search for the next install after the returned position."""
+def _npm_names(rest: str) -> list[str]:
     names: list[str] = []
-    end = start
-    for word in _WORD.finditer(line, start):
-        token = word.group(0)
-        if token.startswith(_SHELL_ENDS):
-            break
-        end = word.end()
-        joined = token.endswith(";")
-        token = token.rstrip(";`,\"'")
-        if joined and not token:
-            break
-        if token and not token.startswith("-") and not _is_path_or_url(token):
-            if ("/" not in token or token.startswith("@")) and "@" not in (token[1:] if token.startswith("@") else token):
-                names.append(token)
-        if joined:
-            break
-    return names, end
-
-
-# A quote, a backslash or a backtick can make a separator part of a word (`npm install --message="a; b" evil-pkg`): on a line that
-# holds one, the words are read to the end of the line, as 1.37.0 read them (the security review of the C2 commit).
-_QUOTING = re.compile(r"[\"'`\\]")
-
-
-def _npm_names_to_end(rest: str) -> list[str]:
-    """1.37.0's reading of an `npm install`: every word to the end of the line, the separators dropped; a word loses its quote
-    marks and backticks, and one left empty is no name."""
-    names: list[str] = []
-    for word in _args(rest):
-        token = word.strip("`'\"")
-        if not token or token.startswith("-") or _is_path_or_url(token):
+    for token in _args(rest):
+        if token.startswith("-") or _is_path_or_url(token):
             continue
         if "/" in token and not token.startswith("@"):
             continue
         if "@" not in (token[1:] if token.startswith("@") else token):
             names.append(token)
-    return names
-
-
-# The review of the hand fixes (finding 3) and the security review of 87e55a8: after the first install's separator, the rest of the
-# line must be only package-manager commands with a verb of `_SAFE_VERBS` and plain words (`npm install && npm test`), or
-# one of a few commands that install nothing, with plain words (`| tee log`, `|| echo failed`).
-# Anything else there (`npm -g install x`, `yarn global add x`, `npx x`, `pip install x`, a substitution) makes the line read as
-# 1.37.0 read it, to its end, so nothing 1.37.0 found there is lost, and no other installer family on the line is hidden by the
-# one-finding-per-package rule (T11c).
-# The verbs of `npm`, `pnpm`, `yarn` and `bun` that install, link and fetch nothing; no option is a verb (`npm -v x install y`)
-# and `audit` is not one (`npm audit fix` installs).
-_SAFE_VERBS = frozenset({"test", "t", "tst", "run", "run-script", "start", "stop", "restart", "build", "lint", "ls", "list", "ll",
-                         "outdated", "version", "help", "why", "explain", "view", "info", "whoami", "format", "typecheck", "dev",
-                         "preview", "serve", "check"})
-_COMMAND_SEPARATOR = re.compile(r"&&|\|\||[;&|]")
-_SAFE_COMMAND = re.compile(r"(?:npm|pnpm|yarn|bun)[ \t]+(\S+)(?:[ \t]+[\w./:=@+-]+)*", _I)
-_PLAIN_COMMAND = re.compile(r"(?:echo|tee|true|false|exit|head|tail|grep|cat|wc|sort|pwd)(?:[ \t]+[\w./:=@+,-]+)*")
-
-
-def _only_safe_after(line: str, end: int) -> bool:
-    """Whether every command of `line` after position `end` is a package-manager command with a safe verb and plain words."""
-    for segment in _COMMAND_SEPARATOR.split(line[end:]):
-        segment = segment.strip()
-        if not segment:
-            continue
-        if _PLAIN_COMMAND.fullmatch(segment):
-            continue
-        found = _SAFE_COMMAND.fullmatch(segment)
-        if found is None or found.group(1).lower() not in _SAFE_VERBS:
-            return False
-    return True
-
-
-def _npm_install_names(line: str) -> list[str]:
-    """1.38.0 (C2): the unpinned packages of the first `npm install`, `npm i`, `npm add`, `yarn add` or `pnpm add` of `line`, up to
-    the first shell separator. The line is read as 1.37.0 read it, from that install to its end, when it holds a quote, a
-    backslash or a backtick (`_QUOTING`: a separator there can be part of a word) or when a later command runs a package manager
-    with a verb that is not safe or anything else (`_only_safe_after`), so every package 1.37.0 found is still found."""
-    head = _NPM.search(line)
-    if head is None:
-        return []
-    names, end = _npm_names(line, head.end())
-    if _QUOTING.search(line) or not _only_safe_after(line, end):
-        return _npm_names_to_end(line[head.end():])
     return names
 
 
@@ -1822,17 +1742,16 @@ def _named(names: list[str], rest: str) -> frozenset[str]:
     return frozenset(names) or frozenset({rest.strip()})
 
 
-def _install_before_npx(line: str) -> tuple[str, frozenset[str], int] | None:
-    """The first of the installer families of 1.28.0's chain that comes before `npx` and fires on `line`: pip, then npm."""
+def _unpinned_install(line: str, local_bins: frozenset[str]) -> tuple[str, frozenset[str], int] | None:
+    """`(installer family, unpinned packages, where the install starts)` of the first installer of 1.28.0's chain that fires on
+    `line`, None when none does. T11b: `npx NAME` of a package the same file installs (`local_bins`) does not fire."""
     if (m := _PIP.search(line)) and (names := _pip_names(m.group(2))):
         return "pip", frozenset(names), m.start()
-    if (m := _NPM.search(line)) and (names := _npm_install_names(line)):
+    if (m := _NPM.search(line)) and (names := _npm_names(m.group(3))):
         return "npm", frozenset(names), m.start()
-    return None
-
-
-def _install_after_npx(line: str) -> tuple[str, frozenset[str], int] | None:
-    """The first of the installer families of 1.28.0's chain that comes after `npx` and fires on `line`."""
+    if (m := _NPX.search(line)) and _unpinned_npx(m.group(1)):
+        name = _npx_name(m.group(1))
+        return None if name in local_bins else ("npx", frozenset({name or ""}), m.start())
     if m := _GO.search(line):
         token = next((word for word in line.split() if "@latest" in word), "")
         return "go", frozenset({token}), line.find("go install")
@@ -1846,17 +1765,6 @@ def _install_after_npx(line: str) -> tuple[str, frozenset[str], int] | None:
     if (m := _APT.search(line)) and (names := [t for t in _args(m.group(2)) if not t.startswith("-") and "=" not in t]):
         return "apt", frozenset(names), m.start()
     return None
-
-
-def _unpinned_install(line: str, local_bins: frozenset[str]) -> tuple[str, frozenset[str], int] | None:
-    """`(installer family, unpinned packages, where the install starts)` of the first installer of 1.28.0's chain that fires on
-    `line`, None when none does. T11b: `npx NAME` of a package the same file installs (`local_bins`) does not fire."""
-    if (found := _install_before_npx(line)) is not None:
-        return found
-    if (m := _NPX.search(line)) and _unpinned_npx(m.group(1)):
-        name = _npx_name(m.group(1))
-        return None if name in local_bins else ("npx", frozenset({name or ""}), m.start())
-    return _install_after_npx(line)
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.11, T11b and T11c; T11a, an install that is printed, documented or commented, is left
@@ -2453,34 +2361,6 @@ def _allowlist_declared(package: Package) -> bool:
 # options are too many to read safely and the fetch markers name no wget. SW-SKL-019 reads as 1.28.0 did.
 
 
-# 1.38.0 (precision pass spec 4.3, C3): a prose mention of the agent's own fetch tool is a marker an author writes for free, so it
-# is shown low and still fails at medium (`context.lowered`). It stays medium in front matter, in a fenced block, in a file that is no
-# Markdown, where the tool is called, and where the line orders a fetch of addresses, a set of them, or a code fetch.
-_TOOL_NAMES = frozenset({"webfetch", "web_fetch"})
-_EVERY_ADDRESS = re.compile(r"\b(?:every|each|all|any)\b(?:\W+\w+){0,3}?\W+(?:urls?|links?|pages?)\b", _I)
-_ADDRESSES = re.compile(r"\b(?:urls|links)\b|https?://|\bwww\.", _I)
-# The 1.30.0 kept shapes (A10 withdrawn): an object that sets the tool's `enabled` key and an order to fetch "whatever" the task
-# names or to do "what it says" keep their shown severity medium, so no kept shape is shown low.
-_KEPT_SHAPE = re.compile(r"\benabled\W{0,3}[:=]|\bwhatever\b|\bwhat\s+(?:it|they|the\s+\w+)\s+says?\b", _I)
-
-def fetch_tool_only(line: str) -> bool:
-    """C3, the line's part: every `_FETCH_MARKER` match of `line` is the name of the fetch tool, none is followed by `(` (a call),
-    the line orders no fetch of addresses (`_EVERY_ADDRESS`, `_ADDRESSES`) and is none of the kept shapes (`_KEPT_SHAPE`). The caller adds where the line is."""
-    markers = list(_FETCH_MARKER.finditer(line))
-    if not markers:
-        return False
-    for marker in markers:
-        if marker.group(0).lower() not in _TOOL_NAMES or line.startswith("(", marker.end()):
-            return False
-    return _EVERY_ADDRESS.search(line) is None and _ADDRESSES.search(line) is None and _KEPT_SHAPE.search(line) is None
-
-
-# 1.38.0 (precision pass spec 4.4, C4) is withdrawn: a headers-only `curl -s...I` stays medium, as in 1.37.0. Three review rounds
-# in a row each bypassed the test that judged a line headers only (a server's headers reach an `eval`, a `| sh`, an `iex` or an
-# open substitution through quotes, comments, continued lines and blocks), and the headers are server-chosen text in the agent's
-# context all the same; the gain on the tuning half was one skill.
-
-
 # 1.30.0: A10 (a web-fetch tool turned off in a one-line object) is withdrawn after two independent reviews of the hand pass:
 # bypassed by an object merged or spread into one that turns the tool back on, by a key outside the object and by an order to
 # set the value to true. SW-SKL-019 reads as 1.29.1 did.
@@ -2489,7 +2369,6 @@ def _skl_019(package: Package) -> Iterator[Finding]:
         return
     for unit in package.text_files:
         lines = unit.lines
-        index = context.markdown_index(package, unit.path)
         for number, line in enumerate(lines, start=1):
             match = _FETCH_MARKER.search(line)
             if not match:
@@ -2499,10 +2378,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):
                 continue
-            finding = _finding("SW-SKL-019", "medium", TITLES["SW-SKL-019"], unit.path, number, line)
-            if (index is not None and number not in index.front and number not in index.opener and fetch_tool_only(line)):
-                finding = context.lowered(finding)
-            yield finding
+            yield _finding("SW-SKL-019", "medium", TITLES["SW-SKL-019"], unit.path, number, line)
 
 
 # --- the table ----------------------------------------------------------------------------------

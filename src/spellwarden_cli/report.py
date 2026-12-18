@@ -10,10 +10,7 @@ from typing import TYPE_CHECKING
 from spellwarden_scan import (SEVERITY_RANK, A2aScanResult, Finding, McpScanResult, Rule, RuleSet, in_tests_or_fixtures,
                               toolhash)
 from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
-from spellwarden_scan.evidence import EVIDENCE_MAX
 from spellwarden_scan.model import LintNote, Location
-from spellwarden_scan.normalise import EVIDENCE_PREFIX, fold
-from spellwarden_scan.rules.skill import _FETCH_MARKER, fetch_tool_only
 from spellwarden_scan.testfiles import under_test_directory
 
 from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
@@ -312,21 +309,6 @@ def fail_severity(finding: Finding) -> str:
     return finding.fail_severity()  # the engine's own answer (review N2 of round 2)
 
 
-def _names_the_fetch_tool(finding: Finding) -> bool:
-    """1.38.0 (precision pass spec 4.5, C3): the lowering of a SW-SKL-019 finding whose line only names the agent's fetch tool
-    (`skill.fetch_tool_only`, read from the evidence, which holds the line) is no teaching or negated context. A finding found
-    only after normalising quotes the line as written, so the line is read folded, as the folded view read it; when even the
-    folded line holds no fetch marker, only the decoded reading saw one, and the negation grade (it reads the line as written)
-    cannot have lowered it."""
-    if finding.rule_id != "SW-SKL-019":
-        return False
-    shown = finding.evidence
-    if not shown.startswith(EVIDENCE_PREFIX):
-        return fetch_tool_only(shown)
-    folded = fold(shown[len(EVIDENCE_PREFIX):])
-    return fetch_tool_only(folded) or _FETCH_MARKER.search(folded) is None
-
-
 def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     """1.29.1 (review of 1.29.0, item a; owner decision 1): the sentence the text, Markdown and HTML reports write under a finding
     that `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a
@@ -334,14 +316,7 @@ def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     an accepted finding never fails (review r1:F1 of 1.29.1)."""
     if finding.lowered_from is None:
         return None
-    if finding.rule_id == "SW-SKL-019" and finding.evidence.endswith("...") and len(finding.evidence) >= EVIDENCE_MAX:
-        # the evidence is cut, so it may hold neither the tool name nor the words that negate it (review r0:F6): name both reasons
-        why = "teaching or negated context, or the fetch tool is only named"
-    elif _names_the_fetch_tool(finding):
-        why = "the fetch tool is only named"
-    else:
-        why = "teaching or negated context"
-    note = f"lowered from {finding.lowered_from} ({why})"
+    note = f"lowered from {finding.lowered_from} (teaching or negated context)"
     if not suppressed and fail_severity(finding) != finding.severity:
         note += f"; still fails --fail-on at {fail_severity(finding)}"
     return note

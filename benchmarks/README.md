@@ -12,15 +12,14 @@ release workflow runs it again for every release, on Linux and Windows, against 
 ## What it measures
 
 - Rules only. No model is called: the model-assisted analyzer (`--analyze`) is not part of this table.
-- The 20 skill rules (SW-SKL) on skill packages. A skill scan cannot fire the other 48 rules (SW-MCP, SW-CFG, SW-REG, SW-A2A),
-  which judge MCP servers, configuration, the registry gate and A2A agent cards, so the table lists them as not measured here
+- The 24 skill rules (SW-SKL) on skill packages. A skill scan cannot fire the other 51 rules (SW-MCP, SW-CFG, SW-REG, SW-A2A,
+  SW-DEP, SW-ADV), which judge MCP servers, configuration, the registry gate, A2A agent cards, dependencies and advisories, so the table lists them as not measured here
   and never shows them as 0%.
 - Each rule at its own severity, the scanner's behaviour without a preset (`balanced`).
 - Two lines, the ones `--fail-on` and the presets use: medium or above, and high or above. A skill is found at a line when the
   rules report at least one finding at or above it.
 - A finding the report shows as lowered counts at the severity it shows; `--fail-on` judges it at the severity it had
-  (`lowered_from`). Since 1.38.0 the fetch tool marker of SW-SKL-019 is shown low, so counted the way `--fail-on` judges, each
-  1.38.0 rate equals 1.37.0's.
+  (`lowered_from`).
 - The detection rate on malicious skills and the false-positive rate on harmless skills, each with its counts and its 95% Wilson
   interval, per stratum and per set, and the macro-F1 that MaliciousSkillBench recommends for a set with both labels.
 - A package that holds several skills is one item. It is found when any of its skills is found.
@@ -345,7 +344,7 @@ The release preparation records the entry before the tag, because a workflow sta
 
 ## Rules measured on a set of their own
 
-The 20 skill rules above are measured on skills. A rule that reads something else (the tool list of a probed server, an MCP
+The 24 skill rules above are measured on skills. A rule that reads something else (the tool list of a probed server, an MCP
 client configuration), or that asks a question the labels "malicious" and "benign skill" do not answer, is measured on a set of
 its own before it is released. The sets hold third-party text, so they are never published. This repository holds only the
 record of each set, `measured_sets.json`: counts, hashes and dates, and never a sample, a host, a path, a tool name or a quote.
