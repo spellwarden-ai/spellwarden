@@ -170,6 +170,14 @@ def pin_of(path: str, listing: toolhash.ToolListing | None) -> tuple[dict | None
     return {"kind": PIN_KIND, "path": path, "format": PIN_FORMAT, "kinds": whole}, partial
 
 
+def _held_kinds(pin: Mapping | None, partial: Iterable[str]) -> dict[str, str]:
+    """1.40.0: the hashes `pin` already holds for the kinds of `partial`. A list that was not read whole keeps its hash: what a
+    server sends (an answer larger than the probe reads, a page that fails) never takes its own list out of the comparison."""
+    if pin is None or pin.get("format") != PIN_FORMAT:
+        return {}
+    return {kind: pin["kinds"][kind] for kind in partial if kind in pin["kinds"]}
+
+
 def cut_kinds(listing: toolhash.ToolListing, kinds: Iterable[str]) -> list[str]:
     """Those of `kinds` whose entries were all read but in which the probe cut a text or dropped a schema: pinned and
     compared as the probe keeps them, so a change past the cut is not seen."""
@@ -338,9 +346,10 @@ def _remote_servers(found: Discovery) -> list[tuple[str, str]]:
 def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str,
                fetcher_factory: Callable[[], object] | None = None) -> dict[str, dict]:
     """`lock --probe`: the pins to write, by item. Each configured remote server is probed with the scan's probe rules,
-    public `https` only (`--probe-private` is not offered); a server whose tools were read is pinned with the kinds read in
-    full; a server that could not be read keeps the pin already stored for it (a server that does not answer never removes
-    its own pin). Every server or kind not pinned is a warning on stderr; nothing here changes the exit code."""
+    public `https` only (`--probe-private` is not offered); a server whose tools were read is pinned with the kinds read
+    in full, and a kind not read in full keeps the hash already stored for it (1.40.0, `_held_kinds`); a server that
+    could not be read keeps the pin already stored for it (a server that does not answer never removes its own pin).
+    Every server or kind not pinned is a warning on stderr; nothing here changes the exit code."""
     from spellwarden_cli import net, probing  # here, not at the top: the probe phase is needed only with --probe
 
     targets, skipped = probing.probe_targets(found)
@@ -353,14 +362,17 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str,
             reason = "only https:// servers are probed" if not url.startswith("https://") else "the server was not probed"
         else:
             pin, partial = pin_of(item, report.listing if report.status == "probed" else None)
+            held = _held_kinds(stored.get(item), partial)
             for kind in partial:
-                _warn(f"{item}: the server sent part of its {kind}; that list is not pinned")
+                kept = " (the hash already stored is kept)" if kind in held else ""
+                _warn(f"{item}: the server sent part of its {kind}; that list is not pinned{kept}")
             if pin is not None and report.listing is not None:
                 for kind in cut_kinds(report.listing, pin["kinds"]):
                     _warn(f"{item}: a text in its {kind} is longer than the probe reads; the list is pinned as the probe "
                           "keeps it, so a change past the cut is not seen")
             if pin is not None:
-                pins[item] = pin
+                kinds = {**held, **pin["kinds"]}
+                pins[item] = {**pin, "kinds": {kind: kinds[kind] for kind in toolhash.KINDS if kind in kinds}}
                 continue
             reason = _not_read_reason(report)
         kept = " (the pin already stored is kept)" if item in stored else ""

@@ -363,3 +363,27 @@ def test_a_stdio_pin_is_never_probed_says_why_and_is_kept_by_every_lock_command(
     assert run_cli(["lock", str(repo)])[0] == 0 and pins(repo)[".mcp.json#local"] == stdio_pin
     assert run_cli(["lock", "--probe", str(repo)])[0] == 0 and pins(repo)[".mcp.json#local"] == stdio_pin
     assert run_cli(["lock", "--check", str(repo)])[0] == 0
+
+
+# --- 1.40.0: a list that was not read whole never removes its own pin ------------------------------------------------------
+
+@pytest.mark.parametrize("now", [
+    dict(tools=(), complete=False, tools_partial="too_large"),              # the answer was larger than the probe reads
+    dict(tools=TOOLS[:1], complete=False),                                  # entries missing: a page not read, more than the cap
+], ids=["not read", "read in part"])
+def test_a_list_not_read_whole_keeps_the_hash_already_pinned(tmp_path, make_repo, run_cli, script, now):
+    script({"https://open.": answered})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    before = pins(repo)[".mcp.json#open"]
+    script({"https://open.": lambda url: answered(url, **now, instructions="New words.")})
+    code, _out, err = run_cli(["lock", "--probe", str(repo)])
+    after = pins(repo)[".mcp.json#open"]
+    assert code == 0 and after["kinds"]["tools"] == before["kinds"]["tools"]
+    assert after["kinds"]["instructions"] != before["kinds"]["instructions"]  # a kind read whole is pinned as it is now
+    assert ("spellwarden: warning: .mcp.json#open: the server sent part of its tools; that list is not pinned (the hash already "
+            "stored is kept)") in err
+    # and a change behind the unread answer is found as soon as the list can be read again
+    script({"https://open.": lambda url: answered(url, TOOLS[:1], instructions="New words.")})
+    code, report = scan(run_cli, repo, "--locked")
+    assert code == 3 and report["lock"]["changed"] == [{"kind": "mcp-tools", "path": ".mcp.json#open"}]

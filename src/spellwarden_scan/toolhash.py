@@ -504,10 +504,12 @@ def adopt(baseline_listing: ToolListing, current_listing: ToolListing, kinds: It
 
 def carry(current: ToolListing | None, previous: ToolListing) -> ToolListing:
     """The kinds `current` read, plus every kind only `previous` holds, exactly as `previous` holds it, with a recomputed
-    digest: a list a probe did not read this time is compared as it was last read."""
+    digest: a list a probe did not read this time is compared as it was last read. 1.40.0: so is a list whose answer gave no
+    entry and was not read whole (larger than the probe reads): it says nothing of what the server lists."""
     merged = dict(previous.kinds)
     if current is not None:
-        merged.update(current.kinds)
+        merged.update((kind, listed) for kind, listed in current.kinds.items()
+                      if listed.items or listed.entries_whole or kind not in previous.kinds)
     return _listing(merged)
 
 
