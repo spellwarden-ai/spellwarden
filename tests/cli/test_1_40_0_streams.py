@@ -147,6 +147,8 @@ def test_a_stream_that_names_event_ids_and_ends_without_the_answer_is_ambiguous(
 
 
 def test_json_deeper_than_the_probe_keeps_is_emptied_without_recursion():
+    kept = {"a": json.loads("[" * 450 + "]" * 450)}  # the probe read such a schema before
+    assert net.cut_depth(kept) is False
     value = {"a": json.loads("[" * 900 + "]" * 900), "b": [1, {"c": 2}]}
     assert net.cut_depth(value) is True and net.cut_depth(value) is False and value["b"] == [1, {"c": 2}]
     deep: list = []

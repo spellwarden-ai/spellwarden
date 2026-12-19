@@ -281,25 +281,29 @@ _LINE_END = re.compile(rb"\r\n|\r|\n")
 # A `data:` behind a character that only some readers take as the end of a line (the splitter of older Python clients does)
 _HIDDEN_LINE = re.compile(rb"(?:[\x0b\x0c\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9])data:")
 _SURROGATE = re.compile(r"\\u[dD][89a-fA-F]")
-JSON_DEPTH = 150  # levels of a server's JSON the probe keeps; a client's parser may refuse a deeper text, and so may Python's
+JSON_DEPTH = 150  # levels every client's JSON parser is taken to read
+KEPT_DEPTH = 500  # levels of a server's JSON the probe keeps: well under what ends a recursion of Python
 ANSWER_GRACE = 1.0  # seconds a stream that already sent something in the place of the answer is still read for the answer
 
 
-def cut_depth(value: object, limit: int = JSON_DEPTH) -> bool:
-    """1.40.0: empties, in place, every container of `value` more than `limit` levels deep; True when there was one. It walks with
-    a list of its own, so no depth a server chooses reaches Python's recursion limit here or in what reads `value` later."""
-    cut = False
-    level, depth = [value], 1
-    while level:
-        inner = [item for node in level if isinstance(node, (dict, list))
+def _level(value: object, limit: int) -> list:
+    """The containers of `value` more than `limit` levels deep, the outermost ones. A loop, so no depth a server chooses reaches
+    Python's recursion limit."""
+    level = [value]
+    for _ in range(limit):
+        level = [item for node in level if isinstance(node, (dict, list))
                  for item in (node.values() if isinstance(node, dict) else node) if isinstance(item, (dict, list))]
-        depth += 1
-        if depth > limit and inner:
-            for node in inner:
-                cut = cut or bool(node)
-                node.clear()
-            return cut
-        level = inner
+        if not level:
+            break
+    return level
+
+
+def cut_depth(value: object, limit: int = KEPT_DEPTH) -> bool:
+    """1.40.0: empties, in place, every container of `value` more than `limit` levels deep; True when one held something."""
+    cut = False
+    for node in _level(value, limit):
+        cut = cut or bool(node)
+        node.clear()
     return cut
 
 
@@ -316,8 +320,9 @@ def _read_json(text: str) -> tuple[object, bool]:
         return made
 
     value = json.loads(text, parse_constant=lambda name: odd.append(1) or float(name), object_pairs_hook=pairs)
-    if cut_depth(value):
+    if _level(value, JSON_DEPTH):
         odd.append(1)
+    cut_depth(value)
     if _SURROGATE.search(text) is not None:
         try:
             json.dumps(value, ensure_ascii=False).encode("utf-8")

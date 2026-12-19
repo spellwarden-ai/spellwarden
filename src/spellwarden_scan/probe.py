@@ -161,10 +161,11 @@ def _joined(parts: tuple[object, ...]) -> str:
 
 
 def probe_texts(probe: ProbeResult) -> Iterator[tuple[str, str]]:
-    """`(location path, text)` of each place a server speaks besides a tool description (Phase 3 batch 1 spec 8.3), in a fixed
-    order: every prompt (its title, its description and each argument's description, joined by a space), every resource
-    (name, title, description), every resource template (the same) and the server's instructions. A place with no text is not
-    yielded. A tool keeps its own `tool:<name>` reading in `rules.mcp` and the org-rule check."""
+    """`(location path, text)` of each place a server speaks besides a tool description (Phase 3 batch 1 spec 8.3), in a
+    fixed order: every prompt (its title, its description and each argument's description, joined by a space), every
+    resource (name, title, description), every resource template (the same) and the server's instructions, then each other
+    text it gave as them. A place with no text is not yielded. A tool keeps its own `tool:<name>` reading in `rules.mcp`
+    and the org-rule check."""
     for prompt in probe.prompts:
         text = _joined((prompt.title, prompt.description, *(argument.description for argument in prompt.arguments)))
         if text:
@@ -180,6 +181,9 @@ def probe_texts(probe: ProbeResult) -> Iterator[tuple[str, str]]:
     instructions = text_of(probe.instructions)
     if instructions:
         yield "server_instructions", instructions
+    for other in probe.other_instructions:  # 1.40.0
+        if text := text_of(other):
+            yield "server_instructions", text
 
 
 def list_meta_missing_of(probe: ProbeResult) -> bool:

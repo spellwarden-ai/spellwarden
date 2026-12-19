@@ -43,6 +43,7 @@ MAX_SCHEMA_BYTES = 16 * 1024  # Phase C spec 5.6: the largest `inputSchema` reco
 # Phase 3 batch 1 spec 8.1, 8.2, 11.2: the wider reading. Each list at most MAX_LISTED entries (since 1.16.1 over its pages), every text cut.
 MAX_LISTED = MAX_TOOLS
 MAX_INSTRUCTIONS = 16000
+MAX_OTHER_INSTRUCTIONS = 50  # 1.40.0: texts judged beside the server's `instructions`
 MAX_NAME = 128
 MAX_TITLE = 256
 MAX_ARGUMENT_DESCRIPTION = 500
@@ -70,6 +71,7 @@ class _Probe:
         self.paging = paging  # set while a later-page request is in flight (the phase's budget gate reads it)
         self.session_id: str | None = None
         self.negotiated_version: str | None = None
+        self.instruction_texts: list[str] = []  # 1.40.0: of both answers, every reading of them
         self.page_unread: str | None = None  # 1.40.0: why a later page of the tool list was not read whole
         self.state: dict = {"endpoint": endpoint, "reachable": False}
 
@@ -168,9 +170,9 @@ class _Probe:
                 state["negotiated_version"] = init_result.get("protocolVersion")
                 if isinstance(init_result.get("protocolVersion"), str) and init_result["protocolVersion"]:
                     self.negotiated_version = init_result["protocolVersion"]
-                declared = init_result.get("capabilities") if isinstance(init_result.get("capabilities"), dict) else {}
-                state["capabilities"] = {**state.get("capabilities", {}), **declared}
+                state["capabilities"] = _declared(state, init_result)
                 self._post("notifications/initialized", {}, notification=True)
+        self.instruction_texts = [*_instruction_texts(discover), *_instruction_texts(initialize)]
         # 1.40.0: no capabilities because the answer was not read, not because it said none; or an answer read in every way it can be
         doubts = [reason for reason in (_unread_of(initialize), _unread_of(discover)) if reason is not None]
         if doubts and ("capabilities" not in state or "ambiguous" in doubts):
@@ -228,15 +230,16 @@ class _Probe:
 
     def _note_instructions(self) -> None:
         """The server's own `instructions` (spec 8.1): the first non-empty string of the `server/discover` result, else the
-        `initialize` result, cut at MAX_INSTRUCTIONS. No request is made for it; both results are already held. 1.40.0: when both
-        were asked for and differ, both texts, so that a harmless one never stands in front of the other."""
+        `initialize` result, cut at MAX_INSTRUCTIONS. No request is made for it; both results are already held. 1.40.0: every
+        other text the two answers hold is judged too, each on its own and cut alike, so a harmless one never stands in front of it."""
         sent = [source.get("instructions") for source in (self.state.get("discover"), self.state.get("initialize"))
                 if isinstance(source, dict)]
-        texts = list(dict.fromkeys(one for one in sent if isinstance(one, str) and one))
-        text = texts[0] if texts else None
-        if len(texts) > 1:
-            text = "\n".join(texts)
-            sent = [text]
+        text = next((one for one in sent if isinstance(one, str) and one), None)
+        others = [one for one in dict.fromkeys(self.instruction_texts) if one != text]
+        if others:
+            self.state["other_instructions"] = tuple(one[:MAX_INSTRUCTIONS] for one in others[:MAX_OTHER_INSTRUCTIONS])
+            if len(others) > MAX_OTHER_INSTRUCTIONS or any(len(one) > MAX_INSTRUCTIONS for one in others):
+                self.state["instructions_truncated"] = True
         if text is not None:
             self.state["instructions"] = text[:MAX_INSTRUCTIONS]
             if len(text) > MAX_INSTRUCTIONS:
@@ -439,15 +442,15 @@ def _rpc_result(response) -> dict | None:
     found it, `Response.message`). 1.40.0: of a stream that can be read in more than one way, every reading as one (`_merged`)."""
     if response is None or response.status != 200 or response.unread is not None:
         return None
-    return _read_answer(response)[0]
+    return _merged(_read_answer(response)[0])
 
 
-def _read_answer(response) -> tuple[dict | None, str | None]:
-    """1.40.0: `(result, why it was not read whole)` of a 200 answer that arrived. A text this Python does not read as JSON though a
+def _read_answer(response) -> tuple[list[dict], str | None]:
+    """1.40.0: `(the results, why the answer was not read whole)` of a 200 answer that arrived: one result, or one of each reading. A text this Python does not read as JSON though a
     client may (a number of 5,000 digits, a deep nesting, a batch) is `unreadable`, never an answer without a result."""
     content_type = _content_type(response.headers)
     if content_type not in ("application/json", "text/event-stream"):
-        return None, None  # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone
+        return [], None  # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone
     if response.message is not None:
         texts = list(response.readings or (response.message,))
     elif content_type == "application/json":
@@ -468,28 +471,49 @@ def _read_answer(response) -> tuple[dict | None, str | None]:
             unread = unread or "unreadable"
         if isinstance(message, dict) and isinstance(message.get("result"), dict):
             results.append(message["result"])
-    return _merged(results), unread
+    return results, unread
+
+
+def _instruction_texts(response) -> list[str]:
+    """1.40.0: every `instructions` text of every reading of the answer."""
+    if response is None or response.status != 200 or response.unread is not None:
+        return []
+    return [result["instructions"] for result in _read_answer(response)[0]
+            if isinstance(result.get("instructions"), str) and result["instructions"]]
+
+
+_LIST_MEMBERS = ("tools", "prompts", "resources", "resourceTemplates")
+
+
+def _declared(*results: object) -> dict:
+    """The capabilities the results declare: every one that is an object in any of them, the first result's first."""
+    found = [result["capabilities"] for result in results if isinstance(result, dict) and isinstance(result.get("capabilities"), dict)]
+    merged: dict = {}
+    for capabilities in found:
+        for name, value in capabilities.items():
+            if not isinstance(merged.get(name), dict):
+                merged[name] = value if isinstance(value, dict) or name not in merged else merged[name]
+    return merged
 
 
 def _merged(results: list[dict]) -> dict | None:
-    """1.40.0: several readings of one answer as one result, so that every entry a client may be shown is judged: each list holds
-    the entries of all of them once, in order, `capabilities` every capability, `instructions` every text."""
+    """1.40.0: several readings of one answer as one result, so that every entry a client may be shown is judged: a list holds the
+    entries of all of them once, in order, and `capabilities` every capability. Each member is read by its name, so a value of
+    another type in one reading never stands in front of the right one in another. `instructions` is the first text; the probe
+    judges the others beside it (`_Probe._note_instructions`)."""
     if len(results) < 2:
         return results[0] if results else None
     merged: dict = {}
     for name in dict.fromkeys(name for result in results for name in result):
-        values = [result[name] for result in results if result.get(name)]
-        lists = [value for value in values if isinstance(value, list)]
-        objects = [value for value in values if isinstance(value, dict)]
-        texts = list(dict.fromkeys(value for value in values if isinstance(value, str)))
-        if lists:
-            merged[name] = list({_canonical(entry): entry for entries in lists for entry in entries}.values())
-        elif name == "capabilities" and objects:
-            merged[name] = {key: value for found in reversed(objects) for key, value in found.items() if isinstance(value, dict)}
-        elif name == "instructions" and texts:
-            merged[name] = "\n".join(texts)
+        values = [result[name] for result in results if name in result]
+        if name in _LIST_MEMBERS and any(isinstance(value, list) for value in values):
+            merged[name] = list({_canonical(entry): entry for value in values if isinstance(value, list) for entry in value}.values())
+        elif name == "capabilities" and any(isinstance(value, dict) for value in values):
+            merged[name] = _declared(*results)
+        elif name == "instructions":
+            merged[name] = next((value for value in values if isinstance(value, str) and value), values[0])
         else:
-            merged[name] = values[0] if values else next(result[name] for result in results if name in result)
+            merged[name] = next((value for value in values if value), values[0])
     return merged
 
 

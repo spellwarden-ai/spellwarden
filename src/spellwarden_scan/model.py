@@ -374,6 +374,9 @@ class ProbeResult(_Model):
     # serialises as on 1.12.0 (the instructions are read whatever the capabilities, spec 8.1).
     instructions: str | None = None
     instructions_truncated: bool = False
+    # 1.40.0: the other texts the server gave as its instructions, when its two answers differ or one can be read in more than one
+    # way; judged as `instructions` is. Left out of `to_dict` when empty.
+    other_instructions: tuple[str, ...] = ()
     prompts: tuple[PromptInfo, ...] = ()
     prompts_complete: bool = False
     resources: tuple[ResourceInfo, ...] = ()
@@ -407,7 +410,8 @@ class ProbeResult(_Model):
 
 # The 1.13.0 fields of `ProbeResult` and the value at which `to_dict` leaves each one out (as JSON, so a tuple is `[]`).
 _LISTING_DEFAULTS: dict[str, Any] = {
-    "instructions": None, "instructions_truncated": False, "prompts": [], "prompts_complete": False, "resources": [],
+    "instructions": None, "instructions_truncated": False, "other_instructions": [], "prompts": [], "prompts_complete": False,
+    "resources": [],
     "resources_complete": False, "resource_templates": [], "resource_templates_complete": False, "lists_read": [],
     "lists_cut": [], "tools_partial": None, "capabilities_unread": None,
 }
@@ -727,5 +731,5 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 }
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
-                           "unsigned_members", "lists_read", "lists_cut", "aliases", "includes", "not_read",
+                           "unsigned_members", "lists_read", "lists_cut", "other_instructions", "aliases", "includes", "not_read",
                            "names", "unread"})  # review osv M5, m7
