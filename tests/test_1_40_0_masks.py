@@ -88,6 +88,8 @@ def test_a_header_and_a_name_are_masked_as_before():
     assert mask_credentials(f"Authorization: Bearer+{SECRET}") == "Authorization: ***"
     assert mask_credentials(f"Authorization: Bearer {SECRET}") == "Authorization: Bearer ***"
     assert mask_name("basic+auth") == "basic+auth" and mask_name("bearer token") == "bearer token"
+    for name in ("[token]=x", "{token}=x", "docs/(token)=x.md"):  # a file name is words: closing characters add no reading to it
+        assert mask_name(name) == name
 
 
 # --- M6: closing characters between a name and its sign -----------------------------------------------------------------------------

@@ -446,13 +446,13 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
     # And last, on the commands as they now read: a value masked whole that swallowed a separator (`TOKEN=x; tool`)
     # joined two commands, which a second pass would judge as one (r3:N3). This makes one pass the fixed point.
     masked = _mask_commands(masked)
-    if not wide:
+    if not wide or name:
         return masked
     # 1.40.0: what these two add runs after every pass of 1.39.0, over its result, so it can only mask more, never less
     # The tests below only skip a text the expression cannot match (it needs a sign, or a `+` or a `%`), so no result differs.
     if ":" in masked or "=" in masked:
         masked = _sub_values(ASSIGNED_VALUE_CLOSED, masked, _mask_value, 3, rescan=True)
-    if name or not ("+" in masked or "%" in masked):
+    if not ("+" in masked or "%" in masked):
         return masked
     return _SCHEME_ESCAPED.sub(_scheme_masked, masked)
 
