@@ -21,7 +21,11 @@ _SCHEME = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]+")  # any leng
 # the token class, `%` among them, or a `***` already there. One separator and no more: a second `+` or escape belongs to the
 # token, so a token that starts with an encoded `+` or `/` shows no character of itself. It runs last because an earlier run would
 # take the name or the option another pass masks a value by (`basic+password: <value>`, `Basic+--token <value>`).
-_SCHEME_ESCAPED = re.compile(r"(?i)\b(bearer|basic)(\s+(?=(?:\*{3})?%)|\+|%[0-9A-Fa-f]{2})(?:\*{3}|[A-Za-z0-9._~+/=\-%])+")
+# The scheme word may stand behind another escape (`Authorization%3A%20Bearer%20<token>`, `%22Basic+<token>`), where the digit of
+# the escape is no word boundary. A URL behind the separator (`Bearer+https://host`) is no token: its own passes mask it.
+_SCHEME_ESCAPED = re.compile(
+    r"(?i)(?:\b|(?<=%[0-9A-F]{2}))(bearer|basic)(\s+(?=(?:\*{3})?%)|\+|%[0-9A-F]{2})(?![A-Z][A-Z0-9+.\-]{0,31}://)"
+    r"(?:\*{3}|[A-Z0-9._~+/=\-%])+")
 _SCHEME_PLUS = re.compile(r"(?i)(?:bearer|basic)\+")  # the start of a mixed run that is a scheme word, its `+` and a token
 # `scheme://user:password@host`: the password, whatever its shape, before the last `@` of the authority (spec 5.10)
 _URL_PASSWORD = re.compile(r"(://[^/\s@:]*:)(?!\*\*\*@)[^/\s]+@")
@@ -352,7 +356,9 @@ def mask_name(text: str) -> str:
     """1.37.0 (P6-7): `mask_credentials` for a file name or a path. A path is words, so the two rules that read words as a
     credential are narrower: a run is 20 or more letters and digits with no separator in it and at least three groups of digits
     (`scripts/build-release-2024/run.sh` and `convertUtf8ToBase64String.ts` stay as they are), and the word after `basic` or
-    `bearer` alone is a word. Every other rule is the same. A name without a credential comes back as it was."""
+    `bearer` alone is a word. Two readings 1.40.0 added to `mask_credentials` are left out, as in 1.39.0: `Bearer` or `Basic`
+    with `+` or an escape, and a name followed by closing characters (`params[token]=x.txt`). Every other rule is the same. A name
+    without a credential comes back as it was."""
     return _masked(text, name=True)
 
 
@@ -451,7 +457,9 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
     # 1.40.0: what these two add runs after every pass of 1.39.0, over its result, so it can only mask more, never less
     # The tests below only skip a text the expression cannot match (it needs a sign, or a `+` or a `%`), so no result differs.
     if ":" in masked or "=" in masked:
-        masked = _sub_values(ASSIGNED_VALUE_CLOSED, masked, _mask_value, 3, rescan=True)
+        closed = _sub_values(ASSIGNED_VALUE_CLOSED, masked, _mask_value, 3, rescan=True)
+        # a value masked whole can swallow a separator, as above: the commands are judged again as they now read
+        masked = masked if closed == masked else _mask_commands(closed)
     if not ("+" in masked or "%" in masked):
         return masked
     return _SCHEME_ESCAPED.sub(_scheme_masked, masked)

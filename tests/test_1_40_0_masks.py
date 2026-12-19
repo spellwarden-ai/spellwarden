@@ -180,3 +180,16 @@ def test_masking_a_repeated_prefix_line_is_linear_and_idempotent(token):
     once = mask_credentials(line)
     assert time.perf_counter() - started < 2.0 * SPEED_FACTOR
     assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("cb?h=Authorization%3A%20Bearer%20hunter2", "cb?h=Authorization%3A%20Bearer%20***"),   # the scheme word behind another escape
+    ("%22Bearer%20hunter2%22", "%22Bearer%20***"),
+    ("x%20Basic+hunter2 y", "x%20Basic+*** y"),
+    ("Bearer+http://u:p@h/x", "Bearer+http://u:***@h/x"),                                    # a URL is no token: masked as a URL
+    ("docker login {token}=abc; ssh -p 2222 host", "docker login {token}=*** ssh -p *** host"),  # a swallowed separator
+    ("curl params[token]=abc; tool -b other", "curl params[token]=*** tool -b ***"),
+])
+def test_the_added_passes_reach_an_encoded_header_and_one_pass_is_the_fixed_point(text, shown):
+    assert mask_credentials(text) == shown
+    assert mask_credentials(shown) == shown
