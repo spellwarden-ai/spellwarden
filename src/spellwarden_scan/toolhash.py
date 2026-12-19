@@ -41,6 +41,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -505,19 +506,27 @@ def adopt(baseline_listing: ToolListing, current_listing: ToolListing, kinds: It
 CARRIED_MAX = 600  # the entries of one kind a listing joined from two probes holds: three times what one probe reads
 
 
-def carry(current: ToolListing | None, previous: ToolListing) -> ToolListing:
+def carry(current: ToolListing | None, previous: ToolListing, *, approved: ToolListing | None = None) -> ToolListing:
     """The kinds `current` read, plus every kind only `previous` holds, exactly as `previous` holds it, with a recomputed
     digest: a list a probe did not read this time is compared as it was last read. 1.40.0: a list `current` read with entries
     missing (`entries_whole` false) says nothing of the entries it does not hold, so it keeps those `previous` holds under other
     keys, is never complete, and holds at most CARRIED_MAX entries, those of `current` first. So neither an answer larger than the
-    probe reads nor one harmless entry with an unread page behind it takes an earlier change out of the comparison."""
+    probe reads nor one harmless entry with an unread page behind it takes an earlier change out of the comparison. Of a name
+    `previous` held more than once, every entry stays that `current` does not hold as it was. With `approved`, the list a person
+    approved, the entries under its names stay whatever the limit: new names never push one of them out."""
     merged = dict(previous.kinds)
     for kind, now in (current.kinds if current is not None else {}).items():
         before = previous.kinds.get(kind)
         if before is not None and not now.entries_whole:
-            held = {item.key for item in now.items}
-            kept = [item for item in before.items if item.key not in held][:max(0, CARRIED_MAX - len(now.items))]
-            now = _kind((*now.items, *kept), complete=False)
+            keys, pairs = {item.key for item in now.items}, {(item.key, item.hash) for item in now.items}
+            times = Counter(item.key for item in before.items)
+            kept = [item for item in before.items
+                    if item.key not in keys or (times[item.key] > 1 and (item.key, item.hash) not in pairs)]
+            wanted = approved.kinds.get(kind) if approved is not None else None
+            names = {item.key for item in wanted.items} if wanted is not None else set()
+            room = max(0, CARRIED_MAX - len(now.items) - sum(item.key in names for item in kept))
+            others = [item for item in kept if item.key not in names][:room]
+            now = _kind((*now.items, *(item for item in kept if item.key in names), *others), complete=False)
         merged[kind] = now
     return _listing(merged)
 

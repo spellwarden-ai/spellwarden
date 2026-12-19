@@ -417,3 +417,5 @@ def test_a_changed_entry_keeps_no_hash_of_the_server_it_named_before(tmp_path, m
     repo_with(tmp_path, make_repo, {"open": {"type": "http", "url": "https://other.example/mcp"}})
     code, _out, err = run_cli(["lock", "--probe", str(repo)])
     assert code == 0 and set(pins(repo)[".mcp.json#open"]["kinds"]) == {"tools", "instructions"} and "is kept" not in err
+    assert ("spellwarden: warning: .mcp.json#open: its configuration entry changed and its prompts were not read whole; the hash "
+            "stored for the old entry is dropped") in err

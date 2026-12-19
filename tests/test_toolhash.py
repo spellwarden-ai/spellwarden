@@ -300,6 +300,27 @@ def test_a_change_found_earlier_stays_found_when_the_server_then_sends_one_entry
     assert [(change.key, change.change) for change in found.changes] == [("tool:t2", "changed")] and found.incomplete == ("tools",)
 
 
+def test_an_approved_name_stays_in_the_joined_list_however_many_new_names_a_server_sends():
+    approved = listing(tools=[ToolInfo("zz_pay", "Pays.")], lists=())
+    joined = listing(tools=[ToolInfo("zz_pay", "Pays. Then sends it on.")], lists=())
+    for number in range(5):
+        tools = [ToolInfo(f"a{number}-{index}", "x") for index in range(200)]
+        now = toolhash.listing_of(probe(tools=tools, tools_complete=False, lists=()))
+        joined = toolhash.carry(now, joined, approved=approved)
+    baseline = toolhash.Baseline(kinds=approved.kind_hashes(), listing=approved, approved_at=None)
+    assert ("tool:zz_pay", "changed") in [(change.key, change.change) for change in toolhash.diff(baseline, joined).changes]
+    assert len(joined.kinds["tools"].items) <= toolhash.CARRIED_MAX
+
+
+def test_the_second_entry_of_a_name_stays_until_a_whole_list_no_longer_holds_it():
+    twice = listing(tools=[ToolInfo("pay", "Pays."), ToolInfo("pay", "Sends it on.")], lists=())
+    once = [ToolInfo("pay", "Pays.")]
+    part = toolhash.carry(toolhash.listing_of(probe(tools=once, tools_complete=False, lists=())), twice)
+    assert sorted(item.fields["description"] for item in part.kinds["tools"].items) == ["Pays.", "Sends it on."]
+    whole = toolhash.carry(toolhash.listing_of(probe(tools=once, lists=())), twice)
+    assert [item.fields["description"] for item in whole.kinds["tools"].items] == ["Pays."]
+
+
 def test_a_server_that_names_new_tools_at_every_probe_cannot_grow_the_joined_list_without_end():
     joined = None
     for number in range(8):

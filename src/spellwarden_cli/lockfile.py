@@ -363,7 +363,12 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, ch
             reason = "only https:// servers are probed" if not url.startswith("https://") else "the server was not probed"
         else:
             pin, partial = pin_of(item, report.listing if report.status == "probed" else None)
-            held = {} if item in changed else _held_kinds(stored.get(item), pin)
+            held = _held_kinds(stored.get(item), pin)
+            if item in changed:
+                for kind in held:
+                    _warn(f"{item}: its configuration entry changed and its {kind} were not read whole; the hash stored for the "
+                          "old entry is dropped")
+                held = {}
             for kind in partial:
                 kept = " (the hash already stored is kept)" if kind in held else ""
                 _warn(f"{item}: the server sent part of its {kind}; that list is not pinned{kept}")
