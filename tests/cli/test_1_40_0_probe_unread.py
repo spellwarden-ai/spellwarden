@@ -175,7 +175,13 @@ def test_a_json_answer_only_some_clients_read_is_no_answer_without_a_result(byte
     ({"Content-Type": "application/json; charset=utf-7"}, b'{"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}}'),
     ({"Content-Type": "application/jsonx"}, b"{}"), ({"Content-Type": "text/plain, application/json"}, b"{}"),
     ({"Content-Type": "text/plain", "content-type": "application/json"}, b"{}"),
-], ids=["deflate", "brotli", "utf-7", "utf-7 that reads as json", "a longer type", "two types", "two headers"])
+    ({"Content-Type": "application/json; charset*=utf-7''x"}, b"+AHs-"), ({"Content-Type": "application/json; charset*0=utf-7"}, b"+AHs-"),
+    ({"Content-Type": "application/json;\x0bcharset=utf-7"}, b"+AHs-"), ({"Content-Type": "application/json;\xa0charset=utf-7"}, b"+AHs-"),
+    ({"Content-Type": "application/json; charset=utf-8; charset=utf-7"}, b"+AHs-"), ({"Content-Type": "application/json charset=utf-7"}, b"+AHs-"),
+    ({"Content-Type": 'application/json; a="; charset=utf-7'}, b"+AHs-"),
+    ({**JSON_HEAD, "Content-Encoding": "br", "content-encoding": "identity"}, b"\x0b\x02\x80"),
+], ids=["deflate", "brotli", "utf-7", "utf-7 that reads as json", "a longer type", "two types", "two headers", "extended", "continued",
+        "vertical tab", "no-break space", "two sets", "no semicolon", "open quote", "two encodings"])
 def test_an_answer_whose_headers_leave_more_than_one_reading_is_not_no_answer(headers, body):
     fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
     fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=headers, body=body)

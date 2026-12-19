@@ -10,7 +10,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from spellwarden_cli.net import (JSON_MAX, MAX_REDIRECTS, FetchError, Response, StreamAnswer, is_event_stream, plain_stream_head, settle_stream, several_types,
+from spellwarden_cli.net import (JSON_MAX, MAX_REDIRECTS, FetchError, Response, StreamAnswer, is_event_stream, one_reading, plain_stream_head, settle_stream,
                                  streamed_response, without)
 
 RECORDED = Path(__file__).resolve().parents[1] / "recorded"  # tests/recorded/ (spec 6.8)
@@ -91,7 +91,7 @@ class FakeFetcher:
             return streamed_response(status, sent, url, reading)
         if len(answer["body"]) > max_bytes:
             raise FetchError("too_large", status=status, headers=sent)
-        return Response(status, sent, answer["body"], url, ambiguous=request_id is not None and several_types(sent.items()))
+        return Response(status, sent, answer["body"], url, ambiguous=request_id is not None and not one_reading(sent.items(), answer["body"]))
 
     def get(self, url: str, *, max_bytes: int, accept: str = "*/*", headers: dict[str, str] | None = None,
             redirects: int = MAX_REDIRECTS) -> Response:  # noqa: ARG002 -- the fake never redirects; the shape is the real one's

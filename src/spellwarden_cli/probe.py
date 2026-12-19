@@ -461,7 +461,7 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
     content_type = _content_type(response.headers)
     if content_type not in ("application/json", "text/event-stream"):
         # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone. 1.40.0: but a client may still read it
-        return [], "unreadable" if response.ambiguous or net.names_an_answer(_header(response.headers, "Content-Type")) else None
+        return [], "unreadable" if response.ambiguous else None
     if response.message is not None:
         texts = list(response.readings or (response.message,))
     elif content_type == "application/json":
@@ -469,14 +469,13 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
     else:  # a response of a test double that holds only a body keeps the first `data:` line of 1.39.0
         lines = response.body.decode("utf-8", "replace").splitlines()
         texts = [line[5:].strip() for line in lines if line.startswith("data:")][:1]
-    plain = response.message is not None or content_type != "application/json" or net.plain_json_body(response.headers, response.body)
-    results, unread = [], "ambiguous" if response.ambiguous or not plain else None
+    results, unread = [], "ambiguous" if response.ambiguous else None
     for text in texts:
         try:
             message, cut, twice = _loads_cut(text.removeprefix("\ufeff"))  # a byte order mark: some clients read what follows it
         except json.JSONDecodeError:
-            if not plain or "{" in text or "[" in text:  # no JSON here, and a lenient parser or another character set may differ
-                unread = "unreadable" if unread is None or not plain else unread
+            if response.ambiguous or "{" in text or "[" in text:  # no JSON here, and a lenient parser or another character set may differ
+                unread = unread or "unreadable"
             continue
         except (ValueError, RecursionError):
             unread = unread or "unreadable"

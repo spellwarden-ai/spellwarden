@@ -325,29 +325,26 @@ def plain_stream_head(headers: Iterable[tuple[str, str]]) -> bool:
         value.lower() in ("", "identity") for name, value in sent if name == "content-encoding")
 
 
-_CHARSET = re.compile(r"""(?i);[ \t]*charset[ \t]*=[ \t]*["']?([^;"' \t]*)""")
+_PARAMETER = r"""[ \t]*;[ \t]*([A-Za-z0-9!#$%&'*+.^_`|~-]+)=([A-Za-z0-9!#$%&'*+.^_`|~-]+|"[ !#-\[\]-~]*")"""
+_PLAIN_JSON = re.compile(rf"(?i:application/json)(?:{_PARAMETER})*[ \t]*;?[ \t]*")
+_UTF_8 = ("utf-8", "utf8", "us-ascii", "ascii")
 _LATIN = ("iso-8859-1", "latin1", "windows-1252")
 
 
-def names_an_answer(content_type: str | None) -> bool:
-    """Whether a client may take the body for a JSON-RPC answer: the official ones look for the two types anywhere in the header."""
-    return any(kind in (content_type or "").lower() for kind in ("application/json", "text/event-stream"))
-
-
-def several_types(headers: Iterable[tuple[str, str]]) -> bool:
-    """1.40.0: the response names its type more than once, and one of them is an answer's: clients differ on the one that counts."""
-    types = [value for name, value in headers if name.lower() == "content-type"]
-    return len(types) > 1 and any(map(names_an_answer, types))
-
-
-def plain_json_body(headers: dict[str, str], body: bytes) -> bool:
-    """1.40.0: whether the headers leave one way to read the bytes of a JSON answer: no `Content-Encoding`, no byte order mark and no
-    character set but UTF-8 (one that agrees with it on ASCII, for a body that is ASCII)."""
-    named = {name.lower(): value for name, value in headers.items()}
-    if named.get("content-encoding", "").strip().lower() not in ("", "identity") or body.startswith(b"\xef\xbb\xbf"):
+def one_reading(headers: Iterable[tuple[str, str]], body: bytes) -> bool:
+    """1.40.0: whether the head, as it was sent (a repeated header is there twice), and the first bytes leave one way to read a body
+    that is no event stream. It names no type of an answer: no client reads one (the official ones look for the two types anywhere in
+    the header). Or it is JSON in one plain form: one `Content-Type` in the grammar of the HTTP standard, with at most one character
+    set, which is UTF-8 or agrees with it on an ASCII body; no `Content-Encoding`; no byte order mark."""
+    sent = [(name.lower(), value) for name, value in headers]
+    types = [value for name, value in sent if name == "content-type"]
+    if not any(kind in value.lower() for value in types for kind in ("application/json", "text/event-stream")):
+        return True
+    if len(types) != 1 or len(types[0]) > 256 or _PLAIN_JSON.fullmatch(types[0].strip(" \t")) is None or body.startswith(b"\xef\xbb\xbf"):
         return False
-    charsets = [found.lower() for found in _CHARSET.findall(named.get("content-type", ""))]
-    return all(found in ("utf-8", "utf8", "us-ascii", "ascii") or (found in _LATIN and body.isascii()) for found in charsets)
+    charsets = [(name.lower(), value.strip('"').lower()) for name, value in re.findall(_PARAMETER, types[0]) if name.lower().startswith("charset")]
+    return all(value.strip().lower() in ("", "identity") for name, value in sent if name == "content-encoding") and len(charsets) < 2 and all(
+        name == "charset" and (value in _UTF_8 or (value in _LATIN and body.isascii())) for name, value in charsets)
 
 
 def _other_case(value: dict, names: tuple[str, ...]) -> bool:
@@ -895,7 +892,8 @@ class Fetcher:
         if self._on_event is not None:
             self._on_event("net_request", {"host": host, "method": method, "status": status, "bytes": len(data),
                                            "ms": int((time.monotonic() - started) * 1000)})
-        response = Response(status, response_headers, data, url, ambiguous=request_id is not None and several_types(sent_headers)) \
+        response = Response(status, response_headers, data, url,
+                            ambiguous=request_id is not None and not one_reading(sent_headers, data)) \
             if reading is None else streamed_response(status, response_headers, url, reading)
         location = response.header("location") if status in _REDIRECT_STATUSES else None
         return response, location

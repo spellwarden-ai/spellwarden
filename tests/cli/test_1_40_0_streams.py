@@ -409,6 +409,22 @@ def test_a_whole_body_of_a_server_that_closes_the_connection_is_read():
     assert response.body == ANSWER.encode()
 
 
+@pytest.mark.parametrize("heads, whole", [
+    ((b"Content-Type: application/json",), True), ((b"Content-Type: application/json; charset=utf-8", b"Content-Encoding: identity"), True),
+    ((b"Content-Type: application/json", b"Content-Encoding: br", b"Content-Encoding: identity"), False),
+    ((b"Content-Type: application/json; charset=utf-7", b"Content-Type: application/json"), False),
+    ((b"Content-Type: application/json", b"Content-Type: text/plain"), False),
+    ((b"Content-Type: application/json" + b" " * 60_000 + b";",), False), ((b"Content-Type: text/html",), True),
+], ids=["plain", "utf-8", "two encodings", "two types", "another type last", "a long one", "no answer's type"])
+def test_the_head_of_a_json_answer_is_judged_as_it_was_sent(heads, whole):
+    """A repeated header is one entry in `Response.headers`; a client may read the other one."""
+    body = ANSWER.encode()
+    head = b"\r\n".join((b"HTTP/1.1 200 OK", *heads, b"Content-Length: %d" % len(body), b"", b""))
+    started = time.monotonic()
+    response = Local(head + body, b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert response.ambiguous is not whole and time.monotonic() - started < 2.0
+
+
 def test_a_lost_connection_in_a_stream_is_unread_not_an_error():
     class Lost(ScriptedResponse):
         def read1(self, _amt=None):
