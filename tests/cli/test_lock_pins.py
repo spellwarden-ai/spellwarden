@@ -406,3 +406,14 @@ def test_a_list_not_read_at_all_keeps_the_hash_already_pinned(tmp_path, make_rep
     code, report = scan(run_cli, repo, "--locked")
     (notice,) = notices(report, "tools_not_compared")
     assert (code, report["lock"]["status"]) == (0, "ok") and notice["message"].endswith("were not compared: prompts")
+
+
+def test_a_changed_entry_keeps_no_hash_of_the_server_it_named_before(tmp_path, make_repo, run_cli, script):
+    prompts = dict(prompts=(PromptInfo("ask", "Ask", "Asks."),), prompts_complete=True, lists_read=("prompts",))
+    script({"https://open.": lambda url: answered(url, **prompts), "https://other.": answered})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    assert "prompts" in pins(repo)[".mcp.json#open"]["kinds"]
+    repo_with(tmp_path, make_repo, {"open": {"type": "http", "url": "https://other.example/mcp"}})
+    code, _out, err = run_cli(["lock", "--probe", str(repo)])
+    assert code == 0 and set(pins(repo)[".mcp.json#open"]["kinds"]) == {"tools", "instructions"} and "is kept" not in err

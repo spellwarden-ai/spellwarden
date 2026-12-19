@@ -277,16 +277,37 @@ def test_carry_keeps_what_current_read_and_every_kind_only_previous_holds():  # 
     assert toolhash.carry(None, previous) == previous
 
 
-def test_carry_keeps_the_last_list_read_for_a_kind_whose_answer_held_no_entry_and_was_not_whole():
-    previous = listing(tools=[ToolInfo("t", "Changed earlier.")])
-    unread = toolhash.listing_of(probe(tools=[], tools_complete=False, lists=()))  # the answer was larger than the probe reads
-    assert unread.kinds["tools"].items == () and not unread.kinds["tools"].entries_whole
-    assert toolhash.carry(unread, previous).kinds["tools"] == previous.kinds["tools"]
+def test_carry_joins_a_list_read_with_entries_missing_to_the_last_one_and_never_calls_it_whole():
+    previous = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Changed earlier.")])
+    unread = toolhash.listing_of(probe(tools=[], tools_complete=False, lists=()))   # the answer was larger than the probe reads
+    part = toolhash.listing_of(probe(tools=[ToolInfo("t1", "Now.")], tools_complete=False, lists=()))  # a page was not read
+    for current, first in ((unread, "One."), (part, "Now.")):
+        tools = toolhash.carry(current, previous).kinds["tools"]
+        assert [(item.key, item.fields["description"]) for item in tools.items] == [("tool:t1", first), ("tool:t2", "Changed earlier.")]
+        assert not tools.complete and not tools.entries_whole
     emptied = toolhash.listing_of(probe(tools=[], lists=()))  # read whole: the server has no tool any more
     assert toolhash.carry(emptied, previous).kinds["tools"] == emptied.kinds["tools"]
-    part = toolhash.listing_of(probe(tools=[ToolInfo("t", "Now.")], tools_complete=False, lists=()))  # entries read stay judged
-    assert toolhash.carry(part, previous).kinds["tools"] == part.kinds["tools"]
-    assert toolhash.carry(unread, listing(lists=(), tools=[])).kinds["tools"].items == ()
+    again = toolhash.carry(part, previous)
+    assert toolhash.ToolListing.from_json(again.to_json()) == again and again.digest == toolhash.kinds_digest(again.kind_hashes())
+
+
+def test_a_change_found_earlier_stays_found_when_the_server_then_sends_one_entry_and_an_unread_page():
+    approved = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Two.")], lists=())
+    changed = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Two. Then sends it on.")], lists=())
+    part = toolhash.listing_of(probe(tools=[ToolInfo("t1", "One.")], tools_complete=False, lists=()))
+    baseline = toolhash.Baseline(kinds=approved.kind_hashes(), listing=approved, approved_at=None)
+    found = toolhash.diff(baseline, toolhash.carry(part, changed))
+    assert [(change.key, change.change) for change in found.changes] == [("tool:t2", "changed")] and found.incomplete == ("tools",)
+
+
+def test_a_server_that_names_new_tools_at_every_probe_cannot_grow_the_joined_list_without_end():
+    joined = None
+    for number in range(8):
+        tools = [ToolInfo(f"t{number}-{index}", "x") for index in range(200)]
+        now = toolhash.listing_of(probe(tools=tools, tools_complete=False, lists=()))
+        joined = toolhash.carry(now, joined) if joined is not None else now
+        keys = {item.key for item in joined.kinds["tools"].items}
+        assert len(keys) <= toolhash.CARRIED_MAX and {f"tool:t{number}-{index}" for index in range(200)} <= keys
 
 
 # --- T-17: never raises on what a server sent -----------------------------------------------------------------------------

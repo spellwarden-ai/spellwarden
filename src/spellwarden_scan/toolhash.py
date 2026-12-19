@@ -502,20 +502,29 @@ def adopt(baseline_listing: ToolListing, current_listing: ToolListing, kinds: It
     return _listing(merged)
 
 
+CARRIED_MAX = 600  # the entries of one kind a listing joined from two probes holds: three times what one probe reads
+
+
 def carry(current: ToolListing | None, previous: ToolListing) -> ToolListing:
     """The kinds `current` read, plus every kind only `previous` holds, exactly as `previous` holds it, with a recomputed
-    digest: a list a probe did not read this time is compared as it was last read. 1.40.0: so is a list whose answer gave no
-    entry and was not read whole (larger than the probe reads): it says nothing of what the server lists."""
+    digest: a list a probe did not read this time is compared as it was last read. 1.40.0: a list `current` read with entries
+    missing (`entries_whole` false) says nothing of the entries it does not hold, so it keeps those `previous` holds under other
+    keys, is never complete, and holds at most CARRIED_MAX entries, those of `current` first. So neither an answer larger than the
+    probe reads nor one harmless entry with an unread page behind it takes an earlier change out of the comparison."""
     merged = dict(previous.kinds)
-    if current is not None:
-        merged.update((kind, listed) for kind, listed in current.kinds.items()
-                      if listed.items or listed.entries_whole or kind not in previous.kinds)
+    for kind, now in (current.kinds if current is not None else {}).items():
+        before = previous.kinds.get(kind)
+        if before is not None and not now.entries_whole:
+            held = {item.key for item in now.items}
+            kept = [item for item in before.items if item.key not in held][:max(0, CARRIED_MAX - len(now.items))]
+            now = _kind((*now.items, *kept), complete=False)
+        merged[kind] = now
     return _listing(merged)
 
 
 __all__ = [
-    "BODY_FIELDS", "Baseline", "CHANGES", "FORMAT", "ITEM_PREFIX", "ItemChange", "KINDS", "KIND_OF_KEY_PREFIX", "KindListing",
-    "ListedItem", "MAX_SCHEMA_DEPTH", "TEXT_FIELDS", "ToolDiff", "ToolListing", "UNSERIALISABLE", "adopt", "carry",
-    "change_details", "clean", "diff", "item_hash", "kinds_digest", "listed_item", "listing_of", "name_of", "normalise_text",
-    "pairs_hash",
+    "BODY_FIELDS", "Baseline", "CARRIED_MAX", "CHANGES", "FORMAT", "ITEM_PREFIX", "ItemChange", "KINDS",
+    "KIND_OF_KEY_PREFIX", "KindListing", "ListedItem", "MAX_SCHEMA_DEPTH", "TEXT_FIELDS", "ToolDiff", "ToolListing",
+    "UNSERIALISABLE", "adopt", "carry", "change_details", "clean", "diff", "item_hash", "kinds_digest", "listed_item",
+    "listing_of", "name_of", "normalise_text", "pairs_hash",
 ]
