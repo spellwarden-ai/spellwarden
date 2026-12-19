@@ -254,8 +254,8 @@ UNREAD_REASONS = {
     "ambiguous": "its answer can be read in more than one way, so a client may be shown other tools",
 }
 CAPABILITIES_UNREAD = ("the server's answer to server/discover or initialize was not read (it was larger than 1 MiB, did not "
-                       "arrive whole within the probe's limits, or is JSON the probe does not read), so the prompts, resources and "
-                       "instructions it gives were not checked")
+                       "arrive whole within the probe's limits, or is JSON the probe does not read), so the prompts, "
+                       "resources and instructions it gives were not checked")
 
 
 CAPABILITIES_AMBIGUOUS = ("the server's answer to server/discover or initialize can be read in more than one way: the prompts, "
