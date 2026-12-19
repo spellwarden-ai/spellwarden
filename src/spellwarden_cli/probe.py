@@ -152,7 +152,10 @@ class _Probe:
         if result is not None:
             state["discover"] = result
             state["capabilities"] = result.get("capabilities") if isinstance(result.get("capabilities"), dict) else {}
-        elif discover is None or discover.status not in (401, 403):
+        # 1.40.0: `initialize` follows too when the first answer can be read in more than one way, was refused without being read,
+        # or is one 1.39.0 did not read: it asked `initialize` then, and a client that does not know `server/discover` still does
+        if result is None and (discover is None or discover.unread is not None or discover.status not in (401, 403)) or (
+                discover is not None and (discover.ambiguous or discover.late)):
             initialize = self._post("initialize", {"protocolVersion": INITIALIZE_VERSION, "capabilities": {},
                                                    "clientInfo": {"name": PROBE_NAME, "version": self.release}})
             init_result = _rpc_result(initialize)
@@ -165,10 +168,13 @@ class _Probe:
                 state["negotiated_version"] = init_result.get("protocolVersion")
                 if isinstance(init_result.get("protocolVersion"), str) and init_result["protocolVersion"]:
                     self.negotiated_version = init_result["protocolVersion"]
-                state["capabilities"] = init_result.get("capabilities") if isinstance(init_result.get("capabilities"), dict) else {}
+                declared = init_result.get("capabilities") if isinstance(init_result.get("capabilities"), dict) else {}
+                state["capabilities"] = {**state.get("capabilities", {}), **declared}
                 self._post("notifications/initialized", {}, notification=True)
-        if "capabilities" not in state and (unread := _unread_of(initialize) or _unread_of(discover)) is not None:
-            state["capabilities_unread"] = unread  # 1.40.0: no capabilities because the answer was not read, not because it said none
+        # 1.40.0: no capabilities because the answer was not read, not because it said none; or an answer read in every way it can be
+        doubts = [reason for reason in (_unread_of(initialize), _unread_of(discover)) if reason is not None]
+        if doubts and ("capabilities" not in state or "ambiguous" in doubts):
+            state["capabilities_unread"] = doubts[0] if "capabilities" not in state else "ambiguous"
         if statuses and all(status in (404, 405) for status in statuses):
             head = self._get(self.endpoint, stream=True)
             if head is not None:
@@ -203,7 +209,7 @@ class _Probe:
             state["tools_source"] = "probe"
             # 1.9.0: the whole list, or SW-MCP-001 stays high (a page not read, an entry past the cap or a dropped entry may
             # be the dangerous one). 1.16.1: every page is followed (`_later_pages`).
-            state["tools_complete"] = whole and len(state["tools"]) == len(tools)
+            state["tools_complete"] = whole and unread is None and len(state["tools"]) == len(tools)
             meta = {key: list_result[key] for key in ("ttlMs", "cacheScope") if key in list_result}
             state["list_result_meta"] = meta or None
         self._note_instructions()
@@ -222,10 +228,15 @@ class _Probe:
 
     def _note_instructions(self) -> None:
         """The server's own `instructions` (spec 8.1): the first non-empty string of the `server/discover` result, else the
-        `initialize` result, cut at MAX_INSTRUCTIONS. No request is made for it; both results are already held."""
+        `initialize` result, cut at MAX_INSTRUCTIONS. No request is made for it; both results are already held. 1.40.0: when both
+        were asked for and differ, both texts, so that a harmless one never stands in front of the other."""
         sent = [source.get("instructions") for source in (self.state.get("discover"), self.state.get("initialize"))
                 if isinstance(source, dict)]
-        text = next((one for one in sent if isinstance(one, str) and one), None)
+        texts = list(dict.fromkeys(one for one in sent if isinstance(one, str) and one))
+        text = texts[0] if texts else None
+        if len(texts) > 1:
+            text = "\n".join(texts)
+            sent = [text]
         if text is not None:
             self.state["instructions"] = text[:MAX_INSTRUCTIONS]
             if len(text) > MAX_INSTRUCTIONS:
@@ -264,7 +275,7 @@ class _Probe:
             entries, whole = self._later_pages(method, key, entries, result.get("nextCursor"), MAX_LISTED)
             kept = tuple(item for item in (build(entry) for entry in entries[:MAX_LISTED]) if item is not None)
             state[field] = kept
-            state[complete_field] = whole and len(kept) == len(entries)
+            state[complete_field] = whole and _unread_of(response) is None and len(kept) == len(entries)
             if any(_entry_cut(entry) for entry in entries[:MAX_LISTED]):
                 state["lists_cut"] = (*state.get("lists_cut", ()), field)
             self._note_unread(field, entries[:MAX_LISTED])
@@ -286,6 +297,7 @@ class _Probe:
         known = {_canonical(entry) for entry in collected}
         seen: set[str] = set()
         pages = 1
+        whole = True
         while cursor is not None and cursor != "":
             if not isinstance(cursor, str) or cursor in seen or len(collected) >= cap or pages >= MAX_PAGES:
                 return collected, False
@@ -304,11 +316,15 @@ class _Probe:
                     known.add(text)
                     new.append(entry)
             collected.extend(new)
+            if (unread := _unread_of(response)) is not None:  # 1.40.0: the entries stay judged, the list is not whole
+                whole = False
+                if method == "tools/list" and self.page_unread is None:
+                    self.page_unread = unread
             pages += 1
             cursor = result.get("nextCursor")
             if not new and cursor is not None and cursor != "":  # a page with nothing new names no real further page
                 return collected, False
-        return collected, True
+        return collected, whole
 
     def _auth_metadata(self) -> None:
         state = self.state
@@ -377,7 +393,14 @@ def _loads(text: str) -> object:
     in a string (a `\\udc80` escape, which JSON allows and `json` decodes to an unpaired code point no UTF-8 encoder accepts)
     becomes U+FFFD here, so no finding, hash, report or lock file written from the answer can fail on it. A pair written as two
     escapes is one character and is kept. Raises ValueError as `json.loads` does."""
-    return replace_lone_surrogates_in_json(json.loads(text))
+    return _loads_cut(text)[0]
+
+
+def _loads_cut(text: str) -> tuple[object, bool]:
+    """`_loads`, and whether the text was nested deeper than the probe keeps (1.40.0, `net.cut_depth`: what is deeper is empty)."""
+    value = json.loads(text)
+    cut = net.cut_depth(value)
+    return replace_lone_surrogates_in_json(value), cut
 
 
 def _json_of(response):
@@ -385,7 +408,7 @@ def _json_of(response):
         return None
     try:
         return _loads(response.body.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None
 
 
@@ -395,8 +418,11 @@ def _canonical(entry: object) -> str:
 
 
 def _unread_of(response) -> str | None:
-    """1.40.0: why a status-200 answer was not read whole (`too_large` or `not_received`), None when it was or there is none."""
-    return response.unread if response is not None and response.status == 200 else None
+    """1.40.0: why a status-200 answer was not read whole (`too_large`, `not_received`, `unreadable` or `ambiguous`), None when it was or there
+    is none."""
+    if response is None or response.status != 200:
+        return None
+    return response.unread or _read_answer(response)[1]
 
 
 def _unread_response(error: net.FetchError, endpoint: str):
@@ -410,36 +436,61 @@ def _unread_response(error: net.FetchError, endpoint: str):
 
 def _rpc_result(response) -> dict | None:
     """The JSON-RPC `result` of a 200 answer, JSON or the data of the event of a stream that answers the request (the fetcher
-    found it, `Response.message`; a response of a test double that holds only a body keeps the first `data:` line of 1.39.0)."""
+    found it, `Response.message`). 1.40.0: of a stream that can be read in more than one way, every reading as one (`_merged`)."""
     if response is None or response.status != 200 or response.unread is not None:
         return None
+    return _read_answer(response)[0]
+
+
+def _read_answer(response) -> tuple[dict | None, str | None]:
+    """1.40.0: `(result, why it was not read whole)` of a 200 answer that arrived. A text this Python does not read as JSON though a
+    client may (a number of 5,000 digits, a deep nesting, a batch) is `unreadable`, never an answer without a result."""
     content_type = _content_type(response.headers)
     if content_type not in ("application/json", "text/event-stream"):
-        return None  # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone
+        return None, None  # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone
     if response.message is not None:
+        texts = list(response.readings or (response.message,))
+    elif content_type == "application/json":
+        texts = [response.body.decode("utf-8", "replace")]
+    else:  # a response of a test double that holds only a body keeps the first `data:` line of 1.39.0
+        lines = response.body.decode("utf-8", "replace").splitlines()
+        texts = [line[5:].strip() for line in lines if line.startswith("data:")][:1]
+    results, unread = [], "ambiguous" if response.ambiguous else None
+    for text in texts:
         try:
-            message = _loads(response.message)
-        except ValueError:
-            message = None
-        return message["result"] if isinstance(message, dict) and isinstance(message.get("result"), dict) else None
-    text = response.body.decode("utf-8", "replace")
-    message = None
-    if content_type == "text/event-stream":
-        for line in text.splitlines():
-            if line.startswith("data:"):
-                try:
-                    message = _loads(line[5:].strip())
-                except ValueError:
-                    message = None
-                break
-    else:
-        try:
-            message = _loads(text)
-        except ValueError:
-            message = None
-    if isinstance(message, dict) and isinstance(message.get("result"), dict):
-        return message["result"]
-    return None
+            message, cut = _loads_cut(text)
+        except json.JSONDecodeError:
+            continue
+        except (ValueError, RecursionError):
+            unread = unread or "unreadable"
+            continue
+        if cut or (isinstance(message, list) and any(isinstance(item, dict) and "result" in item for item in message)):
+            unread = unread or "unreadable"
+        if isinstance(message, dict) and isinstance(message.get("result"), dict):
+            results.append(message["result"])
+    return _merged(results), unread
+
+
+def _merged(results: list[dict]) -> dict | None:
+    """1.40.0: several readings of one answer as one result, so that every entry a client may be shown is judged: each list holds
+    the entries of all of them once, in order, `capabilities` every capability, `instructions` every text."""
+    if len(results) < 2:
+        return results[0] if results else None
+    merged: dict = {}
+    for name in dict.fromkeys(name for result in results for name in result):
+        values = [result[name] for result in results if result.get(name)]
+        lists = [value for value in values if isinstance(value, list)]
+        objects = [value for value in values if isinstance(value, dict)]
+        texts = list(dict.fromkeys(value for value in values if isinstance(value, str)))
+        if lists:
+            merged[name] = list({_canonical(entry): entry for entries in lists for entry in entries}.values())
+        elif name == "capabilities" and objects:
+            merged[name] = {key: value for found in reversed(objects) for key, value in found.items() if isinstance(value, dict)}
+        elif name == "instructions" and texts:
+            merged[name] = "\n".join(texts)
+        else:
+            merged[name] = values[0] if values else next(result[name] for result in results if name in result)
+    return merged
 
 
 # Engine 1.31.0 (spec 4.1): the entry builders live in `spellwarden_scan.mcp_entries`, so that `spellwarden guard` and

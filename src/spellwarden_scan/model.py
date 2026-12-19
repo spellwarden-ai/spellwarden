@@ -356,10 +356,12 @@ class ProbeResult(_Model):
     # 1.9.0: true only when the prober read the whole unauthenticated list: `tools` was a list, no `nextCursor`, at most
     # MAX_TOOLS entries and none dropped. SW-MCP-001 grades below high only then; a pasted or stored list stays high.
     tools_complete: bool = False
-    # 1.40.0: why the probe holds no (or only part of the) tool list although the server answered with status 200: `too_large` (a
-    # plain JSON answer over the size limit) or `not_received` (the answer did not arrive whole: a stream that ended, reached the
-    # limit or the deadline before the answering event, or a body cut by the deadline or a lost connection). Left out of `to_dict`
-    # when None, so a probe of a server that answered whole serialises as before.
+    # 1.40.0: why the probe holds no (or only part of the) tool list although the server answered with status 200:
+    # `too_large` (a plain JSON answer over the size limit), `not_received` (the answer did not arrive whole: a stream that
+    # ended, reached the limit or the deadline before the answering event, or a body cut by the deadline or a lost
+    # connection), `unreadable` (JSON the probe does not read: nested too deep, a number too long, a batch) or `ambiguous`
+    # (a stream clients may read in more than one way: `tools` holds what every reading gave). Left out of `to_dict` when
+    # None, so a probe of a server that answered whole serialises as before.
     tools_partial: str | None = None
     list_result_meta: dict | None = None
     capabilities: dict = field(default_factory=dict)
@@ -385,8 +387,9 @@ class ProbeResult(_Model):
     # a cut is invisible to its hash. Left out of `to_dict` when empty.
     lists_cut: tuple[str, ...] = ()
     # 1.40.0: why the probe holds no `capabilities`: the answer to `initialize` (or to `server/discover` of a server whose
-    # `initialize` gave nothing either) was not read whole, with the values of `tools_partial`. None otherwise, and then left out
-    # of `to_dict`; the server's prompts, resources and instructions were not asked for.
+    # `initialize` gave nothing either) was not read whole, with the values of `tools_partial`; with `ambiguous` it does
+    # hold those of every reading. None otherwise, and then left out of `to_dict`; the server's prompts, resources and
+    # instructions were not asked for.
     capabilities_unread: str | None = None
     # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
     # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did

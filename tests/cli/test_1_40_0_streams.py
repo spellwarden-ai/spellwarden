@@ -3,7 +3,11 @@ until the event that answers it, and says when an answer did not arrive whole (`
 real `Fetcher` runs over scripted connections: no socket is opened."""
 from __future__ import annotations
 
+import http.client
 import json
+import socket
+import threading
+import time
 
 import pytest
 from test_fetcher import Net, ScriptedConnection, ScriptedResponse
@@ -26,7 +30,14 @@ def event(data: str) -> bytes:
 
 
 def settled(*reads: bytes, request_id: int = 2) -> str | None:
-    return settle_stream(list(reads), request_id)[0]
+    return settle_stream(list(reads), request_id).message
+
+
+DECOY = ANSWER.replace("query", "decoy")
+
+
+def rpc(**members) -> str:
+    return json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": []}, **members})
 
 
 # --- which event answers (T-3, T-4, T-6, T-6a) -------------------------------------------------------------------------------
@@ -51,7 +62,8 @@ def settled(*reads: bytes, request_id: int = 2) -> str | None:
     [event(NOTIFICATION) + f"data: {ANSWER}".encode()],
 ], ids=lambda reads: repr(b"".join(reads))[:50])
 def test_the_event_that_answers_the_request_is_read(reads):
-    assert json.loads(settled(*reads)) == json.loads(ANSWER)
+    reading = settle_stream(list(reads), 2)
+    assert json.loads(reading.message) == json.loads(ANSWER) and (reading.readings, reading.ambiguous) == ((), False)
 
 
 NULL_ERROR = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse"}})
@@ -69,7 +81,7 @@ NULL_ERROR = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700,
 ], ids=["other id", "text id", "no id", "null error", "U+2028", "U+0085", "form feed", "other event type"])
 def test_what_a_client_skips_never_stands_for_the_answer_behind_it(decoy):
     """A server cannot show the probe one tool list and a client another: the event that answers the request is the answer."""
-    assert settled(decoy, event(ANSWER)) == ANSWER
+    assert settle_stream([decoy, event(ANSWER)], 2).message == ANSWER
     assert settled(decoy + event(ANSWER)) == ANSWER
     assert settled(decoy[:9], decoy[9:] + event(ANSWER)[:9], event(ANSWER)[9:]) == ANSWER
 
@@ -83,7 +95,64 @@ def test_a_result_under_another_id_is_the_answer_when_no_other_comes_as_on_1_39_
     assert settled(event(OTHER_ID), event(NOTIFICATION)) == OTHER_ID
     assert settle_stream(stalls(), 2)[0] == OTHER_ID                        # the stream stays open until the deadline
     assert settle_stream([event(OTHER_ID), b": " + b"k" * 500], 2, limit=300)[0] == OTHER_ID  # or passes the size limit
-    assert settled(event(NULL_ERROR), event(OTHER_ID)) == NULL_ERROR        # 1.39.0 read no later event
+    assert settle_stream([event(OTHER_ID)], 2).ambiguous is False            # the stream ended by itself: the one answer it holds
+    assert settle_stream(stalls(), 2).ambiguous is True                     # it did not: the answer may have been on its way
+    assert settle_stream([event(OTHER_ID), b": " + b"k" * 500], 2, limit=300).ambiguous is True
+
+
+@pytest.mark.parametrize("first", [
+    event(rpc(id="2")), event(rpc(id=" 2 ")), event(rpc().replace('"id": 2', '"id": 2.0')),  # ids some clients take for the number
+    event(rpc(jsonrpc="1.0")), event(json.dumps({"id": 2, "result": {"tools": []}})),        # not JSON-RPC 2.0
+    event(rpc(method="x")), event(rpc(error={"code": 1, "message": "m"})), event(rpc(extra=1)),
+    event(rpc(result={"tools": [], "n": float("nan")})),                                       # JSON only some parsers read
+    event(rpc(result={"tools": [], "s": "\ud800"})),
+    event(rpc()[:-1] + ', "result": {"tools": [], "again": 1}}'),                              # a name given twice
+    event(rpc(result={"tools": [], "x": json.loads("[" * 160 + "]" * 160)})),                  # deeper than a client may read
+    event(rpc(id=9)),
+], ids=["text", "spaced text", "float", "version", "no version", "method", "error", "extra", "NaN", "surrogate", "twice", "deep", "other"])
+def test_an_answer_only_some_clients_take_is_a_reading_beside_the_answer(first):
+    """The probe does not guess which of two answers a client reads: both are kept, and the reading is ambiguous."""
+    reading = settle_stream([first, event(ANSWER)], 2)
+    assert reading.message == ANSWER and reading.ambiguous and len(reading.readings) == 2 and reading.readings[-1] == ANSWER
+
+
+@pytest.mark.parametrize("first", [
+    event('{"jsonrpc": "2.0", "id": 2, "result": {"tools": [], "n": ' + "1" * 5000 + "}}"),    # a number this Python does not read
+    event('{"jsonrpc": "2.0", "id": 2, "result": {"tools": [], "x": ' + "[" * 500_000 + "]" * 500_000 + "}}"),
+    event(f"[{DECOY}]"),                                                                       # a batch
+    b": a\n\n: note\xe2\x80\xa8data: " + DECOY.encode() + b"\n\n",                          # a line end to older Python clients
+    b"\xef\xbb\xbf: a\n\n",                                                                  # a byte order mark
+], ids=["long number", "very deep", "batch", "U+2028", "byte order mark"])
+def test_an_event_the_probe_cannot_read_and_a_client_may_makes_the_answer_ambiguous(first):
+    reading = settle_stream([first, event(ANSWER)], 2, limit=2**21)
+    assert reading.message == ANSWER and reading.ambiguous and ANSWER in reading.readings
+
+
+def test_after_a_byte_order_mark_the_event_behind_the_first_answer_is_read_too():
+    """1.39.0, and a client that keeps the mark, lose the first line and read the second event."""
+    reading = settle_stream([b"\xef\xbb\xbfdata: " + DECOY.encode() + b"\r\r", f"data: {ANSWER}\r\r".encode()], 2)
+    assert reading.ambiguous and set(reading.readings) == {DECOY, ANSWER}
+
+
+def test_text_no_parser_reads_as_json_changes_nothing():
+    reading = settle_stream([event("ping"), event("{"), event(NULL_ERROR), event(ANSWER)], 2)
+    assert reading.message == ANSWER and not reading.ambiguous
+
+
+def test_a_stream_that_names_event_ids_and_ends_without_the_answer_is_ambiguous():
+    """A client asks for the rest of such a stream, and the probe does not."""
+    assert settle_stream([b"id: e1\n" + event(OTHER_ID)], 2).ambiguous
+    assert settle_stream([b"id: e1\ndata:\n\n", f"data: {ANSWER}".encode()], 2).ambiguous
+    assert not settle_stream([f"data: {ANSWER}".encode()], 2).ambiguous
+
+
+def test_json_deeper_than_the_probe_keeps_is_emptied_without_recursion():
+    value = {"a": json.loads("[" * 900 + "]" * 900), "b": [1, {"c": 2}]}
+    assert net.cut_depth(value) is True and net.cut_depth(value) is False and value["b"] == [1, {"c": 2}]
+    deep: list = []
+    for _ in range(300_000):
+        deep = [deep]
+    assert net.cut_depth(deep) is True
 
 
 def test_a_byte_order_mark_before_the_first_event_is_skipped():
@@ -109,8 +178,10 @@ def test_an_error_with_the_requests_id_or_a_null_id_answers_and_a_wrong_or_boole
     assert settled(b"data:\n\n", event(null)) == null
     other = json.dumps({"jsonrpc": "2.0", "id": 5, "error": {"code": 1, "message": "x"}})
     boolean = json.dumps({"jsonrpc": "2.0", "id": True, "result": {"a": 1}})
-    assert settled(b"data:\n\n", event(other), event(boolean), request_id=1) is None
-    assert settled(b"data:\n\n", event(boolean), request_id=True) is not None  # only a request of the same type
+    assert settled(b"data:\n\n", event(other), request_id=1) is None
+    answer = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"a": 2}})
+    reading = settle_stream([event(boolean), event(answer)], 1)
+    assert (reading.message, reading.readings) == (answer, (boolean, answer))  # `true` is no `1`
 
 
 def test_a_stream_without_the_answer_ends_with_none_at_its_end_the_limit_or_a_failed_read():
@@ -121,7 +192,7 @@ def test_a_stream_without_the_answer_ends_with_none_at_its_end_the_limit_or_a_fa
         yield b": keep-alive\n\n"
         raise FetchError("fetch_failed", "deadline")
 
-    assert settle_stream(failing(), 2) == (None, b": keep-alive\n\n")
+    assert settle_stream(failing(), 2)[:4] == (None, b": keep-alive\n\n", (), False)
 
 
 def test_an_event_no_blank_line_closes_is_read_at_the_end_of_the_stream_and_never_at_the_size_limit():
@@ -215,6 +286,70 @@ def test_a_server_that_only_sends_keep_alive_comments_is_cut_at_the_deadline_wit
     response = post(net_)
     assert (response.status, response.message, response.unread) == (200, None, "not_received")
     assert len(reads) <= 3 and clock[0] <= net.TIMEOUT_SECONDS + 4.0
+
+
+def test_a_stream_held_open_after_something_like_an_answer_is_left_after_the_grace_time():
+    clock = [0.0]
+
+    class Held(ScriptedResponse):
+        def read1(self, _amt=None):
+            clock[0] += 0.4
+            return self._chunks.pop(0) if self._chunks else b": wait\n\n"
+
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, [event(OTHER_ID)])}, response_class=Held, clock=lambda: clock[0])
+    response = post(net_)
+    assert (response.message, response.ambiguous, response.unread) == (OTHER_ID, True, None)
+    assert clock[0] <= net.ANSWER_GRACE + 1.0
+
+
+class Local:
+    """A server on the loopback interface that sends `head` and then one byte of `drip` at a time."""
+
+    def __init__(self, head: bytes, drip: bytes = b" ") -> None:
+        self.socket = socket.create_server(("127.0.0.1", 0))
+        self.port = self.socket.getsockname()[1]
+        self.head, self.drip = head, drip
+        self.stop = threading.Event()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        client, _ = self.socket.accept()
+        with client:
+            client.recv(65536)
+            try:
+                client.sendall(self.head)
+                while self.drip and not self.stop.wait(0.05):
+                    client.sendall(self.drip)
+            except OSError:
+                pass
+
+    def fetcher(self, timeout: float) -> net.Fetcher:
+        return net.Fetcher(resolver=lambda _host: ["93.184.216.34"], timeout=timeout,
+                           opener=lambda _h, _ip, _port, limit: http.client.HTTPConnection("127.0.0.1", self.port, timeout=limit))
+
+
+@pytest.mark.parametrize("closing", [b"", b"Connection: close\r\n"], ids=["kept open", "closes after the answer"])
+def test_a_body_sent_byte_by_byte_ends_at_the_deadline_whatever_the_head_says(closing):
+    server = Local(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n" + closing + b"\r\n")
+    started = time.monotonic()
+    with pytest.raises(FetchError) as caught:
+        server.fetcher(0.5).post_json(ENDPOINT, REQUEST, {})
+    server.stop.set()
+    assert (caught.value.code, caught.value.detail) == ("fetch_failed", "deadline") and time.monotonic() - started < 5
+
+
+def test_a_stream_the_deadline_cuts_did_not_end_by_itself():
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: " + ANSWER.encode() + b"\nx: "
+    server = Local(head, b"y")
+    response = server.fetcher(0.5).post_json(ENDPOINT, REQUEST, {})
+    server.stop.set()
+    assert response.ambiguous
+
+
+def test_a_whole_body_of_a_server_that_closes_the_connection_is_read():
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(ANSWER)
+    response = Local(head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert response.body == ANSWER.encode()
 
 
 def test_a_lost_connection_in_a_stream_is_unread_not_an_error():

@@ -160,8 +160,9 @@ def answer_text(body: bytes) -> Answer:
     raise ModelError("answer_invalid")
 
 
-def _abort(connection) -> None:
-    sock = getattr(connection, "sock", None)
+def _abort(connection, kept: list) -> None:
+    # 1.40.0: `kept` holds the socket `http.client` forgets at the head of an answer that closes the connection
+    sock = next((one for one in (getattr(connection, "sock", None), *kept) if one is not None), None)
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -225,14 +226,17 @@ class ModelClient:
         try:
             connection = self.opener(host, ip, port, self.connect_timeout, tls=tls)
 
+            kept: list = []
+
             def fire(target_connection=connection) -> None:
                 fired.set()
-                _abort(target_connection)
+                _abort(target_connection, kept)
 
             watchdog = threading.Timer(self.connect_timeout + self.read_timeout, fire)
             watchdog.daemon = True
             watchdog.start()
             connection.connect()
+            kept.append(getattr(connection, "sock", None))
             if getattr(connection, "sock", None) is not None:
                 connection.sock.settimeout(self.read_timeout)
             connection.request("POST", target, body, headers)
@@ -250,6 +254,8 @@ class ModelClient:
                 total += len(chunk)
                 if total > ANSWER_MAX:
                     raise ModelError("answer_too_large", status=status)
+            if fired.is_set():  # a body the watchdog cut is not a body that ended
+                raise ModelError("timeout")
             return status, b"".join(chunks)
         except ModelError:
             raise

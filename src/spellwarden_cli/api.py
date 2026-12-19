@@ -189,10 +189,11 @@ def open_connection(host: str, ip: str | None, port: int, timeout: float, *, tls
     return pinned_connection(host, ip, port, timeout)
 
 
-def _abort(connection) -> None:
+def _abort(connection, kept: list) -> None:
     """The deadline watchdog (as `net.py`): shuts the socket down, which ends a blocked connect, handshake, send or
     receive at once."""
-    sock = getattr(connection, "sock", None)
+    # 1.40.0: `kept` holds the socket `http.client` forgets at the head of an answer that closes the connection
+    sock = next((one for one in (getattr(connection, "sock", None), *kept) if one is not None), None)
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -262,20 +263,25 @@ class _Wire:
         try:
             connection = self._opener(host, ip, port, timeout, **options)
 
+            kept: list = []
+
             def fire(target_connection=connection) -> None:
                 fired.set()
-                _abort(target_connection)
+                _abort(target_connection, kept)
 
             watchdog = threading.Timer(max(0.0, timeout), fire)
             watchdog.daemon = True
             watchdog.start()
             connection.connect()
+            kept.append(getattr(connection, "sock", None))
             sent = True  # from here on the request may have reached the server
             connection.request(method, target, body, headers)
             raw = connection.getresponse()
             status = int(raw.status)
             response_headers = {str(name): str(value) for name, value in raw.getheaders()}
             data = self._read(raw, deadline, getattr(connection, "sock", None))
+            if fired.is_set():  # a body the watchdog cut is not a body that ended
+                raise _Unreachable("timeout", sent=True)
         except _Unreachable:
             raise
         except (OSError, http.client.HTTPException, ssl.SSLError, ValueError) as exc:

@@ -21,7 +21,8 @@ ENTRY = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-19)"):CHANGELOG.index("## 
 def test_the_changelog_has_the_1_40_0_section_first_and_says_what_changed():
     assert CHANGELOG.startswith("# Changelog\n\n## 1.40.0 (2026-12-19)\n")
     entry = flat(ENTRY)
-    for needle in ("rules version is 2026.12.19", "`text/event-stream`", "that first `data:` line is still the answer", "could show the probe another tool list than a client reads",
+    for needle in ("rules version is 2026.12.19", "`text/event-stream`", "can be read in more than one way, the entries of every reading are judged",
+                   "could show the probe another tool list than a client reads", "could send the body slowly and hold a request past its 10 seconds",
                    "keeps the hash the lock already holds for a list that was not read whole", "is masked as in 1.39.0, because", "`probe_list_incomplete`",
                    "`tools_partial` and `capabilities_unread`", "`Bearer%20<token>`", "`Basic+<token>`", "`{token}=`", "`params[token]=`",
                    "`Bearer:<token>`", "`token%3D<value>`", "`https://[abc:]/mcp`", "`::ffff:102:304`",
@@ -33,7 +34,7 @@ def test_the_changelog_has_the_1_40_0_section_first_and_says_what_changed():
 
 def test_the_changelog_says_what_a_project_can_see_change():
     entry = flat(ENTRY)
-    for needle in ("now gives SW-MCP-001 at high and the notice", "gives the findings on its tools", "such as `http://[abc:]/`, now gives SW-A2A-001",
+    for needle in ("now gives SW-MCP-001 at high and the notice", "gives the findings on its tools", "so a project that failed on it can pass", "such as `http://[abc:]/`, now gives SW-A2A-001",
                    "can fail `--fail-on` on content 1.39.0 did not report",
                    "only when the scanner and Spellwarden's service are both on the new form", "move the scanner to 1.40.0",
                    "a baseline entry or an acceptance of SW-REG-002 on such a server no longer matches and has to be written again",
@@ -45,7 +46,8 @@ def test_the_readme_limits_say_how_the_probe_reads_a_stream_and_what_the_masks_l
     text = flat(README)
     for needle in ("Since 1.40.0 the probe reads an answer that arrives as an event stream", "its answer was larger than the probe reads (1 MiB)",
                    "its answer did not arrive whole within the probe's size and time limits", "SW-MCP-001 stays high",
-                   "or an answer to another id before it is skipped, as a client skips it", "the first `data:` line when it holds a result, whatever its id",
+                   "or a ping before it is skipped, as a client skips it", "The probe does not guess", "`its answer can be read in more than one way`",
+                   "(nested too deep, a number too long, or a batch)",
                    "is masked as in 1.39.0, because the finding's fingerprint is computed from it", "the stored hash of a list it did not read whole",
                    "Left unmasked when the value is short (a run of 20 or more characters that holds a letter and a digit is cut as everywhere): "
                    "`Bearer:<token>`, `Bearer=<token>`, `Bearer&nbsp;<token>`, `Bearer\\u0020<token>`, "

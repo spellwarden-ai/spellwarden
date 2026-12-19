@@ -249,9 +249,15 @@ class McpTask:
 UNREAD_REASONS = {
     "too_large": "its answer was larger than the probe reads (1 MiB)",
     "not_received": "its answer did not arrive whole within the probe's size and time limits",
+    "unreadable": "its answer is JSON the probe does not read (nested too deep, a number too long, or a batch)",
+    "ambiguous": "its answer can be read in more than one way, so a client may be shown other tools",
 }
 CAPABILITIES_UNREAD = ("the server's answer to initialize was not read (it was larger than 1 MiB, or it did not arrive whole "
                        "within the probe's limits), so its prompts, resources and instructions were not checked")
+
+
+CAPABILITIES_AMBIGUOUS = ("the server's answer to server/discover or initialize can be read in more than one way: the prompts, "
+                          "resources and instructions the probe could read were checked, and a client may be shown others")
 
 
 def unread_notices(report: ProbeReport) -> list[Notice]:
@@ -261,14 +267,18 @@ def unread_notices(report: ProbeReport) -> list[Notice]:
     found: list[Notice] = []
     if report.tools_partial in UNREAD_REASONS:
         reason = UNREAD_REASONS[report.tools_partial]
-        if report.tools:
+        if report.tools and report.tools_partial == "ambiguous":
+            text = (f"the server's tools were not read for certain: {reason}. Every tool the probe could read was checked, "
+                    "and SW-MCP-001 stays high")
+        elif report.tools:
             text = (f"the server's tools were read only in part: {reason}. The tools after it were not checked, and SW-MCP-001 "
                     "stays high")
         else:
             text = f"the server's tools were not read: {reason}. No tool was checked, and SW-MCP-001 stays high"
         found.append(Notice("probe_list_incomplete", report.item, text))
     if report.capabilities_unread in UNREAD_REASONS:
-        found.append(Notice("probe_list_incomplete", report.item, CAPABILITIES_UNREAD))
+        found.append(Notice("probe_list_incomplete", report.item,
+                            CAPABILITIES_AMBIGUOUS if report.capabilities_unread == "ambiguous" else CAPABILITIES_UNREAD))
     return found
 
 
