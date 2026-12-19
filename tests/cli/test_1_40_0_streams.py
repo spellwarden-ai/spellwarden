@@ -54,9 +54,41 @@ def test_the_event_that_answers_the_request_is_read(reads):
     assert json.loads(settled(*reads)) == json.loads(ANSWER)
 
 
-def test_a_first_event_with_a_result_is_the_answer_whatever_its_id_as_on_1_39_0():
-    assert settled(event(OTHER_ID), event(ANSWER)) == OTHER_ID
-    assert settled(event(OTHER_ID) + event(ANSWER)) == OTHER_ID
+NULL_ERROR = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse"}})
+
+
+@pytest.mark.parametrize("decoy", [
+    event(OTHER_ID),                                                       # a result under another id
+    event(json.dumps({"jsonrpc": "2.0", "id": "2", "result": {"tools": []}})),       # the id as a text
+    event(json.dumps({"jsonrpc": "2.0", "result": {"tools": []}})),        # no id
+    event(NULL_ERROR),                                                     # an error that names no request
+    f": note\u2028data: {ANSWER.replace('query', 'decoy')}\n\n".encode(),  # a comment: U+2028 ends no line of a stream
+    f": note\u0085data: {ANSWER.replace('query', 'decoy')}\n\n".encode(),
+    f": note\x0cdata: {ANSWER.replace('query', 'decoy')}\n\n".encode(),
+    f"event: note\ndata: {ANSWER.replace('query', 'decoy')}\n\n".encode(),       # an event a client does not read as a message
+], ids=["other id", "text id", "no id", "null error", "U+2028", "U+0085", "form feed", "other event type"])
+def test_what_a_client_skips_never_stands_for_the_answer_behind_it(decoy):
+    """A server cannot show the probe one tool list and a client another: the event that answers the request is the answer."""
+    assert settled(decoy, event(ANSWER)) == ANSWER
+    assert settled(decoy + event(ANSWER)) == ANSWER
+    assert settled(decoy[:9], decoy[9:] + event(ANSWER)[:9], event(ANSWER)[9:]) == ANSWER
+
+
+def test_a_result_under_another_id_is_the_answer_when_no_other_comes_as_on_1_39_0():
+    def stalls():
+        yield event(OTHER_ID)
+        raise FetchError("fetch_failed", "deadline")
+
+    assert settled(event(OTHER_ID)) == OTHER_ID
+    assert settled(event(OTHER_ID), event(NOTIFICATION)) == OTHER_ID
+    assert settle_stream(stalls(), 2)[0] == OTHER_ID                        # the stream stays open until the deadline
+    assert settle_stream([event(OTHER_ID), b": " + b"k" * 500], 2, limit=300)[0] == OTHER_ID  # or passes the size limit
+    assert settled(event(NULL_ERROR), event(OTHER_ID)) == NULL_ERROR        # 1.39.0 read no later event
+
+
+def test_a_byte_order_mark_before_the_first_event_is_skipped():
+    assert settled(b"\xef\xbb\xbf" + event(ANSWER).removeprefix(b"event: message\n"), event(ANSWER.replace("query", "decoy"))) == ANSWER
+    assert settled(b"\xef", b"\xbb\xbfdata: " + ANSWER.encode() + b"\n\n") == ANSWER
 
 
 def test_what_1_39_0_read_is_read_the_same_way_however_the_bytes_are_cut():

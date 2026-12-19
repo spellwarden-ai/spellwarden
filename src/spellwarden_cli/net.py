@@ -267,16 +267,19 @@ _ABSENT = object()
 
 class StreamAnswer:
     """1.40.0: reads an event stream for the answer to the JSON-RPC request `request_id`. Feed it what arrives; `done` is set and
-    `message` (the answering event's data as text) once the answer is there. Two ways to an answer, the first one first:
+    `message` (the answering event's data as text) once the answer is there.
 
-    1. What 1.39.0 read, read exactly as it read it: the bytes up to the read that brings the first blank line of `\\n\\n` or
-       `\\r\\n\\r\\n` (found across reads), or up to the end of the stream or the size limit when none comes; when the first
-       `data:` line of those bytes is a JSON object holding a `result` object, that is the answer, whatever its `id`.
-    2. Else the first event whose data, the `data:` lines joined with a line feed, is a JSON object with `result` or `error` and
-       the request's `id` (the same type: `true` is no `1`), or with `error` and a null `id`.
+    The answer is the first event a client reads as one: its data, the `data:` lines joined with a line feed, is a JSON object with
+    `result` or `error` and the request's `id` (the same type: `true` is no `1`), and its type is `message` or not given. Events
+    end at a blank line, a line end being `\\r\\n`, `\\n` or `\\r` in any mix and no other character; a byte order mark before the
+    first line, comment lines and every other field are skipped; an event the stream ends in without a blank line is read at its
+    end. Nothing is ever sent back to the server.
 
-    Events end at a blank line, a line end being `\\r\\n`, `\\n` or `\\r` in any mix; comment lines and every field but `data` are
-    skipped; an event the stream ends in without a blank line is read at its end. Nothing is ever sent back to the server."""
+    When no such event comes, `settle` gives what stands in for it, so that a server 1.39.0 read is still read: the result 1.39.0
+    took, read exactly as it read it (the bytes up to the read that brings the first blank line of `\\n\\n` or `\\r\\n\\r\\n`, or up to
+    the end of the stream or the size limit when none comes; the first `data:` line of those bytes when it is a JSON object
+    holding a `result` object, whatever its `id`), or else the first event that is an `error` with a null `id`. Neither ends the
+    read: a server that sends one of them first and the answer behind it would show the probe another list than a client reads."""
 
     def __init__(self, request_id: int | str) -> None:
         self._id = request_id
@@ -284,8 +287,12 @@ class StreamAnswer:
         self._legacy_open = True
         self._tail = b""
         self._line: list[bytes] = []  # the line not ended yet, in the pieces it arrived in: joined once, when it ends
+        self._first_line = True
         self._skip_lf = False
         self._data: list[bytes] = []
+        self._type = b""
+        self._instead: str | None = None  # what 1.39.0 read as the answer
+        self._refused: str | None = None  # an error that names no request
         self.message: str | None = None
         self.done = False
 
@@ -296,45 +303,51 @@ class StreamAnswer:
             self._legacy += chunk
             window = self._tail + chunk
             if b"\n\n" in window or b"\r\n\r\n" in window:
-                self._legacy_open = False
                 self._settle_legacy()
             else:
                 self._tail = window[-3:]
-        if not self.done:
-            self._parse(chunk)
+        self._parse(chunk)
 
     def finish(self, *, at_end: bool) -> None:
-        """The stream ended (`at_end`) or reached the size limit: the first way, if it was not tried yet, then, only at the end,
+        """The stream ended (`at_end`) or reached the size limit: 1.39.0's reading, if it was not tried yet, and, only at the end,
         the event that no blank line closed."""
         if self.done:
             return
         if self._legacy_open:
-            self._legacy_open = False
             self._settle_legacy()
-            if self.done:
-                return
         if at_end:
             if self._line:
                 self._field(b"".join(self._line))
                 self._line = []
             self._dispatch()
 
+    def settle(self) -> str | None:
+        """The answer, or what stands in for it when the reading is over and none came. None when there is neither."""
+        if self.done:
+            return self.message
+        return self._instead if self._instead is not None else self._refused
+
     def _settle_legacy(self) -> None:
+        self._legacy_open = False
         for line in self._legacy.decode("utf-8", "replace").splitlines():
             if line.startswith("data:"):
                 data = line[5:].strip()
                 try:
                     value = json.loads(data)
                 except (ValueError, RecursionError):
-                    return
+                    break
                 if isinstance(value, dict) and isinstance(value.get("result"), dict):
-                    self.message, self.done = data, True
-                return
+                    self._instead = data
+                break
+        self._legacy.clear()
 
     def _parse(self, chunk: bytes) -> None:
         """Reads only `chunk`, never the pieces before it again, so the work is linear in the stream however it is cut into reads."""
         if self._skip_lf and chunk.startswith(b"\n"):  # the `\n` of a `\r\n` the previous read ended in the middle of
             chunk = chunk[1:]
+            self._skip_lf = False
+            if not chunk:
+                return
         self._skip_lf = chunk.endswith(b"\r")
         *lines, rest = _LINE_END.split(chunk)
         if lines:
@@ -349,13 +362,20 @@ class StreamAnswer:
                 return
 
     def _field(self, line: bytes) -> None:
+        if self._first_line:
+            self._first_line = False
+            line = line.removeprefix(b"\xef\xbb\xbf")
         name, _, value = line.partition(b":")
+        value = value[1:] if value.startswith(b" ") else value
         if name == b"data":
-            self._data.append(value[1:] if value.startswith(b" ") else value)
+            self._data.append(value)
+        elif name == b"event":
+            self._type = value
 
     def _dispatch(self) -> bool:
-        data, self._data = self._data, []
-        if not data:
+        data, self._data, kind, self._type = self._data, [], self._type, b""
+        self._first_line = False
+        if not data or kind not in (b"", b"message"):
             return False
         text = b"\n".join(data).decode("utf-8", "replace")
         try:
@@ -365,22 +385,17 @@ class StreamAnswer:
         if not isinstance(value, dict):
             return False
         ident = value.get("id", _ABSENT)
-        answers = (("result" in value or "error" in value) and type(ident) is type(self._id) and ident == self._id) \
-            or ("error" in value and ident is None)
-        if not answers:
-            return False
-        if self._legacy_open:  # the first way still decides: the bytes so far hold the first `data:` line it reads
-            self._settle_legacy()
-            if self.done:
-                return True
-        self.message, self.done = text, True
-        return True
+        if ("result" in value or "error" in value) and type(ident) is type(self._id) and ident == self._id:
+            self.message, self.done = text, True
+        elif "error" in value and ident is None and self._refused is None:
+            self._refused = text
+        return self.done
 
 
 def settle_stream(chunks: Iterable[bytes], request_id: int | str, *, limit: int = JSON_MAX) -> tuple[str | None, bytes]:
     """1.40.0: `(the data of the answering event or None, the bytes read)` of a stream delivered as `chunks`, at most `limit`
     bytes. Reading stops at the answer, the end of the stream or the limit; a read that raises (the deadline, a lost
-    connection) ends it with no answer, never as an error. The fetcher and the test double of the fetcher both use it."""
+    connection) ends it with what `StreamAnswer.settle` holds by then, or no answer, never as an error. The fetcher and the test double of the fetcher both use it."""
     answer = StreamAnswer(request_id)
     kept = bytearray()
     try:
@@ -397,7 +412,7 @@ def settle_stream(chunks: Iterable[bytes], request_id: int | str, *, limit: int 
             answer.finish(at_end=True)
     except (FetchError, OSError, http.client.HTTPException, ssl.SSLError, ValueError):
         pass
-    return answer.message, bytes(kept)
+    return answer.settle(), bytes(kept)
 
 
 def _origin(url: str) -> tuple[str, str, int]:
