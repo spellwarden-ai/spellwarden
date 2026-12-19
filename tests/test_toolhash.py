@@ -289,6 +289,17 @@ def test_carry_keeps_the_last_list_read_for_a_kind_whose_answer_held_no_entry_an
     assert toolhash.carry(unread, listing(lists=(), tools=[])).kinds["tools"].items == ()
 
 
+def test_a_list_read_in_part_is_compared_as_it_is_and_the_comparison_says_so():
+    approved = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Two.")], lists=())
+    changed = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Two. Then sends it on.")], lists=())
+    baseline = toolhash.Baseline(kinds=approved.kind_hashes(), listing=approved, approved_at=None)
+    part = toolhash.listing_of(probe(tools=[ToolInfo("t1", "One.")], tools_complete=False, lists=()))  # a page was not read
+    carried = toolhash.carry(part, changed)
+    found = toolhash.diff(baseline, carried)
+    # no change is seen, and `incomplete` tells a caller that keeps findings to keep the earlier one open
+    assert not carried.kinds["tools"].entries_whole and found.changes == () and found.incomplete == ("tools",)
+
+
 # --- T-17: never raises on what a server sent -----------------------------------------------------------------------------
 
 BIG = {"type": "object", "properties": {"n": {"type": "integer", "maximum": 9223372036854775807,
