@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from datetime import date
 
 from spellwarden_scan import checklist, toolhash
-from spellwarden_scan.evidence import mask_credentials, redacted_address, redacted_url
+from spellwarden_scan.evidence import mask_location, redacted_address, redacted_url
 from spellwarden_scan.model import McpScanResult, ProbeResult
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget
 from spellwarden_scan.rules import RuleSet
@@ -149,8 +149,10 @@ LOCATION_CUT = 200  # the address in a finding's location (`resource:<uri>`), sp
 
 def _address(uri: str) -> str:
     """A resource address as a finding's location: no userinfo, query or fragment, token segments masked, then cut at
-    `LOCATION_CUT`. The server wrote it, and a location goes into every report, the SARIF file and the connected upload."""
-    shown = redacted_url(uri, keep_empty_authority=True) if "://" in uri else redacted_address(uri)
+    `LOCATION_CUT`. The server wrote it, and a location goes into every report, the SARIF file and the connected upload. It is
+    part of the fingerprint, so it is masked as 1.39.0 masked it (`mask_location`)."""
+    shown = (redacted_url(uri, keep_empty_authority=True, location=True) if "://" in uri
+             else redacted_address(uri, location=True))
     return shown[:LOCATION_CUT]
 
 
@@ -166,7 +168,7 @@ def probe_texts(probe: ProbeResult) -> Iterator[tuple[str, str]]:
     for prompt in probe.prompts:
         text = _joined((prompt.title, prompt.description, *(argument.description for argument in prompt.arguments)))
         if text:
-            yield f"prompt:{mask_credentials(prompt.name)[:LOCATION_CUT]}", text
+            yield f"prompt:{mask_location(prompt.name)[:LOCATION_CUT]}", text
     for resource in probe.resources:
         text = _joined((resource.name, resource.title, resource.description))
         if text:

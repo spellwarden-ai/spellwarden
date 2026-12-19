@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from spellwarden_scan import toolhash
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.evidence import excerpt_around, mask_credentials
+from spellwarden_scan.evidence import excerpt_around, mask_credentials, mask_location
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
@@ -780,7 +780,8 @@ def _asks_for_data(seen: str) -> bool:
 
 
 def _where(probe: ProbeResult) -> str:
-    return _redacted(probe.endpoint or probe.repository or "server")
+    """The location of a finding about the server, and so a part of its fingerprint: masked as 1.39.0 masked it."""
+    return _redacted(probe.endpoint or probe.repository or "server", location=True)
 
 
 def _first_match(text: str) -> tuple[int, int] | None:
@@ -931,7 +932,7 @@ def _mcp_009(probe: ProbeResult) -> Iterator[Finding]:
         return
     origin = _origin(probe.endpoint)
     if origin is None or not origin.startswith("https://"):
-        yield _finding("SW-MCP-009", "high", probe, _redacted(probe.endpoint))
+        yield _finding("SW-MCP-009", "high", probe, _redacted(probe.endpoint, location=True))
 
 
 def _mcp_010(probe: ProbeResult) -> Iterator[Finding]:
@@ -1032,7 +1033,7 @@ def _item_location(kind: str, key: str) -> str:
     if kind == "tools":
         return f"tool:{name}"
     if kind == "prompts":
-        return f"prompt:{mask_credentials(name)[:LOCATION_CUT]}"
+        return f"prompt:{mask_location(name)[:LOCATION_CUT]}"
     if kind == "resources":
         return f"resource:{_address(name)}"
     if kind == "resource_templates":

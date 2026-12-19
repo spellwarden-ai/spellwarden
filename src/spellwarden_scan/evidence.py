@@ -164,11 +164,11 @@ def _mask_match(match: re.Match) -> str:
     return text[:4] + "***"
 
 
-def _mask_run(match: re.Match) -> str:
+def _mask_run(match: re.Match, wide: bool = True) -> str:
     text = match.group(0)
     if text.endswith("***") or not (_HAS_LETTER.search(text) and _HAS_DIGIT.search(text)):
         return text
-    scheme = _SCHEME_PLUS.match(text)  # 1.40.0: `Bearer+***`, the separator as written
+    scheme = _SCHEME_PLUS.match(text) if wide else None  # 1.40.0: `Bearer+***`, the separator as written
     return (scheme.group(0) if scheme else text[:4]) + "***"
 
 
@@ -356,6 +356,14 @@ def mask_name(text: str) -> str:
     return _masked(text, name=True)
 
 
+def mask_location(text: str) -> str:
+    """`mask_credentials` as 1.39.0 read it, for a text a server chose that becomes the location of a finding (a prompt's name, a
+    resource's address, an endpoint's path): the location is part of the fingerprint, and a wider mask would move the fingerprint
+    of a finding a baseline already holds, and give two names that differ after the mask one fingerprint. A credential in it is
+    masked by the same expressions as before; the evidence of the finding is masked with `mask_credentials`."""
+    return _masked(text, name=False, wide=False)
+
+
 def mask_credentials(text: str) -> str:
     """Every SW-SKL-011 pattern and every 20+ character mixed run becomes its
     first four characters and `***`; `Bearer` and `Basic` tokens are masked
@@ -417,7 +425,9 @@ def _scheme_masked(match: re.Match) -> str:
     return f"{match.group(1)}{' ' if match.group(2).isspace() else match.group(2)}***"
 
 
-def _masked(text: str, *, name: bool) -> str:
+def _masked(text: str, *, name: bool, wide: bool = True) -> str:
+    """`wide` is the 1.40.0 reading. Without it the text is masked as 1.39.0 did, which `mask_location` uses for a text that
+    becomes the location of a finding, and so a part of its fingerprint: a baseline written with 1.39.0 keeps matching."""
     masked = text if name else _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     masked = _mask_auth_headers(masked)
     # Program-scoped options first, on the commands as written: a value masked whole below may swallow a separator
@@ -428,13 +438,16 @@ def _masked(text: str, *, name: bool) -> str:
     masked = ASSIGNED_SECRET.sub(_mask_assigned, masked)
     for pattern in CREDENTIAL_PATTERNS:
         masked = pattern.sub(_mask_match, masked)
-    masked = _NAME_RUN.sub(_mask_name_run, masked) if name else _MIXED_RUN.sub(_mask_run, masked)
+    masked = (_NAME_RUN.sub(_mask_name_run, masked) if name
+              else _MIXED_RUN.sub(_mask_run if wide else (lambda match: _mask_run(match, False)), masked))
     masked = _URL_PASSWORD.sub(r"\1***@", masked)
     masked = _URL_USERINFO.sub(_mask_userinfo, masked)
     masked = _sub_values(ASSIGNED_VALUE, masked, _mask_value, 3, rescan=True)
     # And last, on the commands as they now read: a value masked whole that swallowed a separator (`TOKEN=x; tool`)
     # joined two commands, which a second pass would judge as one (r3:N3). This makes one pass the fixed point.
     masked = _mask_commands(masked)
+    if not wide:
+        return masked
     # 1.40.0: what these two add runs after every pass of 1.39.0, over its result, so it can only mask more, never less
     # The tests below only skip a text the expression cannot match (it needs a sign, or a `+` or a `%`), so no result differs.
     if ":" in masked or "=" in masked:
@@ -499,27 +512,30 @@ _HIERARCHICAL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://")  # a real scheme (RFC
 _URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 
 
-def redacted_address(text: str) -> str:
+def redacted_address(text: str, *, location: bool = False) -> str:
     """An address that is not `scheme://...` (`urn:...`, `vault:user:pw@host`, a bare name) as a finding may show it: no query
-    or fragment, nothing up to the last `@` after its scheme (a userinfo), and masked like any evidence (1.13.0)."""
+    or fragment, nothing up to the last `@` after its scheme (a userinfo), and masked like any evidence (1.13.0). With `location`
+    it is masked as `mask_location` does, for a finding's location."""
     shown = text.split("#", 1)[0].split("?", 1)[0]
     scheme = _URI_SCHEME.match(shown)
     head, rest = (shown[:scheme.end()], shown[scheme.end():]) if scheme else ("", shown)
     if "@" in rest:
         rest = rest.rpartition("@")[2]
-    return mask_credentials(head + rest)
+    return (mask_location if location else mask_credentials)(head + rest)
 
 
-def redacted_url(url: str, *, keep_empty_authority: bool = False) -> str:
+def redacted_url(url: str, *, keep_empty_authority: bool = False, location: bool = False) -> str:
     """`url` without userinfo, query or fragment: a finding's location and evidence never carry
     `https://user:pass@host/` or `?api_key=...` from a registered endpoint or repository URL. With `keep_empty_authority`
-    an address with no host (`file:///notes.txt`) is kept, as a resource address often is."""
+    an address with no host (`file:///notes.txt`) is kept, as a resource address often is.
+    With `location` the path is masked as `mask_location` does, for a
+    finding's location and the fingerprint over it."""
     if "://" not in url:
         return url
     if not _HIERARCHICAL.match(url):
         # `://` after a query or an opaque part (`urn:x?api_key=...&next=https://cb`): the text before it is no scheme, so the
         # address is read as an opaque one, never split there (1.13.0, r1:F1)
-        return redacted_address(url)
+        return redacted_address(url, location=location)
     scheme, rest = url.split("://", 1)
     # An `@` ends the userinfo only when no `/`, `?` or `#` comes before it. Otherwise the `@` sits in the path or
     # query, or in a raw password that holds a delimiter: no reading is safe to show, so nothing is kept.
@@ -533,5 +549,6 @@ def redacted_url(url: str, *, keep_empty_authority: bool = False) -> str:
         return f"{scheme}://redacted"
     # A token carried in the path (`/api/mcp/s/<token>/mcp`) is masked like any evidence (spec 5.10), segment by segment
     # so the host and the other segments stay readable.
-    path = "/".join(mask_credentials(segment) for segment in path.split("/"))
+    mask = mask_location if location else mask_credentials
+    path = "/".join(mask(segment) for segment in path.split("/"))
     return f"{scheme}://{authority}{separator}{path}"
