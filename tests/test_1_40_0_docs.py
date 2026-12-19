@@ -21,7 +21,8 @@ ENTRY = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-19)"):CHANGELOG.index("## 
 def test_the_changelog_has_the_1_40_0_section_first_and_says_what_changed():
     assert CHANGELOG.startswith("# Changelog\n\n## 1.40.0 (2026-12-19)\n")
     entry = flat(ENTRY)
-    for needle in ("rules version is 2026.12.19", "`text/event-stream`", "the first `data:` line is still the answer", "`probe_list_incomplete`",
+    for needle in ("rules version is 2026.12.19", "`text/event-stream`", "that first `data:` line is still the answer", "could show the probe another tool list than a client reads",
+                   "keeps the hash the lock already holds for a list that was not read whole", "is masked as in 1.39.0, because", "`probe_list_incomplete`",
                    "`tools_partial` and `capabilities_unread`", "`Bearer%20<token>`", "`Basic+<token>`", "`{token}=`", "`params[token]=`",
                    "`Bearer:<token>`", "`token%3D<value>`", "`https://[abc:]/mcp`", "`::ffff:102:304`",
                    "`{name, source, changed, off, exit_code}`", "carries every finding at the rule's own severity and names this preset",
@@ -44,6 +45,8 @@ def test_the_readme_limits_say_how_the_probe_reads_a_stream_and_what_the_masks_l
     text = flat(README)
     for needle in ("Since 1.40.0 the probe reads an answer that arrives as an event stream", "its answer was larger than the probe reads (1 MiB)",
                    "its answer did not arrive whole within the probe's size and time limits", "SW-MCP-001 stays high",
+                   "or an answer to another id before it is skipped, as a client skips it", "the first `data:` line when it holds a result, whatever its id",
+                   "is masked as in 1.39.0, because the finding's fingerprint is computed from it", "the stored hash of a list it did not read whole",
                    "Left unmasked when the value is short (a run of 20 or more characters that holds a letter and a digit is cut as everywhere): "
                    "`Bearer:<token>`, `Bearer=<token>`, `Bearer&nbsp;<token>`, `Bearer\\u0020<token>`, "
                    '`Bearer "<token>"`, `token%3D<value>`, `/x%0Akey=<value>/` and `/key%0A=<value>/`'):

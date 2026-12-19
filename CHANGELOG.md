@@ -6,16 +6,18 @@
 
 ### Probe
 
-- A server that answers a request with an event stream (`text/event-stream`) is read up to the event that answers it: the first event whose data is a JSON-RPC result or error with the request's id. A priming event, a notification or a ping before it no longer ends the read with no answer. As in 1.39.0, the first `data:` line is still the answer when it holds a result, whatever its id, so every server that was read well is read as before.
+- A server that answers a request with an event stream (`text/event-stream`) is read up to the event that answers it: the first event whose data is a JSON-RPC result or error with the request's id. A priming event, a notification or a ping before it no longer ends the read with no answer. An answer to another id, or text that only looks like a `data:` line (behind a U+2028 in a comment, or in an event of another type), no longer stands for the answer behind it: 1.39.0 took the first `data:` line that held a result, so a server could show the probe another tool list than a client reads. When no event answers the request, that first `data:` line is still the answer, so a server that only answers under another id is read as before; if it also keeps the stream open, the request takes its full 10 seconds.
 - An answer the probe cannot read whole is shown and never judged as no answer. A list or an `initialize` answer over 1 MiB, or one that does not arrive within the probe's size and time limits, gives the notice `probe_list_incomplete`: the server's tools (or capabilities) were not read, no tool of an unread list is checked, and SW-MCP-001 stays high. The probe result has two new members for it, `tools_partial` and `capabilities_unread`, written only when set. Like every limit on what a remote server sends, it is no error and never ends the scan with exit code 2.
 - What a project can see: an open server whose tool list is over 1 MiB, or does not arrive whole, now gives SW-MCP-001 at high and the notice, where 1.39.0 gave neither; a server whose stream opens with a priming event, a notification or a ping, or whose answer is one event of several `data:` lines, gives the findings on its tools, where 1.39.0 read none. So a project can fail `--fail-on` on content 1.39.0 did not report.
+- `spellwarden lock --probe` keeps the hash the lock already holds for a list that was not read whole (larger than the probe reads, or with entries missing), with a warning that says so. 1.39.0 dropped the hash of a list read in part, so a server could take its own list out of the comparison. To drop it, delete the server's item from `.spellwarden/lock.json` and run the command again. `toolhash.carry` keeps the last list read in the same way when an answer gave no entry and was not whole.
 - `FetchError` carries the `status` and `headers` of the response that was cut, when there was one.
 
 ### Masking of credentials
 
 - `Bearer` and `Basic` followed by `+` or a percent escape in place of a space are masked (`Bearer%20<token>`, `Basic+<token>`), and so is a token that holds percent escapes. The separator is kept as written.
 - A secret-like name followed by up to eight closing characters before its sign is masked as it is after the bare name: `{token}=`, `params[token]=`, `config["password"] = `.
-- A credential in a path segment of a CycloneDX address is masked whole when its decoded value holds a line feed.
+- A credential in a path segment of a CycloneDX address is masked whole when its decoded value holds a line feed. Two A2A agents whose addresses read alike once masked keep two references: the second gets a number.
+- In the library, the location of a probe finding (a prompt's name, a resource's address, an endpoint's path) is masked as in 1.39.0, because the finding's fingerprint is computed from it; the command's reports show the configuration file in its place.
 - Still not masked when the value is short (a run of 20 or more characters that holds a letter and a digit is cut as before): `Bearer:<token>`, `Bearer=<token>`, `Bearer&nbsp;<token>`, `Bearer\u0020<token>`, `Bearer "<token>"`, `token%3D<value>`, `/x%0Akey=<value>/` and `/key%0A=<value>/`. The README's Limits section lists them.
 
 ### Hosts
@@ -25,7 +27,7 @@
 
 ### Connected upload
 
-- The upload names the preset the check ran under: the report gains an optional `preset` block, `{name, source, changed, off, exit_code}`, with the exit code the run gave under the preset. Every finding is still sent at its rule's own severity and the body is otherwise as before. The report written to a file and printed is as before.
+- The upload names the preset the check ran under: the report gains an optional `preset` block, `{name, source, changed, off, exit_code}`, with the exit code the run gave under the preset; the two counts stop at 10,000. Every finding is still sent at its rule's own severity and the body is otherwise as before. The report written to a file and printed is as before.
 - The notice `preset` says it: the upload carries every finding at the rule's own severity and names this preset.
 - The engine publishes `GRADED_SEVERITIES`, the baseline rules whose severity depends on what was found and the severities each can give: SW-SKL-002, SW-SKL-041, SW-SKL-042, SW-CFG-009, SW-MCP-001, SW-MCP-011, SW-MCP-012 and SW-DEP-001. Every other baseline rule gives its default severity only.
 - A check answer may give a server the reason `unreachable` for not being admitted (Spellwarden's latest scan of it could not reach it). The item in the report's registry block carries `not_admitted_reason`, and one notice, `registry_server_unreachable`, names up to three such servers and says what to do. The SW-REG-002 finding is the one it was.
