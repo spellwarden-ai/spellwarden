@@ -10,7 +10,8 @@ import json
 import zipfile
 from pathlib import Path
 
-from spellwarden_cli.net import JSON_MAX, MAX_REDIRECTS, FetchError, Response, is_event_stream, settle_stream, streamed_response, without
+from spellwarden_cli.net import (JSON_MAX, MAX_REDIRECTS, FetchError, Response, StreamAnswer, is_event_stream, plain_stream_head, settle_stream,
+                                 streamed_response, without)
 
 RECORDED = Path(__file__).resolve().parents[1] / "recorded"  # tests/recorded/ (spec 6.8)
 
@@ -85,7 +86,8 @@ class FakeFetcher:
             raise FetchError("fetch_failed", answer["fail"], status=status, headers=sent)
         content_type = next((value for name, value in sent.items() if name.lower() == "content-type"), None)
         if request_id is not None and status == 200 and is_event_stream(content_type):
-            reading = settle_stream(_delivered(answer.get("reads") or [answer["body"]]), request_id, limit=max_bytes)
+            reading = settle_stream(_delivered(answer.get("reads") or [answer["body"]]), request_id, limit=max_bytes,
+                                    answer=StreamAnswer(request_id, plain=plain_stream_head(sent.items())))
             return streamed_response(status, sent, url, reading)
         if len(answer["body"]) > max_bytes:
             raise FetchError("too_large", status=status, headers=sent)

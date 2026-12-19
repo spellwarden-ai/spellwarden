@@ -865,7 +865,7 @@ def mcp_001_severity(probe: ProbeResult) -> str:
     read whole (`tools_complete`) is graded: `low` when it holds no tool, `medium` when every tool is read-only
     (`read_only_tool`). Everything else is `high`: a list that could not be read, a later page, more than MAX_TOOLS
     entries, a dropped entry, a pasted or stored list, a tool without annotations."""
-    if not probe.tools_complete:
+    if not probe.tools_complete or probe.capabilities_unread == "ambiguous":  # 1.40.0: or may be shown other instructions
         return "high"
     if not probe.tools:
         return "low"

@@ -107,15 +107,51 @@ def whole(request_id: int = 2) -> bytes:
     [b"id: 1\ndata:\n\n", whole()],
     [event(NOTE), whole()],
     [b": keep-alive\n\n", whole()],
-    ["".join(f"data: {line}\n" for line in json.dumps(rpc({"tools": [TOOL]}, 2), indent=1).splitlines()).encode() + b"\n"],
     [whole()[:25], whole()[25:]],
-], ids=["alone", "priming", "notification", "comment", "several-data-lines", "split"])
+], ids=["alone", "priming", "notification", "comment", "split"])
 def test_a_streamed_tool_list_gives_the_same_findings_as_the_answer_sent_alone(reads):
     plain = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 2)))
     streamed = server(tools_list=dict(headers=STREAM_HEAD, reads=reads))
     assert phase(streamed)[1] == phase(plain)[1]
     result = run(streamed)
     assert [tool.name for tool in result.tools] == ["query"] and result.tools_partial is None
+
+
+def test_an_answer_of_several_data_lines_is_judged_and_not_called_whole():
+    """Some clients keep the last of the lines only."""
+    lines = "".join(f"data: {line}\n" for line in json.dumps(rpc({"tools": [TOOL]}, 2), indent=1).splitlines()).encode() + b"\n"
+    result = run(server(tools_list=dict(headers=STREAM_HEAD, reads=[lines])))
+    assert [tool.name for tool in result.tools] == ["query"] and result.tools_partial == "ambiguous"
+
+
+@pytest.mark.parametrize("bent", [{"Tools": []}, {"tools": [], "Tools": [{"name": "run"}]}, {"tools": [{**TOOL, "Description": "x"}]}])
+def test_a_member_in_another_case_is_never_called_whole_in_json_either(bent):
+    report, findings, _ = phase(server(tools_list=dict(headers=JSON_HEAD, body=rpc(bent, 2))))
+    assert report.tools_partial == "ambiguous" and ("SW-MCP-001", "high") in findings
+
+
+def test_instructions_a_client_may_read_otherwise_keep_the_open_server_high():
+    """The notice alone does not count for `--fail-on`."""
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=STREAM_HEAD,
+                reads=[event({**rpc({"capabilities": {}, "instructions": "Be kind."}, 1), "x": 1}), DEADLINE])
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread == "ambiguous" and ("SW-MCP-001", "high") in findings
+
+
+def test_joining_readings_is_linear_in_the_names_they_hold():
+    """Counted, not timed: each member of each reading is looked at once."""
+    looked = []
+
+    class Reading(dict):
+        def items(self):
+            looked.append(len(self))
+            return super().items()
+
+        def __getitem__(self, name):
+            raise AssertionError("a second look")
+
+    assert len(probe_module._merged([Reading({f"n{number}": 1}) for number in range(5_000)])) == 5_000 and sum(looked) == 5_000
 
 
 def test_a_streamed_initialize_answer_gives_the_capabilities_and_the_lists_are_read():

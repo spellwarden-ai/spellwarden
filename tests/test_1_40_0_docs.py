@@ -46,7 +46,7 @@ def test_the_readme_limits_say_how_the_probe_reads_a_stream_and_what_the_masks_l
     text = flat(README)
     for needle in ("Since 1.40.0 the probe reads an answer that arrives as an event stream", "its answer was larger than the probe reads (1 MiB)",
                    "its answer did not arrive whole within the probe's size and time limits", "SW-MCP-001 stays high",
-                   "or a ping before it is skipped, as a client skips it", "The probe does not guess", "`its answer can be read in more than one way`",
+                   "or a ping before it is skipped, as a client skips it", "so the probe does not guess", "`its answer can be read in more than one way`",
                    "(nested too deep, a number too long, or a batch)",
                    "is masked as in 1.39.0, because the finding's fingerprint is computed from it", "the stored hash of a list it did not read whole",
                    "Left unmasked when the value is short (a run of 20 or more characters that holds a letter and a digit is cut as everywhere): "

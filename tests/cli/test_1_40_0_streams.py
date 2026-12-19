@@ -34,6 +34,7 @@ def settled(*reads: bytes, request_id: int = 2) -> str | None:
 
 
 DECOY = ANSWER.replace("query", "decoy")
+NULL_ERROR = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse"}})
 
 
 def rpc(**members) -> str:
@@ -50,12 +51,12 @@ def rpc(**members) -> str:
     [event(SERVER_REQUEST), event(ANSWER)],                                # the server's own request: skipped, never answered
     [b": keep-alive\n\n", b": keep-alive\n\n", event(ANSWER)],             # keep-alive comments
     [b": keep-alive\n\n" + event(ANSWER)],
-    ["".join(f"data: {line}\n" for line in json.dumps(json.loads(ANSWER), indent=1).splitlines()).encode() + b"\n"],  # several `data:` lines
     [f"data:{ANSWER}\n\n".encode()],                                       # no space after the colon
     [event(ANSWER)[:20], event(ANSWER)[20:]],                              # the answering event split across reads
     [f"data: {ANSWER}\r\n\r\n".encode()[:9], f"data: {ANSWER}\r\n\r\n".encode()[9:]],
-    [f"data: {NOTIFICATION}\r\r".encode(), f"data: {ANSWER}\r\r".encode()],        # `\r\r` ends an event
-    [f"data: {NOTIFICATION}\r".encode(), b"\r", f"data: {ANSWER}\r".encode(), b"\r"],
+    [f"data: {ANSWER} \n\n".encode()], [f"data:  {ANSWER}\t\n\n".encode()],    # white space around the JSON text
+    [f"data: {ANSWER}\r\n\r".encode(), b"\n"],                             # the last line end split across reads
+    [b"event: ping\ndata:\n\n", b"data: ping\n\n", event(NULL_ERROR), event(ANSWER)],  # text that is no JSON object, an error to nobody
     [f"data: {NOTIFICATION}\n\r\n".encode(), event(ANSWER)],               # a blank line of mixed line ends
     [f"data: {NOTIFICATION}\r\n\n".encode(), event(ANSWER)],
     [f"data: {ANSWER}".encode()],                                          # an event no blank line closed, read at the end
@@ -64,9 +65,6 @@ def rpc(**members) -> str:
 def test_the_event_that_answers_the_request_is_read(reads):
     reading = settle_stream(list(reads), 2)
     assert json.loads(reading.message) == json.loads(ANSWER) and (reading.readings, reading.ambiguous) == ((), False)
-
-
-NULL_ERROR = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse"}})
 
 
 @pytest.mark.parametrize("decoy", [
@@ -134,9 +132,53 @@ def test_after_a_byte_order_mark_the_event_behind_the_first_answer_is_read_too()
     assert reading.ambiguous and set(reading.readings) == {DECOY, ANSWER}
 
 
-def test_text_no_parser_reads_as_json_changes_nothing():
-    reading = settle_stream([event("ping"), event("{"), event(NULL_ERROR), event(ANSWER)], 2)
-    assert reading.message == ANSWER and not reading.ambiguous
+DATA = f"data: {DECOY}"
+
+
+@pytest.mark.parametrize("first", [
+    f"event: ping\n{DATA}\n\n", f"event: Message\n{DATA}\n\n",                                 # a type only some clients pass over
+    f": x\x0bevent: junk\n{DATA}\n\n", f": x\u2028event: junk\n{DATA}\n\n", f": x\u0085\n{DATA}\n\n",  # line ends of some readers
+    DATA.replace("decoy", "de\u2028coy") + "\n\n", DATA.replace("decoy", "de\u0085coy") + "\n\n",
+    DATA.replace(', "result"', ',\n: c\x1c\x1c\ndata: "result"') + "\n\n",
+    DATA.replace(', "result"', ',\ndata: "result"') + "\n\n",                                   # two `data:` lines
+    f"{DATA}\r\r", f"{DATA}\n\r", f"{DATA}\r\n\rx: y\n\n",                                   # a carriage return alone
+    f"Data: 1\n{DATA}\n\n", f"data : 1\n{DATA}\n\n", f"x: y\n{DATA}\n\n", f"data\n{DATA}\n\n",  # no field of the format
+    f"data: {{a: 1}}\n\n{DATA}\n\n",                                                           # JSON to a lenient parser
+    DATA.replace('"result"', '"Result"') + "\n\n", DATA.replace('"tools"', '"tools": [], "Tools"') + "\n\n",
+    DATA.replace('"tools"', '"_meta": 5, "tools"') + "\n\n",                                     # a client that checks it drops the event
+    DATA.replace('"tools"', '"_meta": {"progressToken": null}, "tools"') + "\n\n",
+    DATA[:-1] + ', "result": null}\n\n', DATA.replace('"tools"', '"n": 1e999, "tools"') + "\n\n",
+    DATA.replace('"tools"', '"n": 18446744073709551616, "tools"') + "\n\n",
+], ids=lambda first: repr(first)[:40])
+def test_an_answer_in_any_but_the_one_plain_form_never_stands_alone(first):
+    """Whatever a client takes, skips or splits elsewhere, the answer behind it is read too and the list is never called whole."""
+    for reads in ([first.encode(), event(ANSWER)], [first.encode() + event(ANSWER)]):
+        reading = settle_stream(reads, 2)
+        assert reading.ambiguous and ANSWER in reading.readings
+
+
+def test_bytes_that_are_no_utf_8_leave_the_plain_form():
+    assert settle_stream([DATA.encode().replace(b"decoy", b"de\xffcoy") + b"\n\n", event(ANSWER)], 2).ambiguous
+
+
+@pytest.mark.parametrize(("headers", "plain"), [
+    ([("Content-Type", "text/event-stream")], True), ([("content-type", "Text/Event-Stream; charset=UTF-8")], True),
+    ([("Content-Type", 'text/event-stream;charset="utf-8"'), ("Content-Encoding", "identity")], True),
+    ([("Content-Type", "text/event-stream; charset=utf-16le")], False), ([("Content-Type", "text/event-stream; charset=utf-7")], False),
+    ([("Content-Type", "text/event-stream; charset=utf-8; charset=utf-7")], False), ([("Content-Type", "text/event-stream; x=y")], False),
+    ([("Content-Type", "text/event-stream"), ("Content-Type", "application/json")], False),
+    ([("Content-Type", "text/event-stream"), ("Content-Encoding", "deflate")], False), ([], False),
+])
+def test_the_head_of_a_plain_stream_names_utf_8_or_no_character_set_and_no_encoding(headers, plain):
+    assert net.plain_stream_head(headers) is plain
+
+
+def test_a_stream_in_another_character_set_is_ambiguous_through_the_fetcher():
+    """The Python client decodes the stream as the character set the server names, and reads the first answer."""
+    head = {"Content-Type": "text/event-stream; charset=utf-16le"}
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, head, [(DATA + "\n\n").encode("utf-16le") + b"\n\n", event(ANSWER)])})
+    response = post(net_)
+    assert (response.message, response.ambiguous) == (ANSWER, True)
 
 
 def test_a_stream_that_names_event_ids_and_ends_without_the_answer_is_ambiguous():
@@ -302,6 +344,19 @@ def test_a_stream_held_open_after_something_like_an_answer_is_left_after_the_gra
     response = post(net_)
     assert (response.message, response.ambiguous, response.unread) == (OTHER_ID, True, None)
     assert clock[0] <= net.ANSWER_GRACE + 1.0
+
+
+def test_a_chunk_length_sent_a_digit_at_a_time_does_not_stretch_the_grace_time():
+    """One `read1` of a chunked body waits for the whole chunk line, so the time is ended by a watchdog, not between the reads."""
+    chunk = event(OTHER_ID)
+    server = Local(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+                   + b"%x\r\n" % len(chunk) + chunk + b"\r\n", drip=b"0")
+    try:
+        started = time.monotonic()
+        response = server.fetcher(10.0).post_json(ENDPOINT, REQUEST, {})
+        assert (response.message, response.ambiguous) == (OTHER_ID, True) and time.monotonic() - started < net.ANSWER_GRACE + 2.0
+    finally:
+        server.stop.set()
 
 
 class Local:

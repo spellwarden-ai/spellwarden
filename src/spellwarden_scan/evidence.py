@@ -462,7 +462,9 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
         masked = masked if closed == masked else _mask_commands(closed)
     if not ("+" in masked or "%" in masked):
         return masked
-    return _SCHEME_ESCAPED.sub(_scheme_masked, masked)
+    escaped = _SCHEME_ESCAPED.sub(_scheme_masked, masked)
+    # a token can hold the `/` that ended an address: its user name is judged again as the text now reads
+    return masked if escaped == masked else _URL_USERINFO.sub(_mask_userinfo, escaped)
 
 
 MATCH_MARGIN = 100  # characters kept on each side of a match in a long text (1.13.0, r0:F2)

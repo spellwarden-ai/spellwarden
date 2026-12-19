@@ -469,6 +469,8 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
             continue
         if cut or (isinstance(message, list) and any(isinstance(item, dict) and "result" in item for item in message)):
             unread = unread or "unreadable"
+        if net.names_in_another_case(message):  # `Tools`: some clients read it as `tools`
+            unread = unread or "ambiguous"
         if isinstance(message, dict) and isinstance(message.get("result"), dict):
             results.append(message["result"])
     return results, unread
@@ -504,8 +506,11 @@ def _merged(results: list[dict]) -> dict | None:
     if len(results) < 2:
         return results[0] if results else None
     merged: dict = {}
-    for name in dict.fromkeys(name for result in results for name in result):
-        values = [result[name] for result in results if name in result]
+    given: dict[str, list] = {}  # one pass, so the work is linear however many names the readings hold
+    for result in results:
+        for name, value in result.items():
+            given.setdefault(name, []).append(value)
+    for name, values in given.items():
         if name in _LIST_MEMBERS and any(isinstance(value, list) for value in values):
             merged[name] = list({_canonical(entry): entry for value in values if isinstance(value, list) for entry in value}.values())
         elif name == "capabilities" and any(isinstance(value, dict) for value in values):

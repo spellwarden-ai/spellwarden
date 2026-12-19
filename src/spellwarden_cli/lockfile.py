@@ -396,7 +396,7 @@ def _changed_servers(root: str, computed: dict) -> frozenset[str]:
         stored = _read(root)
     except LockUnreadable:
         return frozenset()
-    entries = [{item["path"]: item["sha256"] for item in (document or {"items": []})["items"] if item["kind"] == "mcp-server"}
+    entries = [{item["path"]: item.get("sha256") for item in (document or {"items": []})["items"] if item["kind"] == "mcp-server"}
                for document in (stored, computed)]
     return frozenset(path for path, digest in entries[1].items() if entries[0].get(path) != digest)
 

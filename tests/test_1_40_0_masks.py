@@ -193,3 +193,9 @@ def test_masking_a_repeated_prefix_line_is_linear_and_idempotent(token):
 def test_the_added_passes_reach_an_encoded_header_and_one_pass_is_the_fixed_point(text, shown):
     assert mask_credentials(text) == shown
     assert mask_credentials(shown) == shown
+
+
+def test_a_token_that_swallows_the_end_of_an_address_leaves_nothing_for_a_second_pass():
+    for text in ("x:.Bearer+NafTx6XMuaa/@", "see x:.Bearer%20abc/@ and y"):
+        masked = mask_credentials(text)
+        assert mask_credentials(masked) == masked and "NafTx6" not in masked
