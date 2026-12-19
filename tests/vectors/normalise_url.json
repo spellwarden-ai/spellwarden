@@ -61,15 +61,15 @@
  },
  {
   "input": "https://[::1]:8080/mcp",
-  "output": "https://::1:8080/mcp"
+  "output": "https://[::1]:8080/mcp"
  },
  {
   "input": "http://[::1]/mcp",
-  "output": "http://::1/mcp"
+  "output": "http://[::1]/mcp"
  },
  {
   "input": "https://[2001:DB8::1]:443/x/",
-  "output": "https://2001:db8::1/x"
+  "output": "https://[2001:db8::1]/x"
  },
  {
   "input": "https://%61.example/mcp",
@@ -163,6 +163,37 @@
  },
  {
   "input": "https://x.example.com:65536/",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://[2001:DB8:0:0::1]/mcp",
+  "output": "https://[2001:db8::1]/mcp"
+ },
+ {
+  "input": "https://[::ffff:1.2.3.4]/mcp",
+  "output": "https://[::ffff:102:304]/mcp"
+ },
+ {
+  "input": "https://[1:0:0:2:0:0:3:4]:8443/a",
+  "output": "https://[1::2:0:0:3:4]:8443/a"
+ },
+ {
+  "input": "https://[0:0:0:0:0:0:0:0]/",
+  "output": "https://[::]"
+ },
+ {
+  "input": "https://[abc:]/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://[::1%25eth0]/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://[fe80::1%eth0]/mcp",
   "output": null,
   "hosted": "error"
  }

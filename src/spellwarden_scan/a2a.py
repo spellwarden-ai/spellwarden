@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from spellwarden_scan._json import MAX_DOCUMENT_BYTES, Arr, Obj, Refused, load_json
 from spellwarden_scan.a2a_proto import LEGACY, LEGACY_NAMES, PRESENCE, PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
+from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 
 CARD_DEPTH = 128  # the SDK's own bound (`_jcs.py`, `MAX_DEPTH`), reached through the free-form `AgentExtension.params`
@@ -482,8 +483,15 @@ def _interfaces(check: _Checker, root: Obj) -> None:
             check.add(interface, ptr, ident, "protocolBinding", "binding_unknown")
         if has_version and _VERSION.match(interface["protocolVersion"]) is None:
             check.add(interface, ptr, ident, "protocolVersion", "version_format")
-        if has_url and url_parts(url) is None and not (binding == "GRPC" and _GRPC_ADDRESS.match(url)):
+        if has_url and _not_an_address(url) and not (binding == "GRPC" and _GRPC_ADDRESS.match(url)):
             check.add(interface, ptr, ident, "url", "not_absolute_uri")
+
+
+def _not_an_address(url: str) -> bool:
+    """`url` is no absolute URL, or its bracketed host is no plain IPv6 address (`http://[abc:]/`, a zone). SW-A2A-004
+    still reads such a URL through `url_parts`, which does not change."""
+    parts = url_parts(url)
+    return parts is None or (":" in parts.host and not is_plain_ipv6(parts.host))
 
 
 def _reduced_url(url: str) -> str:

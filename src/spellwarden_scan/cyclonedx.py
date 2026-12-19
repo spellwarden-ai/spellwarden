@@ -9,7 +9,6 @@ canonical JSON of the document without `serialNumber` and `metadata.timestamp`. 
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import re
 import uuid
@@ -17,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.text import utf8
 
 SPEC_VERSION = "1.7"
@@ -149,11 +149,7 @@ def reduce_url(text: object, *, masking: str = "full") -> str | None:
     if parts is None:
         return None
     if ":" in parts.host:  # it came bracketed: an IPv6 address needs no escape; anything else (a zone, IPvFuture) is no host
-        try:
-            ipaddress.IPv6Address(parts.host)
-        except ValueError:
-            return None
-        if "%" in parts.host:
+        if not is_plain_ipv6(parts.host):
             return None
         host = f"[{parts.host}]"
     else:  # the host came lower-cased, its escapes too: their hex digits are written in upper case, as they are made

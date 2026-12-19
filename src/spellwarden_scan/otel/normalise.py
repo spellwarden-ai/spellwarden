@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import dataclass, field, fields
 
 from spellwarden_scan.agentconfig import url_parts
+from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.identity import server_identity
 from spellwarden_scan.otel.dialects import (
     CLAUDE_CODE_CONTENT_ATTRIBUTES, CLAUDE_CODE_CONTENT_EVENTS, CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS,
@@ -218,7 +219,7 @@ def kept_url(value: object) -> str | None:
     if not isinstance(value, str) or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
         return None
     parts = url_parts(value.strip())
-    if parts is None:
+    if parts is None or (":" in parts.host and not is_plain_ipv6(parts.host)):  # no trace row holds `[abc:]` or a zone
         return None
     port = ""
     if parts.port is not None:

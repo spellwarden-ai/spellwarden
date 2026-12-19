@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from spellwarden_scan.agentconfig import has_declared_pin, url_parts
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.guardline import guard_line, hidden_guard
+from spellwarden_scan.hosts import bracketed_host
 from spellwarden_scan.model import PluginSource
 
 # Directories whose content a checkout may hold and a forge archive does not (or the other way round): code a skill may
@@ -259,8 +260,9 @@ _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 
 def _normalised(url: object) -> tuple[str, str] | None:
     """`(base, query)`: the rules of the hosted `normalise_url` (scheme and host lower-cased, a default port, userinfo,
-    the fragment and trailing slashes dropped, IPv6 brackets dropped as it drops them, the query as given) over
-    `url_parts`. None for a URL the splitter refuses, a port over 65535, a control character or a lone surrogate."""
+    the fragment and trailing slashes dropped, an IPv6 host in brackets and in its canonical text (`hosts.ipv6_text`), the query
+    as given) over `url_parts`. None for a URL the splitter refuses, a port over 65535, a control character, a lone surrogate or
+    a bracketed host that is no plain IPv6 address (`[abc:]`, an address with a zone)."""
     if not isinstance(url, str):
         return None
     text = url.strip()
@@ -278,7 +280,12 @@ def _normalised(url: object) -> tuple[str, str] | None:
         port = int(parts.port)
         if port > 65535:
             return None
-    netloc = parts.host if port is None or port == _DEFAULT_PORTS.get(parts.scheme) else f"{parts.host}:{port}"
+    host = parts.host
+    if ":" in host:  # it came bracketed
+        host = bracketed_host(host)
+        if host is None:
+            return None
+    netloc = host if port is None or port == _DEFAULT_PORTS.get(parts.scheme) else f"{host}:{port}"
     query = text.split("#", 1)[0].partition("?")[2]
     return f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}", query
 
