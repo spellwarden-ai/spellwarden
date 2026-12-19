@@ -399,11 +399,20 @@ def _loads(text: str) -> object:
     return _loads_cut(text)[0]
 
 
-def _loads_cut(text: str) -> tuple[object, bool]:
-    """`_loads`, and whether the text was nested deeper than the probe keeps (1.40.0, `net.cut_depth`: what is deeper is empty)."""
-    value = json.loads(text)
+def _loads_cut(text: str) -> tuple[object, bool, bool]:
+    """`_loads`, whether the text was nested deeper than the probe keeps (1.40.0, `net.cut_depth`: what is deeper is empty), and
+    whether an object in it gives a name twice: which of the two values counts differs between clients."""
+    twice: list[int] = []
+
+    def pairs(found: list[tuple[str, object]]) -> dict:
+        made = dict(found)
+        if len(made) != len(found):
+            twice.append(1)
+        return made
+
+    value = json.loads(text, object_pairs_hook=pairs)
     cut = net.cut_depth(value)
-    return replace_lone_surrogates_in_json(value), cut
+    return replace_lone_surrogates_in_json(value), cut, bool(twice)
 
 
 def _json_of(response):
@@ -461,7 +470,7 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
     results, unread = [], "ambiguous" if response.ambiguous else None
     for text in texts:
         try:
-            message, cut = _loads_cut(text)
+            message, cut, twice = _loads_cut(text)
         except json.JSONDecodeError:
             continue
         except (ValueError, RecursionError):
@@ -469,7 +478,7 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
             continue
         if cut or (isinstance(message, list) and any(isinstance(item, dict) and "result" in item for item in message)):
             unread = unread or "unreadable"
-        if net.names_in_another_case(message):  # `Tools`: some clients read it as `tools`
+        if twice or net.names_in_another_case(message):  # `Tools`: some clients read it as `tools`
             unread = unread or "ambiguous"
         if isinstance(message, dict) and isinstance(message.get("result"), dict):
             results.append(message["result"])

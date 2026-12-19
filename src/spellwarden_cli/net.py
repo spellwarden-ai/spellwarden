@@ -286,6 +286,9 @@ _PLAIN_STREAM = re.compile(r"""(?i)text/event-stream[ \t]*(?:;[ \t]*charset=(?:u
 _ANSWER_NAMES = ("jsonrpc", "id", "result", "error", "method")
 _RESULT_NAMES = ("tools", "prompts", "resources", "resourceTemplates", "nextCursor", "capabilities", "instructions", "_meta")
 _ENTRY_NAMES = ("name", "title", "description", "inputSchema", "annotations", "arguments", "uri", "uriTemplate")
+_NESTED_NAMES = {"annotations": ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"),
+                 "arguments": ("name", "title", "description", "required")}
+_CAPABILITY_NAMES = ("tools", "prompts", "resources")
 _SURROGATE = re.compile(r"\\u[dD][89a-fA-F]")
 JSON_DEPTH = 150  # levels every client's JSON parser is taken to read
 KEPT_DEPTH = 500  # levels of a server's JSON the probe keeps: well under what ends a recursion of Python
@@ -327,17 +330,25 @@ def _other_case(value: dict, names: tuple[str, ...]) -> bool:
     return any(name != folded.get(name.casefold(), name) for name in value)
 
 
+def _entry_in_another_case(entry: object) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return _other_case(entry, _ENTRY_NAMES) or any(
+        _other_case(part, names) for member, names in _NESTED_NAMES.items()
+        for part in (entry[member] if isinstance(entry.get(member), list) else [entry.get(member)]) if isinstance(part, dict))
+
+
 def names_in_another_case(message: object) -> bool:
-    """1.40.0: a member the protocol names is written in another case (`Tools`) in the message, its result or an entry of a list:
-    clients that match names without case read it, and the probe and other clients do not."""
+    """1.40.0: a member the protocol names is written in another case (`Tools`) in the message, its result, the capabilities or an
+    entry of a list: clients that match names without case read it, and the probe and other clients do not."""
     if not isinstance(message, dict):
         return False
     result = message.get("result")
     if _other_case(message, _ANSWER_NAMES) or not isinstance(result, dict):
         return _other_case(message, _ANSWER_NAMES)
-    return _other_case(result, _RESULT_NAMES) or any(
-        _other_case(entry, _ENTRY_NAMES) for name in _RESULT_NAMES[:4] if isinstance(result.get(name), list)
-        for entry in result[name] if isinstance(entry, dict))
+    capabilities = result.get("capabilities")
+    return _other_case(result, _RESULT_NAMES) or (isinstance(capabilities, dict) and _other_case(capabilities, _CAPABILITY_NAMES)) or any(
+        _entry_in_another_case(entry) for name in _RESULT_NAMES[:4] if isinstance(result.get(name), list) for entry in result[name])
 
 
 def _read_json(text: str) -> tuple[object, bool]:

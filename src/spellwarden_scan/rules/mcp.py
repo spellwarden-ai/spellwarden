@@ -864,8 +864,9 @@ def mcp_001_severity(probe: ProbeResult) -> str:
     """1.9.0 (owner, 2026-11-07): what the unauthenticated list exposes decides the severity, and only a list the prober
     read whole (`tools_complete`) is graded: `low` when it holds no tool, `medium` when every tool is read-only
     (`read_only_tool`). Everything else is `high`: a list that could not be read, a later page, more than MAX_TOOLS
-    entries, a dropped entry, a pasted or stored list, a tool without annotations."""
-    if not probe.tools_complete or probe.capabilities_unread == "ambiguous":  # 1.40.0: or may be shown other instructions
+    entries, a dropped entry, a pasted or stored list, a tool without annotations, and since 1.40.0 an answer to `initialize`
+    or `server/discover` that was not read whole: it may give instructions nobody judged."""
+    if not probe.tools_complete or probe.capabilities_unread is not None:
         return "high"
     if not probe.tools:
         return "low"

@@ -124,10 +124,32 @@ def test_an_answer_of_several_data_lines_is_judged_and_not_called_whole():
     assert [tool.name for tool in result.tools] == ["query"] and result.tools_partial == "ambiguous"
 
 
-@pytest.mark.parametrize("bent", [{"Tools": []}, {"tools": [], "Tools": [{"name": "run"}]}, {"tools": [{**TOOL, "Description": "x"}]}])
+@pytest.mark.parametrize("bent", [
+    {"Tools": []}, {"tools": [], "Tools": [{"name": "run"}]}, {"tools": [{**TOOL, "Description": "x"}]},
+    {"tools": [{**TOOL, "annotations": {"readOnlyHint": True, "DestructiveHint": True}}]}, {"tools": [], "capabilities": {"Prompts": {}}},
+    {"tools": [{"name": "t", "arguments": [{"name": "a", "Description": "x"}]}]},
+])
 def test_a_member_in_another_case_is_never_called_whole_in_json_either(bent):
     report, findings, _ = phase(server(tools_list=dict(headers=JSON_HEAD, body=rpc(bent, 2))))
     assert report.tools_partial == "ambiguous" and ("SW-MCP-001", "high") in findings
+
+
+def test_a_name_given_twice_is_never_called_whole_in_json_either():
+    body = b'{"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "run"}], "tools": []}}'
+    report, findings, _ = phase(server(tools_list=dict(headers=JSON_HEAD, body=body)))
+    assert report.tools_partial == "ambiguous" and ("SW-MCP-001", "high") in findings
+
+
+@pytest.mark.parametrize("first", [dict(headers=JSON_HEAD, body=b"x" * (net.JSON_MAX + 1)), dict(headers=STREAM_HEAD, reads=[b": a\n\n", DEADLINE]),
+                                   dict(headers=JSON_HEAD, body=b'{"jsonrpc": "2.0", "id": 1, "result": {"n": ' + b"1" * 5_000 + b"}}")],
+                         ids=["too large", "not received", "unreadable"])
+def test_an_initialize_answer_that_was_not_read_keeps_the_open_server_high(first):
+    """Its instructions reach a client, and nobody judged them."""
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", **first)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", **first)
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread is not None and ("SW-MCP-001", "high") in findings
 
 
 def test_instructions_a_client_may_read_otherwise_keep_the_open_server_high():
