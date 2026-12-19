@@ -450,3 +450,20 @@ def as_of_1_39_0(path: str, text: str) -> str:
             assert text.count(old) == 1
             text = text.replace(old, new)
     return text
+
+
+# Engine 1.40.0: the changes to `report.py` and, with the SW-SKL-009 unit's one call, `scan.py` since 1.37.0, keyed by the path they end
+# with. `as_of_1_40_0` applies them after the 1.39.0 ones, so the parity tests of 1.38.1 still fail on any other difference.
+ENGINE_1_40_0_CHANGES = {
+}
+
+
+def as_of_1_40_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 and the 1.40.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_39_0(path, text)
+    for suffix, changes in ENGINE_1_40_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text
