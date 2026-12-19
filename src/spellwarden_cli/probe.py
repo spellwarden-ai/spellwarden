@@ -156,7 +156,7 @@ class _Probe:
         # 1.40.0: `initialize` follows too when the first answer can be read in more than one way, was refused without being read,
         # or is one 1.39.0 did not read: it asked `initialize` then, and a client that does not know `server/discover` still does
         if result is None and (discover is None or discover.unread is not None or discover.status not in (401, 403)) or (
-                discover is not None and (discover.ambiguous or discover.late)):
+                discover is not None and (discover.late or _unread_of(discover) is not None)):
             initialize = self._post("initialize", {"protocolVersion": INITIALIZE_VERSION, "capabilities": {},
                                                    "clientInfo": {"name": PROBE_NAME, "version": self.release}})
             init_result = _rpc_result(initialize)
@@ -460,7 +460,8 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
     client may (a number of 5,000 digits, a deep nesting, a batch) is `unreadable`, never an answer without a result."""
     content_type = _content_type(response.headers)
     if content_type not in ("application/json", "text/event-stream"):
-        return [], None  # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone
+        # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone. 1.40.0: but a client may still read it
+        return [], "unreadable" if response.ambiguous or net.names_an_answer(_header(response.headers, "Content-Type")) else None
     if response.message is not None:
         texts = list(response.readings or (response.message,))
     elif content_type == "application/json":
@@ -468,15 +469,14 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
     else:  # a response of a test double that holds only a body keeps the first `data:` line of 1.39.0
         lines = response.body.decode("utf-8", "replace").splitlines()
         texts = [line[5:].strip() for line in lines if line.startswith("data:")][:1]
-    results, unread = [], "ambiguous" if response.ambiguous else None
-    if response.message is None and texts and texts[0].startswith("\ufeff"):  # a byte order mark: some clients read what follows it
-        texts, unread = [texts[0][1:]], unread or "ambiguous"
+    plain = response.message is not None or content_type != "application/json" or net.plain_json_body(response.headers, response.body)
+    results, unread = [], "ambiguous" if response.ambiguous or not plain else None
     for text in texts:
         try:
-            message, cut, twice = _loads_cut(text)
+            message, cut, twice = _loads_cut(text.removeprefix("\ufeff"))  # a byte order mark: some clients read what follows it
         except json.JSONDecodeError:
-            if "{" in text or "[" in text or "\x00" in text:  # no JSON here, and a lenient parser or another character set may differ
-                unread = unread or "unreadable"
+            if not plain or "{" in text or "[" in text:  # no JSON here, and a lenient parser or another character set may differ
+                unread = "unreadable" if unread is None or not plain else unread
             continue
         except (ValueError, RecursionError):
             unread = unread or "unreadable"

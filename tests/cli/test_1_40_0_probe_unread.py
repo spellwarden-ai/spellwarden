@@ -169,6 +169,42 @@ def test_a_json_answer_only_some_clients_read_is_no_answer_without_a_result(byte
     assert report.capabilities_unread is not None and ("SW-MCP-001", "high") in findings
 
 
+@pytest.mark.parametrize("headers, body", [
+    ({**JSON_HEAD, "Content-Encoding": "deflate"}, b"\x78\x9c\xab\x56\xca\x2a"), ({**JSON_HEAD, "Content-Encoding": "br"}, b"\x0b\x02\x80"),
+    ({"Content-Type": "application/json; charset=utf-7"}, b"+AHs-+ACI-jsonrpc+ACI-"),
+    ({"Content-Type": "application/json; charset=utf-7"}, b'{"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}}'),
+    ({"Content-Type": "application/jsonx"}, b"{}"), ({"Content-Type": "text/plain, application/json"}, b"{}"),
+    ({"Content-Type": "text/plain", "content-type": "application/json"}, b"{}"),
+], ids=["deflate", "brotli", "utf-7", "utf-7 that reads as json", "a longer type", "two types", "two headers"])
+def test_an_answer_whose_headers_leave_more_than_one_reading_is_not_no_answer(headers, body):
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=headers, body=body)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread is not None and ("SW-MCP-001", "high") in findings
+    fetcher = server(tools_list=dict(headers=headers, body=body))
+    report, findings, _ = phase(fetcher)
+    assert report.tools_partial is not None and ("SW-MCP-001", "high") in findings
+
+
+@pytest.mark.parametrize("head", ["application/json;charset=UTF-8", 'application/json; charset="utf-8"', "application/json; charset=ISO-8859-1",
+                                  "application/json; odata=none"])
+def test_an_honest_json_head_is_plain(head):
+    report, findings, _ = phase(server(tools_list=dict(headers={"Content-Type": head}, body=rpc({"tools": []}, 2))))
+    assert report.tools_partial is None and ("SW-MCP-001", "low") in findings
+
+
+@pytest.mark.parametrize("bent", [lambda text: b"\xef\xbb\xbf" + text, lambda text: text.replace(b'{"cap', b'{"capabilities": {}, "cap'),
+                                  lambda text: text.replace(b'{"cap', b'{"Instructions": "x", "cap')], ids=["mark", "twice", "another case"])
+def test_initialize_is_asked_when_the_answer_before_it_has_more_than_one_reading(bent):
+    harmless = json.dumps(rpc({"capabilities": {"tools": {}}}, 1)).encode()
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=JSON_HEAD, body=bent(harmless))
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}, "instructions": EVIL}, 2))
+    _, findings, _ = phase(fetcher)
+    assert "SW-MCP-011" in {rule for rule, _ in findings} and ("SW-MCP-001", "high") in findings
+
+
 def test_a_body_that_is_no_json_to_anyone_changes_nothing():
     fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
     fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=JSON_HEAD, body=b"not found")

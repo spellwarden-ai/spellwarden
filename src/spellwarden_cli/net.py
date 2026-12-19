@@ -325,6 +325,31 @@ def plain_stream_head(headers: Iterable[tuple[str, str]]) -> bool:
         value.lower() in ("", "identity") for name, value in sent if name == "content-encoding")
 
 
+_CHARSET = re.compile(r"""(?i);[ \t]*charset[ \t]*=[ \t]*["']?([^;"' \t]*)""")
+_LATIN = ("iso-8859-1", "latin1", "windows-1252")
+
+
+def names_an_answer(content_type: str | None) -> bool:
+    """Whether a client may take the body for a JSON-RPC answer: the official ones look for the two types anywhere in the header."""
+    return any(kind in (content_type or "").lower() for kind in ("application/json", "text/event-stream"))
+
+
+def several_types(headers: Iterable[tuple[str, str]]) -> bool:
+    """1.40.0: the response names its type more than once, and one of them is an answer's: clients differ on the one that counts."""
+    types = [value for name, value in headers if name.lower() == "content-type"]
+    return len(types) > 1 and any(map(names_an_answer, types))
+
+
+def plain_json_body(headers: dict[str, str], body: bytes) -> bool:
+    """1.40.0: whether the headers leave one way to read the bytes of a JSON answer: no `Content-Encoding`, no byte order mark and no
+    character set but UTF-8 (one that agrees with it on ASCII, for a body that is ASCII)."""
+    named = {name.lower(): value for name, value in headers.items()}
+    if named.get("content-encoding", "").strip().lower() not in ("", "identity") or body.startswith(b"\xef\xbb\xbf"):
+        return False
+    charsets = [found.lower() for found in _CHARSET.findall(named.get("content-type", ""))]
+    return all(found in ("utf-8", "utf8", "us-ascii", "ascii") or (found in _LATIN and body.isascii()) for found in charsets)
+
+
 def _other_case(value: dict, names: tuple[str, ...]) -> bool:
     folded = {name.casefold(): name for name in names}
     return any(name != folded.get(name.casefold(), name) for name in value)
@@ -870,8 +895,8 @@ class Fetcher:
         if self._on_event is not None:
             self._on_event("net_request", {"host": host, "method": method, "status": status, "bytes": len(data),
                                            "ms": int((time.monotonic() - started) * 1000)})
-        response = Response(status, response_headers, data, url) if reading is None else streamed_response(
-            status, response_headers, url, reading)
+        response = Response(status, response_headers, data, url, ambiguous=request_id is not None and several_types(sent_headers)) \
+            if reading is None else streamed_response(status, response_headers, url, reading)
         location = response.header("location") if status in _REDIRECT_STATUSES else None
         return response, location
 
