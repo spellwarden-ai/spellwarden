@@ -10,7 +10,7 @@ import jsonschema
 import pytest
 
 from spellwarden_scan import ProbeResult, toolhash
-from spellwarden_scan.model import ToolInfo
+from spellwarden_scan.model import PromptInfo, ToolInfo
 from spellwarden_scan.pins import approved_pin_item
 from spellwarden_cli import lockfile, probing
 
@@ -387,3 +387,22 @@ def test_a_list_not_read_whole_keeps_the_hash_already_pinned(tmp_path, make_repo
     script({"https://open.": lambda url: answered(url, TOOLS[:1], instructions="New words.")})
     code, report = scan(run_cli, repo, "--locked")
     assert code == 3 and report["lock"]["changed"] == [{"kind": "mcp-tools", "path": ".mcp.json#open"}]
+
+
+def test_a_list_not_read_at_all_keeps_the_hash_already_pinned(tmp_path, make_repo, run_cli, script):
+    """A `prompts/list` that fails and a capability the server no longer declares look the same to the probe: no list."""
+    prompts = dict(prompts=(PromptInfo("ask", "Ask", "Asks."),), prompts_complete=True, lists_read=("prompts",),
+                   capabilities={"tools": {}, "prompts": {}})
+    script({"https://open.": lambda url: answered(url, **prompts)})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    before = pins(repo)[".mcp.json#open"]
+    assert set(before["kinds"]) == {"tools", "prompts", "instructions"}
+    script({"https://open.": lambda url: answered(url, TOOLS[:1])})
+    code, _out, err = run_cli(["lock", "--probe", str(repo)])
+    after = pins(repo)[".mcp.json#open"]
+    assert code == 0 and after["kinds"]["prompts"] == before["kinds"]["prompts"] and after["kinds"]["tools"] != before["kinds"]["tools"]
+    assert "spellwarden: warning: .mcp.json#open: its prompts were not read; the hash already stored is kept" in err
+    code, report = scan(run_cli, repo, "--locked")
+    (notice,) = notices(report, "tools_not_compared")
+    assert (code, report["lock"]["status"]) == (0, "ok") and notice["message"].endswith("were not compared: prompts")

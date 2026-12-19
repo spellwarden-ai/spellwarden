@@ -170,12 +170,13 @@ def pin_of(path: str, listing: toolhash.ToolListing | None) -> tuple[dict | None
     return {"kind": PIN_KIND, "path": path, "format": PIN_FORMAT, "kinds": whole}, partial
 
 
-def _held_kinds(pin: Mapping | None, partial: Iterable[str]) -> dict[str, str]:
-    """1.40.0: the hashes `pin` already holds for the kinds of `partial`. A list that was not read whole keeps its hash: what a
-    server sends (an answer larger than the probe reads, a page that fails) never takes its own list out of the comparison."""
-    if pin is None or pin.get("format") != PIN_FORMAT:
+def _held_kinds(stored: Mapping | None, pin: Mapping | None) -> dict[str, str]:
+    """1.40.0: the hashes the `stored` pin holds for the kinds `pin`, the one to write, does not hold. A list that was not read
+    whole, or not at all, keeps its hash: what a server sends (an answer larger than the probe reads, a request that fails, a
+    capability it no longer declares) never takes its own list out of the comparison."""
+    if stored is None or pin is None or stored.get("format") != PIN_FORMAT:
         return {}
-    return {kind: pin["kinds"][kind] for kind in partial if kind in pin["kinds"]}
+    return {kind: digest for kind, digest in stored["kinds"].items() if kind not in pin["kinds"]}
 
 
 def cut_kinds(listing: toolhash.ToolListing, kinds: Iterable[str]) -> list[str]:
@@ -362,10 +363,13 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str,
             reason = "only https:// servers are probed" if not url.startswith("https://") else "the server was not probed"
         else:
             pin, partial = pin_of(item, report.listing if report.status == "probed" else None)
-            held = _held_kinds(stored.get(item), partial)
+            held = _held_kinds(stored.get(item), pin)
             for kind in partial:
                 kept = " (the hash already stored is kept)" if kind in held else ""
                 _warn(f"{item}: the server sent part of its {kind}; that list is not pinned{kept}")
+            for kind in toolhash.KINDS:
+                if kind in held and kind not in partial:
+                    _warn(f"{item}: its {kind} were not read; the hash already stored is kept")
             if pin is not None and report.listing is not None:
                 for kind in cut_kinds(report.listing, pin["kinds"]):
                     _warn(f"{item}: a text in its {kind} is longer than the probe reads; the list is pinned as the probe "
