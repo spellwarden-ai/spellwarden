@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 
 from spellwarden_scan.text import utf8
 from spellwarden_scan.rules.patterns import (
-    ASSIGNED_SECRET, ASSIGNED_VALUE, CREDENTIAL_PATTERNS, PLACEHOLDER_VALUE, name_tokens, secret_named,
+    ASSIGNED_SECRET, ASSIGNED_VALUE, ASSIGNED_VALUE_CLOSED, CREDENTIAL_PATTERNS, PLACEHOLDER_VALUE, name_tokens, secret_named,
 )
 
 EVIDENCE_MAX = 300
@@ -16,6 +16,13 @@ EVIDENCE_MAX = 300
 # the run wherever it sits, so `token=abcd1234abcd1234` is one run and is masked whole (a short secret after `=` never leaks).
 _MIXED_RUN = re.compile(r"(?<![A-Za-z0-9_\-+/=])[A-Za-z0-9_\-+/=]{20,}")
 _SCHEME = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]+")  # any length: the scheme word is the tell (spec 5.10)
+# 1.40.0, in a pass of its own after every other one: the scheme word, ONE separator (a `+` or a percent escape; white space only
+# in front of a percent escape the expression above left, `Bearer abc%2Fdef`), and the token: every character that follows out of
+# the token class, `%` among them, or a `***` already there. One separator and no more: a second `+` or escape belongs to the
+# token, so a token that starts with an encoded `+` or `/` shows no character of itself. It runs last because an earlier run would
+# take the name or the option another pass masks a value by (`basic+password: <value>`, `Basic+--token <value>`).
+_SCHEME_ESCAPED = re.compile(r"(?i)\b(bearer|basic)(\s+(?=(?:\*{3})?%)|\+|%[0-9A-Fa-f]{2})(?:\*{3}|[A-Za-z0-9._~+/=\-%])+")
+_SCHEME_PLUS = re.compile(r"(?i)(?:bearer|basic)\+")  # the start of a mixed run that is a scheme word, its `+` and a token
 # `scheme://user:password@host`: the password, whatever its shape, before the last `@` of the authority (spec 5.10)
 _URL_PASSWORD = re.compile(r"(://[^/\s@:]*:)(?!\*\*\*@)[^/\s]+@")
 # Any other userinfo of a URL, token-only included (`git+https://tok@github.com/x`) and the backslash forms the
@@ -161,7 +168,8 @@ def _mask_run(match: re.Match) -> str:
     text = match.group(0)
     if text.endswith("***") or not (_HAS_LETTER.search(text) and _HAS_DIGIT.search(text)):
         return text
-    return text[:4] + "***"
+    scheme = _SCHEME_PLUS.match(text)  # 1.40.0: `Bearer+***`, the separator as written
+    return (scheme.group(0) if scheme else text[:4]) + "***"
 
 
 def _mask_assigned(match: re.Match) -> str:
@@ -404,6 +412,11 @@ def mask_arguments(command: str, args: Sequence[str], *, name: bool = False) -> 
     return shown
 
 
+def _scheme_masked(match: re.Match) -> str:
+    """The scheme word, its separator as written (a run of white space as one space) and `***`."""
+    return f"{match.group(1)}{' ' if match.group(2).isspace() else match.group(2)}***"
+
+
 def _masked(text: str, *, name: bool) -> str:
     masked = text if name else _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     masked = _mask_auth_headers(masked)
@@ -421,7 +434,14 @@ def _masked(text: str, *, name: bool) -> str:
     masked = _sub_values(ASSIGNED_VALUE, masked, _mask_value, 3, rescan=True)
     # And last, on the commands as they now read: a value masked whole that swallowed a separator (`TOKEN=x; tool`)
     # joined two commands, which a second pass would judge as one (r3:N3). This makes one pass the fixed point.
-    return _mask_commands(masked)
+    masked = _mask_commands(masked)
+    # 1.40.0: what these two add runs after every pass of 1.39.0, over its result, so it can only mask more, never less
+    # The tests below only skip a text the expression cannot match (it needs a sign, or a `+` or a `%`), so no result differs.
+    if ":" in masked or "=" in masked:
+        masked = _sub_values(ASSIGNED_VALUE_CLOSED, masked, _mask_value, 3, rescan=True)
+    if name or not ("+" in masked or "%" in masked):
+        return masked
+    return _SCHEME_ESCAPED.sub(_scheme_masked, masked)
 
 
 MATCH_MARGIN = 100  # characters kept on each side of a match in a long text (1.13.0, r0:F2)

@@ -44,8 +44,9 @@ def prop(name: str, value: object) -> dict:
 # A credential carried in a path segment as `name=value` whose name's last word (split on `_` or `-`) is one of these
 # (`/key=<secret>/`, `/sig=<signature>/`, `/x-api-key=...`): the value becomes `***`. The same expression as the hosted
 # backend's `util.mask_path_credentials`, so the two never disagree; `monkey=1`, `design=x` and `keys=1` are not names of it.
+# 1.40.0: `re.DOTALL`, so a value that holds a line feed once the segment is decoded (`key=ab%0Acd`, `key=%0A`) is masked whole.
 _PATH_CREDENTIAL = re.compile(r"^((?:[A-Za-z0-9]+[_-])*(?:key|apikey|token|secret|password|passwd|sig|signature))=.+$",
-                              re.IGNORECASE)
+                              re.IGNORECASE | re.DOTALL)
 # The ASCII characters an IRI reference allows in a host (`ireg-name`: unreserved and sub-delims) and, with `:`, `@` and `/`,
 # in a path (RFC 3987 `ipath-abempty`); `%` only as the start of an escape `%XX`. Every other ASCII character (`<`, `>`, `"`,
 # `{`, `}`, `|`, `\`, `^`, a backtick, `[`, `]`, a stray `%`) is percent-encoded.
