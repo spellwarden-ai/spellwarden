@@ -247,10 +247,12 @@ def test_a_server_that_says_nothing_to_discover_is_judged_by_initialize(silent):
     assert report.capabilities_unread is None and ("SW-MCP-001", "low") in findings and not listed(notices)
 
 
-@pytest.mark.parametrize("status", [202, 204])
-def test_a_discover_answer_with_a_body_is_not_nothing_whatever_its_status(status):
+@pytest.mark.parametrize("status, sent", [(202, dict(headers=JSON_HEAD, body=rpc({"instructions": EVIL}, 1))),
+                                          (204, dict(headers=JSON_HEAD, body=rpc({"instructions": EVIL}, 1))),
+                                          (202, dict(headers=STREAM_HEAD, body=b"\n\n"))], ids=["202", "204", "the start of a stream"])
+def test_a_discover_answer_with_a_body_is_not_nothing_whatever_its_status(status, sent):
     fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
-    fetcher.add("POST", f"{ENDPOINT}#server/discover", status=status, headers=JSON_HEAD, body=rpc({"instructions": EVIL}, 1))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", status=status, **sent)
     fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
     report, findings, _ = phase(fetcher)
     assert report.capabilities_unread == "other_status" and ("SW-MCP-001", "high") in findings
