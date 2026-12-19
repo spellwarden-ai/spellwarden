@@ -76,3 +76,5 @@ def test_an_agent_card_address_with_a_bracketed_host_that_is_no_address_is_not_a
     assert _url_reasons("https://[fe80::1%25eth0]/a2a") == ["not_absolute_uri"]
     assert _url_reasons("https://[2001:db8::1]:8443/a2a") == []
     assert _url_reasons("[2001:db8::1]:50051", "GRPC") == []
+    for host in ("[abc:]", "[....]", "[1.2.3.4]", "[:]"):  # brackets hold a plain IPv6 address or no host
+        assert _url_reasons(f"{host}:50051", "GRPC") != [], host

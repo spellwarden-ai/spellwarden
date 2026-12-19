@@ -19,5 +19,5 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-MCP-001": ("low", "medium", "high"),  # what the unauthenticated list exposes
     "SW-MCP-011": ("medium", "high"),  # steering that does not ask for data is `medium`
     "SW-MCP-012": ("low", "medium", "high"),  # removed, added or changed (on a server the organisation relies on)
-    "SW-DEP-001": ("low", "medium", "high", "critical"),  # the advisory's rating, `critical` for a known malicious package
+    "SW-DEP-001": ("low", "medium", "high", "critical"),  # the advisory's rating
 })
