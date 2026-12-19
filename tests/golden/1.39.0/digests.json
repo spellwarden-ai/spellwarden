@@ -1,0 +1,65 @@
+{
+ "findings": {
+  "count": 88,
+  "sha256": "c5e3374f3ff31ff08b9ee7d8400f26a184c964b6823d6595d740213acf2ba826"
+ },
+ "probes": {
+  "probe_cimd": {
+   "requests": "43b6e90eab3dc27b32ad110503b0bd53adbd1f7f39ca493e4e930850a58ce747",
+   "result": "65d8ac0453e2eedc9eefd72cc41bc547c33eae3ef3e3d9524bcd584e52b7816b"
+  },
+  "probe_dcr": {
+   "requests": "4c12eb9641d338d1b014417d4ebd9b3787bde45673042736c982eaa8326a1839",
+   "result": "b7b03fe8766e0b841a1ae653b154a715a2efaf0ba9fa31feeb1c54869920c699"
+  },
+  "probe_initialize_only": {
+   "requests": "e6b9a1013e50a1545c679c6bcc9d1230a8fbf5d0f3272109b5d26e2e59dadae8",
+   "result": "b90c7f3d9258fa64c77dcff33e1cae379ae0b6add55a701d81ba85603d801078"
+  },
+  "probe_none": {
+   "requests": "b6f40839203e171e0164f4451f31397ccea5960ab479fec0ead0c1a32f71d42b",
+   "result": "bf25c5c195d351db31f13940324c7e2534ca45b82b3674c3dfad529f4248a5c0"
+  },
+  "probe_redirect": {
+   "requests": "e6b9a1013e50a1545c679c6bcc9d1230a8fbf5d0f3272109b5d26e2e59dadae8",
+   "result": "7ca0fd293c9599cc56a7bfbc585caa63986c1c51318e1b5a94e662fa577ada3c"
+  },
+  "probe_sessions": {
+   "requests": "b6f40839203e171e0164f4451f31397ccea5960ab479fec0ead0c1a32f71d42b",
+   "result": "fe63bc153a2cd6132104b0e69d6195ae099492812da63550c073b9a4104bfe87"
+  },
+  "probe_sse": {
+   "requests": "110c6370abb971f49d90d970982a061d5ff823c99ee4324117a3a48f2e2742d8",
+   "result": "3498a35990d4fcada23e65b0d4b93836415ca130ab13e57ec1386364da4615ff"
+  },
+  "probe_static": {
+   "requests": "0422d696e9a88e7da4ec0238effcec103dfe9fd262da5f76b53af242f6eb2f3c",
+   "result": "28cd42a42311649be951fa838d5bd76c52e787864e919af2aeefb42341b1b331"
+  },
+  "probe_unreachable": {
+   "requests": "c030217391c3c5ec7be7071e7884e9cde4f3dafbff0b0fdc0c011482be97cd64",
+   "result": "2a009cf645188a86de25785a20347c0b3e7b1f536e41d1dfac6874eb63a43a78"
+  },
+  "probe_xaa": {
+   "requests": "999dcaa01d198132d05a3fa4a43af07fe07ebca5282bac2f940b7a90d421b121",
+   "result": "3fb909f557935025fdc565f76951b9bc2fdebafccb546adbe66968268389eea4"
+  }
+ },
+ "recorded_with": "1.39.0",
+ "reports": {
+  "fixtures/presets": {
+   "exit_code": "1",
+   "json": "87ba5f76f67ab2f43e123741f94fb16f0c96cccef6291d6fd8f9497173490c22",
+   "markdown": "fd42887914a9aa55d6cab441baee0375e502590c1d83a0030d6dcc03f48b9ddd",
+   "sarif": "b75a26393ed116f42a1466495ab06839343906be059f934f54d55d93365c68a2",
+   "text": "036c9d2ba014bde732e3c773da2ddb9f3ecc172f006bbe12dfdf81bab8e6778c"
+  },
+  "tests/golden/1.13.0/repo": {
+   "exit_code": "1",
+   "json": "6f1f5582b17fa7b913b3e43710ef5ee818e8d5734c176a6a477811d086fd3afb",
+   "markdown": "7d052849848ea4ad124f48dfdaea7730b129f981c1e6a43e32cf21aaf103fb53",
+   "sarif": "f61b0bb1f13a68b3ebff973ab6e7a65a0e8fe362bb216692be01e1e424f05262",
+   "text": "10abe873d4dac7fc96617ece8da58c16d37975f68fc29449298ee231b6b4fc6c"
+  }
+ }
+}
