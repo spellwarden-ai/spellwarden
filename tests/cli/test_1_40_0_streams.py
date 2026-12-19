@@ -1,0 +1,246 @@
+"""Engine 1.40.0 (the probe's unread answers): the fetcher reads an event-stream answer to a JSON-RPC request event by event
+until the event that answers it, and says when an answer did not arrive whole (`Response.unread`, `FetchError.status`). The
+real `Fetcher` runs over scripted connections: no socket is opened."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from test_fetcher import Net, ScriptedConnection, ScriptedResponse
+
+from spellwarden_cli import net
+from spellwarden_cli.net import FetchError, StreamAnswer, settle_stream
+
+ENDPOINT = "https://mcp.example/mcp"
+REQUEST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+ANSWER = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "query"}]}})
+OTHER_ID = json.dumps({"jsonrpc": "2.0", "id": 9, "result": {"tools": [{"name": "other"}]}})
+NOTIFICATION = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}})
+SERVER_REQUEST = json.dumps({"jsonrpc": "2.0", "id": 77, "method": "sampling/createMessage", "params": {}})
+JSON_HEAD = {"Content-Type": "application/json", "Mcp-Session-Id": "s-1"}
+STREAM_HEAD = {"Content-Type": "text/event-stream", "Mcp-Session-Id": "s-1"}
+
+
+def event(data: str) -> bytes:
+    return f"event: message\ndata: {data}\n\n".encode()
+
+
+def settled(*reads: bytes, request_id: int = 2) -> str | None:
+    return settle_stream(list(reads), request_id)[0]
+
+
+# --- which event answers (T-3, T-4, T-6, T-6a) -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("reads", [
+    [event(ANSWER)],
+    [b"id: 1\ndata:\n\n", event(ANSWER)],                                  # a priming event (2025-11-25)
+    [b"id: 1\ndata:\n\n" + event(ANSWER)],                                 # the same in one read
+    [event(NOTIFICATION), event(ANSWER)],                                  # a notification first
+    [event(SERVER_REQUEST), event(ANSWER)],                                # the server's own request: skipped, never answered
+    [b": keep-alive\n\n", b": keep-alive\n\n", event(ANSWER)],             # keep-alive comments
+    [b": keep-alive\n\n" + event(ANSWER)],
+    ["".join(f"data: {line}\n" for line in json.dumps(json.loads(ANSWER), indent=1).splitlines()).encode() + b"\n"],  # several `data:` lines
+    [f"data:{ANSWER}\n\n".encode()],                                       # no space after the colon
+    [event(ANSWER)[:20], event(ANSWER)[20:]],                              # the answering event split across reads
+    [f"data: {ANSWER}\r\n\r\n".encode()[:9], f"data: {ANSWER}\r\n\r\n".encode()[9:]],
+    [f"data: {NOTIFICATION}\r\r".encode(), f"data: {ANSWER}\r\r".encode()],        # `\r\r` ends an event
+    [f"data: {NOTIFICATION}\r".encode(), b"\r", f"data: {ANSWER}\r".encode(), b"\r"],
+    [f"data: {NOTIFICATION}\n\r\n".encode(), event(ANSWER)],               # a blank line of mixed line ends
+    [f"data: {NOTIFICATION}\r\n\n".encode(), event(ANSWER)],
+    [f"data: {ANSWER}".encode()],                                          # an event no blank line closed, read at the end
+    [event(NOTIFICATION) + f"data: {ANSWER}".encode()],
+], ids=lambda reads: repr(b"".join(reads))[:50])
+def test_the_event_that_answers_the_request_is_read(reads):
+    assert json.loads(settled(*reads)) == json.loads(ANSWER)
+
+
+def test_a_first_event_with_a_result_is_the_answer_whatever_its_id_as_on_1_39_0():
+    assert settled(event(OTHER_ID), event(ANSWER)) == OTHER_ID
+    assert settled(event(OTHER_ID) + event(ANSWER)) == OTHER_ID
+
+
+def test_what_1_39_0_read_is_read_the_same_way_however_the_bytes_are_cut():
+    # a comment line first, and in the same read an answer under another id: the first `data:` line of those bytes decides
+    assert settled(b": c\n" + event(OTHER_ID)) == OTHER_ID
+    # the answer is an event no blank line closes: the stream ends, the unclosed event is read
+    assert settled(f"data: {OTHER_ID}".encode()) == OTHER_ID
+    # a first `data:` line that is a whole answer, inside an event whose later lines pass the size limit
+    first = f"data: {ANSWER}\n".encode() + b"x: " + b"y" * 200
+    assert settle_stream([first], 2, limit=100)[0] == ANSWER
+    assert settle_stream([first[:50], first[50:]], 2, limit=len(first) - 1)[0] == ANSWER
+
+
+def test_an_error_with_the_requests_id_or_a_null_id_answers_and_a_wrong_or_boolean_id_does_not():
+    error = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {"code": -32601, "message": "no"}})
+    null = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse"}})
+    assert settled(b"data:\n\n", event(error)) == error
+    assert settled(b"data:\n\n", event(null)) == null
+    other = json.dumps({"jsonrpc": "2.0", "id": 5, "error": {"code": 1, "message": "x"}})
+    boolean = json.dumps({"jsonrpc": "2.0", "id": True, "result": {"a": 1}})
+    assert settled(b"data:\n\n", event(other), event(boolean), request_id=1) is None
+    assert settled(b"data:\n\n", event(boolean), request_id=True) is not None  # only a request of the same type
+
+
+def test_a_stream_without_the_answer_ends_with_none_at_its_end_the_limit_or_a_failed_read():
+    assert settled(b": a\n\n", b": b\n\n", b"id: 3\ndata:\n\n") is None            # closes after a priming event
+    assert settle_stream([b"data: " + b"x" * 500], 2, limit=100)[1] == b"data: " + b"x" * 94  # the limit cuts it
+
+    def failing():
+        yield b": keep-alive\n\n"
+        raise FetchError("fetch_failed", "deadline")
+
+    assert settle_stream(failing(), 2) == (None, b": keep-alive\n\n")
+
+
+def test_an_event_no_blank_line_closes_is_read_at_the_end_of_the_stream_and_never_at_the_size_limit():
+    error = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {"code": -32601, "message": "no"}})
+    text = f"data: {error}".encode()
+    assert settle_stream([text], 2, limit=len(text))[0] is None    # cut by the limit: the event may be longer than it shows
+    assert settle_stream([text], 2, limit=len(text) + 1)[0] == error  # the stream ended before the limit: read at its end
+
+
+def test_a_long_line_in_many_small_reads_is_split_once(monkeypatch):
+    """The work is counted, not timed: the bytes given to the line splitter are the stream's, however small the reads are."""
+    split: list[int] = []
+
+    class Counting:
+        def split(self, data: bytes) -> list[bytes]:
+            split.append(len(data))
+            return pattern.split(data)
+
+    pattern = net._LINE_END
+    monkeypatch.setattr(net, "_LINE_END", Counting())
+    answer = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "query", "description": "d" * 50_000}]}})
+    stream = b": keep-alive\n\n" + event(answer)
+    assert settled(*(stream[at:at + 64] for at in range(0, len(stream), 64))) == answer
+    assert 50_000 < sum(split) <= len(stream)
+
+
+def test_stream_answer_is_idempotent_after_done():
+    answer = StreamAnswer(2)
+    answer.feed(event(ANSWER))
+    assert answer.done and answer.message == ANSWER
+    answer.feed(event(OTHER_ID))
+    answer.finish(at_end=True)
+    assert answer.message == ANSWER
+
+
+# --- through the real fetcher --------------------------------------------------------------------------------------------
+
+class OpenStream(ScriptedResponse):
+    """An event stream that stays open: a read past the scripted chunks would block, so the test fails instead."""
+
+    def read(self, _amt=None):
+        raise AssertionError("read() on an open stream")
+
+    def read1(self, _amt=None):
+        if self._chunks:
+            return self._chunks.pop(0)
+        raise AssertionError("a read past the answer would block on the open stream")
+
+
+def post(net_: Net, request: dict = REQUEST):
+    return net_.fetcher.post_json(ENDPOINT, request, {})
+
+
+def test_the_fetcher_stops_reading_at_the_answering_event_and_closes_the_connection(monkeypatch):
+    closed: list[int] = []
+    monkeypatch.setattr(ScriptedConnection, "close", lambda _self: closed.append(1))
+    chunks = [b"id: 1\ndata:\n\n", event(NOTIFICATION), b": ping\n\n", event(ANSWER)]
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, chunks)}, response_class=OpenStream)
+    response = post(net_)
+    assert (response.status, response.message, response.unread) == (200, ANSWER, None)
+    assert response.body == b"".join(chunks) and response.header("mcp-session-id") == "s-1" and closed == [1]
+
+
+def test_a_stream_that_closes_after_a_priming_event_is_unread_not_an_error():
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, [b"id: 1\ndata:\n\n"])})
+    response = post(net_)
+    assert (response.status, response.message, response.unread) == (200, None, "not_received")
+    assert response.header("Mcp-Session-Id") == "s-1"
+
+
+def test_a_stream_that_reaches_the_size_limit_is_unread_with_its_head_kept():
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, [b": " + b"k" * 4000 + b"\n"] * 5)})
+    response = net_.fetcher.post_json(ENDPOINT, REQUEST, {}, max_bytes=10_000)
+    assert (response.status, response.unread, len(response.body)) == (200, "not_received", 10_000)
+
+
+def test_a_server_that_only_sends_keep_alive_comments_is_cut_at_the_deadline_with_no_error():
+    clock = [0.0]
+    reads = []
+
+    class KeepAlive(ScriptedResponse):
+        def read(self, _amt=None):
+            raise AssertionError("read() on an open stream")
+
+        def read1(self, _amt=None):
+            clock[0] += 4.0  # every read arrives within the socket timeout; the answer never does
+            reads.append(clock[0])
+            return b": keep-alive\n\n"
+
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, b"")}, response_class=KeepAlive, clock=lambda: clock[0])
+    response = post(net_)
+    assert (response.status, response.message, response.unread) == (200, None, "not_received")
+    assert len(reads) <= 3 and clock[0] <= net.TIMEOUT_SECONDS + 4.0
+
+
+def test_a_lost_connection_in_a_stream_is_unread_not_an_error():
+    class Lost(ScriptedResponse):
+        def read1(self, _amt=None):
+            if self._chunks:
+                return self._chunks.pop(0)
+            raise ConnectionResetError("lost")
+
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, [b": hi\n\n"])}, response_class=Lost)
+    assert post(net_).unread == "not_received"
+
+
+def test_a_notification_and_a_non_200_stream_keep_the_head_read_of_1_39_0():
+    body = event(NOTIFICATION) + event(ANSWER)
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, [body, b"never"])}, response_class=OpenStream)
+    sent = post(net_, {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+    assert (sent.body, sent.message, sent.unread) == (body, None, None)
+    refused = Net(answers={("mcp.example", "/mcp"): (401, STREAM_HEAD, [event(ANSWER), b"never"])}, response_class=OpenStream)
+    answer = post(refused)
+    assert (answer.status, answer.body, answer.message, answer.unread) == (401, event(ANSWER), None, None)
+
+
+def test_a_plain_json_answer_over_the_limit_is_an_error_that_carries_its_status_and_headers():
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, JSON_HEAD, [b"x" * 60_000, b"y" * 60_000])})
+    with pytest.raises(FetchError) as caught:
+        net_.fetcher.post_json(ENDPOINT, REQUEST, {}, max_bytes=100_000)
+    assert (caught.value.code, caught.value.status, caught.value.headers["Mcp-Session-Id"]) == ("too_large", 200, "s-1")
+    unauthorised = Net(answers={("mcp.example", "/mcp"): (401, {"WWW-Authenticate": "Bearer"}, [b"x" * 200])})
+    with pytest.raises(FetchError) as refused:
+        unauthorised.fetcher.post_json(ENDPOINT, REQUEST, {}, max_bytes=100)
+    assert (refused.value.code, refused.value.status, refused.value.headers) == ("too_large", 401, {"WWW-Authenticate": "Bearer"})
+
+
+def test_a_plain_json_body_that_stalls_past_the_deadline_is_an_error_that_carries_its_status():
+    clock = [0.0]
+
+    class Drip(ScriptedResponse):
+        def read(self, _amt=None):
+            clock[0] += 4.0
+            return b"x"
+
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, JSON_HEAD, b"")}, response_class=Drip, clock=lambda: clock[0])
+    with pytest.raises(FetchError) as caught:
+        post(net_)
+    assert (caught.value.code, caught.value.detail, caught.value.status) == ("fetch_failed", "deadline", 200)
+
+
+def test_an_error_before_the_response_head_carries_no_status():
+    net_ = Net()
+    with pytest.raises(FetchError) as caught:
+        net_.fetcher.post_json("http://mcp.example/mcp", REQUEST, {})
+    assert (caught.value.code, caught.value.status, caught.value.headers) == ("not_https", None, None)
+
+
+def test_a_request_without_an_id_never_reads_a_stream_by_events():
+    """The OSV lookup posts a body without `id` (and the probe's notification has none): neither reads by events."""
+    body = b'{"results": []}'
+    net_ = Net(answers={("mcp.example", "/mcp"): (200, {"Content-Type": "application/json"}, [body])})
+    response = net_.fetcher.post_json(ENDPOINT, {"queries": []}, {})
+    assert (response.body, response.message, response.unread) == (body, None, None)

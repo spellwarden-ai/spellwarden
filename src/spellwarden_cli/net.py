@@ -37,12 +37,13 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import ssl
 import threading
 import time
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import BinaryIO
 from urllib.parse import urljoin, urlsplit
@@ -73,6 +74,10 @@ class Response:
     headers: dict[str, str]
     body: bytes
     url: str
+    # 1.40.0: the data of the event that answered a JSON-RPC request sent as an event stream, as text (None: no stream, or no
+    # answering event); and why a status-200 answer was not read whole, `too_large` or `not_received` (None: it was read)
+    message: str | None = None
+    unread: str | None = None
 
     def header(self, name: str) -> str | None:
         wanted = name.lower()
@@ -85,12 +90,16 @@ class Response:
 class FetchError(Exception):
     """`code` is one of `not_https`, `private_address`, `too_large`,
     `fetch_failed`, `too_many_redirects` (and `budget` from the probe phase's
-    gate); `detail` never holds a body."""
+    gate); `detail` never holds a body. 1.40.0: `status` and `headers` are set when the error comes after the response head was
+    read (an answer over the size limit, a body cut by the deadline or a lost connection), None otherwise."""
 
-    def __init__(self, code: str, detail: str = "") -> None:
+    def __init__(self, code: str, detail: str = "", *, status: int | None = None,
+                 headers: dict[str, str] | None = None) -> None:
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
         self.detail = detail
+        self.status = status
+        self.headers = headers
 
 
 def _abort(connection) -> None:
@@ -246,6 +255,151 @@ def is_event_stream(content_type: str | None) -> bool:
     return (content_type or "").split(";", 1)[0].strip().lower() == "text/event-stream"
 
 
+def _with_head(error: FetchError, status: int | None, headers: dict[str, str] | None) -> None:
+    """1.40.0: an error raised after the response head was read carries its status and headers (the probe still reads them)."""
+    if status is not None and error.status is None:
+        error.status, error.headers = status, dict(headers or {})
+
+
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+_ABSENT = object()
+
+
+class StreamAnswer:
+    """1.40.0: reads an event stream for the answer to the JSON-RPC request `request_id`. Feed it what arrives; `done` is set and
+    `message` (the answering event's data as text) once the answer is there. Two ways to an answer, the first one first:
+
+    1. What 1.39.0 read, read exactly as it read it: the bytes up to the read that brings the first blank line of `\\n\\n` or
+       `\\r\\n\\r\\n` (found across reads), or up to the end of the stream or the size limit when none comes; when the first
+       `data:` line of those bytes is a JSON object holding a `result` object, that is the answer, whatever its `id`.
+    2. Else the first event whose data, the `data:` lines joined with a line feed, is a JSON object with `result` or `error` and
+       the request's `id` (the same type: `true` is no `1`), or with `error` and a null `id`.
+
+    Events end at a blank line, a line end being `\\r\\n`, `\\n` or `\\r` in any mix; comment lines and every field but `data` are
+    skipped; an event the stream ends in without a blank line is read at its end. Nothing is ever sent back to the server."""
+
+    def __init__(self, request_id: int | str) -> None:
+        self._id = request_id
+        self._legacy = bytearray()
+        self._legacy_open = True
+        self._tail = b""
+        self._line: list[bytes] = []  # the line not ended yet, in the pieces it arrived in: joined once, when it ends
+        self._skip_lf = False
+        self._data: list[bytes] = []
+        self.message: str | None = None
+        self.done = False
+
+    def feed(self, chunk: bytes) -> None:
+        if self.done or not chunk:
+            return
+        if self._legacy_open:
+            self._legacy += chunk
+            window = self._tail + chunk
+            if b"\n\n" in window or b"\r\n\r\n" in window:
+                self._legacy_open = False
+                self._settle_legacy()
+            else:
+                self._tail = window[-3:]
+        if not self.done:
+            self._parse(chunk)
+
+    def finish(self, *, at_end: bool) -> None:
+        """The stream ended (`at_end`) or reached the size limit: the first way, if it was not tried yet, then, only at the end,
+        the event that no blank line closed."""
+        if self.done:
+            return
+        if self._legacy_open:
+            self._legacy_open = False
+            self._settle_legacy()
+            if self.done:
+                return
+        if at_end:
+            if self._line:
+                self._field(b"".join(self._line))
+                self._line = []
+            self._dispatch()
+
+    def _settle_legacy(self) -> None:
+        for line in self._legacy.decode("utf-8", "replace").splitlines():
+            if line.startswith("data:"):
+                data = line[5:].strip()
+                try:
+                    value = json.loads(data)
+                except (ValueError, RecursionError):
+                    return
+                if isinstance(value, dict) and isinstance(value.get("result"), dict):
+                    self.message, self.done = data, True
+                return
+
+    def _parse(self, chunk: bytes) -> None:
+        """Reads only `chunk`, never the pieces before it again, so the work is linear in the stream however it is cut into reads."""
+        if self._skip_lf and chunk.startswith(b"\n"):  # the `\n` of a `\r\n` the previous read ended in the middle of
+            chunk = chunk[1:]
+        self._skip_lf = chunk.endswith(b"\r")
+        *lines, rest = _LINE_END.split(chunk)
+        if lines:
+            lines[0] = b"".join((*self._line, lines[0]))
+            self._line = []
+        if rest:
+            self._line.append(rest)
+        for line in lines:
+            if line:
+                self._field(line)
+            elif self._dispatch():
+                return
+
+    def _field(self, line: bytes) -> None:
+        name, _, value = line.partition(b":")
+        if name == b"data":
+            self._data.append(value[1:] if value.startswith(b" ") else value)
+
+    def _dispatch(self) -> bool:
+        data, self._data = self._data, []
+        if not data:
+            return False
+        text = b"\n".join(data).decode("utf-8", "replace")
+        try:
+            value = json.loads(text)
+        except (ValueError, RecursionError):
+            return False
+        if not isinstance(value, dict):
+            return False
+        ident = value.get("id", _ABSENT)
+        answers = (("result" in value or "error" in value) and type(ident) is type(self._id) and ident == self._id) \
+            or ("error" in value and ident is None)
+        if not answers:
+            return False
+        if self._legacy_open:  # the first way still decides: the bytes so far hold the first `data:` line it reads
+            self._settle_legacy()
+            if self.done:
+                return True
+        self.message, self.done = text, True
+        return True
+
+
+def settle_stream(chunks: Iterable[bytes], request_id: int | str, *, limit: int = JSON_MAX) -> tuple[str | None, bytes]:
+    """1.40.0: `(the data of the answering event or None, the bytes read)` of a stream delivered as `chunks`, at most `limit`
+    bytes. Reading stops at the answer, the end of the stream or the limit; a read that raises (the deadline, a lost
+    connection) ends it with no answer, never as an error. The fetcher and the test double of the fetcher both use it."""
+    answer = StreamAnswer(request_id)
+    kept = bytearray()
+    try:
+        for chunk in chunks:
+            chunk = chunk[:limit - len(kept)]
+            kept += chunk
+            answer.feed(chunk)
+            if answer.done:
+                break
+            if len(kept) >= limit:
+                answer.finish(at_end=False)
+                break
+        else:
+            answer.finish(at_end=True)
+    except (FetchError, OSError, http.client.HTTPException, ssl.SSLError, ValueError):
+        pass
+    return answer.message, bytes(kept)
+
+
 def _origin(url: str) -> tuple[str, str, int]:
     parts = urlsplit(url)
     return parts.scheme, (parts.hostname or "").lower(), parts.port or 443
@@ -298,7 +452,9 @@ class Fetcher:
         # `Mcp-*` headers, nothing else wins. An event-stream answer is read up to its first event, within `max_bytes`.
         sent = {**without(headers, "Content-Type", "Accept"), "Content-Type": "application/json",
                 "Accept": "application/json, text/event-stream"}
-        return self._request("POST", url, json.dumps(body).encode("utf-8"), sent, max_bytes)
+        request_id = body.get("id") if isinstance(body, dict) else None
+        return self._request("POST", url, json.dumps(body).encode("utf-8"), sent, max_bytes,
+                             request_id=request_id if type(request_id) in (int, str) else None)
 
     def get_stream_head(self, url: str) -> Response:
         return self._request("GET", url, None, {"Accept": "text/event-stream"}, STREAM_HEAD_MAX, head_only=True)
@@ -382,12 +538,12 @@ class Fetcher:
         return left
 
     def _request(self, method: str, url: str, body: bytes | None, headers: dict[str, str], max_bytes: int,
-                 *, head_only: bool = False, redirects: int = MAX_REDIRECTS) -> Response:
+                 *, head_only: bool = False, redirects: int = MAX_REDIRECTS, request_id: int | str | None = None) -> Response:
         current = url
         sent = dict(headers)
         deadline = self._clock() + self._timeout  # a server that drips bytes cannot hold a request past it
         for hop in range(redirects + 1):
-            response, location = self._one(method, current, body, sent, max_bytes, head_only, deadline)
+            response, location = self._one(method, current, body, sent, max_bytes, head_only, deadline, request_id)
             if location is None or method == "POST":
                 return response
             if hop == redirects:
@@ -403,7 +559,8 @@ class Fetcher:
         raise FetchError("too_many_redirects")
 
     def _one(self, method: str, url: str, body: bytes | None, headers: dict[str, str], max_bytes: int,
-             head_only: bool, deadline: float | None = None) -> tuple[Response, str | None]:
+             head_only: bool, deadline: float | None = None,
+             request_id: int | str | None = None) -> tuple[Response, str | None]:
         parts = urlsplit(url)
         if parts.scheme != "https":
             raise FetchError("not_https")
@@ -420,6 +577,10 @@ class Fetcher:
         started = time.monotonic()
         connection = None
         watchdog = None
+        status: int | None = None
+        response_headers: dict[str, str] | None = None
+        message: str | None = None
+        streamed = False
         fired = threading.Event()  # set by the watchdog: the error that follows is the deadline's, whatever the clock says
         try:
             connection = self._opener(host, ip, port, self._left(deadline, self._timeout))
@@ -441,15 +602,26 @@ class Fetcher:
             # may be as long as the caller's cap, since a tools/list answer is often longer than 4 KiB (1.9.0: the
             # Microsoft Learn server's three tools were cut at 4,096 bytes and read as none).
             stream = head_only or is_event_stream(content_type)
-            data = self._read(raw, min(max_bytes, STREAM_HEAD_MAX) if head_only else max_bytes, stream, deadline=deadline,
-                              sock=getattr(connection, "sock", None))
-        except FetchError:
+            sock = getattr(connection, "sock", None)
+            if request_id is not None and not head_only and status == 200 and stream:
+                # 1.40.0: a streamed answer to a request is read event by event until the event that answers it; an answer
+                # that does not come is `unread`, never an error (the status and the headers have arrived)
+                streamed = True
+                message, data = settle_stream(self._chunks(raw, max_bytes, deadline=deadline, sock=sock), request_id,
+                                              limit=max_bytes)
+            else:
+                data = self._read(raw, min(max_bytes, STREAM_HEAD_MAX) if head_only else max_bytes, stream, deadline=deadline,
+                                  sock=sock)
+        except FetchError as exc:
+            _with_head(exc, status, response_headers)
             raise
         except (OSError, http.client.HTTPException, ssl.SSLError, ValueError) as exc:
             # The watchdog shut the socket. A timer may wake a little before the clock reaches the deadline (Windows'
             # monotonic clock moves in steps of about 15 ms), so its own flag decides, not only the clock.
             late = fired.is_set() or (deadline is not None and self._clock() >= deadline)
-            raise FetchError("fetch_failed", "deadline" if late else type(exc).__name__) from None
+            failed = FetchError("fetch_failed", "deadline" if late else type(exc).__name__)
+            _with_head(failed, status, response_headers)
+            raise failed from None
         finally:
             if watchdog is not None:
                 watchdog.cancel()
@@ -458,7 +630,8 @@ class Fetcher:
         if self._on_event is not None:
             self._on_event("net_request", {"host": host, "method": method, "status": status, "bytes": len(data),
                                            "ms": int((time.monotonic() - started) * 1000)})
-        response = Response(status, response_headers, data, url)
+        response = Response(status, response_headers, data, url, message=message,
+                            unread="not_received" if streamed and message is None else None)
         location = response.header("location") if status in _REDIRECT_STATUSES else None
         return response, location
 
@@ -471,6 +644,22 @@ class Fetcher:
             return _origin(url) in self._private_origins
         except ValueError:
             return False
+
+    def _chunks(self, raw, limit: int, *, deadline: float | None, sock) -> Iterator[bytes]:
+        """1.40.0: what an open stream sends, one `read1` at a time (what has arrived, never a wait for a full chunk), at most
+        `limit` bytes in all. Before each read the request's deadline is checked and the socket's timeout cut to the time left;
+        past the deadline the generator raises `fetch_failed` (`deadline`). It ends at the end of the stream."""
+        reader = getattr(raw, "read1", raw.read)
+        total = 0
+        while total < limit:
+            left = self._left(deadline, None)
+            if sock is not None and left is not None:
+                sock.settimeout(left)
+            chunk = reader(min(_CHUNK, limit - total))
+            if not chunk:
+                return
+            total += len(chunk)
+            yield chunk
 
     def _read(self, raw, max_bytes: int, head_only: bool, *, deadline: float | None = None, sock=None) -> bytes:
         """Reads in chunks and stops as soon as `max_bytes` is exceeded: an

@@ -10,7 +10,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from spellwarden_cli.net import JSON_MAX, MAX_REDIRECTS, FetchError, Response, without
+from spellwarden_cli.net import JSON_MAX, MAX_REDIRECTS, FetchError, Response, is_event_stream, settle_stream, without
 
 RECORDED = Path(__file__).resolve().parents[1] / "recorded"  # tests/recorded/ (spec 6.8)
 
@@ -32,6 +32,14 @@ def _body_bytes(body) -> tuple[bytes, str | None]:
     return json.dumps(body).encode("utf-8"), "application/json"
 
 
+def _delivered(reads: list):
+    """The reads of a scripted stream, one at a time; an exception in the list is raised at its place."""
+    for item in reads:
+        if isinstance(item, BaseException):
+            raise item
+        yield item
+
+
 class FakeFetcher:
     def __init__(self, exchanges: list[dict] | None = None) -> None:
         self._routes: dict[tuple[str, str], list[dict]] = {}
@@ -40,21 +48,29 @@ class FakeFetcher:
             self.add(exchange["method"], exchange["url"], status=exchange.get("status", 200),
                      headers=exchange.get("headers"), body=exchange.get("body", b""), queue=True)
 
-    def add(self, method: str, url: str, *, status: int = 200, headers: dict | None = None, body=b"", queue: bool = False) -> None:
+    def add(self, method: str, url: str, *, status: int = 200, headers: dict | None = None, body=b"", queue: bool = False,
+            reads: list | None = None, fail: str | None = None) -> None:
         """Scripts one answer for `method url`, replacing what was scripted before; with `queue=True`
-        the answer is appended and answers are served in order (a recorded sequence does the same)."""
+        the answer is appended and answers are served in order (a recorded sequence does the same). 1.40.0: `reads` are the
+        reads of an event-stream answer to a request with an `id` (bytes, or an exception to raise at that read: a stream
+        that stalls until the deadline ends with `FetchError("fetch_failed", "deadline")`); `fail` is the detail of a
+        `fetch_failed` raised after the head, as a body that stalls until the deadline does."""
         data, implied = _body_bytes(body)
         sent = dict(headers or {})
         if implied and not any(name.lower() == "content-type" for name in sent):
             sent["Content-Type"] = implied
-        answer = {"status": status, "headers": sent, "body": data}
+        answer = {"status": status, "headers": sent, "body": data, "fail": fail}
+        if reads is not None:
+            answer["reads"] = list(reads)
         if queue:
             self._routes.setdefault((method.upper(), url), []).append(answer)
         else:
             self._routes[(method.upper(), url)] = [answer]
 
-    def _answer(self, method: str, url: str, headers: dict, body, max_bytes: int, *, key: str | None = None) -> Response:
-        """`key` is the specific lookup (`url#<method>`, `url#stream`) tried before the bare `url`."""
+    def _answer(self, method: str, url: str, headers: dict, body, max_bytes: int, *, key: str | None = None,
+                request_id: int | str | None = None) -> Response:
+        """`key` is the specific lookup (`url#<method>`, `url#stream`) tried before the bare `url`. `request_id` is the `id` of a
+        JSON-RPC request: a 200 event-stream answer to it is read as the real fetcher reads it (`net.settle_stream`)."""
         self.requests.append({"method": method, "url": url, "headers": dict(headers), "body": body})
         if not url.startswith("https://"):
             raise FetchError("not_https")
@@ -64,9 +80,16 @@ class FakeFetcher:
         if not answers:
             raise FetchError("unreachable", f"no recorded exchange for {method} {url}")
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        status, sent = answer["status"], dict(answer["headers"])
+        if answer.get("fail") is not None:
+            raise FetchError("fetch_failed", answer["fail"], status=status, headers=sent)
+        content_type = next((value for name, value in sent.items() if name.lower() == "content-type"), None)
+        if request_id is not None and status == 200 and is_event_stream(content_type):
+            message, data = settle_stream(_delivered(answer.get("reads") or [answer["body"]]), request_id, limit=max_bytes)
+            return Response(status, sent, data, url, message=message, unread="not_received" if message is None else None)
         if len(answer["body"]) > max_bytes:
-            raise FetchError("too_large")
-        return Response(answer["status"], dict(answer["headers"]), answer["body"], url)
+            raise FetchError("too_large", status=status, headers=sent)
+        return Response(status, sent, answer["body"], url)
 
     def get(self, url: str, *, max_bytes: int, accept: str = "*/*", headers: dict[str, str] | None = None,
             redirects: int = MAX_REDIRECTS) -> Response:  # noqa: ARG002 -- the fake never redirects; the shape is the real one's
@@ -76,7 +99,9 @@ class FakeFetcher:
         sent = {**without(headers, "Content-Type", "Accept"), "Content-Type": "application/json",
                 "Accept": "application/json, text/event-stream"}  # the real fetcher's override rule
         method = body.get("method") if isinstance(body, dict) else None
-        return self._answer("POST", url, sent, body, max_bytes, key=f"{url}#{method}" if method else None)
+        request_id = body.get("id") if isinstance(body, dict) else None
+        return self._answer("POST", url, sent, body, max_bytes, key=f"{url}#{method}" if method else None,
+                            request_id=request_id if type(request_id) in (int, str) else None)
 
     def get_stream_head(self, url: str) -> Response:
         response = self._answer("GET", url, {"Accept": "text/event-stream"}, None, 2**20, key=f"{url}#stream")
