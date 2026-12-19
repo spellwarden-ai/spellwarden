@@ -293,7 +293,6 @@ _CAPABILITY_NAMES = ("tools", "prompts", "resources")
 _SURROGATE = re.compile(r"\\u[dD][89a-fA-F]")
 JSON_DEPTH = 60  # levels every client's JSON parser is taken to read
 KEPT_DEPTH = 500  # levels of a server's JSON the probe keeps: well under what ends a recursion of Python
-_INTERIM_HEADS = 8  # heads of status 102 to 199 passed over before the answer's own
 ANSWER_GRACE = 1.0  # seconds a stream that already sent a response is still read, for its end or another response
 
 
@@ -849,9 +848,8 @@ class Fetcher:
             connection.request(method, path, body, sent)
             kept.append(getattr(connection, "sock", None))
             raw = connection.getresponse()
-            for _ in range(_INTERIM_HEADS):  # 1.40.0: a 102 or a 103 comes before the answer; `http.client` passes over a 100 alone
-                if not 101 < int(raw.status) < 200:
-                    break
+            while 101 < int(raw.status) < 200:  # 1.40.0: a 102 or a 103 comes before the answer; `http.client` passes over a 100 alone
+                self._left(deadline, None)  # as many as come, as a client does: only the deadline ends it
                 raw.headers = raw.msg = None
                 raw.begin()
             status = int(raw.status)

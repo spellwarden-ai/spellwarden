@@ -453,8 +453,17 @@ def test_a_head_that_comes_before_the_answer_is_passed_over(interim):
     head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(ANSWER)
     response = Local(first * 2 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
     assert (response.status, response.body, response.ambiguous) == (200, ANSWER.encode(), False)
-    endless = Local(first * 50 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
-    assert 100 < endless.status < 200
+    many = Local(first * 300 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert (many.status, many.body) == (200, ANSWER.encode())
+
+
+def test_heads_that_never_end_are_cut_at_the_deadline():
+    server = Local(b"", b"HTTP/1.1 103 Early Hints\r\n\r\n")
+    started = time.monotonic()
+    with pytest.raises(FetchError) as caught:
+        server.fetcher(0.5).post_json(ENDPOINT, REQUEST, {})
+    server.stop.set()
+    assert (caught.value.code, caught.value.detail) == ("fetch_failed", "deadline") and time.monotonic() - started < 5
 
 
 def test_a_lost_connection_in_a_stream_is_unread_not_an_error():

@@ -238,13 +238,22 @@ def test_a_redirect_the_probe_does_not_follow_is_shown_and_says_nothing_about_th
 
 @pytest.mark.parametrize("silent", [dict(status=202), dict(status=204), dict(headers=STREAM_HEAD, body=b""), dict(headers=STREAM_HEAD, body=b": hi\n\n")],
                          ids=["202", "204", "an empty stream", "a comment"])
-def test_a_server_that_says_nothing_to_discover_is_judged_by_initialize(silent):
+def test_a_server_that_says_nothing_to_discover_is_judged_by_initialize(silent):  # a 202 with a body: the test below
     """A server of today does not know `server/discover`."""
     fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
     fetcher.add("POST", f"{ENDPOINT}#server/discover", **silent)
     fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
     report, findings, notices = phase(fetcher)
     assert report.capabilities_unread is None and ("SW-MCP-001", "low") in findings and not listed(notices)
+
+
+@pytest.mark.parametrize("status", [202, 204])
+def test_a_discover_answer_with_a_body_is_not_nothing_whatever_its_status(status):
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", status=status, headers=JSON_HEAD, body=rpc({"instructions": EVIL}, 1))
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread == "other_status" and ("SW-MCP-001", "high") in findings
 
 
 def test_a_body_that_is_no_json_to_anyone_changes_nothing():

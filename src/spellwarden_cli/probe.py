@@ -446,9 +446,10 @@ def _unread_of(response) -> str | None:
 
 
 def _silent(response) -> bool:
-    """1.40.0: the answer holds nothing for any client: 202 or 204, or a stream that ended by itself without a response. Today's
+    """1.40.0: the answer holds nothing for any client: 202 or 204 with no body, or a stream that ended by itself without a response. Today's
     servers answer `server/discover`, a method they do not know, in such ways too."""
-    return response is not None and (response.status in (202, 204) or response.silent)
+    return response is not None and (response.silent or (
+        response.status in (202, 204) and response.unread is None and not response.body.strip()))
 
 
 def _unread_response(error: net.FetchError, endpoint: str):
