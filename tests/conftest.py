@@ -464,6 +464,10 @@ ENGINE_1_40_0_CHANGES = {
          "    tools_partial: str | None = field(default=None, compare=False)\n"
          "    capabilities_unread: str | None = field(default=None, compare=False)\n\n    def to_dict(self) -> dict:\n"
          "        extra = self.result.to_dict() if self.result is not None else {}"),
+        ('                "advisories_ignored_files")\n# 1.37.0: what the advisory check says of itself.',
+         '                "advisories_ignored_files",\n'
+         '                # 1.40.0: the private registry does not admit a server because Spellwarden\'s latest scan could not reach it\n'
+         '                "registry_server_unreachable")\n# 1.37.0: what the advisory check says of itself.'),
     ),
 }
 

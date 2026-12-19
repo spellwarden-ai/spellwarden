@@ -31,7 +31,7 @@ from spellwarden_scan import SEVERITY_RANK
 from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
 from spellwarden_scan import pins as tool_pins
-from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.evidence import mask_credentials, mask_name
 
 from spellwarden_cli import advisories, api, ci, discover, escape, lockread, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
@@ -424,6 +424,7 @@ class _Candidate:
     enabled_in: dict[str, tuple[str, ...]] = field(default_factory=dict)  # marketplaces: those entries per document path
     in_scope: bool = True
     admitted: bool | None = None
+    not_admitted_reason: str | None = None   # servers, 1.40.0: `unreachable`, the only reason the registry gives
     request_url: str | None = None
 
     def body(self) -> dict:
@@ -442,6 +443,8 @@ class _Candidate:
                       "in_scope": self.in_scope, "admitted": self.admitted, "request_url": self.request_url}
         if self.identity is None and self.reason is not None:
             item["reason"] = self.reason
+        if self.not_admitted_reason is not None:
+            item["not_admitted_reason"] = self.not_admitted_reason
         if self.kind == "marketplace" and self.enabled:
             item["enabled_plugins"] = list(self.enabled)
         return item
@@ -712,6 +715,30 @@ def _malformed(what: str) -> ConnectedFail:
                          "is incomplete.", what)
 
 
+UNREACHABLE = "unreachable"
+UNREACHABLE_NAMES = 3      # the servers a notice `registry_server_unreachable` names
+UNREACHABLE_NAME_MAX = 40  # characters of a name in it
+
+
+def unreachable_notice(candidates: list[_Candidate]) -> Notice | None:
+    """1.40.0: one notice for the servers the registry does not admit because Spellwarden's latest scan could not reach them:
+    at most three names (masked, cut to 40 characters), then `and N more`. None when there is none. The words say what to do: the
+    server is not admitted for being unreachable, and a scan of it that reaches it settles that."""
+    names = [mask_name(c.name)[:UNREACHABLE_NAME_MAX] for c in candidates
+             if c.kind == "server" and c.admitted is False and c.not_admitted_reason == UNREACHABLE]
+    if not names:
+        return None
+    more = f" and {len(names) - UNREACHABLE_NAMES} more" if len(names) > UNREACHABLE_NAMES else ""
+    shown = ", ".join(names[:UNREACHABLE_NAMES]) + more
+    if len(names) == 1:
+        text = (f"The private registry does not admit {shown}, because Spellwarden's latest scan could not reach it. "
+                "Scan it again in Spellwarden when it answers, or wait for the daily check.")
+    else:
+        text = (f"The private registry does not admit {shown}, because Spellwarden's latest scans could not reach them. "
+                "Scan them again in Spellwarden when they answer, or wait for the daily check.")
+    return Notice("registry_server_unreachable", "", text)
+
+
 def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: str) -> None:
     prefix = dashboard_url.rstrip("/") + "/"
     for kind, candidates in sent.items():
@@ -726,6 +753,9 @@ def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: st
             if candidate.admitted:
                 continue
             if kind == "server":
+                # 1.40.0: the closed code the registry gives a server its latest scan could not reach; any other value is ignored
+                if entry.get("not_admitted_reason") == UNREACHABLE:
+                    candidate.not_admitted_reason = UNREACHABLE
                 template = entry.get("request_url_template")
                 complete = quote(ident.request_link_url(candidate.url or ""), safe="")
                 link = template + complete if isinstance(template, str) else None
@@ -784,6 +814,9 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
         except ApiError as error:
             raise _check_failed(error) from None
         _verdicts(answer, sent, state.dashboard_url)
+        unreachable = unreachable_notice(in_scope)
+        if unreachable is not None:
+            notices.append(unreachable)
     findings = []
     for candidate in in_scope:
         if candidate.identity is None:

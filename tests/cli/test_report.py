@@ -131,7 +131,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         "package_sources_accepted",
         # 1.37.0: the advisory check
         "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees", "advisories_not_compared",
-        "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded", "advisories_ignored_files")
+        "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded", "advisories_ignored_files",
+        # 1.40.0: the registry does not admit a server because the latest scan could not reach it
+        "registry_server_unreachable")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",

@@ -65,6 +65,15 @@ def test_an_unscripted_request_is_a_404_and_is_recorded_as_unscripted(fake):
     assert json.loads(record.read_text(encoding="utf-8"))[0]["unscripted"] is True
 
 
+def test_the_check_directive_gives_the_refused_server_its_reason_only_when_it_holds_one():
+    request = {"servers": [{"path": ".mcp.json"}, {"path": ".mcp.json"}], "skills": [{"path": "a", "name": "a"}]}
+    plain = {"dashboard": "https://dash.example", "refuse": ["servers", "skills"]}
+    answer = fake_api.check_answer({**plain, "reason": "unreachable"}, request)
+    assert answer["servers"][0]["admitted"] is False and answer["servers"][0]["not_admitted_reason"] == "unreachable"
+    assert "not_admitted_reason" not in answer["servers"][1] and "not_admitted_reason" not in answer["skills"][0]
+    assert "not_admitted_reason" not in fake_api.check_answer(plain, request)["servers"][0]
+
+
 def test_the_oidc_run_against_the_fake_passes_check_connected(run_cli, tmp_path, fixture_tools, fake):
     port, record = fake
     code, report, out, err = _scan(run_cli, tmp_path, fixture_tools, port, SPELLWARDEN_ORG="acme",

@@ -100,7 +100,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
                 "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded",
                 # 1.37.0: skills compared by two hashes of which neither is listed, since git ignores files in them
-                "advisories_ignored_files")
+                "advisories_ignored_files",
+                # 1.40.0: the private registry does not admit a server because Spellwarden's latest scan could not reach it
+                "registry_server_unreachable")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",

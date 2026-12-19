@@ -150,6 +150,7 @@
                            "properties": {"kind": {"type": "string"}, "path": {"type": "string"}, "name": {"type": "string"},
                                           "identity": {"type": ["string", "null"]}, "reason": {"type": "string"},
                                           "in_scope": {"type": "boolean"}, "admitted": {"type": ["boolean", "null"]},
+                                          "not_admitted_reason": {"const": "unreachable", "description": "Scanner 1.40.0: a server the registry does not admit because Spellwarden's latest scan could not reach it."},
                                           "request_url": {"type": ["string", "null"]}}}}}}]},
         "upload": {"oneOf": [{"type": "null"}, {
           "type": "object", "required": ["status"],
