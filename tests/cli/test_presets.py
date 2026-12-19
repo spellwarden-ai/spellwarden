@@ -239,7 +239,7 @@ def test_in_connected_mode_the_notice_says_what_the_upload_carries():
     after = applied([finding("SW-SKL-009")], presets.STRICT, connected=uploaded)
     assert message(after) == ("Preset strict (from --preset): 1 finding was raised. The organisation's rules, its registry gate "
                               "and the baseline file are applied as they are. The upload to your organisation carries every "
-                              f"finding at the rule's own severity. See {presets.GUIDE_URL}")
+                              f"finding at the rule's own severity and names this preset. See {presets.GUIDE_URL}")
 
 
 @pytest.mark.usefixtures("example_rows")

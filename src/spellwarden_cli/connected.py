@@ -1021,7 +1021,8 @@ def _with_feed(report: dict, rows: list[tuple[bool, dict]], kept: int, already: 
 
 
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
-                  advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
+                  advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None,
+                  preset: dict | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
     most 200, written only when there are some); at most 50 notices and 50 errors
@@ -1039,7 +1040,11 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     advisory check kept (`advisory_findings_not_uploaded` always is: it names no advisory). A match of the shipped advisories is
     a critical finding like any other: the lower severities go first, and a cut that reaches it is a cut of `findings`. A match
     only the live feed gives goes before anything else is cut, counted in `upload_truncated_advisories` and not in
-    `upload_truncated`: the server turns reviewed lines off on that one, which a remote list must not do."""
+    `upload_truncated`: the server turns reviewed lines off on that one, which a remote list must not do.
+
+    1.40.0: `preset` is `preset_block`'s answer, the preset the check ran under (`{name, source, changed, off, exit_code}`), or
+    None. It is written before the size is measured and no cut reaches it: five short fields, so a body over its cap is cut by
+    the findings and the lists, never by the preset."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
@@ -1068,6 +1073,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
                                   and (advisory_findings or not of_advisory_check(notice["code"], notice["message"]))])
     report["errors"] = _entries(report_dict["errors"])
+    if preset is not None:
+        report["preset"] = dict(preset)
     if report_dict.get("connected") is not None:
         block = {key: _clip(value) for key, value in report_dict["connected"].items() if key != "upload"}
         registry = block.get("registry")
@@ -1120,6 +1127,14 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     return report, dropped, cut
 
 
+def preset_block(applied: Report) -> dict | None:
+    """1.40.0: the upload's `preset` block, `{name, source, changed, off, exit_code}`: the block the written report carries
+    (`presets.apply`) and the exit code the run ends with under the preset (`applied.exit_code()`), which the report's own
+    `exit_code` does not say because the upload carries the rules' one. None when no preset applied."""
+    block = applied.preset
+    return None if block is None else {**block, "exit_code": applied.exit_code()}
+
+
 def _upload_failure(error: ApiError) -> dict:
     code = error.body.get("error") if isinstance(error.body, dict) and isinstance(error.body.get("error"), str) else error.code
     block: dict = {"status": "failed", "error": code}
@@ -1142,19 +1157,19 @@ def reviewed_body(report: Report, document: dict, *, listed: bool) -> dict:
 
 
 def upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions,
-           pins: tuple[list[dict], int] | None = None) -> dict:
+           pins: tuple[list[dict], int] | None = None, preset: dict | None = None) -> dict:
     """O3 spec 6.7: the report's `upload` block. Posts the run and the reduced report to `/ci/scans` once the exit code is
     known; never raises and never changes the exit code. `skipped` carries a `reason`, `failed` an `error` (and the
     `request_id` when the server sent one), `uploaded` the repository page `url` (only when it is under the dashboard
     address) and whether the scan is `attested` (a CI token's run; a key's is a key report)."""
     try:
-        return _upload(state, report, ctx, options, pins)
+        return _upload(state, report, ctx, options, pins, preset)
     except Exception as exc:  # noqa: BLE001 -- an upload failure is a notice, whatever it was
         return {"status": "failed", "error": type(exc).__name__}
 
 
 def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions,
-            pins: tuple[list[dict], int] | None = None) -> dict:
+            pins: tuple[list[dict], int] | None = None, preset: dict | None = None) -> dict:
     if not options.settings.connected.upload:
         return {"status": "skipped", "reason": "disabled"}
     if ctx.provider is None:
@@ -1179,7 +1194,7 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
                                                 state.limits, envelope={"schema": 1, "run": run_block},
                                                 dependency_findings=revision.dependency_findings,
                                                 advisory_findings=revision.advisory_findings,
-                                                pins=pins if revision.capable else None)
+                                                pins=pins if revision.capable else None, preset=preset)
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:
         answer = state.client.post(f"/v1/orgs/{state.session.org['slug']}/ci/scans", body, retry=False)

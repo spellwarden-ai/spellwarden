@@ -616,6 +616,38 @@ def test_a_field_outside_the_table_is_caught():
                                                              "report.findings[].tags"}
 
 
+PRESET_ROWS = ("report.preset", "report.preset.name", "report.preset.source", "report.preset.changed", "report.preset.off",
+               "report.preset.exit_code")
+
+
+def test_the_preset_block_has_its_rows_in_the_table_and_a_body_with_or_without_it_passes():
+    """1.40.0: the upload may carry `report.preset`; the six rows accept what the scanner sends and refuse what it never does."""
+    assert set(PRESET_ROWS) <= {entry["path"] for entry in fields_table()}
+    body = json.loads((FIXTURES / "upload-1.2.0.json").read_text(encoding="utf-8"))
+    assert validate_fields(body) == [] and "preset" not in body["report"]
+    for name in ("strict", "low-noise"):
+        for source in ("flag", "environment", "file"):
+            body["report"]["preset"] = {"name": name, "source": source, "changed": 3, "off": 0, "exit_code": 1}
+            assert validate_fields(body) == [] and unlisted_fields(body) <= DROPPED_BY_THE_SERVER
+    for path, value in (("name", "balanced"), ("source", "default"), ("changed", -1), ("changed", 10001), ("off", "0"),
+                        ("exit_code", 4), ("exit_code", -1), ("exit_code", "1"), ("name", None)):
+        broken = json.loads(json.dumps(body))
+        broken["report"]["preset"][path] = value
+        assert validate_fields(broken) != [], (path, value)
+    body["report"]["preset"] = {"name": "strict", "source": "flag", "changed": 0, "off": 0}
+    assert any("exit_code" in problem for problem in validate_fields(body))  # a partial block is no block
+    body["report"]["preset"] = {"name": "strict", "source": "flag", "changed": 0, "off": 0, "exit_code": 0, "note": "x"}
+    assert unlisted_fields(body) - DROPPED_BY_THE_SERVER == {"report.preset.note"}
+
+
+def test_the_report_schema_allows_the_exit_code_in_the_preset_block_and_refuses_other_members():
+    schema = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
+    block = schema["properties"]["preset"]
+    assert block["required"] == ["name", "source", "changed", "off"] and block["additionalProperties"] is False
+    assert block["properties"]["exit_code"] == {"type": "integer", "minimum": 0, "maximum": 3}
+    assert "exit_code" in block["description"] and "carries neither" not in block["description"]
+
+
 _ABSENT = object()
 
 

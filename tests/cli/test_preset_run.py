@@ -177,29 +177,82 @@ def _serve(fake, answer: dict) -> None:
                                           "url": "https://dash.spellwarden.ai/acme/repositories/r1"})
 
 
-@pytest.mark.parametrize("name", ["strict", "low-noise"])
-def test_in_connected_mode_the_upload_is_the_scan_without_a_preset(name, make_repo, run_cli, tmp_path, api_double):
-    fake, _ = api_double
+def _without_preset(body: dict) -> dict:
+    """The body with the report's `preset` block taken out: what a scan without a preset sends."""
+    return {**body, "report": {key: value for key, value in body["report"].items() if key != "preset"}}
+
+
+def _run_twice(name, make_repo, run_cli, tmp_path, fake, *, limits: dict | None = None):
+    """The same repository scanned without a preset and with `name`: `{label: (body, report, exit code)}`."""
     repo = make_repo(tmp_path / "repo", {**FILES, "skills/demo/scripts/deploy.sh": BASTION})
     env = connected_gitlab(SPELLWARDEN_ORG="acme", SPELLWARDEN_ID_TOKEN=ID_TOKEN)
     medium_org_rule = {**org_rule(), "severity": "medium"}
-    bodies, reports, exit_codes = {}, {}, {}
+    found = {}
     for label, extra in (("none", ()), (name, ("--preset", name))):
         fake.requests.clear()
         fake._answers.clear()
-        _serve(fake, policy_answer([medium_org_rule]))
+        answer = policy_answer([medium_org_rule])
+        answer["limits"] = {**answer["limits"], **(limits or {})}
+        _serve(fake, answer)
         code, report, _, err = scan_json(run_cli, repo, env, *extra)
         assert report is not None, err
         (post,) = [request for request in fake.requests if request[1] == SCANS_PATH]
-        bodies[label], reports[label], exit_codes[label] = post[3], report, code
-    assert json.dumps(bodies[name], sort_keys=True) == json.dumps(bodies["none"], sort_keys=True)
-    assert all("preset_from" not in entry for entry in bodies[name]["report"]["findings"])
-    org = next(entry for entry in reports[name]["findings"] if entry["rule_id"] == "SW-ORG-010")
+        found[label] = (post[3], report, code)
+    return found
+
+
+@pytest.mark.parametrize("name", ["strict", "low-noise"])
+def test_in_connected_mode_the_upload_is_the_scan_without_a_preset_but_for_the_preset_block(name, make_repo, run_cli, tmp_path,
+                                                                                         api_double):
+    fake, _ = api_double
+    found = _run_twice(name, make_repo, run_cli, tmp_path, fake)
+    (plain, _, _), (body, report, code) = found["none"], found[name]
+    assert "preset" not in plain["report"]
+    assert json.dumps(_without_preset(body), sort_keys=True) == json.dumps(plain, sort_keys=True)
+    block = body["report"]["preset"]
+    assert set(block) == {"name", "source", "changed", "off", "exit_code"} and block["name"] == name and block["source"] == "flag"
+    assert {key: block[key] for key in ("name", "source", "changed", "off")} == report["preset"]
+    assert "exit_code" not in report["preset"]  # the written report's block is as it was
+    assert all("preset_from" not in entry for entry in body["report"]["findings"])
+    org = next(entry for entry in report["findings"] if entry["rule_id"] == "SW-ORG-010")
     assert org["severity"] == "medium" and "preset_from" not in org
-    assert reports[name]["preset"]["name"] == name
-    assert "The upload to your organisation carries every finding at the rule's own severity." in notice(reports[name], "preset")
+    assert ("The upload to your organisation carries every finding at the rule's own severity and names this preset."
+            in notice(report, "preset"))
+    assert block["exit_code"] == code  # what the check gave under the preset
     if name == "strict":
-        assert (exit_codes["none"], exit_codes[name]) == (0, 1) and bodies[name]["report"]["exit_code"] == 0
+        assert (found["none"][2], code) == (0, 1) and body["report"]["exit_code"] == 0 and block["exit_code"] == 1
+
+
+def test_a_run_without_a_preset_or_with_balanced_sends_no_block(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    found = _run_twice("balanced", make_repo, run_cli, tmp_path, fake)
+    assert "preset" not in found["none"][0]["report"] and "preset" not in found["balanced"][0]["report"]
+    assert json.dumps(found["balanced"][0], sort_keys=True) == json.dumps(found["none"][0], sort_keys=True)
+
+
+@pytest.mark.parametrize("name", ["strict", "low-noise"])
+def test_the_preset_block_stays_when_the_body_is_cut_to_the_caps(name, make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    found = _run_twice(name, make_repo, run_cli, tmp_path, fake, limits={"upload_max_findings": 1})
+    (plain, _, _), (body, _, code) = found["none"], found[name]
+    assert plain["report"]["upload_truncated_fields"] == ["findings"] and body["report"]["upload_truncated_fields"] == ["findings"]
+    assert json.dumps(_without_preset(body), sort_keys=True) == json.dumps(plain, sort_keys=True)
+    assert body["report"]["preset"]["name"] == name and body["report"]["preset"]["exit_code"] == code
+
+
+def test_the_preset_block_is_not_cut_by_the_size_cap_either():
+    from spellwarden_cli import connected
+
+    findings = [{"rule_id": "SW-SKL-009", "severity": "medium", "title": "t", "location": {"path": f"a{n}.sh", "line": 1},
+                 "evidence": "x" * 200, "fingerprint": f"{n:064x}", "malicious_indicator": False, "tags": {}} for n in range(60)]
+    document = {"schema": 1, "scanner_version": "1.40.0", "rules_version": "r", "as_of": "2026-12-19", "items": [], "findings": findings,
+                "probes": [], "lock": {}, "notices": [], "errors": [], "fail_on": "high", "exit_code": 0}
+    block = {"name": "strict", "source": "file", "changed": 3, "off": 0, "exit_code": 1}
+    limits = {"upload_max_bytes": 3000, "upload_max_findings": 500, "upload_max_items": 2000, "upload_max_probes": 200}
+    body, dropped, cut = connected.reduce_report(document, limits, {"schema": 1, "run": {}}, preset=block)
+    assert dropped > 0 and cut == ["findings"] and body["preset"] == block
+    body, dropped, _ = connected.reduce_report(document, limits, {"schema": 1, "run": {}})
+    assert "preset" not in body
 
 
 def test_in_connected_mode_a_skipped_upload_is_not_said_to_carry_anything(make_repo, run_cli, tmp_path, api_double):
