@@ -243,6 +243,10 @@ class ProbeReport:
     # 1.37.0 (P6-7): the lists the server has and the probe could not read, and the members of entries it does not keep
     # (`ProbeResult.members_not_read`): what the model-assisted analyzer says its model did not see; not part of the probe entry
     not_read: tuple[str, ...] = field(default=(), compare=False)
+    # 1.40.0: why the server's tool list, or its capabilities, were not read whole although it answered
+    # (`ProbeResult.tools_partial` and `capabilities_unread`): each a notice `probe_list_incomplete`; not part of the probe entry
+    tools_partial: str | None = field(default=None, compare=False)
+    capabilities_unread: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}

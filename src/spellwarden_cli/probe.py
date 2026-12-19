@@ -70,6 +70,7 @@ class _Probe:
         self.paging = paging  # set while a later-page request is in flight (the phase's budget gate reads it)
         self.session_id: str | None = None
         self.negotiated_version: str | None = None
+        self.page_unread: str | None = None  # 1.40.0: why a later page of the tool list was not read whole
         self.state: dict = {"endpoint": endpoint, "reachable": False}
 
     def _headers(self, method: str) -> dict[str, str]:
@@ -108,9 +109,13 @@ class _Probe:
         try:
             response = self.fetcher.post_json(self.endpoint, body, self._headers(method), max_bytes=net.JSON_MAX)
         except net.FetchError as exc:
-            if not page:
-                self.state.setdefault("error", exc.code)
-            return None
+            # 1.40.0: an answer whose head arrived but whose body did not (over the size limit, cut by the deadline or a lost
+            # connection) is a response that was not read, with its status and headers; an error before the head is as before
+            response = _unread_response(exc, self.endpoint)
+            if response is None:
+                if not page:
+                    self.state.setdefault("error", exc.code)
+                return None
         finally:
             if page and self.paging is not None:
                 self.paging.clear()
@@ -138,6 +143,7 @@ class _Probe:
         state = self.state
         discover = self._post("server/discover", {"_meta": {"io.modelcontextprotocol/protocolVersion": DISCOVER_VERSION}})
         result = _rpc_result(discover)
+        initialize = None
         statuses = []
         if discover is not None:
             statuses.append(discover.status)
@@ -161,6 +167,8 @@ class _Probe:
                     self.negotiated_version = init_result["protocolVersion"]
                 state["capabilities"] = init_result.get("capabilities") if isinstance(init_result.get("capabilities"), dict) else {}
                 self._post("notifications/initialized", {}, notification=True)
+        if "capabilities" not in state and (unread := _unread_of(initialize) or _unread_of(discover)) is not None:
+            state["capabilities_unread"] = unread  # 1.40.0: no capabilities because the answer was not read, not because it said none
         if statuses and all(status in (404, 405) for status in statuses):
             head = self._get(self.endpoint, stream=True)
             if head is not None:
@@ -173,6 +181,13 @@ class _Probe:
             _note_post(state, listed)
             _note_auth(state, listed)
             state["unauthenticated_status"] = listed.status
+        if (unread := _unread_of(listed)) is not None:
+            # 1.40.0: status 200, and the answer did not arrive whole: an open server whose tools were not read. The list is
+            # recorded as read in part with no tool, so SW-MCP-001 fires (high) and the notice says the list was not read
+            self.first_pages_left = len(_LISTINGS)
+            state["tools_source"] = "probe"
+            state["tools_complete"] = False
+            state["tools_partial"] = unread
         if list_result is not None:
             if state.get("unauthenticated_status") not in (401, 403):  # only `_read_listings` can follow, one request a list
                 self.first_pages_left = len(_LISTINGS)
@@ -183,6 +198,8 @@ class _Probe:
             if any(_tool_cut(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str)):
                 state["lists_cut"] = (*state.get("lists_cut", ()), "tools")
             self._note_unread("tools", tools[:MAX_TOOLS])
+            if self.page_unread is not None:
+                state["tools_partial"] = self.page_unread  # 1.40.0: a later page was not read whole; the tools read stay judged
             state["tools_source"] = "probe"
             # 1.9.0: the whole list, or SW-MCP-001 stays high (a page not read, an entry past the cap or a dropped entry may
             # be the dangerous one). 1.16.1: every page is followed (`_later_pages`).
@@ -235,9 +252,14 @@ class _Probe:
             self.first_pages_left -= 1
             if not isinstance(capabilities.get(capability), dict):
                 continue
-            result = _rpc_result(self._post(method, {}))
+            response = self._post(method, {})
+            result = _rpc_result(response)
             entries = result.get(key) if result is not None else None
             if result is None or not isinstance(entries, list):
+                if _unread_of(response) is not None:  # 1.40.0: the first page was not read whole: read, with no entry, not complete
+                    state[field] = ()
+                    state[complete_field] = False
+                    read.append(field)
                 continue
             entries, whole = self._later_pages(method, key, entries, result.get("nextCursor"), MAX_LISTED)
             kept = tuple(item for item in (build(entry) for entry in entries[:MAX_LISTED]) if item is not None)
@@ -268,9 +290,12 @@ class _Probe:
             if not isinstance(cursor, str) or cursor in seen or len(collected) >= cap or pages >= MAX_PAGES:
                 return collected, False
             seen.add(cursor)
-            result = _rpc_result(self._post(method, {"cursor": cursor}, page=True))
+            response = self._post(method, {"cursor": cursor}, page=True)
+            result = _rpc_result(response)
             more = result.get(key) if result is not None else None
             if not isinstance(more, list):
+                if method == "tools/list" and self.page_unread is None:
+                    self.page_unread = _unread_of(response)  # 1.40.0
                 return collected, False
             new = []
             for entry in more:  # an entry identical to one already read is a repeat, not a second entry (1.16.1 review)
@@ -369,13 +394,34 @@ def _canonical(entry: object) -> str:
     return json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _unread_of(response) -> str | None:
+    """1.40.0: why a status-200 answer was not read whole (`too_large` or `not_received`), None when it was or there is none."""
+    return response.unread if response is not None and response.status == 200 else None
+
+
+def _unread_response(error: net.FetchError, endpoint: str):
+    """1.40.0: the response of an error raised after the response head was read: its status and headers, no body, and why it was
+    not read. None for any other error (no connection, not https, a refused address)."""
+    if error.status is None or error.code not in ("too_large", "fetch_failed"):
+        return None
+    return net.Response(error.status, dict(error.headers or {}), b"", endpoint,
+                        unread="too_large" if error.code == "too_large" else "not_received")
+
+
 def _rpc_result(response) -> dict | None:
-    """The JSON-RPC `result` of a 200 answer, JSON or the first `data:` message of an event stream."""
-    if response is None or response.status != 200:
+    """The JSON-RPC `result` of a 200 answer, JSON or the data of the event of a stream that answers the request (the fetcher
+    found it, `Response.message`; a response of a test double that holds only a body keeps the first `data:` line of 1.39.0)."""
+    if response is None or response.status != 200 or response.unread is not None:
         return None
     content_type = _content_type(response.headers)
     if content_type not in ("application/json", "text/event-stream"):
         return None  # spec 6.6, 6.8a: only these two carry an answer; anything else is the status alone
+    if response.message is not None:
+        try:
+            message = _loads(response.message)
+        except ValueError:
+            message = None
+        return message["result"] if isinstance(message, dict) and isinstance(message.get("result"), dict) else None
     text = response.body.decode("utf-8", "replace")
     message = None
     if content_type == "text/event-stream":

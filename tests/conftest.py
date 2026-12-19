@@ -455,6 +455,16 @@ def as_of_1_39_0(path: str, text: str) -> str:
 # Engine 1.40.0: the changes to `report.py` and, with the SW-SKL-009 unit's one call, `scan.py` since 1.37.0, keyed by the path they end
 # with. `as_of_1_40_0` applies them after the 1.39.0 ones, so the parity tests of 1.38.1 still fail on any other difference.
 ENGINE_1_40_0_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ("    not_read: tuple[str, ...] = field(default=(), compare=False)\n\n    def to_dict(self) -> dict:\n"
+         "        extra = self.result.to_dict() if self.result is not None else {}",
+         "    not_read: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    # 1.40.0: why the server's tool list, or its capabilities, were not read whole although it answered\n"
+         "    # (`ProbeResult.tools_partial` and `capabilities_unread`): each a notice `probe_list_incomplete`; not part of the probe entry\n"
+         "    tools_partial: str | None = field(default=None, compare=False)\n"
+         "    capabilities_unread: str | None = field(default=None, compare=False)\n\n    def to_dict(self) -> dict:\n"
+         "        extra = self.result.to_dict() if self.result is not None else {}"),
+    ),
 }
 
 

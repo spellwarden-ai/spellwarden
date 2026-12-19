@@ -198,7 +198,7 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
     incomplete = tuple(name for name in result.lists_read if not getattr(result, f"{name}_complete"))
     tools = tuple(tool.name for tool in result.tools)[:MAX_TOOL_NAMES]
     return ProbeReport(target.item, "probed", None, evaluated, incomplete, tools, toolhash.listing_of(bounded),
-                       _not_read(result)), findings, None
+                       _not_read(result), result.tools_partial, result.capabilities_unread), findings, None
 
 
 def _not_read(result: ProbeResult) -> tuple[str, ...]:
@@ -207,8 +207,8 @@ def _not_read(result: ProbeResult) -> tuple[str, ...]:
     declared = {"prompts": "prompts", "resources": "resources", "resource_templates": "resources"}
     lists = {name for name, capability in declared.items()
              if isinstance(result.capabilities.get(capability), dict) and name not in result.lists_read}
-    if result.tools_source != "probe":
-        lists.add("tools")
+    if result.tools_source != "probe" or (result.tools_partial is not None and not result.tools):
+        lists.add("tools")  # 1.40.0: also a tool list that came to nothing because the answer was not read whole
     return tuple(sorted({*lists, *result.members_not_read})) if result.reachable else ()
 
 
@@ -243,6 +243,33 @@ class McpTask:
 
     def skipped(self) -> tuple[ProbeReport, list[ReportFinding], str | None]:
         return ProbeReport(self.target.item, "skipped", "limit", None), [], None
+
+
+# 1.40.0: the words of the notices for an answer that was not read whole, by the reason `ProbeResult.tools_partial` holds
+UNREAD_REASONS = {
+    "too_large": "its answer was larger than the probe reads (1 MiB)",
+    "not_received": "its answer did not arrive whole within the probe's size and time limits",
+}
+CAPABILITIES_UNREAD = ("the server's answer to initialize was not read (it was larger than 1 MiB, or it did not arrive whole "
+                       "within the probe's limits), so its prompts, resources and instructions were not checked")
+
+
+def unread_notices(report: ProbeReport) -> list[Notice]:
+    """1.40.0: the notices `probe_list_incomplete` of a probed server whose tool list, or whose answer to `initialize`, did not
+    arrive whole. A tool list read in part (a later page failed) says so; one that came to nothing says no tool was checked.
+    Shown in every output, and never an error: the server decides how much it sends (README "Limits")."""
+    found: list[Notice] = []
+    if report.tools_partial in UNREAD_REASONS:
+        reason = UNREAD_REASONS[report.tools_partial]
+        if report.tools:
+            text = (f"the server's tools were read only in part: {reason}. The tools after it were not checked, and SW-MCP-001 "
+                    "stays high")
+        else:
+            text = f"the server's tools were not read: {reason}. No tool was checked, and SW-MCP-001 stays high"
+        found.append(Notice("probe_list_incomplete", report.item, text))
+    if report.capabilities_unread in UNREAD_REASONS:
+        found.append(Notice("probe_list_incomplete", report.item, CAPABILITIES_UNREAD))
+    return found
 
 
 @dataclass
@@ -280,6 +307,7 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
             if report.status == "skipped":
                 reason = f"{report.skip_reason}: {refusals[report.item]}" if report.item in refusals else report.skip_reason
                 notices.append(Notice("probe_skipped", report.item, f"not probed ({reason})"))
+            notices.extend(unread_notices(report))
             for name in report.incomplete_lists:
                 notices.append(Notice("probe_list_incomplete", report.item,
                                       f"the server's {name.replace('_', ' ')} were not read whole (the probe reads at most "

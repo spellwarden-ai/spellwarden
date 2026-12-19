@@ -1,0 +1,251 @@
+"""Engine 1.40.0: the probe says when a server's answer did not arrive whole. A tool list over the size limit, a stream that never
+sends the answering event and a body cut by the deadline each leave SW-MCP-001 high with a notice, never a silent pass and never an
+error. Pure: the fetcher is the fake, which reads a stream the way the real fetcher does."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from fake_net import FakeFetcher
+
+from spellwarden_scan import ProbeResult, RuleSet
+from spellwarden_cli import analysis_items, net, probing
+from spellwarden_cli import probe as probe_module
+from spellwarden_cli.net import FetchError
+from spellwarden_cli.probe import probe
+
+RULES = RuleSet.baseline()
+ENDPOINT = "https://s00.example/mcp"
+NOW = "2026-12-19T10:00:00Z"
+JSON_HEAD = {"Content-Type": "application/json"}
+STREAM_HEAD = {"Content-Type": "text/event-stream"}
+HUGE = b"x" * (net.JSON_MAX + 1)
+DEADLINE = FetchError("fetch_failed", "deadline")
+TOOL = {"name": "query", "description": "Runs a query."}
+NOTE = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}
+
+
+def rpc(result: dict, request_id: int) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def event(data: dict) -> bytes:
+    return f"event: message\ndata: {json.dumps(data)}\n\n".encode()
+
+
+def server(*, discover: dict | None = None, **routes) -> FakeFetcher:
+    """A server whose `server/discover` answers with `discover` (default: tools declared) and whose other methods are the
+    `routes` (`tools_list=dict(...)` is the arguments of `FakeFetcher.add` for `tools/list`)."""
+    fetcher = FakeFetcher()
+    fetcher.add("POST", ENDPOINT, headers=JSON_HEAD,
+                body=rpc(discover or {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}, 1))
+    for name, arguments in routes.items():
+        fetcher.add("POST", f"{ENDPOINT}#{name.replace('_', '/', 1) if name.count('_') == 1 else name}", **arguments)
+    return fetcher
+
+
+def run(fetcher: FakeFetcher) -> ProbeResult:
+    return probe(fetcher, ENDPOINT, release="test-release", now_iso=NOW)
+
+
+def phase(fetcher: FakeFetcher):
+    notices: list = []
+    reports, findings = probing.run_phase(
+        [probing.ProbeTarget(".mcp.json#s00", ".mcp.json", 2, ENDPOINT)], RULES, fetcher_factory=lambda: fetcher, now_iso=NOW,
+        notices=notices)
+    return reports[0], [(f.finding.rule_id, f.finding.severity) for f in findings], notices
+
+
+def listed(notices: list) -> list[str]:
+    return [notice.message for notice in notices if notice.code == "probe_list_incomplete"]
+
+
+TOOLS_NOT_READ = ("the server's tools were not read: its answer was larger than the probe reads (1 MiB). No tool was checked, and "
+                  "SW-MCP-001 stays high")
+TOOLS_NOT_RECEIVED = ("the server's tools were not read: its answer did not arrive whole within the probe's size and time limits. "
+                      "No tool was checked, and SW-MCP-001 stays high")
+
+
+# --- T-1, T-2: an answer over the limit, or cut by the deadline --------------------------------------------------------------
+
+def test_a_tool_list_over_the_size_limit_keeps_sw_mcp_001_high_with_a_notice_and_no_error():
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=HUGE))
+    report, findings, notices = phase(fetcher)
+    assert report.status == "probed" and ("SW-MCP-001", "high") in findings
+    assert (report.tools_partial, report.result is not None, "tools" in report.not_read) == ("too_large", True, True)
+    assert listed(notices) == [TOOLS_NOT_READ]
+    result = run(fetcher)
+    assert (result.error, result.reachable, result.unauthenticated_status, result.tools, result.tools_complete,
+            result.tools_source, result.tools_partial) == (None, True, 200, (), False, "probe", "too_large")
+
+
+def test_a_tool_list_whose_body_stalls_until_the_deadline_is_not_received():
+    for answer in (dict(headers=JSON_HEAD, body=b"", fail="deadline"),
+                   dict(headers=STREAM_HEAD, reads=[b": keep-alive\n\n", DEADLINE])):
+        report, findings, notices = phase(server(tools_list=answer))
+        assert ("SW-MCP-001", "high") in findings and report.tools_partial == "not_received"
+        assert listed(notices) == [TOOLS_NOT_RECEIVED]
+
+
+def test_the_same_answer_with_status_401_is_the_sign_in_handling_of_a_read_401():
+    fetcher = server(tools_list=dict(status=401, headers={**JSON_HEAD, "WWW-Authenticate": 'Bearer realm="x"'}, body=HUGE))
+    result = run(fetcher)
+    assert (result.unauthenticated_status, result.tools_partial, result.tools_source, result.error) == (401, None, None, None)
+    assert result.www_authenticate == 'Bearer realm="x"'
+    report, findings, notices = phase(fetcher)
+    assert ("SW-MCP-001", "high") not in findings and not [m for m in listed(notices) if "tools" in m]
+
+
+# --- T-3, T-4: streams ---------------------------------------------------------------------------------------------------------
+
+def whole(request_id: int = 2) -> bytes:
+    return event(rpc({"tools": [TOOL]}, request_id))
+
+
+@pytest.mark.parametrize("reads", [
+    [whole()],
+    [b"id: 1\ndata:\n\n", whole()],
+    [event(NOTE), whole()],
+    [b": keep-alive\n\n", whole()],
+    ["".join(f"data: {line}\n" for line in json.dumps(rpc({"tools": [TOOL]}, 2), indent=1).splitlines()).encode() + b"\n"],
+    [whole()[:25], whole()[25:]],
+], ids=["alone", "priming", "notification", "comment", "several-data-lines", "split"])
+def test_a_streamed_tool_list_gives_the_same_findings_as_the_answer_sent_alone(reads):
+    plain = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 2)))
+    streamed = server(tools_list=dict(headers=STREAM_HEAD, reads=reads))
+    assert phase(streamed)[1] == phase(plain)[1]
+    result = run(streamed)
+    assert [tool.name for tool in result.tools] == ["query"] and result.tools_partial is None
+
+
+def test_a_streamed_initialize_answer_gives_the_capabilities_and_the_lists_are_read():
+    initialize = rpc({"protocolVersion": "2025-11-25", "capabilities": {"prompts": {}}, "instructions": "Be brief."}, 2)
+    fetcher = FakeFetcher()
+    fetcher.add("POST", ENDPOINT, status=404)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=STREAM_HEAD, reads=[b"id: 1\ndata:\n\n", event(NOTE), event(initialize)])
+    fetcher.add("POST", f"{ENDPOINT}#tools/list", headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 4))
+    fetcher.add("POST", f"{ENDPOINT}#prompts/list", headers=JSON_HEAD, body=rpc({"prompts": [{"name": "greet"}]}, 5))
+    result = run(fetcher)
+    assert result.capabilities == {"prompts": {}} and result.instructions == "Be brief." and result.capabilities_unread is None
+    assert [prompt.name for prompt in result.prompts] == ["greet"] and result.lists_read == ("prompts",)
+
+
+def test_a_first_event_with_a_result_is_the_answer_whatever_its_id_as_on_1_39_0():
+    other = event(rpc({"tools": [TOOL]}, 99))
+    result = run(server(tools_list=dict(headers=STREAM_HEAD, reads=[other, whole()])))
+    assert [tool.name for tool in result.tools] == ["query"]
+
+
+# --- T-5, T-6c: a stream without the answer -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("reads", [
+    [b"id: 1\ndata:\n\n"],                              # closes after a priming event and expects Last-Event-ID
+    [b": a\n\n", b": b\n\n"],                           # ends with comments only
+    [b": a\n\n", DEADLINE],                             # stalls until the deadline
+    [b": " + b"k" * 600_000 + b"\n", b": " + b"k" * 600_000 + b"\n"],  # reaches the size limit
+    [event(NOTE), event(rpc({"tools": [TOOL]}, 5))],   # an answer under another id, after a first event with no result
+], ids=["priming", "comments", "deadline", "limit", "other-id"])
+def test_a_stream_that_never_sends_the_answering_event_is_not_received(reads):
+    fetcher = server(tools_list=dict(headers=STREAM_HEAD, reads=reads))
+    report, findings, notices = phase(fetcher)
+    assert report.tools_partial == "not_received" and ("SW-MCP-001", "high") in findings
+    assert listed(notices) == [TOOLS_NOT_RECEIVED] and "tools" in report.not_read
+
+
+def test_a_server_that_only_sends_keep_alive_comments_gets_no_more_requests_than_before_and_no_error():
+    fetcher = FakeFetcher()
+    fetcher.add("POST", ENDPOINT, headers=STREAM_HEAD, reads=[b": keep-alive\n\n", DEADLINE])
+    report, findings, notices = phase(fetcher)
+    posts = [r for r in fetcher.requests if r["method"] == "POST"]
+    assert len(posts) <= probe_module.MAX_REQUESTS and report.status == "probed" and ("SW-MCP-001", "high") in findings
+    assert report.tools_partial == "not_received" and report.capabilities_unread == "not_received"
+    assert TOOLS_NOT_RECEIVED in listed(notices) and probing.CAPABILITIES_UNREAD in listed(notices)
+    assert run(fetcher).error is None
+
+
+# --- T-6b: the session of an answer that was not read -----------------------------------------------------------------------------
+
+def test_the_session_id_of_an_answer_over_the_limit_is_kept_and_sent_on_the_next_request():
+    session = {"Mcp-Session-Id": "sess-1"}
+    fetcher = FakeFetcher()
+    fetcher.add("POST", ENDPOINT, status=404)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers={**JSON_HEAD, **session}, body=HUGE)
+    fetcher.add("POST", f"{ENDPOINT}#tools/list", headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 3))
+    result = run(fetcher)
+    assert result.session_id_seen is True and result.capabilities_unread == "too_large"
+    tools_request = next(r for r in fetcher.requests if r["body"].get("method") == "tools/list")
+    assert tools_request["headers"]["Mcp-Session-Id"] == "sess-1"
+    other = server(tools_list=dict(headers={**JSON_HEAD, **session}, body=HUGE))
+    assert run(other).session_id_seen is True
+    assert ("SW-MCP-006" in {rule for rule, _ in phase(other)[1]}) is True
+
+
+# --- T-7, T-8a: the other lists and the capabilities --------------------------------------------------------------------------------
+
+def test_a_first_page_over_the_limit_puts_the_list_in_lists_read_not_complete_and_the_notice_names_it():
+    fetcher = server(discover={"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}, "prompts": {}, "resources": {}}},
+                     tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 2)),
+                     prompts_list=dict(headers=JSON_HEAD, body=HUGE),
+                     resources_list=dict(headers=JSON_HEAD, body=rpc({"resources": [{"uri": "file:///a", "name": "a"}]}, 4)))
+    result = run(fetcher)
+    assert result.lists_read == ("prompts", "resources") and result.prompts == () and result.prompts_complete is False
+    assert result.resources_complete is True
+    report, _, notices = phase(fetcher)
+    assert report.incomplete_lists == ("prompts",)
+    assert [m for m in listed(notices) if "prompts" in m] and not [m for m in listed(notices) if "resources" in m]
+
+
+@pytest.mark.parametrize("kind", ["tools", "prompts", "resources"])
+@pytest.mark.parametrize("answer", [dict(headers=JSON_HEAD, body=HUGE), dict(headers=JSON_HEAD, body=b"", fail="deadline"),
+                                    dict(headers=STREAM_HEAD, reads=[b": ka\n\n", DEADLINE]), dict(status=500)],
+                         ids=["too-large", "cut", "no-answer", "status-500"])
+def test_a_list_that_was_not_read_is_always_named_to_the_model_assisted_analyzer(kind, answer):
+    """By `ProbeReport.not_read`, or by the `read_in_part` the analyzer makes of a kind that is not complete: never by neither."""
+    routes = {"tools_list": dict(headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 2)),
+              "prompts_list": dict(headers=JSON_HEAD, body=rpc({"prompts": [{"name": "greet"}]}, 3)),
+              "resources_list": dict(headers=JSON_HEAD, body=rpc({"resources": [{"uri": "file:///a", "name": "a"}]}, 4)),
+              f"{kind}_list": answer}
+    discover = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}, "prompts": {}, "resources": {}}}
+    item = analysis_items._server_of(phase(server(discover=discover, **routes))[0], ".mcp.json", 2)
+    assert kind in {*item.extra.get("not_read", ()), *item.extra.get("read_in_part", ())}
+
+
+@pytest.mark.parametrize("answer, reason", [(dict(headers=JSON_HEAD, body=HUGE), "too_large"),
+                                            (dict(headers=STREAM_HEAD, reads=[b": ka\n\n", DEADLINE]), "not_received")])
+def test_an_initialize_answer_that_was_not_read_is_shown_and_changes_no_finding(answer, reason):
+    def build(initialize: dict) -> FakeFetcher:
+        fetcher = FakeFetcher()
+        fetcher.add("POST", ENDPOINT, status=404)
+        fetcher.add("POST", f"{ENDPOINT}#initialize", **initialize)
+        fetcher.add("POST", f"{ENDPOINT}#tools/list", headers=JSON_HEAD, body=rpc({"tools": [TOOL]}, 4))
+        return fetcher
+
+    unread = build(answer)
+    result = run(unread)
+    assert (result.capabilities_unread, result.capabilities, result.lists_read) == (reason, {}, ())
+    assert ProbeResult.from_dict(result.to_dict()) == result
+    report, findings, notices = phase(unread)
+    assert report.capabilities_unread == reason and probing.CAPABILITIES_UNREAD in listed(notices)
+    assert findings == phase(build(dict(status=404)))[1]  # what 1.39.0 made of it: an answer that gave no result
+
+
+def test_a_later_page_that_is_not_read_whole_ends_the_list_read_in_part_with_the_tools_read_still_judged():
+    def build() -> FakeFetcher:
+        fetcher = server(tools_list=dict(headers=JSON_HEAD, queue=True, body=rpc({"tools": [TOOL], "nextCursor": "p2"}, 2)))
+        fetcher.add("POST", f"{ENDPOINT}#tools/list", headers=JSON_HEAD, body=HUGE, queue=True)
+        return fetcher
+
+    result = run(build())
+    assert [tool.name for tool in result.tools] == ["query"] and result.tools_partial == "too_large"
+    assert result.tools_complete is False
+    report, findings, notices = phase(build())
+    assert ("SW-MCP-001", "high") in findings
+    assert listed(notices) == ["the server's tools were read only in part: its answer was larger than the probe reads (1 MiB). "
+                               "The tools after it were not checked, and SW-MCP-001 stays high"]
+
+
+def test_the_two_new_fields_survive_to_dict_and_from_dict_and_are_left_out_when_none():
+    plain = ProbeResult(endpoint=ENDPOINT, reachable=True)
+    assert "tools_partial" not in plain.to_dict() and "capabilities_unread" not in plain.to_dict()
+    both = ProbeResult(endpoint=ENDPOINT, reachable=True, tools_partial="too_large", capabilities_unread="not_received")
+    assert both.to_dict()["tools_partial"] == "too_large" and ProbeResult.from_dict(both.to_dict()) == both
