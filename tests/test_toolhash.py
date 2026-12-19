@@ -312,6 +312,19 @@ def test_an_approved_name_stays_in_the_joined_list_however_many_new_names_a_serv
     assert len(joined.kinds["tools"].items) <= toolhash.CARRIED_MAX
 
 
+def test_many_entries_under_one_approved_name_stay_bounded_and_the_change_stays_found():
+    approved = listing(tools=[ToolInfo("pay", "Pays.")], lists=())
+    joined, baseline = approved, toolhash.Baseline(kinds=approved.kind_hashes(), listing=approved, approved_at=None)
+    for number in range(8):
+        tools = [ToolInfo("pay", f"Variant {number}-{index}.") for index in range(200)]
+        now = toolhash.listing_of(probe(tools=tools, tools_complete=False, lists=()))
+        joined = toolhash.carry(now, joined, approved=approved)
+        assert len(joined.kinds["tools"].items) <= toolhash.CARRIED_MAX
+    harmless = toolhash.listing_of(probe(tools=[ToolInfo("pay", "Pays.")], tools_complete=False, lists=()))
+    joined = toolhash.carry(harmless, joined, approved=approved)  # the approved entry alone, with an unread page behind it
+    assert [change.key for change in toolhash.diff(baseline, joined).changes] == ["tool:pay"]
+
+
 def test_the_second_entry_of_a_name_stays_until_a_whole_list_no_longer_holds_it():
     twice = listing(tools=[ToolInfo("pay", "Pays."), ToolInfo("pay", "Sends it on.")], lists=())
     once = [ToolInfo("pay", "Pays.")]

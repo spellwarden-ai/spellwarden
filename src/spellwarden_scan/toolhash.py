@@ -513,7 +513,7 @@ def carry(current: ToolListing | None, previous: ToolListing, *, approved: ToolL
     keys, is never complete, and holds at most CARRIED_MAX entries, those of `current` first. So neither an answer larger than the
     probe reads nor one harmless entry with an unread page behind it takes an earlier change out of the comparison. Of a name
     `previous` held more than once, every entry stays that `current` does not hold as it was. With `approved`, the list a person
-    approved, the entries under its names stay whatever the limit: new names never push one of them out."""
+    approved, one entry of each of its names stays whatever the limit, a changed one first: new names never push it out."""
     merged = dict(previous.kinds)
     for kind, now in (current.kinds if current is not None else {}).items():
         before = previous.kinds.get(kind)
@@ -524,9 +524,14 @@ def carry(current: ToolListing | None, previous: ToolListing, *, approved: ToolL
                     if item.key not in keys or (times[item.key] > 1 and (item.key, item.hash) not in pairs)]
             wanted = approved.kinds.get(kind) if approved is not None else None
             names = {item.key for item in wanted.items} if wanted is not None else set()
-            room = max(0, CARRIED_MAX - len(now.items) - sum(item.key in names for item in kept))
-            others = [item for item in kept if item.key not in names][:room]
-            now = _kind((*now.items, *(item for item in kept if item.key in names), *others), complete=False)
+            known = {(item.key, item.hash) for item in wanted.items} if wanted is not None else set()
+            first: dict[str, ListedItem] = {}  # one entry for each approved name, a changed one before an approved one
+            for item in kept:
+                if item.key in names and (item.key not in first or (item.key, first[item.key].hash) in known):
+                    first[item.key] = item
+            rest = [item for item in kept if first.get(item.key) is not item]
+            room = max(0, CARRIED_MAX - len(now.items) - len(first))
+            now = _kind((*now.items, *first.values(), *rest[:room]), complete=False)
         merged[kind] = now
     return _listing(merged)
 
