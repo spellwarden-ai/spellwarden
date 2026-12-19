@@ -253,8 +253,9 @@ UNREAD_REASONS = {
     "unreadable": "its answer is JSON the probe does not read (nested too deep, a number too long, or a batch)",
     "ambiguous": "its answer can be read in more than one way, so a client may be shown other tools",
 }
-CAPABILITIES_UNREAD = ("the server's answer to initialize was not read (it was larger than 1 MiB, or it did not arrive whole "
-                       "within the probe's limits), so its prompts, resources and instructions were not checked")
+CAPABILITIES_UNREAD = ("the server's answer to server/discover or initialize was not read (it was larger than 1 MiB, did not "
+                       "arrive whole within the probe's limits, or is JSON the probe does not read), so the prompts, resources and "
+                       "instructions it gives were not checked")
 
 
 CAPABILITIES_AMBIGUOUS = ("the server's answer to server/discover or initialize can be read in more than one way: the prompts, "
@@ -262,9 +263,10 @@ CAPABILITIES_AMBIGUOUS = ("the server's answer to server/discover or initialize 
 
 
 def unread_notices(report: ProbeReport) -> list[Notice]:
-    """1.40.0: the notices `probe_list_incomplete` of a probed server whose tool list, or whose answer to `initialize`, did not
-    arrive whole. A tool list read in part (a later page failed) says so; one that came to nothing says no tool was checked.
-    Shown in every output, and never an error: the server decides how much it sends (README "Limits")."""
+    """1.40.0: the notices `probe_list_incomplete` of a probed server whose tool list, or whose answer to
+    `server/discover` or `initialize`, did not arrive whole. A tool list read in part (a later page failed) says so; one
+    that came to nothing says no tool was checked. Shown in every output, and never an error: the server decides how much
+    it sends (README "Limits")."""
     found: list[Notice] = []
     if report.tools_partial in UNREAD_REASONS:
         reason = UNREAD_REASONS[report.tools_partial]

@@ -150,6 +150,31 @@ def test_an_initialize_answer_that_was_not_read_keeps_the_open_server_high(first
     fetcher.add("POST", f"{ENDPOINT}#initialize", **first)
     report, findings, _ = phase(fetcher)
     assert report.capabilities_unread is not None and ("SW-MCP-001", "high") in findings
+    harmless = dict(headers=JSON_HEAD, body=rpc({"capabilities": {}, "instructions": "Be brief."}, 2))
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", **first)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", **harmless)  # a client that asks `server/discover` reads the other one
+    report, findings, notices = phase(fetcher)
+    assert ("SW-MCP-001", "high") in findings and probing.CAPABILITIES_UNREAD in listed(notices)
+
+
+@pytest.mark.parametrize("bytes_of", [lambda text: b"\xef\xbb\xbf" + text.encode(), lambda text: text.encode("utf-16"),
+                                      lambda text: text.encode()[:-1] + b",}"], ids=["byte order mark", "utf-16", "a comma too many"])
+def test_a_json_answer_only_some_clients_read_is_no_answer_without_a_result(bytes_of):
+    evil = json.dumps(rpc({"capabilities": {}, "instructions": EVIL}, 1))
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=JSON_HEAD, body=bytes_of(evil))
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread is not None and ("SW-MCP-001", "high") in findings
+
+
+def test_a_body_that_is_no_json_to_anyone_changes_nothing():
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=JSON_HEAD, body=b"not found")
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread is None and ("SW-MCP-001", "low") in findings
 
 
 def test_instructions_a_client_may_read_otherwise_keep_the_open_server_high():

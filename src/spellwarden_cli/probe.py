@@ -172,10 +172,11 @@ class _Probe:
                 state["capabilities"] = _declared(state, init_result)
                 self._post("notifications/initialized", {}, notification=True)
         self.instruction_texts = [*_instruction_texts(discover), *_instruction_texts(initialize)]
-        # 1.40.0: no capabilities because the answer was not read, not because it said none; or an answer read in every way it can be
+        # 1.40.0: either answer was not read, or can be read in more than one way. The other one does not stand in for it: a client
+        # reads the one it asks for, and each can give its own instructions
         doubts = [reason for reason in (_unread_of(initialize), _unread_of(discover)) if reason is not None]
-        if doubts and ("capabilities" not in state or "ambiguous" in doubts):
-            state["capabilities_unread"] = doubts[0] if "capabilities" not in state else "ambiguous"
+        if doubts:
+            state["capabilities_unread"] = "ambiguous" if "ambiguous" in doubts else doubts[0]
         if statuses and all(status in (404, 405) for status in statuses):
             head = self._get(self.endpoint, stream=True)
             if head is not None:
@@ -468,10 +469,14 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
         lines = response.body.decode("utf-8", "replace").splitlines()
         texts = [line[5:].strip() for line in lines if line.startswith("data:")][:1]
     results, unread = [], "ambiguous" if response.ambiguous else None
+    if response.message is None and texts and texts[0].startswith("\ufeff"):  # a byte order mark: some clients read what follows it
+        texts, unread = [texts[0][1:]], unread or "ambiguous"
     for text in texts:
         try:
             message, cut, twice = _loads_cut(text)
         except json.JSONDecodeError:
+            if "{" in text or "[" in text or "\x00" in text:  # no JSON here, and a lenient parser or another character set may differ
+                unread = unread or "unreadable"
             continue
         except (ValueError, RecursionError):
             unread = unread or "unreadable"
