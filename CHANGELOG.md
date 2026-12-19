@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.40.0 (2026-12-19)
+
+1.40.0 makes the probe read what a server streams to the end of its answer, shows what it could not read, closes six gaps in the masking of credentials, gives an IPv6 address one identity, lets a connected upload name the preset the check ran under, and publishes which rules grade their severity. The rules version is 2026.12.19.
+
+### Probe
+
+- A server that answers a request with an event stream (`text/event-stream`) is read up to the event that answers it: the first event whose data is a JSON-RPC result or error with the request's id. A priming event, a notification or a ping before it no longer ends the read with no answer. As in 1.39.0, the first `data:` line is still the answer when it holds a result, whatever its id, so every server that was read well is read as before.
+- An answer the probe cannot read whole is shown and never judged as no answer. A list or an `initialize` answer over 1 MiB, or one that does not arrive within the probe's size and time limits, gives the notice `probe_list_incomplete`: the server's tools (or capabilities) were not read, no tool of an unread list is checked, and SW-MCP-001 stays high. The probe result has two new members for it, `tools_partial` and `capabilities_unread`, written only when set. Like every limit on what a remote server sends, it is no error and never ends the scan with exit code 2.
+- What a project can see: an open server whose tool list is over 1 MiB, or does not arrive whole, now gives SW-MCP-001 at high and the notice, where 1.39.0 gave neither; a server whose stream opens with a priming event, a notification or a ping, or whose answer is one event of several `data:` lines, gives the findings on its tools, where 1.39.0 read none. So a project can fail `--fail-on` on content 1.39.0 did not report.
+- `FetchError` carries the `status` and `headers` of the response that was cut, when there was one.
+
+### Masking of credentials
+
+- `Bearer` and `Basic` followed by `+` or a percent escape in place of a space are masked (`Bearer%20<token>`, `Basic+<token>`), and so is a token that holds percent escapes. The separator is kept as written.
+- A secret-like name followed by up to eight closing characters before its sign is masked as it is after the bare name: `{token}=`, `params[token]=`, `config["password"] = `.
+- A credential in a path segment of a CycloneDX address is masked whole when its decoded value holds a line feed.
+- Still not masked when the value is short (a run of 20 or more characters that holds a letter and a digit is cut as before): `Bearer:<token>`, `Bearer=<token>`, `Bearer&nbsp;<token>`, `Bearer\u0020<token>`, `Bearer "<token>"`, `token%3D<value>`, `/x%0Akey=<value>/` and `/key%0A=<value>/`. The README's Limits section lists them.
+
+### Hosts
+
+- A bracketed host is a plain IPv6 address or no host. `https://[abc:]/mcp` and an address with a zone (`[::1%25eth0]`) get no server identity, no trace address and no agent-card address, and a CycloneDX address keeps the text of a plain address as written. The identity of a plain address is written from its 16 bytes, in lower case, with the leftmost longest run of zero groups as `::`, so it is the same on every Python version, and `::ffff:1.2.3.4` is `::ffff:102:304` everywhere. An agent card at a bracketed host that is no plain IPv6 address, such as `http://[abc:]/`, now gives SW-A2A-001 (medium) beside the findings it had, so it too can fail `--fail-on`.
+- For a remote MCP server whose address is an IPv6 address in brackets, such as `https://[2001:db8::1]/mcp`: its identity changed, once, because the host is now written in brackets. The private registry admits it only when the scanner and Spellwarden's service are both on the new form, so a scanner older than 1.40.0 reports it as not admitted (SW-REG-002) once the service has moved: move the scanner to 1.40.0. After the change, a baseline entry or an acceptance of SW-REG-002 on such a server no longer matches and has to be written again. A server at `[abc:]` or at an address with a zone cannot be identified and is SW-REG-003 (high) in place of SW-REG-002 (high). Nothing changes for a server with a name or an IPv4 address.
+
+### Connected upload
+
+- The upload names the preset the check ran under: the report gains an optional `preset` block, `{name, source, changed, off, exit_code}`, with the exit code the run gave under the preset. Every finding is still sent at its rule's own severity and the body is otherwise as before. The report written to a file and printed is as before.
+- The notice `preset` says it: the upload carries every finding at the rule's own severity and names this preset.
+- The engine publishes `GRADED_SEVERITIES`, the baseline rules whose severity depends on what was found and the severities each can give: SW-SKL-002, SW-SKL-041, SW-SKL-042, SW-CFG-009, SW-MCP-001, SW-MCP-011, SW-MCP-012 and SW-DEP-001. Every other baseline rule gives its default severity only.
+- A check answer may give a server the reason `unreachable` for not being admitted (Spellwarden's latest scan of it could not reach it). The item in the report's registry block carries `not_admitted_reason`, and one notice, `registry_server_unreachable`, names up to three such servers and says what to do. The SW-REG-002 finding is the one it was.
+
 ## 1.39.0 (2026-12-18)
 
 SW-SKL-009 reports a quoted scoped npm name with no version as an unpinned install: `npm install "@scope/pkg"`, `npm install '@scope/pkg'` and `npm i -g "@scope/cli"`. 1.37.0 and 1.38.1 skipped them, because the quote hid the `@` that marks a scoped name and the `/` in it read as a path. A pinned name (`"@scope/pkg@1.2.3"`), a local path and a URL stay unreported. `npm add`, `yarn add` and `pnpm add` are read the same way. The quoted name is read only on a line that 1.38.1 leaves unreported, and such findings are counted apart from the others, so every line 1.38.1 reports keeps its finding. Its line and fingerprint stay too, with one exception: when 1.38.1 found such a line only in a decoded reading (an install hidden in base64 on the same line), 1.39.0 finds it in the line as written and quotes that in the evidence, and on a continued shell line (one ending in `\` or `&&`) the fingerprint then covers the joined command, so a baseline written with 1.38.1 no longer accepts that finding and it shows as new. The quoted name is read only where the quoted token stands alone between spaces: followed by `;`, `)` or `>`, or inside a quoted command string (`sh -c '...'`, `os.system('...')`, `execSync('...')`), it stays unreported, as in 1.37.0, though the unquoted forms are reported. One new finding can still take a place under the per-rule cap of 100 or the overall cap of 500 findings, as any new finding does, with the usual `findings_truncated` notice; with a baseline and a preset that shows SW-SKL-009 below the `--fail-on` threshold (`low-noise`), a skill at the overall cap can then pass a run that 1.38.1 failed. No rule is added, and no report field, notice or exit code changes.

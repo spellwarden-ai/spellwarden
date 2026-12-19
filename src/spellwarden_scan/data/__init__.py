@@ -4,7 +4,7 @@ ADVISORIES_JSON = r"""{
   "advisories": [],
   "generated": "2026-12-17T00:00:00Z",
   "licence": "CC-BY-4.0",
-  "rules_version": "2026.12.13",
+  "rules_version": "2026.12.19",
   "schema": 1
 }
 """
