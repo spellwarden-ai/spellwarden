@@ -729,3 +729,18 @@ def normalised(body: dict) -> dict:
     text_ = re.sub(r'"as_of": "[0-9-]+"', '"as_of": "<date>"', text_)
     text_ = re.sub(r'"(scanner_version|rules_version)": "[^"]+"', r'"\1": "<version>"', text_)
     return json.loads(text_)
+
+
+def test_the_preset_counts_of_an_upload_stay_inside_the_table():
+    """A repository can hold more findings than the table's 10,000 (500 a skill); the upload's counts are cut, the report's are not."""
+    from types import SimpleNamespace
+
+    applied = SimpleNamespace(preset={"name": "strict", "source": "flag", "changed": 10_500, "off": 10_001}, exit_code=lambda: 1)
+    block = connected.preset_block(applied)
+    assert (block["changed"], block["off"], block["exit_code"]) == (10_000, 10_000, 1)
+    assert applied.preset["changed"] == 10_500
+    body = json.loads((FIXTURES / "upload-1.2.0.json").read_text(encoding="utf-8"))
+    body["report"]["preset"] = block
+    assert validate_fields(body) == []
+    rows = {entry["path"]: entry for entry in fields_table()}
+    assert {rows["report.preset.changed"]["max"], rows["report.preset.off"]["max"]} == {connected.PRESET_COUNT_MAX}

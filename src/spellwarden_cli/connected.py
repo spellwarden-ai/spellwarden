@@ -1160,12 +1160,19 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     return report, dropped, cut
 
 
+PRESET_COUNT_MAX = 10_000  # the rows of `report.preset.changed` and `report.preset.off` in the shared field table
+
+
 def preset_block(applied: Report) -> dict | None:
     """1.40.0: the upload's `preset` block, `{name, source, changed, off, exit_code}`: the block the written report carries
     (`presets.apply`) and the exit code the run ends with under the preset (`applied.exit_code()`), which the report's own
-    `exit_code` does not say because the upload carries the rules' one. None when no preset applied."""
+    `exit_code` does not say because the upload carries the rules' one. The two counts are cut at PRESET_COUNT_MAX: the caps on
+    findings hold per item, so a large repository can count more. None when no preset applied."""
     block = applied.preset
-    return None if block is None else {**block, "exit_code": applied.exit_code()}
+    if block is None:
+        return None
+    counts = {name: min(block[name], PRESET_COUNT_MAX) for name in ("changed", "off")}
+    return {**block, **counts, "exit_code": applied.exit_code()}
 
 
 def _upload_failure(error: ApiError) -> dict:
