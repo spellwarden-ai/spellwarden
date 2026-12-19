@@ -64,7 +64,7 @@ def auth_mode_of(probe: ProbeResult) -> str:
     if probe.endpoint is None:
         return "unknown"
     status = probe.unauthenticated_status
-    if status == 200:
+    if status == 200 or (status is not None and 200 < status < 300 and probe.tools_partial is not None):  # 1.40.0: another 2xx
         return "none"
     if status not in (401, 403):
         return "unknown"

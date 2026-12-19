@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from spellwarden_scan import ProbeResult
+
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = json.loads((ROOT / "tests" / "golden" / "1.39.0" / "digests.json").read_text(encoding="utf-8"))
 
@@ -34,7 +36,15 @@ def test_every_finding_of_every_fixture_is_1_39_0s():
 
 
 @pytest.mark.parametrize("name", sorted(GOLDEN["probes"]))
-def test_every_recorded_exchange_gives_the_result_and_the_requests_of_1_39_0(name):
+def test_every_recorded_exchange_gives_the_result_and_the_requests_of_1_39_0(name, monkeypatch):
+    if name == "probe_redirect":  # 1.40.0 says that the answers were redirects; nothing else of the result differs
+        whole = ProbeResult.to_dict
+
+        def before(self):
+            return {name: value for name, value in whole(self).items()
+                    if (name, value) not in (("tools_partial", "redirected"), ("capabilities_unread", "redirected"))}
+
+        monkeypatch.setattr(ProbeResult, "to_dict", before)
     assert RECORDER.probe_digests()[name] == GOLDEN["probes"][name]
 
 

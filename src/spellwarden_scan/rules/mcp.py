@@ -876,7 +876,7 @@ def mcp_001_severity(probe: ProbeResult) -> str:
 def _mcp_001(probe: ProbeResult) -> Iterator[Finding]:
     # The evidence text is that of 1.8: the fingerprint, and so a baseline entry or an accepted finding, is unchanged.
     if _probeable(probe) and auth_mode_of(probe) == "none":
-        yield _finding("SW-MCP-001", mcp_001_severity(probe), probe, f"tools/list answered 200 with {len(probe.tools)} tools")
+        yield _finding("SW-MCP-001", mcp_001_severity(probe), probe, f"tools/list answered {probe.unauthenticated_status} with {len(probe.tools)} tools")
 
 
 def _mcp_002(probe: ProbeResult) -> Iterator[Finding]:

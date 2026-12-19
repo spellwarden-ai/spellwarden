@@ -359,9 +359,10 @@ class ProbeResult(_Model):
     # 1.40.0: why the probe holds no (or only part of the) tool list although the server answered with status 200:
     # `too_large` (a plain JSON answer over the size limit), `not_received` (the answer did not arrive whole: a stream that
     # ended, reached the limit or the deadline before the answering event, or a body cut by the deadline or a lost
-    # connection), `unreadable` (JSON the probe does not read: nested too deep, a number too long, a batch) or `ambiguous`
-    # (a stream clients may read in more than one way: `tools` holds what every reading gave). Left out of `to_dict` when
-    # None, so a probe of a server that answered whole serialises as before.
+    # connection), `unreadable` (a form the probe does not read: JSON nested too deep, a number too long, a batch, a compression),
+    # `ambiguous` (an answer clients may read in more than one way, or a stream that did not end: `tools` holds what every reading
+    # gave), `other_status` (a 2xx other than 200) or `redirected` (a redirect, which the probe does not follow). Left out of
+    # `to_dict` when None, so a probe of a server that answered whole serialises as before.
     tools_partial: str | None = None
     list_result_meta: dict | None = None
     capabilities: dict = field(default_factory=dict)
@@ -389,10 +390,8 @@ class ProbeResult(_Model):
     # not texts), so no rule changes; `spellwarden_scan.toolhash` treats such a list as read in part, because a change past
     # a cut is invisible to its hash. Left out of `to_dict` when empty.
     lists_cut: tuple[str, ...] = ()
-    # 1.40.0: why the probe holds no `capabilities`: the answer to `initialize` (or to `server/discover` of a server whose
-    # `initialize` gave nothing either) was not read whole, with the values of `tools_partial`; with `ambiguous` it does
-    # hold those of every reading. None otherwise, and then left out of `to_dict`; the server's prompts, resources and
-    # instructions were not asked for.
+    # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
+    # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
     capabilities_unread: str | None = None
     # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
     # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did

@@ -199,3 +199,8 @@ def test_a_token_that_swallows_the_end_of_an_address_leaves_nothing_for_a_second
     for text in ("x:.Bearer+NafTx6XMuaa/@", "see x:.Bearer%20abc/@ and y"):
         masked = mask_credentials(text)
         assert mask_credentials(masked) == masked and "NafTx6" not in masked
+
+
+def test_scheme_words_in_a_row_are_masked_in_one_pass():
+    once = mask_credentials("Basic+Bearer++ftp://x.exampleagY78PV'")
+    assert mask_credentials(once) == once

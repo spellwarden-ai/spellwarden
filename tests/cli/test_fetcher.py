@@ -266,9 +266,9 @@ def test_a_stream_head_never_asks_for_more_than_its_cap():
     assert len(response.body) == net.STREAM_HEAD_MAX and sum(asked) == net.STREAM_HEAD_MAX
 
 
-def test_an_event_stream_answer_stops_at_the_first_event_whatever_the_method():
-    """A POST answered with `text/event-stream` (a streamed JSON-RPC answer, spec 6.6 step 2) is read like a head:
-    `read1` for what arrived, stopped at the first blank line, never the blocking body read that would wait."""
+def test_an_event_stream_answer_is_read_to_its_end_or_the_grace_time():
+    """A POST answered with `text/event-stream` (a streamed JSON-RPC answer, spec 6.6 step 2) is read with
+    `read1`, what arrived, never the blocking body read that would wait. One left open after the answer is cut (1.40.0)."""
     first = b'event: message\ndata: {"jsonrpc": "2.0", "id": 1, "result": {}}\n\n'
 
     class OneEventThenOpen(ScriptedResponse):
@@ -278,12 +278,12 @@ def test_an_event_stream_answer_stops_at_the_first_event_whatever_the_method():
         def read1(self, amt=None):
             if self._chunks:
                 return self._chunks.pop(0)
-            raise AssertionError("a second read would block on the open stream")
+            raise TimeoutError("timed out")
 
     net_ = Net(answers={("mcp.example", "/mcp"): (200, {"Content-Type": "text/event-stream"}, [first])},
                response_class=OneEventThenOpen)
     response = net_.fetcher.post_json("https://mcp.example/mcp", {"jsonrpc": "2.0", "id": 1, "method": "server/discover"}, {})
-    assert response.status == 200 and response.body == first
+    assert response.status == 200 and response.body == first and response.ambiguous
 
 
 def test_a_streamed_answer_longer_than_a_stream_head_is_read_whole_up_to_its_first_event():
@@ -301,7 +301,7 @@ def test_a_streamed_answer_longer_than_a_stream_head_is_read_whole_up_to_its_fir
         def read1(self, amt=None):
             if self._chunks:
                 return self._chunks.pop(0)
-            raise AssertionError("a read past the first event would block on the open stream")
+            raise TimeoutError("timed out")
 
     pieces = [event[i:i + 1500] for i in range(0, len(event), 1500)]
     net_ = Net(answers={("mcp.example", "/mcp"): (200, {"Content-Type": "text/event-stream"}, pieces)}, response_class=LongEventThenOpen)

@@ -174,7 +174,7 @@ class _Probe:
         self.instruction_texts = [*_instruction_texts(discover), *_instruction_texts(initialize)]
         # 1.40.0: either answer was not read, or can be read in more than one way. The other one does not stand in for it: a client
         # reads the one it asks for, and each can give its own instructions
-        doubts = [reason for reason in (_unread_of(initialize), _unread_of(discover)) if reason is not None]
+        doubts = [reason for reason in (_unread_of(initialize), None if _silent(discover) else _unread_of(discover)) if reason is not None]
         if doubts:
             state["capabilities_unread"] = "ambiguous" if "ambiguous" in doubts else doubts[0]
         if statuses and all(status in (404, 405) for status in statuses):
@@ -190,12 +190,14 @@ class _Probe:
             _note_auth(state, listed)
             state["unauthenticated_status"] = listed.status
         if (unread := _unread_of(listed)) is not None:
-            # 1.40.0: status 200, and the answer did not arrive whole: an open server whose tools were not read. The list is
-            # recorded as read in part with no tool, so SW-MCP-001 fires (high) and the notice says the list was not read
-            self.first_pages_left = len(_LISTINGS)
-            state["tools_source"] = "probe"
-            state["tools_complete"] = False
             state["tools_partial"] = unread
+            if unread != "redirected":
+                # 1.40.0: status 200 (or another 2xx), and the answer was not read whole: an open server whose tools were not read.
+                # The list is recorded as read in part with no tool, so SW-MCP-001 fires (high) and the notice says so. Behind a
+                # redirect nobody knows yet whether the server asks for a sign-in: the notice alone
+                self.first_pages_left = len(_LISTINGS)
+                state["tools_source"] = "probe"
+                state["tools_complete"] = False
         if list_result is not None:
             if state.get("unauthenticated_status") not in (401, 403):  # only `_read_listings` can follow, one request a list
                 self.first_pages_left = len(_LISTINGS)
@@ -431,11 +433,22 @@ def _canonical(entry: object) -> str:
 
 
 def _unread_of(response) -> str | None:
-    """1.40.0: why a status-200 answer was not read whole (`too_large`, `not_received`, `unreadable` or `ambiguous`), None when it was or there
-    is none."""
-    if response is None or response.status != 200:
+    """1.40.0: why the answer to a request was not read whole, None when it was or there is none: `too_large`, `not_received`,
+    `unreadable` or `ambiguous` of a status-200 answer; `other_status` for another 2xx, which clients read as they read a 200; and
+    `redirected` for a redirect, which they follow and the probe does not (it sends a request to the configured address alone)."""
+    if response is None:
         return None
+    if response.status != 200:
+        if 200 < response.status < 300:
+            return "other_status"
+        return "redirected" if response.status in (301, 302, 303, 307, 308) and response.header("Location") else None
     return response.unread or _read_answer(response)[1]
+
+
+def _silent(response) -> bool:
+    """1.40.0: the answer holds nothing for any client: 202 or 204, or a stream that ended by itself without a response. Today's
+    servers answer `server/discover`, a method they do not know, in such ways too."""
+    return response is not None and (response.status in (202, 204) or response.silent)
 
 
 def _unread_response(error: net.FetchError, endpoint: str):

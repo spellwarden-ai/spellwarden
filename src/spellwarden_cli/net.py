@@ -83,6 +83,7 @@ class Response:
     readings: tuple[str, ...] = ()
     ambiguous: bool = False
     late: bool = False
+    silent: bool = False  # `StreamReading.silent`
 
     def header(self, name: str) -> str | None:
         wanted = name.lower()
@@ -290,9 +291,10 @@ _NESTED_NAMES = {"annotations": ("title", "readOnlyHint", "destructiveHint", "id
                  "arguments": ("name", "title", "description", "required")}
 _CAPABILITY_NAMES = ("tools", "prompts", "resources")
 _SURROGATE = re.compile(r"\\u[dD][89a-fA-F]")
-JSON_DEPTH = 150  # levels every client's JSON parser is taken to read
+JSON_DEPTH = 60  # levels every client's JSON parser is taken to read
 KEPT_DEPTH = 500  # levels of a server's JSON the probe keeps: well under what ends a recursion of Python
-ANSWER_GRACE = 1.0  # seconds a stream that already sent something in the place of the answer is still read for the answer
+_INTERIM_HEADS = 8  # heads of status 102 to 199 passed over before the answer's own
+ANSWER_GRACE = 1.0  # seconds a stream that already sent a response is still read, for its end or another response
 
 
 def _level(value: object, limit: int) -> list:
@@ -414,31 +416,32 @@ class StreamReading(NamedTuple):
     """1.40.0: what an event stream held for one request. `message` is the data of the answering event, or of what stands in for
     it; None when there is neither. `ambiguous`: clients may read another answer than `message`, or the stream was cut before the
     answer came; `readings` then holds the data of every event that may be taken for the answer, what 1.39.0 read first. `late`:
-    1.39.0 read no result in the stream."""
+    1.39.0 read no result in the stream. `silent`: it ended by itself with nothing a client could take for a response, and named
+    no event id a client could ask the rest with."""
     message: str | None
     data: bytes
     readings: tuple[str, ...] = ()
     ambiguous: bool = False
     late: bool = False
+    silent: bool = False
 
 
 class StreamAnswer:
-    """1.40.0: reads an event stream for the answer to the JSON-RPC request `request_id`. Feed it what arrives; `done` is set and
-    `message` (the answering event's data as text) once the answer is there.
+    """1.40.0: reads an event stream for the answer to the JSON-RPC request `request_id`. Feed it what arrives, then `finish`.
 
     Clients read the same stream differently: they split lines at other characters, skip or take an event by its type, its `id` or
-    a member too many, and go on to the next event where another stopped. The probe does not list those differences. It calls an
-    answer the answer of every client only when everything up to it has the one form that leaves no choice (`_plain`):
+    a member too many, count their requests from another number, and go on to the next event where another stopped. The probe does
+    not list those differences. It calls an answer the answer of every client only when the stream leaves no choice:
     - the head names an event stream in UTF-8 (`plain_stream_head`, given as `plain`);
     - the bytes are UTF-8 without `_ODD_BYTES`, and lines end at `\\n` or `\\r\\n`;
     - a line is a comment or one of the four fields of the format, and an event has one `data:` line;
-    - an event before the answer has no data, a text that is no JSON object or list, or a JSON object with no `result`;
-    - the answer is an event of type `message`, or of none, whose data is the strict JSON-RPC response (`_answers`).
+    - one event alone holds a response (a `result` or an `error`), of type `message` or of none, and it is the strict JSON-RPC
+      response to this request (`_answers`); any other has no data, a text that is no JSON object or list, or another JSON object;
+    - the stream ended by itself, so nothing can follow.
 
-    In a stream of any other form nothing ends the reading but its end, the limits or ANSWER_GRACE, and it is `ambiguous`: every
-    event with a `result` object, and what 1.39.0 took as the answer (the first `data:` line of the bytes up to the read that brings
-    the first blank line), is a reading. The probe judges them all and never calls the list whole. So it is when a plain stream
-    holds another reading before the answer. Nothing is ever sent back to the server.
+    Any other stream is `ambiguous`: every event with a `result` object, and what 1.39.0 took as the answer (the first `data:` line
+    of the bytes up to the read that brings the first blank line), is a reading. The probe judges them all and never calls the list
+    whole. Once a response came, the stream has ANSWER_GRACE to end. Nothing is ever sent back to the server.
 
     Without the answer, one reading alone stands in for it, whole, only when a plain stream ended by itself, named no event id (a
     client asks for the rest of a stream that did) and the reading is what 1.39.0 took, or the answer in an event that only the
@@ -461,16 +464,17 @@ class StreamAnswer:
         self._late = False
         self._resumable = False
         self._ended = False
+        self._responses = 0  # events with a `result` or an `error`
+        self._whole = False  # the answer came in the one plain form
         self.message: str | None = None
-        self.done = False
 
     @property
     def holding(self) -> bool:
-        """Something came that may stand in for the answer, and the answer did not."""
-        return not self.done and (bool(self._others) or self._refused is not None)
+        """A response came: only the end of the stream, or another response, can still follow."""
+        return self._responses > 0
 
     def feed(self, chunk: bytes) -> None:
-        if self.done or not chunk:
+        if not chunk:
             return
         if self._legacy_open:
             self._legacy += chunk
@@ -480,17 +484,13 @@ class StreamAnswer:
             else:
                 self._tail = window[-3:]
         self._parse(chunk)
-        if self.done and self._legacy_open:  # no blank line 1.39.0 knew: it read on, to the end or the deadline
-            self._settle_legacy()
-            self._late = True
 
     def finish(self, *, at_end: bool) -> None:
-        """The stream ended (`at_end`) or reached the size limit: 1.39.0's reading, if it was not tried yet, and, only at the end,
-        the event that no blank line closed, which some clients drop."""
-        if self.done:
-            return
+        """The stream ended (`at_end`), or reached the size limit or the deadline: 1.39.0's reading, if it was not tried yet, and,
+        only at the end, the event that no blank line closed, which some clients drop."""
         if self._legacy_open:
             self._settle_legacy()
+            self._late = not at_end  # no blank line 1.39.0 knew: it read on, to the end or the deadline
         if at_end:
             if self._held:
                 held, self._held = self._held, b""
@@ -504,13 +504,13 @@ class StreamAnswer:
     def settle(self, data: bytes = b"") -> StreamReading:
         found = dict.fromkeys(text for text in (self._before, *self._others, self.message) if text is not None)
         late = self._late or self._before is None
-        if self.done:
-            ambiguous = len(found) > 1
-            return StreamReading(self.message, data, tuple(found) if ambiguous else (), ambiguous, late)
         message = self.message or next(iter(found), self._refused)
-        ambiguous = message is not None and (not self._plain or self._resumable or not self._ended or len(found) > 1
-                                             or any(text not in (self._before, self._last) for text in found))
-        return StreamReading(message, data, tuple(found) if ambiguous else (), ambiguous, late)
+        certain = self._plain and self._ended and self._responses < 2 and len(found) < 2
+        if not self._whole:
+            certain = certain and not self._resumable and all(text in (self._before, self._last) for text in found)
+        ambiguous = message is not None and not certain
+        return StreamReading(message, data, tuple(found) if ambiguous else (), ambiguous, late,
+                             silent=message is None and certain)
 
     def _settle_legacy(self) -> None:
         self._legacy_open = False
@@ -545,8 +545,8 @@ class StreamAnswer:
         for line in lines:
             if line:
                 self._field(line)
-            elif self._dispatch():
-                return
+            else:
+                self._dispatch()
 
     def _field(self, line: bytes) -> None:
         name, colon, value = line.partition(b":")
@@ -562,34 +562,34 @@ class StreamAnswer:
         elif name == b"id":
             self._resumable = True
 
-    def _dispatch(self, *, closed: bool = True) -> bool:
+    def _dispatch(self, *, closed: bool = True) -> None:
         data, self._data, kind, self._type = self._data, [], self._type, b""
         if len(data) > 1:
             self._plain = False
         text = b"\n".join(data).decode("utf-8", "replace").strip(" \t\r\n")  # the white space of JSON
         if not text:
-            return False
+            return
         try:
             value, plain = _read_json(text)
         except json.JSONDecodeError:
             if "{" in text or "[" in text:  # no JSON here, and a lenient parser may differ
                 self._plain = False
-            return False
+            return
         except (ValueError, RecursionError):  # JSON this Python does not read (a number of 5,000 digits, a deep nesting)
             self._plain = False
-            return False
+            return
         if not plain or isinstance(value, list) or names_in_another_case(value):  # a list: a batch of an older protocol version
             self._plain = False
         if not isinstance(value, dict):
-            return False
+            return
+        if "result" in value or "error" in value:
+            self._responses += 1
         answers = kind in (b"", b"message") and plain and self._answers(value)
-        if closed and answers and self._plain:
-            self.message, self.done = text, True
-        elif isinstance(value.get("result"), dict):
+        if closed and answers and self.message is None:
+            self.message, self._whole = text, True
+        if isinstance(value.get("result"), dict):
             self._others[text] = None
-            if answers and closed:
-                self.message = self.message or text
-            elif answers:
+            if answers and not closed:
                 self._last = text
         elif "result" in value or "error" in value:
             if value.get("result") is not None:
@@ -597,7 +597,6 @@ class StreamAnswer:
             ident = value.get("id")
             if self._refused is None and (ident is None or (type(ident) is type(self._id) and ident == self._id)):
                 self._refused = text
-        return self.done
 
     def _answers(self, value: dict) -> bool:
         """Whether every client takes `value` as the response to this request: `jsonrpc` 2.0, the same `id` (the same type: `true`
@@ -624,7 +623,7 @@ def _is_utf8(line: bytes) -> bool:
 def settle_stream(chunks: Iterable[bytes], request_id: int | str, *, limit: int = JSON_MAX,
                   answer: StreamAnswer | None = None) -> StreamReading:
     """1.40.0: what a stream delivered as `chunks` holds for the request, reading at most `limit` bytes (`StreamReading.data` is what
-    was read). Reading stops at the answer, the end of the stream or the limit; a read that raises (the deadline, a lost
+    was read). Reading stops at the end of the stream or the limit; a read that raises (the deadline, a lost
     connection) ends it with what came by then, never as an error. The fetcher and the test double of the fetcher both use it."""
     answer = answer if answer is not None else StreamAnswer(request_id)
     kept = bytearray()
@@ -633,8 +632,6 @@ def settle_stream(chunks: Iterable[bytes], request_id: int | str, *, limit: int 
             chunk = chunk[:limit - len(kept)]
             kept += chunk
             answer.feed(chunk)
-            if answer.done:
-                break
             if len(kept) >= limit:
                 answer.finish(at_end=False)
                 break
@@ -649,7 +646,7 @@ def streamed_response(status: int, headers: dict[str, str], url: str, reading: S
     """1.40.0: the response of a request answered with an event stream; with no answer in it, `unread` is `not_received`."""
     return Response(status, headers, reading.data, url, message=reading.message,
                     unread="not_received" if reading.message is None else None, readings=reading.readings,
-                    ambiguous=reading.ambiguous, late=reading.late)
+                    ambiguous=reading.ambiguous, late=reading.late, silent=reading.silent)
 
 
 def _origin(url: str) -> tuple[str, str, int]:
@@ -852,6 +849,11 @@ class Fetcher:
             connection.request(method, path, body, sent)
             kept.append(getattr(connection, "sock", None))
             raw = connection.getresponse()
+            for _ in range(_INTERIM_HEADS):  # 1.40.0: a 102 or a 103 comes before the answer; `http.client` passes over a 100 alone
+                if not 101 < int(raw.status) < 200:
+                    break
+                raw.headers = raw.msg = None
+                raw.begin()
             status = int(raw.status)
             sent_headers = [(str(name), str(value)) for name, value in raw.getheaders()]
             response_headers = dict(sent_headers)
@@ -912,9 +914,8 @@ class Fetcher:
                 fired: threading.Event, cut: Callable[[], None]) -> Iterator[bytes]:
         """1.40.0: what an open stream sends, one `read1` at a time (what has arrived, never a wait for a full chunk), at most
         `limit` bytes in all. Before each read the request's deadline is checked and the socket's timeout cut to the time left;
-        past the deadline the generator raises `fetch_failed` (`deadline`). It ends at the end of the stream. Once something came
-        that may stand in for the answer, the stream has ANSWER_GRACE more: it is not whole whatever follows, so a server that
-        keeps it open does not use up the time of the others. A second watchdog (`cut`) ends that time: one `read1` can wait for a
+        past the deadline the generator raises `fetch_failed` (`deadline`). It ends at the end of the stream. Once a response
+        came, the stream has ANSWER_GRACE to end, so a server that keeps it open does not use up the time of the others. A second watchdog (`cut`) ends that time: one `read1` can wait for a
         server that sends the length of a chunk a digit at a time."""
         reader = getattr(raw, "read1", raw.read)
         total = 0

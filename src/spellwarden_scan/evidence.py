@@ -463,6 +463,11 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
     if not ("+" in masked or "%" in masked):
         return masked
     escaped = _SCHEME_ESCAPED.sub(_scheme_masked, masked)
+    for _ in range(8):  # a scheme word before another one is read once the inner token is masked; 31 characters hold six of them
+        again = _SCHEME_ESCAPED.sub(_scheme_masked, escaped)
+        if again == escaped:
+            break
+        escaped = again
     # a token can hold the `/` that ended an address: its user name is judged again as the text now reads
     return masked if escaped == masked else _URL_USERINFO.sub(_mask_userinfo, escaped)
 

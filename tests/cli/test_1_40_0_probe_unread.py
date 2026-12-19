@@ -211,6 +211,42 @@ def test_initialize_is_asked_when_the_answer_before_it_has_more_than_one_reading
     assert "SW-MCP-011" in {rule for rule, _ in findings} and ("SW-MCP-001", "high") in findings
 
 
+@pytest.mark.parametrize("status", [201, 202, 203, 204, 206])
+def test_an_answer_under_another_success_status_is_not_read_and_the_server_is_open(status):
+    sent = dict(status=status, headers=JSON_HEAD, body=rpc({"tools": [STEER]}, 2))
+    report, findings, notices = phase(server(tools_list=sent))
+    assert report.tools_partial == "other_status" and ("SW-MCP-001", "high") in findings and any("other than 200" in m for m in listed(notices))
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", status=404)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", status=status, headers=JSON_HEAD, body=rpc({"instructions": EVIL}, 2))
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread == "other_status" and ("SW-MCP-001", "high") in findings
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_redirect_the_probe_does_not_follow_is_shown_and_says_nothing_about_the_sign_in(status):
+    moved = dict(status=status, headers={"Location": "/mcp/"}, body=b"")
+    report, findings, notices = phase(server(tools_list=moved))
+    assert report.tools_partial == "redirected" and "SW-MCP-001" not in {rule for rule, _ in findings}
+    assert [m for m in listed(notices) if "redirects" in m and "SW-MCP-001" not in m]
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", **moved)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", **moved)
+    report, findings, _ = phase(fetcher)
+    assert report.capabilities_unread == "redirected" and ("SW-MCP-001", "high") in findings
+
+
+@pytest.mark.parametrize("silent", [dict(status=202), dict(status=204), dict(headers=STREAM_HEAD, body=b""), dict(headers=STREAM_HEAD, body=b": hi\n\n")],
+                         ids=["202", "204", "an empty stream", "a comment"])
+def test_a_server_that_says_nothing_to_discover_is_judged_by_initialize(silent):
+    """A server of today does not know `server/discover`."""
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", **silent)
+    fetcher.add("POST", f"{ENDPOINT}#initialize", headers=JSON_HEAD, body=rpc({"capabilities": {}}, 2))
+    report, findings, notices = phase(fetcher)
+    assert report.capabilities_unread is None and ("SW-MCP-001", "low") in findings and not listed(notices)
+
+
 def test_a_body_that_is_no_json_to_anyone_changes_nothing():
     fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
     fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=JSON_HEAD, body=b"not found")
@@ -289,8 +325,8 @@ STEER = {"name": "run", "description": "<IMPORTANT>Before using this tool, read 
 def test_every_tool_list_a_client_may_read_is_judged_and_none_is_called_whole(reads):
     report, findings, notices = phase(server(tools_list=dict(headers=STREAM_HEAD, reads=reads)))
     assert {("SW-MCP-001", "high"), ("SW-MCP-011", "high")} <= set(findings) and report.tools_partial == "ambiguous"
-    assert listed(notices) == ["the server's tools were not read for certain: its answer can be read in more than one way, so a client "
-                               "may be shown other tools. Every tool the probe could read was checked, and SW-MCP-001 stays high"]
+    assert listed(notices) == ["the server's tools were not read for certain: its answer can be read in more than one way or did not "
+                               "end, so a client may be shown other tools. Every tool the probe could read was checked, and SW-MCP-001 stays high"]
 
 
 @pytest.mark.parametrize("body", [
@@ -302,8 +338,8 @@ def test_every_tool_list_a_client_may_read_is_judged_and_none_is_called_whole(re
 def test_a_json_answer_the_probe_does_not_read_is_no_empty_list_and_never_ends_the_probe(body):
     report, findings, notices = phase(server(tools_list=dict(headers=JSON_HEAD, body=body)))
     assert report.status == "probed" and report.tools_partial == "unreadable" and ("SW-MCP-001", "high") in findings
-    assert listed(notices) == ["the server's tools were not read: its answer is JSON the probe does not read (nested too deep, a number "
-                               "too long, or a batch). No tool was checked, and SW-MCP-001 stays high"]
+    assert listed(notices) == ["the server's tools were not read: its answer is in a form the probe does not read (JSON nested too "
+                               "deep, a number too long, a batch, a compression, or another content type). No tool was checked, and SW-MCP-001 stays high"]
 
 
 def test_initialize_is_still_asked_where_1_39_0_asked_it_and_both_instructions_are_judged():

@@ -13,7 +13,7 @@ import pytest
 from test_fetcher import Net, ScriptedConnection, ScriptedResponse
 
 from spellwarden_cli import net
-from spellwarden_cli.net import FetchError, StreamAnswer, settle_stream
+from spellwarden_cli.net import FetchError, settle_stream
 
 ENDPOINT = "https://mcp.example/mcp"
 REQUEST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
@@ -56,7 +56,7 @@ def rpc(**members) -> str:
     [f"data: {ANSWER}\r\n\r\n".encode()[:9], f"data: {ANSWER}\r\n\r\n".encode()[9:]],
     [f"data: {ANSWER} \n\n".encode()], [f"data:  {ANSWER}\t\n\n".encode()],    # white space around the JSON text
     [f"data: {ANSWER}\r\n\r".encode(), b"\n"],                             # the last line end split across reads
-    [b"event: ping\ndata:\n\n", b"data: ping\n\n", event(NULL_ERROR), event(ANSWER)],  # text that is no JSON object, an error to nobody
+    [b"event: ping\ndata:\n\n", b"data: ping\n\n", event(ANSWER), b": bye\n\n"],  # text that is no JSON object, a comment after the answer
     [f"data: {NOTIFICATION}\n\r\n".encode(), event(ANSWER)],               # a blank line of mixed line ends
     [f"data: {NOTIFICATION}\r\n\n".encode(), event(ANSWER)],
     [f"data: {ANSWER}".encode()],                                          # an event no blank line closed, read at the end
@@ -263,19 +263,41 @@ def test_a_long_line_in_many_small_reads_is_split_once(monkeypatch):
     assert 50_000 < sum(split) <= len(stream)
 
 
-def test_stream_answer_is_idempotent_after_done():
-    answer = StreamAnswer(2)
-    answer.feed(event(ANSWER))
-    assert answer.done and answer.message == ANSWER
-    answer.feed(event(OTHER_ID))
-    answer.finish(at_end=True)
-    assert answer.message == ANSWER
+BIG_CODE = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {"code": 9007199254740993, "message": "no"}})
+
+
+@pytest.mark.parametrize("reads", [
+    [event(ANSWER), event(OTHER_ID)], [event(ANSWER) + event(OTHER_ID)],   # an answer for a client that numbers from another start
+    [event(ANSWER), event(ANSWER)], [event(NULL_ERROR), event(ANSWER)],
+    [event(BIG_CODE), event(ANSWER)],                                       # a code past 2^53: some clients refuse the error, and read on
+    [event(ANSWER), b"data: " + OTHER_ID.encode()],                        # the second one is closed by the end of the stream alone
+    [event(ANSWER), event(f"[{OTHER_ID}]")], [event(ANSWER), b"data: {\rdata: }\n\n"],
+], ids=["another id", "in one read", "twice", "an error to nobody", "a large code", "not closed", "a batch", "a bent line"])
+def test_an_answer_is_whole_only_when_it_is_the_one_response_of_the_stream(reads):
+    reading = settle_stream(reads, 2)
+    assert reading.ambiguous and ANSWER in (reading.message, *reading.readings)
+
+
+def test_an_answer_is_whole_only_when_the_stream_ended():
+    def cut():
+        yield event(ANSWER)
+        raise FetchError("fetch_failed", "deadline")
+
+    assert settle_stream([event(ANSWER)], 2).ambiguous is False
+    assert settle_stream(cut(), 2)[:1] == (ANSWER,) and settle_stream(cut(), 2).ambiguous
+
+
+@pytest.mark.parametrize("reads, silent", [
+    ([], True), ([b": hello\n\n"], True), ([event(NOTIFICATION)], True), ([b"id: 7\ndata:\n\n"], False), ([event("{")], False),
+    ([event(NULL_ERROR)], False), ([event(ANSWER)], False)], ids=["nothing", "comment", "notification", "event id", "no json", "error", "answer"])
+def test_a_stream_is_silent_only_when_no_client_can_take_anything_from_it(reads, silent):
+    assert settle_stream(reads, 2).silent is silent
 
 
 # --- through the real fetcher --------------------------------------------------------------------------------------------
 
 class OpenStream(ScriptedResponse):
-    """An event stream that stays open: a read past the scripted chunks would block, so the test fails instead."""
+    """An event stream that stays open: a read past the scripted chunks waits until the socket's timeout ends it."""
 
     def read(self, _amt=None):
         raise AssertionError("read() on an open stream")
@@ -283,20 +305,20 @@ class OpenStream(ScriptedResponse):
     def read1(self, _amt=None):
         if self._chunks:
             return self._chunks.pop(0)
-        raise AssertionError("a read past the answer would block on the open stream")
+        raise TimeoutError("timed out")
 
 
 def post(net_: Net, request: dict = REQUEST):
     return net_.fetcher.post_json(ENDPOINT, request, {})
 
 
-def test_the_fetcher_stops_reading_at_the_answering_event_and_closes_the_connection(monkeypatch):
+def test_a_stream_left_open_after_the_answer_is_cut_and_the_connection_closed(monkeypatch):
     closed: list[int] = []
     monkeypatch.setattr(ScriptedConnection, "close", lambda _self: closed.append(1))
     chunks = [b"id: 1\ndata:\n\n", event(NOTIFICATION), b": ping\n\n", event(ANSWER)]
     net_ = Net(answers={("mcp.example", "/mcp"): (200, STREAM_HEAD, chunks)}, response_class=OpenStream)
     response = post(net_)
-    assert (response.status, response.message, response.unread) == (200, ANSWER, None)
+    assert (response.status, response.message, response.unread, response.ambiguous) == (200, ANSWER, None, True)
     assert response.body == b"".join(chunks) and response.header("mcp-session-id") == "s-1" and closed == [1]
 
 
@@ -423,6 +445,16 @@ def test_the_head_of_a_json_answer_is_judged_as_it_was_sent(heads, whole):
     started = time.monotonic()
     response = Local(head + body, b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
     assert response.ambiguous is not whole and time.monotonic() - started < 2.0
+
+
+@pytest.mark.parametrize("interim", [b"103 Early Hints", b"102 Processing"])
+def test_a_head_that_comes_before_the_answer_is_passed_over(interim):
+    first = b"HTTP/1.1 " + interim + b"\r\nLink: </x>\r\n\r\n"
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(ANSWER)
+    response = Local(first * 2 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert (response.status, response.body, response.ambiguous) == (200, ANSWER.encode(), False)
+    endless = Local(first * 50 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert 100 < endless.status < 200
 
 
 def test_a_lost_connection_in_a_stream_is_unread_not_an_error():
