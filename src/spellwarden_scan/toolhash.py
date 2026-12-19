@@ -32,7 +32,7 @@ listing hashes the same wherever it is computed.
 - Read and complete. `tools` is read when `tools_source` is `probe` and complete when `tools_complete`; `prompts`,
   `resources` and `resource_templates` are read when named in `lists_read` and complete when their `*_complete` flag is
   true; `instructions` is read when the probe was reachable and `server/discover` or `initialize` answered, and complete
-  when the text was not cut.
+  when the text was not cut. Since 1.40.0 it holds one entry more for each other text the server gave as its instructions.
 
 Pure: no I/O (tests/test_pure.py)."""
 from __future__ import annotations
@@ -323,8 +323,10 @@ def listing_of(probe: ProbeResult) -> ToolListing | None:
                                             complete=probe.resource_templates_complete, cut="resource_templates" in cut)
     if probe.reachable and (probe.discover is not None or probe.initialize is not None):
         # one entry, always present: instructions cut at the prober's cap are a cut text, not a missing entry (1.16.1)
-        kinds["instructions"] = _kind([listed_item("instructions", probe.instructions)],
-                                      complete=True, cut=probe.instructions_truncated)
+        # 1.40.0: and one more for each other text the server gave as them, so that a new one is a change like any other
+        texts = (probe.instructions, *probe.other_instructions)
+        kinds["instructions"] = _kind([listed_item("instructions", text) for text in texts], complete=True,
+                                      cut=probe.instructions_truncated)
     return _listing(kinds) if kinds else None
 
 

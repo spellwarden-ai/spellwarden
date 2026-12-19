@@ -144,8 +144,7 @@ def bounded_result(result: ProbeResult) -> ProbeResult:
                                         annotations=_bounded(tool.annotations)) for tool in result.tools[:MAX_ITEMS]),
         list_result_meta=_bounded(result.list_result_meta), capabilities=_bounded(result.capabilities) or {},
         instructions=None if result.instructions is None else result.instructions[:prober.MAX_INSTRUCTIONS],
-        other_instructions=tuple(text[:prober.MAX_INSTRUCTIONS]
-                                 for text in result.other_instructions[:prober.MAX_OTHER_INSTRUCTIONS]),
+        other_instructions=tuple(text[:prober.MAX_INSTRUCTIONS] for text in result.other_instructions),
         prompts=result.prompts[:MAX_ITEMS], resources=result.resources[:MAX_ITEMS],
         resource_templates=result.resource_templates[:MAX_ITEMS])
 

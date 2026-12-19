@@ -43,7 +43,6 @@ MAX_SCHEMA_BYTES = 16 * 1024  # Phase C spec 5.6: the largest `inputSchema` reco
 # Phase 3 batch 1 spec 8.1, 8.2, 11.2: the wider reading. Each list at most MAX_LISTED entries (since 1.16.1 over its pages), every text cut.
 MAX_LISTED = MAX_TOOLS
 MAX_INSTRUCTIONS = 16000
-MAX_OTHER_INSTRUCTIONS = 50  # 1.40.0: texts judged beside the server's `instructions`
 MAX_NAME = 128
 MAX_TITLE = 256
 MAX_ARGUMENT_DESCRIPTION = 500
@@ -237,14 +236,15 @@ class _Probe:
         text = next((one for one in sent if isinstance(one, str) and one), None)
         others = [one for one in dict.fromkeys(self.instruction_texts) if one != text]
         if others:
-            self.state["other_instructions"] = tuple(one[:MAX_INSTRUCTIONS] for one in others[:MAX_OTHER_INSTRUCTIONS])
-            if len(others) > MAX_OTHER_INSTRUCTIONS or any(len(one) > MAX_INSTRUCTIONS for one in others):
+            # No cap on their number, which would choose one to drop: the size of an answer is the limit.
+            self.state["other_instructions"] = tuple(one[:MAX_INSTRUCTIONS] for one in others)
+            if any(len(one) > MAX_INSTRUCTIONS for one in others):
                 self.state["instructions_truncated"] = True
         if text is not None:
             self.state["instructions"] = text[:MAX_INSTRUCTIONS]
             if len(text) > MAX_INSTRUCTIONS:
                 self.state["instructions_truncated"] = True
-        unread = {"instructions"} if any(one and one != text for one in sent) else set()  # no text, or not the text kept
+        unread = {"instructions"} if others or any(one and one != text for one in sent) else set()  # no text, or not the text kept
         for source in (self.state.get("discover"), self.state.get("initialize")):
             if isinstance(source, dict):
                 unread |= unread_server_info(source.get("serverInfo"))

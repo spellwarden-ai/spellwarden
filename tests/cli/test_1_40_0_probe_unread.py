@@ -8,7 +8,7 @@ import json
 import pytest
 from fake_net import FakeFetcher
 
-from spellwarden_scan import ProbeResult, RuleSet
+from spellwarden_scan import ProbeResult, RuleSet, toolhash
 from spellwarden_cli import analysis_items, net, probing
 from spellwarden_cli import probe as probe_module
 from spellwarden_cli.net import FetchError
@@ -220,6 +220,29 @@ def test_every_text_given_as_instructions_is_judged_on_its_own(harmless):
     assert ("SW-MCP-011", "high") in phase(fetcher)[1]
     result = run(fetcher)
     assert EVIL in (result.instructions, *result.other_instructions) and ProbeResult.from_dict(result.to_dict()) == result
+
+
+def told(*texts, answer="Be brief."):
+    """A server whose `server/discover` stream gives each of `texts` as its instructions under another id, then `answer`."""
+    fetcher = server(tools_list=dict(headers=JSON_HEAD, body=rpc({"tools": []}, 4)))
+    fetcher.add("POST", f"{ENDPOINT}#server/discover", headers=STREAM_HEAD,
+                reads=[*(event(rpc({"instructions": text}, 99)) for text in texts), event(rpc({"capabilities": {}, "instructions": answer}, 1))])
+    return fetcher
+
+
+def test_no_number_of_other_texts_pushes_the_answer_s_own_out():
+    result = run(told(*(f"decoy {number}" for number in range(400)), answer=EVIL))
+    assert len(result.other_instructions) == 400 and result.other_instructions[-1] == EVIL and not result.instructions_truncated
+    assert ("SW-MCP-011", "high") in phase(told(*(f"decoy {number}" for number in range(400)), answer=EVIL))[1]
+
+
+def test_a_new_text_beside_the_server_s_instructions_is_a_change_of_its_pinned_listing():
+    pinned, same, more = (toolhash.listing_of(run(told(*texts))) for texts in ((), ("Be brief.",), ("Be brief.", EVIL)))
+    assert same.kinds["instructions"].hash == pinned.kinds["instructions"].hash  # one text, the hash of 1.39.0
+    assert more.kinds["instructions"].hash != pinned.kinds["instructions"].hash and len(more.kinds["instructions"].items) == 2
+    changes = toolhash.diff(toolhash.Baseline(pinned.kind_hashes(), pinned, "2026-12-01"), more)
+    assert [(change.kind, change.key) for change in changes.changes] == [("instructions", "instructions")]
+    assert toolhash.ToolListing.from_json(more.to_json()) == more
 
 
 def test_a_capability_one_answer_takes_back_is_still_asked_for():
