@@ -32,6 +32,8 @@ from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
 from spellwarden_scan.osv import unusable as osv_unusable
 from spellwarden_scan.rules.config import AgentConfig
+from spellwarden_scan.rules.skl_009_quoted import RULE_ID as QUOTED_RULE_ID
+from spellwarden_scan.rules.skl_009_quoted import quoted_findings
 from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
 from spellwarden_scan.version import RULES_VERSION, __version__
 
@@ -225,6 +227,30 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
     return dataclasses.replace(rule, detect=detect)
 
 
+def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
+                       max_findings: int, max_per_rule: int, time_meter: Meter | None) -> tuple[list[Finding], int]:
+    """1.40.0: the one call of the SW-SKL-009 unit for a quoted scoped npm name (`rules.skl_009_quoted`), after `run_rules` and
+    before the exit steps. Its findings join `retained` only while the result holds fewer findings of the rule than `max_per_rule`
+    and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, so it never
+    pushes a finding of the older reading out. `rule` is the scan's own SW-SKL-009 with its detector replaced by the unit's, so a
+    reading note reaches the finding as it reaches the rule's others. The result is sorted again; the clock is read before the
+    unit and ticked by the lines it reads."""
+    if time_meter is not None:
+        time_meter.check()
+    older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    tick = time_meter.tick if time_meter is not None else None
+    unit = noted(dataclasses.replace(rule, detect=lambda subject: quoted_findings(subject, older, tick)), notes)
+    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    for finding in unit.detect(package):
+        if kept >= max_per_rule or len(retained) >= max_findings:
+            truncated += 1
+            continue
+        retained.append(finding)
+        kept += 1
+    retained.sort(key=_sort_key)
+    return retained, truncated
+
+
 SCAN_KINDS = ("skill", "instructions")
 # The two rules about the SKILL.md frontmatter: an instruction file (AGENTS.md, CLAUDE.md) has none to judge.
 INSTRUCTION_SKIPPED_RULES = frozenset({"SW-SKL-015", "SW-SKL-031"})
@@ -308,6 +334,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     ordered = rules.ordered_for_scan("skill")
     if kind == "instructions":
         ordered = tuple(rule for rule in ordered if rule.id not in INSTRUCTION_SKIPPED_RULES)
+    # 1.40.0: the unit for a quoted scoped npm name runs for Spellwarden's own SW-SKL-009 only, taken before any wrapping
+    quoted_rule = next((rule for rule in ordered if rule.id == QUOTED_RULE_ID and reviewed_lines.own(rule)), None)
     if reviewed:  # spec 2026-12-07 section 5.3: innermost, before `read_through` and `graded`, so only the raw pass is marked
         listed = reviewed_lines.shipped()
         ordered = tuple(reviewed_lines.marked(rule, package, listed)
@@ -347,6 +375,12 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                                         max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, package.member_units) from None
+    if quoted_rule is not None:
+        try:
+            retained, truncated = join_quoted_scoped(retained, truncated, package, quoted_rule, first_notes,
+                                                     max_findings=max_findings, max_per_rule=max_per_rule, time_meter=time_meter)
+        except TimeLimit as exc:
+            raise _outer_limit(exc, package.member_units) from None
     if package.member_units:  # spec 10.1: the one split of internal paths, at the exit
         retained = [split_member(finding, package.member_units) for finding in retained]
     if truncated:  # spec 2026-12-07 section 5.3, the cap rule: a result that left any finding out marks none

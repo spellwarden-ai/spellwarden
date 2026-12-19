@@ -1,0 +1,63 @@
+{
+ "reported": [
+  "npm install \"@scope/pkg\";",
+  "(npm install \"@scope/pkg\")",
+  "$(npm install \"@scope/pkg\")",
+  "npm install \"@scope/pkg\">/dev/null",
+  "npm install \"@scope/pkg\"&",
+  "npm install \"@scope/pkg\",",
+  "npm install --save-exact \"@scope/pkg\";",
+  "npm install 'left-pad@1.0.0' \"@scope/pkg\";",
+  "npm install \"@${SCOPE}/pkg\";",
+  "npm install \"@scope\"/pkg",
+  "npm install \"\"@scope/pkg",
+  "npm install \\@scope/pkg",
+  "npm install ^@scope/pkg",
+  "npm install \\\n\"@scope/pkg\";",
+  "sh -c 'npm install \"@scope/pkg\"'",
+  "sh -c \"npm install '@scope/pkg'\"",
+  "sh -c \"npm install \\\"@scope/pkg\\\"\"",
+  "os.system('npm install \"@scope/pkg\"')",
+  "os.system(\"npm install '@scope/pkg'\")",
+  "npx \"@scope/pkg\"",
+  "npx '@scope/pkg';"
+ ],
+ "not_reported": [
+  "npm install \"@scope/pkg@1.2.3\";",
+  "npm install \"@scope/pkg@^1.0.0\";",
+  "npm install \"@scope/pkg@latest\"",
+  "npm install \"@scope/pkg@$VERSION\";",
+  "sh -c 'npm install \"@scope/pkg@1.2.3\"'",
+  "os.system('npm install @scope/pkg@1.2.3')",
+  "npx \"@scope/pkg@1.0.0\" \"@other/x\"",
+  "npm install \"./@scope/pkg\";",
+  "npm install \"file:@scope/pkg\";",
+  "npm install \"@scope/pkg.tgz\";",
+  "npm install \"@scope/pkg/sub\";",
+  "npm install \"@scope\";",
+  "npm install --registry \"https://r.example/@scope/pkg\";",
+  "npm ci; cat \"@scope/pkg\";",
+  "npm uninstall \"@scope/pkg\";"
+ ],
+ "stays_out": [
+  "npm install \"@scope\\\n/pkg\"",
+  "npm install \"@sco\\\npe/pkg\"",
+  "npx \"@scope/\\\npkg\"",
+  "npm  install \"@scope/pkg\";",
+  "npm --silent install \"@scope/pkg\";",
+  "npm install \"@scope/pkg@\";",
+  "npm install \"a@npm:@scope/pkg\";",
+  "npm install {\"@scope/pkg\",}",
+  "npx x@1; npx \"@scope/pkg\"",
+  "npm \"install\" \"@scope/pkg\"",
+  "\"npm\" install \"@scope/pkg\""
+ ],
+ "same_as_1_39_0": [
+  "npm install \"@scope/pkg\"",
+  "npm install \"@scope/pkg\"; echo ok",
+  "npm install @scope/pkg;",
+  "os.system('npm install @scope/pkg')",
+  "sh -c 'npm install @scope/pkg'",
+  "npx @scope/pkg"
+ ]
+}

@@ -171,7 +171,7 @@ def test_the_cadence_is_counted_a_read_before_each_file_view_and_rule_and_one_fo
     views = package.views(normalise.STEPS)
     ordered = RULES.ordered_for_scan("skill")
     explicit = 1 + len(package.text_files) + len(package.text_files) + len(ordered) + len(views) * sum(
-        rule.id in normalise.RULES for rule in ordered)
+        rule.id in normalise.RULES for rule in ordered) + 1  # 1.40.0: and the read before the SW-SKL-009 unit for quoted names
     assert len(views) == 2 and sum(tick_reads) + sum(linking_reads) == clock.reads - explicit and sum(linking_reads) > 0
     assert sum(tick_reads) >= 1 and sum(tick_reads) * step <= sum(weights)  # a read for each `step` characters, never more
     assert sum(weights) > 10 * step
@@ -188,7 +188,8 @@ def test_a_package_without_lines_reads_the_clock_at_the_file_and_rule_boundaries
     result = scan_skill_package(files, RULES, deadline=Deadline(math.inf, clock))
     assert result.files_scanned == 2 and sum(ticks) == 0
     # the entry, each of the two files built, the one text file folded, each rule; no view, so no pass over one
-    assert clock.reads == 1 + 2 + 1 + len(RULES.ordered_for_scan("skill"))
+    # and, since 1.40.0, the read before the SW-SKL-009 unit for quoted names
+    assert clock.reads == 1 + 2 + 1 + len(RULES.ordered_for_scan("skill")) + 1
 
 
 def test_a_scan_with_an_infinite_deadline_still_runs_the_checks():
