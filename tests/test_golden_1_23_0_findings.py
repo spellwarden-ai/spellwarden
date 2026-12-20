@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from golden_1_29_0 import CHANGED_1_23_0_CASES
 from golden_1_34_0 import CHANGED_BY_CLASS_WORDS, stripped_result
+from golden_1_41_0 import CHANGED_BY_PLAIN_SPELLINGS
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDER = ROOT / "tests" / "golden" / "record_1_23_0_findings.py"
@@ -55,9 +56,10 @@ def test_every_reduced_case_has_a_recorded_digest_and_the_full_cases_are_recorde
 @pytest.mark.parametrize("prefix", GROUPS)
 def test_the_findings_equal_those_of_1_23_0(prefix):
     """1.29.0 (false-positives spec 8): but for `golden_1_29_0.CHANGED_1_23_0_CASES`, which differ, and no other case. 1.34.0 (spec 7.1):
-    and `golden_1_34_0.CHANGED_BY_CLASS_WORDS`, whose evidence is cut at its length cap earlier with the class words in it."""
+    and `golden_1_34_0.CHANGED_BY_CLASS_WORDS`, whose evidence is cut at its length cap earlier with the class words in it. 1.41.0: and
+    `golden_1_41_0.CHANGED_BY_PLAIN_SPELLINGS`, which gain the one SW-SKL-009 finding for an install whose quote characters hid it."""
     wrong = _differences(prefix)
-    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS) if case.startswith(prefix)]
+    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS) if case.startswith(prefix)]
     assert sorted(wrong) == sorted(expected), f"{len(wrong)} cases differ: {wrong[:5]}"
 
 

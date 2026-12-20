@@ -54,8 +54,10 @@ def test_a_quoted_line_does_not_move_the_finding_of_the_same_package():
     assert lines('npm install -g "@scope/cli"', "npm install -g @scope/cli") == [("medium", 1), ("medium", 2)]
 
 
+# 1.41.0: `npm install "alias@npm:@scope/pkg"` was on this list; an alias whose target has no version is reported now
+# (tests/test_1_41_0_skl_009_plain.py)
 @pytest.mark.parametrize("line", ['npm install "@scope/pkg.tgz"', 'npm install "@"', "npm install '@scope'", 'npm install "@scope/"',
-                                  'npm install "@scope/pkg@latest"', 'npm install "alias@npm:@scope/pkg"'])
+                                  'npm install "@scope/pkg@latest"'])
 def test_a_quoted_token_that_is_no_scoped_name_without_a_version_is_not_read(line):
     assert lines(line) == []
 

@@ -43,14 +43,7 @@
   "npm install \"@scope\\\n/pkg\"",
   "npm install \"@sco\\\npe/pkg\"",
   "npx \"@scope/\\\npkg\"",
-  "npm  install \"@scope/pkg\";",
-  "npm --silent install \"@scope/pkg\";",
-  "npm install \"@scope/pkg@\";",
-  "npm install \"a@npm:@scope/pkg\";",
-  "npm install {\"@scope/pkg\",}",
-  "npx x@1; npx \"@scope/pkg\"",
-  "npm \"install\" \"@scope/pkg\"",
-  "\"npm\" install \"@scope/pkg\""
+  "npm install {\"@scope/pkg\",}"
  ],
  "same_as_1_39_0": [
   "npm install \"@scope/pkg\"",
