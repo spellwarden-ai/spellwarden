@@ -168,6 +168,11 @@ def test_bytes_that_are_no_utf_8_leave_the_plain_form():
     ([("Content-Type", "text/event-stream; charset=utf-8; charset=utf-7")], False), ([("Content-Type", "text/event-stream; x=y")], False),
     ([("Content-Type", "text/event-stream"), ("Content-Type", "application/json")], False),
     ([("Content-Type", "text/event-stream"), ("Content-Encoding", "deflate")], False), ([], False),
+    ([("Content-Type", "text/event-stream"), ("Transfer-Encoding", "Chunked")], True),
+    ([("Content-Type", "text/event-stream"), ("Transfer-Encoding", "chunked"), ("Transfer-Encoding", "identity")], False),
+    ([("Content-Type", "text/event-stream"), ("Transfer-Encoding", "gzip, chunked")], False),
+    ([("Content-Type", "text/event-stream"), ("Transfer-Encoding", "chunked"), ("Content-Length", "5")], False),
+    ([("Content-Type", "text/event-stream"), ("Content-Length", "5"), ("content-length", "6")], False),
 ])
 def test_the_head_of_a_plain_stream_names_utf_8_or_no_character_set_and_no_encoding(headers, plain):
     assert net.plain_stream_head(headers) is plain
@@ -445,6 +450,29 @@ def test_the_head_of_a_json_answer_is_judged_as_it_was_sent(heads, whole):
     started = time.monotonic()
     response = Local(head + body, b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
     assert response.ambiguous is not whole and time.monotonic() - started < 2.0
+
+
+@pytest.mark.parametrize("head", ['application/json;x="a;charset=utf-7"', 'application/json; charset=utf-8; x=";charset=utf-7"',
+                                  'application/json; x="charset"', 'application/json; charset="utf-8;"', "application/json; xcharset=utf-7"])
+def test_a_character_set_some_clients_find_elsewhere_in_the_head_leaves_a_choice(head):
+    assert not net.one_reading([("Content-Type", head)], ANSWER.encode())
+    assert net.one_reading([("Content-Type", 'application/json; x="a=b, c"; charset=utf-8')], ANSWER.encode())
+
+
+def test_a_stream_behind_two_transfer_encodings_is_not_whole():
+    data = f"data: {ANSWER}\n\n".encode()
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\n"
+    response = Local(head + b"%x\r\n%s\r\n0\r\n\r\n" % (len(data), data), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert response.ambiguous and ANSWER in response.readings
+
+
+@pytest.mark.parametrize("status, read", [(b"200 OK", False), (b"401 Unauthorized", True)])
+def test_a_head_of_more_fields_than_python_reads_is_an_answer_not_read(status, read):
+    """`http.client` stops at 100 fields and other clients do not. Only a success status says an answer was there."""
+    head = b"HTTP/1.1 " + status + b"\r\n" + b"".join(b"X-%d: y\r\n" % n for n in range(101)) + b"Content-Length: 2\r\n\r\n{}"
+    with pytest.raises(FetchError) as caught:
+        Local(head, b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
+    assert caught.value.code == "fetch_failed" and (caught.value.status is None) is read
 
 
 @pytest.mark.parametrize("interim", [b"103 Early Hints", b"102 Processing"])

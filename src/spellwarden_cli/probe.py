@@ -72,6 +72,7 @@ class _Probe:
         self.negotiated_version: str | None = None
         self.instruction_texts: list[str] = []  # 1.40.0: of both answers, every reading of them
         self.page_unread: str | None = None  # 1.40.0: why a later page of the tool list was not read whole
+        self.doubts: dict[str, bool] = {}  # 1.40.0: by member name, the lists with an answer not read for certain (`_note_doubt`)
         self.state: dict = {"endpoint": endpoint, "reachable": False}
 
     def _headers(self, method: str) -> dict[str, str]:
@@ -213,7 +214,10 @@ class _Probe:
             state["tools_source"] = "probe"
             # 1.9.0: the whole list, or SW-MCP-001 stays high (a page not read, an entry past the cap or a dropped entry may
             # be the dangerous one). 1.16.1: every page is followed (`_later_pages`).
-            state["tools_complete"] = whole and unread is None and len(state["tools"]) == len(tools)
+            self._note_doubt("tools", listed)
+            entries_read = whole and len(state["tools"]) == len(tools)
+            state["tools_complete"] = entries_read and "tools" not in self.doubts
+            self._note_doubtful("tools", "tools", isinstance(listed_tools, list), entries_read)
             meta = {key: list_result[key] for key in ("ttlMs", "cacheScope") if key in list_result}
             state["list_result_meta"] = meta or None
         self._note_instructions()
@@ -229,6 +233,19 @@ class _Probe:
         """1.37.0 (P6-7): adds what `entries` hold that the probe does not keep to `members_not_read`, sorted."""
         found = set(self.state.get("members_not_read", ())).union(*(unread_members(kind, entry) for entry in entries))
         self.state["members_not_read"] = tuple(sorted(found))
+
+    def _note_doubt(self, key: str, response) -> None:
+        """1.40.0: keeps in `doubts` that an answer which gave entries of the list `key` was not read for certain, and whether it held
+        more than one reading."""
+        if _unread_of(response) is not None:
+            self.doubts[key] = self.doubts.get(key, False) or len(_read_answer(response)[0]) > 1
+
+    def _note_doubtful(self, key: str, field: str, listed: bool, entries_read: bool) -> None:
+        """1.40.0: names the list in `lists_doubtful` when only the form of its answers keeps it from being complete. Several readings
+        of one answer count as all read even past a cap or with a further page named: what one reading adds never takes the list
+        out of the comparison, and no honest server gives two."""
+        if listed and key in self.doubts and (entries_read or self.doubts[key]):
+            self.state["lists_doubtful"] = (*self.state.get("lists_doubtful", ()), field)
 
     def _note_instructions(self) -> None:
         """The server's own `instructions` (spec 8.1): the first non-empty string of the `server/discover` result, else the
@@ -281,7 +298,10 @@ class _Probe:
             entries, whole = self._later_pages(method, key, entries, result.get("nextCursor"), MAX_LISTED)
             kept = tuple(item for item in (build(entry) for entry in entries[:MAX_LISTED]) if item is not None)
             state[field] = kept
-            state[complete_field] = whole and _unread_of(response) is None and len(kept) == len(entries)
+            self._note_doubt(key, response)
+            entries_read = whole and len(kept) == len(entries)
+            state[complete_field] = entries_read and key not in self.doubts
+            self._note_doubtful(key, field, True, entries_read)
             if any(_entry_cut(entry) for entry in entries[:MAX_LISTED]):
                 state["lists_cut"] = (*state.get("lists_cut", ()), field)
             self._note_unread(field, entries[:MAX_LISTED])
@@ -293,7 +313,7 @@ class _Probe:
         """The entries of a list's first page (`entries`, its `nextCursor` `cursor`) with those of its later pages (1.16.1):
         `nextCursor` is followed with `{"cursor": ...}` while it is a non-empty string not seen before in this list, until the
         list holds `cap` entries, MAX_PAGES pages were read or MAX_PAGE_REQUESTS later-page requests were sent. The second
-        value says the list was read whole: the last page read named no further page (no `nextCursor`, null or ""), and no
+        value says every entry was read (whether for certain is `doubts`): the last page read named no further page (no `nextCursor`, null or ""), and no
         cursor was repeated or not a string, no page went unanswered or unread, and nothing past `cap` was left. An entry of a
         later page identical (the whole JSON value) to one already read in the list is dropped, and a page that adds nothing
         new while it names a further page ends the list, read in part: a server that ignores the cursor and repeats a page
@@ -323,7 +343,7 @@ class _Probe:
                     new.append(entry)
             collected.extend(new)
             if (unread := _unread_of(response)) is not None:  # 1.40.0: the entries stay judged, the list is not whole
-                whole = False
+                self._note_doubt(key, response)
                 if method == "tools/list" and self.page_unread is None:
                     self.page_unread = unread
             pages += 1
@@ -435,7 +455,7 @@ def _canonical(entry: object) -> str:
 def _unread_of(response) -> str | None:
     """1.40.0: why the answer to a request was not read whole, None when it was or there is none: `too_large`, `not_received`,
     `unreadable` or `ambiguous` of a status-200 answer; `other_status` for another 2xx, which clients read as they read a 200; and
-    `redirected` for a redirect, which they follow and the probe does not (it sends a request to the configured address alone)."""
+    `redirected` for a redirect, which some follow and the probe does not (it sends a request to the configured address alone)."""
     if response is None:
         return None
     if response.status != 200:
@@ -449,7 +469,7 @@ def _silent(response) -> bool:
     """1.40.0: the answer holds nothing for any client: 202 or 204 with no body, or a stream that ended by itself without a response. Today's
     servers answer `server/discover`, a method they do not know, in such ways too."""
     return response is not None and (response.silent or (
-        response.status in (202, 204) and response.unread is None and not response.body.strip()
+        response.status in (202, 204) and response.unread is None and not response.ambiguous and not response.body.strip()
         and "event-stream" not in (_header(response.headers, "Content-Type") or "").lower()))  # of such a stream only the start is read
 
 

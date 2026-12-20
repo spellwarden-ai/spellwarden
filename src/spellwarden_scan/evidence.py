@@ -468,8 +468,8 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
         if again == escaped:
             break
         escaped = again
-    # a token can hold the `/` that ended an address: its user name is judged again as the text now reads
-    return masked if escaped == masked else _URL_USERINFO.sub(_mask_userinfo, escaped)
+    # a token can hold the `/` that ended an address: its user name and password are judged again as the text now reads
+    return masked if escaped == masked else _URL_USERINFO.sub(_mask_userinfo, _URL_PASSWORD.sub(r"\1***@", escaped))
 
 
 MATCH_MARGIN = 100  # characters kept on each side of a match in a long text (1.13.0, r0:F2)

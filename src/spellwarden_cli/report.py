@@ -249,6 +249,10 @@ class ProbeReport:
     # (`ProbeResult.tools_partial` and `capabilities_unread`): each a notice `probe_list_incomplete`; not part of the probe entry
     tools_partial: str | None = field(default=None, compare=False)
     capabilities_unread: str | None = field(default=None, compare=False)
+    # 1.40.0: the lists compared with a pin as they were read, though a client may be shown others (`ProbeResult.lists_doubtful`),
+    # and the lists with a text cut (`lists_cut`); not part of the probe entry
+    lists_doubtful: tuple[str, ...] = field(default=(), compare=False)
+    lists_cut: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}

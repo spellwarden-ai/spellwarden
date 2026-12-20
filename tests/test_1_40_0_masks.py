@@ -189,6 +189,7 @@ def test_masking_a_repeated_prefix_line_is_linear_and_idempotent(token):
     ("Bearer+http://u:p@h/x", "Bearer+http://u:***@h/x"),                                    # a URL is no token: masked as a URL
     ("docker login {token}=abc; ssh -p 2222 host", "docker login {token}=*** ssh -p *** host"),  # a swallowed separator
     ("curl params[token]=abc; tool -b other", "curl params[token]=*** tool -b ***"),
+    ('https://x"Bearer+a/:hunter2@h\\1', 'https://x"Bearer+***:***@h\\1'),                     # the password behind a masked token
 ])
 def test_the_added_passes_reach_an_encoded_header_and_one_pass_is_the_fixed_point(text, shown):
     assert mask_credentials(text) == shown

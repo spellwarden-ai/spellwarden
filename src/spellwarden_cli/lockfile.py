@@ -186,6 +186,20 @@ def cut_kinds(listing: toolhash.ToolListing, kinds: Iterable[str]) -> list[str]:
             and not listed.complete]
 
 
+def _cut_and_doubtful(report: ProbeReport, kinds: Iterable[str]) -> tuple[list[str], list[str]]:
+    """1.40.0: those of `kinds` with a text cut (`cut_kinds`), and those whose answer leaves a choice
+    (`ProbeReport.lists_doubtful`)."""
+    kinds = list(kinds)
+    cut = [kind for kind in cut_kinds(report.listing, kinds) if kind not in report.lists_doubtful or kind in report.lists_cut]
+    return cut, [kind for kind in kinds if kind in report.lists_doubtful and kind in report.listing.kinds]
+
+
+def _doubtful_notice(path: str, kinds: list[str]) -> Notice:
+    return Notice("probe_list_incomplete", path, f"the answer with these lists pinned in {LOCK_PATH} can be read in more than "
+                  "one way or did not end: they were compared as the probe read them, and a client may be shown others: "
+                  f"{', '.join(kinds)}")
+
+
 def _cut_notice(path: str, kinds: list[str]) -> Notice:
     return Notice("probe_list_incomplete", path, f"a text in these lists pinned in {LOCK_PATH} is longer than the probe reads "
                   "(a description 1,000 characters, a schema 16 KiB; README \"Limits\"): they were compared as the probe keeps "
@@ -263,9 +277,14 @@ def compare_pins(pins: Iterable[Mapping], probes: Iterable[ProbeReport], servers
         if unread:
             notices.append(Notice("tools_not_compared", path, f"these lists pinned in {LOCK_PATH} were not read in full and "
                                   f"were not compared: {', '.join(unread)}"))
-        cut = cut_kinds(listing, (kind for kind in toolhash.KINDS if kind in pin["kinds"]))
+        if "tools" not in pin["kinds"]:  # 1.40.0: written by a run that did not read the tools whole; nothing said so before
+            notices.append(Notice("tools_not_compared", path, f"{LOCK_PATH} holds no hash of this server's tools, so they were "
+                                  "not compared: run spellwarden lock --probe when the server sends them whole"))
+        cut, doubtful = _cut_and_doubtful(report, (kind for kind in toolhash.KINDS if kind in pin["kinds"]))
         if cut:
             notices.append(_cut_notice(path, cut))
+        if doubtful:
+            notices.append(_doubtful_notice(path, doubtful))
     return changed, removed, notices
 
 
@@ -348,9 +367,10 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, ch
                fetcher_factory: Callable[[], object] | None = None) -> dict[str, dict]:
     """`lock --probe`: the pins to write, by item. Each configured remote server is probed with the scan's probe rules,
     public `https` only (`--probe-private` is not offered); a server whose tools were read is pinned with the kinds read in
-    full, and a kind not read in full keeps the hash already stored for it unless its entry is in `changed` (1.40.0,
-    `_held_kinds`); a server that could not be read keeps the pin already stored for it (a server that does not answer never
-    removes its own pin). Every server or kind not pinned is a warning on stderr; nothing here changes the exit code."""
+    full, and a kind not read in full keeps the hash already stored for it (1.40.0, `_held_kinds`; for an entry in `changed`
+    only when the server sent part of the list or its tools were not read in full); a server that could not be read keeps the
+    pin already stored for it (a server that does not answer never removes its own pin). Every server or kind not pinned is a
+    warning on stderr; nothing here changes the exit code."""
     from spellwarden_cli import net, probing  # here, not at the top: the probe phase is needed only with --probe
 
     targets, skipped = probing.probe_targets(found)
@@ -364,11 +384,13 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, ch
         else:
             pin, partial = pin_of(item, report.listing if report.status == "probed" else None)
             held = _held_kinds(stored.get(item), pin)
-            if item in changed:
-                for kind in held:
-                    _warn(f"{item}: its configuration entry changed and its {kind} were not read whole; the hash stored for the "
-                          "old entry is dropped")
-                held = {}
+            if item in changed and "tools" not in partial:
+                # The entry can name another server, which need not have every list of the old one. Only a list the new one
+                # did not offer is dropped, and only when its tools were read: what a server sends never takes its own list out
+                for kind in [kind for kind in held if kind not in partial]:
+                    _warn(f"{item}: its configuration entry changed and its {kind} were not read; the hash stored for the old "
+                          "entry is dropped")
+                    del held[kind]
             for kind in partial:
                 kept = " (the hash already stored is kept)" if kind in held else ""
                 _warn(f"{item}: the server sent part of its {kind}; that list is not pinned{kept}")
@@ -376,9 +398,13 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, ch
                 if kind in held and kind not in partial:
                     _warn(f"{item}: its {kind} were not read; the hash already stored is kept")
             if pin is not None and report.listing is not None:
-                for kind in cut_kinds(report.listing, pin["kinds"]):
+                cut, doubtful = _cut_and_doubtful(report, pin["kinds"])
+                for kind in cut:
                     _warn(f"{item}: a text in its {kind} is longer than the probe reads; the list is pinned as the probe "
                           "keeps it, so a change past the cut is not seen")
+                for kind in doubtful:
+                    _warn(f"{item}: the answer with its {kind} can be read in more than one way or did not end; the list is "
+                          "pinned as the probe read it, and a client may be shown another")
             if pin is not None:
                 kinds = {**held, **pin["kinds"]}
                 pins[item] = {**pin, "kinds": {kind: kinds[kind] for kind in toolhash.KINDS if kind in kinds}}

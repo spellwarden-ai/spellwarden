@@ -199,7 +199,8 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
     incomplete = tuple(name for name in result.lists_read if not getattr(result, f"{name}_complete"))
     tools = tuple(tool.name for tool in result.tools)[:MAX_TOOL_NAMES]
     return ProbeReport(target.item, "probed", None, evaluated, incomplete, tools, toolhash.listing_of(bounded),
-                       _not_read(result), result.tools_partial, result.capabilities_unread), findings, None
+                       _not_read(result), result.tools_partial, result.capabilities_unread, result.lists_doubtful,
+                       result.lists_cut), findings, None
 
 
 def _not_read(result: ProbeResult) -> tuple[str, ...]:
@@ -246,6 +247,7 @@ class McpTask:
         return ProbeReport(self.target.item, "skipped", "limit", None), [], None
 
 
+DOUBTFUL = "the answer can be read in more than one way or did not end, so a client may be shown others"
 # 1.40.0: the words of the notices for an answer that was not read whole, by the reason `ProbeResult.tools_partial` holds
 UNREAD_REASONS = {
     "too_large": "its answer was larger than the probe reads (1 MiB)",
@@ -256,9 +258,8 @@ UNREAD_REASONS = {
     "redirected": "the server redirects the request, and the probe does not follow it",
     "ambiguous": "its answer can be read in more than one way or did not end, so a client may be shown other tools",
 }
-CAPABILITIES_UNREAD = ("the server's answer to server/discover or initialize was not read (it was larger than 1 MiB, did not "
-                       "arrive whole within the probe's limits, or came in a form the probe does not read), so the prompts, "
-                       "resources and instructions it gives were not checked")
+CAPABILITIES_UNREAD = ("the server's answer to server/discover or initialize was not read: {reason}. The prompts, resources and "
+                       "instructions it gives were not checked")
 
 
 CAPABILITIES_AMBIGUOUS = ("the server's answer to server/discover or initialize can be read in more than one way or did not "
@@ -288,7 +289,8 @@ def unread_notices(report: ProbeReport) -> list[Notice]:
         found.append(Notice("probe_list_incomplete", report.item, text))
     if report.capabilities_unread in UNREAD_REASONS:
         found.append(Notice("probe_list_incomplete", report.item,
-                            CAPABILITIES_AMBIGUOUS if report.capabilities_unread == "ambiguous" else CAPABILITIES_UNREAD))
+                            CAPABILITIES_AMBIGUOUS if report.capabilities_unread == "ambiguous"
+                            else CAPABILITIES_UNREAD.format(reason=UNREAD_REASONS[report.capabilities_unread])))
     return found
 
 
@@ -329,6 +331,10 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
                 notices.append(Notice("probe_skipped", report.item, f"not probed ({reason})"))
             notices.extend(unread_notices(report))
             for name in report.incomplete_lists:
+                if name in report.lists_doubtful:
+                    notices.append(Notice("probe_list_incomplete", report.item, f"the server's {name.replace('_', ' ')} were not "
+                                          f"read for certain: {DOUBTFUL}. Every one the probe could read was checked"))
+                    continue
                 notices.append(Notice("probe_list_incomplete", report.item,
                                       f"the server's {name.replace('_', ' ')} were not read whole (the probe reads at most "
                                       f"{prober.MAX_LISTED} entries over at most {prober.MAX_PAGES} pages, and stops at a page "

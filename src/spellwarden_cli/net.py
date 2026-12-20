@@ -45,6 +45,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from typing import BinaryIO, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
@@ -317,16 +318,25 @@ def cut_depth(value: object, limit: int = KEPT_DEPTH) -> bool:
     return cut
 
 
+def _one_body(sent: list[tuple[str, str]]) -> bool:
+    """Whether the head leaves one way to tell where the body ends: no `Transfer-Encoding` but one `chunked`, or one `Content-Length`
+    at most, never both. Two of them, or another coding, and clients stop at different bytes."""
+    codings = [value.strip().lower() for name, value in sent if name == "transfer-encoding"]
+    lengths = [value.strip() for name, value in sent if name == "content-length"]
+    return codings in ([], ["chunked"]) and len(codings) + len(lengths) < 2 and all(re.fullmatch("[0-9]+", value) for value in lengths)
+
+
 def plain_stream_head(headers: Iterable[tuple[str, str]]) -> bool:
     """Whether the response headers leave one way to read an event stream: one `Content-Type`, with no character set but UTF-8 (some
-    clients decode the stream as the one it names), and no `Content-Encoding`."""
+    clients decode the stream as the one it names), no `Content-Encoding`, and one end of the body (`_one_body`)."""
     sent = [(name.lower(), value.strip()) for name, value in headers]
     types = [value for name, value in sent if name == "content-type"]
-    return len(types) == 1 and _PLAIN_STREAM.fullmatch(types[0]) is not None and all(
+    return _one_body(sent) and len(types) == 1 and _PLAIN_STREAM.fullmatch(types[0]) is not None and all(
         value.lower() in ("", "identity") for name, value in sent if name == "content-encoding")
 
 
-_PARAMETER = r"""[ \t]*;[ \t]*([A-Za-z0-9!#$%&'*+.^_`|~-]+)=([A-Za-z0-9!#$%&'*+.^_`|~-]+|"[ !#-\[\]-~]*")"""
+# No `;` inside quotes: some clients split there
+_PARAMETER = r"""[ \t]*;[ \t]*([A-Za-z0-9!#$%&'*+.^_`|~-]+)=([A-Za-z0-9!#$%&'*+.^_`|~-]+|"[ !#-:<-\[\]-~]*")"""
 _PLAIN_JSON = re.compile(rf"(?i:application/json)(?:{_PARAMETER})*[ \t]*;?[ \t]*")
 _UTF_8 = ("utf-8", "utf8", "us-ascii", "ascii")
 _LATIN = ("iso-8859-1", "latin1", "windows-1252")
@@ -336,14 +346,14 @@ def one_reading(headers: Iterable[tuple[str, str]], body: bytes) -> bool:
     """1.40.0: whether the head, as it was sent (a repeated header is there twice), and the first bytes leave one way to read a body
     that is no event stream. It names no type of an answer: no client reads one (the official ones look for the two types anywhere in
     the header). Or it is JSON in one plain form: one `Content-Type` in the grammar of the HTTP standard, with at most one character
-    set, which is UTF-8 or agrees with it on an ASCII body; no `Content-Encoding`; no byte order mark."""
+    set, which is UTF-8 or agrees with it on an ASCII body, and the word `charset` nowhere else; one end of the body (`_one_body`); no `Content-Encoding`; no byte order mark."""
     sent = [(name.lower(), value) for name, value in headers]
     types = [value for name, value in sent if name == "content-type"]
     if not any(kind in value.lower() for value in types for kind in ("application/json", "text/event-stream")):
         return True
-    if len(types) != 1 or len(types[0]) > 256 or _PLAIN_JSON.fullmatch(types[0].strip(" \t")) is None or body.startswith(b"\xef\xbb\xbf"):
+    if not _one_body(sent) or len(types) != 1 or len(types[0]) > 256 or types[0].lower().count("charset") > 1 or _PLAIN_JSON.fullmatch(types[0].strip(" \t")) is None or body.startswith(b"\xef\xbb\xbf"):
         return False
-    charsets = [(name.lower(), value.strip('"').lower()) for name, value in re.findall(_PARAMETER, types[0]) if name.lower().startswith("charset")]
+    charsets = [(name.lower(), value.strip('"').lower()) for name, value in re.findall(_PARAMETER, types[0]) if "charset" in f"{name}={value}".lower()]
     return all(value.strip().lower() in ("", "identity") for name, value in sent if name == "content-encoding") and len(charsets) < 2 and all(
         name == "charset" and (value in _UTF_8 or (value in _LATIN and body.isascii())) for name, value in charsets)
 
@@ -409,6 +419,20 @@ def _read_json(text: str) -> tuple[object, bool]:
         except UnicodeEncodeError:  # a pair of escapes is one character; one alone is none
             odd.append(1)
     return value, not odd
+
+
+class _Head(http.client.HTTPResponse):
+    """1.40.0: a response that notes its status in `seen` as soon as the status line is read: `http.client` gives up on a head of
+    more than 100 fields, which other clients read, and then names no status."""
+
+    def __init__(self, seen: list[int], *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._seen = seen
+
+    def _read_status(self):
+        version, status, reason = super()._read_status()
+        self._seen[:] = [int(status)]
+        return version, status, reason
 
 
 class StreamReading(NamedTuple):
@@ -830,6 +854,7 @@ class Fetcher:
         connection = None
         watchdog = None
         status: int | None = None
+        seen: list[int] = []
         response_headers: dict[str, str] | None = None
         reading: StreamReading | None = None
         fired = threading.Event()  # set by the watchdog: the error that follows is the deadline's, whatever the clock says
@@ -845,6 +870,8 @@ class Fetcher:
                 watchdog = threading.Timer(max(0.0, deadline - self._clock()), _fire)
                 watchdog.daemon = True
                 watchdog.start()
+            if isinstance(connection, http.client.HTTPConnection):
+                connection.response_class = partial(_Head, seen)
             connection.request(method, path, body, sent)
             kept.append(getattr(connection, "sock", None))
             raw = connection.getresponse()
@@ -882,6 +909,8 @@ class Fetcher:
             # monotonic clock moves in steps of about 15 ms), so its own flag decides, not only the clock.
             late = fired.is_set() or (deadline is not None and self._clock() >= deadline)
             failed = FetchError("fetch_failed", "deadline" if late else type(exc).__name__)
+            if status is None and request_id is not None and seen and 200 <= seen[0] < 300:
+                status = seen[0]  # 1.40.0: an answer whose head was not read whole was sent all the same
             _with_head(failed, status, response_headers)
             raise failed from None
         finally:

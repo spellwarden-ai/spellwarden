@@ -390,6 +390,10 @@ class ProbeResult(_Model):
     # not texts), so no rule changes; `spellwarden_scan.toolhash` treats such a list as read in part, because a change past
     # a cut is invisible to its hash. Left out of `to_dict` when empty.
     lists_cut: tuple[str, ...] = ()
+    # 1.40.0: the lists not read whole only because the form of an answer leaves a choice (it can be read in more than one way, or
+    # its stream did not end): the entries are all of every reading. `spellwarden_scan.toolhash` compares such a list as 1.39.0
+    # compared the reading it took, so its form never takes a list out of the comparison. Left out of `to_dict` when empty.
+    lists_doubtful: tuple[str, ...] = ()
     # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
     # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
     capabilities_unread: str | None = None
@@ -412,7 +416,7 @@ _LISTING_DEFAULTS: dict[str, Any] = {
     "instructions": None, "instructions_truncated": False, "other_instructions": [], "prompts": [], "prompts_complete": False,
     "resources": [],
     "resources_complete": False, "resource_templates": [], "resource_templates_complete": False, "lists_read": [],
-    "lists_cut": [], "tools_partial": None, "capabilities_unread": None,
+    "lists_cut": [], "lists_doubtful": [], "tools_partial": None, "capabilities_unread": None,
 }
 
 
@@ -730,5 +734,6 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 }
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
-                           "unsigned_members", "lists_read", "lists_cut", "other_instructions", "aliases", "includes", "not_read",
+                           "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "other_instructions", "aliases",
+                           "includes", "not_read",
                            "names", "unread"})  # review osv M5, m7

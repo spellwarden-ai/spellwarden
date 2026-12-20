@@ -49,7 +49,7 @@ def test_the_readme_limits_say_how_the_probe_reads_a_stream_and_what_the_masks_l
                    "its answer did not arrive whole within the probe's size and time limits", "SW-MCP-001 stays high",
                    "or a ping before the answer is skipped, as a client skips it", "so the probe does not guess",
                    "`its answer can be read in more than one way or did not end`", "the probe does not open the second stream",
-                   "a number of more than 4,300 digits or a batch; a success status other than 200",
+                   "a number of more than 4,300 digits or a batch; a head of more than 100 fields; a success status other than 200",
                    "is masked as in 1.39.0, because the finding's fingerprint is computed from it", "the stored hash of a list it did not read whole",
                    "Left unmasked when the value is short (a run of 20 or more characters that holds a letter and a digit is cut as everywhere): "
                    "`Bearer:<token>`, `Bearer=<token>`, `Bearer&nbsp;<token>`, `Bearer\\u0020<token>`, "

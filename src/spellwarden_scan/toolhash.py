@@ -32,7 +32,8 @@ listing hashes the same wherever it is computed.
 - Read and complete. `tools` is read when `tools_source` is `probe` and complete when `tools_complete`; `prompts`,
   `resources` and `resource_templates` are read when named in `lists_read` and complete when their `*_complete` flag is
   true; `instructions` is read when the probe was reachable and `server/discover` or `initialize` answered, and complete
-  when the text was not cut. Since 1.40.0 it holds one entry more for each other text the server gave as its instructions.
+  when the text was not cut. Since 1.40.0 a list named in `lists_doubtful` is never complete, and all its entries count as read;
+  and `instructions` holds one entry more for each other text the server gave as its instructions.
 
 Pure: no I/O (tests/test_pure.py)."""
 from __future__ import annotations
@@ -309,18 +310,24 @@ def listed_item(kind: str, info: object) -> ListedItem:
 def listing_of(probe: ProbeResult) -> ToolListing | None:
     """The listing of `probe` (the module docstring says which kinds are read), or None when it read no kind."""
     kinds: dict[str, KindListing] = {}
-    cut = set(getattr(probe, "lists_cut", ()) or ())  # a text cut at the prober's cap hides any change past the cut
+    # 1.40.0: a doubtful list holds every entry of every reading, so it is compared like one in which a text was cut: never
+    # complete, and an entry that is new or gone is still seen
+    doubtful = set(probe.lists_doubtful)
+    cut = {*(getattr(probe, "lists_cut", ()) or ()), *doubtful}  # a text cut at the prober's cap hides any change past the cut
     if probe.tools_source == "probe":
-        kinds["tools"] = _kind((_tool(tool) for tool in probe.tools), complete=probe.tools_complete, cut="tools" in cut)
+        kinds["tools"] = _kind((_tool(tool) for tool in probe.tools), complete=probe.tools_complete or "tools" in doubtful,
+                               cut="tools" in cut)
     if "prompts" in probe.lists_read:
-        kinds["prompts"] = _kind((_prompt(prompt) for prompt in probe.prompts), complete=probe.prompts_complete,
+        kinds["prompts"] = _kind((_prompt(prompt) for prompt in probe.prompts),
+                                 complete=probe.prompts_complete or "prompts" in doubtful,
                                  cut="prompts" in cut)
     if "resources" in probe.lists_read:
-        kinds["resources"] = _kind((_resource(resource) for resource in probe.resources), complete=probe.resources_complete,
-                                   cut="resources" in cut)
+        kinds["resources"] = _kind((_resource(resource) for resource in probe.resources),
+                                   complete=probe.resources_complete or "resources" in doubtful, cut="resources" in cut)
     if "resource_templates" in probe.lists_read:
         kinds["resource_templates"] = _kind((_template(template) for template in probe.resource_templates),
-                                            complete=probe.resource_templates_complete, cut="resource_templates" in cut)
+                                            complete=probe.resource_templates_complete or "resource_templates" in doubtful,
+                                            cut="resource_templates" in cut)
     if probe.reachable and (probe.discover is not None or probe.initialize is not None):
         # one entry, always present: instructions cut at the prober's cap are a cut text, not a missing entry (1.16.1)
         # 1.40.0: and one more for each other text the server gave as them, so that a new one is a change like any other

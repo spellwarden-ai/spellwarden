@@ -63,6 +63,11 @@ def listed(notices: list) -> list[str]:
     return [notice.message for notice in notices if notice.code == "probe_list_incomplete"]
 
 
+def capabilities_unread_in(notices: list) -> bool:
+    start, end = probing.CAPABILITIES_UNREAD.split("{reason}")
+    return any(text.startswith(start) and text.endswith(end) for text in listed(notices))
+
+
 TOOLS_NOT_READ = ("the server's tools were not read: its answer was larger than the probe reads (1 MiB). No tool was checked, and "
                   "SW-MCP-001 stays high")
 TOOLS_NOT_RECEIVED = ("the server's tools were not read: its answer did not arrive whole within the probe's size and time limits. "
@@ -158,7 +163,7 @@ def test_an_initialize_answer_that_was_not_read_keeps_the_open_server_high(first
     fetcher.add("POST", f"{ENDPOINT}#server/discover", **first)
     fetcher.add("POST", f"{ENDPOINT}#initialize", **harmless)  # a client that asks `server/discover` reads the other one
     report, findings, notices = phase(fetcher)
-    assert ("SW-MCP-001", "high") in findings and probing.CAPABILITIES_UNREAD in listed(notices)
+    assert ("SW-MCP-001", "high") in findings and capabilities_unread_in(notices)
 
 
 @pytest.mark.parametrize("bytes_of", [lambda text: b"\xef\xbb\xbf" + text.encode(), lambda text: text.encode("utf-16"),
@@ -436,7 +441,7 @@ def test_a_server_that_only_sends_keep_alive_comments_gets_no_more_requests_than
     posts = [r for r in fetcher.requests if r["method"] == "POST"]
     assert len(posts) <= probe_module.MAX_REQUESTS and report.status == "probed" and ("SW-MCP-001", "high") in findings
     assert report.tools_partial == "not_received" and report.capabilities_unread == "not_received"
-    assert TOOLS_NOT_RECEIVED in listed(notices) and probing.CAPABILITIES_UNREAD in listed(notices)
+    assert TOOLS_NOT_RECEIVED in listed(notices) and capabilities_unread_in(notices)
     assert run(fetcher).error is None
 
 
@@ -502,7 +507,7 @@ def test_an_initialize_answer_that_was_not_read_is_shown_and_changes_no_finding(
     assert (result.capabilities_unread, result.capabilities, result.lists_read) == (reason, {}, ())
     assert ProbeResult.from_dict(result.to_dict()) == result
     report, findings, notices = phase(unread)
-    assert report.capabilities_unread == reason and probing.CAPABILITIES_UNREAD in listed(notices)
+    assert report.capabilities_unread == reason and capabilities_unread_in(notices)
     assert findings == phase(build(dict(status=404)))[1]  # what 1.39.0 made of it: an answer that gave no result
 
 
