@@ -86,7 +86,8 @@ def test_the_template_is_json_with_four_parameters_the_permit_under_a_condition_
     assert document["Resources"]["SpellwardenPlan"] == {"Type": "AWS::CloudFormation::WaitConditionHandle"}
     assert set(document["Outputs"]) == {"PackVersion", "DeniedTools", "EnforcementMode", "Enforcing"}
     assert document["Outputs"]["DeniedTools"]["Value"] == "18" and document["Outputs"]["PackVersion"]["Value"] == "1.0"
-    policy = document["Resources"]["SwGw006P1"]["Properties"]
+    [key] = [key for key in document["Resources"] if key.startswith("SwGw006P")]
+    policy = document["Resources"][key]["Properties"]
     assert policy["Definition"] == {"Cedar": {"Statement": (folder / "policies" / policy["Name"]).with_suffix(".cedar").read_text().rstrip("\n")}}
     assert policy["Description"] == "Spellwarden Spellwarden Baseline for Agents: deny destructive tools (SW-GW-006)"
     text = (folder / "template.yaml").read_text(encoding="ascii")

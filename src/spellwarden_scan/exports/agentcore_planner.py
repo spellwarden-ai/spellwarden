@@ -39,10 +39,11 @@ SCHEMA = 1
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_TOOLS = 100000
 MAX_NAME = 1024
-STATEMENT_LIMIT = 9500
+STATEMENT_LIMIT = 9500  # of policy_size: AWS took a policy of 10,388 and refused one of 10,535 (20 December 2026)
+ACTION_SIZE = 123
 DESCRIPTION_LIMIT = 4096
 MAX_POLICIES = 1000
-MAX_POLICY_TEXT = 200000
+TOTAL_LIMIT = 190000  # of policy_size over a gateway's policies: AWS took 191,786 and refused 201,880, its 200 KB
 MAX_STACK_POLICIES = 498  # CloudFormation takes 500 resources in a template: these, the placeholder and the permit
 MAX_DIRECT_TEMPLATE = 51200
 MAX_PAGES = 1000
@@ -60,6 +61,7 @@ META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 CLIENT = {"name": "spellwarden-agentcore-planner", "version": "1"}
 NOT_YET = ("Nothing is denied yet. Deploy the template, then set the policy engine's mode on the gateway to ENFORCE "
            "(README steps 4 to 6).")
+NOT_DEPLOYED = "This plan is not deployed. What the last one denies stays denied; deploy this template to change it (README step 5)."
 COMPARED = "This compares the plan with the list you gave. It does not read your AWS account."
 
 
@@ -186,8 +188,8 @@ def refuse_page(page, where):
         parts = []
         for target in skipped if isinstance(skipped, list) else [skipped]:
             if isinstance(target, dict):
-                parts.append("%s (%s: %s)" % (shown(target.get("name"), 80), shown(target.get("reason"), 80),
-                                              shown(target.get("message"), 200)))
+                name = next((target[key] for key in ("targetName", "name", "targetId") if target.get(key)), "a target without a name")
+                parts.append("%s (%s: %s)" % (shown(name, 80), shown(target.get("reason"), 80), shown(target.get("message"), 200)))
             else:
                 parts.append(shown(target, 200))
         raise Refusal("The gateway skipped %d targets while listing: %s. Their tools are not in this list, but the gateway still "
@@ -202,8 +204,15 @@ def stack_name(arn):
     return "spellwarden-agentcore-" + gateway_hash(arn)
 
 
-def policy_name(arn, number):
-    return "SwGw006%sP%d" % (gateway_hash(arn), number)
+def policy_key(statement):
+    """The part of a policy's names that comes from its text: a policy is never changed in place. AWS refuses any change to a policy
+    that names a tool the gateway no longer has, and then cannot undo the failed change either, which leaves the stack stuck (seen on
+    20 December 2026). Another text is another policy: CloudFormation creates it first and deletes the old one only after that."""
+    return "P" + hashlib.sha256(statement.encode("ascii")).hexdigest()[:12]
+
+
+def policy_name(arn, statement):
+    return "SwGw006" + gateway_hash(arn) + policy_key(statement)
 
 
 def permit_name(arn):
@@ -224,30 +233,34 @@ def forbid_statement(arn, actions):
     return "forbid(principal, %s, resource == AgentCore::Gateway::%s);" % (scope, cedar_string(arn))
 
 
+def action_size(action):
+    """What one action adds to a policy's size as AWS counts it against its 10 KB: 123 bytes and the name, measured on AgentCore
+    Policy on 20 December 2026. The text of the policy, where an action takes 25 characters and its name, is not what AWS counts."""
+    return ACTION_SIZE + len(json.dumps(cedar_string(action))) - 6
+
+
+def policy_size(arn, actions):
+    return len(arn) + sum(action_size(action) for action in actions)
+
+
+def too_large(denials, policies, size):
+    return ("%d denials need %s and %d bytes as AWS counts them (%d for each tool and its name), over what one gateway takes (%d policies "
+            "or %d bytes). Split the gateway's targets across gateways." % (denials, policies, size, ACTION_SIZE, MAX_POLICIES, TOTAL_LIMIT))
+
+
 def pack_statements(arn, denied, previous):
-    """Statements (lists of actions): every action stays in the statement the previous plan held it in, new ones in sorted order
-    go into the first statement with room, then into new statements after the last."""
-    statements = [[action for action in group if action in denied] for group in previous]
+    """Statements (lists of actions): one of the previous plan stays as it was, less the actions lifted from it; the actions no
+    statement holds go into new ones in sorted order, never into one that may name a tool the gateway no longer has."""
+    statements = [group for group in (sorted(action for action in group if action in denied) for group in previous) if group]
     placed = set(action for group in statements for action in group)
-    for action in sorted(denied):
-        if action in placed:
-            continue
-        for group in statements:
-            if len(forbid_statement(arn, sorted(group + [action]))) <= STATEMENT_LIMIT:
-                group.append(action)
-                break
-        else:
-            statements.append([action])
-        placed.add(action)
-    return [sorted(group) for group in statements]
-
-
-def single_statements(denied, previous):
-    """`--one-per-tool`: each previous statement keeps its first action that is still denied, so a policy never takes over the tool of
-    another, and one with none left stays empty; the other actions follow in sorted order, each in a statement of its own."""
-    statements = [[action for action in group if action in denied][:1] for group in previous]
-    placed = set(action for group in statements for action in group)
-    return statements + [[action] for action in sorted(denied) if action not in placed]
+    size = None
+    for action in sorted(denied - placed):
+        if size is None or size + action_size(action) > STATEMENT_LIMIT:
+            statements.append([])
+            size = policy_size(arn, [])
+        statements[-1].append(action)
+        size += action_size(action)
+    return statements
 
 
 def load_plan(path, arn):
@@ -290,19 +303,15 @@ def describe_lost(lost):
 
 
 def template_document(arn, groups, one_per_tool):
-    """The CloudFormation template, as data: one policy per non-empty statement and, under a condition, the permit."""
+    """The CloudFormation template, as data: one policy per statement and, under a condition, the permit."""
     resources = {"SpellwardenPlan": {"Type": "AWS::CloudFormation::WaitConditionHandle"}}
     description = ("Spellwarden %s: deny destructive tools (SW-GW-006)" % plain(PACK))[:DESCRIPTION_LIMIT]
     denied = 0
-    number = 0
     for group in groups:
-        number += 1
-        if not group:
-            continue
         denied += len(group)
         statement = forbid_statement(arn, tuple(group) if one_per_tool else group)
-        resources["SwGw006P%d" % number] = {"Type": "AWS::BedrockAgentCore::Policy", "Properties": {
-            "Name": policy_name(arn, number), "Description": description, "PolicyEngineId": {"Ref": "PolicyEngineId"},
+        resources["SwGw006" + policy_key(statement)] = {"Type": "AWS::BedrockAgentCore::Policy", "Properties": {
+            "Name": policy_name(arn, statement), "Description": description, "PolicyEngineId": {"Ref": "PolicyEngineId"},
             "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": {"Ref": "ValidationMode"},
             "Definition": {"Cedar": {"Statement": statement}}}}
     resources["SwAllowRest"] = {"Type": "AWS::BedrockAgentCore::Policy", "Condition": "AllowEverythingElseOn", "Properties": {
@@ -411,22 +420,20 @@ def plan_command(args):
                           "filtered by a policy engine, or the tools were removed. Read the list with no policy engine attached, or "
                           "run again with --accept-removed if they were removed. %s." % describe_lost(lost))
         denied = sorted(denied_set)
-        least = sum(len("AgentCore::Action::" + cedar_string(action)) for action in denied)
-        if least > MAX_POLICY_TEXT:  # before the packing, whose time grows with the square of the number of denials
-            raise Refusal("%d denials need at least %d characters of policy text, over what one policy engine holds (%d policies or %d "
-                          "characters). Split the gateway's targets across gateways." % (len(denied), least, MAX_POLICIES, MAX_POLICY_TEXT))
+        least = policy_size(arn, denied)
+        if least > TOTAL_LIMIT:  # before the packing, whose time grows with the square of the number of denials
+            raise Refusal(too_large(len(denied), "at least 1 policy", least))
         last = previous["statements"] if previous else []
-        groups = single_statements(denied_set, last) if args.one_per_tool else pack_statements(arn, denied_set, last)
+        groups = [[action] for action in denied] if args.one_per_tool else pack_statements(arn, denied_set, last)
         forgotten = sorted(forgotten_set)
-    texts = [forbid_statement(arn, tuple(group) if args.one_per_tool else group) for group in groups if group]
-    if len(texts) > MAX_POLICIES or sum(len(text) for text in texts) > MAX_POLICY_TEXT:
-        raise Refusal("%d denials need %d policies and %d characters of policy text, over what one policy engine holds (%d policies "
-                      "or %d characters). Split the gateway's targets across gateways." % (
-                          len(denied), len(texts), sum(len(text) for text in texts), MAX_POLICIES, MAX_POLICY_TEXT))
+    texts = [forbid_statement(arn, tuple(group) if args.one_per_tool else group) for group in groups]
+    size = sum(policy_size(arn, group) for group in groups)
+    if len(texts) > MAX_POLICIES or size > TOTAL_LIMIT:
+        raise Refusal(too_large(len(denied), "%d policies" % len(texts), size))
     if len(texts) > MAX_STACK_POLICIES:
         raise Refusal("%d policies are more than one CloudFormation template holds beside the two resources every plan has (%d). Run "
-                      "`plan` again without --one-per-tool, or split the gateway's targets across gateways." % (
-                          len(texts), MAX_STACK_POLICIES))
+                      "`plan` again without --one-per-tool, with --first-plan and a list read with no policy engine attached if many small changes "
+                      "added up, or split the gateway's targets across gateways." % (len(texts), MAX_STACK_POLICIES))
     plan = {
         "schema": SCHEMA, "pack": PACK, "version": VERSION, "built": BUILT, "gateway_arn": arn, "stack_name": stack_name(arn),
         "denied": denied, "tools_seen": sorted(set(names)),
@@ -442,16 +449,11 @@ def plan_command(args):
     keep_last_plan(out, args.previous)
     try:
         os.makedirs(os.path.join(out, "policies"), exist_ok=True)
-        wanted = {}
-        number = 0
-        for group in groups:
-            number += 1
-            if group:
-                wanted[policy_name(arn, number) + ".cedar"] = forbid_statement(arn, tuple(group) if args.one_per_tool else group) + "\n"
+        wanted = dict((policy_name(arn, text) + ".cedar", text + "\n") for text in texts)
         write_files([(os.path.join(out, "policies", file_name), text) for file_name, text in wanted.items()]
                     + [(os.path.join(out, "template.yaml"), template), (os.path.join(out, "plan.json"), dump(plan))])
         for stale in os.listdir(os.path.join(out, "policies")):
-            if re.fullmatch(r"SwGw006[0-9a-f]{16}P[0-9]+\.cedar", stale) and stale not in wanted:
+            if re.fullmatch(r"SwGw006[0-9a-f]{16}P[0-9a-f]{12}\.cedar", stale) and stale not in wanted:
                 os.remove(os.path.join(out, "policies", stale))
     except OSError as error:
         raise Refusal("The output folder %s could not be written: %s." % (shown(out), shown(error.strerror or error)))
@@ -467,7 +469,7 @@ def plan_command(args):
     if previous is None:
         print("This is a first plan: if an earlier plan was deployed to this stack, deploying this one lifts every denial it does not "
               "hold. Keep plan.json for the next run.")
-    print(NOT_YET)
+    print(NOT_YET if previous is None else NOT_DEPLOYED)
     return 0
 
 

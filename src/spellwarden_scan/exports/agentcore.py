@@ -59,7 +59,7 @@ INSTALL = [
     "the policies are created.",
     "Create them: `aws cloudformation deploy --template-file spellwarden-agentcore-out/template.yaml --stack-name <the stack name "
     "plan printed> --parameter-overrides PolicyEngineId=<policy engine id>`. Each gateway has its own stack name and policy names, "
-    "so the stacks of two gateways never replace each other. If the policy engine is new and holds no policy that permits calls, "
+    "so the stacks of two gateways never replace each other. A later plan adds policies and removes old ones, and never changes one in place: if AWS refuses a new policy, CloudFormation takes the deploy back and the denials you had stay. If the policy engine is new and holds no policy that permits calls, "
     "add `AllowEverythingElse=true`, or every tool call is denied. If the engine already has permit policies, leave it out: a "
     "permit for everything would widen what your own permits allow. The permit covers every gateway the policy engine serves, so "
     "add it in one stack only. ValidationMode is IGNORE_ALL_FINDINGS because AWS's strict mode reports every policy that always "
@@ -73,7 +73,8 @@ INSTALL = [
     "see when someone set the gateway's mode to LOG_ONLY or took the policy engine off, and at AWS the permission to update a "
     "gateway is enough to do both. If a deploy fails because an action is not defined, find out why before you lift anything: the "
     "policy engine may not be attached to this gateway, or the tool may be gone. Only when the tool or its whole target was "
-    "removed, run `plan` again with `--previous plan.json --forget <action>` or `--forget-target <target name>`.",
+    "removed, run `plan` again with `--previous plan.json --forget <action>` or `--forget-target <target name>`. The old policies keep "
+    "denying a removed tool without harm, so this is needed only when you lift one tool and others of its policy are gone too.",
 ]
 LIMITS_OFF = "Nothing is enforced: SW-GW-006 is off in this pack."
 LIMITS = [

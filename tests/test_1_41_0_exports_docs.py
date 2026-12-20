@@ -65,7 +65,7 @@ def test_the_readme_shows_the_baseline_packs_readme_of_each_new_export_equal_to_
 def test_the_limits_section_names_the_bounds_of_the_planner_and_the_proxy():
     text = flat(README[README.index("### Limits\n"):README.index("### Settings: `.spellwarden/config.yml`")])
     for needle in ("The policy exports of 1.41.0 follow the same rule", "at most 64 MiB and 100,000 tools",
-                   "at most 1,000 pages and 100,000 tools in at most 15 minutes, each request taking at most 30 seconds and each answer at most 64 MiB", "more than 1,000 policies or 200,000 characters of policy",
+                   "at most 1,000 pages and 100,000 tools in at most 15 minutes, each request taking at most 30 seconds and each answer at most 64 MiB", "denials over 190,000 bytes or 1,000 policies on one gateway",
                    "more policies than one CloudFormation template holds (498)",
                    "at most 1,000 server addresses and at most 40 port targets", "Admitted but not reachable through this proxy",
                    "counted in the `ignored` field of the proxy's log line, and never allows anything"):

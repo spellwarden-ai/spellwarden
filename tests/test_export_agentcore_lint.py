@@ -26,6 +26,7 @@ def test_cfn_lint_passes_the_template_with_and_without_denials(tmp_path):
 
 def test_cfn_lint_fails_a_template_with_a_wrong_property_so_the_test_can_fail(tmp_path):
     document = json.loads((plan(load_planner(), tmp_path, MIXED_NAMES), (tmp_path / "out" / "template.yaml").read_text())[1])
-    document["Resources"]["SwGw006P1"]["Properties"]["Definition"] = {"Cedarx": {"Statement": "x"}}
+    [key] = [key for key in document["Resources"] if key.startswith("SwGw006P")]
+    document["Resources"][key]["Properties"]["Definition"] = {"Cedarx": {"Statement": "x"}}
     (tmp_path / "bad.json").write_text(json.dumps(document), encoding="utf-8")
     assert lint(tmp_path / "bad.json").returncode != 0

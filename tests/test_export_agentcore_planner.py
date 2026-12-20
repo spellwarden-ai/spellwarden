@@ -75,16 +75,18 @@ def test_cedar_denies_each_denied_name_and_allows_every_other_with_the_permit_an
     assert set(decisions(tmp_path / "out", MIXED_NAMES, permit=False).values()) == {"deny"}
 
 
-def test_statements_are_packed_first_fit_in_sorted_order_under_9500_characters(planner, tmp_path):
+def test_statements_are_packed_first_fit_in_sorted_order_under_the_size_aws_takes(planner, tmp_path):
     names = [f"Big___delete_{n:05d}_" + "x" * 900 for n in range(40)] + ["Ok___read"]
     assert plan(planner, tmp_path, names)[0] == 0
     document = written(tmp_path / "out")
     assert document["denied"] == sorted(name for name in names if "delete" in name) and len(document["statements"]) > 1
     assert [action for group in document["statements"] for action in group] == document["denied"]
     texts = policies(tmp_path / "out")
-    assert all(len(text.rstrip("\n")) <= 9500 for text in texts.values()) and len(texts) == len(document["statements"])
-    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9]+", name) and len(name) <= 48 for name in texts)
-    assert sorted(texts) == sorted(f"SwGw006{GATEWAY_HASH}P{n}" for n in range(1, len(texts) + 1))
+    assert len(texts) == len(document["statements"])
+    sizes = [planner.policy_size(ARN, group) for group in document["statements"]]
+    assert max(sizes) <= 9500 < min(sizes[:-1]) + planner.action_size(names[0])
+    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9a-f]{{12}}", name) and len(name) <= 48 for name in texts)
+    assert all(name.endswith("P" + hashlib.sha256(text.rstrip("\n").encode()).hexdigest()[:12]) for name, text in texts.items())
     assert all(text.startswith("forbid(principal, action in [AgentCore::Action::") for text in texts.values())
 
 
@@ -92,7 +94,7 @@ def test_one_per_tool_writes_one_action_per_policy(planner, tmp_path):
     plan(planner, tmp_path, MIXED_NAMES, "--one-per-tool")
     texts = policies(tmp_path / "out")
     assert len(texts) == len(MIXED_DENIED) and all(" action == AgentCore::Action::" in text for text in texts.values())
-    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9]+", name) for name in texts)
+    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9a-f]{{12}}", name) for name in texts)
 
 
 def test_two_gateways_give_disjoint_names_one_gateway_the_same_and_a_plan_of_another_is_refused(planner, tmp_path):
@@ -109,42 +111,46 @@ def test_two_gateways_give_disjoint_names_one_gateway_the_same_and_a_plan_of_ano
 
 def test_previous_denials_are_kept_when_the_new_list_omits_them_and_the_plan_records_what_was_read(planner, tmp_path):
     plan(planner, tmp_path, ["A___delete_one", "A___read", "B___drop_two"], out="first")
-    code, _out, _err = plan(planner, tmp_path, ["A___read", "C___purge_three"], "--previous", str(tmp_path / "first" / "plan.json"),
+    code, out, _err = plan(planner, tmp_path, ["A___read", "C___purge_three"], "--previous", str(tmp_path / "first" / "plan.json"),
                             "--accept-removed", out="second")
     document = written(tmp_path / "second")
     assert code == 0 and document["denied"] == ["A___delete_one", "B___drop_two", "C___purge_three"]
+    assert "Nothing is denied yet" not in out and "What the last one denies stays denied" in out
     assert document["tools_seen"] == ["A___read", "C___purge_three"] and document["tools_read"] == 2
     assert document["tools_sha256"] == hashlib.sha256(json.dumps(["A___read", "C___purge_three"], separators=(",", ":")).encode()).hexdigest()
     assert document["accepted_removed"] == [] and document["schema"] == 1 and document["built"] == "2026-12-20T10:00:00Z"
     assert document["stack_name"].endswith(GATEWAY_HASH) and document["allow_empty"] is False and document["forgotten"] == []
 
 
-def test_an_action_stays_in_its_statement_and_a_new_one_goes_into_the_first_with_room(planner, tmp_path):
+def stack_policies(folder):
+    resources = json.loads((folder / "template.yaml").read_text(encoding="ascii"))["Resources"]
+    return {key: value for key, value in resources.items() if key.startswith("SwGw006P")}
+
+
+def test_a_new_denial_goes_into_a_policy_of_its_own_and_no_deployed_policy_changes(planner, tmp_path):
+    # AWS refuses any change to a policy that names a tool the gateway no longer has, and the failed update cannot be undone.
     names = [f"T___delete_{n:04d}_" + "y" * 700 for n in range(58)]
     plan(planner, tmp_path, names, out="first")
-    first = written(tmp_path / "first")
+    first, older = written(tmp_path / "first"), stack_policies(tmp_path / "first")
     assert len(first["statements"]) >= 4
-    extra = "T___delete_0000b_" + "y" * 700  # sorts into the middle of the first statement, which is full: it goes to the last with room
-    plan(planner, tmp_path, [*names, extra], "--previous", str(tmp_path / "first" / "plan.json"), out="second")
-    second = written(tmp_path / "second")
-    assert len(second["statements"]) == len(first["statements"])
-    moved = [index for index, (a, b) in enumerate(zip(first["statements"], second["statements"], strict=True)) if a != b]
-    assert moved == [len(first["statements"]) - 1] and extra in second["statements"][moved[0]]
-    assert all(set(group) <= set(second["statements"][index]) for index, group in enumerate(first["statements"]))
-    assert sorted(a for g in second["statements"] for a in g) == sorted([*names, extra])
-    template = json.loads((tmp_path / "second" / "template.yaml").read_text(encoding="ascii"))
-    older = json.loads((tmp_path / "first" / "template.yaml").read_text(encoding="ascii"))
-    changed = [key for key in template["Resources"] if template["Resources"][key] != older["Resources"].get(key)]
-    assert changed == [f"SwGw006P{len(first['statements'])}"]
+    extra = ["T___delete_0000b_" + "y" * 700, "U___delete_new"]  # the first sorts into the middle of the first statement
+    code, _out, _err = plan(planner, tmp_path, extra, "--previous", str(tmp_path / "first" / "plan.json"), "--accept-removed", out="second")
+    second, newer = written(tmp_path / "second"), stack_policies(tmp_path / "second")
+    assert code == 0 and second["statements"] == [*first["statements"], extra]
+    assert {key: newer[key] for key in older} == older and len(newer) == len(older) + 1
+    assert second["denied"] == sorted([*names, *extra])
 
 
-def test_a_new_action_that_fits_no_statement_opens_a_new_one_after_the_last(planner, tmp_path):
-    names = [f"T___delete_{n:04d}_" + "y" * 700 for n in range(60)]
+def test_a_lifted_denial_replaces_its_policy_under_another_name_and_leaves_the_others(planner, tmp_path):
+    names = [f"T___delete_{n:04d}_" + "y" * 700 for n in range(30)]
     plan(planner, tmp_path, names, out="first")
-    first = written(tmp_path / "first")
-    plan(planner, tmp_path, [*names, "T___delete_zzz_" + "y" * 700], "--previous", str(tmp_path / "first" / "plan.json"), out="second")
-    second = written(tmp_path / "second")
-    assert second["statements"][:len(first["statements"])] == first["statements"] and len(second["statements"]) == len(first["statements"]) + 1
+    first, older = written(tmp_path / "first"), stack_policies(tmp_path / "first")
+    plan(planner, tmp_path, ["T___read"], "--previous", str(tmp_path / "first" / "plan.json"), "--forget", names[0], "--accept-removed", out="second")
+    second, newer = written(tmp_path / "second"), stack_policies(tmp_path / "second")
+    assert second["statements"] == [first["statements"][0][1:], *first["statements"][1:]]
+    gone, added = set(older) - set(newer), set(newer) - set(older)
+    assert len(gone) == len(added) == 1 and all(newer[key] == older[key] for key in set(older) & set(newer))
+    assert older[gone.pop()]["Properties"]["Name"] != newer[added.pop()]["Properties"]["Name"]
 
 
 def test_the_list_refusals_exit_2_naming_the_limit_and_write_nothing(planner, tmp_path):
@@ -163,6 +169,9 @@ def test_the_list_refusals_exit_2_naming_the_limit_and_write_nothing(planner, tm
     refused("is an error from the gateway", tools=[{"result": {"tools": []}}, {"error": {"code": -1, "message": "boom"}}])
     refused("while listing", tools={"result": {"tools": [{"name": "A___x"}], "_meta": {"skippedTargets": [
         {"name": "T1", "reason": "TIMEOUT", "message": "x"}]}}})
+    # the form the service sent on 20 December 2026
+    for target, name in (({"targetId": "EYXLERHPOE", "targetName": "Broken"}, "Broken"), ({"targetId": "EYXLERHPOE"}, "EYXLERHPOE"), ({}, "without a name")):
+        refused(name, tools={"result": {"tools": [], "_meta": {"skippedTargets": [{**target, "reason": "TARGET_ERROR", "message": "HTTP 401"}]}}})
     refused("tool list is empty", tools={"tools": []})
     refused("tool name of 1025 characters", tools={"tools": [{"name": "A___" + "x" * 1021}]})
     refused("control, format or non-ASCII", tools={"tools": [{"name": "A___delete\x01"}]})
@@ -337,7 +346,7 @@ def test_forget_drops_the_named_denials_and_never_lifts_a_listed_destructive_too
                            "--accept-removed", out="second")
     document = written(tmp_path / "second")
     assert code == 0 and document["denied"] == [] and document["forgotten"] == ["A___delete_one", "B___drop_two", "B___purge_three"]
-    assert document["statements"] == [[]] and policies(tmp_path / "second") == {} and document["accepted_removed"] == []
+    assert document["statements"] == [] and policies(tmp_path / "second") == {} and document["accepted_removed"] == []
     code, out, _err = plan(planner, tmp_path, ["A___delete_one", "C___read"], "--previous", previous, "--forget", "A___delete_one",
                            "--forget-target", "B", out="third")
     document = written(tmp_path / "third")
@@ -400,13 +409,13 @@ def test_sw_gw_006_off_with_a_previous_plan_that_denies_stops_unless_lift_all(tm
 def test_a_gateway_with_more_denials_than_one_engine_holds_is_refused_naming_the_quota(planner, tmp_path):
     names = [f"T___delete_{n}" for n in range(1001)]
     code, _out, err = plan(planner, tmp_path, names, "--one-per-tool")
-    assert code == 2 and "1000 policies or 200000 characters" in err and not (tmp_path / "out").exists()
+    assert code == 2 and "1000 policies or 190000 bytes" in err and not (tmp_path / "out").exists()
 
 
 def test_a_list_with_far_too_many_denials_is_refused_before_they_are_packed(planner, tmp_path, monkeypatch):
     monkeypatch.setattr(planner, "pack_statements", lambda *_args: pytest.fail("the denials were packed"))
     code, _out, err = plan(planner, tmp_path, [f"Target___delete_{n}" for n in range(20_000)])
-    assert code == 2 and "1000 policies or 200000 characters" in err and not (tmp_path / "out").exists()
+    assert code == 2 and "1000 policies or 190000 bytes" in err and not (tmp_path / "out").exists()
 
 
 def test_the_template_never_holds_more_than_500_resources_and_a_large_one_is_said_to_need_a_bucket(planner, tmp_path):
@@ -421,10 +430,11 @@ def test_the_template_never_holds_more_than_500_resources_and_a_large_one_is_sai
 
 def test_a_second_plan_removes_the_policy_files_it_no_longer_writes(planner, tmp_path):
     plan(planner, tmp_path, ["A___delete_one", "A___delete_two"], "--one-per-tool")
-    assert len(policies(tmp_path / "out")) == 2
+    before = policies(tmp_path / "out")
+    assert len(before) == 2
     plan(planner, tmp_path, ["A___delete_two"], "--previous", str(tmp_path / "out" / "plan.json"), "--forget", "A___delete_one", "--one-per-tool", "--accept-removed")
-    # the emptied statement keeps its place, so the other policy keeps its name and its tool
-    assert list(policies(tmp_path / "out")) == [f"SwGw006{GATEWAY_HASH}P2"] and written(tmp_path / "out")["statements"] == [[], ["A___delete_two"]]
+    [(name, text)] = policies(tmp_path / "out").items()
+    assert name in before and before[name] == text and "A___delete_two" in text and written(tmp_path / "out")["statements"] == [["A___delete_two"]]
 
 
 def test_a_plan_needs_the_last_one_or_the_word_that_there_is_none(planner, tmp_path):
@@ -481,3 +491,15 @@ def test_any_pack_name_gives_a_template_yaml_reads_and_a_planner_whose_help_prin
     assert yaml.safe_load(text) == json.loads(text)
     code, out, _err = run(module, "--help")
     assert code == 0 and "Spellwarden planner" in out
+
+
+def test_a_policy_holds_no_more_tools_than_agentcore_policy_took_on_20_december_2026(planner, tmp_path):
+    # Measured on the real service: 70 names of 24 characters were taken in one policy and 71 refused ("exceeds the supported size
+    # limit"), at 3,501 characters of text; 19 policies of 68 such names on one gateway were taken and the 20th refused.
+    arn = "arn:aws:bedrock-agentcore:eu-central-1:123456789012:gateway/spellwarden-gate-20261220-a-abcdefghij"
+    names = [f"Bulk___delete_record_{n:03d}" for n in range(1, 301)]
+    assert planner.action_size(names[0]) == 147 and planner.action_size('A___delete_"x"') > planner.action_size("A___delete_xyz")
+    taken, refused = planner.policy_size(arn, names[:70]), planner.policy_size(arn, names[:71])
+    assert planner.STATEMENT_LIMIT < taken < refused and planner.TOTAL_LIMIT < 19 * planner.policy_size(arn, names[:68])
+    assert plan(planner, tmp_path, names, arn=arn)[0] == 0
+    assert [len(group) for group in written(tmp_path / "out")["statements"]] == [63, 63, 63, 63, 48]
