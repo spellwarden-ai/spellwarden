@@ -423,7 +423,7 @@ def _read_json(text: str) -> tuple[object, bool]:
 
 class _Head(http.client.HTTPResponse):
     """1.40.0: a response that notes its status in `seen` as soon as the status line is read: `http.client` gives up on a head of
-    more than 100 fields, which other clients read, and then names no status. The heads of status 102 to 199 before the answer are
+    more than 100 fields, which other clients read, and then names no status. The heads of status 100 and 102 to 199 before the answer are
     passed over here, as many as come and however many fields they have, as a client does; the watchdog of the request ends them."""
 
     def __init__(self, seen: list[int], *args, **kwargs) -> None:
@@ -432,7 +432,7 @@ class _Head(http.client.HTTPResponse):
 
     def _read_status(self):
         version, status, reason = super()._read_status()
-        while 101 < int(status) < 200:
+        while 100 <= int(status) < 200 and int(status) != 101:
             line = b"-"
             while line not in (b"\r\n", b"\n", b""):
                 line = self.fp.readline(_CHUNK + 1)

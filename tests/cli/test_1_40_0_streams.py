@@ -475,7 +475,7 @@ def test_a_head_of_more_fields_than_python_reads_is_an_answer_not_read(status, r
     assert caught.value.code == "fetch_failed" and (caught.value.status is None) is read
 
 
-@pytest.mark.parametrize("interim", [b"103 Early Hints", b"102 Processing"])
+@pytest.mark.parametrize("interim", [b"103 Early Hints", b"102 Processing", b"100 Continue"])
 def test_a_head_that_comes_before_the_answer_is_passed_over(interim):
     first = b"HTTP/1.1 " + interim + b"\r\nLink: </x>\r\n\r\n"
     head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(ANSWER)

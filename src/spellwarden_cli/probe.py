@@ -206,6 +206,8 @@ class _Probe:
             listed_tools = list_result.get("tools")
             tools, whole = (self._later_pages("tools/list", "tools", listed_tools, list_result.get("nextCursor"), MAX_TOOLS)
                             if isinstance(listed_tools, list) else ([], False))
+            self._note_doubt("tools", listed)
+            tools = self._open_first("tools", tools, MAX_TOOLS)
             state["tools"] = tuple(_tool_of(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str))
             if any(_tool_cut(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str)):
                 state["lists_cut"] = (*state.get("lists_cut", ()), "tools")
@@ -215,7 +217,6 @@ class _Probe:
             state["tools_source"] = "probe"
             # 1.9.0: the whole list, or SW-MCP-001 stays high (a page not read, an entry past the cap or a dropped entry may
             # be the dangerous one). 1.16.1: every page is followed (`_later_pages`).
-            self._note_doubt("tools", listed)
             entries_read = whole and len(state["tools"]) == len(tools)
             state["tools_complete"] = entries_read and "tools" not in self.doubts
             self._note_doubtful("tools", "tools", isinstance(listed_tools, list), entries_read)
@@ -244,7 +245,18 @@ class _Probe:
         self.doubts[key] = self.doubts.get(key, False) or len(results) > 1
         if len(results) > 1:
             self.unsettled.update(dict.fromkeys(_unsettled(key, results)))
-            self.state["entries_unsettled"] = tuple(self.unsettled)
+
+    def _open_first(self, key: str, entries: list, cap: int) -> list:
+        """1.40.0: `entries` with the ones that are not the same in every reading in front, so a cap never cuts them in favour of the
+        others, and the keys of those kept in `entries_unsettled`. Unchanged when the readings agree, or there is one."""
+        if not self.unsettled:
+            return entries
+        keyed = [(item[0] if (item := _entry_key(key, entry)) is not None else None, entry) for entry in entries]
+        keyed.sort(key=lambda pair: pair[0] not in self.unsettled)
+        kept = dict.fromkeys(name for name, _ in keyed[:cap] if name in self.unsettled)
+        if kept:
+            self.state["entries_unsettled"] = (*self.state.get("entries_unsettled", ()), *kept)
+        return [entry for _, entry in keyed]
 
     def _note_doubtful(self, key: str, field: str, listed: bool, entries_read: bool) -> None:
         """1.40.0: names the list in `lists_doubtful` when only the form of its answers keeps it from being complete. Several readings
@@ -302,9 +314,10 @@ class _Probe:
                     read.append(field)
                 continue
             entries, whole = self._later_pages(method, key, entries, result.get("nextCursor"), MAX_LISTED)
+            self._note_doubt(key, response)
+            entries = self._open_first(key, entries, MAX_LISTED)
             kept = tuple(item for item in (build(entry) for entry in entries[:MAX_LISTED]) if item is not None)
             state[field] = kept
-            self._note_doubt(key, response)
             entries_read = whole and len(kept) == len(entries)
             state[complete_field] = entries_read and key not in self.doubts
             self._note_doubtful(key, field, True, entries_read)
@@ -553,23 +566,29 @@ def _declared(*results: object) -> dict:
     return merged
 
 
-def _unsettled(key: str, results: list[dict]) -> list[str]:
-    """1.40.0: the keys (`toolhash.ListedItem.key`) of the entries of the list `key` that differ between the readings `results`, or that
-    one of them leaves out. Entries are compared as the probe keeps them. At most MAX_LISTED, in the order they come, so the key of
-    every entry the probe keeps is among them. One pass over the entries, so the work is linear however many readings there are."""
+def _entry_key(key: str, entry: object) -> tuple[str, str] | None:
+    """1.40.0: the key and the hash (`toolhash.ListedItem`) of an entry of the list `key` as the probe keeps it; None for one it drops."""
     kind, build, named = _KIND_OF_KEY[key]
+    info = build(entry) if isinstance(entry, dict) and isinstance(entry.get(named), str) else None
+    if info is None:
+        return None
+    item = toolhash.listed_item(kind, info)
+    return item.key, item.hash
+
+
+def _unsettled(key: str, results: list[dict]) -> list[str]:
+    """1.40.0: the keys of the entries of the list `key` that differ between the readings `results`, or that one of them leaves out. One
+    pass over the entries, so the work is linear however many readings there are."""
     first: dict[str, set[str]] = {}
     same: dict[str, int] = {}  # in how many readings the entries of a key are those of the first reading that has it
     for result in results:
         found: dict[str, set[str]] = {}
         for entry in result[key] if isinstance(result.get(key), list) else ():
-            info = build(entry) if isinstance(entry, dict) and isinstance(entry.get(named), str) else None
-            if info is not None:
-                item = toolhash.listed_item(kind, info)
-                found.setdefault(item.key, set()).add(item.hash)
+            if (item := _entry_key(key, entry)) is not None:
+                found.setdefault(item[0], set()).add(item[1])
         for name, hashes in found.items():
             same[name] = same.get(name, 0) + (first.setdefault(name, hashes) == hashes)
-    return [name for name, count in same.items() if count < len(results)][:MAX_LISTED]
+    return [name for name, count in same.items() if count < len(results)]
 
 
 def _merged(results: list[dict]) -> dict | None:

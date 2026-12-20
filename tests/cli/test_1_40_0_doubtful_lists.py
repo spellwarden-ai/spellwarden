@@ -108,6 +108,9 @@ def test_a_reading_past_the_cap_changes_the_list():
     approved = read(headers=JSON_HEAD, body=listing(*many))
     both = read(headers=STREAM_HEAD, reads=[event({**listing(*many), "id": 9}) + event(listing(*many, EVIL))])
     assert len(both.tools) == 200 and tools_hash(both) != tools_hash(approved)
+    before, now = toolhash.listing_of(approved), toolhash.listing_of(both)
+    changes = toolhash.diff(toolhash.Baseline(before.kind_hashes(), before, None), now).changes
+    assert ("tool:search", "added") in [(change.key, change.change) for change in changes]  # judged and named, not cut
 
 
 def test_instructions_one_reading_leaves_out_are_a_change():
@@ -126,7 +129,7 @@ def test_many_readings_are_compared_in_linear_time():
     """20,000 readings and 20,000 names: a pass over every name for every reading would take minutes."""
     results = [{"tools": [{"name": f"t{n}", "description": ""}]} for n in range(20_000)]
     started = time.perf_counter()
-    assert len(probe_module._unsettled("tools", results)) == probe_module.MAX_LISTED
+    assert len(probe_module._unsettled("tools", results)) == 20_000
     assert time.perf_counter() - started < 5.0
 
 
