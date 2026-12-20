@@ -26,8 +26,9 @@ build: sync
 check-node: sync
 	@node -e 'if (Number(process.versions.node.split(".")[0]) < 24) { console.error("make check-node needs Node 24 or later"); process.exit(1); }'
 	@dir="$$(mktemp -d)" && trap 'rm -rf "$$dir"' EXIT && \
-	$(UV) run --locked python tests/zuplo_ci.py write "$$dir" && \
-	SPELLWARDEN_ZUPLO_DIR="$$dir" node --test "tests/node/*.test.mjs"
+	$(UV) run --locked python tests/zuplo_ci.py write "$$dir/zuplo" && \
+	$(UV) run --locked python tests/cloudflare_ci.py write "$$dir/cloudflare" && \
+	SPELLWARDEN_ZUPLO_DIR="$$dir/zuplo" SPELLWARDEN_CLOUDFLARE_DIR="$$dir/cloudflare" node --test "tests/node/*.test.mjs"
 
 # The rule benchmark (benchmarks/README.md) with this checkout's scanner: it fetches the sets from their sources on the first run,
 # then measures offline from the cache. `make check` never runs it.
