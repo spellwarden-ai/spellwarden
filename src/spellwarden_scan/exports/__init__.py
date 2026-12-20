@@ -19,8 +19,9 @@ if TYPE_CHECKING:
     from spellwarden_scan.exports.cloudflare import EgressSnapshot
     from spellwarden_scan.pins import ToolPin
 
-EXPORT_TARGETS = ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway")
-PLANNED_TARGETS = ("agentcore-policy", "cloudflare-egress")
+EXPORT_TARGETS = ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway", "agentcore-policy",
+                  "cloudflare-egress")
+PLANNED_TARGETS: tuple[str, ...] = ()
 EXPORT_MODES = ("project", "managed")
 README_NAME = "SPELLWARDEN-README.md"
 VENDOR_LINE = "Validate field names against the vendor's current documentation before use."
@@ -223,18 +224,22 @@ def readme_text(doc: PackDocument, *, target: str, mode: str | None, built_at: s
 
 
 def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project",
-          pins: Sequence[ToolPin] | None = None) -> dict[str, bytes]:
+          pins: Sequence[ToolPin] | None = None, egress: EgressSnapshot | None = None) -> dict[str, bytes]:
     """The files of the export of `doc` to `target` (spec 5.5), README included. `mode` matters only for
     `claude-code-hooks` (the other targets ignore it). `pins` (1.31.0, engine 1.31.0 spec 5.1) are the `pins.ToolPin`s of a
-    lock file (`pins.read_pins`); only `agentgateway` reads them. Raises ValueError for a target outside EXPORT_TARGETS, a
-    mode outside EXPORT_MODES, pins given to another target (so that no caller believes pins were enforced where they were
-    not), or a document whose id or version could not have passed `validate_pack` (they name files)."""
+    lock file (`pins.read_pins`); only `agentgateway` reads them. `egress` (1.41.0) is the `EgressSnapshot` of a private registry;
+    only `cloudflare-egress` reads it, and `None` there means an organisation with no private registry. Raises ValueError for a
+    target outside EXPORT_TARGETS, a mode outside EXPORT_MODES, pins or a snapshot given to another target (so that no caller
+    believes they were enforced where they were not), a snapshot given for a pack that turns SW-EG-005 off, or a document whose id
+    or version could not have passed `validate_pack` (they name files)."""
     if target not in EXPORT_TARGETS:
         raise ValueError(f"unknown export target {target!r}")
     if mode not in EXPORT_MODES:
         raise ValueError(f"unknown export mode {mode!r}")
     if pins and target != "agentgateway":
         raise ValueError(f"the {TARGET_NAMES[target]} export does not use pins")
+    if egress is not None and target != "cloudflare-egress":
+        raise ValueError(f"the {TARGET_NAMES[target]} export does not use an egress snapshot")
     if _PACK_ID.fullmatch(doc.pack_id) is None or _VERSION.fullmatch(doc.version) is None:
         raise ValueError("the pack id or version is not one validate_pack accepts")
     if target == "kong":
@@ -257,6 +262,14 @@ def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project
         from spellwarden_scan.exports.agentgateway import agentgateway_files
 
         return agentgateway_files(doc, built_at=built_at, pins=tuple(pins or ()))
+    if target == "agentcore-policy":
+        from spellwarden_scan.exports.agentcore import agentcore_files
+
+        return agentcore_files(doc, built_at=built_at)
+    if target == "cloudflare-egress":
+        from spellwarden_scan.exports.cloudflare import cloudflare_files
+
+        return cloudflare_files(doc, built_at=built_at, egress=egress)
     from spellwarden_scan.exports.hooks import hooks_files  # Task 6 (spec 5.5.1)
 
     return hooks_files(doc, built_at=built_at, mode=mode)

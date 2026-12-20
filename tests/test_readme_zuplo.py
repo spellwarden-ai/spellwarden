@@ -35,12 +35,12 @@ def test_the_example_is_the_beginning_of_the_baseline_policies_file():
 
 
 def test_the_export_sentence_and_the_enforcement_table():
-    assert EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway")
-    assert PLANNED_TARGETS == ("agentcore-policy", "cloudflare-egress")
+    # 1.41.0: the two targets that were planned are built
+    assert EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway", "agentcore-policy",
+                              "cloudflare-egress")
+    assert PLANNED_TARGETS == ()
     assert ("`target` is one of `EXPORT_TARGETS` (`claude-code-hooks`, `kong`, `zuplo`, `toolhive`, `docker-mcp-gateway`, "
-            "`agentgateway`), and "
-            "`PLANNED_TARGETS` "
-            "(`agentcore-policy`, `cloudflare-egress`) are not available yet.") in README
+            "`agentgateway`, `agentcore-policy`, `cloudflare-egress`), and `PLANNED_TARGETS` is empty.") in README
     row = next(line for line in README.splitlines() if line.startswith("| `SW-GW-004` |"))
     assert row.endswith("| Kong, prompts only; Zuplo, MCP server responses; Docker MCP Gateway, tool results |")
     assert "the Zuplo export includes a script that checks it at deploy" in next(line for line in README.splitlines() if line.startswith("| `SW-GW-003` |"))

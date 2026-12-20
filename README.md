@@ -42,8 +42,8 @@ A scan checks agent content before it is installed, merged or served. While an a
 | An instruction arriving in a tool result or a web page in the middle of a session | The Docker MCP Gateway and Zuplo exports check MCP tool results against SW-GW-004's patterns; the Kong export checks prompts only. Nothing of Spellwarden reads a page the agent fetches with its own web tool, and `spellwarden guard` never reads a tool result. | Human approval for destructive operations, restricted file and shell permissions, network restrictions |
 | A key leaking in the middle of a session | The Claude Code hooks export blocks reads of credential files (`~/.aws`, `~/.ssh`, `.env`, SW-HK-002). Nothing of Spellwarden watches what a tool sends or what leaves the machine. | Separate credentials for agents, network restrictions, audit logs |
 | A server changing a tool after approval | `spellwarden guard` withholds each changed or unapproved definition of a stdio server a repository configures, when it starts and on every list, in any client; with the agentgateway export, the guard as a stdio target's command. Changed means any member of the definition: the name, the description and the input schema the probe hashes, and also its title, annotations, output schema and every other member, through a second hash of the whole definition the pin holds; a call by name to a withheld tool is not refused. For a remote server, `scan --probe --locked` in CI and the hosted product's re-probe alerts find the change after it happens; nothing stops it in the session. | Audit logs, restricted file and shell permissions (a stdio server runs with the user's permissions) |
-| A destructive operation | SW-GW-006: the Claude Code hooks export asks a person; the ToolHive, Docker MCP Gateway and agentgateway exports deny the tool. SW-HK-001 blocks remote scripts piped to a shell. | Human approval for destructive operations, restricted file and shell permissions, backups |
-| A server reaching an unexpected host | Nothing of Spellwarden at run time (the egress rule SW-EG-005 has no export in this version). | Network restrictions, audit logs |
+| A destructive operation | SW-GW-006: the Claude Code hooks export asks a person; the ToolHive, Docker MCP Gateway, agentgateway and AWS AgentCore Policy exports deny the tool. SW-HK-001 blocks remote scripts piped to a shell. | Human approval for destructive operations, restricted file and shell permissions, backups |
+| A server reaching an unexpected host | SW-EG-005: the Cloudflare sandbox egress export, for sandboxes and containers that run on Cloudflare, allows only the hosts a private registry admitted when the export was built; elsewhere nothing of Spellwarden at run time. | Network restrictions, audit logs |
 
 Nothing of Spellwarden inspects tool calls or tool results for data leaving the machine, brokers credentials for an agent or runs a gateway for you: those stay with the tools a team already runs.
 
@@ -476,14 +476,14 @@ A policy pack is a JSON document (schema 1, `schemas/pack.schema.json`) naming w
 
 The enforcement rules (`ENFORCEMENT_RULES`), and what an export of this release enforces:
 
-| Id | Rule | Enforced by (1.31.0) |
+| Id | Rule | Enforced by (1.41.0) |
 |---|---|---|
 | `SW-HK-001` | Block remote scripts piped to a shell in agent shell tools | Claude Code hooks |
 | `SW-HK-002` | Block reads of credential files (`~/.aws`, `~/.ssh`, `.env`) | Claude Code hooks |
 | `SW-GW-003` | Deny MCP upstreams without OAuth | Not enforced by an export in this version (needs Kong's MCP plugins); the Zuplo export includes a script that checks it at deploy when your pipeline runs it |
 | `SW-GW-004` | Prompt-injection deny patterns on prompts and tool results | Kong, prompts only; Zuplo, MCP server responses; Docker MCP Gateway, tool results |
-| `SW-EG-005` | Sandbox egress only to registry-admitted hosts | Not enforced by an export in this version |
-| `SW-GW-006` | Destructive tool verbs require human approval | Claude Code hooks (asks for approval); ToolHive, Docker MCP Gateway and agentgateway (deny: the gateway cannot ask a person) |
+| `SW-EG-005` | Sandbox egress only to registry-admitted hosts | Cloudflare sandbox egress, for an organisation with a private registry: hosts admitted when the export was built, HTTP and HTTPS only |
+| `SW-GW-006` | Destructive tool verbs require human approval | Claude Code hooks (asks for approval); ToolHive, Docker MCP Gateway, agentgateway and AWS AgentCore Policy (deny: the gateway cannot ask a person) |
 | `SW-RG-007` | Registry admits only curated, auth-enabled entries on spec 2026-07-28 with no open critical or high finding | The hosted private registry's admission policy, not an export |
 | `SW-OB-008` | Emit an audit record for every tool call | Not enforced: the Claude Code export writes a local activity log, which is not an audit trail |
 
@@ -491,7 +491,7 @@ The enforcement rules (`ENFORCEMENT_RULES`), and what an export of this release 
 
 ### Exports
 
-`build_export(pack, target, built_at=..., mode=..., pins=None)` returns the files of an export as `{path: bytes}`; `target` is one of `EXPORT_TARGETS` (`claude-code-hooks`, `kong`, `zuplo`, `toolhive`, `docker-mcp-gateway`, `agentgateway`), and `PLANNED_TARGETS` (`agentcore-policy`, `cloudflare-egress`) are not available yet. `pins` (since 1.31.0) is read only by the `agentgateway` target: the tool pins of a lock file, `read_pins(lock_bytes)`, each a `ToolPin`; any other target given pins raises `ValueError` (a lock that cannot be read raises `PinError`). Every export holds `SPELLWARDEN-README.md`, which lists what the target enforces, what it cannot enforce and why, how to install it and the limits of its mode, and the line: Validate field names against the vendor's current documentation before use. The ToolHive, Docker MCP Gateway and agentgateway READMEs end with a link to the target's guide after that line.
+`build_export(pack, target, built_at=..., mode=..., pins=None, egress=None)` returns the files of an export as `{path: bytes}`; `target` is one of `EXPORT_TARGETS` (`claude-code-hooks`, `kong`, `zuplo`, `toolhive`, `docker-mcp-gateway`, `agentgateway`, `agentcore-policy`, `cloudflare-egress`), and `PLANNED_TARGETS` is empty. `pins` (since 1.31.0) is read only by the `agentgateway` target: the tool pins of a lock file, `read_pins(lock_bytes)`, each a `ToolPin`; any other target given pins raises `ValueError` (a lock that cannot be read raises `PinError`). `egress` (since 1.41.0) is read only by the `cloudflare-egress` target: an `EgressSnapshot` of the hosts a private registry admitted, which the caller reads (`egress_origin(url)` gives the origin the export admits for a server address, or `None` for one it cannot name); any other target given a snapshot, and a pack that turns SW-EG-005 off given one, raise `ValueError`, and `None` builds the export for an organisation with no private registry. `coverage_items(pack, target, egress=None)` is the coverage table of a target as data. Every export holds `SPELLWARDEN-README.md`, which lists what the target enforces, what it cannot enforce and why, how to install it and the limits of its mode, and the line: Validate field names against the vendor's current documentation before use. The ToolHive, Docker MCP Gateway, agentgateway, AWS AgentCore Policy and Cloudflare sandbox egress READMEs end with a link to the target's guide after that line.
 
 **Claude Code hooks.** One guard script, `spellwarden_guard.py` (Python 3.8 or newer, standard library only, the pack's checks compiled in, never opening the network), run by a `PreToolUse` hook for Bash, PowerShell (Claude Code's shell tool on Windows), Read, Grep, Glob and MCP tools, and by a `PostToolUse` hook when SW-OB-008 is on. It denies piped remote scripts and credential-file reads, asks before destructive commands and destructive MCP tool verbs, and applies org rules with the `claude-code-hooks` target (deny for critical or high, ask for medium or low); when one command matches both, the deny wins. The command patterns are written for POSIX shells and read PowerShell commands as text. Windows paths are checked as given and with `\` read as `/`. On unreadable input, including an event larger than 1 MiB, it prints nothing and exits 0: the guard never blocks on its own failure, and a missing interpreter or a timeout lets the tool call proceed. An agent can therefore pass every check by making one tool call larger than 1 MiB. A missing or unreadable script is different: Python exits with status 2, which Claude Code reads as a block, so every matched tool call is refused until the script is restored. Every hook runs it as `python3 -I`, so the checkout cannot plant a module it imports. `SHA256SUMS` lists the script's SHA-256.
 
@@ -640,6 +640,125 @@ The three values in angle brackets are the engine version and the two SHA-256 di
 **Docker MCP Gateway.** Six files: `docker-mcp-gateway/spellwarden_gateway_guard.py`, `docker-mcp-gateway/Dockerfile`, `docker-mcp-gateway/compose.yaml`, `docker-mcp-gateway/gateway-flags.txt`, `SPELLWARDEN-README.md` and `SHA256SUMS` (it lists the other five). Docker MCP Gateway documents a list of tools to enable and on/off switches, but no rule that denies a tool by name; it denies only through `--interceptor` scripts, whose input Docker describes in an examples README, not in its documentation. The export is therefore pinned to Docker MCP Gateway v0.44.3, and the release workflow runs that gateway with the guard at every engine release. The guard (Python 3.8 or newer, standard library only, run as `python3 -I`) denies the destructive tool verbs of SW-GW-006 when a tool is called, matched in any case, and replaces a tool result whose text or structured content holds one of SW-GW-004's nine injection patterns after invisible characters are removed and the text is normalised to NFKC. The gateway image needs Python 3: the Dockerfile adds it to the pinned `docker/mcp-gateway` image and copies the guard read-only, `compose.yaml` shows a whole service and `gateway-flags.txt` holds the two flags for `docker mcp gateway run` on a host with Python. The guard fails closed: a request or a result over 1 MiB, one that is not JSON, or a request without a tool name is answered with an error result. Run the gateway with `--transport=sse` or over stdio: with `--transport=streaming`, v0.44.3 cannot hand a tool call to a `before` interceptor and fails every call, so nothing passes. A later gateway release may change the interceptor input; an export is checked against it only by a later engine release.
 
 **agentgateway.** Since 1.31.0. Three files: `agentgateway/spellwarden-policies.yaml`, `SPELLWARDEN-README.md` and `SHA256SUMS` (it lists the other two). `spellwarden-policies.yaml` holds one `mcpAuthorization` block of agentgateway, the MCP and agent gateway hosted by the Linux Foundation, to place under `mcp.policies` (or a route's `policies`) of its configuration; it is checked against agentgateway v1.8.1. While SW-GW-006 is on, a `require` rule refuses every tool whose name starts with one of the verbs of the Claude Code hooks export or holds one as a `_`- or `-`-separated word, in any case; the gateway cannot ask a person, so SW-GW-006 is a deny here. Given the lock file's pins, `build_export(pack, "agentgateway", built_at=..., pins=read_pins(lock_bytes))` also writes one `allow` rule per server with a format 2 pin (written by [`spellwarden lock --approve`](#the-lock-file-spellwardenlockjson)): the agentgateway target named as the server is named in the lock (`orders` for `.mcp.json#orders`) may use exactly the tools that pin approves (a pin whose server name or folder holds `#` is refused with `ValueError` naming it, because the name could not be told apart from the path), and agentgateway refuses a tool that no `allow` rule matches, so a tool added to a server after approval is refused. A format 1 pin holds no tool names, so the export's README lists it as not exported; `lock --probe` writes that format for a remote server and `lock --approve` approves stdio servers only, so a lock file gives a remote target no `allow` rule. Two pins whose paths end in one server name (`.mcp.json#orders` and `.cursor/mcp.json#orders`, one server configured for two clients) raise `ValueError`, because an agentgateway target has one name: give `pins` only the pins of the configuration file the gateway's targets come from. Both rules leave prompts, resources and every other request alone: this export restricts tools only. agentgateway cannot compare a tool definition with Spellwarden's pins: its CEL expressions have no Unicode normalisation, so none can compute the hash `toolhash` computes, and the export writes no such expression. A tool changed under an approved name is stopped by [`spellwarden guard`](#spellwarden-guard-a-pin-guard-when-an-mcp-server-starts), set as each stdio target's command: `stdio: {cmd: spellwarden, args: [guard, --item, .mcp.json#orders, --lock, /absolute/path/.spellwarden/lock.json, --, npx, -y, orders-mcp@1.4.2]}`. A remote target gets the allow and deny rules and no pin check. Once the export holds one `allow` rule, every tool of a target without a format 2 pin is denied, so pin every server of the gateway or build the export without pins, which is the only choice from a lock file when the gateway also serves a remote target. A call by name to a tool the guard withheld is not refused, by the gateway or by the guard, when the name is an approved one. Check a configuration with `agentgateway -f config.yaml --validate-only` before you use it. The release workflow runs agentgateway v1.8.1 on the baseline pack's export at every engine release, in front of the fixture server approved with `lock --approve` and started through the guard.
+
+**AWS AgentCore Policy.** Since 1.41.0. Four files: `agentcore/spellwarden_agentcore.py`, `agentcore/allow-everything-else.cedar`, `SPELLWARDEN-README.md` and `SHA256SUMS` (it lists the other three). AgentCore Policy names each tool exactly and cannot deny a tool by a pattern, so the export is a planner you run: `python3 -I agentcore/spellwarden_agentcore.py fetch` reads a gateway's tool list over MCP (an `https://` URL and a token in an environment variable; no redirect is followed and the token is never printed or written), `plan` chooses the tools whose names the verb rule of SW-GW-006 reads as destructive (a name is split at the first `___`, and the part after it starts with a verb or holds one as a `_`- or `-`-separated word, in any case) and writes one Cedar `forbid` policy per statement and a CloudFormation template, and `check` compares a plan with a later list. Python 3.8 or newer, standard library only. A plan denies every tool it denied before (a forbid hides its tool from the list, so a second run would otherwise lift it) until you name one to lift with `--forget` or `--forget-target`. The planner stops, with exit status 2 and nothing written, when it may not have seen the whole list: a list with no tool, tools of the last plan that are gone and not denied, a target the gateway skipped, a page that is an error, a cursor left on the last page. It cannot write a tool name with a control, format or non-ASCII character, or over 1,024 characters, and it stops on one. The template is JSON, which CloudFormation reads as YAML, with the policy engine's id as a parameter; nothing is denied until you deploy it and set the policy engine's mode on the gateway to ENFORCE. SW-GW-006 asks a person to approve destructive tools, which a gateway cannot do, so this export denies them. The other rules are listed in its README as not enforced, each with the reason. The export was checked against AgentCore Policy as the vendor documents it on 20 December 2026.
+
+The `SPELLWARDEN-README.md` of the baseline pack, built at 2026-12-01T00:00:00Z, which a test keeps equal to the export:
+
+````markdown agentcore-readme
+# Spellwarden policy export
+
+- Pack: Spellwarden Baseline for Agents 1.0 (id baseline)
+- Built: 2026-12-01T00:00:00Z
+- Target: AWS AgentCore Policy
+
+## Enforced by this export
+
+- SW-GW-006 (denied: the gateway cannot ask a person): Destructive tool verbs require human approval
+
+## Enabled but not enforced by this target
+
+- SW-HK-001: Block remote scripts piped to a shell in agent shell tools. Not enforced here: enforced by the Claude Code hooks export.
+- SW-HK-002: Block reads of credential files (~/.aws, ~/.ssh, .env). Not enforced here: enforced by the Claude Code hooks export.
+- SW-GW-003: Deny MCP upstreams without OAuth. Not enforced here: AgentCore Policy decides on tool calls and cannot see how a gateway target signs in to its server.
+- SW-GW-004: Prompt-injection deny patterns on prompts and tool results. Not enforced here: AgentCore Policy decides on tool calls, not on what tools return; reading results needs AgentCore guardrails, which this export does not set up.
+- SW-EG-005: Sandbox egress only to registry-admitted hosts. Not enforced here: enforced by the Cloudflare sandbox egress export, for an organisation with a private registry.
+- SW-RG-007: Registry admits only curated, auth-enabled entries on spec 2026-07-28 (or grace-flagged before the deadline) with no open critical or high finding. Not enforced here: enforced by the private registry, not by an export.
+- SW-OB-008: Emit an audit record for every tool call. Not enforced here: AgentCore Gateway's logs and traces are turned on in your AWS account, not by this export.
+
+## Not included
+
+Rules turned off in this pack, and org rules without this target:
+
+None.
+
+## Install
+
+1. Check the files against SHA256SUMS.
+2. Read your gateway's tool list with no policy engine attached to the gateway: `python3 -I agentcore/spellwarden_agentcore.py fetch --url <your gateway's MCP URL> --token-env <variable holding a token> --out tools.json`. A gateway with a policy engine lists only the tools the caller may call, and a forbid hides its tool, so a list read with an engine attached can be short or empty. On later runs, keep plan.json and pass it with --previous: the planner then stops if tools it saw before are missing and not denied.
+3. Write the policies: `python3 -I agentcore/spellwarden_agentcore.py plan --gateway-arn <gateway ARN> --tools tools.json --previous <last plan.json, if any>`. It prints the stack name for this gateway. A plan denies nothing by itself: the policies exist after step 5 and are enforced after step 6.
+4. Create a policy engine if you have none. If the policy engine is not attached to this gateway yet, attach it now with mode LOG_ONLY, which blocks nothing: while the mode is LOG_ONLY every tool call succeeds, and AWS only records what the policies would have decided. An engine attached without a mode enforces at once, and one that holds no permit policy then denies every call. AWS checks each policy against the tools of the gateways the engine serves, so the engine must serve this gateway before the policies are created.
+5. Create them: `aws cloudformation deploy --template-file spellwarden-agentcore-out/template.yaml --stack-name <the stack name plan printed> --parameter-overrides PolicyEngineId=<policy engine id>`. Each gateway has its own stack name and policy names, so the stacks of two gateways never replace each other. If the policy engine is new and holds no policy that permits calls, add `AllowEverythingElse=true`, or every tool call is denied. If the engine already has permit policies, leave it out: a permit for everything would widen what your own permits allow. The permit covers every gateway the policy engine serves, so add it in one stack only. ValidationMode is IGNORE_ALL_FINDINGS because AWS's strict mode reports every policy that always denies or always allows, and these do; AWS still checks that each tool exists.
+6. Set the policy engine's mode on the gateway to ENFORCE. Until you do, nothing in this export is enforced. If the engine already enforces other policies and you want to watch these first, deploy with `EnforcementMode=LOG_ONLY` and read the LogOnlyDecisionFlips metric; policies in that mode block nothing, so deploy again with `EnforcementMode=ACTIVE` when you have seen enough. The stack's outputs say which mode it is in.
+7. After every change to the gateway's targets, and on a schedule, read the tool list again and run `check --enforced`; run `plan` and deploy again when it fails. With --enforced it also fails when a tool the plan denies is back in the list. That is what you see when someone set the gateway's mode to LOG_ONLY or took the policy engine off, and at AWS the permission to update a gateway is enough to do both. If a deploy fails because an action is not defined, find out why before you lift anything: the policy engine may not be attached to this gateway, or the tool may be gone. Only when the tool or its whole target was removed, run `plan` again with `--previous plan.json --forget <action>` or `--forget-target <target name>`.
+
+## Limits
+
+- AgentCore Policy names each tool exactly; it cannot deny tools by a pattern. The policies cover the tools in the list you gave the planner. A tool added to the gateway later is not denied until you run the planner again; `check` finds it.
+- The planner cannot tell a filtered list from a whole one. It stops when the list is empty, or when tools it saw last time are missing and not denied; a tool hidden from the caller on the first run is not in the plan, so read the first list with no policy engine attached.
+- For a target in DEFAULT listing mode the gateway lists the tools it stored when the target was last synchronised. Synchronise your targets before you read the list.
+- Only the tools of MCP targets are decided: Lambda, API Gateway, OpenAPI, Smithy and MCP server targets, and AWS's built-in templates and connectors. HTTP, Runtime and model targets are not in a gateway's tool list, so the planner does not see them, and the allow-everything-else permit allows them. AgentCore always allows prompts and resources.
+- While the gateway's policy engine mode is LOG_ONLY, or these policies were deployed with EnforcementMode=LOG_ONLY, every call succeeds: AWS logs what it would have denied and denies nothing.
+- `check` compares a plan with a tool list. It does not read your AWS account, so it cannot see whether the policies are deployed; with --enforced it fails when a tool the plan denies is still listed.
+- For a target in DYNAMIC listing mode the server decides its tool list at every request. A tool it adds can be called at once and is not denied until you run the planner again, so run `check` on a schedule, or use DEFAULT listing mode for servers you do not run yourself.
+- A tool list you save with your own client must hold every page as the gateway sent it. A list merged by hand can hide a target the gateway skipped.
+- `fetch` does not support gateways with AWS IAM (SigV4) inbound authorisation: save the tools/list answers with your own client.
+- Checked against AgentCore Policy as documented on 20 December 2026. A later change at AWS may need a later Spellwarden engine release.
+
+Validate field names against the vendor's current documentation before use.
+
+Guide: https://spellwarden.ai/docs/export-agentcore-policy?utm_source=export&utm_medium=agentcore-policy&utm_campaign=policy-export
+````
+
+**Cloudflare sandbox egress.** Since 1.41.0. Six files: `cloudflare/spellwarden-egress.ts`, `cloudflare/spellwarden-egress-decide.ts`, `cloudflare/spellwarden-egress-policy.ts`, `cloudflare/example-sandbox.ts`, `SPELLWARDEN-README.md` and `SHA256SUMS` (it lists the other five). It enforces SW-EG-005 for a container or sandbox on Cloudflare: an outbound handler, registered for the container before it starts, that allows an HTTP or HTTPS request only to a server address a private registry admitted when the export was built (scheme, host and port equal, never the path) or to a host you add yourself on port 80 or 443, and answers every other request with 403. The hosts come from `build_export(pack, "cloudflare-egress", built_at=..., egress=EgressSnapshot(...))`; without a snapshot (an organisation with no private registry, or a pack with SW-EG-005 off) the policy holds no host and only the hosts you add are allowed. The proxy sits only on HTTP and HTTPS: Cloudflare documents that with `enableInternet: false` all other traffic is denied, but in Cloudflare's local runtime (wrangler dev 4.176.0, checked on 20 December 2026) UDP packets to an IP address left the container, and the export does not stop them. An address the proxy cannot route (HTTPS to an IP address, plain HTTP to a name on a port other than 80, more than 40 servers on other ports) is listed in the README; Cloudflare blocks requests to it. The file holds the addresses admitted at one registry version and does not follow the registry: export again when it changes. `spellwarden-egress-decide.ts` has no import and runs under Node 24 (`make check-node` runs its tests).
+
+The `SPELLWARDEN-README.md` of the baseline pack, built at 2026-12-01T00:00:00Z, which a test keeps equal to the export:
+
+````markdown cloudflare-readme
+# Spellwarden policy export
+
+- Pack: Spellwarden Baseline for Agents 1.0 (id baseline)
+- Built: 2026-12-01T00:00:00Z
+- Target: Cloudflare sandbox egress
+- Hosts from: none (this organisation has no private registry)
+
+## Enforced by this export
+
+Nothing in this pack is enforced by this target.
+
+## Enabled but not enforced by this target
+
+- SW-HK-001: Block remote scripts piped to a shell in agent shell tools. Not enforced here: enforced by the Claude Code hooks export.
+- SW-HK-002: Block reads of credential files (~/.aws, ~/.ssh, .env). Not enforced here: the egress proxy controls network requests, not file reads inside the sandbox.
+- SW-GW-003: Deny MCP upstreams without OAuth. Not enforced here: the egress proxy sees requests to hosts, not how an MCP server signs in.
+- SW-GW-004: Prompt-injection deny patterns on prompts and tool results. Not enforced here: the egress proxy checks where a request goes, not what comes back.
+- SW-EG-005: Sandbox egress only to registry-admitted hosts. Not enforced here: this organisation has no private registry, so no host is admitted; the proxy allows only the hosts you add yourself.
+- SW-GW-006: Destructive tool verbs require human approval. Not enforced here: the egress proxy sees requests to hosts, not MCP tool calls.
+- SW-RG-007: Registry admits only curated, auth-enabled entries on spec 2026-07-28 (or grace-flagged before the deadline) with no open critical or high finding. Not enforced here: enforced by the private registry, not by an export.
+- SW-OB-008: Emit an audit record for every tool call. Not enforced here: the proxy writes one log line per request to Workers Logs, which is not a protected audit trail.
+
+## Not included
+
+Rules turned off in this pack, and org rules without this target:
+
+None.
+
+## Install
+
+1. Check the files against SHA256SUMS.
+2. Copy the four files of `cloudflare/` into your Worker project. Export the proxy from your Worker's main module: `export { SpellwardenEgress } from "./spellwarden/spellwarden-egress";`. Your compatibility date must be 2025-11-17 or later.
+3. In your Durable Object, before you start the container: `await registerSpellwardenEgress(this.ctx.container, this.ctx.exports, { extraHosts: [...] })`. Register no other outbound intercept before it: Cloudflare sends a host's requests to an intercept registered for that host before the broad ones, so one registered earlier bypasses SW-EG-005 for its host. Register before `start()`, so that Cloudflare's certificate file exists when the container's entrypoint runs. Register it again for every container you start: an intercept lasts until its container stops, and with `enableInternet: false` a container started without it reaches nothing. Then start the container with `enableInternet: false` (`SPELLWARDEN_START`). With the `durable_object` scheduling policy, `start()` also needs your image, as the example shows. With `enableInternet: true`, traffic the proxy does not see, such as other ports, reaches the Internet directly.
+4. Make the container trust Cloudflare's certificate authority at `/etc/cloudflare/certs/cloudflare-containers-ca.crt`, for example with `update-ca-certificates` in its entrypoint. Without it, HTTPS requests fail.
+5. Hosts you add in `extraHosts`, such as a package registry, are allowed by you, outside SW-EG-005, on ports 80 and 443 only. The proxy logs which list allowed each request.
+6. When your private registry changes, export again and deploy the new file: this file holds no registry host, and it does not follow the registry. The surest way is to make the export a step of the pipeline that deploys your Worker.
+
+## Limits
+
+- Only HTTP and HTTPS requests reach the proxy, and it decides on those alone. Cloudflare documents that with `enableInternet: false` all other traffic is denied.
+- In Cloudflare's local runtime (wrangler dev 4.176.0, checked on 20 December 2026), other TCP connections opened and carried nothing, but UDP packets to an IP address left the container and were answered. This export does not stop them, and we have not checked UDP on Cloudflare's network: test it on your own deployment if your sandbox must not send any.
+- Every host name resolves to a placeholder address inside the container, and a TCP connection can open although nothing passes, so a name that resolves or a connection that opens is not one that is allowed.
+- HTTPS requests to a bare IP address fail.
+- An admitted server is allowed only at the scheme, host and port the registry admitted: plain HTTP to a server admitted with HTTPS is blocked.
+- The addresses are the ones your private registry admitted when the export was built. A server admitted later is denied until you export again. A server the registry stops admitting later, because it was removed, could not be reached, was held for a tool change, got a new finding or was denied by an advisory, stays allowed by this file until you export again and deploy it.
+- A server the registry did not admit at that moment is not in the file, also one that was only down when Spellwarden last scanned it. It stays blocked after it answers again, until you export again.
+- The proxy decides by address: scheme, host and port, never the path. Every server at an admitted address can be reached, admitted or not. On a host that serves many MCP servers under different paths, admitting one opens the address for all of them, also for one an advisory denies.
+- Only a server's own address is admitted. If its sign-in uses another host, such as an authorization server, add that host to `extraHosts`.
+- Checked against Cloudflare's Durable Object container API (Sandbox SDK 1.0) as documented on 20 December 2026.
+
+Validate field names against the vendor's current documentation before use.
+
+Guide: https://spellwarden.ai/docs/export-cloudflare-egress?utm_source=export&utm_medium=cloudflare-egress&utm_campaign=policy-export
+````
 
 Obot is not an export target: it creates its access policies, tool selections and filters in its admin UI, and has no documented configuration file an export could write (checked at Obot v0.28.1).
 
@@ -798,6 +917,8 @@ The model-assisted analyzer (`--analyze`, since 1.17.0) follows the same rule:
 - each request asks for an answer of at most a `max_tokens` of 4,096 tokens: the model's answer is content a remote party controls, and an answer cut there is not one whole JSON object, so it is `no_verdict` (since 1.37.0 `answer_cut` when the endpoint says it stopped at the limit, with `finish_reason` `length`, else `not_json`), never clean; the way out is to analyse again, or analyse a smaller skill, whose answer needs fewer tokens;
 - since 1.37.0 a prompt the endpoint read only in part is `no_verdict` (`prompt_cut`), whatever the answer says. The sign is the endpoint's own count, `usage.prompt_tokens`: fewer than half the words sent, or exactly what a server keeps of a prompt that does not fit a context window of 2,048 to 1,048,576 tokens (a power of two): the whole window, or, as Ollama does, half of it and 2 or 3 tokens more (32,770 of 65,536). A false alarm is possible and ends in no verdict, never in a clean one: a whole prompt of exactly such a size, or an endpoint or proxy whose count is not that of the whole prompt. An endpoint that sends no count, or whose count leaves out what came from its cache (Anthropic's `cache_read_input_tokens`), cannot be checked this way, nor can a small cut at a window of another size; the way out is a context window that holds the prompt and the answer, as [the local recipe](#a-local-model-without-an-account) sets it;
 - each category keeps at most 5 spans, a summary of 300 characters and spans of 200: output caps, with the count of spans left out (`spans_left_out`); every span was checked before the cap.
+
+The policy exports of 1.41.0 follow the same rule: what they cannot read or write whole stops the run and says why, and nothing is written. The AWS AgentCore Policy planner (`spellwarden_agentcore.py`, run by you) reads a tool list file of at most 64 MiB and 100,000 tools, and its `fetch` command reads at most 1,000 pages, a request of at most 30 seconds and an answer of at most 64 MiB. It exits with status 2, naming the file or the bound, for a list that is not whole (a `nextCursor` left on the last page, a tool without a name, a target the gateway skipped), for a tool name it cannot write as a Cedar string (a control, format or non-ASCII character, or more than 1,024 characters), for more than 1,000 policies or 200,000 characters of policy, for more policies than one CloudFormation template holds (498), for an empty list, for tools of the previous plan that are missing and not denied, and for a previous plan of another gateway; the way out of each is in its message. The Cloudflare export holds at most 1,000 server addresses and at most 40 port targets, and the proxy lists the admitted addresses it cannot route in the export's README under "Admitted but not reachable through this proxy" instead of dropping them. An entry of `extraHosts` with a port, or one that is neither a host name nor a `*.` pattern, is ignored, counted in the `ignored` field of the proxy's log line, and never allows anything.
 
 ### Settings: `.spellwarden/config.yml`
 

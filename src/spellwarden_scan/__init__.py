@@ -14,7 +14,9 @@ canonical listing and hashes of what a probed MCP server advertised (SW-MCP-012 
 JavaScript and TypeScript) into configuration documents the `config` rules judge. Since 1.31.0 also `osv`, `read_manifest`,
 `launched_packages` and `evaluate_dependencies`, which judge the npm and PyPI packages a repository pins or a server launches
 against OSV records (SW-DEP-001, SW-DEP-002). Since 1.31.0 also `ToolPin`, `PinError` and `read_pins`, the lock file's tool pins
-as data, which `build_export(..., pins=...)` turns into the agentgateway export's allow rules."""
+as data, which `build_export(..., pins=...)` turns into the agentgateway export's allow rules. Since 1.41.0 `build_export(...,
+egress=...)` takes an `EgressSnapshot` of a private registry's hosts for the Cloudflare sandbox egress export (`egress_origin`
+reads a server address as the origin the export admits), and `coverage_items` gives the coverage table of a target as data."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -41,7 +43,9 @@ from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.exports import EXPORT_MODES, EXPORT_TARGETS, PLANNED_TARGETS
+from spellwarden_scan.exports import Coverage, coverage_items
 from spellwarden_scan.exports import build as build_export
+from spellwarden_scan.exports.cloudflare import EgressSnapshot, egress_origin
 from spellwarden_scan.frontmatter import FrontmatterError, parse_frontmatter
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 from spellwarden_scan.model import (
@@ -82,6 +86,8 @@ __all__ = [
     "EnforcementRule", "ENFORCEMENT_RULES", "PackDocument", "PackError", "baseline_pack", "validate_pack",
     "canonical_json", "pack_sha256", "EXPORT_TARGETS", "PLANNED_TARGETS", "EXPORT_MODES", "build_export",
     "valid_line", "valid_block", "comment_safe",
+    # 1.41.0: the AWS AgentCore Policy and Cloudflare sandbox egress exports
+    "Coverage", "EgressSnapshot", "coverage_items", "egress_origin",
     # O3 spec 5.4: added in 1.2.0 (the rest of 5.4 lives in `identity`, `gate` and `packs`)
     "MarketplaceDecl", "EnabledPlugin",
     # O4 spec 5.9: added in 1.3.0

@@ -43,6 +43,8 @@ NAMES_1_31_0 = ("codeservers", "evaluate_dependencies", "Dependency", "Advisory"
 NAMES_1_32_0 = ("Reviewed", "REVIEW_ACCEPTOR")
 # engine 1.34.0 (text reading model spec 3.1): the error of a grammar that cannot be loaded
 NAMES_1_34_0 = ("ParserUnavailable",)
+# engine 1.41.0: the coverage table as data, and the Cloudflare export's registry snapshot and address reading
+NAMES_1_41_0 = ("Coverage", "EgressSnapshot", "coverage_items", "egress_origin")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
@@ -66,7 +68,7 @@ def test_1_1_0_adds_exactly_the_names_of_spec_5_8():
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert sorted(spellwarden_scan.__all__) == sorted(NAMES_1_0_0 + NAMES_1_1_0 + NAMES_1_2_0 + NAMES_1_3_0 + NAMES_1_13_0
                                                       + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0
-                                                      + NAMES_1_32_0 + NAMES_1_34_0)
+                                                      + NAMES_1_32_0 + NAMES_1_34_0 + NAMES_1_41_0)
     assert len(spellwarden_scan.__all__) == len(set(spellwarden_scan.__all__))
 
 
@@ -88,9 +90,10 @@ def test_1_2_0_adds_the_names_of_o3_spec_5_4():
 
 def test_build_export_is_exports_build_and_the_target_lists_are_the_spec_s():
     assert spellwarden_scan.build_export is exports.build
+    # 1.41.0: the two targets that were planned are built
     assert spellwarden_scan.EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway",
-                                               "agentgateway")
-    assert spellwarden_scan.PLANNED_TARGETS == ("agentcore-policy", "cloudflare-egress")
+                                               "agentgateway", "agentcore-policy", "cloudflare-egress")
+    assert spellwarden_scan.PLANNED_TARGETS == ()
     assert spellwarden_scan.EXPORT_MODES == ("project", "managed")
 
 

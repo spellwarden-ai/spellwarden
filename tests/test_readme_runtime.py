@@ -55,8 +55,9 @@ def test_the_runtime_section_follows_the_scope_and_holds_the_five_threats_and_th
         assert control in needed, control
     text = flat(section)
     for needle in ("with the agentgateway export, the guard as a stdio target's command",
-                   "the ToolHive, Docker MCP Gateway and agentgateway exports deny the tool",
-                   "a call by name to a withheld tool is not refused", "Nothing of Spellwarden at run time",
+                   "the ToolHive, Docker MCP Gateway, agentgateway and AWS AgentCore Policy exports deny the tool",  # 1.41.0: AgentCore joins them
+                   "a call by name to a withheld tool is not refused",
+                   "elsewhere nothing of Spellwarden at run time",  # 1.41.0: the Cloudflare export is the run-time part for a sandbox on Cloudflare
                    "Nothing of Spellwarden inspects tool calls or tool results"):
         assert needle in text, needle
     assert "[Spellwarden at runtime](#spellwarden-at-runtime)" in between("## What it checks", RUNTIME)
@@ -79,7 +80,7 @@ def test_the_exports_section_has_the_agentgateway_paragraph_naming_every_file():
         assert needle in text, needle
     assert agentgateway.GATEWAY_VERSION == "v1.8.1"
     assert ("| `SW-GW-006` | Destructive tool verbs require human approval | Claude Code hooks (asks for approval); ToolHive, Docker "
-            "MCP Gateway and agentgateway (deny: the gateway cannot ask a person) |") in README
+            "MCP Gateway, agentgateway and AWS AgentCore Policy (deny: the gateway cannot ask a person) |") in README
     plain(text)
 
 
