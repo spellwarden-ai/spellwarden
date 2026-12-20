@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.40.0 (2026-12-19)
+## 1.40.0 (2026-12-20)
 
 1.40.0 makes the probe read what a server streams up to its answer, judges every answer a client may read, shows what it could not read, closes six gaps in the masking of credentials, gives an IPv6 address one identity, lets a connected upload name the preset the check ran under, and publishes which rules grade their severity. The rules version is 2026.12.19.
 
@@ -40,6 +40,11 @@
 
 - SW-SKL-009 reads what follows the install command with its quote characters removed, for a scoped npm name with no version: `npm install "@scope/pkg";`, `(npm install "@scope/pkg")`, `npm install "@scope/pkg"&`, `npm install "@scope"/pkg`, `npm install \@scope/pkg`, `sh -c "npm install '@scope/pkg'"`, `os.system('npm install "@scope/pkg"')` and `npx "@scope/pkg"` are reported at medium, where 1.39.0 reported only a name that stood alone between spaces. It is one added reading after the old one: every finding 1.39.0 gives keeps its rule, severity, place and fingerprint, a line the old reading reports is not reported twice, and the findings of the unit count against the caps of the rule after the old ones, so they never push an old finding out.
 - Still not reported: a name broken by a line continuation inside its quotes, a line found only in a normalised reading, a command given as a list, `bun add`, `bunx`, `npm exec`, `pnpm dlx`, `yarn dlx`, an empty or open version, an alias and a name inside shell braces. The README says so.
+
+Rule benchmark: no rate got worse than in 1.39.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+No skill of the benchmark sets holds a scoped install of the forms SW-SKL-009 now reads, and the sets hold no MCP servers, so every rate and count is 1.39.0's.
 
 ## 1.39.0 (2026-12-18)
 

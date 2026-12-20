@@ -15,7 +15,7 @@ def flat(text: str) -> str:
 
 
 def test_the_changelog_s_1_40_0_entry_says_what_the_rule_reads_newly():
-    entry = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-19)"):CHANGELOG.index("## 1.39.0 (2026-12-18)")]
+    entry = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-20)"):CHANGELOG.index("## 1.39.0 (2026-12-18)")]
     for needle in ("### SW-SKL-009", '`npm install "@scope/pkg"&`', '`npx "@scope/pkg"`', "never push an old finding out",
                    "every finding 1.39.0 gives keeps its rule, severity, place and fingerprint"):
         assert needle in flat(entry), needle

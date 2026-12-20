@@ -15,11 +15,11 @@ def flat(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
-ENTRY = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-19)"):CHANGELOG.index("## 1.39.0 (2026-12-18)")]
+ENTRY = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-20)"):CHANGELOG.index("## 1.39.0 (2026-12-18)")]
 
 
 def test_the_changelog_has_the_1_40_0_section_first_and_says_what_changed():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.40.0 (2026-12-19)\n")
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.40.0 (2026-12-20)\n")
     entry = flat(ENTRY)
     for needle in ("rules version is 2026.12.19", "`text/event-stream`", "In any other stream the entries of every reading are judged",
                    "A server that leaves the stream open after its answer is such a case",
