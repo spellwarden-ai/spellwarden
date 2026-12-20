@@ -334,6 +334,20 @@ class _Sent:
 _HELD_TO_RECORDED_HASHES = ("test_export_hashes", "test_export_hashes_1_31_0")
 
 
+# Git reads these from the environment before it looks at the working directory. When the suite runs where they are set (a git hook,
+# `git rebase --exec`, `git bisect run`), every `git -C <temporary repository> commit` of a test would write into the repository they
+# name instead. They are removed once, before any test runs.
+GIT_REPOSITORY_VARIABLES = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
+    "GIT_NAMESPACE", "GIT_PREFIX", "GIT_QUARANTINE_PATH",
+)
+
+
+def pytest_configure(config):
+    for name in GIT_REPOSITORY_VARIABLES:
+        os.environ.pop(name, None)
+
+
 @pytest.fixture(autouse=True)
 def older_exports_with_the_1_40_0_sentence(request, monkeypatch):
     module = request.module

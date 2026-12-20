@@ -1,0 +1,35 @@
+"""The suite never acts on a repository that git's environment names (tests/conftest.py)."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from conftest import GIT_REPOSITORY_VARIABLES
+
+
+def test_git_repository_variables_are_removed():
+    assert not [name for name in GIT_REPOSITORY_VARIABLES if name in os.environ]
+
+
+def test_a_test_repository_stays_apart_from_the_one_git_dir_names(tmp_path):
+    outer = tmp_path / "outer"
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(outer), "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import subprocess, sys\n"
+        "def test_commit(tmp_path):\n"
+        "    git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-C', str(tmp_path)]\n"
+        "    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)\n"
+        "    subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'inner'], check=True)\n"
+    )
+    env = dict(os.environ, GIT_DIR=str(outer / ".git"))
+    tests = Path(__file__).resolve().parent
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tests), "-c", os.devnull,
+                          "--confcutdir", str(tests), "-o", f"pythonpath={tests}", "-p", "conftest", str(probe)],
+                         env=env, cwd=tests, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
+    count = subprocess.run(["git", "-C", str(outer), "rev-list", "--count", "HEAD"], env={k: v for k, v in os.environ.items()}, capture_output=True, text=True, check=True)
+    assert count.stdout.strip() == "1"
