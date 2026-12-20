@@ -26,5 +26,5 @@ def test_the_readme_says_what_the_rule_reads_and_what_stays_out():
     text = flat(README)
     assert 'Since 1.39.0 SW-SKL-009 also reports a quoted scoped npm name (`npm install "@scope/pkg"`), which the quote had hidden. Since 1.40.0' in text
     for needle in ("`os.system('...')`", "a name broken by a line continuation inside its quotes", "`bun add`, `bunx`, `npm exec`, `pnpm dlx`, `yarn dlx`",
-                   'a quoted command word such as `npm "install" x`', "an alias such as `a@npm:@scope/pkg`", "a name inside shell braces"):
+                   'a quoted command word such as `npm "install" x`', "a name inside shell braces"):
         assert needle in text, needle

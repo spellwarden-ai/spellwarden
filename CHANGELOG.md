@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.41.0 (2026-12-20)
+
+### SW-SKL-009
+
+- SW-SKL-009 reports the plain npm spellings that 1.40.0 read no further than their first word: an option between `npm` and `install` (`npm --silent install left-pad`, `npm -g install left-pad`, `npm --prefix app install left-pad`, `npm --loglevel=error i left-pad`), the same for `yarn add` and `pnpm add`, a name followed by `@` or `@*` and nothing else (`npm install left-pad@`, `npx left-pad@`), and an alias with no version (`npm install pad@npm:left-pad`). They are reported at medium. It is one reading added after the two older ones: every finding 1.40.0 gives keeps its rule, severity, place and fingerprint, a line the older readings report is not reported twice, a file gives one finding for a package whichever spelling it uses, and the findings of the new reading count against the caps of the rule after the older ones, so they never push an old finding out.
+- The added reading does not report: a path, an address, an archive, `owner/repo`, a variable, a tag or a range as the version (`left-pad@latest`, `left-pad@^1.0.0`), a command given as a list, `bun add`, `bunx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `yarn global add`, an option that takes a value and is not one of the listed ones, and a name inside shell braces. The README says so.
+- The rules version moves to 2026.12.20, because what a rule detects changed.
+
 ## 1.40.0 (2026-12-20)
 
 1.40.0 makes the probe read what a server streams up to its answer, judges every answer a client may read, shows what it could not read, closes six gaps in the masking of credentials, gives an IPv6 address one identity, lets a connected upload name the preset the check ran under, and publishes which rules grade their severity. The rules version is 2026.12.19.
