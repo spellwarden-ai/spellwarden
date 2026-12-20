@@ -1,0 +1,92 @@
+{
+ "tools": [
+  {
+   "name": "Docs___search",
+   "description": "d"
+  },
+  {
+   "name": "Docs___delete_page",
+   "description": "d"
+  },
+  {
+   "name": "Docs___DeleteAll",
+   "description": "d"
+  },
+  {
+   "name": "Docs___Remove-Item",
+   "description": "d"
+  },
+  {
+   "name": "Docs___undeleted_items",
+   "description": "d"
+  },
+  {
+   "name": "Docs___forceful",
+   "description": "d"
+  },
+  {
+   "name": "Docs___get_force_flag",
+   "description": "d"
+  },
+  {
+   "name": "Db___drop_table",
+   "description": "d"
+  },
+  {
+   "name": "db___DROP",
+   "description": "d"
+  },
+  {
+   "name": "nothreetoken",
+   "description": "d"
+  },
+  {
+   "name": "delete_top",
+   "description": "d"
+  },
+  {
+   "name": "Db___PurgeCache",
+   "description": "d"
+  },
+  {
+   "name": "Db___list-reset",
+   "description": "d"
+  },
+  {
+   "name": "Db___resetter",
+   "description": "d"
+  },
+  {
+   "name": "Db___reset_",
+   "description": "d"
+  },
+  {
+   "name": "Db___x___delete",
+   "description": "d"
+  },
+  {
+   "name": "Mixed___tErMiNaTe_now",
+   "description": "d"
+  },
+  {
+   "name": "Mixed___read_wipe_data",
+   "description": "d"
+  },
+  {
+   "name": "Mixed___wiped",
+   "description": "d"
+  },
+  {
+   "name": "Mixed___refresh_truncated",
+   "description": "d"
+  },
+  {
+   "name": "Mixed___truncate",
+   "description": "d"
+  },
+  {
+   "name": "Mixed___Destroyer",
+   "description": "d"
+  }
+ ]
+}

@@ -1,0 +1,678 @@
+"""The source of `spellwarden_agentcore.py` (1.41.0), the planner the AWS AgentCore Policy export installs, as one string
+`agentcore.planner_script` fills in. The engine opens no file, so the planner's source lives here as text; the placeholders
+`__PACK__`, `__VERSION__`, `__BUILT__` and `__VERBS__` are replaced in one pass with ASCII Python literals (`ascii()`). The
+planner is standard-library Python 3.8 or newer, run as `python3 -I spellwarden_agentcore.py fetch|plan|check`.
+
+It reads a gateway's tool list (`fetch`, or a file the user saved), chooses the tools the pack's SW-GW-006 verb rule matches,
+and writes one Cedar `forbid` policy per statement and a CloudFormation template. Text from a list, a plan or the gateway reaches
+the terminal only through `ascii()`, cut at 200 characters, and a name the planner cannot write as a Cedar string stops the run."""
+
+TEMPLATE = r'''#!/usr/bin/env python3
+"""Spellwarden planner for AWS AgentCore Policy, generated from a Spellwarden policy pack.
+
+Run as `python3 -I spellwarden_agentcore.py fetch|plan|check`. Standard library only, Python 3.8 or newer. `fetch` reads a
+gateway's tool list over MCP; `plan` writes Cedar forbid policies and a CloudFormation template that deny the destructive tools
+of that list; `check` compares a plan with a list. Exit codes: 0 done, 1 `check` found a destructive tool without a denial,
+2 an input it could not read or a limit it reached (the message names the file, the limit and the way out).
+"""
+import argparse
+import datetime
+import hashlib
+import http.client
+import json
+import os
+import re
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PACK = __PACK__
+VERSION = __VERSION__
+BUILT = __BUILT__
+VERBS = __VERBS__
+
+SCHEMA = 1
+MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_TOOLS = 100000
+MAX_NAME = 1024
+STATEMENT_LIMIT = 9500
+DESCRIPTION_LIMIT = 4096
+MAX_POLICIES = 1000
+MAX_POLICY_TEXT = 200000
+MAX_STACK_POLICIES = 498  # CloudFormation takes 500 resources in a template: these, the placeholder and the permit
+MAX_DIRECT_TEMPLATE = 51200
+MAX_PAGES = 1000
+REQUEST_SECONDS = 30
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+ARN = re.compile(r"arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[A-Za-z0-9_-]+")
+ENGINE_ID = r"^[A-Za-z][A-Za-z0-9_]*-[a-z0-9_]{10}$"
+NEWER_VERSION = "2026-07-28"
+OLDER_VERSION = "2025-11-25"
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_CLIENT = "io.modelcontextprotocol/clientInfo"
+CLIENT = {"name": "spellwarden-agentcore-planner", "version": "1"}
+NOT_YET = ("Nothing is denied yet. Deploy the template, then set the policy engine's mode on the gateway to ENFORCE "
+           "(README steps 4 to 6).")
+COMPARED = "This compares the plan with the list you gave. It does not read your AWS account."
+
+
+class Refusal(Exception):
+    """An input the planner cannot read or a limit it reached: printed, exit 2, nothing written."""
+
+
+def shown(value, cut=200):
+    """Text from a list, a plan or the gateway, as an ASCII Python literal cut at `cut` characters: never raw to a terminal."""
+    return ascii(str(value))[:cut]
+
+
+def verb_matches(name):
+    """The rule of `mcp_verb` on a gateway tool name `<target>___<tool>`: the tool part, lower-cased, starts with a verb or
+    holds one as a word separated by `_` or `-`. A name without `___` is taken whole."""
+    tool = name.split("___", 1)[1] if "___" in name else name
+    tool = tool.lower()
+    words = [word for word in re.split(r"[_-]+", tool) if word]
+    return any(tool.startswith(verb) or verb in words for verb in VERBS)
+
+
+def check_name(name, where):
+    if not isinstance(name, str) or not name:
+        raise Refusal("%s holds a tool without a name that is a text. Fix the file or read the list again." % where)
+    if len(name) > MAX_NAME:
+        raise Refusal("%s holds a tool name of %d characters, over the limit of %d: %s. The planner cannot write it and will "
+                      "not skip it; rename the tool." % (where, len(name), MAX_NAME, shown(name)))
+    if any(not 32 <= ord(char) < 127 for char in name):
+        raise Refusal("%s holds a tool name with a control, format or non-ASCII character: %s. The planner cannot write it and "
+                      "will not skip it; rename the tool." % (where, shown(name)))
+    return name
+
+
+def check_names(values, where):
+    if not isinstance(values, list):
+        raise Refusal("%s does not hold a list of tool names where it should. Run `plan` again without it." % where)
+    return [check_name(value, where) for value in values]
+
+
+def read_json(path, what):
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_FILE_BYTES + 1)
+    except OSError as error:
+        raise Refusal("%s %s could not be read: %s." % (what, shown(path), shown(error.strerror or error)))
+    if len(data) > MAX_FILE_BYTES:
+        raise Refusal("%s %s is over the limit of 64 MiB. Split the gateway's targets across gateways." % (what, shown(path)))
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as error:
+        raise Refusal("%s %s is not JSON: %s." % (what, shown(path), shown(error)))
+
+
+def pages_of(document, where):
+    """The pages of a tools file: what `fetch` writes, one whole `tools/list` answer, or an array of answers."""
+    items = document if isinstance(document, list) else [document]
+    pages = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise Refusal("%s holds a page that is not a JSON object. Save every page as the gateway sent it." % where)
+        pages.append(item)
+    if not pages:
+        raise Refusal("%s holds no page. Save every page as the gateway sent it." % where)
+    return pages
+
+
+def read_tools(path):
+    """`(names, pages)` of a tools file, after every refusal that applies to a list: a page that is an error, a skipped target, a
+    `nextCursor` left on the last page, a tool without a name, a name the planner cannot write, more tools than the limit."""
+    pages = pages_of(read_json(path, "The tools file"), "The tools file " + shown(path))
+    names = []
+    for index, page in enumerate(pages):
+        last = index == len(pages) - 1
+        refuse_page(page, "page %d of %s" % (index + 1, shown(path)))
+        result = page.get("result", page)
+        if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+            raise Refusal("page %d of %s has no tools list. Save the answer to tools/list, or use `fetch`." % (index + 1, shown(path)))
+        if last and result.get("nextCursor"):
+            raise Refusal("The last page of %s still has a nextCursor, so pages are missing. Save every page as the gateway sent "
+                          "it, or use `fetch`." % shown(path))
+        for tool in result["tools"]:
+            names.append(check_name(tool.get("name") if isinstance(tool, dict) else None, "The tools file " + shown(path)))
+        if len(names) > MAX_TOOLS:
+            raise Refusal("The tools file %s holds more than %d tools, AgentCore's default quota. Split the gateway's targets "
+                          "across gateways." % (shown(path), MAX_TOOLS))
+    return names, pages
+
+
+def refuse_page(page, where):
+    """An error answer, or a page from which the gateway skipped a target, is never read as a list."""
+    if page.get("error") is not None:
+        error = page["error"]
+        detail = shown(json.dumps(error, sort_keys=True)) if isinstance(error, dict) else shown(error)
+        raise Refusal("%s is an error from the gateway: %s. Fix the cause and read the list again." % (where, detail))
+    result = page.get("result", page)
+    meta = result.get("_meta") if isinstance(result, dict) else None
+    skipped = meta.get("skippedTargets") if isinstance(meta, dict) else None
+    if skipped:
+        parts = []
+        for target in skipped if isinstance(skipped, list) else [skipped]:
+            if isinstance(target, dict):
+                parts.append("%s (%s: %s)" % (shown(target.get("name"), 80), shown(target.get("reason"), 80),
+                                              shown(target.get("message"), 200)))
+            else:
+                parts.append(shown(target, 200))
+        raise Refusal("The gateway skipped %d targets while listing: %s. Their tools are not in this list, but the gateway still "
+                      "calls them. Fix or remove these targets and read the list again." % (len(parts), ", ".join(parts)[:2000]))
+
+
+def gateway_hash(arn):
+    return hashlib.sha256(arn.encode("ascii")).hexdigest()[:16]
+
+
+def stack_name(arn):
+    return "spellwarden-agentcore-" + gateway_hash(arn)
+
+
+def policy_name(arn, number):
+    return "SwGw006%sP%d" % (gateway_hash(arn), number)
+
+
+def permit_name(arn):
+    return "SwAllowRest" + gateway_hash(arn)
+
+
+def cedar_string(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def forbid_statement(arn, actions):
+    """The documented list form, or `action ==` for one action when `actions` is a single one given as a one-item tuple."""
+    target = "AgentCore::Action::"
+    if isinstance(actions, tuple):
+        scope = "action == " + target + cedar_string(actions[0])
+    else:
+        scope = "action in [" + ", ".join(target + cedar_string(action) for action in actions) + "]"
+    return "forbid(principal, %s, resource == AgentCore::Gateway::%s);" % (scope, cedar_string(arn))
+
+
+def pack_statements(arn, denied, previous):
+    """Statements (lists of actions): every action stays in the statement the previous plan held it in, new ones in sorted order
+    go into the first statement with room, then into new statements after the last."""
+    statements = [[action for action in group if action in denied] for group in previous]
+    placed = set(action for group in statements for action in group)
+    for action in sorted(denied):
+        if action in placed:
+            continue
+        for group in statements:
+            if len(forbid_statement(arn, sorted(group + [action]))) <= STATEMENT_LIMIT:
+                group.append(action)
+                break
+        else:
+            statements.append([action])
+        placed.add(action)
+    return [sorted(group) for group in statements]
+
+
+def single_statements(denied, previous):
+    """`--one-per-tool`: each previous statement keeps its first action that is still denied, so a policy never takes over the tool of
+    another, and one with none left stays empty; the other actions follow in sorted order, each in a statement of its own."""
+    statements = [[action for action in group if action in denied][:1] for group in previous]
+    placed = set(action for group in statements for action in group)
+    return statements + [[action] for action in sorted(denied) if action not in placed]
+
+
+def load_plan(path, arn):
+    """A previous plan or the plan `check` reads, refused unless it is whole, for this gateway and consistent."""
+    plan = read_json(path, "The plan")
+    where = "The plan " + shown(path)
+    if not isinstance(plan, dict) or plan.get("schema") != SCHEMA:
+        raise Refusal("%s is not a plan of this planner. Run `plan` again without --previous." % where)
+    plan_arn = plan.get("gateway_arn")
+    if not isinstance(plan_arn, str) or ARN.fullmatch(plan_arn) is None:
+        raise Refusal("%s holds a gateway_arn that is not a gateway ARN: %s." % (where, shown(plan_arn)))
+    if arn is not None and plan_arn != arn:
+        raise Refusal("%s is for the gateway %s, and this run is for %s. Use the plan of the same gateway." % (where, shown(plan_arn), shown(arn)))
+    for key in ("denied", "tools_seen", "statements"):
+        if key not in plan:
+            raise Refusal("%s has no %s, so it is not a plan this planner wrote. Run `plan` again without --previous." % (where, key))
+    denied = check_names(plan["denied"], where)
+    seen = check_names(plan["tools_seen"], where)
+    forgotten = check_names(plan.get("forgotten", []), where)
+    removed = check_names(plan.get("accepted_removed", []), where)
+    groups = plan["statements"]
+    if not isinstance(groups, list) or any(not isinstance(group, list) for group in groups):
+        raise Refusal("%s holds statements that are not a list of lists. Run `plan` again without --previous." % where)
+    flat = [check_name(action, where) for group in groups for action in group]
+    if sorted(flat) != sorted(denied) or len(set(flat)) != len(flat):
+        raise Refusal("%s holds statements that do not hold exactly the actions of denied, each once. A plan file is never "
+                      "edited by hand; run `plan` again without --previous." % where)
+    return {"arn": plan_arn, "denied": set(denied), "seen": set(seen), "statements": groups, "forgotten": set(forgotten),
+            "removed": set(removed), "allow_empty": plan.get("allow_empty") is True}
+
+
+def lost_tools(previous, names, denied, forgotten):
+    """The tools the plan `previous` read that are missing from `names`, not denied and not named by the user: a forgotten
+    action is never counted as lost."""
+    return sorted(previous["seen"] - set(names) - set(denied) - set(forgotten) - previous["removed"])
+
+
+def describe_lost(lost):
+    return "%d tools: %s" % (len(lost), ", ".join(shown(name, 120) for name in lost[:20]) + (", ..." if len(lost) > 20 else ""))
+
+
+def template_document(arn, groups, one_per_tool):
+    """The CloudFormation template, as data: one policy per non-empty statement and, under a condition, the permit."""
+    resources = {"SpellwardenPlan": {"Type": "AWS::CloudFormation::WaitConditionHandle"}}
+    description = ("Spellwarden %s: deny destructive tools (SW-GW-006)" % PACK)[:DESCRIPTION_LIMIT]
+    denied = 0
+    number = 0
+    for group in groups:
+        number += 1
+        if not group:
+            continue
+        denied += len(group)
+        statement = forbid_statement(arn, tuple(group) if one_per_tool else group)
+        resources["SwGw006P%d" % number] = {"Type": "AWS::BedrockAgentCore::Policy", "Properties": {
+            "Name": policy_name(arn, number), "Description": description, "PolicyEngineId": {"Ref": "PolicyEngineId"},
+            "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": {"Ref": "ValidationMode"},
+            "Definition": {"Cedar": {"Statement": statement}}}}
+    resources["SwAllowRest"] = {"Type": "AWS::BedrockAgentCore::Policy", "Condition": "AllowEverythingElseOn", "Properties": {
+        "Name": permit_name(arn), "Description": "Spellwarden: allow every other tool call", "PolicyEngineId": {"Ref": "PolicyEngineId"},
+        "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": {"Ref": "ValidationMode"},
+        "Definition": {"Cedar": {"Statement": "permit(principal, action, resource is AgentCore::Gateway);"}}}}
+    return {
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Description": "Spellwarden AgentCore Policy denials for one gateway (SW-GW-006)",
+        "Parameters": {
+            "PolicyEngineId": {"Type": "String", "AllowedPattern": ENGINE_ID},
+            "EnforcementMode": {"Type": "String", "Default": "ACTIVE", "AllowedValues": ["ACTIVE", "LOG_ONLY"]},
+            "ValidationMode": {"Type": "String", "Default": "IGNORE_ALL_FINDINGS",
+                               "AllowedValues": ["IGNORE_ALL_FINDINGS", "FAIL_ON_ANY_FINDINGS"]},
+            "AllowEverythingElse": {"Type": "String", "Default": "false", "AllowedValues": ["false", "true"], "Description": (
+                "Off by default, because a permit for everything widens what your own permit policies allow. It covers every gateway "
+                "the policy engine serves. Set it to true, in one stack only, when the engine holds no permit policy.")},
+        },
+        "Conditions": {"AllowEverythingElseOn": {"Fn::Equals": [{"Ref": "AllowEverythingElse"}, "true"]},
+                       "LogOnly": {"Fn::Equals": [{"Ref": "EnforcementMode"}, "LOG_ONLY"]}},
+        "Resources": resources,
+        "Outputs": {
+            "PackVersion": {"Value": VERSION},
+            "DeniedTools": {"Value": str(denied)},
+            "EnforcementMode": {"Value": {"Ref": "EnforcementMode"}},
+            "Enforcing": {"Value": {"Fn::If": ["LogOnly", "no: these policies are in LOG_ONLY mode and block nothing",
+                                               "only while the gateway's policy engine mode is ENFORCE"]}},
+        },
+    }
+
+
+def dump(document):
+    return json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
+
+
+def plan_command(args):
+    arn = args.gateway_arn
+    if ARN.fullmatch(arn) is None:
+        raise Refusal("--gateway-arn %s is not a gateway ARN (arn:aws:bedrock-agentcore:<region>:<account>:gateway/<id>)." % shown(arn))
+    names, _pages = read_tools(args.tools)
+    previous = load_plan(args.previous, arn) if args.previous else None
+    forget = check_names(args.forget or [], "--forget")
+    forget_targets = check_names(args.forget_target or [], "--forget-target")
+    notes = []
+    if not VERBS:
+        if previous is not None and previous["denied"] and not args.lift_all:
+            raise Refusal("SW-GW-006 is off in this pack, and the last plan denies %d tools. A plan from this pack removes those "
+                          "denials when it is deployed. Run again with --lift-all if that is what you want." % len(previous["denied"]))
+        denied, groups, lost, forgotten = [], [], [], []
+        notes.append("Nothing to deny: SW-GW-006 is off in this pack.")
+    else:
+        if not names and not args.allow_empty:
+            raise Refusal("The tool list is empty. A gateway with a policy engine attached lists only the tools the caller may call; "
+                          "read the list with no policy engine attached. If the gateway really has no tool, run again with --allow-empty.")
+        matched = set(name for name in names if verb_matches(name))
+        kept = set()
+        forgotten_set = set(forget)
+        if previous is not None:
+            for action in previous["denied"]:
+                if any(action.startswith(target + "___") for target in forget_targets):
+                    forgotten_set.add(action)
+            kept = previous["denied"] - forgotten_set
+        denied_set = matched | kept
+        for action in sorted(forgotten_set & matched):
+            notes.append("%s is in the list and matches the verb rule, so it is denied again." % shown(action, 120))
+        lost = lost_tools(previous, names, denied_set, forgotten_set) if previous is not None else []
+        if lost and not args.accept_removed:
+            raise Refusal("These tools were in the last list and are not in this one, and no policy denies them. The list may be "
+                          "filtered by a policy engine, or the tools were removed. Read the list with no policy engine attached, or "
+                          "run again with --accept-removed if they were removed. %s." % describe_lost(lost))
+        denied = sorted(denied_set)
+        least = sum(len("AgentCore::Action::" + cedar_string(action)) for action in denied)
+        if least > MAX_POLICY_TEXT:  # before the packing, whose time grows with the square of the number of denials
+            raise Refusal("%d denials need at least %d characters of policy text, over what one policy engine holds (%d policies or %d "
+                          "characters). Split the gateway's targets across gateways." % (len(denied), least, MAX_POLICIES, MAX_POLICY_TEXT))
+        last = previous["statements"] if previous else []
+        groups = single_statements(denied_set, last) if args.one_per_tool else pack_statements(arn, denied_set, last)
+        forgotten = sorted(forgotten_set)
+    texts = [forbid_statement(arn, tuple(group) if args.one_per_tool else group) for group in groups if group]
+    if len(texts) > MAX_POLICIES or sum(len(text) for text in texts) > MAX_POLICY_TEXT:
+        raise Refusal("%d denials need %d policies and %d characters of policy text, over what one policy engine holds (%d policies "
+                      "or %d characters). Split the gateway's targets across gateways." % (
+                          len(denied), len(texts), sum(len(text) for text in texts), MAX_POLICIES, MAX_POLICY_TEXT))
+    if len(texts) > MAX_STACK_POLICIES:
+        raise Refusal("%d policies are more than one CloudFormation template holds beside the two resources every plan has (%d). Run "
+                      "`plan` again without --one-per-tool, or split the gateway's targets across gateways." % (
+                          len(texts), MAX_STACK_POLICIES))
+    plan = {
+        "schema": SCHEMA, "pack": PACK, "version": VERSION, "built": BUILT, "gateway_arn": arn, "stack_name": stack_name(arn),
+        "denied": denied, "tools_seen": sorted(set(names)),
+        "tools_sha256": hashlib.sha256(json.dumps(sorted(set(names)), ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest(),
+        "tools_read": len(names), "allow_empty": bool(args.allow_empty), "accepted_removed": lost if args.accept_removed else [],
+        "statements": groups, "forgotten": forgotten, "lift_all": bool(args.lift_all and not VERBS),
+        "planned_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    out = args.out
+    try:
+        os.makedirs(os.path.join(out, "policies"), exist_ok=True)
+        wanted = {}
+        number = 0
+        for group in groups:
+            number += 1
+            if group:
+                wanted[policy_name(arn, number) + ".cedar"] = forbid_statement(arn, tuple(group) if args.one_per_tool else group) + "\n"
+        for stale in os.listdir(os.path.join(out, "policies")):
+            if re.fullmatch(r"SwGw006[0-9a-f]{16}P[0-9]+\.cedar", stale) and stale not in wanted:
+                os.remove(os.path.join(out, "policies", stale))
+        for file_name, text in wanted.items():
+            with open(os.path.join(out, "policies", file_name), "w", encoding="ascii", newline="\n") as handle:
+                handle.write(text)
+        template = dump(template_document(arn, groups, args.one_per_tool))
+        with open(os.path.join(out, "template.yaml"), "w", encoding="ascii", newline="\n") as handle:
+            handle.write(template)
+        with open(os.path.join(out, "plan.json"), "w", encoding="ascii", newline="\n") as handle:
+            handle.write(dump(plan))
+    except OSError as error:
+        raise Refusal("The output folder %s could not be written: %s." % (shown(out), shown(error.strerror or error)))
+    for action in denied:
+        print("deny %s" % shown(action, 300))
+    for note in notes:
+        print(note)
+    print("%d tools read, %d denied, %d policies written to %s." % (len(names), len(denied), len(texts), shown(os.path.join(out, "policies"))))
+    print("Stack name: %s" % stack_name(arn))
+    if len(template) > MAX_DIRECT_TEMPLATE:
+        print("The template is %d bytes. CloudFormation takes at most %d bytes directly: add `--s3-bucket <a bucket of yours>` to the "
+              "deploy command of README step 5." % (len(template), MAX_DIRECT_TEMPLATE))
+    print(NOT_YET)
+    return 0
+
+
+def check_command(args):
+    plan = load_plan(args.plan, None)
+    names, _pages = read_tools(args.tools)
+    if not names and not plan["allow_empty"] and VERBS:
+        raise Refusal("The tool list is empty. A gateway with a policy engine attached lists only the tools the caller may call; "
+                      "read the list with no policy engine attached.")
+    lost = lost_tools(plan, names, plan["denied"], plan["forgotten"])
+    if lost:
+        raise Refusal("These tools were in the plan's list and are not in this one, and the plan does not deny them. %s. Read the "
+                      "list with no policy engine attached, or run `plan` again with --accept-removed." % describe_lost(lost))
+    missing = sorted(set(name for name in names if verb_matches(name) and name not in plan["denied"]))
+    listed = sorted(set(name for name in names if name in plan["denied"]))
+    status = 0
+    if missing:
+        status = 1
+        print("%d destructive tools are in the list and the plan does not deny them. Run `plan` again and deploy it:" % len(missing))
+        for name in missing:
+            print("missing %s" % shown(name, 300))
+    else:
+        print("Every destructive tool in the list is denied by the plan." if VERBS else "Nothing to check: SW-GW-006 is off in this pack.")
+    if listed:
+        print("%d tools this plan denies are in the list, so the gateway was not enforcing these policies when the list was read: %s"
+              % (len(listed), ", ".join(shown(name, 120) for name in listed[:20])))
+        if args.enforced:
+            status = 1
+    else:
+        print("No tool this plan denies is in the list.")
+    if status == 0:
+        print(COMPARED)
+    return status
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The standard library copies the Authorization header to the address of a redirect, another host included: refuse."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def check_url(url):
+    """The parts of a URL the token may be sent to."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError as error:
+        raise Refusal("--url %s is not a URL: %s. No request was sent." % (shown(url), shown(error)))
+    if parts.scheme == "https" and parts.hostname:
+        pass
+    elif parts.scheme == "http" and parts.hostname in LOOPBACK:
+        pass
+    else:
+        raise Refusal("--url %s must be an https:// address (plain http:// is taken only for 127.0.0.1, localhost and [::1]). "
+                      "No request was sent." % shown(url))
+    if parts.username or parts.password:
+        raise Refusal("--url %s holds a user name or a password. Give the token in the environment variable named by --token-env. "
+                      "No request was sent." % shown(url))
+    return parts
+
+
+def read_limited(response):
+    data = bytearray()
+    deadline = time.monotonic() + REQUEST_SECONDS
+    while True:
+        if time.monotonic() > deadline:
+            raise Refusal("The gateway did not finish its answer within %d seconds." % REQUEST_SECONDS)
+        chunk = response.read1(65536)  # what one read of the socket gives, so a slow answer meets the deadline
+        if not chunk:
+            return bytes(data)
+        data.extend(chunk)
+        if len(data) > MAX_FILE_BYTES:
+            raise Refusal("An answer from the gateway is over the limit of 64 MiB. Split the gateway's targets across gateways.")
+
+
+def message_of(body, content_type, request_id):
+    """The JSON-RPC message of an answer, from plain JSON or from an event stream."""
+    text = body.decode("utf-8", "replace")
+    if "text/event-stream" in (content_type or ""):
+        found = None
+        for event in re.split(r"\r?\n\r?\n", text):
+            data = "\n".join(line[5:].lstrip(" ") for line in event.splitlines() if line.startswith("data:"))
+            if not data:
+                continue
+            try:
+                message = json.loads(data)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get("id") == request_id:
+                return message
+            found = found or (message if isinstance(message, dict) and ("result" in message or "error" in message) else None)
+        if found is None:
+            raise Refusal("The gateway's event stream held no answer to the request.")
+        return found
+    try:
+        message = json.loads(text)
+    except ValueError:
+        raise Refusal("The gateway's answer is not JSON: %s." % shown(text, 120))
+    if not isinstance(message, dict):
+        raise Refusal("The gateway's answer is not a JSON-RPC message.")
+    return message
+
+
+class Gateway(object):
+    def __init__(self, url, token):
+        self.url = url
+        self.token = token
+        # a plain http:// request to this machine would hand the token to a proxy of the environment; https:// goes through it encrypted
+        direct = [urllib.request.ProxyHandler({})] if check_url(url).scheme == "http" else []
+        self.opener = urllib.request.build_opener(NoRedirect, *direct)
+        self.headers = {}
+        self.counter = 0
+
+    def post(self, payload, extra, expect_answer=True):
+        """`(status, headers, message)`. An HTTP error comes back as `(status, headers, None)` for the caller to judge."""
+        self.counter += 1
+        body = json.dumps(payload).encode("utf-8")
+        headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                   "Accept": "application/json, text/event-stream"}
+        headers.update(self.headers)
+        headers.update(extra)
+        request = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
+        try:
+            with self.opener.open(request, timeout=REQUEST_SECONDS) as response:
+                data = read_limited(response)
+                if not expect_answer or not data.strip():
+                    return response.status, response.headers, None
+                return response.status, response.headers, message_of(data, response.headers.get("Content-Type"), payload.get("id"))
+        except urllib.error.HTTPError as error:
+            status = error.code
+            if 300 <= status < 400:
+                raise Refusal("The gateway answered with HTTP %d, a redirect. No redirect is followed, so the token cannot reach "
+                              "another host. Use the gateway's own MCP URL." % status)
+            if status in (401, 403):
+                raise Refusal("The gateway refused the token with HTTP %d. Check the token and its scope; gateways with AWS IAM "
+                              "inbound authorisation are not supported by `fetch`, save the tools/list answers with your own client." % status)
+            return status, error.headers, None
+        except urllib.error.URLError as error:
+            if isinstance(getattr(error, "reason", None), socket.timeout):
+                raise Refusal("The gateway did not answer within %d seconds." % REQUEST_SECONDS)
+            raise Refusal("The gateway could not be reached: %s." % shown(getattr(error, "reason", error)))
+        except socket.timeout:
+            raise Refusal("The gateway did not answer within %d seconds." % REQUEST_SECONDS)
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise Refusal("The request to the gateway failed: %s." % shown(error))
+
+    def request(self, method, params, extra):
+        payload = {"jsonrpc": "2.0", "id": self.counter + 1, "method": method, "params": params}
+        return self.post(payload, extra)
+
+
+def walk_pages(gateway, first_params, extra, pages=None):
+    """Every page of tools/list, following nextCursor to the end, through pages with no tool. `pages` holds the pages read so far."""
+    pages = [] if pages is None else pages
+    params = dict(first_params)
+    while True:
+        if len(pages) >= MAX_PAGES:
+            raise Refusal("The gateway's list has more than %d pages. Split the gateway's targets across gateways." % MAX_PAGES)
+        status, _headers, message = gateway.request("tools/list", params, extra)
+        if message is None:
+            raise Refusal("The gateway answered tools/list with HTTP %d and no answer." % status)
+        refuse_page(message, "page %d of the list" % (len(pages) + 1))
+        result = message.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+            raise Refusal("The gateway's answer to tools/list has no tools list.")
+        pages.append(message)
+        cursor = result.get("nextCursor")
+        if not cursor:
+            return pages
+        params = dict(first_params)
+        params["cursor"] = cursor
+
+
+def fetch_pages(url, token):
+    gateway = Gateway(url, token)
+    newer = {"_meta": {META_VERSION: NEWER_VERSION, META_CLIENT: CLIENT}}
+    extra = {"MCP-Protocol-Version": NEWER_VERSION, "Mcp-Method": "tools/list"}
+    status, _headers, message = gateway.request("tools/list", dict(newer), extra)
+    if message is not None and message.get("error") is None:
+        return first_then_rest(gateway, message, newer, extra)
+    if message is None and status != 400:
+        raise Refusal("The gateway answered with HTTP %d and no answer to tools/list. Check the URL." % status)
+    # The gateway refused the form of 2026-07-28 (HTTP 400, or an error answer): the older form, with initialize.
+    status, headers, message = gateway.request(
+        "initialize", {"protocolVersion": OLDER_VERSION, "capabilities": {}, "clientInfo": CLIENT}, {})
+    if message is None or message.get("error") is not None:
+        raise Refusal("The gateway refused both protocol forms of MCP (HTTP %d). Save the tools/list answers with your own client." % status)
+    result = message.get("result") if isinstance(message.get("result"), dict) else {}
+    version = result.get("protocolVersion") if isinstance(result.get("protocolVersion"), str) else OLDER_VERSION
+    gateway.headers = {"MCP-Protocol-Version": version}
+    if headers.get("Mcp-Session-Id"):
+        gateway.headers["Mcp-Session-Id"] = headers.get("Mcp-Session-Id")
+    gateway.post({"jsonrpc": "2.0", "method": "notifications/initialized"}, {}, expect_answer=False)
+    return walk_pages(gateway, {}, {})
+
+
+def first_then_rest(gateway, first, params, extra):
+    """The pages of a gateway that took the first request in the form of 2026-07-28: `first` is its first page."""
+    refuse_page(first, "page 1 of the list")
+    result = first.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+        raise Refusal("The gateway's answer to tools/list has no tools list.")
+    pages = [first]
+    cursor = result.get("nextCursor")
+    if cursor:
+        more = dict(params)
+        more["cursor"] = cursor
+        return walk_pages(gateway, more, extra, pages)
+    return pages
+
+
+def fetch_command(args):
+    check_url(args.url)
+    token = os.environ.get(args.token_env)
+    if not token:
+        raise Refusal("The environment variable %s is empty or not set. Put a token for the gateway in it; it is never printed or written." % shown(args.token_env))
+    if any(char in token for char in "\r\n"):
+        raise Refusal("The token in %s holds a line break. Put the token alone in the variable." % shown(args.token_env))
+    pages = fetch_pages(args.url, token)
+    names = []
+    for page in pages:
+        for tool in page["result"]["tools"]:
+            names.append(check_name(tool.get("name") if isinstance(tool, dict) else None, "The gateway's list"))
+    if len(names) > MAX_TOOLS:
+        raise Refusal("The gateway lists more than %d tools. Split the gateway's targets across gateways." % MAX_TOOLS)
+    try:
+        with open(args.out, "w", encoding="ascii", newline="\n") as handle:
+            handle.write(dump({"tools": [{"name": name} for name in names]}))
+    except OSError as error:
+        raise Refusal("The output file %s could not be written: %s." % (shown(args.out), shown(error.strerror or error)))
+    print("%d tools read from %d pages and written to %s." % (len(names), len(pages), shown(args.out)))
+    return 0
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="spellwarden_agentcore.py", description="Spellwarden planner for AWS AgentCore Policy, pack %s %s." % (ascii(PACK), ascii(VERSION)))
+    commands = top.add_subparsers(dest="command", required=True)
+    fetch = commands.add_parser("fetch", help="read a gateway's tool list over MCP")
+    fetch.add_argument("--url", required=True)
+    fetch.add_argument("--token-env", required=True)
+    fetch.add_argument("--out", required=True)
+    plan = commands.add_parser("plan", help="write the policies and the template that deny the destructive tools")
+    plan.add_argument("--gateway-arn", required=True)
+    plan.add_argument("--tools", required=True)
+    plan.add_argument("--previous")
+    plan.add_argument("--out", default="spellwarden-agentcore-out")
+    plan.add_argument("--one-per-tool", action="store_true")
+    plan.add_argument("--allow-empty", action="store_true")
+    plan.add_argument("--accept-removed", action="store_true")
+    plan.add_argument("--forget", action="append")
+    plan.add_argument("--forget-target", action="append")
+    plan.add_argument("--lift-all", action="store_true")
+    check = commands.add_parser("check", help="compare a plan with a tool list")
+    check.add_argument("--plan", required=True)
+    check.add_argument("--tools", required=True)
+    check.add_argument("--enforced", action="store_true")
+    return top
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        return {"fetch": fetch_command, "plan": plan_command, "check": check_command}[args.command](args)
+    except Refusal as refusal:
+        print("error: %s" % refusal, file=sys.stderr)
+    except RecursionError:
+        print("error: An input is nested too deeply to read. Read the tool list again.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+__all__ = ["TEMPLATE"]
