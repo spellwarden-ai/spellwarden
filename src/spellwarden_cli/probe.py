@@ -551,6 +551,14 @@ def _rpc_result(response) -> dict | None:
 
 
 def _read_answer(response) -> tuple[list[dict], str | None]:
+    """`_parsed_answer`, kept with the answer: several questions are asked of one, and a large one is read once. No caller changes it."""
+    kept = vars(response)
+    if "_read" not in kept:
+        kept["_read"] = _parsed_answer(response)
+    return kept["_read"]
+
+
+def _parsed_answer(response) -> tuple[list[dict], str | None]:
     """1.40.0: `(the results, why the answer was not read whole)` of a 200 answer that arrived: one result, or one of each reading. A text this Python does not read as JSON though a
     client may (a number of 5,000 digits, a deep nesting, a batch) is `unreadable`, never an answer without a result."""
     content_type = _content_type(response.headers)
