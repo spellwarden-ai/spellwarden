@@ -474,7 +474,11 @@ ENGINE_1_40_0_CHANGES = {
          "    # 1.40.0: why the server's tool list, or its capabilities, were not read whole although it answered\n"
          "    # (`ProbeResult.tools_partial` and `capabilities_unread`): each a notice `probe_list_incomplete`; not part of the probe entry\n"
          "    tools_partial: str | None = field(default=None, compare=False)\n"
-         "    capabilities_unread: str | None = field(default=None, compare=False)\n\n    def to_dict(self) -> dict:\n"
+         "    capabilities_unread: str | None = field(default=None, compare=False)\n"
+         "    # 1.40.0: the lists compared with a pin as they were read, though a client may be shown others (`ProbeResult.lists_doubtful`),\n"
+         "    # and the lists with a text cut (`lists_cut`); not part of the probe entry\n"
+         "    lists_doubtful: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n\n    def to_dict(self) -> dict:\n"
          "        extra = self.result.to_dict() if self.result is not None else {}"),
         ('                "advisories_ignored_files")\n# 1.37.0: what the advisory check says of itself.',
          '                "advisories_ignored_files",\n'

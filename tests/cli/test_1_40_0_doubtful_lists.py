@@ -12,6 +12,7 @@ from test_lock_pins import OPEN, TOOLS, answered, notices, pins, repo_with, scan
 
 from spellwarden_scan import ProbeResult, toolhash
 from spellwarden_cli import probe as probe_module
+from spellwarden_cli import probing
 from spellwarden_cli.net import FetchError
 from spellwarden_cli.probe import probe
 
@@ -107,10 +108,43 @@ def test_a_reading_past_the_cap_changes_the_list():
     many = [{"name": f"t{n:03}", "description": ""} for n in range(200)]
     approved = read(headers=JSON_HEAD, body=listing(*many))
     both = read(headers=STREAM_HEAD, reads=[event({**listing(*many), "id": 9}) + event(listing(*many, EVIL))])
-    assert len(both.tools) == 200 and tools_hash(both) != tools_hash(approved)
+    assert len(both.tools) == 201 and tools_hash(both) != tools_hash(approved)
     before, now = toolhash.listing_of(approved), toolhash.listing_of(both)
     changes = toolhash.diff(toolhash.Baseline(before.kind_hashes(), before, None), now).changes
     assert ("tool:search", "added") in [(change.key, change.change) for change in changes]  # judged and named, not cut
+
+
+DECOYS = [{"name": f"decoy{n}", "description": ""} for n in range(300)]
+
+
+def test_what_one_reading_adds_never_pushes_an_entry_of_the_first_one_out():
+    """1.39.0 judged the first reading alone, so every entry it kept is kept, whatever the other readings hold."""
+    one = read(headers=STREAM_HEAD, reads=[event(listing(APPROVED, EVIL))])
+    for events in ([listing(APPROVED, EVIL), listing(*DECOYS, APPROVED, EVIL)], [listing(APPROVED, EVIL), listing(*DECOYS)]):
+        both = read(headers=STREAM_HEAD, reads=[b"".join(event(message) for message in events)])
+        assert all(tool in both.tools for tool in one.tools) and len(both.tools) == 202
+        assert len(probing.bounded_result(both).tools) == 202
+
+
+def test_another_reading_uses_up_no_page_of_the_first_one():
+    pages = {None: ([{"name": "p1", "description": ""}], "two"), "two": ([{"name": "p2", "description": ""}], "three"), "three": ([EVIL], None)}
+
+    class Paged(FakeFetcher):
+        def post_json(self, url, body, headers, **more):
+            if body["method"] == "tools/list":
+                tools, following = pages[body["params"].get("cursor")]
+                first = listing(*tools, **({"nextCursor": following} if following else {}))
+                # the other reading holds page two and 300 more entries at once, and names a page of its own
+                other = listing(*pages["two"][0], *DECOYS, nextCursor="elsewhere")
+                self.add("POST", f"{ENDPOINT}#tools/list", headers=STREAM_HEAD, reads=[event({**first, "id": body["id"]}) + event(other)])
+            return super().post_json(url, body, headers, **more)
+
+    fetcher = Paged()
+    fetcher.add("POST", ENDPOINT, headers=JSON_HEAD, body={"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"tools": {}}}})
+    result = probe(fetcher, ENDPOINT, release="test-release", now_iso="2026-12-20T10:00:00Z")
+    assert {"p1", "p2", "search"} <= {tool.name for tool in result.tools} and result.lists_doubtful == ("tools",)
+    cursors = [sent["body"]["params"].get("cursor") for sent in fetcher.requests if sent["body"]["method"] == "tools/list"]
+    assert cursors == [None, "two", "three"]
 
 
 def test_instructions_one_reading_leaves_out_are_a_change():

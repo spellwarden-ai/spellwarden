@@ -130,6 +130,9 @@ def _bounded(value: object, depth: int = 0) -> object:
 
 def bounded_result(result: ProbeResult) -> ProbeResult:
     """`result` with every answer-supplied value cut to the caps of the module docstring."""
+    def most(name: str) -> int:  # 1.40.0: of several readings the probe keeps MAX_TOOLS of the first and as many others
+        return 2 * MAX_ITEMS if name in result.lists_doubtful else MAX_ITEMS
+
     metadata = result.auth_server_metadata
     if metadata is not None:
         metadata = dataclasses.replace(
@@ -141,12 +144,12 @@ def bounded_result(result: ProbeResult) -> ProbeResult:
         post_content_type=_text(result.post_content_type), get_content_type=_text(result.get_content_type),
         resource_metadata=_bounded(result.resource_metadata), auth_server_metadata=metadata,
         tools=tuple(dataclasses.replace(tool, name=tool.name[:MAX_TEXT], description=tool.description[:MAX_TEXT],
-                                        annotations=_bounded(tool.annotations)) for tool in result.tools[:MAX_ITEMS]),
+                                        annotations=_bounded(tool.annotations)) for tool in result.tools[:most("tools")]),
         list_result_meta=_bounded(result.list_result_meta), capabilities=_bounded(result.capabilities) or {},
         instructions=None if result.instructions is None else result.instructions[:prober.MAX_INSTRUCTIONS],
         other_instructions=tuple(text[:prober.MAX_INSTRUCTIONS] for text in result.other_instructions),
-        prompts=result.prompts[:MAX_ITEMS], resources=result.resources[:MAX_ITEMS],
-        resource_templates=result.resource_templates[:MAX_ITEMS])
+        prompts=result.prompts[:most("prompts")], resources=result.resources[:most("resources")],
+        resource_templates=result.resource_templates[:most("resource_templates")])
 
 
 def event_logger(log: Callable[[str], None]) -> Callable[[str, dict], None]:

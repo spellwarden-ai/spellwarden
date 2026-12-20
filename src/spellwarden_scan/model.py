@@ -396,7 +396,7 @@ class ProbeResult(_Model):
     lists_doubtful: tuple[str, ...] = ()
     # 1.40.0: the keys (`tool:search`, as `spellwarden_scan.toolhash` writes them) of the entries that are not the same in every
     # reading of one answer. The lists above hold the entries of all readings, so without this an entry one reading leaves out
-    # would look unchanged. At most 200 of a list; left out of `to_dict` when empty.
+    # would look unchanged. At most 400 of a list; left out of `to_dict` when empty.
     entries_unsettled: tuple[str, ...] = ()
     # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
     # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.

@@ -73,7 +73,8 @@ class _Probe:
         self.instruction_texts: list[str] = []  # 1.40.0: of both answers, every reading of them
         self.page_unread: str | None = None  # 1.40.0: why a later page of the tool list was not read whole
         self.doubts: dict[str, bool] = {}  # 1.40.0: by member name, the lists with an answer not read for certain (`_note_doubt`)
-        self.unsettled: dict[str, None] = {}  # 1.40.0: `ProbeResult.entries_unsettled`
+        self.unsettled: dict[str, None] = {}  # 1.40.0: the keys of the entries that are not the same in every reading of an answer
+        self.firsts: dict[str, dict[str, object]] = {}  # 1.40.0: by member name, the entries of the first reading of each answer (`_note_first`)
         self.state: dict = {"endpoint": endpoint, "reachable": False}
 
     def _headers(self, method: str) -> dict[str, str]:
@@ -204,14 +205,15 @@ class _Probe:
             if state.get("unauthenticated_status") not in (401, 403):  # only `_read_listings` can follow, one request a list
                 self.first_pages_left = len(_LISTINGS)
             listed_tools = list_result.get("tools")
-            tools, whole = (self._later_pages("tools/list", "tools", listed_tools, list_result.get("nextCursor"), MAX_TOOLS)
-                            if isinstance(listed_tools, list) else ([], False))
             self._note_doubt("tools", listed)
-            tools = self._open_first("tools", tools, MAX_TOOLS)
-            state["tools"] = tuple(_tool_of(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str))
-            if any(_tool_cut(tool) for tool in tools[:MAX_TOOLS] if isinstance(tool, dict) and isinstance(tool.get("name"), str)):
+            self._note_first("tools", listed, listed_tools if isinstance(listed_tools, list) else [])
+            tools, whole = (self._later_pages("tools/list", "tools", listed_tools, _cursor(listed, list_result), MAX_TOOLS)
+                            if isinstance(listed_tools, list) else ([], False))
+            kept = self._kept("tools", tools, MAX_TOOLS)
+            state["tools"] = tuple(_tool_of(tool) for tool in kept if isinstance(tool, dict) and isinstance(tool.get("name"), str))
+            if any(_tool_cut(tool) for tool in kept if isinstance(tool, dict) and isinstance(tool.get("name"), str)):
                 state["lists_cut"] = (*state.get("lists_cut", ()), "tools")
-            self._note_unread("tools", tools[:MAX_TOOLS])
+            self._note_unread("tools", kept)
             if self.page_unread is not None:
                 state["tools_partial"] = self.page_unread  # 1.40.0: a later page was not read whole; the tools read stay judged
             state["tools_source"] = "probe"
@@ -246,17 +248,36 @@ class _Probe:
         if len(results) > 1:
             self.unsettled.update(dict.fromkeys(_unsettled(key, results)))
 
-    def _open_first(self, key: str, entries: list, cap: int) -> list:
-        """1.40.0: `entries` with the ones that are not the same in every reading in front, so a cap never cuts them in favour of the
-        others, and the keys of those kept in `entries_unsettled`. Unchanged when the readings agree, or there is one."""
-        if not self.unsettled:
-            return entries
-        keyed = [(item[0] if (item := _entry_key(key, entry)) is not None else None, entry) for entry in entries]
-        keyed.sort(key=lambda pair: pair[0] not in self.unsettled)
-        kept = dict.fromkeys(name for name, _ in keyed[:cap] if name in self.unsettled)
-        if kept:
-            self.state["entries_unsettled"] = (*self.state.get("entries_unsettled", ()), *kept)
-        return [entry for _, entry in keyed]
+    def _note_first(self, key: str, response, entries: list) -> bool:
+        """1.40.0: keeps which `entries` of an answer are those of its first reading, the one 1.39.0 read, in their order. Whether one of
+        them is new."""
+        first = _first_reading(response)
+        if first is not None:
+            entries = first[key] if isinstance(first.get(key), list) else []
+        known = self.firsts.setdefault(key, {})
+        before = len(known)
+        for entry in entries:
+            known.setdefault(_canonical(entry), entry)
+        return len(known) > before
+
+    def _kept(self, key: str, entries: list, cap: int) -> list:
+        """The entries of a list the probe keeps: the first `cap`. 1.40.0: of an answer with several readings, the first `cap` of the first
+        reading, as 1.39.0 kept them, and `cap` of the others beside them, the ones that are not the same in every reading in front, so
+        no reading pushes an entry of another one out. The keys of those that differ go to `entries_unsettled`."""
+        if not self.doubts.get(key):
+            return entries[:cap]
+        first = self.firsts.get(key, {})
+
+        def name(entry: object) -> str | None:
+            item = _entry_key(key, entry)
+            return None if item is None else item[0]
+
+        others = sorted(((name(entry), entry) for entry in entries if _canonical(entry) not in first),
+                        key=lambda pair: pair[0] not in self.unsettled)
+        kept = [*((name(entry), entry) for entry in list(first.values())[:cap]), *others[:cap]]
+        self.state["entries_unsettled"] = (*self.state.get("entries_unsettled", ()),
+                                           *dict.fromkeys(named for named, _ in kept if named in self.unsettled))
+        return [entry for _, entry in kept]
 
     def _note_doubtful(self, key: str, field: str, listed: bool, entries_read: bool) -> None:
         """1.40.0: names the list in `lists_doubtful` when only the form of its answers keeps it from being complete. Several readings
@@ -313,17 +334,18 @@ class _Probe:
                     state[complete_field] = False
                     read.append(field)
                 continue
-            entries, whole = self._later_pages(method, key, entries, result.get("nextCursor"), MAX_LISTED)
             self._note_doubt(key, response)
-            entries = self._open_first(key, entries, MAX_LISTED)
-            kept = tuple(item for item in (build(entry) for entry in entries[:MAX_LISTED]) if item is not None)
+            self._note_first(key, response, entries)
+            entries, whole = self._later_pages(method, key, entries, _cursor(response, result), MAX_LISTED)
+            chosen = self._kept(key, entries, MAX_LISTED)
+            kept = tuple(item for item in (build(entry) for entry in chosen) if item is not None)
             state[field] = kept
             entries_read = whole and len(kept) == len(entries)
             state[complete_field] = entries_read and key not in self.doubts
             self._note_doubtful(key, field, True, entries_read)
-            if any(_entry_cut(entry) for entry in entries[:MAX_LISTED]):
+            if any(_entry_cut(entry) for entry in chosen):
                 state["lists_cut"] = (*state.get("lists_cut", ()), field)
-            self._note_unread(field, entries[:MAX_LISTED])
+            self._note_unread(field, chosen)
             read.append(field)
         if read:
             state["lists_read"] = tuple(read)
@@ -344,7 +366,9 @@ class _Probe:
         pages = 1
         whole = True
         while cursor is not None and cursor != "":
-            if not isinstance(cursor, str) or cursor in seen or len(collected) >= cap or pages >= MAX_PAGES:
+            # 1.40.0: what another reading adds does not use up the pages of the first one
+            held = len(self.firsts[key]) if self.doubts.get(key) else len(collected)
+            if not isinstance(cursor, str) or cursor in seen or held >= cap or pages >= MAX_PAGES:
                 return collected, False
             seen.add(cursor)
             response = self._post(method, {"cursor": cursor}, page=True)
@@ -361,13 +385,14 @@ class _Probe:
                     known.add(text)
                     new.append(entry)
             collected.extend(new)
+            grew = self._note_first(key, response, more)
             if (unread := _unread_of(response)) is not None:  # 1.40.0: the entries stay judged, the list is not whole
                 self._note_doubt(key, response)
                 if method == "tools/list" and self.page_unread is None:
                     self.page_unread = unread
             pages += 1
-            cursor = result.get("nextCursor")
-            if not new and cursor is not None and cursor != "":  # a page with nothing new names no real further page
+            cursor = _cursor(response, result)
+            if not (grew if self.doubts.get(key) else new) and cursor is not None and cursor != "":  # a page with nothing new names no real further page
                 return collected, False
         return collected, whole
 
@@ -564,6 +589,17 @@ def _declared(*results: object) -> dict:
             if not isinstance(merged.get(name), dict):
                 merged[name] = value if isinstance(value, dict) or name not in merged else merged[name]
     return merged
+
+
+def _first_reading(response) -> dict | None:
+    """1.40.0: the result 1.39.0 took from an answer with several readings; None when there is one at most."""
+    results = _read_answer(response)[0] if _unread_of(response) is not None else []
+    return results[0] if len(results) > 1 else None
+
+
+def _cursor(response, result: dict) -> object:
+    """The `nextCursor` of an answer. 1.40.0: of several readings the first one's alone, so another never uses up the page requests."""
+    return (_first_reading(response) or result).get("nextCursor")
 
 
 def _entry_key(key: str, entry: object) -> tuple[str, str] | None:
