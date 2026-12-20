@@ -38,6 +38,19 @@ def test_a_file_descriptor_before_a_redirect_is_no_package():
     assert skl_009_plain.names_of("npm  install left-pad 2>/dev/null") == ("npm", frozenset({"left-pad"}))
 
 
+def test_an_install_in_any_version_that_only_this_unit_reads_counts_as_installed_for_npx():
+    for first in ("npm  install left-pad@1.2.3", "npm install left-pad@1.2.3", 'npm  install "left-pad@>=1.2.3"', "npm  install pad@npm:left-pad@1.2.3"):
+        assert list(skl_009_plain.plain_findings(Package.build(package(f"{first}\nnpx left-pad@\n")), frozenset())) == [], first
+    (finding,) = skl_009_plain.plain_findings(Package.build(package("npm  install is-odd@1.2.3\nnpx left-pad@\n")), frozenset())
+    assert finding.location.line == 2
+
+
+def test_the_quote_that_makes_a_range_is_the_one_of_its_own_word():
+    assert skl_009_plain.names_of('npm install "a@1.0.0" b@>log') == ("npm", frozenset({"b"}))
+    assert skl_009_plain.names_of("npm install 'a@>1' b@>log") == ("npm", frozenset({"b"}))
+    assert skl_009_plain.names_of("npm install 7 --silent>log") == ("npm", frozenset({"7"}))
+
+
 def test_names_are_read_in_lower_case_and_behind_an_alias():
     assert skl_009_plain.names_of("npm install Pad@npm:@Scope/Pkg") == ("npm", frozenset({"@scope/pkg"}))
     assert skl_009_plain.names_of("npm install left-pad@1.0.0") is None
@@ -60,7 +73,7 @@ def test_the_unit_ticks_the_clock_by_the_characters_of_each_command_it_reads():
 
 
 # "npm -C ": the value of each option is a program's name again, so every one of them starts a reading of the rest of the line
-SHAPES = ["@", " ", "  ", "\t", " -a", " --prefix a", "npm ", "npm -C ", "@a/", "a@npm:", " install ", "\\", '"@a/b" ']
+SHAPES = ["@", " ", "  ", "\t", " -a", " --prefix a", "npm ", "npm -C ", "@a/", "a@npm:", " install ", "\\", '"@a/b" ', "@<", "a@>", '"a@>', "@&lt;", "a@(", "@<a"]
 
 
 def _seconds(shape: str, size: int, prefix: str) -> float:

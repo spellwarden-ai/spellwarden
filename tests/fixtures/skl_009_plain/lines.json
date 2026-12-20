@@ -32,7 +32,21 @@
     "npm \"install\" \"@scope/pkg\"",
     "\"npm\" install \"@scope/pkg\"",
     "npx x@1; npx \"@scope/pkg\"",
-    "npx a@1 && npx left-pad"
+    "npx a@1 && npx left-pad",
+    "npm install foo@>/dev/null",
+    "npx foo@>log",
+    "yarn add foo@>=1.0.0",
+    "npm install \"foo@\">log",
+    "npm install \"foo\"@>log",
+    "sh -c 'npm install foo@>=1.0.0'",
+    "npm install left-pad@ --silent>/dev/null",
+    "npm install left-pad@ --save>log",
+    "npx left-pad@ --version>/dev/null",
+    "npm install foo@<input.txt",
+    "npm install foo@&& npm ci",
+    "npm install 'a@>1' left-pad@",
+    "npm install \"a@>=1.0.0\" left-pad@*",
+    "npm install foo@&lt; x"
   ],
   "not_reported": [
     "npm  install",
@@ -67,7 +81,14 @@
     "npm install bar@1.0.0 \"foo@>=1.0.0\"",
     "npm install foo@<version>",
     "npx foo@<version>",
-    "yarn add foo@>=1.0.0"
+    "npm install foo@\"<2\"",
+    "npm install foo@\\>1",
+    "npm install foo@<version> bar@<version>",
+    "npm install foo@&lt;version&gt;",
+    "npx foo@&lt;version&gt;",
+    "npm install foo@(version)",
+    "npx 2>/dev/null",
+    "echo \"npm install \\\"foo@>=1.0.0\\\"\""
   ],
   "same_as_1_40_0": [
     "npm install left-pad",

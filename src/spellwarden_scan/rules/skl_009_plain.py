@@ -11,11 +11,13 @@ before a quote). An install is `npm`, then white space and options, then `instal
 same, then `add`. An option is a word that starts with `-`; `--prefix`, `--registry`, `--loglevel`, `--cache`, `--userconfig`,
 `--workspace`, `--filter`, `--dir`, `--cwd`, `--tag`, `-w`, `-C` and `-F` take the next word with them. The program must not follow a
 word character, `.`, `/`, `@` or `-`. The words of an install end at `;`, `|`, `&`, `(`, `)`, `<`, `>`, `#` or the end of the line; a
-number right before `<` or `>` is a file descriptor and no package, and a word that ends in `@` right before `<` or `>` is a range or a
-placeholder (`foo@>=1`, `foo@<version>`) and no open version. A word counts when the whole of it is a package name (`name` or
+number right before `<` or `>` is a file descriptor and no package. What an `@` right before `<`, `>`, `(` or `&lt;` means is decided
+on the line as written, before its quote characters go (`_marked`): inside a quote its word opened, or escaped, `<` and `>` start a
+version range (`"foo@>=1"`); `foo@<version>`, `foo@&lt;version&gt;` and `foo@(version)` are placeholders; anything else is what a shell
+makes of it, a redirection after a name with an open version (`foo@>log`). A word counts when the whole of it is a package name (`name` or
 `@scope/name`) with no version or with an open one (`@`, `@*`, `@x`, `@X`), alone or behind `alias@npm:`; a path, an address, an
 archive, `owner/repo`, a variable and any other version or tag do not. When no install of the line counts, the first word after
-each `npx` is read the same way, unless the same file installs that package.
+each `npx` is read the same way, unless the same file installs that package, in any version.
 
 One finding per file, family (`npm`, `npx`) and package, with a set of names of its own: the names read on every line of the file that
 has a finding of the older readings, and those of this unit's earlier lines. A line gives a finding when one of its names is not
@@ -43,6 +45,10 @@ _ADD = re.compile(r"add(?=\s)([^;|&()<>#\n]*+)([<>])?", re.IGNORECASE)
 _NPX = re.compile(r"(?<![\w./@-])npx\s([^;|&()<>#\n]*+)([<>])?", re.IGNORECASE)
 _NAME = r"(?:@[a-z0-9~_][\w.~-]*+/)?[a-z0-9~_][\w.~-]*+"
 _WORD = re.compile(r"(?:" + _NAME + r"@npm:)?(" + _NAME + r")(@[*xX]?)?", re.IGNORECASE)
+_WITH_VERSION = re.compile(r"(?:" + _NAME + r"@npm:)?(" + _NAME + r")(?:@.*)?", re.IGNORECASE | re.DOTALL)
+_AT = re.compile(r"@([\\\"']?[<>]|(?=\(|&lt;))")
+_PLACEHOLDER = re.compile(r"\(|<[\w .-]{1,40}>|&lt;[\w .-]{1,40}&gt;")
+_LONGEST = 450  # characters looked at before an `@`: an alias and a name, each at most 214 characters in the npm registry
 _ARCHIVE = (".tgz", ".whl", ".tar.gz")
 _TAKES_VALUE = re.compile(_VALUED + r"\Z")
 
@@ -50,6 +56,12 @@ _TAKES_VALUE = re.compile(_VALUED + r"\Z")
 def _name(word: str) -> str | None:
     """The package a word names, in lower case, when the whole word is a name with no version or an open one."""
     match = _WORD.fullmatch(word)
+    return None if match is None or word.endswith(_ARCHIVE) else match.group(1).lower()
+
+
+def _any_name(word: str) -> str | None:
+    """The package a word names, in lower case, with any version or none."""
+    match = _WITH_VERSION.fullmatch(word)
     return None if match is None or word.endswith(_ARCHIVE) else match.group(1).lower()
 
 
@@ -66,12 +78,34 @@ def _words(rest: str) -> Iterator[str]:
 
 
 def _cut(rest: str, stop: str | None) -> list[str]:
-    """The words of `rest`, the words before the `<` or `>` that ends them. A last word that ends in `@` right before that character,
-    with no white space between, is a version range or a placeholder (`foo@>=1`, `foo@<version>`), no open version, and is left out."""
+    """The words of `rest`, the words before the `<` or `>` that ends them, without a file descriptor right before it."""
     words = list(_words(rest))
-    if stop and words and words[-1].endswith("@") and not rest[-1:].isspace():
-        words.pop()
+    if stop and words and words[-1].isdigit() and not rest[-1:].isspace() and rest.split()[-1] == words[-1]:
+        words.pop()  # `2>/dev/null`
     return words
+
+
+def _read_at(at: re.Match[str]) -> str:
+    """What stands for an `@` right before a `<`, `>`, `(` or `&lt;`: `@=`, which is no open version, for a placeholder and for a version
+    range (whose `<` or `>` goes, so the words after the range are read), and the text as it is for a redirection. The quotes are those
+    of the word itself: `sh -c 'npm install foo@>log'` holds a redirection."""
+    line, start, after = at.string, at.start(), at.group(1)
+    if _PLACEHOLDER.match(line, start + 1):
+        return "@=" + after
+    if not after:
+        return "@"  # `foo@&lt;` with no placeholder behind it
+    word = line[max(0, start - _LONGEST):start].split()
+    before = word[-1] if word and not line[start - 1].isspace() else ""
+    if after[0] in "\"'":
+        is_range = before.count(after[0]) % 2 == 0  # `foo@"<2"` opens a quote, `"foo@">log` closes one
+    else:
+        is_range = after[0] == "\\" or before.count('"') % 2 == 1 or before.count("'") % 2 == 1
+    return "@=" if is_range else at.group()
+
+
+def _marked(line: str) -> str:
+    """`line` without its quote characters, each `@` before a `<`, `>`, `(` or `&lt;` read as `_read_at` says."""
+    return _STRIP.sub("", _AT.sub(_read_at, line))
 
 
 def _installs(line: str) -> Iterator[re.Match[str]]:
@@ -89,21 +123,15 @@ def _installs(line: str) -> Iterator[re.Match[str]]:
             yield match
 
 
-def _installed(line: str) -> frozenset[str]:
-    """The names the installs of a line (already stripped of its quote characters) name."""
-    found: set[str] = set()
-    for match in _installs(line):
-        words = _cut(match.group(1), match.group(2))
-        if match.group(2) and words and words[-1].isdigit() and not match.group(1)[-1:].isspace():
-            words.pop()  # `2>/dev/null`: the digit is a file descriptor
-        found |= {name for word in words if (name := _name(word)) is not None}
-    return frozenset(found)
+def _installed(line: str, read: Callable[[str], str | None] = _name) -> frozenset[str]:
+    """The names `read` gives for the words of the installs of a line (as `_marked` gives it)."""
+    return frozenset(name for match in _installs(line) for word in _cut(match.group(1), match.group(2)) if (name := read(word)) is not None)
 
 
 def names_of(line: str, bins: frozenset[str] = frozenset()) -> tuple[str, frozenset[str]] | None:
     """`(family, names)` the line names, read as the module's docstring says, or None. `bins` are the packages the file installs
     (a name `npx` runs from them is a local binary, as in the older reading), in lower case."""
-    line = _STRIP.sub("", line)
+    line = _marked(line)
     if found := _installed(line):
         return "npm", found
     names = set()
@@ -115,11 +143,12 @@ def names_of(line: str, bins: frozenset[str] = frozenset()) -> tuple[str, frozen
 
 
 def _bins(units: list) -> frozenset[str]:
-    """The packages a file installs: what the older reading counts as installed, and what this unit reads as an install."""
+    """The packages a file installs: what the older reading counts as installed, and what this unit reads as an install, in any
+    version."""
     names = {name.lower() for name in _installed_by_older(units)}
     for unit in units:
         for _path, _number, line in logical_commands(unit):
-            names |= _installed(_STRIP.sub("", line))
+            names |= _installed(_marked(line), _any_name)
     return frozenset(names)
 
 
