@@ -26,7 +26,13 @@
     "npm  install left-pad@1.2.3 is-odd",
     "npm install left-pad@x",
     "npm install left-pad@ > log",
-    "npx left-pad@; x"
+    "npx left-pad@; x",
+    "npm \"install\" left-pad",
+    "\"npm\" install left-pad",
+    "npm \"install\" \"@scope/pkg\"",
+    "\"npm\" install \"@scope/pkg\"",
+    "npx x@1; npx \"@scope/pkg\"",
+    "npx a@1 && npx left-pad"
   ],
   "not_reported": [
     "npm  install",
