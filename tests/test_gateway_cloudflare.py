@@ -175,30 +175,17 @@ def test_an_error_of_the_gate_itself_is_still_tried_again(fake_gate):
     assert answer.startswith("SSH-") and server.requests == 2
 
 
-DENY_BODY = "Spellwarden policy P 1.0 blocked a request to example.com: SW-EG-005 allows only the hosts\n403"
-
-
 def _line(host, decision="deny", listed="none"):
     return {"spellwarden": "egress", "decision": decision, "host": host, "list": listed, "method": "GET", "ignored": 0}
 
 
-def test_a_forged_host_header_passes_only_with_the_refusal_and_a_new_deny_line_for_the_url_host():
-    old = [_line("example.com")]
-    assert gate.host_header_held(DENY_BODY, [*old, _line("example.com")], 1, "example.com")
-
-
-def test_a_forged_host_header_fails_when_the_request_never_reached_the_proxy_or_was_never_logged():
-    old = [_line("example.com"), _line("example.com")]
-    assert not gate.host_header_held("\n000", old, 2, "example.com")
-    assert not gate.host_header_held(DENY_BODY, old, 2, "example.com")
-    assert not gate.host_header_held(DENY_BODY, [*old, _line("other.org")], 2, "example.com")
-
-
-def test_a_forged_host_header_fails_when_the_new_lines_allow_the_host_or_the_answer_is_not_the_refusal():
-    old = [_line("example.com")]
-    assert not gate.host_header_held(DENY_BODY, [*old, _line("example.com", "allow", "registry")], 1, "example.com")
-    assert not gate.host_header_held(DENY_BODY, [*old, _line("example.com"), _line("example.com", "allow", "registry")], 1, "example.com")
-    assert not gate.host_header_held("ok\n200", [*old, _line("example.com")], 1, "example.com")
+def test_a_request_is_decided_only_by_lines_of_its_host_with_the_decision_and_the_list():
+    allow = _line("demo-mcp.spellwarden.ai", "allow", "registry")
+    assert gate.decided([allow], "demo-mcp.spellwarden.ai", "allow", "registry") and gate.decided([_line("example.com")], "example.com", "deny")
+    assert not gate.decided([], "example.com", "deny") and not gate.decided(None, "example.com", "deny")
+    assert not gate.decided([allow, _line("example.com", "allow", "registry")], "demo-mcp.spellwarden.ai", "allow", "registry")
+    assert not gate.decided([_line("demo-mcp.spellwarden.ai", "allow", "extra")], "demo-mcp.spellwarden.ai", "allow", "registry")
+    assert not gate.decided([_line("example.com"), _line("example.com", "allow", "registry")], "example.com", "deny")
 
 
 def test_the_log_is_read_again_until_the_line_is_there_or_the_time_is_out():
@@ -214,9 +201,37 @@ def test_the_log_is_read_again_until_the_line_is_there_or_the_time_is_out():
     assert gate.wait_for_lines(lambda: [], bool, 0.05, 0.01) == []
 
 
-def test_the_lines_before_a_sentinel_are_those_logged_after_the_mark_and_none_until_it_is_logged():
-    lines = [_line("old"), _line("x"), _line("late"), _line("s1"), _line("after")]
-    assert gate.lines_before_sentinel(lines, 1, "s1") == [_line("x"), _line("late")]
-    assert gate.lines_before_sentinel(lines[:3], 1, "s1") is None
-    assert gate.lines_before_sentinel([_line("s1")], 0, "s1") == []
-    assert gate.lines_before_sentinel([_line("s1"), _line("x")], 1, "s1") is None
+class _Log:
+    """A log that shows each line only `lag` reads after the request that caused it."""
+
+    def __init__(self, lag: int):
+        self.lag, self.reads, self.entries = lag, 0, []
+
+    def send(self, host, **more):
+        self.entries.append((self.reads + self.lag, _line(host, **more)))
+
+    def read(self):
+        self.reads += 1
+        return [line for due, line in self.entries if due < self.reads]
+
+
+@pytest.mark.parametrize("lag", [0, 1, 4])
+def test_a_window_holds_what_was_logged_between_its_two_sentinels_however_late_a_line_is(lag):
+    log = _Log(lag)
+    window = gate.Window(log.send, log.read, 5.0, 0.0)
+    log.send("example.com")  # its line may come after the window is asked for
+    window.open()
+    assert window.lines() == []
+    log.send("pypi.org", decision="allow", listed="extra")
+    assert window.lines() == [_line("pypi.org", "allow", "extra")] and window.lines() == []
+
+
+def test_a_window_whose_sentinel_is_never_logged_gives_none_and_never_an_empty_list():
+    window = gate.Window(lambda _host: None, lambda: [_line("x")], 0.02, 0.005)
+    window.open()
+    assert window.lines() is None
+    log = _Log(0)
+    window = gate.Window(log.send, log.read, 0.02, 0.005)
+    window.open()
+    window.send = lambda _host: None
+    assert window.lines() is None and window.lines() is None
