@@ -484,6 +484,9 @@ jobs:
     # agentgateway export with the fixture server approved by lock --approve and started through spellwarden guard: guarded and
     # unchanged it keeps read_order and refuses delete_order; guarded and changed after approval it lists no tool and refuses
     # delete_order and archive_order; unguarded and changed, the allow rule refuses archive_order. No secret is used.
+    # Engine 1.41.0: Cloudflare's local runtime (Wrangler 4.176.0, pinned by tests/fixtures/gateways/cloudflare/package-lock.json)
+    # runs the Cloudflare sandbox egress export in front of a container (tests/gateway_cloudflare.py says what each check proves).
+    # No secret is used and no Cloudflare account: `wrangler dev` runs locally with metrics off.
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -505,6 +508,13 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/agentgateway"
           uv run --locked python tests/gateway_ci.py agentgateway "$RUNNER_TEMP/agentgateway"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: "24"
+      - name: Cloudflare's local runtime (Wrangler 4.176.0) runs the Cloudflare sandbox egress export
+        run: |
+          mkdir "$RUNNER_TEMP/cloudflare"
+          uv run --locked python tests/gateway_ci.py cloudflare "$RUNNER_TEMP/cloudflare"
       - name: Keep the interceptor input of v0.44.3
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

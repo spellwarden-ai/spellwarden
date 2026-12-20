@@ -128,3 +128,11 @@ def test_the_agentgateway_configuration_has_one_stdio_target_and_the_export_s_po
 def test_a_call_counts_as_refused_only_without_a_result():
     assert gateway_ci.refused(400, None) and gateway_ci.refused(200, {"jsonrpc": "2.0", "id": 3, "error": {"code": -32602}})
     assert not gateway_ci.refused(200, {"jsonrpc": "2.0", "id": 3, "result": {"content": [], "isError": False}})
+
+
+def test_the_cloudflare_check_takes_a_directory_only_and_an_empty_one(tmp_path):
+    # engine 1.41.0: `cloudflare` is a fourth target of the check; its steps are in tests/gateway_cloudflare.py
+    assert gateway_ci.main(["gateway_ci.py", "cloudflare"]) == 2
+    assert gateway_ci.main(["gateway_ci.py", "cloudflare", str(tmp_path), "--capture", "x"]) == 2
+    (tmp_path / "left").write_text("x", encoding="utf-8")
+    assert gateway_ci.main(["gateway_ci.py", "cloudflare", str(tmp_path)]) == 2

@@ -161,7 +161,7 @@ def test_the_gateway_exports_job_pins_every_action_by_commit_and_names_no_macos_
     text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
     block = text[text.index("\n  gateway-exports:\n"):text.index("\n  publish:\n")]
     uses = [line for line in block.splitlines() if line.strip().startswith(("- uses:", "uses:"))]
-    assert len(uses) == 3
+    assert len(uses) == 4  # 1.41.0: Node 24 for the Cloudflare step
     for line in uses:
         assert re.search(r"uses: [\w./-]+@[0-9a-f]{40}  # v\d+\.\d+\.\d+$", line), line
     assert "macos" not in text

@@ -1,0 +1,105 @@
+"""Engine 1.41.0: the pieces of the Cloudflare check of the release workflow's `gateway-exports` job that run anywhere
+(`tests/gateway_cloudflare.py`): what it writes, how it reads the proxy's log and an answer, what it keeps of the environment and
+what its fixture project holds. Wrangler, Docker and the Internet are used only in that job."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import gateway_cloudflare as gate
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = ROOT / "tests" / "fixtures" / "gateways" / "cloudflare"
+
+
+def test_the_project_is_written_with_the_export_of_the_test_pack_under_src_spellwarden(tmp_path):
+    project = gate.write_project(tmp_path)
+    folder = project / "src" / "spellwarden"
+    assert sorted(path.name for path in folder.iterdir()) == ["example-sandbox.ts", "spellwarden-egress-decide.ts",
+                                                              "spellwarden-egress-policy.ts", "spellwarden-egress.ts"]
+    policy = (folder / "spellwarden-egress-policy.ts").read_text(encoding="ascii")
+    assert '"https://demo-mcp.spellwarden.ai"' in policy and '"https://example.org:8443"' in policy
+    assert '"target": "example.org:8443"' in policy and not (project / "node_modules").exists()
+    assert (project / "src" / "index.ts").is_file() and (project / "package-lock.json").is_file()
+
+
+def test_the_snapshot_is_the_two_servers_of_the_check():
+    assert gate.SNAPSHOT.origins == ("https://demo-mcp.spellwarden.ai", "https://example.org:8443")
+
+
+def test_the_log_is_read_from_the_lines_wrangler_printed():
+    line = '{"spellwarden":"egress","decision":"allow","host":"pypi.org","list":"extra","method":"GET","ignored":0}'
+    text = f"[wrangler:info] GET / 200\n{line}\nnoise {{\"x\":1}}\n[log] {line}\n{{\"spellwarden\":\"other\"}}\n"
+    assert gate.parse_log(text) == [json.loads(line), json.loads(line)]
+    assert gate.parse_log("") == []
+
+
+def test_an_answer_is_refused_reached_or_silent_by_its_body_and_status():
+    deny = "Spellwarden policy P 1.0 blocked a request to example.com: SW-EG-005 allows only the hosts"
+    assert gate.refused(f"{deny}\n403") and not gate.refused("upstream\n403") and not gate.refused(f"{deny}\n200")
+    assert gate.reached("{}\n200") and gate.reached("denied\n403") and not gate.reached(f"{deny}\n403") and not gate.reached("\n000")
+    assert gate.silent("\n000") and not gate.silent("x\n200")
+    for failed in ("gate request failed: timed out", "gate request failed: HTTP Error 500: Internal Server Error", "gate failed: Error: x\n", ""):
+        assert not gate.reached(failed) and not gate.refused(failed) and not gate.silent(failed), failed
+    assert gate.split_answer("a\nb\n418") == ("a\nb", "418")
+
+
+def test_the_curl_script_prints_the_status_and_falls_back_to_000():
+    script = gate.curl("https://example.com/", "-H 'Host: x'")
+    assert script.startswith("curl -sS -m 20 -H 'Host: x' -w '\\n%{http_code}' 'https://example.com/'") and script.endswith("printf '\\n000'")
+
+
+def test_the_environment_has_no_credentials_and_turns_metrics_off(monkeypatch):
+    for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "NPM_TOKEN"):
+        monkeypatch.setenv(name, "secret")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    env = gate.environment()
+    assert env["WRANGLER_SEND_METRICS"] == "false" and env["PATH"] == "/usr/bin" and set(env) <= {*gate.KEPT_ENV, "WRANGLER_SEND_METRICS", "CI", "NO_COLOR"}
+    assert not any("secret" in value for value in env.values())
+
+
+def test_wrangler_is_pinned_in_the_package_and_the_lock():
+    package = json.loads((PROJECT / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((PROJECT / "package-lock.json").read_text(encoding="utf-8"))
+    assert package["devDependencies"] == {"wrangler": gate.WRANGLER} == lock["packages"][""]["devDependencies"]
+    assert lock["packages"]["node_modules/wrangler"]["version"] == gate.WRANGLER and package["name"] == lock["name"] == lock["packages"][""]["name"]
+
+
+def test_the_wrangler_configuration_names_each_class_once_in_containers_bindings_and_exports():
+    config = json.loads((PROJECT / "wrangler.json").read_text(encoding="utf-8"))
+    names = ["Sandbox", "Open", "Precedence"]
+    assert [item["class_name"] for item in config["containers"]] == names
+    assert [item["class_name"] for item in config["durable_objects"]["bindings"]] == names and sorted(config["exports"]) == sorted(names)
+    assert all(item["scheduling_policy"] == "durable_object" and item["images"]["base"]["dockerfile"] == "./container/Dockerfile"
+               for item in config["containers"])
+    assert config["compatibility_date"] >= "2025-11-17"
+
+
+def test_the_container_trusts_cloudflares_authority_and_has_the_tools_the_check_uses():
+    dockerfile = (PROJECT / "container" / "Dockerfile").read_text(encoding="utf-8")
+    assert all(word in dockerfile for word in ("ca-certificates", "curl", "netcat-openbsd")) and 'ENTRYPOINT ["sh", "/start.sh"]' in dockerfile
+    start = (PROJECT / "container" / "start.sh").read_text(encoding="utf-8")
+    assert "/etc/cloudflare/certs/cloudflare-containers-ca.crt" in start and "update-ca-certificates" in start and "touch /tmp/ready" in start
+
+
+def test_the_worker_registers_nothing_but_through_the_export_and_the_one_intercept_the_precedence_check_adds():
+    source = (PROJECT / "src" / "index.ts").read_text(encoding="utf-8")
+    assert source.count("interceptOutbound") == 1 and 'interceptOutboundHttps("example.com", ' in source
+    assert source.count("registerSpellwardenEgress(container") == 2 and "enableInternet: true" in source
+    assert source.index('interceptOutboundHttps("example.com"') < source.index("registerSpellwardenEgress(container", source.index("class Precedence"))
+
+
+@pytest.mark.parametrize("bad", [[], ["a", "b"]])
+def test_main_refuses_the_wrong_number_of_arguments(bad, capsys):
+    assert gate.main(bad) == 2 and "Cloudflare" in capsys.readouterr().err
+
+
+def test_main_refuses_a_directory_that_is_not_empty(tmp_path):
+    (tmp_path / "left").write_text("x", encoding="utf-8")
+    assert gate.main([str(tmp_path)]) == 2 and gate.main([str(tmp_path / "missing")]) == 2
+
+
+def test_the_module_never_imports_the_check_it_is_called_from():
+    assert not re.search(r"^\s*(import|from) gateway_ci", (ROOT / "tests" / "gateway_cloudflare.py").read_text(encoding="utf-8"), re.MULTILINE)

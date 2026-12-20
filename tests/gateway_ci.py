@@ -5,6 +5,7 @@ gateway export of the baseline pack, run by the gateway itself in front of the f
     uv run --locked python tests/gateway_ci.py toolhive DIR
     uv run --locked python tests/gateway_ci.py docker DIR [--capture OUT]
     uv run --locked python tests/gateway_ci.py agentgateway DIR
+    uv run --locked python tests/gateway_ci.py cloudflare DIR
 
 `toolhive` downloads ToolHive v0.65.0's `thv` for linux/amd64, checks it against the recorded SHA-256, runs the fixture server
 over streamable HTTP and `thv run --authz-config` on the export in front of it, then checks that `tools/list` hides
@@ -26,6 +27,11 @@ configurations, each the export's block under `mcp.policies` and one stdio targe
 changed after approval (`tools/list` is empty; `delete_order` and `archive_order` are refused; a call by name to `read_order` is
 answered, the stated limit); C, unguarded and changed (`tools/list` is the changed `read_order`; `archive_order` is refused by the
 allow rule).
+
+`cloudflare` (engine 1.41.0) writes the Cloudflare sandbox egress export of a test pack into the Worker project of
+`tests/fixtures/gateways/cloudflare/`, installs the Wrangler of its lock file (`npm ci`) and runs `wrangler dev` with metrics off and
+no credentials in front of a container, then checks what the container can reach (`tests/gateway_cloudflare.py` holds the checks
+and says what each one proves). It needs Linux with Docker and Node 24.
 
 DIR is a scratch directory (it must exist and be empty). Exit 0 when every check passes, 1 with the failed check otherwise."""
 from __future__ import annotations
@@ -441,7 +447,7 @@ def write_captures(copies: Path, out: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) not in (3, 5) or argv[1] not in ("toolhive", "docker", "agentgateway")
+    if (len(argv) not in (3, 5) or argv[1] not in ("toolhive", "docker", "agentgateway", "cloudflare")
             or (len(argv) == 5 and (argv[1] != "docker" or argv[3] != "--capture"))):
         print(__doc__, file=sys.stderr)
         return 2
@@ -454,6 +460,10 @@ def main(argv: list[str]) -> int:
             run_toolhive(work)
         elif argv[1] == "agentgateway":
             run_agentgateway(work)
+        elif argv[1] == "cloudflare":
+            import gateway_cloudflare  # the Cloudflare checks are in a module of their own; it never imports this one
+
+            check(gateway_cloudflare.run(work), "every Cloudflare check passed")
         else:
             run_docker(work, Path(argv[4]).resolve() if len(argv) == 5 else None)
     except CheckFailed:
