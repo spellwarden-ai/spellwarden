@@ -78,7 +78,9 @@ def test_build_refuses_an_unknown_mode_and_a_document_that_names_unsafe_files():
 
 
 def test_cannot_enforce_names_exactly_the_rules_a_target_does_not_enforce():
-    expected = {(rule.id, target) for rule in ENFORCEMENT_RULES for target in EXPORT_TARGETS
+    # 1.41.0: the two targets that arrive in this release are read from `PLANNED_TARGETS` until they are built and from
+    # `EXPORT_TARGETS` after, so the test holds before and after the lists change
+    expected = {(rule.id, target) for rule in ENFORCEMENT_RULES for target in (*EXPORT_TARGETS, *PLANNED_TARGETS)
                 if target not in rule.enforced_by}
     assert set(CANNOT_ENFORCE) == expected
     assert all(reason and not reason.endswith(".") for reason in CANNOT_ENFORCE.values())

@@ -327,6 +327,23 @@ class _Sent:
         return None
 
 
+# 1.41.0: the two tests that hold the six older exports to recorded hashes (1.5.0 and 1.31.0) stay as they were. Since 1.41.0 every
+# export says of SW-EG-005 that the Cloudflare export enforces it, in one sentence; `export_restore.restored` puts the 1.40.0
+# sentence back, so these tests still prove that nothing else of those files moved. `test_export_hashes_1_40_0.py` holds the
+# 1.40.0 files, with the sentence as 1.40.0 wrote it, and the new sentence is pinned by `test_export_coverage.py`.
+_HELD_TO_RECORDED_HASHES = ("test_export_hashes", "test_export_hashes_1_31_0")
+
+
+@pytest.fixture(autouse=True)
+def older_exports_with_the_1_40_0_sentence(request, monkeypatch):
+    module = request.module
+    if module.__name__.rsplit(".", 1)[-1] in _HELD_TO_RECORDED_HASHES:
+        from export_restore import restored
+
+        real = module.build
+        monkeypatch.setattr(module, "build", lambda *args, **kwargs: restored(real(*args, **kwargs)))
+
+
 @pytest.fixture(autouse=True)
 def account_stand_in(monkeypatch):
     """Spec 24, E6 amended: the guard and `pins pull` find the organisation directory from the account (the password database,
