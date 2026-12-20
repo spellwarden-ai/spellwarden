@@ -46,7 +46,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
-from spellwarden_scan.model import ProbeResult
+from spellwarden_scan.model import ProbeResult, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo
 
 FORMAT = 1
 ITEM_PREFIX = b"spellwarden-tool-item-v1\x00"
@@ -161,7 +161,7 @@ class KindListing:
     probe cut a text or dropped a schema in it (a change past a cut is not seen). `entries_complete` says whether every
     entry was read, cut or not; None means the same as `complete`. A list whose entries are all present proves that an
     entry is new or gone even when a text in it was cut. `unsettled` (1.40.0): the keys of the entries that are not the same in
-    every reading of one answer; with one, the hash is that of no settled list, and `diff` calls the entry removed."""
+    every reading of one answer; `diff` calls such an entry removed. The list then holds one entry more, `_apart`."""
     read: bool
     complete: bool
     hash: str
@@ -188,8 +188,6 @@ def _kind(items: Iterable[ListedItem], *, complete: bool, cut: bool = False, uns
     """`complete`: every entry was read; `cut`: a text in it was cut or a schema dropped; `unsettled`: `KindListing.unsettled`."""
     ordered = tuple(sorted(items, key=lambda item: (item.key, item.hash)))
     digest, open_keys = pairs_hash((item.key, item.hash) for item in ordered), tuple(sorted(set(unsettled)))
-    if open_keys:
-        digest = _sha256(jcs_canonicalize({"list": digest, "unsettled": list(open_keys)}))
     return KindListing(read=True, complete=complete and not cut, hash=digest, items=ordered,
                        entries_complete=complete if cut else None, unsettled=open_keys)
 
@@ -316,6 +314,14 @@ def listed_item(kind: str, info: object) -> ListedItem:
     raise ValueError(f"unknown kind {kind!r}")
 
 
+def _apart(kind: str, digest: str) -> ListedItem:
+    """1.40.0: the entry that stands for what the readings of one answer do not share (`ProbeResult.lists_apart`)."""
+    name, text = "(more than one list in an answer)", f"SHA-256 of what they do not share: {digest}"
+    return {"tools": lambda: _tool(ToolInfo(name, text)), "prompts": lambda: _prompt(PromptInfo(name, None, text)),
+            "resources": lambda: _resource(ResourceInfo(name, text)),
+            "resource_templates": lambda: _template(ResourceTemplateInfo(name, text))}[kind]()
+
+
 def listing_of(probe: ProbeResult) -> ToolListing | None:
     """The listing of `probe` (the module docstring says which kinds are read), or None when it read no kind."""
     kinds: dict[str, KindListing] = {}
@@ -326,20 +332,23 @@ def listing_of(probe: ProbeResult) -> ToolListing | None:
     def unsettled(kind: str) -> list[str]:
         return [key for key in probe.entries_unsettled if key.startswith(KIND_OF_KEY_PREFIX[kind])]
 
+    def items(kind: str, entries: Iterable[ListedItem]) -> list[ListedItem]:
+        return [*entries, *(_apart(kind, one.partition(":")[2]) for one in probe.lists_apart if one.startswith(f"{kind}:"))]
+
     cut = {*(getattr(probe, "lists_cut", ()) or ()), *doubtful}  # a text cut at the prober's cap hides any change past the cut
     if probe.tools_source == "probe":
-        kinds["tools"] = _kind((_tool(tool) for tool in probe.tools), complete=probe.tools_complete or "tools" in doubtful,
+        kinds["tools"] = _kind(items("tools", map(_tool, probe.tools)), complete=probe.tools_complete or "tools" in doubtful,
                                cut="tools" in cut, unsettled=unsettled("tools"))
     if "prompts" in probe.lists_read:
-        kinds["prompts"] = _kind((_prompt(prompt) for prompt in probe.prompts),
+        kinds["prompts"] = _kind(items("prompts", map(_prompt, probe.prompts)),
                                  complete=probe.prompts_complete or "prompts" in doubtful,
                                  cut="prompts" in cut, unsettled=unsettled("prompts"))
     if "resources" in probe.lists_read:
-        kinds["resources"] = _kind((_resource(resource) for resource in probe.resources),
+        kinds["resources"] = _kind(items("resources", map(_resource, probe.resources)),
                                    complete=probe.resources_complete or "resources" in doubtful, cut="resources" in cut,
                                    unsettled=unsettled("resources"))
     if "resource_templates" in probe.lists_read:
-        kinds["resource_templates"] = _kind((_template(template) for template in probe.resource_templates),
+        kinds["resource_templates"] = _kind(items("resource_templates", map(_template, probe.resource_templates)),
                                             complete=probe.resource_templates_complete or "resource_templates" in doubtful,
                                             cut="resource_templates" in cut, unsettled=unsettled("resource_templates"))
     if probe.reachable and (probe.discover is not None or probe.initialize is not None):

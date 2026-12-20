@@ -398,6 +398,9 @@ class ProbeResult(_Model):
     # reading of one answer. The lists above hold the entries of all readings, so without this an entry one reading leaves out
     # would look unchanged. At most 400 of a list; left out of `to_dict` when empty.
     entries_unsettled: tuple[str, ...] = ()
+    # 1.40.0: `tools:<SHA-256>`, for each list of `lists_doubtful` whose readings differ, or of which an entry or a page was not
+    # read: a digest of the difference. `toolhash.listing_of` adds it to the list as one entry, so the list never equals another.
+    lists_apart: tuple[str, ...] = ()
     # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
     # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
     capabilities_unread: str | None = None
@@ -420,7 +423,8 @@ _LISTING_DEFAULTS: dict[str, Any] = {
     "instructions": None, "instructions_truncated": False, "other_instructions": [], "prompts": [], "prompts_complete": False,
     "resources": [],
     "resources_complete": False, "resource_templates": [], "resource_templates_complete": False, "lists_read": [],
-    "lists_cut": [], "lists_doubtful": [], "entries_unsettled": [], "tools_partial": None, "capabilities_unread": None,
+    "lists_cut": [], "lists_doubtful": [], "entries_unsettled": [], "lists_apart": [], "tools_partial": None,
+    "capabilities_unread": None,
 }
 
 
@@ -738,7 +742,7 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 }
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
-                           "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled",
+                           "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
                            "other_instructions", "aliases",
                            "includes", "not_read",
                            "names", "unread"})  # review osv M5, m7
