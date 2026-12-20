@@ -336,7 +336,7 @@ def plain_stream_head(headers: Iterable[tuple[str, str]]) -> bool:
 
 
 # No `;` inside quotes: some clients split there
-_PARAMETER = r"""[ \t]*;[ \t]*([A-Za-z0-9!#$%&'*+.^_`|~-]+)=([A-Za-z0-9!#$%&'*+.^_`|~-]+|"[ !#-:<-\[\]-~]*")"""
+_PARAMETER = r"""[ \t]*;[ \t]*([A-Za-z0-9!#$%&'*+.^_`|~-]+)=([A-Za-z0-9!#$%&'*+.^_`|~-]+|"(?:(?![";\\])[ -~])*")"""
 _PLAIN_JSON = re.compile(rf"(?i:application/json)(?:{_PARAMETER})*[ \t]*;?[ \t]*")
 _UTF_8 = ("utf-8", "utf8", "us-ascii", "ascii")
 _LATIN = ("iso-8859-1", "latin1", "windows-1252")
