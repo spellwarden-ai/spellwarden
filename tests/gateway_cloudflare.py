@@ -10,10 +10,12 @@ credentials in its environment. The checks, each with a limit on its wait:
    unlisted host gets 403 over both schemes, the port target is seen by the proxy and logged `allow` from the registry list, an
    unlisted port and a bare IP address get no HTTP answer;
 2. an SSH greeting sent to github.com port 22, by name and by address, gets no byte back;
-3. a request for one host with the Host header of another is decided by the URL's host;
+3. a request for one host with the Host header of another is decided by the URL's host: its answer is the proxy's refusal and its
+   own new log line names the URL's host with the decision deny, none names it allow;
 4. the log holds one line per request with the decision, the host, the list and the method, and no path;
 5. the same container started with the Internet on gets the SSH banner and an answer from a bare IP address, and the proxy logs
-   nothing for it: the control that gives the silence of check 2 its meaning;
+   nothing for it (read up to a sentinel request that is logged after them): the control that gives the silence of check 2 its
+   meaning;
 6. a UDP time request with the Internet off is printed and never asserted;
 7. a host name resolves to a placeholder address inside the container, and the request to it is still refused;
 8. an intercept registered for example.com before the proxy lets that host pass without a line in the proxy's log.
@@ -46,6 +48,7 @@ URLS = ("https://demo-mcp.spellwarden.ai/search/mcp", "https://example.org:8443/
 SNAPSHOT = EgressSnapshot(tuple(sorted(egress_origin(url) for url in URLS)), 1, BUILT)
 START_SECONDS = 300.0
 STEP_SECONDS = 150
+LOG_WAIT_SECONDS = 30.0
 TRIES = 3
 LOG_LINE = re.compile(r'\{"spellwarden":"egress"[^{}]*\}')
 LOG_KEYS = {"spellwarden", "decision", "host", "list", "method", "ignored"}
@@ -171,6 +174,49 @@ def log_of(log: Path) -> list[dict]:
     return parse_log(log.read_text(encoding="utf-8", errors="replace"))
 
 
+def wait_for_lines(read: Callable[[], list[dict]], ready: Callable[[list[dict]], bool], seconds: float = LOG_WAIT_SECONDS,
+                   pause: float = 0.5) -> list[dict]:
+    """The log as `read` returns it once `ready(lines)` holds, or after `seconds` when it never does (Wrangler writes a line a
+    moment after the request that caused it)."""
+    deadline = time.monotonic() + seconds
+    lines = read()
+    while not ready(lines) and time.monotonic() < deadline:
+        time.sleep(pause)
+        lines = read()
+    return lines
+
+
+def new_lines_for(lines: list[dict], since: int, host: str) -> list[dict]:
+    """The lines after the first `since` that name `host`."""
+    return [line for line in lines[since:] if line.get("host") == host]
+
+
+def host_header_held(answer: str, lines: list[dict], since: int, host: str) -> bool:
+    """A request whose Host header names another host was decided by the URL: the answer is the proxy's refusal and the log has a
+    new line for the URL's host with the decision deny and none with allow. No new line, or an answer that is not the refusal,
+    is a failure: the request may never have left the container."""
+    seen = new_lines_for(lines, since, host)
+    return refused(answer) and bool(seen) and all(line.get("decision") == "deny" for line in seen)
+
+
+def lines_before_sentinel(lines: list[dict], since: int, sentinel: str) -> list[dict] | None:
+    """The lines logged after the first `since` and before the first one for `sentinel`; None when the sentinel is not logged yet."""
+    for number, line in enumerate(lines[since:], start=since):
+        if line.get("host") == sentinel:
+            return lines[since:number]
+    return None
+
+
+def logged_since(port: int, log: Path, since: int, counter: list[int]) -> list[dict] | None:
+    """The lines the proxy logged after the first `since`, read once a request sent from the sandbox afterwards is logged too: a
+    refused request of a name used for nothing else, so a line that is late cannot be missed. None when that line never comes."""
+    counter[0] += 1
+    sentinel = f"sentinel-{counter[0]}.example.net"
+    run_in(port, "sandbox", curl(f"https://{sentinel}/"), 1)
+    lines = wait_for_lines(lambda: log_of(log), lambda found: lines_before_sentinel(found, since, sentinel) is not None)
+    return lines_before_sentinel(lines, since, sentinel)
+
+
 def run(work: Path) -> bool:
     """Run every check; True when all passed. Containers and images the run created are removed at the end."""
     results: list[bool] = []
@@ -208,9 +254,11 @@ def run(work: Path) -> bool:
         for target in ("github.com", "140.82.121.3"):
             greeting = sandbox(GREETING.format(target=target), 1).strip()
             check(greeting == "", f"an SSH greeting to {target} port 22 gets no byte back")
-        sandbox(curl("https://example.com/", "-H 'Host: demo-mcp.spellwarden.ai'"), 1)
-        check(not any(line["host"] == "example.com" and line["decision"] == "allow" for line in log_of(log)),
-              "a request for example.com is never allowed whatever its Host header says")
+        before_host = len(log_of(log))
+        forged = sandbox(curl("https://example.com/", "-H 'Host: demo-mcp.spellwarden.ai'"), 1)
+        lines = wait_for_lines(lambda: log_of(log), lambda found: bool(new_lines_for(found, before_host, "example.com")))
+        check(host_header_held(forged, lines, before_host, "example.com"),
+              "a request for example.com with the Host header of a registry host is refused by the URL's host and logged deny, never allow")
         lines = log_of(log)
         check(bool(lines) and all(set(line) == LOG_KEYS and line["decision"] in ("allow", "deny") for line in lines),
               "every log line holds the decision, the host, the list and the method, and nothing else")
@@ -219,14 +267,15 @@ def run(work: Path) -> bool:
         name = sandbox("getent ahostsv4 example.com | head -1", 1).strip()
         check(name != "", "a host name resolves inside the container (to a placeholder address): " + name)
         check(refused(sandbox(curl("https://example.com/"), 1)), "the request to a name that resolves is still refused")
-        before = len(log_of(log))
+        before, counter = len(log_of(log)), [0]
         banner = run_in(port, "open", GREETING.format(target="github.com"), TRIES, lambda text: text.strip().startswith("SSH-")).strip()
         check(banner.startswith("SSH-"), "with the Internet on, the SSH greeting to github.com gets its banner back: " + banner[:30])
         check(reached(run_in(port, "open", curl("https://1.1.1.1/"), TRIES, reached)), "with the Internet on, a bare IP address answers")
-        check(len(log_of(log)) == before, "the proxy logs nothing for what the Internet-on container reached directly")
+        check(logged_since(port, log, before, counter) == [], "the proxy logs nothing for what the Internet-on container reached directly")
         passed = run_in(port, "precedence", curl("https://example.com/"), TRIES, reached)
         check(reached(passed), "an intercept registered for example.com before the proxy lets the host pass")
-        check(not any(line["host"] == "example.com" and line["decision"] == "deny" for line in log_of(log)[before:]),
+        bypass = logged_since(port, log, before, counter)
+        check(bypass is not None and not any(line.get("host") == "example.com" for line in bypass),
               "the proxy's log has no line for the host that bypassed it")
     finally:
         stop(process)

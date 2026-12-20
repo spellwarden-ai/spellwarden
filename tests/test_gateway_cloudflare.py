@@ -173,3 +173,50 @@ def test_an_error_of_the_gate_itself_is_still_tried_again(fake_gate):
     server = fake_gate("gate failed: Error: x", "SSH-2.0-OpenSSH_9")
     answer = gate.run_in(server.port, "open", "x", 3, lambda text: text.strip().startswith("SSH-"))
     assert answer.startswith("SSH-") and server.requests == 2
+
+
+DENY_BODY = "Spellwarden policy P 1.0 blocked a request to example.com: SW-EG-005 allows only the hosts\n403"
+
+
+def _line(host, decision="deny", listed="none"):
+    return {"spellwarden": "egress", "decision": decision, "host": host, "list": listed, "method": "GET", "ignored": 0}
+
+
+def test_a_forged_host_header_passes_only_with_the_refusal_and_a_new_deny_line_for_the_url_host():
+    old = [_line("example.com")]
+    assert gate.host_header_held(DENY_BODY, [*old, _line("example.com")], 1, "example.com")
+
+
+def test_a_forged_host_header_fails_when_the_request_never_reached_the_proxy_or_was_never_logged():
+    old = [_line("example.com"), _line("example.com")]
+    assert not gate.host_header_held("\n000", old, 2, "example.com")
+    assert not gate.host_header_held(DENY_BODY, old, 2, "example.com")
+    assert not gate.host_header_held(DENY_BODY, [*old, _line("other.org")], 2, "example.com")
+
+
+def test_a_forged_host_header_fails_when_the_new_lines_allow_the_host_or_the_answer_is_not_the_refusal():
+    old = [_line("example.com")]
+    assert not gate.host_header_held(DENY_BODY, [*old, _line("example.com", "allow", "registry")], 1, "example.com")
+    assert not gate.host_header_held(DENY_BODY, [*old, _line("example.com"), _line("example.com", "allow", "registry")], 1, "example.com")
+    assert not gate.host_header_held("ok\n200", [*old, _line("example.com")], 1, "example.com")
+
+
+def test_the_log_is_read_again_until_the_line_is_there_or_the_time_is_out():
+    reads = [[], [], [_line("a")]]
+    calls = []
+
+    def read():
+        calls.append(1)
+        return reads[min(len(calls) - 1, len(reads) - 1)]
+
+    assert gate.wait_for_lines(read, bool, 5.0, 0.0) == [_line("a")] and len(calls) == 3
+    calls.clear()
+    assert gate.wait_for_lines(lambda: [], bool, 0.05, 0.01) == []
+
+
+def test_the_lines_before_a_sentinel_are_those_logged_after_the_mark_and_none_until_it_is_logged():
+    lines = [_line("old"), _line("x"), _line("late"), _line("s1"), _line("after")]
+    assert gate.lines_before_sentinel(lines, 1, "s1") == [_line("x"), _line("late")]
+    assert gate.lines_before_sentinel(lines[:3], 1, "s1") is None
+    assert gate.lines_before_sentinel([_line("s1")], 0, "s1") == []
+    assert gate.lines_before_sentinel([_line("s1"), _line("x")], 1, "s1") is None
