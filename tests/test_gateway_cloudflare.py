@@ -103,3 +103,73 @@ def test_main_refuses_a_directory_that_is_not_empty(tmp_path):
 
 def test_the_module_never_imports_the_check_it_is_called_from():
     assert not re.search(r"^\s*(import|from) gateway_ci", (ROOT / "tests" / "gateway_cloudflare.py").read_text(encoding="utf-8"), re.MULTILINE)
+
+
+class _Gate:
+    """A local stand-in for the gate Worker: it answers each POST with the next of `answers`, then repeats the last."""
+
+    def __init__(self, answers):
+        import http.server
+        import threading
+
+        outer = self
+        self.answers, self.requests = list(answers), 0
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                body = outer.answers[min(outer.requests, len(outer.answers) - 1)].encode("utf-8")
+                outer.requests += 1
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def fake_gate():
+    gates = []
+
+    def make(*answers):
+        gates.append(_Gate(answers))
+        return gates[-1]
+
+    yield make
+    for gate_server in gates:
+        gate_server.close()
+
+
+def test_a_step_that_failed_inside_the_container_is_tried_again_until_it_holds(fake_gate):
+    server = fake_gate("\n000", "ok\n200")
+    answer = gate.run_in(server.port, "sandbox", gate.curl("https://pypi.org/simple/pip/"), 3, gate.reached)
+    assert gate.reached(answer) and server.requests == 2
+
+
+def test_a_step_that_never_holds_is_tried_as_often_as_allowed_and_returns_its_last_answer(fake_gate):
+    server = fake_gate("\n000")
+    answer = gate.run_in(server.port, "sandbox", gate.curl("https://pypi.org/simple/pip/"), 3, gate.reached)
+    assert not gate.reached(answer) and server.requests == 3
+
+
+def test_a_step_that_holds_at_once_is_run_once_and_a_step_without_a_condition_keeps_its_old_behaviour(fake_gate):
+    server = fake_gate("ok\n200")
+    assert gate.reached(gate.run_in(server.port, "sandbox", "x", 3, gate.reached)) and server.requests == 1
+    server = fake_gate("\n000")
+    assert gate.run_in(server.port, "sandbox", "x", 3) == "\n000" and server.requests == 1
+
+
+def test_an_error_of_the_gate_itself_is_still_tried_again(fake_gate):
+    server = fake_gate("gate failed: Error: x", "SSH-2.0-OpenSSH_9")
+    answer = gate.run_in(server.port, "open", "x", 3, lambda text: text.strip().startswith("SSH-"))
+    assert answer.startswith("SSH-") and server.requests == 2

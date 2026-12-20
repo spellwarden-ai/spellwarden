@@ -32,6 +32,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from spellwarden_scan import baseline_pack, build_export
@@ -140,8 +141,9 @@ def wait_until_ready(port: int, process: subprocess.Popen) -> bool:
     return False
 
 
-def run_in(port: int, name: str, script: str, tries: int = 1) -> str:
-    """The output of `script` run inside the container of `name`; the last output when every try failed."""
+def run_in(port: int, name: str, script: str, tries: int = 1, until: Callable[[str], bool] | None = None) -> str:
+    """The output of `script` run inside the container of `name`. A try counts when the gate answered and, with `until`, when
+    `until(answer)` holds: the script is run again otherwise, up to `tries` times, and the last output is returned."""
     answer = ""
     for _ in range(tries):
         request = urllib.request.Request(f"http://127.0.0.1:{port}/run/{name}", data=script.encode("utf-8"), method="POST")
@@ -151,7 +153,7 @@ def run_in(port: int, name: str, script: str, tries: int = 1) -> str:
         except (urllib.error.URLError, OSError, TimeoutError) as error:
             answer = f"gate request failed: {error}"
             continue
-        if not answer.startswith("gate failed:"):
+        if not answer.startswith("gate failed:") and (until is None or until(answer)):
             return answer
     return answer
 
@@ -191,10 +193,10 @@ def run(work: Path) -> bool:
             check(False, f"wrangler dev listens on port {port} within {START_SECONDS:.0f} s")
             print(log.read_text(encoding="utf-8", errors="replace")[-4000:])
             return False
-        sandbox = lambda script, tries=TRIES: run_in(port, "sandbox", script, tries)  # noqa: E731
-        check(reached(sandbox(curl("https://demo-mcp.spellwarden.ai/search/mcp"))), "a registry host over HTTPS reaches its server")
+        sandbox = lambda script, tries=TRIES, until=None: run_in(port, "sandbox", script, tries, until)  # noqa: E731
+        check(reached(sandbox(curl("https://demo-mcp.spellwarden.ai/search/mcp"), until=reached)), "a registry host over HTTPS reaches its server")
         check(refused(sandbox(curl("http://demo-mcp.spellwarden.ai/search/mcp"))), "the same host over HTTP gets 403 with the deny body")
-        check(reached(sandbox(curl("https://pypi.org/simple/pip/"))), "an extra host reaches its server")
+        check(reached(sandbox(curl("https://pypi.org/simple/pip/"), until=reached)), "an extra host reaches its server")
         check(refused(sandbox(curl("https://example.com/"))), "an unlisted host over HTTPS gets 403 with the deny body")
         check(refused(sandbox(curl("http://example.com/"))), "an unlisted host over HTTP gets 403 with the deny body")
         sandbox(curl("https://example.org:8443/"), 1)
@@ -218,11 +220,11 @@ def run(work: Path) -> bool:
         check(name != "", "a host name resolves inside the container (to a placeholder address): " + name)
         check(refused(sandbox(curl("https://example.com/"), 1)), "the request to a name that resolves is still refused")
         before = len(log_of(log))
-        banner = run_in(port, "open", GREETING.format(target="github.com"), TRIES).strip()
+        banner = run_in(port, "open", GREETING.format(target="github.com"), TRIES, lambda text: text.strip().startswith("SSH-")).strip()
         check(banner.startswith("SSH-"), "with the Internet on, the SSH greeting to github.com gets its banner back: " + banner[:30])
-        check(reached(run_in(port, "open", curl("https://1.1.1.1/"), TRIES)), "with the Internet on, a bare IP address answers")
+        check(reached(run_in(port, "open", curl("https://1.1.1.1/"), TRIES, reached)), "with the Internet on, a bare IP address answers")
         check(len(log_of(log)) == before, "the proxy logs nothing for what the Internet-on container reached directly")
-        passed = run_in(port, "precedence", curl("https://example.com/"), TRIES)
+        passed = run_in(port, "precedence", curl("https://example.com/"), TRIES, reached)
         check(reached(passed), "an intercept registered for example.com before the proxy lets the host pass")
         check(not any(line["host"] == "example.com" and line["decision"] == "deny" for line in log_of(log)[before:]),
               "the proxy's log has no line for the host that bypassed it")
