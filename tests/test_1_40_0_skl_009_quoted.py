@@ -259,7 +259,7 @@ def test_t19d_nothing_else_calls_the_unit():
     import pathlib
 
     root = pathlib.Path(scan.__file__).resolve().parents[1]
-    users = sorted(str(path.relative_to(root)) for path in root.rglob("*.py")
+    users = sorted(path.relative_to(root).as_posix() for path in root.rglob("*.py")
                    if "skl_009_quoted" in path.read_text(encoding="utf-8") and path.name != "skl_009_quoted.py")
     assert users == ["spellwarden_scan/scan.py"]
 

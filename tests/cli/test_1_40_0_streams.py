@@ -404,6 +404,11 @@ class Local:
                 client.sendall(self.head)
                 while self.drip and not self.stop.wait(0.05):
                     client.sendall(self.drip)
+                # A socket closed with a part of the request unread resets the connection, and Windows then drops the answer too.
+                client.shutdown(socket.SHUT_WR)
+                client.settimeout(10)
+                while client.recv(65536):
+                    pass
             except OSError:
                 pass
 
