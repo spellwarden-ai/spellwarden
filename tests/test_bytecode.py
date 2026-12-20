@@ -527,18 +527,22 @@ def test_r3_v26_a_large_honest_source_beside_its_cache_is_read_in_linear_time_an
 
 @pytest.mark.slow  # a timing ratio: under a loaded parallel suite it is noise, so it runs with the timing tests
 def test_r3_v26_the_names_test_doubles_in_time_when_the_source_doubles():
-    def timed(lines: int) -> float:
-        text = "".join(f"ROW_{i} = ({i}, 'name-{i}', {i * 3})\n" for i in range(lines)).encode()
-        body = bytecode.read_body(timestamp_cache(text), RUNNING)
-        best = float("inf")
-        for _ in range(3):  # the best of three runs: a parallel suite's load slows single runs, never all three
-            started = time.perf_counter()
-            assert not bytecode.names_test(body, text.decode(), RUNNING).found
-            best = min(best, time.perf_counter() - started)
-        return best
+    def prepared(lines: int) -> tuple[bytecode.Body, str]:
+        text = "".join(f"ROW_{i} = ({i}, 'name-{i}', {i * 3})\n" for i in range(lines))
+        return bytecode.read_body(timestamp_cache(text.encode()), RUNNING), text
 
-    small, large = timed(8_000), timed(64_000)
-    assert large < 8 * small * 3  # linear: eight times the source, at most 24 times the time (quadratic would be 64 times)
+    def timed(body: bytecode.Body, text: str) -> float:
+        started = time.perf_counter()
+        assert not bytecode.names_test(body, text, RUNNING).found
+        return time.perf_counter() - started
+
+    small, large = prepared(8_000), prepared(64_000)
+    ratios = []
+    for _ in range(5):  # each pair is timed back to back: a machine that is slow for a while is slow for both, or in one pair only
+        ratios.append(timed(*large) / timed(*small))
+        if ratios[-1] < 16:  # linear: eight times the source, at most 16 times the time (measured 10; quadratic would be 64 times)
+            return
+    raise AssertionError(ratios)
 
 
 def test_r3_v26_a_long_line_is_tokenized_with_ticks_so_the_time_limit_stops_it():
