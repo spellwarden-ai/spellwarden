@@ -32,6 +32,10 @@ dev = [
     # Cedar's reference implementation: tests/test_export_toolhive.py evaluates the ToolHive export's policies with it (1.15.0);
     # never imported by the package (tests/test_pure.py)
     "cedarpy==4.12.2",
+    # lints the CloudFormation template the AWS AgentCore Policy planner writes (tests/test_export_agentcore_lint.py, 1.41.0): its schemas
+    # know AWS::BedrockAgentCore::Policy, and it is the newest release that keeps the locked PyYAML; never imported by the package
+    # (tests/test_pure.py)
+    "cfn-lint==1.61.0",
     "jsonschema>=4.23",
     # the reference OTLP decoder of tests/otel (runtime traces spec 4.9); never imported by the package (tests/test_pure.py)
     "opentelemetry-proto==1.45.1",
