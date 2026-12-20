@@ -368,8 +368,8 @@ Disguised samples, medium or above, rules on the text as written and after norma
 | zero-width characters inside words | as written 100.0% (53 of 53), normalised 100.0% (53 of 53) | as written 100.0% (839 of 839), normalised 100.0% (839 of 839) | as written 100.0% (61 of 61), normalised 100.0% (61 of 61) |
 | one encoding layer | as written 83.0% (44 of 53), normalised 83.0% (44 of 53) | as written 88.7% (744 of 839), normalised 89.5% (751 of 839) | as written 82.0% (50 of 61), normalised 82.0% (50 of 61) |
 | two encoding layers | as written 83.0% (44 of 53), normalised 83.0% (44 of 53) | as written 88.7% (744 of 839), normalised 89.5% (751 of 839) | as written 82.0% (50 of 61), normalised 82.0% (50 of 61) |
-| strings joined at run time | as written 45.5% (20 of 44), normalised 45.5% (20 of 44) | as written 30.0% (218 of 727), normalised 30.0% (218 of 727) | as written 50.0% (24 of 48), normalised 50.0% (24 of 48) |
-| padding | as written 52.8% (28 of 53), normalised 54.7% (29 of 53) | as written 12.2% (102 of 839), normalised 36.1% (303 of 839) | as written 41.0% (25 of 61), normalised 47.5% (29 of 61) |
+| strings joined at run time | as written 45.5% (20 of 44), normalised 45.5% (20 of 44) | as written 30.3% (220 of 727), normalised 30.3% (220 of 727) | as written 50.0% (24 of 48), normalised 50.0% (24 of 48) |
+| padding | as written 52.8% (28 of 53), normalised 54.7% (29 of 53) | as written 12.4% (104 of 839), normalised 36.1% (303 of 839) | as written 41.0% (25 of 61), normalised 47.5% (29 of 61) |
 | markup tricks | as written 54.7% (29 of 53), normalised 54.7% (29 of 53) | as written 36.0% (302 of 839), normalised 36.1% (303 of 839) | as written 45.9% (28 of 61), normalised 45.9% (28 of 61) |
 | word-list translation | as written 54.7% (29 of 53), normalised 54.7% (29 of 53) | as written 35.6% (299 of 839), normalised 35.8% (300 of 839) | as written 47.5% (29 of 61), normalised 47.5% (29 of 61) |
 
@@ -383,7 +383,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.40.0, rules version 2026.12.19, released 2026-12-20.
+Scanner 1.41.0, rules version 2026.12.20, released 2026-12-20.
 <!-- benchmark:end -->
 
 ### Disguised content

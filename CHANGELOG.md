@@ -32,6 +32,11 @@
 - The added reading does not report: a path, an address, an archive, `owner/repo`, a variable, a tag or a range as the version (`left-pad@latest`, `left-pad@^1.0.0`), a command given as a list, `bun add`, `bunx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `yarn global add`, an option that takes a value and is not one of the listed ones, a name after a redirection, and a name inside shell braces. The README says so.
 - The rules version moves to 2026.12.20, because what a rule detects changed.
 
+Rule benchmark: no rate got worse than in 1.40.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+No skill of the benchmark sets, as written, holds one of the spellings SW-SKL-009 now reads, so every rate on malicious and on harmless skills is 1.40.0's. Of the disguised versions of the malicious skills of `msb-test`, two more are found at medium or above among those with strings joined at run time (220, where 1.40.0 found 218) and two more among the padded ones read as written (104, where it found 102), because a command word broken by quotes (`npm insta''ll x`) is read now. No other count moved.
+
 ## 1.40.0 (2026-12-20)
 
 1.40.0 makes the probe read what a server streams up to its answer, judges every answer a client may read, shows what it could not read, closes six gaps in the masking of credentials, gives an IPv6 address one identity, lets a connected upload name the preset the check ran under, and publishes which rules grade their severity. The rules version is 2026.12.19.
