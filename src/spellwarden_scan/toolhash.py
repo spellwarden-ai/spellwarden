@@ -160,12 +160,14 @@ class KindListing:
     """One kind the probe read. `complete` is false when the server sent only part of it (the probe's caps) or when the
     probe cut a text or dropped a schema in it (a change past a cut is not seen). `entries_complete` says whether every
     entry was read, cut or not; None means the same as `complete`. A list whose entries are all present proves that an
-    entry is new or gone even when a text in it was cut."""
+    entry is new or gone even when a text in it was cut. `unsettled` (1.40.0): the keys of the entries that are not the same in
+    every reading of one answer; with one, the hash is that of no settled list, and `diff` calls the entry removed."""
     read: bool
     complete: bool
     hash: str
     items: tuple[ListedItem, ...]
     entries_complete: bool | None = None
+    unsettled: tuple[str, ...] = ()
 
     @property
     def entries_whole(self) -> bool:
@@ -182,11 +184,14 @@ def pairs_hash(pairs: Iterable[Sequence[str]]) -> str:
     return _sha256(jcs_canonicalize([[key, digest] for key, digest in pairs]))
 
 
-def _kind(items: Iterable[ListedItem], *, complete: bool, cut: bool = False) -> KindListing:
-    """`complete`: every entry was read; `cut`: a text in it was cut or a schema dropped."""
+def _kind(items: Iterable[ListedItem], *, complete: bool, cut: bool = False, unsettled: Iterable[str] = ()) -> KindListing:
+    """`complete`: every entry was read; `cut`: a text in it was cut or a schema dropped; `unsettled`: `KindListing.unsettled`."""
     ordered = tuple(sorted(items, key=lambda item: (item.key, item.hash)))
-    return KindListing(read=True, complete=complete and not cut, hash=pairs_hash((item.key, item.hash) for item in ordered),
-                       items=ordered, entries_complete=complete if cut else None)
+    digest, open_keys = pairs_hash((item.key, item.hash) for item in ordered), tuple(sorted(set(unsettled)))
+    if open_keys:
+        digest = _sha256(jcs_canonicalize({"list": digest, "unsettled": list(open_keys)}))
+    return KindListing(read=True, complete=complete and not cut, hash=digest, items=ordered,
+                       entries_complete=complete if cut else None, unsettled=open_keys)
 
 
 def kinds_digest(kinds: Mapping[str, str]) -> str:
@@ -206,12 +211,15 @@ class ToolListing:
     def to_json(self) -> bytes:
         """The snapshot the hosted product stores: the JCS of `{"format": 1, "digest", "kinds": {kind: {"complete",
         "hash", "items": [{"key", "hash", "fields"}]}}}`, plus `"entries_complete"` in a kind only when it differs from
-        `complete` (a list with a cut text). Equal listings give equal bytes."""
+        `complete` (a list with a cut text) and, since 1.40.0, `"unsettled"` when it holds
+        a key. Equal listings give equal bytes."""
         def kind_of(listed: KindListing) -> dict:
             value = {"complete": listed.complete, "hash": listed.hash,
                      "items": [{"key": item.key, "hash": item.hash, "fields": item.fields} for item in listed.items]}
             if listed.entries_complete is not None and listed.entries_complete != listed.complete:
                 value["entries_complete"] = listed.entries_complete
+            if listed.unsettled:
+                value["unsettled"] = list(listed.unsettled)
             return value
         return jcs_canonicalize({"format": FORMAT, "digest": self.digest,
                                  "kinds": {kind: kind_of(listed) for kind, listed in self.kinds.items()}})
@@ -232,7 +240,8 @@ class ToolListing:
                               for entry in listed["items"])
                 entries = listed.get("entries_complete")
                 kinds[kind] = KindListing(read=True, complete=bool(listed["complete"]), hash=listed["hash"], items=items,
-                                          entries_complete=None if entries is None else bool(entries))
+                                          entries_complete=None if entries is None else bool(entries),
+                                          unsettled=tuple(str(key) for key in listed.get("unsettled", ())))
         except (UnicodeDecodeError, AttributeError, KeyError, TypeError, RecursionError) as exc:
             raise ValueError("not a tool listing snapshot of format 1") from exc
         return cls(digest=document["digest"], kinds=kinds)
@@ -313,21 +322,26 @@ def listing_of(probe: ProbeResult) -> ToolListing | None:
     # 1.40.0: a doubtful list holds every entry of every reading, so it is compared like one in which a text was cut: never
     # complete, and an entry that is new or gone is still seen
     doubtful = set(probe.lists_doubtful)
+
+    def unsettled(kind: str) -> list[str]:
+        return [key for key in probe.entries_unsettled if key.startswith(KIND_OF_KEY_PREFIX[kind])]
+
     cut = {*(getattr(probe, "lists_cut", ()) or ()), *doubtful}  # a text cut at the prober's cap hides any change past the cut
     if probe.tools_source == "probe":
         kinds["tools"] = _kind((_tool(tool) for tool in probe.tools), complete=probe.tools_complete or "tools" in doubtful,
-                               cut="tools" in cut)
+                               cut="tools" in cut, unsettled=unsettled("tools"))
     if "prompts" in probe.lists_read:
         kinds["prompts"] = _kind((_prompt(prompt) for prompt in probe.prompts),
                                  complete=probe.prompts_complete or "prompts" in doubtful,
-                                 cut="prompts" in cut)
+                                 cut="prompts" in cut, unsettled=unsettled("prompts"))
     if "resources" in probe.lists_read:
         kinds["resources"] = _kind((_resource(resource) for resource in probe.resources),
-                                   complete=probe.resources_complete or "resources" in doubtful, cut="resources" in cut)
+                                   complete=probe.resources_complete or "resources" in doubtful, cut="resources" in cut,
+                                   unsettled=unsettled("resources"))
     if "resource_templates" in probe.lists_read:
         kinds["resource_templates"] = _kind((_template(template) for template in probe.resource_templates),
                                             complete=probe.resource_templates_complete or "resource_templates" in doubtful,
-                                            cut="resource_templates" in cut)
+                                            cut="resource_templates" in cut, unsettled=unsettled("resource_templates"))
     if probe.reachable and (probe.discover is not None or probe.initialize is not None):
         # one entry, always present: instructions cut at the prober's cap are a cut text, not a missing entry (1.16.1)
         # 1.40.0: and one more for each other text the server gave as them, so that a new one is a change like any other
@@ -456,6 +470,8 @@ def diff(baseline: Baseline, current: ToolListing) -> ToolDiff:
             if before is not None and after is not None:
                 if [item.hash for item in before] != [item.hash for item in after]:
                     changes.append(_change(kind, key, before, after))
+                elif key in now.unsettled and key not in old.unsettled:  # one reading of the answer leaves it out
+                    changes.append(_change(kind, key, before, None))
             elif after is not None and old.entries_whole:  # present now, absent from a baseline with every entry: added
                 changes.append(_change(kind, key, before, after))
             elif before is not None and now.entries_whole:  # absent from a current list with every entry: removed

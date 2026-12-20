@@ -481,6 +481,8 @@ def test_a_head_that_comes_before_the_answer_is_passed_over(interim):
     head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(ANSWER)
     response = Local(first * 2 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
     assert (response.status, response.body, response.ambiguous) == (200, ANSWER.encode(), False)
+    long = first[:-2] + b"".join(b"X-%d: y\r\n" % n for n in range(150)) + b"\r\n"  # more fields than Python reads
+    assert Local(long + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {}).body == ANSWER.encode()
     many = Local(first * 300 + head + ANSWER.encode(), b"").fetcher(5.0).post_json(ENDPOINT, REQUEST, {})
     assert (many.status, many.body) == (200, ANSWER.encode())
 

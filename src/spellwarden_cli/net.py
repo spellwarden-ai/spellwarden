@@ -423,7 +423,8 @@ def _read_json(text: str) -> tuple[object, bool]:
 
 class _Head(http.client.HTTPResponse):
     """1.40.0: a response that notes its status in `seen` as soon as the status line is read: `http.client` gives up on a head of
-    more than 100 fields, which other clients read, and then names no status."""
+    more than 100 fields, which other clients read, and then names no status. The heads of status 102 to 199 before the answer are
+    passed over here, as many as come and however many fields they have, as a client does; the watchdog of the request ends them."""
 
     def __init__(self, seen: list[int], *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -431,6 +432,13 @@ class _Head(http.client.HTTPResponse):
 
     def _read_status(self):
         version, status, reason = super()._read_status()
+        while 101 < int(status) < 200:
+            line = b"-"
+            while line not in (b"\r\n", b"\n", b""):
+                line = self.fp.readline(_CHUNK + 1)
+                if len(line) > _CHUNK:
+                    raise http.client.LineTooLong("header line")
+            version, status, reason = super()._read_status()
         self._seen[:] = [int(status)]
         return version, status, reason
 
@@ -875,10 +883,6 @@ class Fetcher:
             connection.request(method, path, body, sent)
             kept.append(getattr(connection, "sock", None))
             raw = connection.getresponse()
-            while 101 < int(raw.status) < 200:  # 1.40.0: a 102 or a 103 comes before the answer; `http.client` passes over a 100 alone
-                self._left(deadline, None)  # as many as come, as a client does: only the deadline ends it
-                raw.headers = raw.msg = None
-                raw.begin()
             status = int(raw.status)
             sent_headers = [(str(name), str(value)) for name, value in raw.getheaders()]
             response_headers = dict(sent_headers)

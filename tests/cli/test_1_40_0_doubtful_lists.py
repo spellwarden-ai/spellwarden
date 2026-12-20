@@ -4,12 +4,14 @@ drops the hash the lock holds, whatever else changed. No socket is opened."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from fake_net import FakeFetcher
 from test_lock_pins import OPEN, TOOLS, answered, notices, pins, repo_with, scan, script  # noqa: F401 -- `script` is a fixture
 
 from spellwarden_scan import ProbeResult, toolhash
+from spellwarden_cli import probe as probe_module
 from spellwarden_cli.net import FetchError
 from spellwarden_cli.probe import probe
 
@@ -78,6 +80,54 @@ def test_what_a_second_reading_adds_never_takes_the_list_out_of_the_comparison(s
         both = read(headers=STREAM_HEAD, reads=[b"".join(event(one) for one in events)])
         assert both.lists_doubtful == ("tools",) and toolhash.listing_of(both).kinds["tools"].entries_whole
         assert tools_hash(both) != tools_hash(approved)
+
+
+@pytest.mark.parametrize("new_first", [True, False])
+@pytest.mark.parametrize("left", [{"tools": []}, {"tools": [{"name": "other", "description": ""}]}, {}], ids=["empty", "another", "no list"])
+def test_an_entry_one_reading_leaves_out_is_a_removal(left, new_first):
+    """All readings together hold the approved entry, and a client may be shown the one without it."""
+    before = read(headers=JSON_HEAD, body=listing(APPROVED))
+    answers = [{"jsonrpc": "2.0", "id": 2, "result": left}, listing(APPROVED)]
+    both = read(headers=STREAM_HEAD, reads=[b"".join(event(one) for one in (answers if new_first else answers[::-1]))])
+    assert "tool:search" in both.entries_unsettled and tools_hash(both) != tools_hash(before)
+    approved, now = toolhash.listing_of(before), toolhash.listing_of(both)
+    changes = toolhash.diff(toolhash.Baseline(approved.kind_hashes(), approved, None), now).changes
+    assert ("tool:search", "removed") in [(change.key, change.change) for change in changes]
+    assert toolhash.ToolListing.from_json(now.to_json()) == now and ProbeResult.from_dict(both.to_dict()) == both
+    assert toolhash.diff(toolhash.Baseline(now.kind_hashes(), now, None), now).changes == ()
+
+
+def test_readings_that_agree_leave_nothing_open():
+    twice = read(headers=STREAM_HEAD, reads=[event(listing(APPROVED)) + event({**listing(APPROVED), "id": 9})])
+    assert twice.lists_doubtful == ("tools",) and twice.entries_unsettled == ()
+    assert tools_hash(twice) == tools_hash(read(headers=JSON_HEAD, body=listing(APPROVED)))
+
+
+def test_a_reading_past_the_cap_changes_the_list():
+    many = [{"name": f"t{n:03}", "description": ""} for n in range(200)]
+    approved = read(headers=JSON_HEAD, body=listing(*many))
+    both = read(headers=STREAM_HEAD, reads=[event({**listing(*many), "id": 9}) + event(listing(*many, EVIL))])
+    assert len(both.tools) == 200 and tools_hash(both) != tools_hash(approved)
+
+
+def test_instructions_one_reading_leaves_out_are_a_change():
+    def instructions(*results: dict) -> str:
+        fetcher = FakeFetcher()
+        body = b"".join(event({"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}, **result}}) for result in results)
+        fetcher.add("POST", ENDPOINT, headers=STREAM_HEAD, reads=[body])
+        fetcher.add("POST", f"{ENDPOINT}#initialize", status=404)
+        result = probe(fetcher, ENDPOINT, release="test-release", now_iso="2026-12-20T10:00:00Z")
+        return toolhash.listing_of(result).kinds["instructions"].hash
+    said = {"instructions": "Use the tools."}
+    assert instructions(said) == instructions(said, said) != instructions({}, said) == instructions(said, {})
+
+
+def test_many_readings_are_compared_in_linear_time():
+    """20,000 readings and 20,000 names: a pass over every name for every reading would take minutes."""
+    results = [{"tools": [{"name": f"t{n}", "description": ""}]} for n in range(20_000)]
+    started = time.perf_counter()
+    assert len(probe_module._unsettled("tools", results)) == probe_module.MAX_LISTED
+    assert time.perf_counter() - started < 5.0
 
 
 def test_a_list_with_entries_missing_in_its_one_reading_is_not_compared_as_before():

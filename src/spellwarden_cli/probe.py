@@ -13,7 +13,7 @@ from dataclasses import replace
 from functools import partial
 from urllib.parse import urlsplit
 
-from spellwarden_scan import AuthServerMetadata, ProbeResult
+from spellwarden_scan import AuthServerMetadata, ProbeResult, toolhash
 from spellwarden_scan.mcp_entries import (
     PROBE_CAPS, entry_cut, prompt_info, resource_info, schema_of, template_info, tool_cut, tool_info,
     unread_members, unread_server_info,
@@ -73,6 +73,7 @@ class _Probe:
         self.instruction_texts: list[str] = []  # 1.40.0: of both answers, every reading of them
         self.page_unread: str | None = None  # 1.40.0: why a later page of the tool list was not read whole
         self.doubts: dict[str, bool] = {}  # 1.40.0: by member name, the lists with an answer not read for certain (`_note_doubt`)
+        self.unsettled: dict[str, None] = {}  # 1.40.0: `ProbeResult.entries_unsettled`
         self.state: dict = {"endpoint": endpoint, "reachable": False}
 
     def _headers(self, method: str) -> dict[str, str]:
@@ -236,9 +237,14 @@ class _Probe:
 
     def _note_doubt(self, key: str, response) -> None:
         """1.40.0: keeps in `doubts` that an answer which gave entries of the list `key` was not read for certain, and whether it held
-        more than one reading."""
-        if _unread_of(response) is not None:
-            self.doubts[key] = self.doubts.get(key, False) or len(_read_answer(response)[0]) > 1
+        more than one reading; and which entries are not the same in every reading."""
+        if _unread_of(response) is None:
+            return
+        results = _read_answer(response)[0]
+        self.doubts[key] = self.doubts.get(key, False) or len(results) > 1
+        if len(results) > 1:
+            self.unsettled.update(dict.fromkeys(_unsettled(key, results)))
+            self.state["entries_unsettled"] = tuple(self.unsettled)
 
     def _note_doubtful(self, key: str, field: str, listed: bool, entries_read: bool) -> None:
         """1.40.0: names the list in `lists_doubtful` when only the form of its answers keeps it from being complete. Several readings
@@ -264,7 +270,7 @@ class _Probe:
             self.state["instructions"] = text[:MAX_INSTRUCTIONS]
             if len(text) > MAX_INSTRUCTIONS:
                 self.state["instructions_truncated"] = True
-        unread = {"instructions"} if others or any(one and one != text for one in sent) else set()  # no text, or not the text kept
+        unread = {"instructions"} if any(others) or any(one and one != text for one in sent) else set()  # no text, or not the text kept
         for source in (self.state.get("discover"), self.state.get("initialize")):
             if isinstance(source, dict):
                 unread |= unread_server_info(source.get("serverInfo"))
@@ -525,11 +531,12 @@ def _read_answer(response) -> tuple[list[dict], str | None]:
 
 
 def _instruction_texts(response) -> list[str]:
-    """1.40.0: every `instructions` text of every reading of the answer."""
+    """1.40.0: every `instructions` text of every reading of the answer, and "" after them when another reading gives none."""
     if response is None or response.status != 200 or response.unread is not None:
         return []
-    return [result["instructions"] for result in _read_answer(response)[0]
-            if isinstance(result.get("instructions"), str) and result["instructions"]]
+    results = _read_answer(response)[0]
+    texts = [result["instructions"] for result in results if isinstance(result.get("instructions"), str) and result["instructions"]]
+    return [*texts, ""] if texts and len(texts) < len(results) else texts
 
 
 _LIST_MEMBERS = ("tools", "prompts", "resources", "resourceTemplates")
@@ -544,6 +551,25 @@ def _declared(*results: object) -> dict:
             if not isinstance(merged.get(name), dict):
                 merged[name] = value if isinstance(value, dict) or name not in merged else merged[name]
     return merged
+
+
+def _unsettled(key: str, results: list[dict]) -> list[str]:
+    """1.40.0: the keys (`toolhash.ListedItem.key`) of the entries of the list `key` that differ between the readings `results`, or that
+    one of them leaves out. Entries are compared as the probe keeps them. At most MAX_LISTED, in the order they come, so the key of
+    every entry the probe keeps is among them. One pass over the entries, so the work is linear however many readings there are."""
+    kind, build, named = _KIND_OF_KEY[key]
+    first: dict[str, set[str]] = {}
+    same: dict[str, int] = {}  # in how many readings the entries of a key are those of the first reading that has it
+    for result in results:
+        found: dict[str, set[str]] = {}
+        for entry in result[key] if isinstance(result.get(key), list) else ():
+            info = build(entry) if isinstance(entry, dict) and isinstance(entry.get(named), str) else None
+            if info is not None:
+                item = toolhash.listed_item(kind, info)
+                found.setdefault(item.key, set()).add(item.hash)
+        for name, hashes in found.items():
+            same[name] = same.get(name, 0) + (first.setdefault(name, hashes) == hashes)
+    return [name for name, count in same.items() if count < len(results)][:MAX_LISTED]
 
 
 def _merged(results: list[dict]) -> dict | None:
@@ -589,6 +615,9 @@ _LISTINGS = (
     ("resources", "resources/list", "resources", "resources", "resources_complete", _resource_of),
     ("resources", "resources/templates/list", "resourceTemplates", "resource_templates", "resource_templates_complete", _template_of),
 )
+# By the key of the answer: the kind of `toolhash`, the entry builder and the member that names an entry
+_KIND_OF_KEY = {"tools": ("tools", _tool_of, "name"), "prompts": ("prompts", _prompt_of, "name"),
+                "resources": ("resources", _resource_of, "uri"), "resourceTemplates": ("resource_templates", _template_of, "uriTemplate")}
 
 
 def probe(fetcher, endpoint: str, *, release: str, now_iso: str,
