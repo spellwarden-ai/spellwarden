@@ -81,7 +81,7 @@ class Gateway:
             return
         if self.mode == "new":
             ok = (headers.get("mcp-protocol-version") == "2026-07-28" and headers.get("mcp-method") == method
-                  and "_meta" in request.get("params", {}))
+                  and {"io.modelcontextprotocol/protocolVersion", "io.modelcontextprotocol/clientCapabilities"} <= set(request["params"].get("_meta", {})))
             if not ok:
                 self.reply(handler, 400, b'{"error":"unsupported version"}')
                 return
@@ -167,6 +167,14 @@ def test_fetch_follows_every_page_with_the_form_the_gateway_takes_and_writes_nam
         assert all(headers.get("mcp-session-id") == "session-1" for method, headers in gateway.log[3:])
     assert set(gateway.sent_token()) == {f"Bearer {TOKEN}"}
     assert all("accept" in headers and "text/event-stream" in headers["accept"] for _m, headers in gateway.log)
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+def test_an_event_stream_line_ends_at_lf_crlf_or_cr_and_at_no_other_character(end):
+    planner = load_planner()
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "A___x", "description": "a\u2028b\u2029c\u0085d\x1ce".replace("\x1c", "")}]}}
+    body = f"event: message{end}data: {json.dumps(answer, ensure_ascii=False)}{end}{end}".encode()
+    assert planner.message_of(body, "text/event-stream", 1) == answer
 
 
 def test_a_401_does_not_start_the_second_form(fetch, monkeypatch):

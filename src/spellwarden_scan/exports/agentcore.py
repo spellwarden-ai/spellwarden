@@ -49,7 +49,7 @@ INSTALL = [
     "call, and a forbid hides its tool, so a list read with an engine attached can be short or empty. On later runs, keep plan.json "
     "and pass it with --previous: the planner then stops if tools it saw before are missing and not denied.",
     f"Write the policies: `{_RUN} plan --gateway-arn <gateway ARN> --tools tools.json --previous <last plan.json, if any>`. It "
-    "prints the stack name for this gateway. A plan denies nothing by itself: the policies exist after step 5 and are enforced "
+    "prints the stack name for this gateway, and it does not write over a plan.json it was not given with --previous. A plan denies nothing by itself: the policies exist after step 5 and are enforced "
     "after step 6.",
     "Create a policy engine if you have none. If the policy engine is not attached to this gateway yet, attach it now with mode "
     "LOG_ONLY, which blocks nothing: while the mode is LOG_ONLY every tool call succeeds, and AWS only records what the policies "

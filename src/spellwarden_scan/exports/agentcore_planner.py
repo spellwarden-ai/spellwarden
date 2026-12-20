@@ -49,10 +49,12 @@ REQUEST_SECONDS = 30
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 ARN = re.compile(r"arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[A-Za-z0-9_-]+")
 ENGINE_ID = r"^[A-Za-z][A-Za-z0-9_]*-[a-z0-9_]{10}$"
+DYNAMIC = "{{"  # starts a dynamic reference of CloudFormation, such as {{resolve:ssm:name}}, anywhere in a template
 NEWER_VERSION = "2026-07-28"
 OLDER_VERSION = "2025-11-25"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CLIENT = "io.modelcontextprotocol/clientInfo"
+META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 CLIENT = {"name": "spellwarden-agentcore-planner", "version": "1"}
 NOT_YET = ("Nothing is denied yet. Deploy the template, then set the policy engine's mode on the gateway to ENFORCE "
            "(README steps 4 to 6).")
@@ -86,7 +88,15 @@ def check_name(name, where):
     if any(not 32 <= ord(char) < 127 for char in name):
         raise Refusal("%s holds a tool name with a control, format or non-ASCII character: %s. The planner cannot write it and "
                       "will not skip it; rename the tool." % (where, shown(name)))
+    if DYNAMIC in name:
+        raise Refusal("%s holds a tool name with two opening braces, which CloudFormation replaces with a value of your account when "
+                      "the template is deployed: %s. The planner cannot write it and will not skip it; rename the tool." % (where, shown(name)))
     return name
+
+
+def plain(text):
+    """Text of the pack for the template, with no two opening braces side by side."""
+    return re.sub(r"\{(?=\{)", "{ ", text)
 
 
 def check_names(values, where):
@@ -263,7 +273,7 @@ def describe_lost(lost):
 def template_document(arn, groups, one_per_tool):
     """The CloudFormation template, as data: one policy per non-empty statement and, under a condition, the permit."""
     resources = {"SpellwardenPlan": {"Type": "AWS::CloudFormation::WaitConditionHandle"}}
-    description = ("Spellwarden %s: deny destructive tools (SW-GW-006)" % PACK)[:DESCRIPTION_LIMIT]
+    description = ("Spellwarden %s: deny destructive tools (SW-GW-006)" % plain(PACK))[:DESCRIPTION_LIMIT]
     denied = 0
     number = 0
     for group in groups:
@@ -296,7 +306,7 @@ def template_document(arn, groups, one_per_tool):
                        "LogOnly": {"Fn::Equals": [{"Ref": "EnforcementMode"}, "LOG_ONLY"]}},
         "Resources": resources,
         "Outputs": {
-            "PackVersion": {"Value": VERSION},
+            "PackVersion": {"Value": plain(VERSION)},
             "DeniedTools": {"Value": str(denied)},
             "EnforcementMode": {"Value": {"Ref": "EnforcementMode"}},
             "Enforcing": {"Value": {"Fn::If": ["LogOnly", "no: these policies are in LOG_ONLY mode and block nothing",
@@ -307,6 +317,23 @@ def template_document(arn, groups, one_per_tool):
 
 def dump(document):
     return json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
+
+
+def keep_last_plan(out, previous):
+    """A plan.json in the output folder holds denials a new plan would drop without a word, unless it is the plan given with
+    --previous: refuse to write over any other."""
+    path = os.path.join(out, "plan.json")
+    if not os.path.lexists(path):
+        return
+    if previous:
+        try:
+            with open(path, "rb") as held, open(previous, "rb") as given:
+                if held.read(MAX_FILE_BYTES + 1) == given.read(MAX_FILE_BYTES + 1):
+                    return
+        except OSError:
+            pass
+    raise Refusal("The output folder already holds the plan %s, and this run was not given it with --previous. Writing over it could lift "
+                  "its denials. Run again with --previous and that file, or with another folder as --out." % shown(path))
 
 
 def plan_command(args):
@@ -370,6 +397,10 @@ def plan_command(args):
         "planned_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     out = args.out
+    template = dump(template_document(arn, groups, args.one_per_tool))
+    if DYNAMIC in template:
+        raise Refusal("The template would hold two opening braces, which CloudFormation replaces with a value of your account. Nothing was written.")
+    keep_last_plan(out, args.previous)
     try:
         os.makedirs(os.path.join(out, "policies"), exist_ok=True)
         wanted = {}
@@ -384,7 +415,6 @@ def plan_command(args):
         for file_name, text in wanted.items():
             with open(os.path.join(out, "policies", file_name), "w", encoding="ascii", newline="\n") as handle:
                 handle.write(text)
-        template = dump(template_document(arn, groups, args.one_per_tool))
         with open(os.path.join(out, "template.yaml"), "w", encoding="ascii", newline="\n") as handle:
             handle.write(template)
         with open(os.path.join(out, "plan.json"), "w", encoding="ascii", newline="\n") as handle:
@@ -407,7 +437,7 @@ def plan_command(args):
 def check_command(args):
     plan = load_plan(args.plan, None)
     names, _pages = read_tools(args.tools)
-    if not names and not plan["allow_empty"] and VERBS:
+    if not names and VERBS and not (plan["allow_empty"] and not plan["seen"] and not plan["denied"]):
         raise Refusal("The tool list is empty. A gateway with a policy engine attached lists only the tools the caller may call; "
                       "read the list with no policy engine attached.")
     lost = lost_tools(plan, names, plan["denied"], plan["forgotten"])
@@ -481,8 +511,9 @@ def message_of(body, content_type, request_id):
     text = body.decode("utf-8", "replace")
     if "text/event-stream" in (content_type or ""):
         found = None
-        for event in re.split(r"\r?\n\r?\n", text):
-            data = "\n".join(line[5:].lstrip(" ") for line in event.splitlines() if line.startswith("data:"))
+        # a line of an event stream ends at CR LF, LF or CR only, not at the other characters `splitlines` takes
+        for event in re.sub(r"\r\n?", "\n", text).split("\n\n"):
+            data = "\n".join(line[5:].lstrip(" ") for line in event.split("\n") if line.startswith("data:"))
             if not data:
                 continue
             try:
@@ -576,7 +607,7 @@ def walk_pages(gateway, first_params, extra, pages=None):
 
 def fetch_pages(url, token):
     gateway = Gateway(url, token)
-    newer = {"_meta": {META_VERSION: NEWER_VERSION, META_CLIENT: CLIENT}}
+    newer = {"_meta": {META_VERSION: NEWER_VERSION, META_CLIENT: CLIENT, META_CAPABILITIES: {}}}
     extra = {"MCP-Protocol-Version": NEWER_VERSION, "Mcp-Method": "tools/list"}
     status, _headers, message = gateway.request("tools/list", dict(newer), extra)
     if message is not None and message.get("error") is None:

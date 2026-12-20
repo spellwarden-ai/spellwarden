@@ -234,6 +234,56 @@ def test_an_error_page_in_an_array_and_a_cursor_on_the_last_page_are_refused(pla
         assert code == 2 and not (tmp_path / label).exists()
 
 
+REFERENCE = "{{resolve:secretsmanager:prod/key:SecretString}}"
+
+
+@pytest.mark.parametrize("name", ["A___delete_" + REFERENCE, "A___read_" + REFERENCE, "A___delete_{{", "A___delete_{{{x"])
+def test_a_tool_name_cloudformation_would_replace_at_deploy_stops_the_run_whether_the_verb_rule_matches_it_or_not(planner, tmp_path, name):
+    code, _out, err = plan(planner, tmp_path, ["A___delete_one", name])
+    assert code == 2 and "two opening braces" in err and "rename the tool" in err and not (tmp_path / "out").exists()
+    plan(planner, tmp_path, ["A___delete_one"], out="first")
+    good = written(tmp_path / "first")
+    (tmp_path / "bad.json").write_text(json.dumps({**good, "denied": [name], "statements": [[name]]}), encoding="utf-8")
+    code, _out, err = plan(planner, tmp_path, ["A___delete_one"], "--previous", str(tmp_path / "bad.json"), out="second")
+    assert code == 2 and "two opening braces" in err and not (tmp_path / "second").exists()
+
+
+def test_a_name_with_single_braces_is_written_and_a_pack_name_and_version_never_form_a_reference(tmp_path):
+    module = load_planner(pack_with(name="{{{" + REFERENCE, version=REFERENCE))
+    assert plan(module, tmp_path, ["A___delete_{x}{y}"])[0] == 0
+    text = (tmp_path / "out" / "template.yaml").read_text(encoding="ascii")
+    assert "{{" not in text and "A___delete_{x}{y}" in text and "{ { { { {resolve:" in text and written(tmp_path / "out")["pack"] == "{{{" + REFERENCE
+
+
+def test_no_template_with_two_opening_braces_is_written_whatever_put_them_there(planner, tmp_path, monkeypatch):
+    monkeypatch.setattr(planner, "forbid_statement", lambda *_args: "forbid " + REFERENCE)
+    code, _out, err = plan(planner, tmp_path, ["A___delete_one"])
+    assert code == 2 and "Nothing was written" in err and not (tmp_path / "out").exists()
+
+
+def test_a_plan_is_never_written_over_unless_it_was_given_as_previous(planner, tmp_path):
+    held = tmp_path / "out" / "plan.json"
+    assert plan(planner, tmp_path, ["A___delete_x", "A___read"])[0] == 0
+    before = {path: path.read_bytes() for path in (tmp_path / "out").rglob("*") if path.is_file()}
+    code, _out, err = plan(planner, tmp_path, ["A___read"])
+    assert code == 2 and "already holds the plan" in err and "--previous" in err
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({**written(tmp_path / "out"), "denied": [], "statements": []}), encoding="utf-8")
+    assert plan(planner, tmp_path, ["A___read"], "--previous", str(other))[0] == 2
+    assert {path: path.read_bytes() for path in (tmp_path / "out").rglob("*") if path.is_file()} == before
+    copy = tmp_path / "copy.json"
+    copy.write_bytes(held.read_bytes())
+    assert plan(planner, tmp_path, ["A___read"], "--previous", str(copy))[0] == 0 and written(tmp_path / "out")["denied"] == ["A___delete_x"]
+    assert plan(planner, tmp_path, ["A___read"], "--previous", str(held))[0] == 0 and written(tmp_path / "out")["denied"] == ["A___delete_x"]
+
+
+def test_check_takes_an_empty_list_only_for_a_plan_that_read_no_tool_and_denies_none(planner, tmp_path):
+    tools_file(tmp_path / "empty.json", [])
+    for names, out, expected in (([], "none", 0), (["A___delete_x"], "some", 2), (["A___read"], "read", 2)):
+        assert plan(planner, tmp_path, names, "--allow-empty", out=out)[0] == 0
+        assert run(planner, "check", "--plan", str(tmp_path / out / "plan.json"), "--tools", str(tmp_path / "empty.json"), "--enforced")[0] == expected, out
+
+
 @pytest.mark.parametrize("form", [(), ("--one-per-tool",)], ids=["list", "one-per-tool"])
 def test_names_that_are_cedar_or_cloudformation_text_are_written_byte_for_byte_as_strings(planner, tmp_path, form):
     names = ['delete"); permit(principal, action, resource is AgentCore::Gateway); //', "a\\b___delete'#: ${AWS::AccountId} !Ref X", 'q"___drop',
