@@ -343,7 +343,7 @@ GIT_REPOSITORY_VARIABLES = (
 )
 
 
-def pytest_configure(config):
+def pytest_configure():
     for name in GIT_REPOSITORY_VARIABLES:
         os.environ.pop(name, None)
 
