@@ -73,23 +73,27 @@ def template(tmp_path):
     return json.loads((tmp_path / "out" / "template.yaml").read_text(encoding="ascii")), tmp_path / "out"
 
 
-def test_the_template_is_json_with_four_parameters_the_permit_under_a_condition_and_the_placeholder(template):
+def test_the_template_is_json_with_three_parameters_the_permit_under_a_condition_and_the_placeholder(template):
     document, folder = template
-    assert document["Parameters"]["ValidationMode"]["Default"] == "IGNORE_ALL_FINDINGS"
     assert document["Parameters"]["EnforcementMode"] == {"Type": "String", "Default": "ACTIVE", "AllowedValues": ["ACTIVE", "LOG_ONLY"]}
     assert document["Parameters"]["AllowEverythingElse"]["Default"] == "false"
     assert "covers every gateway the policy engine serves" in document["Parameters"]["AllowEverythingElse"]["Description"]
     assert document["Parameters"]["PolicyEngineId"]["AllowedPattern"] == r"^[A-Za-z][A-Za-z0-9_]*-[a-z0-9_]{10}$"
-    assert set(document["Parameters"]) == {"PolicyEngineId", "EnforcementMode", "ValidationMode", "AllowEverythingElse"}
+    assert set(document["Parameters"]) == {"PolicyEngineId", "EnforcementMode", "AllowEverythingElse"}
     assert document["Resources"]["SwAllowRest"]["Condition"] == "AllowEverythingElseOn"
     assert [k for k, v in document["Resources"].items() if "Condition" not in v and v["Type"] != "AWS::CloudFormation::WaitConditionHandle"]
     assert document["Resources"]["SpellwardenPlan"] == {"Type": "AWS::CloudFormation::WaitConditionHandle"}
-    assert set(document["Outputs"]) == {"PackVersion", "DeniedTools", "EnforcementMode", "Enforcing"}
+    assert set(document["Outputs"]) == {"Pack", "PackVersion", "DeniedTools", "EnforcementMode", "Enforcing"}
     assert document["Outputs"]["DeniedTools"]["Value"] == "18" and document["Outputs"]["PackVersion"]["Value"] == "1.0"
     [key] = [key for key in document["Resources"] if key.startswith("SwGw006P")]
     policy = document["Resources"][key]["Properties"]
-    assert policy["Definition"] == {"Cedar": {"Statement": (folder / "policies" / policy["Name"]).with_suffix(".cedar").read_text().rstrip("\n")}}
-    assert policy["Description"] == "Spellwarden Spellwarden Baseline for Agents: deny destructive tools (SW-GW-006)"
+    # AWS changes everything of a policy but its name and its engine in place, and refuses that once a tool it names is gone: so the mode is
+    # in the name, and nothing else of a policy can differ between two templates
+    [file] = (folder / "policies").iterdir()
+    assert policy["Name"] == {"Fn::If": ["LogOnly", file.stem + "L", file.stem]} and len(file.stem) == 47
+    assert policy["Definition"] == {"Cedar": {"Statement": file.read_text().rstrip("\n")}}
+    assert policy["Description"] == "Spellwarden: deny destructive tools (SW-GW-006)" and policy["ValidationMode"] == "IGNORE_ALL_FINDINGS"
+    assert set(policy) == {"Name", "Description", "PolicyEngineId", "EnforcementMode", "ValidationMode", "Definition"}
     text = (folder / "template.yaml").read_text(encoding="ascii")
     assert text == json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
 

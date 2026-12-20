@@ -85,16 +85,16 @@ def test_statements_are_packed_first_fit_in_sorted_order_under_the_size_aws_take
     assert len(texts) == len(document["statements"])
     sizes = [planner.policy_size(ARN, group) for group in document["statements"]]
     assert max(sizes) <= 9500 < min(sizes[:-1]) + planner.action_size(names[0])
-    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9a-f]{{12}}", name) and len(name) <= 48 for name in texts)
-    assert all(name.endswith("P" + hashlib.sha256(text.rstrip("\n").encode()).hexdigest()[:12]) for name, text in texts.items())
+    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9a-f]{{23}}", name) and len(name) <= 48 for name in texts)
+    assert all(name.endswith("P" + hashlib.sha256(text.rstrip("\n").encode()).hexdigest()[:23]) for name, text in texts.items())
     assert all(text.startswith("forbid(principal, action in [AgentCore::Action::") for text in texts.values())
 
 
-def test_one_per_tool_writes_one_action_per_policy(planner, tmp_path):
-    plan(planner, tmp_path, MIXED_NAMES, "--one-per-tool")
-    texts = policies(tmp_path / "out")
-    assert len(texts) == len(MIXED_DENIED) and all(" action == AgentCore::Action::" in text for text in texts.values())
-    assert all(re.fullmatch(rf"SwGw006{GATEWAY_HASH}P[0-9a-f]{{12}}", name) for name in texts)
+def test_a_policy_of_one_tool_names_it_with_equals_and_one_of_more_with_a_list(planner, tmp_path):
+    plan(planner, tmp_path, ["A___delete_one"], out="one")
+    plan(planner, tmp_path, ["A___delete_one", "A___delete_two"], out="two")
+    [one], [two] = policies(tmp_path / "one").values(), policies(tmp_path / "two").values()
+    assert ' action == AgentCore::Action::"A___delete_one"' in one and ' action in [AgentCore::Action::"A___delete_one", ' in two
 
 
 def test_two_gateways_give_disjoint_names_one_gateway_the_same_and_a_plan_of_another_is_refused(planner, tmp_path):
@@ -115,7 +115,7 @@ def test_previous_denials_are_kept_when_the_new_list_omits_them_and_the_plan_rec
                             "--accept-removed", out="second")
     document = written(tmp_path / "second")
     assert code == 0 and document["denied"] == ["A___delete_one", "B___drop_two", "C___purge_three"]
-    assert "Nothing is denied yet" not in out and "What the last one denies stays denied" in out
+    assert "Nothing is denied yet" not in out and "its denials stay in force until you deploy this template" in out
     assert document["tools_seen"] == ["A___read", "C___purge_three"] and document["tools_read"] == 2
     assert document["tools_sha256"] == hashlib.sha256(json.dumps(["A___read", "C___purge_three"], separators=(",", ":")).encode()).hexdigest()
     assert document["accepted_removed"] == [] and document["schema"] == 1 and document["built"] == "2026-12-20T10:00:00Z"
@@ -293,11 +293,10 @@ def test_check_takes_an_empty_list_only_for_a_plan_that_read_no_tool_and_denies_
         assert run(planner, "check", "--plan", str(tmp_path / out / "plan.json"), "--tools", str(tmp_path / "empty.json"), "--enforced")[0] == expected, out
 
 
-@pytest.mark.parametrize("form", [(), ("--one-per-tool",)], ids=["list", "one-per-tool"])
-def test_names_that_are_cedar_or_cloudformation_text_are_written_byte_for_byte_as_strings(planner, tmp_path, form):
+def test_names_that_are_cedar_or_cloudformation_text_are_written_byte_for_byte_as_strings(planner, tmp_path):
     names = ['delete"); permit(principal, action, resource is AgentCore::Gateway); //', "a\\b___delete'#: ${AWS::AccountId} !Ref X", 'q"___drop',
              "T___delete_" + "p" * 1013, "T___purge_" + "~" * 1014]
-    assert plan(planner, tmp_path, names, *form)[0] == 0
+    assert plan(planner, tmp_path, names)[0] == 0
     document = written(tmp_path / "out")
     assert document["denied"] == sorted(names) and sorted(len(n) for n in names)[-2:] == [1024, 1024]
     texts = policies(tmp_path / "out")
@@ -406,10 +405,12 @@ def test_sw_gw_006_off_with_a_previous_plan_that_denies_stops_unless_lift_all(tm
     assert written(tmp_path / "third")["lift_all"] is True and written(tmp_path / "third")["denied"] == []
 
 
-def test_a_gateway_with_more_denials_than_one_engine_holds_is_refused_naming_the_quota(planner, tmp_path):
-    names = [f"T___delete_{n}" for n in range(1001)]
-    code, _out, err = plan(planner, tmp_path, names, "--one-per-tool")
-    assert code == 2 and "1000 policies or 190000 bytes" in err and not (tmp_path / "out").exists()
+def in_policies_of_one(tmp_path, count):
+    """The plan of a gateway whose tools came one at a time: a statement for each."""
+    names = [f"T___delete_{n:03d}" for n in range(count)]
+    document = {**written(tmp_path / "start"), "denied": names, "tools_seen": names, "statements": [[name] for name in names]}
+    (tmp_path / "many.json").write_text(json.dumps(document), encoding="utf-8")
+    return names, str(tmp_path / "many.json")
 
 
 def test_a_list_with_far_too_many_denials_is_refused_before_they_are_packed(planner, tmp_path, monkeypatch):
@@ -419,22 +420,74 @@ def test_a_list_with_far_too_many_denials_is_refused_before_they_are_packed(plan
 
 
 def test_the_template_never_holds_more_than_500_resources_and_a_large_one_is_said_to_need_a_bucket(planner, tmp_path):
-    code, out, _err = plan(planner, tmp_path, [f"T___delete_{n}" for n in range(498)], "--one-per-tool", out="most")
+    plan(planner, tmp_path, ["A___read"], out="start")
+    names, many = in_policies_of_one(tmp_path, 498)
+    code, out, _err = plan(planner, tmp_path, names, "--previous", many, out="most")
     size = (tmp_path / "most" / "template.yaml").stat().st_size
     assert code == 0 and size > 51200 and f"The template is {size} bytes" in out and "--s3-bucket" in out
     assert len(json.loads((tmp_path / "most" / "template.yaml").read_text(encoding="ascii"))["Resources"]) == 500
-    code, _out, err = plan(planner, tmp_path, [f"T___delete_{n}" for n in range(499)], "--one-per-tool", out="over")
+    code, _out, err = plan(planner, tmp_path, [*names, "T___delete_new"], "--previous", many, out="over")
     assert code == 2 and "499 policies are more than one CloudFormation template holds" in err and not (tmp_path / "over").exists()
+    assert "run `plan` with --first-plan and another --out" in err and plan(planner, tmp_path, [*names, "T___delete_new"], out="afresh")[0] == 0
     assert "--s3-bucket" not in plan(planner, tmp_path, MIXED_NAMES)[1]
 
 
 def test_a_second_plan_removes_the_policy_files_it_no_longer_writes(planner, tmp_path):
-    plan(planner, tmp_path, ["A___delete_one", "A___delete_two"], "--one-per-tool")
+    plan(planner, tmp_path, ["A___delete_one"])
+    plan(planner, tmp_path, ["A___delete_one", "A___delete_two"], "--previous", str(tmp_path / "out" / "plan.json"))
     before = policies(tmp_path / "out")
     assert len(before) == 2
-    plan(planner, tmp_path, ["A___delete_two"], "--previous", str(tmp_path / "out" / "plan.json"), "--forget", "A___delete_one", "--one-per-tool", "--accept-removed")
+    plan(planner, tmp_path, ["A___delete_two"], "--previous", str(tmp_path / "out" / "plan.json"), "--forget", "A___delete_one")
     [(name, text)] = policies(tmp_path / "out").items()
     assert name in before and before[name] == text and "A___delete_two" in text and written(tmp_path / "out")["statements"] == [["A___delete_two"]]
+
+
+def test_old_and_new_policies_that_do_not_fit_a_gateway_together_are_said(planner, tmp_path):
+    names = [f"Target___delete_{n:04d}" for n in range(1240)]
+    code, out, _err = plan(planner, tmp_path, names, out="first")
+    first = written(tmp_path / "first")
+    assert code == 0 and "side by side" not in out and len(first["statements"]) > 15
+    lifted = [flag for group in first["statements"] for flag in ("--forget", group[0])]
+    code, out, _err = plan(planner, tmp_path, [], "--allow-empty", "--previous", str(tmp_path / "first" / "plan.json"), *lifted, out="many")
+    assert code == 0 and "Old and new policies exist side by side" in out and "Lift fewer tools at a time" in out
+    code, out, _err = plan(planner, tmp_path, [], "--allow-empty", "--previous", str(tmp_path / "first" / "plan.json"), *lifted[:2], out="one")
+    assert code == 0 and "side by side" not in out
+
+
+def test_a_statement_too_large_for_aws_in_a_plan_changed_by_hand_is_packed_afresh(planner, tmp_path):
+    names = [f"Target___delete_item_{n:04d}" for n in range(200)]
+    plan(planner, tmp_path, names, out="first")
+    (tmp_path / "hand.json").write_text(json.dumps({**written(tmp_path / "first"), "statements": [names]}), encoding="utf-8")
+    assert plan(planner, tmp_path, names, "--previous", str(tmp_path / "hand.json"), out="second")[0] == 0
+    assert written(tmp_path / "second")["statements"] == written(tmp_path / "first")["statements"]
+
+
+def test_a_damaged_plan_is_refused_with_a_way_out_the_planner_takes(planner, tmp_path):
+    (tmp_path / "bad.json").write_text("{}", encoding="utf-8")
+    code, _out, err = plan(planner, tmp_path, ["A___delete_one"], "--previous", str(tmp_path / "bad.json"))
+    assert code == 2 and "Restore the last good plan.json" in err and "--first-plan and another --out" in err and "without --previous" not in err
+
+
+def test_the_pack_name_and_version_change_no_policy(tmp_path):
+    for name, version in (("first", "1.0"), ("second", "2.0")):
+        module = load_planner()
+        module.PACK, module.VERSION = name, version
+        plan(module, tmp_path, ["A___delete_one"], out=name)
+    first, second = (json.loads((tmp_path / name / "template.yaml").read_text(encoding="ascii")) for name in ("first", "second"))
+    assert first["Resources"] == second["Resources"]
+    assert [d["Outputs"]["Pack"]["Value"] for d in (first, second)] == ["first", "second"]
+
+
+def test_a_link_left_in_the_output_folder_is_never_written_through(planner, tmp_path):
+    assert plan(planner, tmp_path, ["A___delete_x"])[0] == 0
+    (tmp_path / "kept.txt").write_text("kept", encoding="utf-8")
+    try:
+        (tmp_path / "out" / "plan.json.new").symlink_to(tmp_path / "kept.txt")
+    except OSError:
+        pytest.skip("this system makes no symbolic link")
+    assert plan(planner, tmp_path, ["A___delete_x", "A___delete_y"], "--previous", str(tmp_path / "out" / "plan.json"))[0] == 0
+    assert (tmp_path / "kept.txt").read_text(encoding="utf-8") == "kept" and (tmp_path / "out" / "plan.json.new").is_symlink()
+    assert not [path for path in (tmp_path / "out").rglob("*.new") if path.name != "plan.json.new"]
 
 
 def test_a_plan_needs_the_last_one_or_the_word_that_there_is_none(planner, tmp_path):
@@ -458,7 +511,7 @@ def test_a_write_that_fails_leaves_the_last_plan_whole_and_no_half_written_file(
     real = open
 
     def full(path, *args, **kwargs):
-        if str(path).endswith("plan.json.new"):
+        if "plan.json." in str(path):
             raise OSError(28, "No space left on device")
         return real(path, *args, **kwargs)
 
@@ -503,3 +556,9 @@ def test_a_policy_holds_no_more_tools_than_agentcore_policy_took_on_20_december_
     assert planner.STATEMENT_LIMIT < taken < refused and planner.TOTAL_LIMIT < 19 * planner.policy_size(arn, names[:68])
     assert plan(planner, tmp_path, names, arn=arn)[0] == 0
     assert [len(group) for group in written(tmp_path / "out")["statements"]] == [63, 63, 63, 63, 48]
+
+
+def test_two_policies_with_one_name_are_refused_and_nothing_is_written(planner, tmp_path, monkeypatch):
+    monkeypatch.setattr(planner, "policy_key", lambda _statement: "P0")
+    code, _out, err = plan(planner, tmp_path, [f"T___delete_{n:03d}" for n in range(100)])
+    assert code == 2 and "Two policies of this plan would carry one name" in err and not (tmp_path / "out").exists()

@@ -16,6 +16,7 @@ of that list; `check` compares a plan with a list. Exit codes: 0 done, 1 `check`
 2 an input it could not read or a limit it reached (the message names the file, the limit and the way out).
 """
 import argparse
+import binascii
 import datetime
 import hashlib
 import http.client
@@ -41,7 +42,6 @@ MAX_TOOLS = 100000
 MAX_NAME = 1024
 STATEMENT_LIMIT = 9500  # of policy_size: AWS took a policy of 10,388 and refused one of 10,535 (20 December 2026)
 ACTION_SIZE = 123
-DESCRIPTION_LIMIT = 4096
 MAX_POLICIES = 1000
 TOTAL_LIMIT = 190000  # of policy_size over a gateway's policies: AWS took 191,786 and refused 201,880, its 200 KB
 MAX_STACK_POLICIES = 498  # CloudFormation takes 500 resources in a template: these, the placeholder and the permit
@@ -61,7 +61,10 @@ META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 CLIENT = {"name": "spellwarden-agentcore-planner", "version": "1"}
 NOT_YET = ("Nothing is denied yet. Deploy the template, then set the policy engine's mode on the gateway to ENFORCE "
            "(README steps 4 to 6).")
-NOT_DEPLOYED = "This plan is not deployed. What the last one denies stays denied; deploy this template to change it (README step 5)."
+NOT_DEPLOYED = ("This plan is not deployed yet. If the last plan is deployed and enforced, its denials stay in force until you deploy this "
+                "template (README step 5).")
+RESTORE = ("Restore the last good plan.json. If there is none, read the list with no policy engine attached and run `plan` with --first-plan "
+           "and another --out.")
 COMPARED = "This compares the plan with the list you gave. It does not read your AWS account."
 
 
@@ -207,8 +210,10 @@ def stack_name(arn):
 def policy_key(statement):
     """The part of a policy's names that comes from its text: a policy is never changed in place. AWS refuses any change to a policy
     that names a tool the gateway no longer has, and then cannot undo the failed change either, which leaves the stack stuck (seen on
-    20 December 2026). Another text is another policy: CloudFormation creates it first and deletes the old one only after that."""
-    return "P" + hashlib.sha256(statement.encode("ascii")).hexdigest()[:12]
+    20 December 2026). Another text is another policy: CloudFormation creates it first and deletes the old one only after that. 23
+    digits are what AWS's 48 characters for a name leave beside the enforcement mode; tool names come from the servers behind the
+    gateway, so two texts with one key are refused (plan_command) and never written."""
+    return "P" + hashlib.sha256(statement.encode("ascii")).hexdigest()[:23]
 
 
 def policy_name(arn, statement):
@@ -224,9 +229,9 @@ def cedar_string(text):
 
 
 def forbid_statement(arn, actions):
-    """The documented list form, or `action ==` for one action when `actions` is a single one given as a one-item tuple."""
+    """The documented list form, or `action ==` for a single action."""
     target = "AgentCore::Action::"
-    if isinstance(actions, tuple):
+    if len(actions) == 1:
         scope = "action == " + target + cedar_string(actions[0])
     else:
         scope = "action in [" + ", ".join(target + cedar_string(action) for action in actions) + "]"
@@ -250,8 +255,10 @@ def too_large(denials, policies, size):
 
 def pack_statements(arn, denied, previous):
     """Statements (lists of actions): one of the previous plan stays as it was, less the actions lifted from it; the actions no
-    statement holds go into new ones in sorted order, never into one that may name a tool the gateway no longer has."""
-    statements = [group for group in (sorted(action for action in group if action in denied) for group in previous) if group]
+    statement holds go into new ones in sorted order, never into one that may name a tool the gateway no longer has. A statement AWS
+    cannot have taken, which only a plan changed by hand holds, is packed afresh."""
+    statements = [group for group in (sorted(action for action in group if action in denied) for group in previous)
+                  if group and policy_size(arn, group) <= STATEMENT_LIMIT]
     placed = set(action for group in statements for action in group)
     size = None
     for action in sorted(denied - placed):
@@ -268,7 +275,7 @@ def load_plan(path, arn):
     plan = read_json(path, "The plan")
     where = "The plan " + shown(path)
     if not isinstance(plan, dict) or plan.get("schema") != SCHEMA:
-        raise Refusal("%s is not a plan of this planner. Run `plan` again without --previous." % where)
+        raise Refusal("%s is not a plan of this planner. %s" % (where, RESTORE))
     plan_arn = plan.get("gateway_arn")
     if not isinstance(plan_arn, str) or ARN.fullmatch(plan_arn) is None:
         raise Refusal("%s holds a gateway_arn that is not a gateway ARN: %s." % (where, shown(plan_arn)))
@@ -276,18 +283,18 @@ def load_plan(path, arn):
         raise Refusal("%s is for the gateway %s, and this run is for %s. Use the plan of the same gateway." % (where, shown(plan_arn), shown(arn)))
     for key in ("denied", "tools_seen", "statements"):
         if key not in plan:
-            raise Refusal("%s has no %s, so it is not a plan this planner wrote. Run `plan` again without --previous." % (where, key))
+            raise Refusal("%s has no %s, so it is not a plan this planner wrote. %s" % (where, key, RESTORE))
     denied = check_names(plan["denied"], where)
     seen = check_names(plan["tools_seen"], where)
     forgotten = check_names(plan.get("forgotten", []), where)
     removed = check_names(plan.get("accepted_removed", []), where)
     groups = plan["statements"]
     if not isinstance(groups, list) or any(not isinstance(group, list) for group in groups):
-        raise Refusal("%s holds statements that are not a list of lists. Run `plan` again without --previous." % where)
+        raise Refusal("%s holds statements that are not a list of lists. %s" % (where, RESTORE))
     flat = [check_name(action, where) for group in groups for action in group]
     if sorted(flat) != sorted(denied) or len(set(flat)) != len(flat):
         raise Refusal("%s holds statements that do not hold exactly the actions of denied, each once. A plan file is never "
-                      "edited by hand; run `plan` again without --previous." % where)
+                      "edited by hand. %s" % (where, RESTORE))
     return {"arn": plan_arn, "denied": set(denied), "seen": set(seen), "statements": groups, "forgotten": set(forgotten),
             "removed": set(removed), "allow_empty": plan.get("allow_empty") is True}
 
@@ -302,21 +309,21 @@ def describe_lost(lost):
     return "%d tools: %s" % (len(lost), ", ".join(shown(name, 120) for name in lost[:20]) + (", ..." if len(lost) > 20 else ""))
 
 
-def template_document(arn, groups, one_per_tool):
+def template_document(arn, groups):
     """The CloudFormation template, as data: one policy per statement and, under a condition, the permit."""
     resources = {"SpellwardenPlan": {"Type": "AWS::CloudFormation::WaitConditionHandle"}}
-    description = ("Spellwarden %s: deny destructive tools (SW-GW-006)" % plain(PACK))[:DESCRIPTION_LIMIT]
     denied = 0
     for group in groups:
         denied += len(group)
-        statement = forbid_statement(arn, tuple(group) if one_per_tool else group)
+        statement = forbid_statement(arn, group)
         resources["SwGw006" + policy_key(statement)] = {"Type": "AWS::BedrockAgentCore::Policy", "Properties": {
-            "Name": policy_name(arn, statement), "Description": description, "PolicyEngineId": {"Ref": "PolicyEngineId"},
-            "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": {"Ref": "ValidationMode"},
+            "Name": {"Fn::If": ["LogOnly", policy_name(arn, statement) + "L", policy_name(arn, statement)]},
+            "Description": "Spellwarden: deny destructive tools (SW-GW-006)", "PolicyEngineId": {"Ref": "PolicyEngineId"},
+            "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": "IGNORE_ALL_FINDINGS",
             "Definition": {"Cedar": {"Statement": statement}}}}
     resources["SwAllowRest"] = {"Type": "AWS::BedrockAgentCore::Policy", "Condition": "AllowEverythingElseOn", "Properties": {
         "Name": permit_name(arn), "Description": "Spellwarden: allow every other tool call", "PolicyEngineId": {"Ref": "PolicyEngineId"},
-        "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": {"Ref": "ValidationMode"},
+        "EnforcementMode": {"Ref": "EnforcementMode"}, "ValidationMode": "IGNORE_ALL_FINDINGS",
         "Definition": {"Cedar": {"Statement": "permit(principal, action, resource is AgentCore::Gateway);"}}}}
     return {
         "AWSTemplateFormatVersion": "2010-09-09",
@@ -324,8 +331,6 @@ def template_document(arn, groups, one_per_tool):
         "Parameters": {
             "PolicyEngineId": {"Type": "String", "AllowedPattern": ENGINE_ID},
             "EnforcementMode": {"Type": "String", "Default": "ACTIVE", "AllowedValues": ["ACTIVE", "LOG_ONLY"]},
-            "ValidationMode": {"Type": "String", "Default": "IGNORE_ALL_FINDINGS",
-                               "AllowedValues": ["IGNORE_ALL_FINDINGS", "FAIL_ON_ANY_FINDINGS"]},
             "AllowEverythingElse": {"Type": "String", "Default": "false", "AllowedValues": ["false", "true"], "Description": (
                 "Off by default, because a permit for everything widens what your own permit policies allow. It covers every gateway "
                 "the policy engine serves. Set it to true, in one stack only, when the engine holds no permit policy.")},
@@ -334,6 +339,7 @@ def template_document(arn, groups, one_per_tool):
                        "LogOnly": {"Fn::Equals": [{"Ref": "EnforcementMode"}, "LOG_ONLY"]}},
         "Resources": resources,
         "Outputs": {
+            "Pack": {"Value": plain(PACK)[:1000]},
             "PackVersion": {"Value": plain(VERSION)},
             "DeniedTools": {"Value": str(denied)},
             "EnforcementMode": {"Value": {"Ref": "EnforcementMode"}},
@@ -366,15 +372,16 @@ def keep_last_plan(out, previous):
 
 def write_files(files):
     """Write every `(path, text)` beside its place first and move them there when all are written, so a full disk leaves the last
-    plan as it was."""
+    plan as it was. The first files are new ones under a random name: no file or link of the folder is written through."""
+    suffix = ".%s.new" % binascii.hexlify(os.urandom(8)).decode("ascii")
     made = []
     try:
         for path, text in files:
-            made.append(path + ".new")
-            with open(path + ".new", "w", encoding="ascii", newline="\n") as handle:
+            with open(path + suffix, "x", encoding="ascii", newline="\n") as handle:
+                made.append(path + suffix)
                 handle.write(text)
         for path, _text in files:
-            os.replace(path + ".new", path)
+            os.replace(path + suffix, path)
     finally:
         for path in made:
             if os.path.lexists(path):
@@ -424,16 +431,23 @@ def plan_command(args):
         if least > TOTAL_LIMIT:  # before the packing, whose time grows with the square of the number of denials
             raise Refusal(too_large(len(denied), "at least 1 policy", least))
         last = previous["statements"] if previous else []
-        groups = [[action] for action in denied] if args.one_per_tool else pack_statements(arn, denied_set, last)
+        groups = pack_statements(arn, denied_set, last)
         forgotten = sorted(forgotten_set)
-    texts = [forbid_statement(arn, tuple(group) if args.one_per_tool else group) for group in groups]
+    texts = [forbid_statement(arn, group) for group in groups]
+    if len(set(policy_key(text) for text in texts)) != len(texts):
+        raise Refusal("Two policies of this plan would carry one name, so one of them would be lost. Nothing was written.")
     size = sum(policy_size(arn, group) for group in groups)
     if len(texts) > MAX_POLICIES or size > TOTAL_LIMIT:
         raise Refusal(too_large(len(denied), "%d policies" % len(texts), size))
     if len(texts) > MAX_STACK_POLICIES:
-        raise Refusal("%d policies are more than one CloudFormation template holds beside the two resources every plan has (%d). Run "
-                      "`plan` again without --one-per-tool, with --first-plan and a list read with no policy engine attached if many small changes "
-                      "added up, or split the gateway's targets across gateways." % (len(texts), MAX_STACK_POLICIES))
+        raise Refusal("%d policies are more than one CloudFormation template holds beside the two resources every plan has (%d). Many "
+                      "small changes added up: read the list with no policy engine attached and run `plan` with --first-plan and another "
+                      "--out, which packs the denials afresh." % (len(texts), MAX_STACK_POLICIES))
+    replaced = sum(policy_size(arn, group) for group in (previous["statements"] if previous else []) if sorted(group) not in groups)
+    if size + replaced > TOTAL_LIMIT:
+        notes.append("Old and new policies exist side by side while this is deployed: %d bytes as AWS counts them, over the %d one gateway "
+                     "takes. AWS may refuse the deploy and take it back, and the denials you had stay. Lift fewer tools at a time." % (
+                         size + replaced, TOTAL_LIMIT))
     plan = {
         "schema": SCHEMA, "pack": PACK, "version": VERSION, "built": BUILT, "gateway_arn": arn, "stack_name": stack_name(arn),
         "denied": denied, "tools_seen": sorted(set(names)),
@@ -443,7 +457,7 @@ def plan_command(args):
         "planned_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     out = args.out
-    template = dump(template_document(arn, groups, args.one_per_tool))
+    template = dump(template_document(arn, groups))
     if DYNAMIC in template:
         raise Refusal("The template would hold two opening braces, which CloudFormation replaces with a value of your account. Nothing was written.")
     keep_last_plan(out, args.previous)
@@ -453,7 +467,7 @@ def plan_command(args):
         write_files([(os.path.join(out, "policies", file_name), text) for file_name, text in wanted.items()]
                     + [(os.path.join(out, "template.yaml"), template), (os.path.join(out, "plan.json"), dump(plan))])
         for stale in os.listdir(os.path.join(out, "policies")):
-            if re.fullmatch(r"SwGw006[0-9a-f]{16}P[0-9a-f]{12}\.cedar", stale) and stale not in wanted:
+            if re.fullmatch(r"SwGw006[0-9a-f]{16}P[0-9a-f]{23}\.cedar", stale) and stale not in wanted:
                 os.remove(os.path.join(out, "policies", stale))
     except OSError as error:
         raise Refusal("The output folder %s could not be written: %s." % (shown(out), shown(error.strerror or error)))
@@ -610,11 +624,12 @@ class Gateway(object):
 
     def post(self, payload, extra, expect_answer=True):
         """`(status, headers, message)`. An HTTP error comes back as `(status, headers, None)` for the caller to judge."""
-        if time.monotonic() - self.started > FETCH_SECONDS:
+        left = FETCH_SECONDS - (time.monotonic() - self.started)
+        if left <= 0:
             raise Refusal("The gateway's list was not read to its end within %d seconds. Save the tools/list answers with your own "
                           "client, or split the gateway's targets across gateways." % FETCH_SECONDS)
         self.counter += 1
-        return within(REQUEST_SECONDS, lambda: self.send(payload, extra, expect_answer))
+        return within(min(REQUEST_SECONDS, left), lambda: self.send(payload, extra, expect_answer))
 
     def send(self, payload, extra, expect_answer):
         body = json.dumps(payload).encode("utf-8")
@@ -739,7 +754,6 @@ def parser():
     plan.add_argument("--previous")
     plan.add_argument("--first-plan", action="store_true")
     plan.add_argument("--out", default="spellwarden-agentcore-out")
-    plan.add_argument("--one-per-tool", action="store_true")
     plan.add_argument("--allow-empty", action="store_true")
     plan.add_argument("--accept-removed", action="store_true")
     plan.add_argument("--forget", action="append")

@@ -62,19 +62,21 @@ INSTALL = [
     "so the stacks of two gateways never replace each other. A later plan adds policies and removes old ones, and never changes one in place: if AWS refuses a new policy, CloudFormation takes the deploy back and the denials you had stay. If the policy engine is new and holds no policy that permits calls, "
     "add `AllowEverythingElse=true`, or every tool call is denied. If the engine already has permit policies, leave it out: a "
     "permit for everything would widen what your own permits allow. The permit covers every gateway the policy engine serves, so "
-    "add it in one stack only. ValidationMode is IGNORE_ALL_FINDINGS because AWS's strict mode reports every policy that always "
-    "denies or always allows, and these do; AWS still checks that each tool exists.",
+    "add it in one stack only. The template sets AWS's ValidationMode to IGNORE_ALL_FINDINGS because the strict mode refuses every "
+    "policy that always denies or always allows, and these do; AWS still checks that each tool exists.",
     "Set the policy engine's mode on the gateway to ENFORCE. Until you do, nothing in this export is enforced. If the engine already "
     "enforces other policies and you want to watch these first, deploy with `EnforcementMode=LOG_ONLY` and read the "
     "LogOnlyDecisionFlips metric; policies in that mode block nothing, so deploy again with `EnforcementMode=ACTIVE` when you have "
-    "seen enough. The stack's outputs say which mode it is in.",
+    "seen enough. CloudFormation then replaces each policy; if AWS refuses one because an action is not defined, the policies you had "
+    "stay and step 7 says what to do. A gateway with more than about 600 denied tools has no room for both sets: delete the stack "
+    "first, which lifts no denial, because its policies blocked nothing. The stack's outputs say which mode it is in.",
     "After every change to the gateway's targets, and on a schedule, read the tool list again and run `check --enforced`; run `plan` "
     "and deploy again when it fails. With --enforced it also fails when a tool the plan denies is back in the list. That is what you "
     "see when someone set the gateway's mode to LOG_ONLY or took the policy engine off, and at AWS the permission to update a "
     "gateway is enough to do both. If a deploy fails because an action is not defined, find out why before you lift anything: the "
     "policy engine may not be attached to this gateway, or the tool may be gone. Only when the tool or its whole target was "
-    "removed, run `plan` again with `--previous plan.json --forget <action>` or `--forget-target <target name>`. The old policies keep "
-    "denying a removed tool without harm, so this is needed only when you lift one tool and others of its policy are gone too.",
+    "removed, run `plan` again with `--previous plan.json --forget <action>` or `--forget-target <target name>`. The policies "
+    "you have keep denying a removed tool without harm, so this is needed only when a deploy fails.",
 ]
 LIMITS_OFF = "Nothing is enforced: SW-GW-006 is off in this pack."
 LIMITS = [
