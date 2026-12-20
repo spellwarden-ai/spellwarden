@@ -35,8 +35,10 @@ def found(result) -> list[Finding]:
 
 
 def without_the_unit(monkeypatch) -> None:
-    """The scan with the unit's one call replaced by nothing: 1.39.0's reading."""
+    """The scan with the unit's one call replaced by nothing: 1.39.0's reading. The unit of 1.41.0 (`skl_009_plain`) runs after this
+    one and reads the lines this one reads, so its call is taken away too."""
     monkeypatch.setattr(scan, "join_quoted_scoped", lambda retained, truncated, *_a, **_k: (retained, truncated))
+    monkeypatch.setattr(scan, "join_plain_spellings", lambda retained, truncated, *_a, **_k: (retained, truncated))
 
 
 def lines_of(text: str, **options) -> list[int]:
@@ -74,10 +76,11 @@ def test_t19_a_line_1_39_0_reported_gives_exactly_its_finding(line, monkeypatch)
     assert len(now) == 1 and now == before and now[0].fingerprint == before[0].fingerprint
 
 
-def test_t19_a_mismatched_quote_is_reported_and_the_six_other_lines_of_1_39_0_are_not():
+def test_t19_a_mismatched_quote_is_reported_and_the_five_other_lines_of_1_39_0_are_not():
+    # 1.41.0: `npm install "alias@npm:@scope/pkg"` is no longer one of them, an alias with no version is reported now
     assert lines_of('npm install "@a/b\'') == [1]
     for line in ('npm install "@scope/pkg.tgz"', 'npm install "@"', "npm install '@scope'", 'npm install "@scope/"',
-                 'npm install "@scope/pkg@latest"', 'npm install "alias@npm:@scope/pkg"'):
+                 'npm install "@scope/pkg@latest"'):
         assert lines_of(line) == [], line
 
 
@@ -261,7 +264,9 @@ def test_t19d_nothing_else_calls_the_unit():
     root = pathlib.Path(scan.__file__).resolve().parents[1]
     users = sorted(path.relative_to(root).as_posix() for path in root.rglob("*.py")
                    if "skl_009_quoted" in path.read_text(encoding="utf-8") and path.name != "skl_009_quoted.py")
-    assert users == ["spellwarden_scan/scan.py"]
+    # 1.41.0: the unit of `skl_009_plain` reads the same commands and reuses this unit's quote characters and its list of installed
+    # packages, so its module names this one; nothing else does
+    assert users == ["spellwarden_scan/rules/skl_009_plain.py", "spellwarden_scan/scan.py"]
 
 
 # --- T-19h: only Spellwarden's own rule ---------------------------------------------------------------------------------------------

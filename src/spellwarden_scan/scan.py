@@ -32,6 +32,7 @@ from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
 from spellwarden_scan.osv import unusable as osv_unusable
 from spellwarden_scan.rules.config import AgentConfig
+from spellwarden_scan.rules.skl_009_plain import plain_findings
 from spellwarden_scan.rules.skl_009_quoted import RULE_ID as QUOTED_RULE_ID
 from spellwarden_scan.rules.skl_009_quoted import quoted_findings
 from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
@@ -241,7 +242,8 @@ def recorded(rule: Rule, positions: set[tuple[str, int | None]]) -> Rule:
 
 def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
                        max_findings: int, max_per_rule: int, time_meter: Meter | None,
-                       reported: Collection[tuple[str, int | None]] = ()) -> tuple[list[Finding], int]:
+                       reported: Collection[tuple[str, int | None]] = (),
+                       gave: set[tuple[str, int | None]] | None = None) -> tuple[list[Finding], int]:
     """1.40.0: the one call of the SW-SKL-009 unit for a quoted scoped npm name (`rules.skl_009_quoted`), after `run_rules` and
     before the exit steps. Its findings join `retained` only while the result holds fewer findings of the rule than `max_per_rule`
     and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, so it never
@@ -249,13 +251,42 @@ def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package
     reading note reaches the finding as it reaches the rule's others. The result is sorted again; the clock is read before the
     unit and ticked by the lines it reads. A finding of the older reading that a cap left out is already counted by `run_rules`:
     `reported` holds the `(path, line)` of every finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are
-    the unit's `older` too, so a line is counted once, as without the unit."""
+    the unit's `older` too, so a line is counted once, as without the unit. `gave` (1.41.0) is a set that receives the
+    `(path, line)` of every finding the unit gives, kept or left out, for the unit that runs after it (`join_plain_spellings`)."""
     if time_meter is not None:
         time_meter.check()
     older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
     older |= frozenset(reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: quoted_findings(subject, older, tick)), notes)
+    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    for finding in unit.detect(package):
+        if gave is not None:
+            gave.add((finding.location.path, finding.location.line))
+        if kept >= max_per_rule or len(retained) >= max_findings:
+            truncated += 1
+            continue
+        retained.append(finding)
+        kept += 1
+    retained.sort(key=_sort_key)
+    return retained, truncated
+
+
+def join_plain_spellings(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
+                         max_findings: int, max_per_rule: int, time_meter: Meter | None,
+                         reported: Collection[tuple[str, int | None]] = ()) -> tuple[list[Finding], int]:
+    """1.41.0: the one call of the SW-SKL-009 unit for plain npm spellings (`rules.skl_009_plain`), after `join_quoted_scoped` and
+    before the exit steps, joined exactly as that unit is: only while the result holds fewer findings of the rule than
+    `max_per_rule` and fewer in all than `max_findings`, any other counted in `truncated`, the clock read before the unit and
+    ticked by the lines it reads, a reading note reaching the finding as it reaches the rule's others. `reported` holds the
+    `(path, line)` of every finding the older reading and the unit of 1.40.0 gave, kept or left out, and those lines (and the
+    SW-SKL-009 findings of `retained`) are the unit's `older`, so a line is counted once, as without the unit."""
+    if time_meter is not None:
+        time_meter.check()
+    older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    older |= frozenset(reported)
+    tick = time_meter.tick if time_meter is not None else None
+    unit = noted(dataclasses.replace(rule, detect=lambda subject: plain_findings(subject, older, tick)), notes)
     kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
     for finding in unit.detect(package):
         if kept >= max_per_rule or len(retained) >= max_findings:
@@ -397,9 +428,13 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         raise _outer_limit(exc, package.member_units) from None
     if quoted_rule is not None:
         try:
+            quoted_gave: set[tuple[str, int | None]] = set()
             retained, truncated = join_quoted_scoped(retained, truncated, package, quoted_rule, first_notes,
                                                      max_findings=max_findings, max_per_rule=max_per_rule, time_meter=time_meter,
-                                                     reported=reported)
+                                                     reported=reported, gave=quoted_gave)
+            retained, truncated = join_plain_spellings(retained, truncated, package, quoted_rule, first_notes,
+                                                       max_findings=max_findings, max_per_rule=max_per_rule,
+                                                       time_meter=time_meter, reported=reported | quoted_gave)
         except TimeLimit as exc:
             raise _outer_limit(exc, package.member_units) from None
     if package.member_units:  # spec 10.1: the one split of internal paths, at the exit

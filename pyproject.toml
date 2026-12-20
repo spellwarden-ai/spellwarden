@@ -1,6 +1,6 @@
 [project]
 name = "spellwarden"
-version = "1.40.0"
+version = "1.41.0"
 description = "Spellwarden: the scan engine for agent skills, MCP servers and Claude Code configuration and A2A agent cards (spellwarden_scan, pure code, no I/O) and the spellwarden command that does the I/O (spellwarden_cli)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,6 +32,10 @@ dev = [
     # Cedar's reference implementation: tests/test_export_toolhive.py evaluates the ToolHive export's policies with it (1.15.0);
     # never imported by the package (tests/test_pure.py)
     "cedarpy==4.12.2",
+    # lints the CloudFormation template the AWS AgentCore Policy planner writes (tests/test_export_agentcore_lint.py, 1.41.0): its schemas
+    # know AWS::BedrockAgentCore::Policy, and it is the newest release that keeps the locked PyYAML; never imported by the package
+    # (tests/test_pure.py)
+    "cfn-lint==1.61.0",
     "jsonschema>=4.23",
     # the reference OTLP decoder of tests/otel (runtime traces spec 4.9); never imported by the package (tests/test_pure.py)
     "opentelemetry-proto==1.45.1",
@@ -77,6 +81,13 @@ select = ["E", "F", "W", "B", "UP", "ARG"]
 "tests/*" = ["E501"]
 # The Zuplo guard and its check script are TypeScript and JavaScript held as text (Zuplo export spec 4.4, 4.5).
 "src/spellwarden_scan/exports/zuplo_guard.py" = ["E501"]
+# The Cloudflare egress proxy is TypeScript held as text (1.41.0).
+"src/spellwarden_scan/exports/cloudflare_proxy.py" = ["E501"]
+# The AgentCore planner is Python held as text (1.41.0).
+"src/spellwarden_scan/exports/agentcore_planner.py" = ["E501"]
+# The READMEs of the two new exports are sentences held as strings, a line each (1.41.0).
+"src/spellwarden_scan/exports/agentcore.py" = ["E501"]
+"src/spellwarden_scan/exports/cloudflare.py" = ["E501"]
 # Moved and ported from the hosted backend verbatim (spec 6.8): its line length and its scripted test doubles stay.
 "src/spellwarden_cli/net.py" = ["E501"]
 "src/spellwarden_cli/probe.py" = ["E501"]

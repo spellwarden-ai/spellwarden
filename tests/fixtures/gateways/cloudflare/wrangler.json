@@ -1,0 +1,64 @@
+{
+  "name": "spellwarden-cloudflare-gate",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "containers": [
+    {
+      "class_name": "Sandbox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./container/Dockerfile"
+        }
+      }
+    },
+    {
+      "class_name": "Open",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./container/Dockerfile"
+        }
+      }
+    },
+    {
+      "class_name": "Precedence",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./container/Dockerfile"
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SANDBOX",
+        "class_name": "Sandbox"
+      },
+      {
+        "name": "OPEN",
+        "class_name": "Open"
+      },
+      {
+        "name": "PRECEDENCE",
+        "class_name": "Precedence"
+      }
+    ]
+  },
+  "exports": {
+    "Sandbox": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "Open": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "Precedence": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  }
+}

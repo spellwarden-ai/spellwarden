@@ -226,7 +226,8 @@ def readme(doc=None, pin_list=None) -> str:
 
 
 def test_the_target_is_registered_with_its_name_and_version():
-    assert EXPORT_TARGETS[-1] == "agentgateway" and TARGET_NAMES["agentgateway"] == "agentgateway"
+    # 1.41.0: two targets come after it
+    assert EXPORT_TARGETS[5] == "agentgateway" and TARGET_NAMES["agentgateway"] == "agentgateway"
     assert (A.GATEWAY, A.GATEWAY_VERSION, A.POLICY_PATH) == ("agentgateway", "v1.8.1", "agentgateway/spellwarden-policies.yaml")
     assert ENFORCED_NOTES[("SW-GW-006", "agentgateway")] == "denied: the gateway cannot ask a person"
 

@@ -9,16 +9,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from spellwarden_scan.packs import ENFORCEMENT_RULES, PackDocument
 from spellwarden_scan.text import comment_safe
 
 if TYPE_CHECKING:
+    from spellwarden_scan.exports.cloudflare import EgressSnapshot
     from spellwarden_scan.pins import ToolPin
 
-EXPORT_TARGETS = ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway")
-PLANNED_TARGETS = ("agentcore-policy", "cloudflare-egress")
+EXPORT_TARGETS = ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway", "agentcore-policy",
+                  "cloudflare-egress")
+PLANNED_TARGETS: tuple[str, ...] = ()
 EXPORT_MODES = ("project", "managed")
 README_NAME = "SPELLWARDEN-README.md"
 VENDOR_LINE = "Validate field names against the vendor's current documentation before use."
@@ -31,7 +34,10 @@ TARGET_NAMES = {"claude-code-hooks": "Claude Code hooks", "kong": "Kong", "zuplo
 TEXT_MAX = 1200
 _HOOKS_EXPORT = "enforced by the Claude Code hooks export"
 _REGISTRY = "enforced by the private registry, not by an export"
-_EGRESS = "a sandbox egress proxy is not in this version"
+_EGRESS = "enforced by the Cloudflare sandbox egress export, for an organisation with a private registry"
+# `coverage_items` with no snapshot: the Cloudflare export of an organisation without a private registry admits no host.
+NO_REGISTRY = ("this organisation has no private registry, so no host is admitted; the proxy allows only the hosts you add "
+               "yourself")
 _MCP_PLUGINS = "needs Kong's MCP plugins"
 _ZUPLO_SCRIPT = ("checked at deploy by the included script when your pipeline runs it; the gateway does not refuse "
                  "the route")
@@ -80,6 +86,26 @@ CANNOT_ENFORCE: dict[tuple[str, str], str] = {
     ("SW-EG-005", "agentgateway"): _EGRESS,
     ("SW-RG-007", "agentgateway"): _REGISTRY,
     ("SW-OB-008", "agentgateway"): "agentgateway's access logs and traces are set in its own configuration, not by this export",
+    # 1.41.0: the AWS AgentCore Policy export (exports/agentcore.py)
+    ("SW-HK-001", "agentcore-policy"): _HOOKS_EXPORT,
+    ("SW-HK-002", "agentcore-policy"): _HOOKS_EXPORT,
+    ("SW-GW-003", "agentcore-policy"): "AgentCore Policy decides on tool calls and cannot see how a gateway target signs in "
+                                       "to its server",
+    ("SW-GW-004", "agentcore-policy"): "AgentCore Policy decides on tool calls, not on what tools return; reading results needs "
+                                       "AgentCore guardrails, which this export does not set up",
+    ("SW-EG-005", "agentcore-policy"): _EGRESS,
+    ("SW-RG-007", "agentcore-policy"): _REGISTRY,
+    ("SW-OB-008", "agentcore-policy"): "AgentCore Gateway's logs and traces are turned on in your AWS account, not by this "
+                                       "export",
+    # 1.41.0: the Cloudflare sandbox egress export (exports/cloudflare.py)
+    ("SW-HK-001", "cloudflare-egress"): _HOOKS_EXPORT,
+    ("SW-HK-002", "cloudflare-egress"): "the egress proxy controls network requests, not file reads inside the sandbox",
+    ("SW-GW-003", "cloudflare-egress"): "the egress proxy sees requests to hosts, not how an MCP server signs in",
+    ("SW-GW-004", "cloudflare-egress"): "the egress proxy checks where a request goes, not what comes back",
+    ("SW-GW-006", "cloudflare-egress"): "the egress proxy sees requests to hosts, not MCP tool calls",
+    ("SW-RG-007", "cloudflare-egress"): _REGISTRY,
+    ("SW-OB-008", "cloudflare-egress"): "the proxy writes one log line per request to Workers Logs, which is not a protected "
+                                        "audit trail",
 }
 # (rule id, target) -> the qualifier shown after the id of an enforced rule.
 _CANNOT_ASK = "denied: the gateway cannot ask a person"
@@ -88,31 +114,59 @@ ENFORCED_NOTES: dict[tuple[str, str], str] = {("SW-GW-004", "kong"): "prompts on
                                               ("SW-GW-006", "toolhive"): _CANNOT_ASK,
                                               ("SW-GW-004", "docker-mcp-gateway"): "tool results",
                                               ("SW-GW-006", "docker-mcp-gateway"): _CANNOT_ASK,
-                                              ("SW-GW-006", "agentgateway"): _CANNOT_ASK}
+                                              ("SW-GW-006", "agentgateway"): _CANNOT_ASK,
+                                              ("SW-GW-006", "agentcore-policy"): _CANNOT_ASK,
+                                              ("SW-EG-005", "cloudflare-egress"): "hosts admitted when the export was built; "
+                                                                                  "HTTP and HTTPS only"}
 _PACK_ID = re.compile(r"baseline|[0-9a-f]{32}")
 _VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,4}")
 
 
-def coverage(doc: PackDocument, target: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
-    """What `target` does with each rule of the pack: the enforced rules (labels: the id, then the note of
-    ENFORCED_NOTES in parentheses), the enabled rules it cannot enforce with the reason, and the rules not included
-    (disabled enforcement rules, org rules without this target). Enforcement rules first in id order, then org
-    rules in id order."""
-    enforced: list[str] = []
-    cannot: list[tuple[str, str]] = []
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """What `target` does with each rule of a pack (`coverage_items`): `enforced` holds `(rule id, note or None)`, `not_enforced`
+    `(rule id, reason)` for an enabled rule the target cannot enforce, `not_included` the ids of rules the pack turns off and
+    of org rules without this target. Enforcement rules first in id order, then org rules in id order."""
+
+    enforced: tuple[tuple[str, str | None], ...]
+    not_enforced: tuple[tuple[str, str], ...]
+    not_included: tuple[str, ...]
+
+
+def coverage_items(doc: PackDocument, target: str, *, egress: EgressSnapshot | None = None) -> Coverage:
+    """`coverage` as data. The one case that depends on more than the pack: `cloudflare-egress` enforces SW-EG-005 only with a
+    registry snapshot (`egress`); without one the rule is not enforced and `NO_REGISTRY` says why. A rule the pack turns off is
+    under `not_included` whatever `egress` is."""
+    enforced: list[tuple[str, str | None]] = []
+    not_enforced: list[tuple[str, str]] = []
     not_included: list[str] = []
     on = set(doc.enabled())
     for rule in ENFORCEMENT_RULES:
         if rule.id not in on:
             not_included.append(rule.id)
         elif target in rule.enforced_by:
-            note = ENFORCED_NOTES.get((rule.id, target))
-            enforced.append(f"{rule.id} ({note})" if note else rule.id)
+            if (rule.id, target) == ("SW-EG-005", "cloudflare-egress") and egress is None:
+                not_enforced.append((rule.id, NO_REGISTRY))
+            else:
+                enforced.append((rule.id, ENFORCED_NOTES.get((rule.id, target))))
         else:
-            cannot.append((rule.id, CANNOT_ENFORCE[(rule.id, target)]))
+            not_enforced.append((rule.id, CANNOT_ENFORCE[(rule.id, target)]))
     for spec in doc.org_rules:
-        (enforced if target in spec.get("targets", ()) else not_included).append(spec["id"])
-    return enforced, cannot, not_included
+        if target in spec.get("targets", ()):
+            enforced.append((spec["id"], None))
+        else:
+            not_included.append(spec["id"])
+    return Coverage(tuple(enforced), tuple(not_enforced), tuple(not_included))
+
+
+def coverage(doc: PackDocument, target: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """What `target` does with each rule of the pack: the enforced rules (labels: the id, then the note of
+    ENFORCED_NOTES in parentheses), the enabled rules it cannot enforce with the reason, and the rules not included
+    (disabled enforcement rules, org rules without this target). Enforcement rules first in id order, then org
+    rules in id order. For `cloudflare-egress` this is the reading without a registry snapshot (`coverage_items`)."""
+    items = coverage_items(doc, target)
+    return ([f"{rule_id} ({note})" if note else rule_id for rule_id, note in items.enforced], list(items.not_enforced),
+            list(items.not_included))
 
 
 def _titles(doc: PackDocument) -> dict[str, str]:
@@ -127,11 +181,14 @@ def _safe(text: object) -> str:
 
 def readme_text(doc: PackDocument, *, target: str, mode: str | None, built_at: str, enforced: Sequence[str],
                 cannot_enforce: Sequence[tuple[str, str]], not_included: Sequence[str], install: Sequence[str],
-                limits: Sequence[str], guide: str | None = None) -> bytes:
+                limits: Sequence[str], guide: str | None = None, source: str | None = None,
+                extra: Sequence[str] = ()) -> bytes:
     """`SPELLWARDEN-README.md` of an export (spec 5.5). Each entry of `enforced` starts with a rule id (a label of
     `coverage`); `install` and `limits` are the target's own sentences. ASCII only: every value from the pack goes
     through `comment_safe`. `guide` (1.15.0, the gateway targets) is the target's guide, with its campaign tags, written as
-    the last line after the vendor line; without it the README ends with the vendor line, as before."""
+    the last line after the vendor line; without it the README ends with the vendor line, as before. 1.41.0: `source` is a
+    line `- Hosts from: <source>` after the target (the Cloudflare export), and `extra` are lines written after the limits
+    (a section of the target's own), each through `comment_safe`; without them the README is as before."""
     titles = _titles(doc)
 
     def entry(label: str) -> str:
@@ -147,6 +204,8 @@ def readme_text(doc: PackDocument, *, target: str, mode: str | None, built_at: s
     ]
     if mode is not None:
         lines.append(f"- Mode: {_safe(mode)}")
+    if source is not None:
+        lines.append(f"- Hosts from: {_safe(source)}")
     lines += ["", "## Enforced by this export", ""]
     lines += [entry(label) for label in enforced] or ["Nothing in this pack is enforced by this target."]
     lines += ["", "## Enabled but not enforced by this target", ""]
@@ -157,6 +216,7 @@ def readme_text(doc: PackDocument, *, target: str, mode: str | None, built_at: s
     lines += [f"{number}. {step}" for number, step in enumerate(install, start=1)]
     lines += ["", "## Limits", ""]
     lines += [f"- {limit}" for limit in limits]
+    lines += [_safe(line) if line else "" for line in extra]
     lines += ["", VENDOR_LINE, ""]
     if guide is not None:
         lines += [f"Guide: {guide}", ""]
@@ -164,18 +224,22 @@ def readme_text(doc: PackDocument, *, target: str, mode: str | None, built_at: s
 
 
 def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project",
-          pins: Sequence[ToolPin] | None = None) -> dict[str, bytes]:
+          pins: Sequence[ToolPin] | None = None, egress: EgressSnapshot | None = None) -> dict[str, bytes]:
     """The files of the export of `doc` to `target` (spec 5.5), README included. `mode` matters only for
     `claude-code-hooks` (the other targets ignore it). `pins` (1.31.0, engine 1.31.0 spec 5.1) are the `pins.ToolPin`s of a
-    lock file (`pins.read_pins`); only `agentgateway` reads them. Raises ValueError for a target outside EXPORT_TARGETS, a
-    mode outside EXPORT_MODES, pins given to another target (so that no caller believes pins were enforced where they were
-    not), or a document whose id or version could not have passed `validate_pack` (they name files)."""
+    lock file (`pins.read_pins`); only `agentgateway` reads them. `egress` (1.41.0) is the `EgressSnapshot` of a private registry;
+    only `cloudflare-egress` reads it, and `None` there means an organisation with no private registry. Raises ValueError for a
+    target outside EXPORT_TARGETS, a mode outside EXPORT_MODES, pins or a snapshot given to another target (so that no caller
+    believes they were enforced where they were not), a snapshot given for a pack that turns SW-EG-005 off, or a document whose id
+    or version could not have passed `validate_pack` (they name files)."""
     if target not in EXPORT_TARGETS:
         raise ValueError(f"unknown export target {target!r}")
     if mode not in EXPORT_MODES:
         raise ValueError(f"unknown export mode {mode!r}")
     if pins and target != "agentgateway":
         raise ValueError(f"the {TARGET_NAMES[target]} export does not use pins")
+    if egress is not None and target != "cloudflare-egress":
+        raise ValueError(f"the {TARGET_NAMES[target]} export does not use an egress snapshot")
     if _PACK_ID.fullmatch(doc.pack_id) is None or _VERSION.fullmatch(doc.version) is None:
         raise ValueError("the pack id or version is not one validate_pack accepts")
     if target == "kong":
@@ -198,12 +262,20 @@ def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project
         from spellwarden_scan.exports.agentgateway import agentgateway_files
 
         return agentgateway_files(doc, built_at=built_at, pins=tuple(pins or ()))
+    if target == "agentcore-policy":
+        from spellwarden_scan.exports.agentcore import agentcore_files
+
+        return agentcore_files(doc, built_at=built_at)
+    if target == "cloudflare-egress":
+        from spellwarden_scan.exports.cloudflare import cloudflare_files
+
+        return cloudflare_files(doc, built_at=built_at, egress=egress)
     from spellwarden_scan.exports.hooks import hooks_files  # Task 6 (spec 5.5.1)
 
     return hooks_files(doc, built_at=built_at, mode=mode)
 
 
 __all__ = [
-    "CANNOT_ENFORCE", "ENFORCED_NOTES", "EXPORT_MODES", "EXPORT_TARGETS", "PLANNED_TARGETS", "README_NAME",
-    "TARGET_NAMES", "TEXT_MAX", "VENDOR_LINE", "build", "coverage", "readme_text",
+    "CANNOT_ENFORCE", "ENFORCED_NOTES", "EXPORT_MODES", "EXPORT_TARGETS", "NO_REGISTRY", "PLANNED_TARGETS", "README_NAME",
+    "TARGET_NAMES", "TEXT_MAX", "VENDOR_LINE", "Coverage", "build", "coverage", "coverage_items", "readme_text",
 ]

@@ -57,12 +57,15 @@ def kong_rule(number: int, pattern: str, *, case_sensitive: bool = False) -> dic
 # --- dispatch and the coverage table ----------------------------------------------------------------------------
 
 def test_targets_and_modes():
-    assert EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway")
-    assert PLANNED_TARGETS == ("agentcore-policy", "cloudflare-egress")
+    # 1.41.0: the two targets that were planned are built
+    assert EXPORT_TARGETS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway", "agentcore-policy",
+                              "cloudflare-egress")
+    assert PLANNED_TARGETS == ()
     assert EXPORT_MODES == ("project", "managed")
 
 
-@pytest.mark.parametrize("target", ["agentcore-policy", "cloudflare-egress", "registry", "", "KONG"])
+# 1.41.0: `agentcore-policy` and `cloudflare-egress` were on this list while they were planned
+@pytest.mark.parametrize("target", ["registry", "", "KONG"])
 def test_build_refuses_a_target_outside_the_export_targets(target):
     with pytest.raises(ValueError):
         build(baseline_pack(), target, built_at=BUILT)
@@ -78,7 +81,9 @@ def test_build_refuses_an_unknown_mode_and_a_document_that_names_unsafe_files():
 
 
 def test_cannot_enforce_names_exactly_the_rules_a_target_does_not_enforce():
-    expected = {(rule.id, target) for rule in ENFORCEMENT_RULES for target in EXPORT_TARGETS
+    # 1.41.0: the two targets that arrive in this release are read from `PLANNED_TARGETS` until they are built and from
+    # `EXPORT_TARGETS` after, so the test holds before and after the lists change
+    expected = {(rule.id, target) for rule in ENFORCEMENT_RULES for target in (*EXPORT_TARGETS, *PLANNED_TARGETS)
                 if target not in rule.enforced_by}
     assert set(CANNOT_ENFORCE) == expected
     assert all(reason and not reason.endswith(".") for reason in CANNOT_ENFORCE.values())

@@ -76,7 +76,7 @@ def test_e2_coverage_of_the_baseline():
         "SW-HK-001": "enforced by the Claude Code hooks export",
         "SW-HK-002": "enforced by the Claude Code hooks export",
         "SW-GW-003": "checked at deploy by the included script when your pipeline runs it; the gateway does not refuse the route",
-        "SW-EG-005": "a sandbox egress proxy is not in this version",
+        "SW-EG-005": "enforced by the Cloudflare sandbox egress export, for an organisation with a private registry",
         "SW-GW-006": "enforced by the Claude Code hooks export",
         "SW-RG-007": "enforced by the private registry, not by an export",
         "SW-OB-008": "Zuplo's audit logs are an Enterprise add-on set up in the Zuplo portal, not by this export",

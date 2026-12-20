@@ -71,11 +71,11 @@ ENFORCEMENT_RULES: tuple[EnforcementRule, ...] = (
           owasp=("ASI01", "MCP06"), nist=("SI-10",), targets=("kong", "zuplo", "docker-mcp-gateway"),
           enforced_by=("kong", "zuplo", "docker-mcp-gateway")),
     _rule("SW-EG-005", "Sandbox egress only to registry-admitted hosts", "medium",
-          owasp=("ASI10",), nist=("SC-7",), targets=("cloudflare-egress",), enforced_by=()),
+          owasp=("ASI10",), nist=("SC-7",), targets=("cloudflare-egress",), enforced_by=("cloudflare-egress",)),
     _rule("SW-GW-006", "Destructive tool verbs require human approval", "high",
           owasp=("ASI10",), nist=("AC-6",),
           targets=("agentcore-policy", "claude-code-hooks", "toolhive", "docker-mcp-gateway", "agentgateway"),
-          enforced_by=("claude-code-hooks", "toolhive", "docker-mcp-gateway", "agentgateway")),
+          enforced_by=("agentcore-policy", "claude-code-hooks", "toolhive", "docker-mcp-gateway", "agentgateway")),
     _rule("SW-RG-007", "Registry admits only curated, auth-enabled entries on spec 2026-07-28 (or grace-flagged before "
           "the deadline) with no open critical or high finding", "medium",
           owasp=("ASI04",), nist=("SR-3",), targets=("registry",), enforced_by=("registry",)),
