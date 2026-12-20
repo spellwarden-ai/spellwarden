@@ -24,7 +24,9 @@
     "npm  install left-pad 2>/dev/null",
     "sh -c 'npm  install left-pad'",
     "npm  install left-pad@1.2.3 is-odd",
-    "npm install left-pad@x"
+    "npm install left-pad@x",
+    "npm install left-pad@ > log",
+    "npx left-pad@; x"
   ],
   "not_reported": [
     "npm  install",
@@ -51,7 +53,15 @@
     "npx left-pad@1.0.0",
     "my-npm  install left-pad",
     "npm --registry https://r.example install",
-    "npm  install -- "
+    "npm  install -- ",
+    "npm install \"foo@>=1.0.0\"",
+    "npm install \"foo@<2\"",
+    "npm install 'foo@>1'",
+    "npx \"foo@>=1.0.0\"",
+    "npm install bar@1.0.0 \"foo@>=1.0.0\"",
+    "npm install foo@<version>",
+    "npx foo@<version>",
+    "yarn add foo@>=1.0.0"
   ],
   "same_as_1_40_0": [
     "npm install left-pad",

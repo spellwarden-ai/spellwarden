@@ -11,7 +11,8 @@ before a quote). An install is `npm`, then white space and options, then `instal
 same, then `add`. An option is a word that starts with `-`; `--prefix`, `--registry`, `--loglevel`, `--cache`, `--userconfig`,
 `--workspace`, `--filter`, `--dir`, `--cwd`, `--tag`, `-w`, `-C` and `-F` take the next word with them. The program must not follow a
 word character, `.`, `/`, `@` or `-`. The words of an install end at `;`, `|`, `&`, `(`, `)`, `<`, `>`, `#` or the end of the line; a
-number right before `<` or `>` is a file descriptor and no package. A word counts when the whole of it is a package name (`name` or
+number right before `<` or `>` is a file descriptor and no package, and a word that ends in `@` right before `<` or `>` is a range or a
+placeholder (`foo@>=1`, `foo@<version>`) and no open version. A word counts when the whole of it is a package name (`name` or
 `@scope/name`) with no version or with an open one (`@`, `@*`, `@x`, `@X`), alone or behind `alias@npm:`; a path, an address, an
 archive, `owner/repo`, a variable and any other version or tag do not. When no install of the line counts, the first word after
 each `npx` is read the same way, unless the same file installs that package.
@@ -39,7 +40,7 @@ _PROGRAM = re.compile(r"(?<![\w./@-])(?:(npm)|yarn|pnpm)(?=\s)", re.IGNORECASE)
 _GAP = re.compile(r"(?:\s++(?:" + _VALUED + r"\s++[^\s;|&<>(),-][^\s;|&<>(),]*+|-[^\s;|&<>(),]++))*+\s*+")
 _INSTALL = re.compile(r"(?:install|i|add)(?=\s)([^;|&()<>#\n]*+)([<>])?", re.IGNORECASE)
 _ADD = re.compile(r"add(?=\s)([^;|&()<>#\n]*+)([<>])?", re.IGNORECASE)
-_NPX = re.compile(r"(?<![\w./@-])npx\s([^;|&()<>#\n]*+)", re.IGNORECASE)
+_NPX = re.compile(r"(?<![\w./@-])npx\s([^;|&()<>#\n]*+)([<>])?", re.IGNORECASE)
 _NAME = r"(?:@[a-z0-9~_][\w.~-]*+/)?[a-z0-9~_][\w.~-]*+"
 _WORD = re.compile(r"(?:" + _NAME + r"@npm:)?(" + _NAME + r")(@[*xX]?)?", re.IGNORECASE)
 _ARCHIVE = (".tgz", ".whl", ".tar.gz")
@@ -64,6 +65,15 @@ def _words(rest: str) -> Iterator[str]:
             yield word
 
 
+def _cut(rest: str, stop: str | None) -> list[str]:
+    """The words of `rest`, the words before the `<` or `>` that ends them. A last word that ends in `@` right before that character,
+    with no white space between, is a version range or a placeholder (`foo@>=1`, `foo@<version>`), no open version, and is left out."""
+    words = list(_words(rest))
+    if stop and words and words[-1].endswith("@") and not rest[-1:].isspace():
+        words.pop()
+    return words
+
+
 def _installs(line: str) -> Iterator[re.Match[str]]:
     """The installs of a line, left to right, none inside the words of another. A program inside the options of the one before it ends
     where one of their words ends, so its own options end at the same place (`stop`) and are not read again."""
@@ -83,7 +93,7 @@ def _installed(line: str) -> frozenset[str]:
     """The names the installs of a line (already stripped of its quote characters) name."""
     found: set[str] = set()
     for match in _installs(line):
-        words = list(_words(match.group(1)))
+        words = _cut(match.group(1), match.group(2))
         if match.group(2) and words and words[-1].isdigit() and not match.group(1)[-1:].isspace():
             words.pop()  # `2>/dev/null`: the digit is a file descriptor
         found |= {name for word in words if (name := _name(word)) is not None}
@@ -98,7 +108,7 @@ def names_of(line: str, bins: frozenset[str] = frozenset()) -> tuple[str, frozen
         return "npm", found
     names = set()
     for match in _NPX.finditer(line):
-        word = next(_words(match.group(1)), None)
+        word = next(iter(_cut(match.group(1), match.group(2))), None)
         if word is not None and (name := _name(word)) is not None and name not in bins:
             names.add(name)
     return ("npx", frozenset(names)) if names else None
