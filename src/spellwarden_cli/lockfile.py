@@ -27,7 +27,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 
 from spellwarden_scan import RuleSet, __version__, canonical_sha256, toolhash
@@ -363,14 +363,14 @@ def _remote_servers(found: Discovery) -> list[tuple[str, str]]:
     return sorted(servers)
 
 
-def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, changed: Collection[str] = (),
+def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str,
                fetcher_factory: Callable[[], object] | None = None) -> dict[str, dict]:
     """`lock --probe`: the pins to write, by item. Each configured remote server is probed with the scan's probe rules,
     public `https` only (`--probe-private` is not offered); a server whose tools were read is pinned with the kinds read in
-    full, and a kind not read in full keeps the hash already stored for it (1.40.0, `_held_kinds`; for an entry in `changed`
-    only when the server sent part of the list or its tools were not read in full); a server that could not be read keeps the
-    pin already stored for it (a server that does not answer never removes its own pin). Every server or kind not pinned is a
-    warning on stderr; nothing here changes the exit code."""
+    full, and a kind not read in full keeps the hash already stored for it (1.40.0, `_held_kinds`), also when its
+    configuration entry changed; a server that could not be read keeps the pin already stored for it (a server that
+    does not answer never removes its own pin). Every server or kind not pinned is a warning on stderr; nothing here changes
+    the exit code."""
     from spellwarden_cli import net, probing  # here, not at the top: the probe phase is needed only with --probe
 
     targets, skipped = probing.probe_targets(found)
@@ -384,19 +384,13 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, ch
         else:
             pin, partial = pin_of(item, report.listing if report.status == "probed" else None)
             held = _held_kinds(stored.get(item), pin)
-            if item in changed and "tools" not in partial:
-                # The entry can name another server, which need not have every list of the old one. Only a list the new one
-                # did not offer is dropped, and only when its tools were read: what a server sends never takes its own list out
-                for kind in [kind for kind in held if kind not in partial]:
-                    _warn(f"{item}: its configuration entry changed and its {kind} were not read; the hash stored for the old "
-                          "entry is dropped")
-                    del held[kind]
             for kind in partial:
                 kept = " (the hash already stored is kept)" if kind in held else ""
                 _warn(f"{item}: the server sent part of its {kind}; that list is not pinned{kept}")
             for kind in toolhash.KINDS:
                 if kind in held and kind not in partial:
-                    _warn(f"{item}: its {kind} were not read; the hash already stored is kept")
+                    _warn(f"{item}: its {kind} were not read; the hash already stored is kept (to drop it, delete the server's "
+                          f"item from {LOCK_PATH} and run the command again)")
             if pin is not None and report.listing is not None:
                 cut, doubtful = _cut_and_doubtful(report, pin["kinds"])
                 for kind in cut:
@@ -413,18 +407,6 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str, ch
         kept = " (the pin already stored is kept)" if item in stored else ""
         _warn(f"{item}: not pinned{kept}: {reason}")
     return pins
-
-
-def _changed_servers(root: str, computed: dict) -> frozenset[str]:
-    """1.40.0: the servers whose configuration entry is not the one the stored lock holds. Such an entry can name another
-    server, so a hash pinned for the old one is not kept for a list the new one did not give (`probe_pins`)."""
-    try:
-        stored = _read(root)
-    except LockUnreadable:
-        return frozenset()
-    entries = [{item["path"]: item.get("sha256") for item in (document or {"items": []})["items"] if item["kind"] == "mcp-server"}
-               for document in (stored, computed)]
-    return frozenset(path for path, digest in entries[1].items() if entries[0].get(path) != digest)
 
 
 def _stored_pins(root: str) -> dict[str, dict]:
@@ -524,7 +506,7 @@ def cmd_lock(args: argparse.Namespace) -> int:
         pins.update(approval.pins)
     if args.probe:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        pins = probe_pins(found, pins, now_iso=now_iso, changed=_changed_servers(root, computed))
+        pins = probe_pins(found, pins, now_iso=now_iso)
     computed = with_pins(computed, pins.values())
     data = render_lock(computed)
     if approval is not None:

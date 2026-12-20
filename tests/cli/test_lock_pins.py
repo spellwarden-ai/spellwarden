@@ -408,7 +408,7 @@ def test_a_list_not_read_at_all_keeps_the_hash_already_pinned(tmp_path, make_rep
     assert (code, report["lock"]["status"]) == (0, "ok") and notice["message"].endswith("were not compared: prompts")
 
 
-def test_a_changed_entry_keeps_no_hash_of_the_server_it_named_before(tmp_path, make_repo, run_cli, script):
+def test_a_changed_entry_drops_no_hash_either(tmp_path, make_repo, run_cli, script):
     prompts = dict(prompts=(PromptInfo("ask", "Ask", "Asks."),), prompts_complete=True, lists_read=("prompts",))
     script({"https://open.": lambda url: answered(url, **prompts), "https://other.": answered})
     repo = repo_with(tmp_path, make_repo, {"open": OPEN})
@@ -416,6 +416,6 @@ def test_a_changed_entry_keeps_no_hash_of_the_server_it_named_before(tmp_path, m
     assert "prompts" in pins(repo)[".mcp.json#open"]["kinds"]
     repo_with(tmp_path, make_repo, {"open": {"type": "http", "url": "https://other.example/mcp"}})
     code, _out, err = run_cli(["lock", "--probe", str(repo)])
-    assert code == 0 and set(pins(repo)[".mcp.json#open"]["kinds"]) == {"tools", "instructions"} and "is kept" not in err
-    assert ("spellwarden: warning: .mcp.json#open: its configuration entry changed and its prompts were not read; the hash "
-            "stored for the old entry is dropped") in err
+    assert code == 0 and set(pins(repo)[".mcp.json#open"]["kinds"]) == {"tools", "prompts", "instructions"}
+    assert ("its prompts were not read; the hash already stored is kept (to drop it, delete the server's item from "
+            ".spellwarden/lock.json and run the command again)") in err
