@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from datetime import date
 
 from spellwarden_scan import checklist, toolhash
-from spellwarden_scan.evidence import mask_credentials, redacted_address, redacted_url
+from spellwarden_scan.evidence import mask_location, redacted_address, redacted_url
 from spellwarden_scan.model import McpScanResult, ProbeResult
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget
 from spellwarden_scan.rules import RuleSet
@@ -64,7 +64,7 @@ def auth_mode_of(probe: ProbeResult) -> str:
     if probe.endpoint is None:
         return "unknown"
     status = probe.unauthenticated_status
-    if status == 200:
+    if status == 200 or (status is not None and 200 < status < 300 and probe.tools_partial is not None):  # 1.40.0: another 2xx
         return "none"
     if status not in (401, 403):
         return "unknown"
@@ -149,8 +149,10 @@ LOCATION_CUT = 200  # the address in a finding's location (`resource:<uri>`), sp
 
 def _address(uri: str) -> str:
     """A resource address as a finding's location: no userinfo, query or fragment, token segments masked, then cut at
-    `LOCATION_CUT`. The server wrote it, and a location goes into every report, the SARIF file and the connected upload."""
-    shown = redacted_url(uri, keep_empty_authority=True) if "://" in uri else redacted_address(uri)
+    `LOCATION_CUT`. The server wrote it, and a location goes into every report, the SARIF file and the connected upload. It is
+    part of the fingerprint, so it is masked as 1.39.0 masked it (`mask_location`)."""
+    shown = (redacted_url(uri, keep_empty_authority=True, location=True) if "://" in uri
+             else redacted_address(uri, location=True))
     return shown[:LOCATION_CUT]
 
 
@@ -159,14 +161,15 @@ def _joined(parts: tuple[object, ...]) -> str:
 
 
 def probe_texts(probe: ProbeResult) -> Iterator[tuple[str, str]]:
-    """`(location path, text)` of each place a server speaks besides a tool description (Phase 3 batch 1 spec 8.3), in a fixed
-    order: every prompt (its title, its description and each argument's description, joined by a space), every resource
-    (name, title, description), every resource template (the same) and the server's instructions. A place with no text is not
-    yielded. A tool keeps its own `tool:<name>` reading in `rules.mcp` and the org-rule check."""
+    """`(location path, text)` of each place a server speaks besides a tool description (Phase 3 batch 1 spec 8.3), in a
+    fixed order: every prompt (its title, its description and each argument's description, joined by a space), every
+    resource (name, title, description), every resource template (the same) and the server's instructions, then each other
+    text it gave as them. A place with no text is not yielded. A tool keeps its own `tool:<name>` reading in `rules.mcp`
+    and the org-rule check."""
     for prompt in probe.prompts:
         text = _joined((prompt.title, prompt.description, *(argument.description for argument in prompt.arguments)))
         if text:
-            yield f"prompt:{mask_credentials(prompt.name)[:LOCATION_CUT]}", text
+            yield f"prompt:{mask_location(prompt.name)[:LOCATION_CUT]}", text
     for resource in probe.resources:
         text = _joined((resource.name, resource.title, resource.description))
         if text:
@@ -178,6 +181,9 @@ def probe_texts(probe: ProbeResult) -> Iterator[tuple[str, str]]:
     instructions = text_of(probe.instructions)
     if instructions:
         yield "server_instructions", instructions
+    for other in probe.other_instructions:  # 1.40.0
+        if text := text_of(other):
+            yield "server_instructions", text
 
 
 def list_meta_missing_of(probe: ProbeResult) -> bool:

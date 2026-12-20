@@ -183,3 +183,23 @@ def test_plugin_repository_links_are_kept_whole(make_repo, run_cli, tmp_path):
     assert cyclonedx_problems(document) == []
     references = [ref["url"] for component in document.get("components", []) for ref in component.get("externalReferences", [])]
     assert all(link in references for link in links), references
+
+
+def test_two_agents_whose_masked_addresses_read_alike_keep_two_references():
+    """The second gets a number, as a repeated finding does, so a `bom-ref` stays unique and a finding names its own agent."""
+    from dataclasses import replace
+
+    from test_outputs import make_finding, make_report
+
+    from spellwarden_cli.output import cyclonedx
+    from spellwarden_cli.report import AgentReport
+
+    agents = tuple(AgentReport(f"a2a-agent:https://h.example/basic+{name}/card.json", "remote", "plain", "skipped", skip_reason="probe_off")
+                   for name in ("a", "b"))
+    report = make_report([make_finding()])
+    finding = replace(report.findings[0], item=agents[1].item)
+    document = json.loads(cyclonedx.render(replace(report, agents=agents, findings=(finding,))))
+    assert cyclonedx_problems(document) == []
+    refs = [service["bom-ref"] for service in document["services"] if service["bom-ref"].startswith("agent:")]
+    assert refs == ["agent:a2a-agent:https://h.example/basic+***/card.json", "agent:a2a-agent:https://h.example/basic+***/card.json:2"]
+    assert document["vulnerabilities"][0]["affects"] == [{"ref": refs[1]}]

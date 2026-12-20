@@ -450,3 +450,50 @@ def as_of_1_39_0(path: str, text: str) -> str:
             assert text.count(old) == 1
             text = text.replace(old, new)
     return text
+
+
+# Engine 1.40.0: the changes to `report.py` and, with the SW-SKL-009 unit's one call, `scan.py` since 1.37.0, keyed by the path they end
+# with. `as_of_1_40_0` applies them after the 1.39.0 ones, so the parity tests of 1.38.1 still fail on any other difference.
+ENGINE_1_40_0_CHANGES = {
+    "src/spellwarden_scan/scan.py": (
+        ('from spellwarden_scan.rules.config import AgentConfig\n',
+         'from spellwarden_scan.rules.config import AgentConfig\nfrom spellwarden_scan.rules.skl_009_quoted import RULE_ID as QUOTED_RULE_ID\nfrom spellwarden_scan.rules.skl_009_quoted import quoted_findings\n'),
+        ('                yield result\n\n    return dataclasses.replace(rule, detect=detect)\n\n\n',
+         '                yield result\n\n    return dataclasses.replace(rule, detect=detect)\n\n\ndef recorded(rule: Rule, positions: set[tuple[str, int | None]]) -> Rule:\n    """1.40.0: `rule` with a detector that yields its findings unchanged and adds the `(path, line)` of each to `positions` as\n    `run_rules` reads it, so `join_quoted_scoped` knows the lines a cap left out; the rule is read once."""\n\n    def detect(subject: Package) -> Iterator[Finding]:\n        for finding in rule.detect(subject):\n            positions.add((finding.location.path, finding.location.line))\n            yield finding\n\n    return dataclasses.replace(rule, detect=detect)\n\n\ndef join_quoted_scoped(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,\n                       max_findings: int, max_per_rule: int, time_meter: Meter | None,\n                       reported: Collection[tuple[str, int | None]] = ()) -> tuple[list[Finding], int]:\n    """1.40.0: the one call of the SW-SKL-009 unit for a quoted scoped npm name (`rules.skl_009_quoted`), after `run_rules` and\n    before the exit steps. Its findings join `retained` only while the result holds fewer findings of the rule than `max_per_rule`\n    and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, so it never\n    pushes a finding of the older reading out. `rule` is the scan\'s own SW-SKL-009 with its detector replaced by the unit\'s, so a\n    reading note reaches the finding as it reaches the rule\'s others. The result is sorted again; the clock is read before the\n    unit and ticked by the lines it reads. A finding of the older reading that a cap left out is already counted by `run_rules`:\n    `reported` holds the `(path, line)` of every finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are\n    the unit\'s `older` too, so a line is counted once, as without the unit."""\n    if time_meter is not None:\n        time_meter.check()\n    older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)\n    older |= frozenset(reported)\n    tick = time_meter.tick if time_meter is not None else None\n    unit = noted(dataclasses.replace(rule, detect=lambda subject: quoted_findings(subject, older, tick)), notes)\n    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)\n    for finding in unit.detect(package):\n        if kept >= max_per_rule or len(retained) >= max_findings:\n            truncated += 1\n            continue\n        retained.append(finding)\n        kept += 1\n    retained.sort(key=_sort_key)\n    return retained, truncated\n\n\n'),
+        ('        ordered = tuple(rule for rule in ordered if rule.id not in INSTRUCTION_SKIPPED_RULES)\n',
+         "        ordered = tuple(rule for rule in ordered if rule.id not in INSTRUCTION_SKIPPED_RULES)\n    # 1.40.0: the unit for a quoted scoped npm name runs for Spellwarden's own SW-SKL-009 only, taken before any wrapping\n    quoted_at = next((at for at, rule in enumerate(ordered) if rule.id == QUOTED_RULE_ID and reviewed_lines.own(rule)), None)\n    quoted_rule = ordered[quoted_at] if quoted_at is not None else None\n"),
+        ('    if time_meter is not None:\n        time_meter.stage = "judging"\n',
+         '    reported: set[tuple[str, int | None]] = set()\n    if quoted_at is not None:  # 1.40.0: the lines the rule gives run_rules, whether a cap keeps them or not\n        ordered = ordered[:quoted_at] + (recorded(ordered[quoted_at], reported),) + ordered[quoted_at + 1:]\n    if time_meter is not None:\n        time_meter.stage = "judging"\n'),
+        ('                                        max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)\n    except (TimeLimit, ParserUnavailable) as exc:\n        raise _outer_limit(exc, package.member_units) from None\n',
+         '                                        max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)\n    except (TimeLimit, ParserUnavailable) as exc:\n        raise _outer_limit(exc, package.member_units) from None\n    if quoted_rule is not None:\n        try:\n            retained, truncated = join_quoted_scoped(retained, truncated, package, quoted_rule, first_notes,\n                                                     max_findings=max_findings, max_per_rule=max_per_rule, time_meter=time_meter,\n                                                     reported=reported)\n        except TimeLimit as exc:\n            raise _outer_limit(exc, package.member_units) from None\n'),
+    ),
+    "src/spellwarden_cli/report.py": (
+        ("    not_read: tuple[str, ...] = field(default=(), compare=False)\n\n    def to_dict(self) -> dict:\n"
+         "        extra = self.result.to_dict() if self.result is not None else {}",
+         "    not_read: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    # 1.40.0: why the server's tool list, or its capabilities, were not read whole although it answered\n"
+         "    # (`ProbeResult.tools_partial` and `capabilities_unread`): each a notice `probe_list_incomplete`; not part of the probe entry\n"
+         "    tools_partial: str | None = field(default=None, compare=False)\n"
+         "    capabilities_unread: str | None = field(default=None, compare=False)\n"
+         "    # 1.40.0: the lists compared with a pin as they were read, though a client may be shown others (`ProbeResult.lists_doubtful`),\n"
+         "    # and the lists with a text cut (`lists_cut`); not part of the probe entry\n"
+         "    lists_doubtful: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n\n    def to_dict(self) -> dict:\n"
+         "        extra = self.result.to_dict() if self.result is not None else {}"),
+        ('                "advisories_ignored_files")\n# 1.37.0: what the advisory check says of itself.',
+         '                "advisories_ignored_files",\n'
+         '                # 1.40.0: the private registry does not admit a server because Spellwarden\'s latest scan could not reach it\n'
+         '                "registry_server_unreachable")\n# 1.37.0: what the advisory check says of itself.'),
+    ),
+}
+
+
+def as_of_1_40_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 and the 1.40.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_39_0(path, text)
+    for suffix, changes in ENGINE_1_40_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

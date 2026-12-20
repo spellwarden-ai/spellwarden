@@ -9,7 +9,6 @@ canonical JSON of the document without `serialNumber` and `metadata.timestamp`. 
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import re
 import uuid
@@ -17,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.text import utf8
 
 SPEC_VERSION = "1.7"
@@ -44,8 +44,9 @@ def prop(name: str, value: object) -> dict:
 # A credential carried in a path segment as `name=value` whose name's last word (split on `_` or `-`) is one of these
 # (`/key=<secret>/`, `/sig=<signature>/`, `/x-api-key=...`): the value becomes `***`. The same expression as the hosted
 # backend's `util.mask_path_credentials`, so the two never disagree; `monkey=1`, `design=x` and `keys=1` are not names of it.
+# 1.40.0: `re.DOTALL`, so a value that holds a line feed once the segment is decoded (`key=ab%0Acd`, `key=%0A`) is masked whole.
 _PATH_CREDENTIAL = re.compile(r"^((?:[A-Za-z0-9]+[_-])*(?:key|apikey|token|secret|password|passwd|sig|signature))=.+$",
-                              re.IGNORECASE)
+                              re.IGNORECASE | re.DOTALL)
 # The ASCII characters an IRI reference allows in a host (`ireg-name`: unreserved and sub-delims) and, with `:`, `@` and `/`,
 # in a path (RFC 3987 `ipath-abempty`); `%` only as the start of an escape `%XX`. Every other ASCII character (`<`, `>`, `"`,
 # `{`, `}`, `|`, `\`, `^`, a backtick, `[`, `]`, a stray `%`) is percent-encoded.
@@ -148,11 +149,7 @@ def reduce_url(text: object, *, masking: str = "full") -> str | None:
     if parts is None:
         return None
     if ":" in parts.host:  # it came bracketed: an IPv6 address needs no escape; anything else (a zone, IPvFuture) is no host
-        try:
-            ipaddress.IPv6Address(parts.host)
-        except ValueError:
-            return None
-        if "%" in parts.host:
+        if not is_plain_ipv6(parts.host):
             return None
         host = f"[{parts.host}]"
     else:  # the host came lower-cased, its escapes too: their hex digits are written in upper case, as they are made

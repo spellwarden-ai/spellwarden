@@ -34,6 +34,7 @@ def zip_bytes(members: dict[str, bytes | str], *, modes: dict[str, int] | None =
     with zipfile.ZipFile(buffer, "a" if prefix else "w", zipfile.ZIP_DEFLATED) as archive:
         for name, content in members.items():
             info = zipfile.ZipInfo(name, FIXED)
+            info.create_system = 3  # Unix, as the modes are: Python writes the system it runs on, and Windows gave other bytes
             info.external_attr = ((modes or {}).get(name, 0o100644)) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, content.encode("utf-8") if isinstance(content, str) else content)

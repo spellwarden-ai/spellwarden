@@ -10,7 +10,7 @@ import jsonschema
 import pytest
 
 from spellwarden_scan import ProbeResult, toolhash
-from spellwarden_scan.model import ToolInfo
+from spellwarden_scan.model import PromptInfo, ToolInfo
 from spellwarden_scan.pins import approved_pin_item
 from spellwarden_cli import lockfile, probing
 
@@ -363,3 +363,59 @@ def test_a_stdio_pin_is_never_probed_says_why_and_is_kept_by_every_lock_command(
     assert run_cli(["lock", str(repo)])[0] == 0 and pins(repo)[".mcp.json#local"] == stdio_pin
     assert run_cli(["lock", "--probe", str(repo)])[0] == 0 and pins(repo)[".mcp.json#local"] == stdio_pin
     assert run_cli(["lock", "--check", str(repo)])[0] == 0
+
+
+# --- 1.40.0: a list that was not read whole never removes its own pin ------------------------------------------------------
+
+@pytest.mark.parametrize("now", [
+    dict(tools=(), complete=False, tools_partial="too_large"),              # the answer was larger than the probe reads
+    dict(tools=TOOLS[:1], complete=False),                                  # entries missing: a page not read, more than the cap
+], ids=["not read", "read in part"])
+def test_a_list_not_read_whole_keeps_the_hash_already_pinned(tmp_path, make_repo, run_cli, script, now):
+    script({"https://open.": answered})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    before = pins(repo)[".mcp.json#open"]
+    script({"https://open.": lambda url: answered(url, **now, instructions="New words.")})
+    code, _out, err = run_cli(["lock", "--probe", str(repo)])
+    after = pins(repo)[".mcp.json#open"]
+    assert code == 0 and after["kinds"]["tools"] == before["kinds"]["tools"]
+    assert after["kinds"]["instructions"] != before["kinds"]["instructions"]  # a kind read whole is pinned as it is now
+    assert ("spellwarden: warning: .mcp.json#open: the server sent part of its tools; that list is not pinned (the hash already "
+            "stored is kept)") in err
+    # and a change behind the unread answer is found as soon as the list can be read again
+    script({"https://open.": lambda url: answered(url, TOOLS[:1], instructions="New words.")})
+    code, report = scan(run_cli, repo, "--locked")
+    assert code == 3 and report["lock"]["changed"] == [{"kind": "mcp-tools", "path": ".mcp.json#open"}]
+
+
+def test_a_list_not_read_at_all_keeps_the_hash_already_pinned(tmp_path, make_repo, run_cli, script):
+    """A `prompts/list` that fails and a capability the server no longer declares look the same to the probe: no list."""
+    prompts = dict(prompts=(PromptInfo("ask", "Ask", "Asks."),), prompts_complete=True, lists_read=("prompts",),
+                   capabilities={"tools": {}, "prompts": {}})
+    script({"https://open.": lambda url: answered(url, **prompts)})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    before = pins(repo)[".mcp.json#open"]
+    assert set(before["kinds"]) == {"tools", "prompts", "instructions"}
+    script({"https://open.": lambda url: answered(url, TOOLS[:1])})
+    code, _out, err = run_cli(["lock", "--probe", str(repo)])
+    after = pins(repo)[".mcp.json#open"]
+    assert code == 0 and after["kinds"]["prompts"] == before["kinds"]["prompts"] and after["kinds"]["tools"] != before["kinds"]["tools"]
+    assert "spellwarden: warning: .mcp.json#open: its prompts were not read; the hash already stored is kept" in err
+    code, report = scan(run_cli, repo, "--locked")
+    (notice,) = notices(report, "tools_not_compared")
+    assert (code, report["lock"]["status"]) == (0, "ok") and notice["message"].endswith("were not compared: prompts")
+
+
+def test_a_changed_entry_drops_no_hash_either(tmp_path, make_repo, run_cli, script):
+    prompts = dict(prompts=(PromptInfo("ask", "Ask", "Asks."),), prompts_complete=True, lists_read=("prompts",))
+    script({"https://open.": lambda url: answered(url, **prompts), "https://other.": answered})
+    repo = repo_with(tmp_path, make_repo, {"open": OPEN})
+    assert run_cli(["lock", "--probe", str(repo)])[0] == 0
+    assert "prompts" in pins(repo)[".mcp.json#open"]["kinds"]
+    repo_with(tmp_path, make_repo, {"open": {"type": "http", "url": "https://other.example/mcp"}})
+    code, _out, err = run_cli(["lock", "--probe", str(repo)])
+    assert code == 0 and set(pins(repo)[".mcp.json#open"]["kinds"]) == {"tools", "prompts", "instructions"}
+    assert ("its prompts were not read; the hash already stored is kept (to drop it, delete the server's item from "
+            ".spellwarden/lock.json and run the command again)") in err

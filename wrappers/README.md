@@ -13,6 +13,8 @@ Both wrappers take an input `preset` from their 1.18.0 release:
 
 Empty passes no flag: the scanner's own settings decide (`SPELLWARDEN_PRESET`, else the `preset` of `.spellwarden/config.yml`, which on a pull or merge request is read from the base revision). A value outside the list fails the wrapper's input check before the scan, as every other input does. Each wrapper's README has the input's row; their CI runs on Linux and Windows runners. What a preset does: the README's "Presets".
 
+In connected mode the upload keeps each rule's own severity and names the preset the check ran under.
+
 ## The `follow-links` input (1.20.0)
 
 Both wrappers take an input `follow-links` from their 1.20.0 release:

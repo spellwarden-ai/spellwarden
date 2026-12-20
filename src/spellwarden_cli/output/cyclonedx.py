@@ -87,7 +87,7 @@ def _server(report: Report, item, ref: str, probes: dict) -> dict:
     return cdx.service(ref=ref, name=item.name, endpoints=endpoints, authenticated=authenticated, properties=properties)
 
 
-def _agent(agent) -> dict:
+def _agent(agent, ref: str) -> dict:
     remote = agent.item.startswith("a2a-agent:")
     url = cdx.reduce_url(agent.item[len("a2a-agent:"):]) if remote else None
     name = (url or "") if remote else agent.item[len("a2a-card:"):]
@@ -98,7 +98,7 @@ def _agent(agent) -> dict:
         properties += [cdx.prop("protocol_version", version) for version in result.protocol_versions]
         properties += [cdx.prop("migration_status", result.migration_status),
                        cdx.prop("signature_status", result.signature_status)]
-    return cdx.service(ref=_agent_ref(agent.item), name=name, endpoints=[url] if url else [], properties=properties)
+    return cdx.service(ref=ref, name=name, endpoints=[url] if url else [], properties=properties)
 
 
 def _member(location) -> list[dict]:
@@ -174,9 +174,12 @@ def build(report: Report) -> dict:
             services.append(_server(report, item, ref, probes))
         else:
             components.append(_component(report, item, ref))
-    for agent in report.agents:
-        refs[agent.item] = _agent_ref(agent.item)
-        services.append(_agent(agent))
+    numbered: dict[str, int] = {}
+    for agent in report.agents:  # two addresses can read alike once masked: the later ones get a number, as findings do
+        base = _agent_ref(agent.item)
+        numbered[base] = numbered.get(base, 0) + 1
+        refs[agent.item] = base if numbered[base] == 1 else f"{base}:{numbered[base]}"
+        services.append(_agent(agent, refs[agent.item]))
     dependencies: dict[str, list[str]] = {}
     for item in report.items:
         facts = report.details.get(item.path, {})

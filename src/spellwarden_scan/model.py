@@ -356,6 +356,14 @@ class ProbeResult(_Model):
     # 1.9.0: true only when the prober read the whole unauthenticated list: `tools` was a list, no `nextCursor`, at most
     # MAX_TOOLS entries and none dropped. SW-MCP-001 grades below high only then; a pasted or stored list stays high.
     tools_complete: bool = False
+    # 1.40.0: why the probe holds no (or only part of the) tool list although the server answered with status 200:
+    # `too_large` (a plain JSON answer over the size limit), `not_received` (the answer did not arrive whole: a stream that
+    # ended, reached the limit or the deadline before the answering event, or a body cut by the deadline or a lost
+    # connection), `unreadable` (a form the probe does not read: JSON nested too deep, a number too long, a batch, a compression),
+    # `ambiguous` (an answer clients may read in more than one way, or a stream that did not end: `tools` holds what every reading
+    # gave), `other_status` (a 2xx other than 200) or `redirected` (a redirect, which the probe does not follow). Left out of
+    # `to_dict` when None, so a probe of a server that answered whole serialises as before.
+    tools_partial: str | None = None
     list_result_meta: dict | None = None
     capabilities: dict = field(default_factory=dict)
     probed_at: str | None = None
@@ -367,6 +375,9 @@ class ProbeResult(_Model):
     # serialises as on 1.12.0 (the instructions are read whatever the capabilities, spec 8.1).
     instructions: str | None = None
     instructions_truncated: bool = False
+    # 1.40.0: the other texts the server gave as its instructions, when its two answers differ or one can be read in more than one
+    # way; judged as `instructions` is. Left out of `to_dict` when empty.
+    other_instructions: tuple[str, ...] = ()
     prompts: tuple[PromptInfo, ...] = ()
     prompts_complete: bool = False
     resources: tuple[ResourceInfo, ...] = ()
@@ -379,6 +390,20 @@ class ProbeResult(_Model):
     # not texts), so no rule changes; `spellwarden_scan.toolhash` treats such a list as read in part, because a change past
     # a cut is invisible to its hash. Left out of `to_dict` when empty.
     lists_cut: tuple[str, ...] = ()
+    # 1.40.0: the lists not read whole only because the form of an answer leaves a choice (it can be read in more than one way, or
+    # its stream did not end): the entries are all of every reading. `spellwarden_scan.toolhash` compares such a list as 1.39.0
+    # compared the reading it took, so its form never takes a list out of the comparison. Left out of `to_dict` when empty.
+    lists_doubtful: tuple[str, ...] = ()
+    # 1.40.0: the keys (`tool:search`, as `spellwarden_scan.toolhash` writes them) of the entries that are not the same in every
+    # reading of one answer. The lists above hold the entries of all readings, so without this an entry one reading leaves out
+    # would look unchanged. At most 400 of a list; left out of `to_dict` when empty.
+    entries_unsettled: tuple[str, ...] = ()
+    # 1.40.0: `tools:<SHA-256>`, for each list of `lists_doubtful` whose readings differ, or of which an entry or a page was not
+    # read: a digest of the difference. `toolhash.listing_of` adds it to the list as one entry, so the list never equals another.
+    lists_apart: tuple[str, ...] = ()
+    # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
+    # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
+    capabilities_unread: str | None = None
     # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
     # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did
     # not see; never serialised and never compared, so every stored probe stays as it was.
@@ -395,9 +420,11 @@ class ProbeResult(_Model):
 
 # The 1.13.0 fields of `ProbeResult` and the value at which `to_dict` leaves each one out (as JSON, so a tuple is `[]`).
 _LISTING_DEFAULTS: dict[str, Any] = {
-    "instructions": None, "instructions_truncated": False, "prompts": [], "prompts_complete": False, "resources": [],
+    "instructions": None, "instructions_truncated": False, "other_instructions": [], "prompts": [], "prompts_complete": False,
+    "resources": [],
     "resources_complete": False, "resource_templates": [], "resource_templates_complete": False, "lists_read": [],
-    "lists_cut": [],
+    "lists_cut": [], "lists_doubtful": [], "entries_unsettled": [], "lists_apart": [], "tools_partial": None,
+    "capabilities_unread": None,
 }
 
 
@@ -715,5 +742,7 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 }
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
-                           "unsigned_members", "lists_read", "lists_cut", "aliases", "includes", "not_read",
+                           "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
+                           "other_instructions", "aliases",
+                           "includes", "not_read",
                            "names", "unread"})  # review osv M5, m7

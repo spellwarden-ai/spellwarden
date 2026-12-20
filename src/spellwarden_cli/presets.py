@@ -232,7 +232,8 @@ def notice_message(name: str, origin: str, *, off: int, off_rules: int, lowered:
         if count:
             parts.append(f"{_counted(count, 'finding', 'findings')} {'was' if count == 1 else 'were'} {verb}")
     what = " and ".join(parts) if parts else "no finding was changed"
-    upload = " The upload to your organisation carries every finding at the rule's own severity." if connected else ""
+    upload = (" The upload to your organisation carries every finding at the rule's own severity and names this preset."
+              if connected else "")
     return (f"Preset {name} (from {origin}): {what}. The organisation's rules, its registry gate and the baseline file are "
             f"applied as they are.{upload} See {GUIDE_URL}")
 

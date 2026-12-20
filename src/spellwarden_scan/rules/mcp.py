@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from spellwarden_scan import toolhash
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.evidence import excerpt_around, mask_credentials
+from spellwarden_scan.evidence import excerpt_around, mask_credentials, mask_location
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
@@ -780,7 +780,8 @@ def _asks_for_data(seen: str) -> bool:
 
 
 def _where(probe: ProbeResult) -> str:
-    return _redacted(probe.endpoint or probe.repository or "server")
+    """The location of a finding about the server, and so a part of its fingerprint: masked as 1.39.0 masked it."""
+    return _redacted(probe.endpoint or probe.repository or "server", location=True)
 
 
 def _first_match(text: str) -> tuple[int, int] | None:
@@ -863,8 +864,9 @@ def mcp_001_severity(probe: ProbeResult) -> str:
     """1.9.0 (owner, 2026-11-07): what the unauthenticated list exposes decides the severity, and only a list the prober
     read whole (`tools_complete`) is graded: `low` when it holds no tool, `medium` when every tool is read-only
     (`read_only_tool`). Everything else is `high`: a list that could not be read, a later page, more than MAX_TOOLS
-    entries, a dropped entry, a pasted or stored list, a tool without annotations."""
-    if not probe.tools_complete:
+    entries, a dropped entry, a pasted or stored list, a tool without annotations, and since 1.40.0 an answer to `initialize`
+    or `server/discover` that was not read whole: it may give instructions nobody judged."""
+    if not probe.tools_complete or probe.capabilities_unread is not None:
         return "high"
     if not probe.tools:
         return "low"
@@ -874,7 +876,7 @@ def mcp_001_severity(probe: ProbeResult) -> str:
 def _mcp_001(probe: ProbeResult) -> Iterator[Finding]:
     # The evidence text is that of 1.8: the fingerprint, and so a baseline entry or an accepted finding, is unchanged.
     if _probeable(probe) and auth_mode_of(probe) == "none":
-        yield _finding("SW-MCP-001", mcp_001_severity(probe), probe, f"tools/list answered 200 with {len(probe.tools)} tools")
+        yield _finding("SW-MCP-001", mcp_001_severity(probe), probe, f"tools/list answered {probe.unauthenticated_status} with {len(probe.tools)} tools")
 
 
 def _mcp_002(probe: ProbeResult) -> Iterator[Finding]:
@@ -931,7 +933,7 @@ def _mcp_009(probe: ProbeResult) -> Iterator[Finding]:
         return
     origin = _origin(probe.endpoint)
     if origin is None or not origin.startswith("https://"):
-        yield _finding("SW-MCP-009", "high", probe, _redacted(probe.endpoint))
+        yield _finding("SW-MCP-009", "high", probe, _redacted(probe.endpoint, location=True))
 
 
 def _mcp_010(probe: ProbeResult) -> Iterator[Finding]:
@@ -1032,7 +1034,7 @@ def _item_location(kind: str, key: str) -> str:
     if kind == "tools":
         return f"tool:{name}"
     if kind == "prompts":
-        return f"prompt:{mask_credentials(name)[:LOCATION_CUT]}"
+        return f"prompt:{mask_location(name)[:LOCATION_CUT]}"
     if kind == "resources":
         return f"resource:{_address(name)}"
     if kind == "resource_templates":

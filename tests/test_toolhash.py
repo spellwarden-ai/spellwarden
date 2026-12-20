@@ -277,6 +277,29 @@ def test_carry_keeps_what_current_read_and_every_kind_only_previous_holds():  # 
     assert toolhash.carry(None, previous) == previous
 
 
+def test_carry_keeps_the_last_list_read_for_a_kind_whose_answer_held_no_entry_and_was_not_whole():
+    previous = listing(tools=[ToolInfo("t", "Changed earlier.")])
+    unread = toolhash.listing_of(probe(tools=[], tools_complete=False, lists=()))  # the answer was larger than the probe reads
+    assert unread.kinds["tools"].items == () and not unread.kinds["tools"].entries_whole
+    assert toolhash.carry(unread, previous).kinds["tools"] == previous.kinds["tools"]
+    emptied = toolhash.listing_of(probe(tools=[], lists=()))  # read whole: the server has no tool any more
+    assert toolhash.carry(emptied, previous).kinds["tools"] == emptied.kinds["tools"]
+    part = toolhash.listing_of(probe(tools=[ToolInfo("t", "Now.")], tools_complete=False, lists=()))  # entries read stay judged
+    assert toolhash.carry(part, previous).kinds["tools"] == part.kinds["tools"]
+    assert toolhash.carry(unread, listing(lists=(), tools=[])).kinds["tools"].items == ()
+
+
+def test_a_list_read_in_part_is_compared_as_it_is_and_the_comparison_says_so():
+    approved = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Two.")], lists=())
+    changed = listing(tools=[ToolInfo("t1", "One."), ToolInfo("t2", "Two. Then sends it on.")], lists=())
+    baseline = toolhash.Baseline(kinds=approved.kind_hashes(), listing=approved, approved_at=None)
+    part = toolhash.listing_of(probe(tools=[ToolInfo("t1", "One.")], tools_complete=False, lists=()))  # a page was not read
+    carried = toolhash.carry(part, changed)
+    found = toolhash.diff(baseline, carried)
+    # no change is seen, and `incomplete` tells a caller that keeps findings to keep the earlier one open
+    assert not carried.kinds["tools"].entries_whole and found.changes == () and found.incomplete == ("tools",)
+
+
 # --- T-17: never raises on what a server sent -----------------------------------------------------------------------------
 
 BIG = {"type": "object", "properties": {"n": {"type": "integer", "maximum": 9223372036854775807,

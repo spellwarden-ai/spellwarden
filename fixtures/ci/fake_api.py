@@ -8,7 +8,8 @@ by the first route whose method and path (query ignored) match and that has answ
 anything else is `404 {"error": "not_found"}` and is recorded with `"unscripted": true`. A body may be the directive
 `{"$check": {"dashboard": URL, "refuse": [list names]}}`: the registry-check answer for the request it answers, every item
 admitted except the first of each list named in `refuse`, which is not admitted and carries a request link under
-`dashboard` (a template for servers). The string `{ci_token}` in a body is replaced by a CI token built here at run time,
+`dashboard` (a template for servers); an optional `"reason": CODE` in the directive is the `not_admitted_reason` of the refused
+server. The string `{ci_token}` in a body is replaced by a CI token built here at run time,
 so no credential-shaped value is written down in the repository.
 
 `--record FILE` rewrites FILE after every request with the list of `{"method", "path", "headers", "body", "response":
@@ -52,6 +53,8 @@ def check_answer(directive: dict, request: object) -> dict:
                 if name == "servers":
                     items.append({"path": item.get("path"), "admitted": False, "exported_name": None,
                                   "request_url_template": f"{dashboard}/mcp-servers?add=1&url="})
+                    if "reason" in directive:
+                        items[-1]["not_admitted_reason"] = directive["reason"]
                 elif name == "skills":
                     items.append({"path": item.get("path"), "admitted": False, "exported_name": None,
                                   "request_url": f"{dashboard}/skills?add=upload&name={quote(str(item.get('name')), safe='')}"})

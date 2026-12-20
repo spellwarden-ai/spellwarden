@@ -248,7 +248,14 @@ def scan(options: ScanOptions) -> Report:
         # report written here; None (the lock could not be read) leaves `connected.pins` out
         pins = connected.lock_pins(options.root, found, options.staged.read if options.staged is not None else None) \
             if revision.capable else None
-        outcome = connected.upload(state, sent, context, options, pins)
+        # 1.40.0: the preset the check runs under goes with the upload (`name`, `source`, `changed`, `off` and the exit code it
+        # gives); the findings stay the rules' own. `presets.apply` is pure, so applying it to what is sent tells the exit code
+        # before the upload, and the notice, which says what the upload did, is made after it
+        from spellwarden_cli import presets as preset_module
+
+        under_preset = preset_module.apply(sent, options.settings.preset, source=options.settings.preset_source or "flag",
+                                           origin=options.settings.preset_origin or "--preset")
+        outcome = connected.upload(state, sent, context, options, pins, connected.preset_block(under_preset))
         report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()

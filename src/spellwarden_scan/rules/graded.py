@@ -1,0 +1,23 @@
+"""The baseline rules whose severity depends on what was found (engine 1.40.0), and the severities each can give.
+
+Every baseline rule not in `GRADED_SEVERITIES` gives its `severity_default` and nothing else. A service that receives findings
+from a scanner it did not run reads this table to tell a severity the rule can give from one it cannot: a graded rule's own
+grades are all in order, and a finding of any other rule that arrives below its default was lowered by the sender. The tuples
+are ordered from the least to the most severe grade. `rules.context` shows a finding it lowers as `low` and records what it
+was (`Finding.lowered_from`): the grade of a finding is `lowered_from` when set, else `severity`, and the table holds grades.
+`tests/test_1_40_0_graded.py` holds the table against the rule modules and the fixture corpus. Pure: no import beyond the
+standard library."""
+from __future__ import annotations
+
+from types import MappingProxyType
+
+GRADED_SEVERITIES = MappingProxyType({
+    "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
+    "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
+    "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
+    "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
+    "SW-MCP-001": ("low", "medium", "high"),  # what the unauthenticated list exposes
+    "SW-MCP-011": ("medium", "high"),  # steering that does not ask for data is `medium`
+    "SW-MCP-012": ("low", "medium", "high"),  # removed, added or changed (on a server the organisation relies on)
+    "SW-DEP-001": ("low", "medium", "high", "critical"),  # the advisory's rating
+})

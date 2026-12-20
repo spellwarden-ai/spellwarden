@@ -133,6 +133,11 @@ ASSIGNED_VALUE = re.compile(
     # `$(...)` or `${...}` placeholder kept whole, bare
     r"""("{3}[^\n]*?"{3}|'{3}[^\n]*?'{3}|"(?:[^"\\\n]|\\.)*"(?!")|'(?:[^'\\\n]|\\.)*'(?!')|["'][^\n]*|<[^<>\n]*>(?=[\s"']|$)|"""
     r"""\$\([^()\n]*\)(?=[\s"']|$)|\$\{[^{}\n]*\}(?=[\s"']|$)|[^\s"']+)""", _I)
+# 1.40.0, evidence.mask_credentials only, in a pass of its own after the one with ASSIGNED_VALUE: the same expression with a run
+# of at most eight characters out of `"`, `'`, `}`, `]`, `)` and `>` between the name and the sign, where the one above accepts one
+# optional quote (`{token}=`, `params[token]=`, `<token>:`, `config["password"] = `). One bounded run of one character class, so
+# the matching stays linear.
+ASSIGNED_VALUE_CLOSED = re.compile(ASSIGNED_VALUE.pattern.replace(r"""["']?\s*""", r"""["'}\])>]{0,8}\s*"""), _I)
 # evidence.mask_credentials only: a value that is nothing but a placeholder stays readable (`$TOKEN`, `<your-key>`)
 # Only a bare reference or a word placeholder: `${VAR:-default}` and `$(command args)` may carry the secret itself, so
 # they are masked like any value.

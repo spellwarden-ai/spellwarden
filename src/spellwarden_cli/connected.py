@@ -31,7 +31,7 @@ from spellwarden_scan import SEVERITY_RANK
 from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
 from spellwarden_scan import pins as tool_pins
-from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.evidence import mask_credentials, mask_name
 
 from spellwarden_cli import advisories, api, ci, discover, escape, lockread, paths, skill_identity
 from spellwarden_cli.api import ApiClient, ApiError, Session
@@ -424,6 +424,7 @@ class _Candidate:
     enabled_in: dict[str, tuple[str, ...]] = field(default_factory=dict)  # marketplaces: those entries per document path
     in_scope: bool = True
     admitted: bool | None = None
+    not_admitted_reason: str | None = None   # servers, 1.40.0: `unreachable`, the only reason the registry gives
     request_url: str | None = None
 
     def body(self) -> dict:
@@ -442,6 +443,8 @@ class _Candidate:
                       "in_scope": self.in_scope, "admitted": self.admitted, "request_url": self.request_url}
         if self.identity is None and self.reason is not None:
             item["reason"] = self.reason
+        if self.not_admitted_reason is not None:
+            item["not_admitted_reason"] = self.not_admitted_reason
         if self.kind == "marketplace" and self.enabled:
             item["enabled_plugins"] = list(self.enabled)
         return item
@@ -712,6 +715,30 @@ def _malformed(what: str) -> ConnectedFail:
                          "is incomplete.", what)
 
 
+UNREACHABLE = "unreachable"
+UNREACHABLE_NAMES = 3      # the servers a notice `registry_server_unreachable` names
+UNREACHABLE_NAME_MAX = 40  # characters of a name in it
+
+
+def unreachable_notice(candidates: list[_Candidate]) -> Notice | None:
+    """1.40.0: one notice for the servers the registry does not admit because Spellwarden's latest scan could not reach them:
+    at most three names (masked, cut to 40 characters), then `and N more`. None when there is none. The words say what to do: the
+    server is not admitted for being unreachable, and a scan of it that reaches it settles that."""
+    names = [mask_name(c.name)[:UNREACHABLE_NAME_MAX] for c in candidates
+             if c.kind == "server" and c.admitted is False and c.not_admitted_reason == UNREACHABLE]
+    if not names:
+        return None
+    more = f" and {len(names) - UNREACHABLE_NAMES} more" if len(names) > UNREACHABLE_NAMES else ""
+    shown = ", ".join(names[:UNREACHABLE_NAMES]) + more
+    if len(names) == 1:
+        text = (f"The private registry does not admit {shown}, because Spellwarden's latest scan could not reach it. "
+                "Scan it again in Spellwarden when it answers, or wait for the daily check.")
+    else:
+        text = (f"The private registry does not admit {shown}, because Spellwarden's latest scans could not reach them. "
+                "Scan them again in Spellwarden when they answer, or wait for the daily check.")
+    return Notice("registry_server_unreachable", "", text)
+
+
 def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: str) -> None:
     prefix = dashboard_url.rstrip("/") + "/"
     for kind, candidates in sent.items():
@@ -726,6 +753,9 @@ def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: st
             if candidate.admitted:
                 continue
             if kind == "server":
+                # 1.40.0: the closed code the registry gives a server its latest scan could not reach; any other value is ignored
+                if entry.get("not_admitted_reason") == UNREACHABLE:
+                    candidate.not_admitted_reason = UNREACHABLE
                 template = entry.get("request_url_template")
                 complete = quote(ident.request_link_url(candidate.url or ""), safe="")
                 link = template + complete if isinstance(template, str) else None
@@ -784,6 +814,9 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
         except ApiError as error:
             raise _check_failed(error) from None
         _verdicts(answer, sent, state.dashboard_url)
+        unreachable = unreachable_notice(in_scope)
+        if unreachable is not None:
+            notices.append(unreachable)
     findings = []
     for candidate in in_scope:
         if candidate.identity is None:
@@ -1021,7 +1054,8 @@ def _with_feed(report: dict, rows: list[tuple[bool, dict]], kept: int, already: 
 
 
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
-                  advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None) -> tuple[dict, int, list[str]]:
+                  advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None,
+                  preset: dict | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
     most 200, written only when there are some); at most 50 notices and 50 errors
@@ -1039,7 +1073,11 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     advisory check kept (`advisory_findings_not_uploaded` always is: it names no advisory). A match of the shipped advisories is
     a critical finding like any other: the lower severities go first, and a cut that reaches it is a cut of `findings`. A match
     only the live feed gives goes before anything else is cut, counted in `upload_truncated_advisories` and not in
-    `upload_truncated`: the server turns reviewed lines off on that one, which a remote list must not do."""
+    `upload_truncated`: the server turns reviewed lines off on that one, which a remote list must not do.
+
+    1.40.0: `preset` is `preset_block`'s answer, the preset the check ran under (`{name, source, changed, off, exit_code}`), or
+    None. It is written before the size is measured and no cut reaches it: five short fields, so a body over its cap is cut by
+    the findings and the lists, never by the preset."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
@@ -1068,6 +1106,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
                                   and (advisory_findings or not of_advisory_check(notice["code"], notice["message"]))])
     report["errors"] = _entries(report_dict["errors"])
+    if preset is not None:
+        report["preset"] = dict(preset)
     if report_dict.get("connected") is not None:
         block = {key: _clip(value) for key, value in report_dict["connected"].items() if key != "upload"}
         registry = block.get("registry")
@@ -1120,6 +1160,21 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     return report, dropped, cut
 
 
+PRESET_COUNT_MAX = 10_000  # the rows of `report.preset.changed` and `report.preset.off` in the shared field table
+
+
+def preset_block(applied: Report) -> dict | None:
+    """1.40.0: the upload's `preset` block, `{name, source, changed, off, exit_code}`: the block the written report carries
+    (`presets.apply`) and the exit code the run ends with under the preset (`applied.exit_code()`), which the report's own
+    `exit_code` does not say because the upload carries the rules' one. The two counts are cut at PRESET_COUNT_MAX: the caps on
+    findings hold per item, so a large repository can count more. None when no preset applied."""
+    block = applied.preset
+    if block is None:
+        return None
+    counts = {name: min(block[name], PRESET_COUNT_MAX) for name in ("changed", "off")}
+    return {**block, **counts, "exit_code": applied.exit_code()}
+
+
 def _upload_failure(error: ApiError) -> dict:
     code = error.body.get("error") if isinstance(error.body, dict) and isinstance(error.body.get("error"), str) else error.code
     block: dict = {"status": "failed", "error": code}
@@ -1142,19 +1197,19 @@ def reviewed_body(report: Report, document: dict, *, listed: bool) -> dict:
 
 
 def upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions,
-           pins: tuple[list[dict], int] | None = None) -> dict:
+           pins: tuple[list[dict], int] | None = None, preset: dict | None = None) -> dict:
     """O3 spec 6.7: the report's `upload` block. Posts the run and the reduced report to `/ci/scans` once the exit code is
     known; never raises and never changes the exit code. `skipped` carries a `reason`, `failed` an `error` (and the
     `request_id` when the server sent one), `uploaded` the repository page `url` (only when it is under the dashboard
     address) and whether the scan is `attested` (a CI token's run; a key's is a key report)."""
     try:
-        return _upload(state, report, ctx, options, pins)
+        return _upload(state, report, ctx, options, pins, preset)
     except Exception as exc:  # noqa: BLE001 -- an upload failure is a notice, whatever it was
         return {"status": "failed", "error": type(exc).__name__}
 
 
 def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: ScanOptions,
-            pins: tuple[list[dict], int] | None = None) -> dict:
+            pins: tuple[list[dict], int] | None = None, preset: dict | None = None) -> dict:
     if not options.settings.connected.upload:
         return {"status": "skipped", "reason": "disabled"}
     if ctx.provider is None:
@@ -1179,7 +1234,7 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
                                                 state.limits, envelope={"schema": 1, "run": run_block},
                                                 dependency_findings=revision.dependency_findings,
                                                 advisory_findings=revision.advisory_findings,
-                                                pins=pins if revision.capable else None)
+                                                pins=pins if revision.capable else None, preset=preset)
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:
         answer = state.client.post(f"/v1/orgs/{state.session.org['slug']}/ci/scans", body, retry=False)

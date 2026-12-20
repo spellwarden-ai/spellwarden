@@ -605,5 +605,44 @@
  {
   "path": "report.reviewed",
   "type": "boolean|null"
+ },
+ {
+  "path": "report.preset",
+  "type": "object|null"
+ },
+ {
+  "path": "report.preset.name",
+  "type": "string",
+  "enum": [
+   "strict",
+   "low-noise"
+  ]
+ },
+ {
+  "path": "report.preset.source",
+  "type": "string",
+  "enum": [
+   "flag",
+   "environment",
+   "file"
+  ]
+ },
+ {
+  "path": "report.preset.changed",
+  "type": "integer",
+  "min": 0,
+  "max": 10000
+ },
+ {
+  "path": "report.preset.off",
+  "type": "integer",
+  "min": 0,
+  "max": 10000
+ },
+ {
+  "path": "report.preset.exit_code",
+  "type": "integer",
+  "min": 0,
+  "max": 3
  }
 ]

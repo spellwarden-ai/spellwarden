@@ -54,7 +54,13 @@ def test_a_quoted_line_does_not_move_the_finding_of_the_same_package():
     assert lines('npm install -g "@scope/cli"', "npm install -g @scope/cli") == [("medium", 1), ("medium", 2)]
 
 
-@pytest.mark.parametrize("line", ['npm install "@scope/pkg.tgz"', 'npm install "@"', "npm install '@scope'", 'npm install "@scope/"', 'npm install "@a/b\'',
+@pytest.mark.parametrize("line", ['npm install "@scope/pkg.tgz"', 'npm install "@"', "npm install '@scope'", 'npm install "@scope/"',
                                   'npm install "@scope/pkg@latest"', 'npm install "alias@npm:@scope/pkg"'])
 def test_a_quoted_token_that_is_no_scoped_name_without_a_version_is_not_read(line):
     assert lines(line) == []
+
+
+def test_a_mismatched_quote_is_read_by_the_unit_of_1_40_0():
+    """1.40.0: `npm install "@a/b'` was held as unreported here; with its quote characters removed it is `@a/b`, an unpinned scoped
+    install, which the SW-SKL-009 unit for quoted names reports (tests/test_1_40_0_skl_009_quoted.py). The six lines above stay out."""
+    assert lines('npm install "@a/b\'') == [("medium", 1)]

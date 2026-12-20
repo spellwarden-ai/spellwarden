@@ -263,7 +263,9 @@ def _backend_mask(url: str) -> str:
 def test_the_engine_s_path_credential_expression_is_the_backend_s():
     import re
 
-    assert (cdx._PATH_CREDENTIAL.pattern, cdx._PATH_CREDENTIAL.flags & re.IGNORECASE) == (BACKEND_PATH_CREDENTIAL, re.IGNORECASE)
+    # 1.40.0: the engine's expression also holds `re.DOTALL` (a decoded line feed in the value); the backend's follows
+    assert cdx._PATH_CREDENTIAL.pattern == BACKEND_PATH_CREDENTIAL
+    assert cdx._PATH_CREDENTIAL.flags & (re.IGNORECASE | re.DOTALL) == re.IGNORECASE | re.DOTALL
 
 
 def test_a_document_with_an_endpoint_and_a_reference_holding_iri_breaking_characters_validates():

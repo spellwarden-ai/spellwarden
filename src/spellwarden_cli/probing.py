@@ -130,6 +130,9 @@ def _bounded(value: object, depth: int = 0) -> object:
 
 def bounded_result(result: ProbeResult) -> ProbeResult:
     """`result` with every answer-supplied value cut to the caps of the module docstring."""
+    def most(name: str) -> int:  # 1.40.0: of several readings the probe keeps MAX_TOOLS of the first and as many others
+        return 2 * MAX_ITEMS if name in result.lists_doubtful else MAX_ITEMS
+
     metadata = result.auth_server_metadata
     if metadata is not None:
         metadata = dataclasses.replace(
@@ -141,11 +144,12 @@ def bounded_result(result: ProbeResult) -> ProbeResult:
         post_content_type=_text(result.post_content_type), get_content_type=_text(result.get_content_type),
         resource_metadata=_bounded(result.resource_metadata), auth_server_metadata=metadata,
         tools=tuple(dataclasses.replace(tool, name=tool.name[:MAX_TEXT], description=tool.description[:MAX_TEXT],
-                                        annotations=_bounded(tool.annotations)) for tool in result.tools[:MAX_ITEMS]),
+                                        annotations=_bounded(tool.annotations)) for tool in result.tools[:most("tools")]),
         list_result_meta=_bounded(result.list_result_meta), capabilities=_bounded(result.capabilities) or {},
         instructions=None if result.instructions is None else result.instructions[:prober.MAX_INSTRUCTIONS],
-        prompts=result.prompts[:MAX_ITEMS], resources=result.resources[:MAX_ITEMS],
-        resource_templates=result.resource_templates[:MAX_ITEMS])
+        other_instructions=tuple(text[:prober.MAX_INSTRUCTIONS] for text in result.other_instructions),
+        prompts=result.prompts[:most("prompts")], resources=result.resources[:most("resources")],
+        resource_templates=result.resource_templates[:most("resource_templates")])
 
 
 def event_logger(log: Callable[[str], None]) -> Callable[[str, dict], None]:
@@ -198,7 +202,8 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
     incomplete = tuple(name for name in result.lists_read if not getattr(result, f"{name}_complete"))
     tools = tuple(tool.name for tool in result.tools)[:MAX_TOOL_NAMES]
     return ProbeReport(target.item, "probed", None, evaluated, incomplete, tools, toolhash.listing_of(bounded),
-                       _not_read(result)), findings, None
+                       _not_read(result), result.tools_partial, result.capabilities_unread, result.lists_doubtful,
+                       result.lists_cut), findings, None
 
 
 def _not_read(result: ProbeResult) -> tuple[str, ...]:
@@ -207,8 +212,8 @@ def _not_read(result: ProbeResult) -> tuple[str, ...]:
     declared = {"prompts": "prompts", "resources": "resources", "resource_templates": "resources"}
     lists = {name for name, capability in declared.items()
              if isinstance(result.capabilities.get(capability), dict) and name not in result.lists_read}
-    if result.tools_source != "probe":
-        lists.add("tools")
+    if result.tools_source != "probe" or (result.tools_partial is not None and not result.tools):
+        lists.add("tools")  # 1.40.0: also a tool list that came to nothing because the answer was not read whole
     return tuple(sorted({*lists, *result.members_not_read})) if result.reachable else ()
 
 
@@ -243,6 +248,53 @@ class McpTask:
 
     def skipped(self) -> tuple[ProbeReport, list[ReportFinding], str | None]:
         return ProbeReport(self.target.item, "skipped", "limit", None), [], None
+
+
+DOUBTFUL = "the answer can be read in more than one way or did not end, so a client may be shown others"
+# 1.40.0: the words of the notices for an answer that was not read whole, by the reason `ProbeResult.tools_partial` holds
+UNREAD_REASONS = {
+    "too_large": "its answer was larger than the probe reads (1 MiB)",
+    "not_received": "its answer did not arrive whole within the probe's size and time limits",
+    "unreadable": ("its answer is in a form the probe does not read (JSON nested too deep, a number too long, a batch, a "
+                   "compression, or another content type)"),
+    "other_status": "its answer came under a success status other than 200, which the probe does not read",
+    "redirected": "the server redirects the request, and the probe does not follow it",
+    "ambiguous": "its answer can be read in more than one way or did not end, so a client may be shown other tools",
+}
+CAPABILITIES_UNREAD = ("the server's answer to server/discover or initialize was not read: {reason}. The prompts, resources and "
+                       "instructions it gives were not checked")
+
+
+CAPABILITIES_AMBIGUOUS = ("the server's answer to server/discover or initialize can be read in more than one way or did not "
+                          "end: the prompts, resources and instructions the probe could read were checked, and a client may be "
+                          "shown others")
+
+
+def unread_notices(report: ProbeReport) -> list[Notice]:
+    """1.40.0: the notices `probe_list_incomplete` of a probed server whose tool list, or whose answer to
+    `server/discover` or `initialize`, did not arrive whole. A tool list read in part (a later page failed) says so; one
+    that came to nothing says no tool was checked. Shown in every output, and never an error: the server decides how much
+    it sends (README "Limits")."""
+    found: list[Notice] = []
+    if report.tools_partial in UNREAD_REASONS:
+        reason = UNREAD_REASONS[report.tools_partial]
+        if report.tools_partial == "redirected":
+            text = (f"the server's tools were not read: {reason}. No tool was checked. Write the address it redirects to in the "
+                    "configuration")
+        elif report.tools and report.tools_partial == "ambiguous":
+            text = (f"the server's tools were not read for certain: {reason}. Every tool the probe could read was checked, "
+                    "and SW-MCP-001 stays high")
+        elif report.tools:
+            text = (f"the server's tools were read only in part: {reason}. The tools after it were not checked, and SW-MCP-001 "
+                    "stays high")
+        else:
+            text = f"the server's tools were not read: {reason}. No tool was checked, and SW-MCP-001 stays high"
+        found.append(Notice("probe_list_incomplete", report.item, text))
+    if report.capabilities_unread in UNREAD_REASONS:
+        found.append(Notice("probe_list_incomplete", report.item,
+                            CAPABILITIES_AMBIGUOUS if report.capabilities_unread == "ambiguous"
+                            else CAPABILITIES_UNREAD.format(reason=UNREAD_REASONS[report.capabilities_unread])))
+    return found
 
 
 @dataclass
@@ -280,7 +332,12 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
             if report.status == "skipped":
                 reason = f"{report.skip_reason}: {refusals[report.item]}" if report.item in refusals else report.skip_reason
                 notices.append(Notice("probe_skipped", report.item, f"not probed ({reason})"))
+            notices.extend(unread_notices(report))
             for name in report.incomplete_lists:
+                if name in report.lists_doubtful:
+                    notices.append(Notice("probe_list_incomplete", report.item, f"the server's {name.replace('_', ' ')} were not "
+                                          f"read for certain: {DOUBTFUL}. Every one the probe could read was checked"))
+                    continue
                 notices.append(Notice("probe_list_incomplete", report.item,
                                       f"the server's {name.replace('_', ' ')} were not read whole (the probe reads at most "
                                       f"{prober.MAX_LISTED} entries over at most {prober.MAX_PAGES} pages, and stops at a page "

@@ -100,7 +100,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
                 "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded",
                 # 1.37.0: skills compared by two hashes of which neither is listed, since git ignores files in them
-                "advisories_ignored_files")
+                "advisories_ignored_files",
+                # 1.40.0: the private registry does not admit a server because Spellwarden's latest scan could not reach it
+                "registry_server_unreachable")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -243,6 +245,14 @@ class ProbeReport:
     # 1.37.0 (P6-7): the lists the server has and the probe could not read, and the members of entries it does not keep
     # (`ProbeResult.members_not_read`): what the model-assisted analyzer says its model did not see; not part of the probe entry
     not_read: tuple[str, ...] = field(default=(), compare=False)
+    # 1.40.0: why the server's tool list, or its capabilities, were not read whole although it answered
+    # (`ProbeResult.tools_partial` and `capabilities_unread`): each a notice `probe_list_incomplete`; not part of the probe entry
+    tools_partial: str | None = field(default=None, compare=False)
+    capabilities_unread: str | None = field(default=None, compare=False)
+    # 1.40.0: the lists compared with a pin as they were read, though a client may be shown others (`ProbeResult.lists_doubtful`),
+    # and the lists with a text cut (`lists_cut`); not part of the probe entry
+    lists_doubtful: tuple[str, ...] = field(default=(), compare=False)
+    lists_cut: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}
