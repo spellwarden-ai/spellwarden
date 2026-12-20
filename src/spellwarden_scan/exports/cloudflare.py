@@ -73,6 +73,9 @@ def egress_origin(url: str | None) -> str | None:
     return origin
 
 
+_READ_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,9})?)?(Z|[+-][0-9]{2}:[0-9]{2})?")
+
+
 @dataclass(frozen=True, slots=True)
 class EgressSnapshot:
     """The addresses a private registry admitted, read by the caller at `read_at` (an ISO time) from the registry at
@@ -94,8 +97,8 @@ class EgressSnapshot:
             raise ValueError("the origins of an egress snapshot are sorted, unique and each one egress_origin reads as it is")
         if type(self.registry_version) is not int or self.registry_version < 0:
             raise ValueError("the registry version of an egress snapshot is a whole number, 0 or more")
-        if not isinstance(self.read_at, str) or not self.read_at.isascii() or not 0 < len(self.read_at) <= 40:
-            raise ValueError("the read time of an egress snapshot is an ASCII text of 1 to 40 characters")
+        if not isinstance(self.read_at, str) or _READ_AT.fullmatch(self.read_at) is None:
+            raise ValueError("the read time of an egress snapshot is an ISO time, such as 2026-12-20T10:00:00Z")
         for count in (self.servers_without_host, self.servers_denied, self.servers_unreachable):
             if type(count) is not int or count < 0:
                 raise ValueError("the counts of an egress snapshot are whole numbers, 0 or more")

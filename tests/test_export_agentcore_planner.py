@@ -425,3 +425,59 @@ def test_a_second_plan_removes_the_policy_files_it_no_longer_writes(planner, tmp
     plan(planner, tmp_path, ["A___delete_two"], "--previous", str(tmp_path / "out" / "plan.json"), "--forget", "A___delete_one", "--one-per-tool", "--accept-removed")
     # the emptied statement keeps its place, so the other policy keeps its name and its tool
     assert list(policies(tmp_path / "out")) == [f"SwGw006{GATEWAY_HASH}P2"] and written(tmp_path / "out")["statements"] == [[], ["A___delete_two"]]
+
+
+def test_a_plan_needs_the_last_one_or_the_word_that_there_is_none(planner, tmp_path):
+    tools_file(tmp_path / "t.json", ["A___delete_x", "A___read"])
+    base = ["--gateway-arn", ARN, "--tools", str(tmp_path / "t.json"), "--out", str(tmp_path / "out")]
+    assert planner.main(["plan", *base]) == 2 and not (tmp_path / "out").exists()
+    code, out, _err = run(planner, "plan", *base, "--first-plan")
+    assert code == 0 and "deploying this one lifts every denial it does not hold" in out
+    held = str(tmp_path / "out" / "plan.json")
+    assert planner.main(["plan", *base, "--first-plan", "--previous", held]) == 2
+    tools_file(tmp_path / "t.json", ["A___read"])  # what a gateway that enforces the denial lists
+    code, _out, err = run(planner, "plan", *base, "--first-plan")
+    assert code == 2 and "--previous" in err and "another folder" not in err
+    code, out, _err = run(planner, "plan", *base, "--previous", held)
+    assert code == 0 and "first plan" not in out and written(tmp_path / "out")["denied"] == ["A___delete_x"]
+
+
+def test_a_write_that_fails_leaves_the_last_plan_whole_and_no_half_written_file(planner, tmp_path, monkeypatch):
+    assert plan(planner, tmp_path, ["A___delete_x"])[0] == 0
+    before = {path.name: path.read_bytes() for path in (tmp_path / "out").rglob("*") if path.is_file()}
+    real = open
+
+    def full(path, *args, **kwargs):
+        if str(path).endswith("plan.json.new"):
+            raise OSError(28, "No space left on device")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setitem(planner.__dict__, "open", full)
+    code, _out, err = plan(planner, tmp_path, ["A___delete_x", "A___delete_y"], "--previous", str(tmp_path / "out" / "plan.json"))
+    assert code == 2 and "No space left" in err
+    assert {path.name: path.read_bytes() for path in (tmp_path / "out").rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("text", [
+    '{"tools":[{"name":"A___delete_new"}],"tools":[{"name":"A___read"}]}',
+    '{"tools":[{"name":"A___delete_new","name":"A___read"}]}',
+    '{"result":{"tools":[{"name":"A___read"}]},"tools":[{"name":"A___delete_new"}]}',
+    '{"tools":[{"name":"A___read"}],"nextCursor":"c","nextCursor":null}',
+    '{"tools":[{"name":"A___read"}],"nextCursor":""}',
+], ids=["tools-twice", "name-twice", "both-forms", "cursor-twice", "empty-cursor"])
+def test_a_list_that_can_be_read_in_two_ways_or_is_not_whole_is_refused_by_plan_and_check(planner, tmp_path, text):
+    assert plan(planner, tmp_path, ["A___read"])[0] == 0
+    (tmp_path / "two.json").write_text(text, encoding="utf-8")
+    assert run(planner, "plan", "--gateway-arn", ARN, "--tools", str(tmp_path / "two.json"), "--out", str(tmp_path / "o"))[0] == 2
+    assert run(planner, "check", "--plan", str(tmp_path / "out" / "plan.json"), "--tools", str(tmp_path / "two.json"))[0] == 2
+
+
+@pytest.mark.parametrize("name", ["\U0001f680 Prod pack", "100%(prog)s %d", "bell\x07 del\x7f", "Pr\u00fcfung \u2713"])
+def test_any_pack_name_gives_a_template_yaml_reads_and_a_planner_whose_help_prints(tmp_path, name):
+    yaml = pytest.importorskip("yaml")
+    module = load_planner(pack_with(name=name))
+    assert plan(module, tmp_path, ["A___delete_x"])[0] == 0
+    text = (tmp_path / "out" / "template.yaml").read_text(encoding="ascii")
+    assert yaml.safe_load(text) == json.loads(text)
+    code, out, _err = run(module, "--help")
+    assert code == 0 and "Spellwarden planner" in out

@@ -243,7 +243,7 @@ def test_it_stops_at_a_64_mib_answer(fetch):
 def test_it_stops_at_a_request_that_takes_too_long(fetch):
     fetch.module.REQUEST_SECONDS = 1
     _g, code, _out, err, path = fetch(delay=3.0)
-    assert code == 2 and "did not answer within 1 seconds" in err and not path.exists()
+    assert code == 2 and "within 1 seconds" in err and not path.exists()
 
 
 def test_it_stops_at_an_answer_that_arrives_too_slowly(fetch):
@@ -259,3 +259,72 @@ def test_the_list_it_writes_is_read_by_plan_and_check(fetch, tmp_path):
     module = fetch.module
     assert run(module, "plan", "--gateway-arn", ARN, "--tools", str(path), "--out", str(tmp_path / "o"))[0] == 0
     assert run(module, "check", "--plan", str(tmp_path / "o" / "plan.json"), "--tools", str(path))[0] == 0
+
+
+def test_a_head_that_never_ends_is_stopped_at_the_request_limit(monkeypatch):
+    planner = load_planner()
+    monkeypatch.setattr(planner, "REQUEST_SECONDS", 1)
+    gateway = Gateway(raw=b"HTTP/1.1 200 OK\r\nX-Slow: ", drip=200)
+    monkeypatch.setenv("GATEWAY_TOKEN", TOKEN)
+    started = time.monotonic()
+    try:
+        code, _out, err = run(planner, "fetch", "--url", gateway.url, "--token-env", "GATEWAY_TOKEN", "--out", "unused.json")
+    finally:
+        gateway.close()
+    assert code == 2 and "within 1 seconds" in err and time.monotonic() - started < 5
+
+
+def pages_answer(*results):
+    """A stand-in for `Gateway.request` that gives each result in turn, then repeats the last, and records the parameters."""
+    calls = []
+
+    def request(_self, _method, params, _extra):
+        calls.append(params)
+        return 200, {}, {"jsonrpc": "2.0", "id": 1, "result": results[min(len(calls), len(results)) - 1]}
+
+    return request, calls
+
+
+def test_an_empty_cursor_is_followed_and_a_cursor_that_is_no_text_is_refused(monkeypatch):
+    planner = load_planner()
+    request, calls = pages_answer({"tools": [{"name": "A___x"}], "nextCursor": ""}, {"tools": [{"name": "A___delete_y"}], "nextCursor": None})
+    monkeypatch.setattr(planner.Gateway, "request", request)
+    assert planner.fetch_pages("https://gw.example/mcp", TOKEN) == [["A___x"], ["A___delete_y"]] and calls[1]["cursor"] == ""
+    for bad in (0, False, ["c"]):
+        monkeypatch.setattr(planner.Gateway, "request", pages_answer({"tools": [], "nextCursor": bad})[0])
+        with pytest.raises(planner.Refusal, match="not a text"):
+            planner.fetch_pages("https://gw.example/mcp", TOKEN)
+
+
+def test_the_tool_limit_stops_the_reading_at_the_page_that_passes_it(monkeypatch):
+    planner = load_planner()
+    monkeypatch.setattr(planner, "MAX_TOOLS", 5)
+    request, calls = pages_answer({"tools": [{"name": "A___x"}] * 3, "nextCursor": "more"})
+    monkeypatch.setattr(planner.Gateway, "request", request)
+    with pytest.raises(planner.Refusal, match="more than 5 tools"):
+        planner.fetch_pages("https://gw.example/mcp", TOKEN)
+    assert len(calls) == 2
+
+
+def test_the_whole_list_has_a_time_limit_of_its_own(monkeypatch):
+    planner = load_planner()
+    gateway = planner.Gateway("https://gw.example/mcp", TOKEN)
+    monkeypatch.setattr(planner, "FETCH_SECONDS", -1)
+    monkeypatch.setattr(planner.Gateway, "send", lambda *_args: pytest.fail("a request was sent"))
+    with pytest.raises(planner.Refusal, match="not read to its end"):
+        gateway.request("tools/list", {}, {})
+
+
+def test_an_answer_that_gives_a_member_twice_is_refused_as_json_and_in_a_stream():
+    planner = load_planner()
+    text = '{"id":1,"result":{"tools":[{"name":"A___delete_x"}],"tools":[]}}'
+    for body, kind in ((text, "application/json"), (f"data: {text}\n\n", "text/event-stream")):
+        with pytest.raises(planner.Refusal, match="twice"):
+            planner.message_of(body.encode(), kind, 1)
+
+
+@pytest.mark.parametrize("token", ["a b", "a\tb", "tok\u00e9n", "tok\u2026"])
+def test_a_token_with_a_space_or_a_character_outside_ascii_is_refused_and_never_shown(monkeypatch, token):
+    monkeypatch.setenv("GATEWAY_TOKEN", token)
+    code, out, err = run(load_planner(), "fetch", "--url", "https://gw.example/mcp", "--token-env", "GATEWAY_TOKEN", "--out", "unused.json")
+    assert code == 2 and "Put the token alone" in err and token not in out + err and "\\xe9" not in err and "\\u2026" not in err

@@ -61,7 +61,7 @@ def test_a_snapshot_is_bounded_and_its_other_fields_are_checked():
     with pytest.raises(ValueError):
         EgressSnapshot(tuple(sorted((*many, "https://zzz.example.com"))), 1, BUILT)
     for bad in ({"registry_version": -1}, {"registry_version": True}, {"registry_version": 1.0}, {"read_at": ""},
-                {"read_at": "\u00e9"}, {"read_at": "x" * 41}, {"servers_without_host": -1}, {"servers_denied": True},
+                {"read_at": "\u00e9"}, {"read_at": "x" * 41}, {"read_at": "2026\n\n## Injected heading"}, {"read_at": BUILT + "\n"}, {"servers_without_host": -1}, {"servers_denied": True},
                 {"servers_unreachable": "1"}):
         with pytest.raises(ValueError):
             EgressSnapshot((), **{"registry_version": 1, "read_at": BUILT, **bad})

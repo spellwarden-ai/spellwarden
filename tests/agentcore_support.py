@@ -46,7 +46,9 @@ def load_planner(doc=None) -> types.ModuleType:
 
 
 def run(module, *argv: str) -> tuple[int, str, str]:
-    """`(exit code, stdout, stderr)` of one run of the planner's `main`."""
+    """`(exit code, stdout, stderr)` of one run of the planner's `main`; a `plan` given no last plan says that it is the first."""
+    if argv[0] == "plan" and "--previous" not in argv and "--first-plan" not in argv:
+        argv = (*argv, "--first-plan")
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         try:

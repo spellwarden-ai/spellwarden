@@ -125,6 +125,6 @@ def test_the_planner_runs_on_python_3_8(tmp_path):
 
     (tmp_path / "planner.py").write_text(planner_source(), encoding="ascii")
     tools_file(tmp_path / "tools.json", MIXED_NAMES)
-    done = subprocess.run([shutil.which("python3.8"), "-I", str(tmp_path / "planner.py"), "plan", "--gateway-arn", ARN, "--tools",
+    done = subprocess.run([shutil.which("python3.8"), "-I", str(tmp_path / "planner.py"), "plan", "--first-plan", "--gateway-arn", ARN, "--tools",
                            str(tmp_path / "tools.json"), "--out", str(tmp_path / "out")], capture_output=True, text=True, encoding="utf-8")
     assert done.returncode == 0 and "18 denied" in done.stdout

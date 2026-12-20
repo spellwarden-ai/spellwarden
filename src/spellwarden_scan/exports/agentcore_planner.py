@@ -24,6 +24,7 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -46,6 +47,7 @@ MAX_STACK_POLICIES = 498  # CloudFormation takes 500 resources in a template: th
 MAX_DIRECT_TEMPLATE = 51200
 MAX_PAGES = 1000
 REQUEST_SECONDS = 30
+FETCH_SECONDS = 900
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 ARN = re.compile(r"arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[A-Za-z0-9_-]+")
 ENGINE_ID = r"^[A-Za-z][A-Za-z0-9_]*-[a-z0-9_]{10}$"
@@ -95,8 +97,23 @@ def check_name(name, where):
 
 
 def plain(text):
-    """Text of the pack for the template, with no two opening braces side by side."""
+    """Text of the pack for the template: no two opening braces side by side, and `?` for a character YAML does not read as JSON
+    writes it (above U+FFFF, a control character)."""
+    text = re.sub("[^\x20-\x7e\xa0-\ud7ff\ue000-\ufffd]", "?", text)
     return re.sub(r"\{(?=\{)", "{ ", text)
+
+
+def once(pairs):
+    """The members of a JSON object, refused when one is given twice: readers differ on which of the two counts."""
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        seen = set()
+        for key, _value in pairs:
+            if key in seen:
+                raise Refusal("A JSON object holds the member %s twice, so it can be read in two ways. Save the answer as the gateway "
+                              "sent it, or read the list again." % shown(key))
+            seen.add(key)
+    return members
 
 
 def check_names(values, where):
@@ -114,7 +131,7 @@ def read_json(path, what):
     if len(data) > MAX_FILE_BYTES:
         raise Refusal("%s %s is over the limit of 64 MiB. Split the gateway's targets across gateways." % (what, shown(path)))
     try:
-        return json.loads(data.decode("utf-8"))
+        return json.loads(data.decode("utf-8"), object_pairs_hook=once)
     except (ValueError, UnicodeDecodeError) as error:
         raise Refusal("%s %s is not JSON: %s." % (what, shown(path), shown(error)))
 
@@ -143,7 +160,7 @@ def read_tools(path):
         result = page.get("result", page)
         if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
             raise Refusal("page %d of %s has no tools list. Save the answer to tools/list, or use `fetch`." % (index + 1, shown(path)))
-        if last and result.get("nextCursor"):
+        if last and result.get("nextCursor") is not None:
             raise Refusal("The last page of %s still has a nextCursor, so pages are missing. Save every page as the gateway sent "
                           "it, or use `fetch`." % shown(path))
         for tool in result["tools"]:
@@ -160,6 +177,8 @@ def refuse_page(page, where):
         error = page["error"]
         detail = shown(json.dumps(error, sort_keys=True)) if isinstance(error, dict) else shown(error)
         raise Refusal("%s is an error from the gateway: %s. Fix the cause and read the list again." % (where, detail))
+    if "result" in page and ("tools" in page or "nextCursor" in page):
+        raise Refusal("%s holds a result and a list beside it, so it can be read in two ways. Save the answer as the gateway sent it." % where)
     result = page.get("result", page)
     meta = result.get("_meta") if isinstance(result, dict) else None
     skipped = meta.get("skippedTargets") if isinstance(meta, dict) else None
@@ -333,13 +352,33 @@ def keep_last_plan(out, previous):
         except OSError:
             pass
     raise Refusal("The output folder already holds the plan %s, and this run was not given it with --previous. Writing over it could lift "
-                  "its denials. Run again with --previous and that file, or with another folder as --out." % shown(path))
+                  "its denials. Run again with --previous and that file." % shown(path))
+
+
+def write_files(files):
+    """Write every `(path, text)` beside its place first and move them there when all are written, so a full disk leaves the last
+    plan as it was."""
+    made = []
+    try:
+        for path, text in files:
+            made.append(path + ".new")
+            with open(path + ".new", "w", encoding="ascii", newline="\n") as handle:
+                handle.write(text)
+        for path, _text in files:
+            os.replace(path + ".new", path)
+    finally:
+        for path in made:
+            if os.path.lexists(path):
+                os.remove(path)
 
 
 def plan_command(args):
     arn = args.gateway_arn
     if ARN.fullmatch(arn) is None:
         raise Refusal("--gateway-arn %s is not a gateway ARN (arn:aws:bedrock-agentcore:<region>:<account>:gateway/<id>)." % shown(arn))
+    if bool(args.previous) == bool(args.first_plan):
+        raise Refusal("Give --previous and the last plan.json of this gateway, or --first-plan when there has never been one. A plan made "
+                      "without the last one does not hold its denials, and deploying it lifts them.")
     names, _pages = read_tools(args.tools)
     previous = load_plan(args.previous, arn) if args.previous else None
     forget = check_names(args.forget or [], "--forget")
@@ -409,16 +448,11 @@ def plan_command(args):
             number += 1
             if group:
                 wanted[policy_name(arn, number) + ".cedar"] = forbid_statement(arn, tuple(group) if args.one_per_tool else group) + "\n"
+        write_files([(os.path.join(out, "policies", file_name), text) for file_name, text in wanted.items()]
+                    + [(os.path.join(out, "template.yaml"), template), (os.path.join(out, "plan.json"), dump(plan))])
         for stale in os.listdir(os.path.join(out, "policies")):
             if re.fullmatch(r"SwGw006[0-9a-f]{16}P[0-9]+\.cedar", stale) and stale not in wanted:
                 os.remove(os.path.join(out, "policies", stale))
-        for file_name, text in wanted.items():
-            with open(os.path.join(out, "policies", file_name), "w", encoding="ascii", newline="\n") as handle:
-                handle.write(text)
-        with open(os.path.join(out, "template.yaml"), "w", encoding="ascii", newline="\n") as handle:
-            handle.write(template)
-        with open(os.path.join(out, "plan.json"), "w", encoding="ascii", newline="\n") as handle:
-            handle.write(dump(plan))
     except OSError as error:
         raise Refusal("The output folder %s could not be written: %s." % (shown(out), shown(error.strerror or error)))
     for action in denied:
@@ -430,6 +464,9 @@ def plan_command(args):
     if len(template) > MAX_DIRECT_TEMPLATE:
         print("The template is %d bytes. CloudFormation takes at most %d bytes directly: add `--s3-bucket <a bucket of yours>` to the "
               "deploy command of README step 5." % (len(template), MAX_DIRECT_TEMPLATE))
+    if previous is None:
+        print("This is a first plan: if an earlier plan was deployed to this stack, deploying this one lifts every denial it does not "
+              "hold. Keep plan.json for the next run.")
     print(NOT_YET)
     return 0
 
@@ -517,7 +554,7 @@ def message_of(body, content_type, request_id):
             if not data:
                 continue
             try:
-                message = json.loads(data)
+                message = json.loads(data, object_pairs_hook=once)
             except ValueError:
                 continue
             if isinstance(message, dict) and message.get("id") == request_id:
@@ -527,12 +564,35 @@ def message_of(body, content_type, request_id):
             raise Refusal("The gateway's event stream held no answer to the request.")
         return found
     try:
-        message = json.loads(text)
+        message = json.loads(text, object_pairs_hook=once)
     except ValueError:
         raise Refusal("The gateway's answer is not JSON: %s." % shown(text, 120))
     if not isinstance(message, dict):
         raise Refusal("The gateway's answer is not a JSON-RPC message.")
     return message
+
+
+def within(seconds, work):
+    """What `work()` gives, or a refusal after `seconds`: a server that sends its head a byte at a time meets no time limit of a
+    socket. The request left behind ends with the program."""
+    box = []
+
+    def run():
+        try:
+            box.append((True, work()))
+        except BaseException as error:  # handed to the caller below
+            box.append((False, error))
+
+    thread = threading.Thread(target=run)
+    thread.daemon = True
+    thread.start()
+    thread.join(seconds)
+    if not box:
+        raise Refusal("The gateway did not finish its answer within %d seconds." % seconds)
+    done, value = box[0]
+    if not done:
+        raise value
+    return value
 
 
 class Gateway(object):
@@ -544,10 +604,17 @@ class Gateway(object):
         self.opener = urllib.request.build_opener(NoRedirect, *direct)
         self.headers = {}
         self.counter = 0
+        self.started = time.monotonic()
 
     def post(self, payload, extra, expect_answer=True):
         """`(status, headers, message)`. An HTTP error comes back as `(status, headers, None)` for the caller to judge."""
+        if time.monotonic() - self.started > FETCH_SECONDS:
+            raise Refusal("The gateway's list was not read to its end within %d seconds. Save the tools/list answers with your own "
+                          "client, or split the gateway's targets across gateways." % FETCH_SECONDS)
         self.counter += 1
+        return within(REQUEST_SECONDS, lambda: self.send(payload, extra, expect_answer))
+
+    def send(self, payload, extra, expect_answer):
         body = json.dumps(payload).encode("utf-8")
         headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
                    "Accept": "application/json, text/event-stream"}
@@ -583,26 +650,35 @@ class Gateway(object):
         return self.post(payload, extra)
 
 
-def walk_pages(gateway, first_params, extra, pages=None):
-    """Every page of tools/list, following nextCursor to the end, through pages with no tool. `pages` holds the pages read so far."""
-    pages = [] if pages is None else pages
-    params = dict(first_params)
-    while True:
+def add_page(pages, message, counted):
+    """Add the tool names of one answer to `pages` and give `(cursor or None, tools so far)`. Only the names are kept."""
+    refuse_page(message, "page %d of the list" % (len(pages) + 1))
+    result = message.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+        raise Refusal("The gateway's answer to tools/list has no tools list.")
+    counted += len(result["tools"])
+    if counted > MAX_TOOLS:
+        raise Refusal("The gateway lists more than %d tools. Split the gateway's targets across gateways." % MAX_TOOLS)
+    pages.append([check_name(tool.get("name") if isinstance(tool, dict) else None, "The gateway's list") for tool in result["tools"]])
+    cursor = result.get("nextCursor")  # an empty text is a cursor like any other; only its absence ends the list
+    if cursor is not None and not isinstance(cursor, str):
+        raise Refusal("The gateway's answer to tools/list has a nextCursor that is not a text: %s." % shown(cursor))
+    return cursor, counted
+
+
+def walk_pages(gateway, params, extra, first=None):
+    """The tool names of every page of tools/list, following nextCursor to the end, through pages with no tool. `first` is the answer
+    read already, if any."""
+    pages = []
+    cursor, counted = add_page(pages, first, 0) if first is not None else (None, 0)
+    while cursor is not None or not pages:
         if len(pages) >= MAX_PAGES:
             raise Refusal("The gateway's list has more than %d pages. Split the gateway's targets across gateways." % MAX_PAGES)
-        status, _headers, message = gateway.request("tools/list", params, extra)
+        status, _headers, message = gateway.request("tools/list", params if cursor is None else dict(params, cursor=cursor), extra)
         if message is None:
             raise Refusal("The gateway answered tools/list with HTTP %d and no answer." % status)
-        refuse_page(message, "page %d of the list" % (len(pages) + 1))
-        result = message.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
-            raise Refusal("The gateway's answer to tools/list has no tools list.")
-        pages.append(message)
-        cursor = result.get("nextCursor")
-        if not cursor:
-            return pages
-        params = dict(first_params)
-        params["cursor"] = cursor
+        cursor, counted = add_page(pages, message, counted)
+    return pages
 
 
 def fetch_pages(url, token):
@@ -611,7 +687,7 @@ def fetch_pages(url, token):
     extra = {"MCP-Protocol-Version": NEWER_VERSION, "Mcp-Method": "tools/list"}
     status, _headers, message = gateway.request("tools/list", dict(newer), extra)
     if message is not None and message.get("error") is None:
-        return first_then_rest(gateway, message, newer, extra)
+        return walk_pages(gateway, newer, extra, message)
     if message is None and status != 400:
         raise Refusal("The gateway answered with HTTP %d and no answer to tools/list. Check the URL." % status)
     # The gateway refused the form of 2026-07-28 (HTTP 400, or an error answer): the older form, with initialize.
@@ -628,35 +704,16 @@ def fetch_pages(url, token):
     return walk_pages(gateway, {}, {})
 
 
-def first_then_rest(gateway, first, params, extra):
-    """The pages of a gateway that took the first request in the form of 2026-07-28: `first` is its first page."""
-    refuse_page(first, "page 1 of the list")
-    result = first.get("result")
-    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
-        raise Refusal("The gateway's answer to tools/list has no tools list.")
-    pages = [first]
-    cursor = result.get("nextCursor")
-    if cursor:
-        more = dict(params)
-        more["cursor"] = cursor
-        return walk_pages(gateway, more, extra, pages)
-    return pages
-
-
 def fetch_command(args):
     check_url(args.url)
     token = os.environ.get(args.token_env)
     if not token:
         raise Refusal("The environment variable %s is empty or not set. Put a token for the gateway in it; it is never printed or written." % shown(args.token_env))
-    if any(char in token for char in "\r\n"):
-        raise Refusal("The token in %s holds a line break. Put the token alone in the variable." % shown(args.token_env))
+    if any(not 32 < ord(char) < 127 for char in token):
+        raise Refusal("The token in %s holds a line break, a space or a character that is not ASCII. Put the token alone in the "
+                      "variable." % shown(args.token_env))
     pages = fetch_pages(args.url, token)
-    names = []
-    for page in pages:
-        for tool in page["result"]["tools"]:
-            names.append(check_name(tool.get("name") if isinstance(tool, dict) else None, "The gateway's list"))
-    if len(names) > MAX_TOOLS:
-        raise Refusal("The gateway lists more than %d tools. Split the gateway's targets across gateways." % MAX_TOOLS)
+    names = [name for page in pages for name in page]
     try:
         with open(args.out, "w", encoding="ascii", newline="\n") as handle:
             handle.write(dump({"tools": [{"name": name} for name in names]}))
@@ -667,7 +724,8 @@ def fetch_command(args):
 
 
 def parser():
-    top = argparse.ArgumentParser(prog="spellwarden_agentcore.py", description="Spellwarden planner for AWS AgentCore Policy, pack %s %s." % (ascii(PACK), ascii(VERSION)))
+    top = argparse.ArgumentParser(prog="spellwarden_agentcore.py", description="Spellwarden planner for AWS AgentCore Policy, pack %s %s." % (
+        ascii(PACK).replace("%(", "% ("), ascii(VERSION).replace("%(", "% (")))
     commands = top.add_subparsers(dest="command", required=True)
     fetch = commands.add_parser("fetch", help="read a gateway's tool list over MCP")
     fetch.add_argument("--url", required=True)
@@ -677,6 +735,7 @@ def parser():
     plan.add_argument("--gateway-arn", required=True)
     plan.add_argument("--tools", required=True)
     plan.add_argument("--previous")
+    plan.add_argument("--first-plan", action="store_true")
     plan.add_argument("--out", default="spellwarden-agentcore-out")
     plan.add_argument("--one-per-tool", action="store_true")
     plan.add_argument("--allow-empty", action="store_true")
