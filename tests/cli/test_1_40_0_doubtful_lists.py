@@ -143,6 +143,16 @@ def test_what_is_left_out_of_several_readings_is_always_a_change(pinned, answers
     assert ProbeResult.from_dict(result.to_dict()) == result and toolhash.ToolListing.from_json(now.to_json()) == now
 
 
+def test_no_entry_of_a_server_stands_for_the_difference():
+    """A server whose approved list holds an entry with the very name and text of ours does not match it later."""
+    later = paged(listing(APPROVED), listing(APPROVED, nextCursor="two"))
+    (ours,) = [item for item in toolhash.listing_of(later).kinds["tools"].items if item.key != "tool:search"]
+    forged = {"name": ours.fields["name"], "description": ours.fields["description"]}
+    pinned = toolhash.listing_of(read(headers=JSON_HEAD, body=listing(APPROVED, forged)))
+    assert [item.key for item in pinned.kinds["tools"].items] == [item.key for item in toolhash.listing_of(later).kinds["tools"].items]
+    assert pinned.kinds["tools"].hash != tools_hash(later)
+
+
 def test_a_change_behind_decoys_is_a_change():
     """The entries of the other readings past their limit are not kept, and the list still differs when one of them does."""
     one, two = (tools_hash(paged(listing(APPROVED), listing(*DECOYS, entry))) for entry in (EVIL, WORSE))

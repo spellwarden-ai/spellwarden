@@ -43,7 +43,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 from spellwarden_scan.model import ProbeResult, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo
@@ -315,11 +315,13 @@ def listed_item(kind: str, info: object) -> ListedItem:
 
 
 def _apart(kind: str, digest: str) -> ListedItem:
-    """1.40.0: the entry that stands for what the readings of one answer do not share (`ProbeResult.lists_apart`)."""
+    """1.40.0: the entry that stands for what the readings of one answer do not share (`ProbeResult.lists_apart`). Its hash is
+    taken over bytes that are no JSON, so no entry a server sends has it, whatever the server calls it."""
     name, text = "(more than one list in an answer)", f"SHA-256 of what they do not share: {digest}"
-    return {"tools": lambda: _tool(ToolInfo(name, text)), "prompts": lambda: _prompt(PromptInfo(name, None, text)),
+    item = {"tools": lambda: _tool(ToolInfo(name, text)), "prompts": lambda: _prompt(PromptInfo(name, None, text)),
             "resources": lambda: _resource(ResourceInfo(name, text)),
             "resource_templates": lambda: _template(ResourceTemplateInfo(name, text))}[kind]()
+    return replace(item, hash=_sha256(b"spellwarden lists apart\x00" + f"{kind}:{digest}".encode()))
 
 
 def listing_of(probe: ProbeResult) -> ToolListing | None:
