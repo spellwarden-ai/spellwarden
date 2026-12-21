@@ -300,6 +300,12 @@ class Identified:
     entries: tuple[tuple[str, int], ...] = ()
     scope: tuple[str, ...] = ()
     tools: Mapping[str, object] | None = None
+    # a package item (a skill or a plugin folder): where its folder is, the files its digest counts (relative to the folder), the
+    # skill folders nested inside it, and the digest it would have if every text file had LF line endings (None: it has no CRLF)
+    folder: str | None = None
+    counted: tuple[str, ...] = ()
+    nested: tuple[str, ...] = ()
+    lf_digest: str | None = None
 
 
 @dataclass(frozen=True)
