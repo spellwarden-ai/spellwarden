@@ -16,6 +16,11 @@
 
 - Nothing a scan prints. The code that names a configuration entry by its digest moved from `connected.py` to `identities.py`, and the package hash functions return the bytes they hash as well; every hash is the same.
 
+Rule benchmark: no rate got worse than in 1.42.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.42.0's.
+
 ## 1.42.0 (2026-12-21)
 
 1.42.0 adds one paragraph to the HTML report. No rule is added, removed or changed, and the rules version stays 2026.12.20.
