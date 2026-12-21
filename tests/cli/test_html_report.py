@@ -165,7 +165,7 @@ def test_a_report_holding_lone_surrogates_is_written_in_every_format(tmp_path):
     base = report_of([finding], notices=[Notice("probe_skipped", "m" + lone, "not probed (" + lone + ")", "d" + lone)],
                      errors=[Notice("unreadable", "e" + lone, "cannot read " + lone)])
     report = Report(**{**base.__dict__, "items": (Item("skill", "skills/x" + lone, "x" + lone),)})
-    for fmt in sorted(FORMATS):
+    for fmt in sorted(set(FORMATS) - {"attestation"}):  # a statement needs the identities of a run, which a hand-made report lacks
         FORMATS[fmt](report).encode("utf-8")
     text = FORMATS["html"](report)
     assert "skills/x\\u{DC80}/run.sh" in text and "\U0001F600" in text and lone not in text

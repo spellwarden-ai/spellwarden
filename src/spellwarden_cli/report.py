@@ -392,6 +392,10 @@ class Report:
     # Per item path, the facts a CycloneDX document and the workstation upload may carry, already free of secrets
     # (`details.item_details`): hashes, transports, reduced endpoints and sources, command identities. Not serialised.
     details: dict = field(default_factory=dict, compare=False, repr=False)
+    # 1.43.0: what `--format attestation` needs beyond the report (`identities.AttestationInput`): the identities of the run's
+    # items and the findings as they were before `presets.apply`. Set by `run.scan` only when the format was asked for; no other
+    # output reads it, and it is never serialised.
+    attestation: object | None = field(default=None, compare=False, repr=False)
 
     def unsuppressed(self) -> tuple[ReportFinding, ...]:
         return tuple(rf for rf in self.findings if not rf.suppressed)
