@@ -45,11 +45,16 @@ NAMES_1_32_0 = ("Reviewed", "REVIEW_ACCEPTOR")
 NAMES_1_34_0 = ("ParserUnavailable",)
 # engine 1.41.0: the coverage table as data, and the Cloudflare export's registry snapshot and address reading
 NAMES_1_41_0 = ("Coverage", "EgressSnapshot", "coverage_items", "egress_origin")
+# engine 1.43.0: the statements of signed attestations and the bytes a package hash is taken over
+NAMES_1_43_0 = ("AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks",
+                "check_statement", "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
+                "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
     "normalise_url", "server_identity", "request_link_url", "command_identity", "CommandIdentity",
     "parse_command_identity", "format_command_identity", "ParsedCommandIdentity", "LAUNCH_OVERRIDE_ENV", "QUIET_FLAGS",
+    "server_identity_preimage", "command_identity_bytes", "plugin_identity_digest", "package_preimage",
     "LAUNCHER_FAMILY", "resolver_files", "canonical_repo_url", "plugin_identity", "marketplace_identity", "SKIP_DIRS",
 )
 # Phase 3 batch 2a spec 7.2: the public module `spellwarden_scan.cyclonedx` (1.14.0); `__all__` of the package is unchanged.
@@ -68,7 +73,7 @@ def test_1_1_0_adds_exactly_the_names_of_spec_5_8():
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert sorted(spellwarden_scan.__all__) == sorted(NAMES_1_0_0 + NAMES_1_1_0 + NAMES_1_2_0 + NAMES_1_3_0 + NAMES_1_13_0
                                                       + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0
-                                                      + NAMES_1_32_0 + NAMES_1_34_0 + NAMES_1_41_0)
+                                                      + NAMES_1_32_0 + NAMES_1_34_0 + NAMES_1_41_0 + NAMES_1_43_0)
     assert len(spellwarden_scan.__all__) == len(set(spellwarden_scan.__all__))
 
 
@@ -260,3 +265,12 @@ def test_1_32_0_adds_the_reviewed_mark_and_the_acceptor():
     for name in NAMES_1_32_0:
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert spellwarden_scan.Reviewed is model.Reviewed and spellwarden_scan.REVIEW_ACCEPTOR == reviewed.REVIEW_ACCEPTOR
+
+
+def test_1_43_0_adds_the_statements_of_signed_attestations():
+    from spellwarden_scan import attestation, canonical
+
+    for name in NAMES_1_43_0:
+        assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
+    assert spellwarden_scan.scan_statement is attestation.scan_statement
+    assert spellwarden_scan.canonical_chunks is canonical.canonical_chunks

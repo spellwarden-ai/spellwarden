@@ -15,8 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import posixpath
 import re
 import time
 import unicodedata
@@ -33,17 +31,20 @@ from spellwarden_scan import identity as ident
 from spellwarden_scan import pins as tool_pins
 from spellwarden_scan.evidence import mask_credentials, mask_name
 
-from spellwarden_cli import advisories, api, ci, discover, escape, lockread, paths, skill_identity
+from spellwarden_cli import advisories, api, ci, discover, escape, lockread
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
+from spellwarden_cli.identities import (  # noqa: F401 -- moved to `identities.py` in 1.43.0, still reachable here by name
+    _EXPORT_ATTRIBUTE, _LAUNCHER_FAMILY, _Candidate, _config_candidates, _family_of, _gitattributes_hits, _reader,
+    _remote_identity, _resolver_bytes, _skill_candidates, _under,
+)
 from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, of_advisory_check, to_json_dict
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings
 
 if TYPE_CHECKING:
     from spellwarden_cli.ci import CiContext
-    from spellwarden_cli.discover import Discovery, SkillPackage
-    from spellwarden_cli.files import FileSet
+    from spellwarden_cli.discover import Discovery
     from spellwarden_cli.run import ScanOptions
 
 ORG_RULE_SECONDS = 10.0
@@ -395,241 +396,6 @@ def decide_stop(stop: ConnectedStop, settings: Settings, ctx: CiContext, found: 
 # The check body's list for each gate kind, in the order the answer is read.
 LISTS = {"skill": "skills", "server": "servers", "stdio": "stdio", "plugin": "plugins", "marketplace": "marketplaces"}
 ITEMS_MAX = 3600  # the report's `registry.items` (8.4): the sum of the check caps
-_EXPORT_ATTRIBUTE = re.compile(r"(?<![\w-])-?export-(?:ignore|subst)\b")
-_LAUNCHER_FAMILY = {**ident.LAUNCHER_FAMILY, "pnpm": "npm", "pipx": "python", "docker": "docker"}
-
-
-@dataclass
-class _Candidate:
-    """One thing the gate judges. `identity` is None when it cannot be judged (`reason` says why, `binding` ties an
-    acceptance to the entry as it stands, P48). `url` is a server's own URL: it completes a request link and never
-    leaves the runner."""
-    kind: str
-    path: str
-    line: int | None
-    name: str
-    item: str
-    identity: str | None = None
-    reason: str | None = None
-    binding: str | None = None
-    label: str | None = None                 # the name the evidence of an SW-REG-003 finding carries (first offending path)
-    raw: str | None = None                   # the entry's raw_sha256 (configuration entries)
-    links: bool = False                      # skills: the package followed a member link
-    source_url: str | None = None            # plugins and marketplaces
-    pin: str | None = None
-    url: str | None = None                   # servers
-    family: str | None = None                # stdio: the launcher family (5.1)
-    skill: SkillPackage | None = None
-    enabled: tuple[str, ...] = ()            # marketplaces: the enabledPlugins entries naming it, from every document
-    enabled_in: dict[str, tuple[str, ...]] = field(default_factory=dict)  # marketplaces: those entries per document path
-    in_scope: bool = True
-    admitted: bool | None = None
-    not_admitted_reason: str | None = None   # servers, 1.40.0: `unreachable`, the only reason the registry gives
-    request_url: str | None = None
-
-    def body(self) -> dict:
-        entry: dict = {"path": self.path, "name": self.name, "identity": self.identity}
-        if self.kind == "skill":
-            entry["links"] = self.links
-            return entry
-        if self.line is not None:
-            entry["line"] = self.line
-        if self.kind in ("plugin", "marketplace"):
-            entry["source_url"], entry["pin"] = self.source_url, self.pin
-        return entry
-
-    def report_item(self) -> dict:
-        item: dict = {"kind": self.kind, "path": self.path, "name": self.name, "identity": self.identity,
-                      "in_scope": self.in_scope, "admitted": self.admitted, "request_url": self.request_url}
-        if self.identity is None and self.reason is not None:
-            item["reason"] = self.reason
-        if self.not_admitted_reason is not None:
-            item["not_admitted_reason"] = self.not_admitted_reason
-        if self.kind == "marketplace" and self.enabled:
-            item["enabled_plugins"] = list(self.enabled)
-        return item
-
-
-def _under(path: str, directory: str, nested: tuple[str, ...] = ()) -> bool:
-    """`path` is in the package at `directory` ("." is the scan root) and not in a skill nested in it."""
-    inside = directory == "." or path == directory or path.startswith(directory + "/")
-    return inside and not any(path == inner or path.startswith(inner + "/") for inner in nested)
-
-
-def _resolver_bytes(fileset: FileSet | None, path: str) -> bytes:
-    """What a `resolver_override` acceptance binds for one resolver file (P48: a changed resolver file is a new finding):
-    its bytes; for a link, its target; for a file over `FILE_MAX`, the digest of all of it; and for a file nobody can
-    read, a value no stored fingerprint matches, so the acceptance fails closed."""
-    if fileset is None:
-        return b""
-    try:
-        return fileset.read(path)
-    except paths.TooLarge:
-        try:
-            digest = hashlib.sha256()
-            with open(os.path.join(fileset.root, path), "rb") as handle:
-                for chunk in iter(lambda: handle.read(65536), b""):
-                    digest.update(chunk)
-            return b"\0large\0" + digest.hexdigest().encode("ascii")
-        except OSError:
-            return b"\0unreadable\0" + os.urandom(16)
-    except (paths.UnsafePath, OSError):
-        try:  # a link: its text and the bytes of the file it reaches inside the scan root, which is what the tool reads
-            target = fileset.link_target(path)
-            text = target.decode("utf-8", "replace")
-            segments = text.split("/")
-            climbs_back = any(segment == ".." and any(earlier not in ("..", ".", "") for earlier in segments[:index])
-                              for index, segment in enumerate(segments))  # `a/../x`: what `a` is decides what is read
-            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
-            if climbs_back or resolved.startswith("../") or resolved == ".." or posixpath.isabs(resolved) or "\\" in resolved:
-                return b"\0unreadable\0" + os.urandom(16)
-            return b"\0link\0" + target + b"\0" + _resolver_bytes(fileset, resolved)
-        except (paths.UnsafePath, paths.TooLarge, OSError, RecursionError):
-            return b"\0unreadable\0" + os.urandom(16)
-
-
-def _reader(fileset: FileSet) -> Callable[[str], bytes]:
-    def read(path: str) -> bytes:
-        try:
-            return fileset.read(path)
-        except (OSError, ValueError) as exc:  # too large, a link: `resolver_files` counts what it cannot read
-            raise OSError(str(exc)) from exc
-    return read
-
-
-def _gitattributes_hits(fileset: FileSet, read: Callable[[str], bytes]) -> list[str]:
-    """Outside a work tree (or where git cannot answer): the `.gitattributes` files under the scan root whose text names
-    `export-ignore` or `export-subst` (P55). A file that cannot be read counts: a gate that cannot look says no."""
-    hits = []
-    for path in sorted(fileset.paths()):
-        if path.rpartition("/")[2] != ".gitattributes":
-            continue
-        try:
-            text = read(path).decode("utf-8", errors="replace")
-        except OSError:
-            hits.append(path)
-            continue
-        if any(_EXPORT_ATTRIBUTE.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
-            hits.append(path)
-    return hits
-
-
-def _skill_candidates(found: Discovery, options: ScanOptions, read: Callable[[str], bytes] | None) -> list[_Candidate]:
-    fileset = found.fileset
-    members = sorted({path for skill in found.skills for path in skill.files})
-    attributed = ci.export_attribute_paths(options.root, members, git=None, env=options.env) if members else []
-    fallback = ([] if attributed is not None or fileset is None or read is None else _gitattributes_hits(fileset, read))
-    candidates = []
-    for skill in found.skills:
-        root = "" if skill.path == "." else skill.path
-        package = ident.package_files(skill.files, root, skill.nested)
-        offending = set(package.unhashable)
-        if fileset is not None:
-            offending |= {path for path in fileset.skipped_dirs if _under(path, skill.path, skill.nested)}
-            offending |= {path for path in fileset.deselected if _under(path, skill.path, skill.nested)}
-        offending |= {path for path in (attributed or ()) if path in skill.files}
-        offending |= set(fallback)
-        candidate = _Candidate("skill", skill.path, None, skill.name, skill.path, links=bool(skill.targets), skill=skill)
-        if not offending:
-            # 1.30.1 (engine 1.30.1 spec 5.1.6): the identity the hosted registry holds, each accepted directory link folded in;
-            # a link it cannot hash or would leave uncovered makes the skill unhashable, named by that link
-            try:
-                candidate.identity = skill_identity.skill_hashes(found, skill).package_sha256
-            except ident.LinkRefused as refused:
-                offending = {refused.link}
-            if candidate.identity is None and not offending:  # an unhashable package already has `offending`: never here
-                offending = set(package.unhashable[:1]) or {skill.path}
-        if offending:
-            candidate.reason = "unhashable"
-            candidate.binding = gates.unhashable_binding(package.files, offending)
-            candidate.label = f"{skill.name} ({sorted(offending)[0]})"
-        candidates.append(candidate)
-    return sorted(candidates, key=lambda candidate: candidate.path)
-
-
-def _family_of(command: str, parsed_launcher: str | None) -> str | None:
-    if parsed_launcher is not None:
-        return ident.LAUNCHER_FAMILY.get(parsed_launcher)
-    name = posixpath.basename(command.replace("\\", "/")).lower()
-    for suffix in (".cmd", ".exe", ".bat"):
-        name = name.removesuffix(suffix)
-    return _LAUNCHER_FAMILY.get(name)
-
-
-def _config_candidates(found: Discovery, gate: dict, resolvers: dict[str, tuple[str, ...]],
-                       notices: list[Notice]) -> list[_Candidate]:
-    candidates: list[_Candidate] = []
-    readable = [doc for doc in found.documents if doc.error in (None, "truncated")]
-    declared = {decl.name for doc in readable for decl in doc.marketplaces}
-    # 6.6: the enabledPlugins entries naming a marketplace are listed under it, whichever settings document holds them
-    enabled_in: dict[str, dict[str, tuple[str, ...]]] = {}
-    for doc in readable:
-        for name in {entry.marketplace for entry in doc.enabled_plugins if entry.enabled}:
-            plugins = tuple(sorted(entry.plugin for entry in doc.enabled_plugins if entry.marketplace == name and entry.enabled))
-            enabled_in.setdefault(name, {})[doc.path] = plugins
-    for doc in found.documents:
-        if doc.error not in (None, "truncated"):
-            continue
-        for server in doc.servers:
-            item = f"{doc.path}#{server.name}"
-            if server.transport in ("http", "sse") and server.url is not None:
-                candidate = _Candidate("server", doc.path, server.line, server.name, item, raw=server.raw_sha256, url=server.url)
-                if "${" in server.url:
-                    candidate.reason = "unresolved"
-                elif server.url.lower().startswith("http://"):
-                    candidate.reason = "insecure"
-                else:
-                    candidate.identity = ident.server_identity(server.url)
-                    candidate.reason = None if candidate.identity is not None else "unresolved"
-            elif server.transport == "stdio" and gate["stdio"] and server.command is not None:
-                candidate = _Candidate("stdio", doc.path, server.line, server.name, item, raw=server.raw_sha256)
-                result = ident.command_identity(server.command, server.args, server.env)
-                launcher = ident.parse_command_identity(result.identity).launcher if result.identity else None
-                candidate.family = _family_of(server.command, launcher)
-                candidate.identity, candidate.reason = result.identity, result.reason
-                if result.identity is not None and candidate.family in resolvers:
-                    bound = {path: _resolver_bytes(found.fileset, path) for path in resolvers[candidate.family]}
-                    candidate.identity, candidate.reason = None, "resolver_override"
-                    candidate.binding = gates.resolver_binding(server.raw_sha256, bound)
-            else:
-                continue
-            if candidate.identity is None and candidate.binding is None:
-                candidate.binding = server.raw_sha256
-            candidates.append(candidate)
-        if not gate["plugins"]:
-            continue
-        for plugin in doc.plugins:
-            if plugin.source.kind == "local":
-                continue
-            candidate = _Candidate("plugin", doc.path, plugin.line, plugin.name, f"{doc.path}#{plugin.name}",
-                                   raw=plugin.raw_sha256)
-            _remote_identity(candidate, plugin.source, plugin.raw_sha256)
-            candidates.append(candidate)
-        for decl in doc.marketplaces:
-            if decl.source.kind == "local":
-                continue
-            per_document = enabled_in.get(decl.name, {})
-            candidate = _Candidate("marketplace", doc.path, decl.line, decl.name, f"{doc.path}#{decl.name}", raw=decl.raw_sha256,
-                                   enabled=tuple(sorted({plugin for plugins in per_document.values() for plugin in plugins})),
-                                   enabled_in=per_document)
-            _remote_identity(candidate, decl.source, decl.raw_sha256)
-            candidates.append(candidate)
-        for entry in doc.enabled_plugins:
-            if entry.marketplace not in declared:
-                notices.append(Notice("plugin_marketplace_unknown", doc.path, f"{entry.plugin}@{entry.marketplace} is enabled, "
-                                      "but its marketplace is not declared in this repository: it lives in the user's own "
-                                      "settings, which no repository scan sees."))
-    return candidates
-
-
-def _remote_identity(candidate: _Candidate, source, raw: str) -> None:
-    identity = ident.plugin_identity(source)
-    if identity is None:
-        candidate.reason, candidate.binding = "unpinned", raw
-        return
-    candidate.identity = identity
-    candidate.source_url = ident.canonical_repo_url(source)
-    candidate.pin = identity.rsplit("@", 1)[1]
 
 
 @dataclass

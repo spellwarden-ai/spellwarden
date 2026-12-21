@@ -10,13 +10,16 @@ An agent task makes at most four requests (the card, the old path, two key sets)
 report status `failed` and a notice, never an error, so a remote agent's outage cannot fail a repository's build."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar
 from urllib.parse import urlsplit
 
-from spellwarden_scan import CardOrigin, RuleSet, evaluate_agent_card, parse_agent_card, signature_inputs
+from spellwarden_scan import (
+    CardOrigin, JcsError, RuleSet, evaluate_agent_card, jcs_canonicalize, parse_agent_card, signature_inputs,
+)
 from spellwarden_scan.rules.a2a import http_agent_finding
 
 from spellwarden_cli import jws
@@ -42,6 +45,15 @@ def failure_reason(error: FetchError) -> str:
     if error.code in ("private_address", "not_https", "too_large"):
         return error.code
     return "timeout" if error.code == "fetch_failed" and error.detail == "deadline" else "network"
+
+
+def _card_sha256(document) -> str | None:
+    """The digest of the attestation form `spellwarden-card-v1`: the SHA-256 of the RFC 8785 form of the card as parsed, its
+    `signatures` member kept. None for a card the canonicalisation refuses (a number past 2**53)."""
+    try:
+        return hashlib.sha256(jcs_canonicalize(document.root)).hexdigest()
+    except JcsError:
+        return None
 
 
 def card_url(url: str) -> tuple[str, str | None, str]:
@@ -197,7 +209,7 @@ class AgentTask:
         notices.extend(truncation_notices(self.item, result))
         fetch = {"requested_url": reduced(target), "final_url": reduced(response.url), "http_status": 200}
         report = AgentReport(self.item, "remote", form, "checked", fetch=fetch, result=result,
-                             counts_toward_exit=self.counts_toward_exit)
+                             counts_toward_exit=self.counts_toward_exit, card_sha256=_card_sha256(document))
         return AgentOutcome(report, [ReportFinding(finding, self.item) for finding in result.findings], notices)
 
     def _key_sets(self, fetcher: Fetcher, document, notices: list[Notice]) -> dict[str, KeyFetch]:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 
 from spellwarden_scan import advisories
@@ -111,11 +111,10 @@ def unread_of(fileset: files.FileSet, found: Discovery, skill: SkillPackage | No
     return None
 
 
-def skill_hash(found: Discovery, skill: SkillPackage) -> tuple[str | None, str | None]:
-    """`(the skill's package hash, None)`, or `(None, why it has none)`: the folder holds content the hash would not cover, so it
-    would be the hash of another folder. Two things do not count, for `scan`, `scan --user` and `spellwarden hash` alike: a
-    `__pycache__` directory, which Python writes into an installed skill whose other files are still the published ones, and
-    what git ignores in the work tree that holds the skill (unless git ignores the skill itself)."""
+def _judged(found: Discovery, skill: SkillPackage) -> tuple[SkillPackage | None, str | None]:
+    """`(the skill as the hash reads it, None)`, or `(None, why it has no hash)`: the folder holds content the hash would not
+    cover, so it would be the hash of another folder. The skill as the hash reads it has no `__pycache__` file, and no file git
+    ignores in the work tree that holds it."""
     root = "" if skill.path == "." else skill.path
     left_out = skill.left_out
     if found.fileset is not None:
@@ -134,10 +133,32 @@ def skill_hash(found: Discovery, skill: SkillPackage) -> tuple[str | None, str |
     package = package_files(skill.files, root, skill.nested)
     if package.unhashable:
         return None, f"{sorted(package.unhashable)[0]} has no place in a package hash"
+    return skill, None
+
+
+def skill_hash(found: Discovery, skill: SkillPackage) -> tuple[str | None, str | None]:
+    """`(the skill's package hash, None)`, or `(None, why it has none)`: the folder holds content the hash would not cover, so it
+    would be the hash of another folder. Two things do not count, for `scan`, `scan --user` and `spellwarden hash` alike: a
+    `__pycache__` directory, which Python writes into an installed skill whose other files are still the published ones, and
+    what git ignores in the work tree that holds the skill (unless git ignores the skill itself)."""
+    judged, reason = _judged(found, skill)
+    if judged is None:
+        return None, reason
     try:
-        return skill_identity.skill_hashes(found, skill).package_sha256, None
+        return skill_identity.skill_hashes(found, judged).package_sha256, None
     except LinkRefused as refused:
         return None, f"the link {refused.link} cannot be hashed"
+
+
+def skill_preimage(found: Discovery, skill: SkillPackage) -> tuple[str, Iterator[bytes]] | None:
+    """1.43.0: `(digest form, the bytes)` whose SHA-256 is the hash `skill_hash` gives the same skill, None when it has none."""
+    judged, _reason = _judged(found, skill)
+    if judged is None:
+        return None
+    try:
+        return skill_identity.skill_preimage(found, judged)
+    except LinkRefused:
+        return None
 
 
 def is_cache(path: str) -> bool:

@@ -1,0 +1,235 @@
+"""The output format `attestation` (1.43.0): the in-toto statement of a scan, the bytes a CI job signs. A pure function of a
+`Report` and of what `run.scan` kept on it for this format (`Report.attestation`: the identities of the run's items and the
+findings as they were before `presets.apply`). The one output that holds a time of day, because a signed statement says when.
+
+What a statement holds: per identified item, counts and rule ids, never evidence, a finding's path, its line or its fingerprint.
+Findings that belong to no item are only counted (`outside_items`). An item is `incomplete` when an error of the run names a path
+inside it. The bytes are the RFC 8785 form of the statement, with no line end, because that is the payload a signature covers."""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from spellwarden_scan import attestation as att
+from spellwarden_scan.attestation import ItemFacts, ScanFacts, no_counts
+
+from spellwarden_cli.identities import AttestationInput, Identified, Identities, clean
+from spellwarden_cli.report import Notice, Report, ReportFinding
+
+ORGANISATION_RULE = "organisation-policy"  # every SW-ORG and SW-REG finding of a statement that may be public
+ORGANISATION_PREFIXES = ("SW-ORG-", "SW-REG-")
+PATH_MAX = 200
+# the notices that are a remote party's limit, and the ones that are a cap of the scanner's own output; every other notice that
+# names a path inside an item is a part of the item the scan says it did not judge (`content`)
+REMOTE_NOTICES = frozenset({"probe_list_incomplete", "probe_skipped", "probe_fork_disabled", "a2a_fetch_failed",
+                            "a2a_keys_unavailable", "osv_lookup_incomplete", "osv_record_unread", "osv_not_looked_up",
+                            "osv_fork_disabled", "advisories_not_looked_up"})
+OUTPUT_NOTICES = frozenset({"findings_truncated"})
+# the words of the limit that stopped an item from being read in full, by the error's code
+LIMIT_WORDS = {
+    "package_too_large": "the package is larger than the scanner reads",
+    "time_limit": "the scan's time limit passed before the item was read",
+    "unreadable": "a file of the item could not be read",
+    "unsafe_path": "a path of the item leaves the scan root",
+    "case_collision": "two files of the item differ only in letter case",
+    "a2a_cards_limit": "more agent cards than the scanner reads",
+    "instructions_limit": "more instruction files than the scanner reads",
+}
+UNREAD = "the item was not read in full"
+REMOTE_ERRORS = ("probe", "a2a_fetch", "osv", "advisories")
+RUN_ERRORS = ("connected", "policy", "org_rules", "registry", "crash", "settings", "baseline", "lock", "invalid_input")
+
+
+class NoSubjects(ValueError):
+    """The run found no item with a digest: a statement needs at least one subject, so there is nothing to write. `unidentified`
+    is what the run found and could not name, `(kind, path, reason)`."""
+
+    def __init__(self, unidentified: tuple[tuple[str, str, str], ...] = ()) -> None:
+        super().__init__("no item of the scan has a digest")
+        self.unidentified = unidentified
+
+
+@dataclass(frozen=True)
+class Built:
+    """A statement and what a caller says about it: its bytes as text, and the numbers the notices of `notices` use."""
+    statement: dict
+    text: str
+    items: int
+    unidentified: tuple[tuple[str, str, str], ...]
+    incomplete: bool
+
+
+@dataclass
+class _Tally:
+    counts: dict[str, int]
+    rules: Counter
+
+    @classmethod
+    def new(cls) -> _Tally:
+        return cls(no_counts(), Counter())
+
+    def add(self, key: tuple, severity: str) -> None:
+        self.counts[severity] += 1
+        self.rules[(*key, severity)] += 1
+
+
+class _Item:
+    def __init__(self, row: Identified) -> None:
+        self.row = row
+        self.open = _Tally.new()
+        self.accepted = _Tally.new()
+        self.reviewed = _Tally.new()
+        self.errors: list[Notice] = []
+        self.notices: list[tuple[str, str]] = []
+
+    def holds(self, path: str) -> bool:
+        return any(inside(path, scope) for scope in self.row.scope)
+
+
+def inside(path: str, scope: str) -> bool:
+    """Whether `path` is `scope` or lies below it; the scope `.` (a skill at the scan root) holds every path."""
+    return scope == "." or path == scope or path.startswith(scope + "/") or path.startswith(scope + "#")
+
+
+def _rule_id(rule_id: str) -> str:
+    return ORGANISATION_RULE if rule_id.startswith(ORGANISATION_PREFIXES) else rule_id
+
+
+def _state(row: ReportFinding) -> str:
+    if not row.suppressed:
+        return "open"
+    return "reviewed" if row.accepted_by_review else "accepted"
+
+
+def _targets(items: list[_Item], row: ReportFinding) -> list[_Item]:
+    """The items a finding belongs to: the one whose report item key it carries; else those whose configuration entry sits at the
+    finding's file and line (every one of them, when two entries share the line); else none."""
+    keyed = [item for item in items if row.item in item.row.keys]
+    if keyed:
+        return keyed
+    where = (row.finding.location.path, row.finding.location.line)
+    return [item for item in items if where in item.row.entries]
+
+
+def _error_class(code: str) -> str:
+    if code.startswith(REMOTE_ERRORS):
+        return "remote"
+    return "run" if code.startswith(RUN_ERRORS) else "customer"
+
+
+def _notice_class(code: str) -> str:
+    return "remote" if code in REMOTE_NOTICES else "output" if code in OUTPUT_NOTICES else "content"
+
+
+def _rows(tally: _Tally) -> list[tuple[str, str, int]]:
+    return [(rule, severity, count) for (rule, severity), count in tally.rules.items()]
+
+
+def facts_of(report: Report, data: AttestationInput, *, scanned_at: str) -> ScanFacts:
+    """The `ScanFacts` of `report`: every identified item with its counts, the findings that belong to none, the errors and
+    the notices, as the module's header says."""
+    identities: Identities = data.identities
+    items = [_Item(row) for row in identities.items]
+    outside = {"open": no_counts(), "accepted": no_counts()}
+    for row in data.findings:
+        state = _state(row)
+        targets = _targets(items, row)
+        if not targets:
+            # a reviewed line outside every item is counted as accepted: the statement never looks better than the run
+            outside["open" if state == "open" else "accepted"][row.finding.fail_severity()] += 1
+            continue
+        severity, rule = row.finding.fail_severity(), _rule_id(row.finding.rule_id)
+        for item in targets:
+            if state == "reviewed":
+                item.reviewed.add((row.finding.reviewed.id, rule), severity)
+            else:
+                (item.open if state == "open" else item.accepted).add((rule,), severity)
+    run_errors: list[tuple[str, str, str]] = []
+    for error in report.errors:
+        owners = [item for item in items if item.holds(error.path)]
+        if owners:
+            for item in owners:
+                item.errors.append(error)
+        else:
+            run_errors.append((error.code, clean(error.path)[:PATH_MAX], _error_class(error.code)))
+    for notice in report.notices:
+        for item in items:
+            about_all = not notice.path and notice.code in REMOTE_NOTICES | OUTPUT_NOTICES
+            if about_all or (notice.path and item.holds(notice.path)):
+                item.notices.append((notice.code, _notice_class(notice.code)))
+    return ScanFacts(
+        scanner_version=report.scanner_version, rules_version=report.rules_version, signer="ci", scanned_at=scanned_at,
+        run=data.run, settings=data.settings, exit_code=report.exit_code(), items=[_item_facts(item) for item in items],
+        unidentified=identities.unidentified, outside_open=outside["open"], outside_accepted=outside["accepted"],
+        errors=run_errors, notices_total=len(report.notices))
+
+
+def _item_facts(item: _Item) -> ItemFacts:
+    row = item.row
+    incomplete = None
+    if item.errors:
+        first = sorted(item.errors, key=lambda error: (error.path, error.code))[0]
+        incomplete = {"code": first.code, "path": clean(first.path)[:PATH_MAX], "limit": LIMIT_WORDS.get(first.code, UNREAD),
+                      "class": "customer"}
+    counts = (item.open.counts, item.accepted.counts, item.reviewed.counts)
+    result = "incomplete" if incomplete else "findings" if any(sum(c.values()) for c in counts) else "clean"
+    return ItemFacts(
+        subject=row.subject, digest=row.digest, kind=row.kind, name=row.name, digest_form=row.digest_form, result=result,
+        identity=row.identity, commit=row.commit, open_counts=None if incomplete else item.open.counts,
+        accepted_counts=item.accepted.counts, rules=_rows(item.open),
+        accepted_rules=_rows(item.accepted), reviewed_counts=item.reviewed.counts,
+        reviewed=[(ident, rule, severity, count) for (ident, rule, severity), count in item.reviewed.rules.items()],
+        incomplete=incomplete, notices=item.notices, tools=row.tools)
+
+
+def build(report: Report, *, scanned_at: str | None = None) -> Built:
+    """The statement of `report`. `scanned_at` is the time of the scan's end as `YYYY-MM-DDTHH:MM:SSZ`; without it, now. Raises
+    `NoSubjects` when no item has a digest (also for a report `run.scan` did not prepare for this format, as a run that stopped
+    before reading anything) and `spellwarden_scan.TooManySubjects` past 1,000 identified items."""
+    data = report.attestation
+    if not isinstance(data, AttestationInput) or not data.identities.items:
+        raise NoSubjects(data.identities.unidentified if isinstance(data, AttestationInput) else ())
+    when = scanned_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    facts = facts_of(report, data, scanned_at=when)
+    statement = att.scan_statement(facts)
+    text = att.statement_bytes(statement).decode("utf-8")
+    return Built(statement, text, len(facts.items), tuple(facts.unidentified),
+                 statement["predicateType"] == att.SCAN_INCOMPLETE_PREDICATE_TYPE)
+
+
+def render(report: Report, *, scanned_at: str | None = None) -> str:
+    """The statement of `report` as the text to write (no line end: the signed payload is exactly these bytes)."""
+    return build(report, scanned_at=scanned_at).text
+
+
+# --- the words the command says about the file it wrote (stderr only; no other output changes) -----------------------------
+
+WRITTEN = "Wrote the scan attestation to {file}: {n} items, {m} not identified."
+INCOMPLETE_TYPE = ("The scan did not read everything, so the attestation uses the type for incomplete scans ({type}). A check "
+                   "that only looks for a scan attestation will not accept it.")
+UNIDENTIFIED = "{path} has no stable digest ({reason}), so the attestation does not cover it."
+NO_SUBJECTS = "No item of this scan has a digest, so no attestation was written."
+TOO_MANY = ("This scan found {n} items with a digest; one attestation covers at most 1,000. No attestation was written. Scan "
+            "narrower paths, each with its own attestation.")
+
+
+def notices(built: Built, file: str | None) -> list[tuple[str, str]]:
+    """`(code, message)` of what to say after the statement was written: where (only for a file), that the type is the one for
+    incomplete scans, and each item without a digest (at most the 200 the statement lists)."""
+    said: list[tuple[str, str]] = []
+    if file is not None:
+        said.append(("attestation_written", WRITTEN.format(file=file, n=built.items, m=len(built.unidentified))))
+    if built.incomplete:
+        said.append(("attestation_incomplete_type", INCOMPLETE_TYPE.format(type=att.SCAN_INCOMPLETE_PREDICATE_TYPE)))
+    return said + unidentified_notices(built.unidentified)
+
+
+def unidentified_notices(rows: tuple[tuple[str, str, str], ...]) -> list[tuple[str, str]]:
+    """One notice for each item without a digest, at most the 200 the statement lists."""
+    return [("attestation_unidentified", UNIDENTIFIED.format(path=path, reason=reason))
+            for _kind, path, reason in sorted(rows)[:att.UNIDENTIFIED_MAX]]
+
+
+def too_many(error: att.TooManySubjects) -> str:
+    return TOO_MANY.format(n=error.count)

@@ -192,9 +192,14 @@ def _kind(items: Iterable[ListedItem], *, complete: bool, cut: bool = False, uns
                        entries_complete=complete if cut else None, unsettled=open_keys)
 
 
+def kinds_digest_preimage(kinds: Mapping[str, str]) -> bytes:
+    """The bytes `kinds_digest` hashes: the RFC 8785 form of `{"format": 1, "kinds": {kind: kind hash}}`."""
+    return jcs_canonicalize({"format": FORMAT, "kinds": dict(kinds)})
+
+
 def kinds_digest(kinds: Mapping[str, str]) -> str:
     """The digest of a listing whose kind hashes are `kinds`."""
-    return _sha256(jcs_canonicalize({"format": FORMAT, "kinds": dict(kinds)}))
+    return _sha256(kinds_digest_preimage(kinds))
 
 
 @dataclass(frozen=True)

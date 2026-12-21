@@ -79,6 +79,8 @@ class ScanOptions:
     # job's. `--advisories-cache DIR`, where `--advisories-live` keeps the feed; None: the user's cache directory
     source: tuple[str, str] | None = None
     advisories_cache: str | None = None
+    # 1.43.0: `--format attestation` was asked for; the run keeps the identities and the findings before the preset for it
+    attestation: bool = False
 
 
 def connected_config_problem(options: ScanOptions) -> Notice | None:
@@ -267,6 +269,11 @@ def scan(options: ScanOptions) -> Report:
     from spellwarden_cli import presets
 
     settings = options.settings
+    if options.attestation:  # 1.43.0: before the preset drops the findings it turns off, so a statement never looks better
+        from spellwarden_cli import identities
+
+        report = dataclasses.replace(report, attestation=identities.attestation_input(
+            found, options, report, context if context is not None else ci.detect(options.env)))
     return presets.apply(report, settings.preset, source=settings.preset_source or "flag",
                          origin=settings.preset_origin or "--preset")
 

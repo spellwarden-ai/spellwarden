@@ -13,7 +13,7 @@ import time
 from datetime import UTC, date, datetime
 from typing import TextIO
 
-from spellwarden_scan import RULES_VERSION, RuleSet, __version__, advisories
+from spellwarden_scan import RULES_VERSION, RuleSet, TooManySubjects, __version__, advisories
 
 import dataclasses
 
@@ -82,7 +82,8 @@ def _add_scan(commands) -> None:
     scan.add_argument("--device-label", metavar="TEXT",
                       help="with --user --upload: the name your organisation sees for this device (kept for later runs)")
     scan.add_argument("--format", action=_FormatAction, metavar="FMT", dest="format",
-                      help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx or html; repeatable")
+                      help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html or attestation; "
+                           "repeatable")
     scan.add_argument("--output", action=_OutputAction, metavar="FILE", help="the file the preceding --format writes")
     scan.add_argument("--fail-on", choices=FAIL_ON, default=None, help="fail at this severity or worse (default: high)")
     # 1.18.0: the severities of named rules (`presets.ROWS`); no preset, or balanced, is the scanner's behaviour without presets
@@ -217,6 +218,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import hashcmd  # 1.37.0: `spellwarden hash PATH`
 
     hashcmd.add_parser(commands)
+    from spellwarden_cli import verify  # 1.43.0: `spellwarden verify`
+
+    verify.add_parser(commands)
     return parser
 
 
@@ -320,7 +324,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               follow_links=getattr(args, "follow_links", False),
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
-                              advisories_cache=getattr(args, "advisories_cache", None))
+                              advisories_cache=getattr(args, "advisories_cache", None),
+                              attestation=any(pair[0] == "attestation" for pair in (args.outputs or ())))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -369,30 +374,64 @@ def _render(fmt: str, report: Report, links: markdown.MarkdownLinks) -> str:
     return FORMATS[fmt](report)
 
 
+def _attestation_built(report: Report, *, quiet: bool):
+    """The statement of `report` (`output.attestation.Built`); None, after the error `attestation_too_many_subjects` or
+    `attestation_no_subjects`, when there is nothing to write. The exit code of the run is not touched either way."""
+    from spellwarden_cli.output import attestation
+
+    try:
+        return attestation.build(report)
+    except TooManySubjects as exc:
+        _stderr(f"attestation_too_many_subjects: {attestation.too_many(exc)}")
+    except attestation.NoSubjects as exc:
+        _stderr(f"attestation_no_subjects: {attestation.NO_SUBJECTS}")
+        if not quiet:
+            for code, message in attestation.unidentified_notices(exc.unidentified):
+                _stderr(f"{code}: {message}")
+    return None
+
+
 def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdout: TextIO,
-                  links: markdown.MarkdownLinks | None = None) -> None:
+                  links: markdown.MarkdownLinks | None = None, quiet: bool = False) -> list[tuple[str, str | None]]:
     """Each format to its file (written to a temporary file in the same directory, then renamed) or to stdout. The Markdown
     report receives `links` (scan links back spec 5.9), since 1.30.1 the text and HTML reports its `report` switch and since
     1.42.0 the HTML report its `invite` switch (the dashboard paragraph); without it, it is a local run's with no invitation and
-    no report line."""
+    no report line. 1.43.0: the format `attestation` says on stderr what it wrote and what it could not cover (`quiet` leaves the
+    notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is.
+    Returns the outputs that were written."""
+    written: list[tuple[str, str | None]] = []
     for fmt, path in outputs:
-        text = _render(fmt, report, links or markdown.LOCAL_LINKS)
+        said: list[tuple[str, str]] = []
+        if fmt == "attestation":
+            built = _attestation_built(report, quiet=quiet)
+            if built is None:
+                continue
+            from spellwarden_cli.output import attestation
+
+            text = built.text
+            said = [] if quiet else attestation.notices(built, path)
+        else:
+            text = _render(fmt, report, links or markdown.LOCAL_LINKS)
         if path is None:
             write_stdout(text, stdout)
-            continue
-        directory = os.path.dirname(os.path.abspath(path))
-        os.makedirs(directory, exist_ok=True)
-        handle = tempfile.NamedTemporaryFile(dir=directory, prefix=".spellwarden-", delete=False)
-        try:
-            with handle:
-                handle.write(text.encode("utf-8"))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(handle.name, path)
-        except BaseException:
-            if os.path.exists(handle.name):
-                os.unlink(handle.name)
-            raise
+        else:
+            directory = os.path.dirname(os.path.abspath(path))
+            os.makedirs(directory, exist_ok=True)
+            handle = tempfile.NamedTemporaryFile(dir=directory, prefix=".spellwarden-", delete=False)
+            try:
+                with handle:
+                    handle.write(text.encode("utf-8"))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(handle.name, path)
+            except BaseException:
+                if os.path.exists(handle.name):
+                    os.unlink(handle.name)
+                raise
+        written.append((fmt, path))
+        for code, message in said:
+            _stderr(f"{code}: {message}")
+    return written
 
 
 USER_FORMATS_INVENTORY = ("text", "json", "cyclonedx")
@@ -449,6 +488,11 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     problem = _advisories_problem(args)
     if problem is not None:
         return problem
+    if any(fmt == "attestation" for fmt, _ in outputs):  # 1.43.0: a statement is about the files of a commit
+        if args.user:
+            return "--format attestation scans a repository and cannot be used with --user"
+        if getattr(args, "staged", False):
+            return "--format attestation describes the files of a commit and cannot be used with --staged"
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"
@@ -506,9 +550,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
     scope = ci.scan_scope(root, git=None, env=os.environ)  # once (P41): the grammar of O3 spec 8.4 decides
     report, telemetry = _scan_report(args, context, credentials, scope, model_key)
     links = markdown.links_for(context, invite=not getattr(args, "no_invite", False))
-    write_outputs(report, outputs, stdout=sys.stdout, links=links)
+    written = write_outputs(report, outputs, stdout=sys.stdout, links=links, quiet=args.quiet)
     if not args.quiet:
-        for fmt, path in outputs:
+        for fmt, path in written:
             if path is not None:
                 _stderr(f"wrote the {fmt} report to {path}")
     # The ping is the last thing a scan does, after every output (spec 6.10); a scan whose settings were refused

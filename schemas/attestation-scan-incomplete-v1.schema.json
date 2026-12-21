@@ -1,0 +1,305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/spellwarden-ai/spellwarden/blob/main/schemas/attestation-scan-incomplete-v1.schema.json",
+  "title": "Spellwarden scan attestation statement, not read in full (scan-incomplete/v1)",
+  "description": "An in-toto Statement v1 whose predicate says at least one item was not read in full, or the run had an error or exit code 2. It is never a pass. Every item `subject` must also equal the `name` of one subject; that rule is checked by the verifier.",
+  "type": "object",
+  "required": ["_type", "subject", "predicateType", "predicate"],
+  "properties": {
+    "_type": {"const": "https://in-toto.io/Statement/v1"},
+    "subject": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "#/$defs/subject"}},
+    "predicateType": {"const": "https://spellwarden.ai/attestations/scan-incomplete/v1"},
+    "predicate": {
+      "type": "object",
+      "required": [
+        "schema",
+        "scanner",
+        "signer",
+        "statement_id",
+        "scanned_at",
+        "run",
+        "settings",
+        "exit_code",
+        "items",
+        "unidentified",
+        "unidentified_left_out",
+        "outside_items",
+        "errors",
+        "errors_left_out",
+        "notices_total"
+      ],
+      "properties": {
+        "schema": {"const": 1},
+        "scanner": {
+          "type": "object",
+          "required": ["name", "version", "rules_version", "source"],
+          "properties": {
+            "name": {"type": "string"},
+            "version": {"type": "string"},
+            "rules_version": {"type": "string"},
+            "source": {"type": "string"}
+          }
+        },
+        "signer": {"enum": ["ci", "spellwarden"]},
+        "statement_id": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^att_[a-z2-7]{26}$"}]},
+        "scanned_at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"},
+        "run": {
+          "type": "object",
+          "required": ["where", "repository", "commit", "ref", "event", "run_url", "organisation", "catalog_entry"],
+          "properties": {
+            "where": {"enum": ["github", "gitlab", "other_ci", "local", "spellwarden"]},
+            "repository": {"type": ["string", "null"]},
+            "commit": {"type": ["string", "null"]},
+            "ref": {"type": ["string", "null"]},
+            "event": {"type": ["string", "null"]},
+            "run_url": {"type": ["string", "null"]},
+            "organisation": {"type": ["object", "null"]},
+            "catalog_entry": {"type": ["object", "null"]}
+          }
+        },
+        "settings": {
+          "type": "object",
+          "required": ["fail_on", "preset", "probe", "baseline", "reviewed", "lookups", "policy"],
+          "properties": {
+            "fail_on": {"type": ["string", "null"]},
+            "preset": {"type": ["string", "null"]},
+            "probe": {"type": "boolean"},
+            "baseline": {"type": "boolean"},
+            "reviewed": {"type": "boolean"},
+            "lookups": {
+              "type": "object",
+              "required": ["dependencies", "advisories"],
+              "properties": {
+                "dependencies": {
+                  "oneOf": [
+                    {"type": "null"},
+                    {
+                      "type": "object",
+                      "required": ["source", "database", "complete"],
+                      "properties": {
+                        "source": {"type": "string"},
+                        "database": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": {"type": "string"}}]},
+                        "complete": {"type": "boolean"}
+                      }
+                    }
+                  ]
+                },
+                "advisories": {
+                  "oneOf": [
+                    {"type": "null"},
+                    {
+                      "type": "object",
+                      "required": ["source", "complete"],
+                      "properties": {"source": {"type": "string"}, "complete": {"type": "boolean"}}
+                    }
+                  ]
+                }
+              }
+            },
+            "policy": {
+              "type": "object",
+              "required": ["source", "pack_id", "pack_version", "pack_sha256", "org_rule_ids", "org_rule_count"],
+              "properties": {
+                "source": {"type": "string"},
+                "pack_id": {"type": ["string", "null"]},
+                "pack_version": {"type": ["string", "null"]},
+                "pack_sha256": {"type": ["string", "null"]},
+                "org_rule_ids": {"type": "array", "items": {"type": "string"}},
+                "org_rule_count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+              }
+            }
+          }
+        },
+        "exit_code": {"oneOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 3}]},
+        "items": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/item"}},
+        "unidentified": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["kind", "path", "reason"],
+            "properties": {"kind": {"type": "string"}, "path": {"type": "string"}, "reason": {"type": "string"}}
+          }
+        },
+        "unidentified_left_out": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "outside_items": {
+          "type": "object",
+          "required": ["open_counts", "accepted_counts"],
+          "properties": {"open_counts": {"$ref": "#/$defs/counts"}, "accepted_counts": {"$ref": "#/$defs/counts"}}
+        },
+        "errors": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "required": ["code", "path", "class"],
+            "properties": {"code": {"type": "string"}, "path": {"type": "string"}, "class": {"type": "string"}}
+          }
+        },
+        "errors_left_out": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "notices_total": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"signer": {"const": "ci"}}, "required": ["signer"]},
+          "then": {"properties": {"statement_id": {"type": "null"}}},
+          "else": {"properties": {"statement_id": {"type": "string"}}}
+        }
+      ],
+      "anyOf": [
+        {
+          "properties": {"items": {"contains": {"properties": {"result": {"const": "incomplete"}}, "required": ["result"]}}}
+        },
+        {"properties": {"errors": {"minItems": 1}}},
+        {"properties": {"errors_left_out": {"minimum": 1}}},
+        {"properties": {"exit_code": {"const": 2}}}
+      ]
+    }
+  },
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "required": ["critical", "high", "medium", "low"],
+      "properties": {
+        "critical": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "high": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "medium": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "low": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      }
+    },
+    "zeroCounts": {
+      "type": "object",
+      "properties": {"critical": {"const": 0}, "high": {"const": 0}, "medium": {"const": 0}, "low": {"const": 0}}
+    },
+    "rule": {
+      "type": "object",
+      "required": ["rule_id", "severity", "count"],
+      "properties": {
+        "rule_id": {"type": "string"},
+        "severity": {"enum": ["critical", "high", "medium", "low"]},
+        "count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      }
+    },
+    "reviewedRule": {
+      "type": "object",
+      "required": ["id", "rule_id", "severity", "count"],
+      "properties": {
+        "id": {"type": "string"},
+        "rule_id": {"type": "string"},
+        "severity": {"enum": ["critical", "high", "medium", "low"]},
+        "count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      }
+    },
+    "subject": {
+      "type": "object",
+      "required": ["name", "digest"],
+      "properties": {
+        "name": {"type": "string"},
+        "digest": {
+          "type": "object",
+          "required": ["sha256"],
+          "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "subject",
+        "kind",
+        "name",
+        "digest_form",
+        "identity",
+        "commit",
+        "result",
+        "open_counts",
+        "accepted_counts",
+        "rules",
+        "rules_left_out",
+        "accepted_rules",
+        "accepted_rules_left_out",
+        "reviewed_counts",
+        "reviewed",
+        "reviewed_left_out",
+        "incomplete",
+        "notices",
+        "notices_left_out",
+        "tools"
+      ],
+      "properties": {
+        "subject": {"type": "string"},
+        "kind": {
+          "enum": ["skill", "upload", "plugin-dir", "plugin", "marketplace", "mcp-server", "mcp-command", "agent-card"]
+        },
+        "name": {"type": "string"},
+        "digest_form": {
+          "enum": [
+            "spellwarden-package-v1",
+            "spellwarden-package-links-v1",
+            "file-sha256-v1",
+            "spellwarden-git-identity-v1",
+            "spellwarden-tools-v1",
+            "spellwarden-server-v1",
+            "spellwarden-command-v1",
+            "spellwarden-card-v1"
+          ]
+        },
+        "identity": {"type": ["string", "null"]},
+        "commit": {"type": ["string", "null"]},
+        "result": {"enum": ["clean", "findings", "incomplete"]},
+        "open_counts": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/counts"}]},
+        "accepted_counts": {"$ref": "#/$defs/counts"},
+        "rules": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/rule"}},
+        "rules_left_out": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "accepted_rules": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/rule"}},
+        "accepted_rules_left_out": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "reviewed_counts": {"$ref": "#/$defs/counts"},
+        "reviewed": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/reviewedRule"}},
+        "reviewed_left_out": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "incomplete": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["code", "path", "limit", "class"],
+              "properties": {
+                "code": {"type": "string"},
+                "path": {"type": "string"},
+                "limit": {"type": "string"},
+                "class": {"type": "string"}
+              }
+            }
+          ]
+        },
+        "notices": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["code", "class"],
+            "properties": {"code": {"type": "string"}, "class": {"enum": ["remote", "output", "content"]}}
+          }
+        },
+        "notices_left_out": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "tools": {"type": ["object", "null"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"result": {"const": "incomplete"}}, "required": ["result"]},
+          "then": {"properties": {"incomplete": {"type": "object"}}},
+          "else": {"properties": {"incomplete": {"type": "null"}, "open_counts": {"type": "object"}}}
+        },
+        {
+          "if": {"properties": {"result": {"const": "clean"}}, "required": ["result"]},
+          "then": {
+            "properties": {
+              "open_counts": {"$ref": "#/$defs/zeroCounts"},
+              "accepted_counts": {"$ref": "#/$defs/zeroCounts"},
+              "reviewed_counts": {"$ref": "#/$defs/zeroCounts"}
+            }
+          }
+        }
+      ]
+    }
+  }
+}

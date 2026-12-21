@@ -87,4 +87,6 @@ def test_code_quality_is_unchanged_and_no_output_holds_an_upper_case_rule_page()
     quality = FORMATS["gitlab-codequality"](report())
     assert "fix" not in quality and "rule-fix" not in quality and "recommendation" not in quality
     for name, render in FORMATS.items():
+        if name == "attestation":  # a statement holds no rule page, and needs the identities of a run
+            continue
         assert UPPER_PAGE.search(render(report())) is None, name
