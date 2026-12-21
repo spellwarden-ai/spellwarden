@@ -47,7 +47,8 @@ NAMES_1_34_0 = ("ParserUnavailable",)
 NAMES_1_41_0 = ("Coverage", "EgressSnapshot", "coverage_items", "egress_origin")
 # engine 1.43.0: the statements of signed attestations and the bytes a package hash is taken over
 NAMES_1_43_0 = ("AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks",
-                "check_statement", "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes")
+                "check_statement", "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
+                "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle")
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",

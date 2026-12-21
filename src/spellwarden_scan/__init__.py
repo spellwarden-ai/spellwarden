@@ -45,6 +45,7 @@ from spellwarden_scan.attestation import (
     scan_predicate_type, scan_statement, statement_bytes,
 )
 from spellwarden_scan.canonical import canonical_chunks, canonical_sha256
+from spellwarden_scan.sigbundle import BundleError, SigBundle, dsse_envelope, key_bundle, parse_bundle
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.evidence import mask_credentials
@@ -119,4 +120,5 @@ __all__ = [
     # signed attestations: added in 1.43.0
     "AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks", "check_statement",
     "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
+    "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle",
 ]

@@ -54,3 +54,55 @@ def admission_facts(**over) -> att.AdmissionFacts:
         "allow": None, "admitted_at": "2026-12-01T09:00:00Z", "issued_at": "2026-12-20T03:00:12Z",
         "valid_until": "2026-12-27T03:00:12Z"}
     return att.AdmissionFacts(**{**fields, **over})
+
+
+# --- keys and signed files ---------------------------------------------------------------------------------------------------
+
+class TestKey:
+    """A P-256 key made for one test: its id as the key list names it, its PEM, and the signatures it makes."""
+    __test__ = False
+
+    def __init__(self) -> None:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        from spellwarden_cli import keylist
+
+        self.private = ec.generate_private_key(ec.SECP256R1())
+        public = self.private.public_key()
+        self.spki = public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.pem = public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode("ascii")
+        self.keyid = keylist.keyid_of(self.spki)
+
+    def sign(self, message: bytes) -> bytes:
+        """The ECDSA P-256 SHA-256 signature of `message`, DER-encoded."""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        return self.private.sign(message, ec.ECDSA(hashes.SHA256()))
+
+    def entry(self, status: str = "active", **over) -> dict:
+        """The key's entry of a key list."""
+        entry = {"keyid": self.keyid, "algorithm": "ecdsa-p256-sha256", "public_key_pem": self.pem, "status": status,
+                 "not_before": "2026-12-01T00:00:00Z", "retired_at": None, "revoked_at": None, "reason": None}
+        if status == "retired":
+            entry["retired_at"] = "2026-12-20T00:00:00Z"
+        if status == "revoked":
+            entry["revoked_at"] = "2026-12-20T00:00:00Z"
+        return {**entry, **over}
+
+
+def key_list_bytes(*entries: dict) -> bytes:
+    return json.dumps({"schema": 1, "issuer": "Spellwarden", "updated_at": "2026-12-21T00:00:00Z", "keys": list(entries)}).encode("utf-8")
+
+
+def signed_bundle(statement: dict, key: TestKey, *, keyid_member: str | None = None, hint: str | None = None) -> bytes:
+    """The bytes of a Spellwarden statement file: `statement` signed by `key`, the hint `hint` (default the key's id). A
+    `keyid_member` adds the optional `keyid` to the signature, which a reader accepts and never reads."""
+    from spellwarden_scan import sigbundle
+
+    payload = att.statement_bytes(statement)
+    envelope = sigbundle.dsse_envelope(payload, key.sign(att.pae(att.PAYLOAD_TYPE, payload)))
+    if keyid_member is not None:
+        envelope["signatures"][0]["keyid"] = keyid_member
+    return json.dumps(sigbundle.key_bundle(envelope, hint or key.keyid)).encode("utf-8")

@@ -1,11 +1,13 @@
 """Signature verification for A2A agent cards (O4 spec 6.6): the only module of the scanner that imports `cryptography`
 (`tests/test_network_boundary.py` walks the import graph for it). `jws.verify` imports it when a signature is checked, so no other
 command needs the package (engine 1.34.0 spec 11). It verifies and signs nothing else: ECDSA with the fixed-length `R || S` of RFC
-7518 3.4, RSASSA-PKCS1-v1_5 and RSASSA-PSS (salt as long as the hash, RFC 7518 3.5) and Ed25519 (RFC 8037)."""
+7518 3.4, RSASSA-PKCS1-v1_5 and RSASSA-PSS (salt as long as the hash, RFC 7518 3.5) and Ed25519 (RFC 8037); and, since 1.43.0, the
+DER-encoded ECDSA P-256 signature of a signed attestation (`verify_dsse_p256`), which JWS verification keeps refusing."""
 from __future__ import annotations
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
@@ -56,6 +58,30 @@ def verify(alg: str, key: Jwk, signing_input: bytes, signature: bytes) -> bool:
             public.verify(signature, signing_input)
         else:
             return False
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+    return True
+
+
+def load_p256_spki(der: bytes) -> object | None:
+    """1.43.0: the `cryptography` public key of a DER `SubjectPublicKeyInfo`, or None when it is not an ECDSA P-256 key (or not a
+    point on the curve)."""
+    try:
+        key = serialization.load_der_public_key(der)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP256R1):
+        return key
+    return None
+
+
+def verify_dsse_p256(public: object, pae: bytes, der_signature: bytes) -> bool:
+    """1.43.0: whether `der_signature`, ANSI X9.62 DER, is ECDSA with SHA-256 over `pae` by `public` (`load_p256_spki`). Never
+    raises for a bad key or signature."""
+    if not isinstance(public, ec.EllipticCurvePublicKey):
+        return False
+    try:
+        public.verify(der_signature, pae, ec.ECDSA(hashes.SHA256()))
     except (InvalidSignature, ValueError, TypeError):
         return False
     return True
