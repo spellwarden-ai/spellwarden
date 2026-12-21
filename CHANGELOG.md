@@ -11,6 +11,11 @@
 - `--no-invite` leaves it out, as it leaves out the Markdown line and the report forms paragraph. `scan --user` writes no such paragraph. A direct call of `html.render(report)` keeps its bytes: the paragraph needs `invite=True`. The style and the Content-Security-Policy of the report are unchanged.
 - `markdown.free_mode(report)` is now a public name.
 
+Rule benchmark: no rate got worse than in 1.41.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.41.0's.
+
 ## 1.41.0 (2026-12-20)
 
 1.41.0 adds two policy export targets, `agentcore-policy` (AWS AgentCore Policy) and `cloudflare-egress` (the egress proxy of a Cloudflare container sandbox). What else changed has a section of its own below. No rule is added and no finding of 1.40.0 is lost, lowered or moved. The files of the six older export targets are those of 1.40.0, except one sentence of the reason SW-EG-005 gives for a target that cannot enforce it and the engine and rules versions that the Zuplo export writes into its files.
