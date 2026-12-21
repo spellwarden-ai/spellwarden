@@ -22,6 +22,7 @@ from spellwarden_scan.identity import (
 
 from spellwarden_cli import advisories, archive_links, discover, escape
 from spellwarden_cli.files import list_files
+from spellwarden_cli.folder_files import beside
 from spellwarden_cli.output import write_stdout
 from spellwarden_cli.settings import Settings
 
@@ -97,24 +98,7 @@ def _read(path: str, git: str | None) -> tuple[Hashed, bool]:
                   else _of_files({name: fileset.read(name) for name in fileset.paths()}, []))
     if hashed.digest is None:
         return Hashed(reason=hashed.reason), fileset.git_listed
-    return dataclasses.replace(hashed, left_out=_beside(path, hashed.files)), fileset.git_listed
-
-
-def _beside(path: str, counted: tuple[str, ...]) -> tuple[str, ...]:
-    """What the folder holds that is not in `counted`, without `.git` at its top."""
-    known = set(counted)
-    above = {name[:index] for name in counted for index, char in enumerate(name) if char == "/"}
-    found: list[str] = []
-    for directory, directories, names in os.walk(path):
-        below = os.path.relpath(directory, path).replace(os.sep, "/")
-        prefix = "" if below == "." else below + "/"
-        for name in list(directories):
-            if prefix + name not in above:
-                directories.remove(name)
-                if prefix + name != ".git" and prefix + name not in known:
-                    found.append(prefix + name + "/")
-        found.extend(prefix + name for name in names if prefix + name not in known and prefix + name != ".git")
-    return tuple(sorted(found))
+    return dataclasses.replace(hashed, left_out=beside(path, hashed.files)), fileset.git_listed
 
 
 def _of_zip(path: str) -> Hashed:

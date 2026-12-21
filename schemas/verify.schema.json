@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/spellwarden-ai/spellwarden/blob/main/schemas/verify.schema.json",
+  "title": "spellwarden verify report",
+  "description": "What `spellwarden verify --format json` writes: one entry per item of the directory with its status and the statement it was judged by, the notices and errors of the run, and the exit code.",
+  "type": "object",
+  "required": ["schema", "scanner_version", "as_of", "require", "org", "gate", "trust_accepted", "fail_on", "items", "notices", "errors", "exit_code"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": 1},
+    "scanner_version": {"type": "string"},
+    "as_of": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "require": {"enum": ["scan", "admission", "both"]},
+    "org": {"type": ["string", "null"]},
+    "gate": {"type": "array", "items": {"enum": ["stdio", "plugins"]}},
+    "trust_accepted": {"type": "boolean"},
+    "fail_on": {"enum": ["critical", "high", "medium", "low", "never"]},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "notices": {"type": "array", "items": {"$ref": "#/$defs/runNotice"}},
+    "errors": {"type": "array", "items": {"$ref": "#/$defs/runNotice"}},
+    "exit_code": {"enum": [0, 1, 2, 3]}
+  },
+  "$defs": {
+    "counts": {
+      "type": ["object", "null"],
+      "required": ["critical", "high", "medium", "low"],
+      "additionalProperties": false,
+      "properties": {
+        "critical": {"type": "integer", "minimum": 0}, "high": {"type": "integer", "minimum": 0},
+        "medium": {"type": "integer", "minimum": 0}, "low": {"type": "integer", "minimum": 0}
+      }
+    },
+    "runNotice": {
+      "type": "object",
+      "required": ["code", "path", "message"],
+      "additionalProperties": false,
+      "properties": {"code": {"type": "string"}, "path": {"type": "string"}, "message": {"type": "string"}}
+    },
+    "itemNotice": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}}
+    },
+    "item": {
+      "type": "object",
+      "required": ["kind", "path", "name", "digest", "status", "reason", "files_outside_digest", "statement", "notices"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"type": "string"},
+        "path": {"type": "string"},
+        "name": {"type": "string"},
+        "digest": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "status": {"enum": ["verified", "failed", "incomplete", "missing", "changed", "stale", "expired", "invalid", "revoked", "unidentified", "not_gated"]},
+        "reason": {"type": ["string", "null"]},
+        "files_outside_digest": {"type": "array", "items": {"type": "string"}},
+        "statement": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/statement"}]},
+        "notices": {"type": "array", "items": {"$ref": "#/$defs/itemNotice"}}
+      }
+    },
+    "statement": {
+      "type": "object",
+      "required": ["file", "predicate_type", "signer", "keyid", "signature_checked", "scanned_at", "issued_at", "valid_until", "statement_id", "basis", "organisation", "result", "open_counts", "accepted_counts", "reviewed_counts", "payload_sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string"},
+        "predicate_type": {"type": "string"},
+        "signer": {"enum": ["ci", "spellwarden"]},
+        "keyid": {"type": ["string", "null"]},
+        "signature_checked": {"enum": ["spellwarden", "outside"]},
+        "scanned_at": {"type": ["string", "null"]},
+        "issued_at": {"type": ["string", "null"]},
+        "valid_until": {"type": ["string", "null"]},
+        "statement_id": {"type": ["string", "null"]},
+        "basis": {"type": ["string", "null"]},
+        "organisation": {
+          "oneOf": [{"type": "null"}, {
+            "type": "object", "required": ["id", "slug"], "additionalProperties": false,
+            "properties": {"id": {"type": "string"}, "slug": {"type": "string"}}}]
+        },
+        "result": {"enum": ["clean", "findings", "incomplete", null]},
+        "open_counts": {"$ref": "#/$defs/counts"},
+        "accepted_counts": {"$ref": "#/$defs/counts"},
+        "reviewed_counts": {"$ref": "#/$defs/counts"},
+        "payload_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

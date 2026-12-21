@@ -218,6 +218,9 @@ def build_parser() -> argparse.ArgumentParser:
     from spellwarden_cli import hashcmd  # 1.37.0: `spellwarden hash PATH`
 
     hashcmd.add_parser(commands)
+    from spellwarden_cli import verify  # 1.43.0: `spellwarden verify`
+
+    verify.add_parser(commands)
     return parser
 
 

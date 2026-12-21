@@ -99,6 +99,37 @@ def test_a_server_declared_in_framework_code_is_named_like_one_declared_in_a_fil
     assert row.keys == ("agent.mjs#docs",)
 
 
+def test_a_skill_says_which_files_its_digest_counts_where_its_folder_is_and_what_it_nests(tmp_path):
+    files = {"skills/x/SKILL.md": SKILL.format(name="x"), "skills/x/refs/a.md": "See the plan.\n", "skills/x/.DS_Store": "junk",
+             "skills/x/inner/SKILL.md": SKILL.format(name="inner")}
+    _, result = identify(tmp_path, files)
+    (row,) = [row for row in by_kind(result, "skill") if row.name == "x"]
+    assert row.folder == "skills/x"
+    assert row.counted == ("SKILL.md", "refs/a.md")
+    assert row.nested == ("skills/x/inner",)
+    assert row.lf_digest is None
+
+
+def test_a_skill_with_crlf_text_files_also_has_the_digest_of_its_lf_form(tmp_path):
+    crlf = {"skills/x/SKILL.md": SKILL.format(name="x").replace("\n", "\r\n"), "skills/x/blob.bin": b"a\r\n\x00b\r\n"}
+    lf = {"skills/x/SKILL.md": SKILL.format(name="x"), "skills/x/blob.bin": b"a\r\n\x00b\r\n"}
+    _, with_crlf = identify(tmp_path / "crlf", crlf)
+    _, plain = identify(tmp_path / "lf", lf)
+    (row,) = by_kind(with_crlf, "skill")
+    (reference,) = by_kind(plain, "skill")
+    assert row.digest != reference.digest
+    assert row.lf_digest == reference.digest  # a file with a NUL byte keeps its line endings
+
+
+def test_a_plugin_folder_says_where_it_is_and_which_files_its_digest_counts(tmp_path):
+    listing = {"name": "m", "plugins": [{"name": "p", "source": "./plugins/p"}]}
+    files = {".claude-plugin/marketplace.json": json.dumps(listing) + "\n",
+             "plugins/p/.claude-plugin/plugin.json": json.dumps({"name": "p", "version": "1.0.0"}) + "\n"}
+    _, result = identify(tmp_path, files)
+    (row,) = by_kind(result, "plugin-dir")
+    assert row.folder == "plugins/p" and row.counted == (".claude-plugin/plugin.json",) and row.nested == ()
+
+
 def test_a_pinned_command_is_named_by_the_digest_of_its_identity(tmp_path):
     _, result = identify(tmp_path, {".mcp.json": mcp({"git": {"command": "uvx", "args": ["mcp-server-git==0.6.2"]}})})
     (row,) = by_kind(result, "mcp-command")

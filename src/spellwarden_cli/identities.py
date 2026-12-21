@@ -5,6 +5,7 @@ attestation needs of them: every kind whatever the organisation's gate settings,
 plugin directories and agent cards, each with its digest form and the reason an item has none."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import posixpath
@@ -325,6 +326,13 @@ class AttestationInput:
     settings: Mapping[str, object]
 
 
+def _lf(files: Mapping[str, bytes]) -> dict[str, bytes] | None:
+    """`files` with CRLF turned into LF in every text file (one without a NUL byte); None when no file changes."""
+    changed = {path: content.replace(b"\r\n", b"\n") for path, content in files.items()
+               if b"\r\n" in content and b"\x00" not in content}
+    return {**files, **changed} if changed else None
+
+
 def _digest(chunks) -> str:
     sha = hashlib.sha256()
     for chunk in chunks:
@@ -342,13 +350,13 @@ def _merge(rows: Sequence[Identified]) -> tuple[Identified, ...]:
         same[row.digest] = row if held is None else Identified(
             held.kind, held.subject, held.name, held.digest, held.digest_form, held.identity, held.commit,
             tuple(dict.fromkeys((*held.keys, *row.keys))), tuple(dict.fromkeys((*held.entries, *row.entries))),
-            tuple(dict.fromkeys((*held.scope, *row.scope))), held.tools or row.tools)
+            tuple(dict.fromkeys((*held.scope, *row.scope))), held.tools or row.tools, held.folder, held.counted, held.nested,
+            held.lf_digest)
     merged = []
     for name, digests in by_name.items():
         for digest, row in digests.items():
             suffix = f"@{digest[:_SUFFIX]}" if len(digests) > 1 else ""
-            merged.append(Identified(row.kind, name + suffix, row.name, row.digest, row.digest_form, row.identity, row.commit,
-                                     row.keys, row.entries, row.scope, row.tools))
+            merged.append(dataclasses.replace(row, subject=name + suffix))
     return tuple(sorted(merged, key=lambda row: row.subject))
 
 
@@ -406,8 +414,13 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
         if candidate.skill is None or digest is None or digest != candidate.identity:
             lost.append(("skill", clean(candidate.path), candidate.reason or "unhashable"))
             continue
+        root = "" if candidate.skill.path == "." else candidate.skill.path
+        counted = tuple(sorted(ident.package_files(candidate.skill.files, root, candidate.skill.nested).files))
+        flat = _lf(candidate.skill.files)
+        lf = skill_identity.skill_preimage(found, dataclasses.replace(candidate.skill, files=flat)) if flat else None
         rows.append(Identified("skill", clean(f"skill:{candidate.path}"), clean(candidate.name), digest, packaged[0],
-                               keys=(candidate.path,), scope=(candidate.path,)))
+                               keys=(candidate.path,), scope=(candidate.path,), folder=candidate.path, counted=counted,
+                               nested=tuple(candidate.skill.nested), lf_digest=_digest(lf[1]) if lf else None))
     notices: list[Notice] = []
     for documents in (None, found.code_documents):  # configuration files, then servers declared in framework code
         built, missing = _config_rows(_config_candidates(found, ALL_KINDS, resolvers, notices, documents), probes)
@@ -420,8 +433,12 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
             lost.append(("plugin-dir", clean(directory.path), "unhashable"))
             continue
         name = clean(posixpath.basename(directory.path) or ".")
+        counted = tuple(sorted(ident.package_files(directory.files, directory.path, nested).files))
+        flat = _lf(directory.files)
+        lf = ident.package_preimage(flat, directory.path, nested, ()) if flat else None
         rows.append(Identified("plugin-dir", clean(f"plugin-dir:{directory.path}"), name, _digest(packaged[1]), packaged[0],
-                               keys=(directory.path,), scope=(directory.path,)))
+                               keys=(directory.path,), scope=(directory.path,), folder=directory.path, counted=counted,
+                               nested=tuple(nested), lf_digest=_digest(lf[1]) if lf else None))
     cards = {card.path: card for card in found.agent_cards}
     for agent in agents:
         subject, where = ("agent-card:", agent.item.partition(":")[2])

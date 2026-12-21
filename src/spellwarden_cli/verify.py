@@ -1,0 +1,271 @@
+"""`spellwarden verify [PATH]` (1.43.0): checks that what a directory holds is what signed attestations describe. It discovers the
+directory as `scan` does, reads the statement files, checks their signatures with the trusted keys, matches each item to a
+statement by digest and says per item whether it is verified. It never reads less than a scan would, and nothing it reads
+from the network can add trust. Exit 0 when every covered item is verified, 1 when one failed, 2 when something could not be
+read or is not valid, 3 when an item has no statement, changed, is too old or was admitted for a time that ended."""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import os
+import sys
+from datetime import UTC, datetime, time
+
+from spellwarden_scan import attestation as att
+from spellwarden_scan.sigbundle import BUNDLE_MAX_BYTES
+
+from spellwarden_cli import ci, commands, folder_files, keylist, run, verify_judge, verify_output, verify_statements
+from spellwarden_cli.identities import AttestationInput, Identified
+from spellwarden_cli.output import attestation as attestation_output
+from spellwarden_cli.output import write_stdout
+from spellwarden_cli.verify_judge import GATES, Options, Row
+from spellwarden_cli.verify_output import Result
+from spellwarden_cli.verify_statements import Loaded
+
+DEFAULT_DIRECTORY = os.path.join(".spellwarden", "attestations")
+FORMATS = ("text", "json")
+UNREADABLE = "The attestation file {file} could not be read: {reason}."
+INVALID_FILE = "{file} is not a valid attestation: {reason}."
+NO_CHECK = ("Checking attestation signatures needs the Python package `cryptography`, which could not be imported on this Python "
+            "({version}): {reason}. Install a `cryptography` build for this Python.")
+KEYS_UNREADABLE = "The key list {file} could not be read: {reason}."
+INSIDE = ("{file} lies inside {path}, so it is part of that content and changes its digest. Keep attestation files in a "
+          "directory outside it.")
+
+
+class _Format(argparse.Action):
+    def __call__(self, parser, namespace, values, _option_string=None):
+        if values not in FORMATS:
+            parser.error(f"--format: {values!r} is not one of {', '.join(FORMATS)}")
+        outputs = list(getattr(namespace, "outputs", None) or [])
+        outputs.append([values, None])
+        namespace.outputs = outputs
+
+
+class _Output(argparse.Action):
+    def __call__(self, parser, namespace, values, _option_string=None):
+        outputs = list(getattr(namespace, "outputs", None) or [])
+        if not outputs or outputs[-1][1] is not None:
+            parser.error("--output must follow the --format it writes")
+        outputs[-1][1] = values
+        namespace.outputs = outputs
+
+
+def add_parser(subcommands) -> None:
+    parser = subcommands.add_parser("verify", help="check that a directory holds what signed attestations describe")
+    parser.add_argument("path", nargs="?", default=".", help="the directory to check (default: the current directory)")
+    parser.add_argument("--attestations", action="append", metavar="DIR|FILE",
+                        help=f"a directory of *.sigstore.json files or one file; repeatable (default: {DEFAULT_DIRECTORY})")
+    parser.add_argument("--trusted-statement", action="append", default=[], metavar="FILE",
+                        help="the output of gh attestation verify --format json, or the Sigstore bundle cosign verified; "
+                             "repeatable. Only statements made in CI are accepted this way")
+    parser.add_argument("--require", choices=("scan", "admission", "both"), default="scan",
+                        help="which kind of attestation every item needs (default: scan)")
+    parser.add_argument("--org", metavar="SLUG", help="with --require admission or both: the organisation whose registry admits")
+    parser.add_argument("--gate", default="", metavar="LIST",
+                        help="stdio, plugins or both, comma separated: also require an admission for pinned commands, "
+                             "plugins and marketplaces")
+    parser.add_argument("--signer", choices=("spellwarden", "ci", "any"), default="any",
+                        help="who must have signed (default: any)")
+    parser.add_argument("--fail-on", choices=verify_judge.FAIL_LEVELS, default="high",
+                        help="fail when a statement shows findings at this severity or worse (default: high)")
+    parser.add_argument("--trust-accepted", action="store_true", help="do not count the findings a baseline accepts")
+    parser.add_argument("--max-age", type=int, default=30, metavar="DAYS",
+                        help="statements older than this are stale (default: 30)")
+    parser.add_argument("--min-rules-version", metavar="V", help="statements made with older rules are stale")
+    parser.add_argument("--keys", metavar="FILE", help="a key list to trust in place of the one this scanner ships")
+    parser.add_argument("--probe", action="store_true", help="probe remote servers and compare their tool lists")
+    parser.add_argument("--as-of", metavar="YYYY-MM-DD", default=None, help="judge freshness as of this day (default: today)")
+    parser.add_argument("--format", action=_Format, metavar="FMT", dest="format", help="text (default) or json; repeatable")
+    parser.add_argument("--output", action=_Output, metavar="FILE", help="the file the preceding --format writes")
+    parser.add_argument("--quiet", action="store_true", help="print only the requested outputs")
+    parser.set_defaults(handler=cmd_verify, outputs=None)
+
+
+def _usage(args: argparse.Namespace) -> str | None:
+    gate = tuple(part for part in args.gate.split(",") if part)
+    if any(part not in GATES for part in gate):
+        return f"--gate: expected {' and/or '.join(GATES)}, comma separated"
+    if args.require in ("admission", "both") and not args.org:
+        return f"--require {args.require} needs --org SLUG, the organisation whose registry must have admitted the content"
+    if args.max_age < 0:
+        return "--max-age: a number of days, 0 or more"
+    if args.min_rules_version is not None and att.rules_version_key(args.min_rules_version) is None:
+        return "--min-rules-version: a version such as 2026.12.20"
+    outputs = args.outputs or [["text", None]]
+    if sum(1 for _fmt, path in outputs if path is None) > 1:
+        return "at most one format can go to stdout; give the others an --output"
+    return None
+
+
+def _statement_paths(args: argparse.Namespace) -> list[str]:
+    return list(args.attestations) if args.attestations else [DEFAULT_DIRECTORY] if os.path.isdir(DEFAULT_DIRECTORY) else []
+
+
+def _read(path: str) -> tuple[bytes | None, str | None]:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(BUNDLE_MAX_BYTES + 1), None
+    except OSError as error:
+        return None, error.strerror or type(error).__name__
+
+
+def _inside(file: str, folder: str, root: str) -> bool:
+    place = os.path.realpath(os.path.join(root, folder))
+    target = os.path.realpath(file)
+    return target == place or target.startswith(place + os.sep)
+
+
+def _collect(args: argparse.Namespace, keys: keylist.KeyList, moment: datetime, result: Result,
+             root: str, items: tuple[Identified, ...]) -> Loaded | None:
+    """Reads every statement file into a `Loaded`; None when the run must end (the error is in `result`)."""
+    given = _statement_paths(args)
+    files, too_many = verify_statements.list_files(given)
+    if too_many is not None:
+        result.errors.append(("verify_too_many", "", too_many))
+        return None
+    if not files and not args.trusted_statement:
+        where = given[0] if given else DEFAULT_DIRECTORY
+        result.errors.append(("verify_no_statements", "", verify_statements.NO_STATEMENTS.format(dir=where)))
+        return None
+    for file in [*files, *args.trusted_statement]:
+        for item in items:
+            if item.folder is not None and _inside(file, item.folder, root):
+                result.errors.append(("attestations_inside_content", file, INSIDE.format(file=file, path=item.folder)))
+                return None
+    loaded = Loaded()
+    for file in files:
+        content, why = _read(file)
+        if content is None:
+            result.errors.append(("attestation_unreadable", file, UNREADABLE.format(file=file, reason=why)))
+            continue
+        verify_statements.read_signed(file, content, keys, loaded, moment=moment)
+    for file in args.trusted_statement:
+        content, why = _read(file)
+        if content is None:
+            result.errors.append(("attestation_unreadable", file, UNREADABLE.format(file=file, reason=why)))
+        elif not verify_statements.read_trusted(file, content, loaded, moment=moment):
+            result.errors.append(("trusted_statement_form", file, verify_statements.TRUSTED_FORM.format(file=file)))
+    return loaded
+
+
+def _advisories(data: AttestationInput) -> dict[str, str]:
+    """The published advisory each item's finding of `SW-ADV-001` names, by the item's subject."""
+    found: dict[str, str] = {}
+    for row in data.findings:
+        if row.finding.rule_id == verify_judge.ADVISORY_RULE and not row.suppressed:
+            for item in data.identities.items:
+                if row.item in item.keys:
+                    found[item.subject] = row.finding.title.rpartition(" ")[2]
+    return found
+
+
+def _outside(root: str, item: Identified) -> tuple[str, ...]:
+    if item.folder is None:
+        return ()
+    folder = os.path.join(root, item.folder)
+    return verify_judge.outside_digest(folder_files.beside(folder, item.counted), item, folder)
+
+
+def _rows(items, statements, problems, options: Options, advisories: dict[str, str], root: str, head: str | None) -> list[Row]:
+    rows: list[Row] = []
+    for item in items:
+        outside = _outside(root, item)
+        judged: list[Row] = []
+        kinds = ("scan", "admission") if options.require == "both" else (options.require,)
+        for kind in kinds:
+            if kind == "admission" and not verify_judge.covered(item, options):
+                if options.require == "admission":
+                    judged.append(Row(item.kind, verify_judge.path_of(item), item.name, item.digest, "not_gated"))
+                continue
+            row = verify_judge.judge(item, statements, problems, options, kind=kind, advisory=advisories.get(item.subject),
+                                     outside=outside, head=head)
+            if kind == "scan":
+                verify_judge.line_endings(row, item, statements, options)
+            judged.append(row)
+        row = judged[0]
+        for other in judged[1:]:
+            row = verify_judge.worse(row, other)
+        if len(judged) > 1:  # both kinds were judged: the row says what each said
+            row.notices[:0] = [notice for other in judged if other is not row for notice in other.notices]
+        rows.append(row)
+    return rows
+
+
+def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
+    """The result of the command; usage problems are raised as `commands.CommandError`."""
+    problem = _usage(args)
+    if problem is not None:
+        raise commands.CommandError(problem)
+    root = commands.scan_root(args.path)
+    as_of = commands.iso_date(args.as_of) if args.as_of else commands.today()
+    now = datetime.combine(as_of, time.min, UTC) if args.as_of else datetime.now(UTC)
+    gate = tuple(part for part in args.gate.split(",") if part)
+
+    result = Result("", as_of.isoformat(), args.require, args.org, gate, args.trust_accepted, args.fail_on)
+    try:
+        if args.keys:
+            content, why = _read(args.keys)
+            if content is None:
+                raise keylist.KeyListError(why or "unreadable")
+            keys = keylist.load_key_list(content)
+        else:
+            keys = keylist.load_embedded()
+    except keylist.KeyListError as error:
+        result.errors.append(("verify_keys_unreadable", "", KEYS_UNREADABLE.format(file=args.keys or "embedded", reason=error)))
+        return result
+    settings = dataclasses.replace(commands.settings_for(root, env), probe=args.probe, preset=None, preset_source=None,
+                                   preset_origin=None, osv=False, osv_db=None, advisories_live=False)
+    report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True))
+    result.scanner_version = report.scanner_version
+    result.errors.extend((error.code, error.path, error.message) for error in report.errors)
+    data = report.attestation
+    if not isinstance(data, AttestationInput):
+        return result
+    narrowed = len(settings.include) + len(settings.exclude)
+    if narrowed:
+        result.notices.append(("verify_narrowed", "", verify_judge.MESSAGES["verify_narrowed"].format(n=narrowed)))
+    loaded = _collect(args, keys, now, result, root, data.identities.items)
+    if loaded is None:
+        return result
+    if loaded.unavailable is not None:
+        version = ".".join(str(part) for part in sys.version_info[:3])
+        result.errors.append(("signature_check_unavailable", "", NO_CHECK.format(version=version, reason=loaded.unavailable)))
+        return result
+    for file in loaded.keyless:
+        result.notices.append(("keyless_not_checked", file, verify_statements.KEYLESS.format(file=file)))
+    options = Options(args.require, args.org, gate, args.signer, args.fail_on, args.trust_accepted, args.max_age,
+                      att.rules_version_key(args.min_rules_version) if args.min_rules_version else None, now, args.probe)
+    head = ci.git_head_of(root, env=env)
+    result.rows = _rows(data.identities.items, loaded.statements, loaded.problems, options, _advisories(data), root, head)
+    for kind, path, reason in data.identities.unidentified:
+        result.rows.append(Row(kind, path, "", "", "unidentified", reason))
+    named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}
+    for problem in loaded.problems:
+        if not (problem.digests & named):
+            result.errors.append(("attestation_invalid", problem.file, INVALID_FILE.format(
+                file=problem.file, reason=verify_statements.REASON_WORDS[problem.reason])))
+    facts = attestation_output.facts_of(report, data, scanned_at="2026-01-01T00:00:00Z")
+    outside = sum(facts.outside_open.values())
+    if outside:
+        result.notices.append(("findings_outside_items", "", verify_judge.MESSAGES["findings_outside_items"].format(n=outside)))
+    return result
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    try:
+        result = run_verify(args, dict(os.environ))
+    except commands.CommandError as error:
+        return commands.fail(str(error))
+    outputs = args.outputs or [["text", None]]
+    for fmt, path in outputs:
+        body = verify_output.render_json(result) if fmt == "json" else verify_output.text(result, quiet=args.quiet)
+        if path is None:
+            write_stdout(body, sys.stdout)
+        else:
+            directory = os.path.dirname(os.path.abspath(path))
+            os.makedirs(directory, exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(body)
+    return result.exit_code()
+
