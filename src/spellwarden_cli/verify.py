@@ -170,8 +170,10 @@ def _outside(root: str, item: Identified) -> tuple[str, ...]:
     return verify_judge.outside_digest(folder_files.beside(folder, item.counted), item, folder)
 
 
-def _rows(items, statements, problems, options: Options, advisories: dict[str, str], root: str, head: str | None) -> list[Row]:
-    rows: list[Row] = []
+def _judged(items, statements, problems, options: Options, advisories: dict[str, str], root: str,
+            head: str | None) -> list[list[Row]]:
+    """Every row judged for each item: one per kind of statement the run requires."""
+    groups: list[list[Row]] = []
     for item in items:
         outside = _outside(root, item)
         judged: list[Row] = []
@@ -186,13 +188,18 @@ def _rows(items, statements, problems, options: Options, advisories: dict[str, s
             if kind == "scan":
                 verify_judge.line_endings(row, item, statements, options)
             judged.append(row)
-        row = judged[0]
-        for other in judged[1:]:
-            row = verify_judge.worse(row, other)
-        if len(judged) > 1:  # both kinds were judged: the row says what each said
-            row.notices[:0] = [notice for other in judged if other is not row for notice in other.notices]
-        rows.append(row)
-    return rows
+        groups.append(judged)
+    return groups
+
+
+def _merged(judged: list[Row]) -> Row:
+    """The row of an item: the worse of the rows its kinds were judged to, with what each said."""
+    row = judged[0]
+    for other in judged[1:]:
+        row = verify_judge.worse(row, other)
+    if len(judged) > 1:  # both kinds were judged: the row says what each said
+        row.notices[:0] = [notice for other in judged if other is not row for notice in other.notices]
+    return row
 
 
 def _status(rows: list[Row], session, result: Result) -> None:
@@ -264,9 +271,10 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     options = Options(args.require, args.org, gate, args.signer, args.fail_on, args.trust_accepted, args.max_age,
                       att.rules_version_key(args.min_rules_version) if args.min_rules_version else None, now, args.probe)
     head = ci.git_head_of(root, env=env)
-    result.rows = _rows(data.identities.items, loaded.statements, loaded.problems, options, _advisories(data), root, head)
-    if session is not None:
-        _status(result.rows, session, result)
+    judged = _judged(data.identities.items, loaded.statements, loaded.problems, options, _advisories(data), root, head)
+    if session is not None:  # before the rows of an item are merged, so a revoked admission is seen next to a current scan
+        _status([row for group in judged for row in group], session, result)
+    result.rows = [_merged(group) for group in judged]
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
     named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}

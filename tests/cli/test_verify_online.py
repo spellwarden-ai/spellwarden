@@ -12,6 +12,7 @@ from fake_net import FakeFetcher
 from verify_support import HOSTED_ID, notice_codes, statuses, verify, world_of, write_signed
 
 from spellwarden_scan import advisories
+from spellwarden_scan import attestation as att
 
 from spellwarden_cli import advisories_live, attestations_live, net
 
@@ -21,6 +22,7 @@ STATUS = attestations_live.STATUS_URL + HOSTED_ID
 FEED = advisories_live.FEED_URL
 REPO = "https://github.com/example-org/fixture-skills"
 COMMIT = "a" * 40
+ADMISSION_ID = "att_a2b3c4d5e6f7g2h3j4k5m6n7pq"
 
 
 @pytest.fixture(scope="module")
@@ -78,6 +80,34 @@ def test_a_revoked_statement_fails_the_item_and_says_why(world, run_cli, server,
     code, out, _err = run_cli(["verify", str(world[0]), "--attestations", str(world[1]), "--keys", str(world[2]), "--as-of",
                                "2026-12-21", "--online"], env={"XDG_CACHE_HOME": str(tmp_path / "cache"), "HOME": str(tmp_path)})
     assert "Attestation revoked: the signing key was revoked" in out
+
+
+def admitted_world(world, key) -> tuple[Path, Path, Path]:
+    """The world of the scan statement, with an admission of `skills/deploy` for `acme` beside it."""
+    repo, directory, keys, statement = world
+    digest = next(subject["digest"]["sha256"] for subject in statement["subject"] if subject["name"] == "skill:skills/deploy")
+    facts = att.AdmissionFacts(
+        subject="skill:deploy", digest=digest, statement_id=ADMISSION_ID, organisation={"id": "6dc89b734bdb798bbd33", "slug": "acme", "name": "Acme"},
+        registry_name="acme", subject_kind="skill", basis="policy", policy={"version": 7, "sha256": "b" * 64, "values": {}},
+        facts={"scan_statement_id": None, "open_counts": {"critical": 0, "high": 0, "medium": 0, "low": 0}}, allow=None,
+        admitted_at="2026-12-19T09:00:00Z", issued_at="2026-12-20T10:00:00Z", valid_until="2026-12-27T03:00:12Z")
+    write_signed(directory, att.admission_statement(facts), key, "admission.sigstore.json")
+    return repo, directory, keys
+
+
+@pytest.mark.parametrize("revoked", [HOSTED_ID, ADMISSION_ID])
+def test_a_revoked_statement_of_either_kind_fails_the_item_when_both_are_required(world, run_cli, server, tmp_path, key, revoked):
+    repo, directory, keys = admitted_world(world, key)
+    for statement_id in (HOSTED_ID, ADMISSION_ID):
+        body = status_body("revoked", "left_registry", statement_id=statement_id) if statement_id == revoked else status_body(
+            statement_id=statement_id)
+        server.add("GET", attestations_live.STATUS_URL + statement_id, body=body)
+    cache = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "LOCALAPPDATA": str(tmp_path / "cache"), "HOME": str(tmp_path / "home")}
+    code, report = verify(run_cli, repo, directory, keys, "--require", "both", "--org", "acme", "--online", env=cache)
+    assert statuses(report)["skills/deploy"] == "revoked" and code == 1
+    assert {item["reason"] for item in report["items"] if item["path"] == "skills/deploy"} == {"left_registry"}
+    assert {request["url"] for request in server.requests if request["url"].startswith(attestations_live.STATUS_URL)} == {
+        attestations_live.STATUS_URL + HOSTED_ID, attestations_live.STATUS_URL + ADMISSION_ID}
 
 
 def test_a_reason_this_scanner_does_not_know_is_shown_as_it_is(world, run_cli, server, tmp_path):
