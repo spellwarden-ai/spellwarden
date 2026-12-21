@@ -15,6 +15,7 @@ from spellwarden_scan import advisories
 from spellwarden_scan import attestation as att
 
 from spellwarden_cli import advisories_live, attestations_live, net
+from spellwarden_cli import verify as verify_module
 
 ROOT = Path(__file__).resolve().parents[2]
 STATUS_SCHEMA = json.loads((ROOT / "schemas" / "attestation-status.schema.json").read_text(encoding="utf-8"))
@@ -122,6 +123,22 @@ def test_a_superseded_statement_is_still_a_true_record(world, run_cli, server, t
     code, report = online(run_cli, world, tmp_path)
     assert code == 0 and set(statuses(report).values()) == {"verified"}
     assert notice_codes(report, "skills/deploy") == ["attestation_superseded"]
+
+
+def test_a_slow_scan_does_not_use_up_the_time_the_status_calls_have(world, run_cli, server, tmp_path, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(attestations_live, "CLOCK", lambda: now[0])
+    scan = verify_module.run.scan
+
+    def slow_scan(options):
+        now[0] += 35.0  # a large directory: longer than the limit of the online reads
+        return scan(options)
+
+    monkeypatch.setattr(verify_module.run, "scan", slow_scan)
+    server.add("GET", STATUS, body=status_body("revoked", "key_revoked"))
+    code, report = online(run_cli, world, tmp_path)
+    assert code == 1 and set(statuses(report).values()) == {"revoked"}
+    assert "status_unavailable" not in notice_codes(report)
 
 
 @pytest.mark.parametrize("answer", [{"status": 404, "body": {"error": "not_found"}}, {"status": 500, "body": "x"},

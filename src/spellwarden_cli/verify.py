@@ -202,14 +202,15 @@ def _merged(judged: list[Row]) -> Row:
     return row
 
 
-def _status(rows: list[Row], session, result: Result) -> None:
+def _status(rows: list[Row], result: Result) -> None:
     """Asks the status route about each statement the rows were judged by, and takes trust away where it says so: a revoked
-    statement makes its item `revoked`, a superseded one is noticed, one that cannot be checked changes nothing."""
+    statement makes its item `revoked`, a superseded one is noticed, one that cannot be checked changes nothing.
+    Its session is new: the limit of the online reads counts from here, not from before the scan, which may take longer."""
     from spellwarden_cli import attestations_live
 
     ids = list(dict.fromkeys(row.statement.predicate["statement_id"] for row in rows
                              if row.statement is not None and row.statement.predicate.get("statement_id")))
-    answers, notices = attestations_live.statuses(ids, session)
+    answers, notices = attestations_live.statuses(ids, attestations_live.Session())
     result.notices.extend((code, "", message) for code, message in notices)
     for row in rows:
         answer = answers.get(row.statement.predicate.get("statement_id")) if row.statement is not None else None
@@ -243,12 +244,10 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     except keylist.KeyListError as error:
         result.errors.append(("verify_keys_unreadable", "", KEYS_UNREADABLE.format(file=args.keys or "embedded", reason=error)))
         return result
-    session = None
     if args.online:
         from spellwarden_cli import attestations_live  # here: only an online run imports it
 
-        session = attestations_live.Session()
-        keys = attestations_live.merged_keys(keys, session, result.notices)
+        keys = attestations_live.merged_keys(keys, attestations_live.Session(), result.notices)
     # The directory's own `include` and `exclude` are ignored: whoever hands over the folder wrote that file, and a skill it
     # leaves out would be unread content that exits 0.
     settings = dataclasses.replace(commands.settings_for(root, env), include=(), exclude=(), probe=args.probe, preset=None,
@@ -272,8 +271,8 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
                       att.rules_version_key(args.min_rules_version) if args.min_rules_version else None, now, args.probe)
     head = ci.git_head_of(root, env=env)
     judged = _judged(data.identities.items, loaded.statements, loaded.problems, options, _advisories(data), root, head)
-    if session is not None:  # before the rows of an item are merged, so a revoked admission is seen next to a current scan
-        _status([row for group in judged for row in group], session, result)
+    if args.online:  # before the rows of an item are merged, so a revoked admission is seen next to a current scan
+        _status([row for group in judged for row in group], result)
     result.rows = [_merged(group) for group in judged]
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
