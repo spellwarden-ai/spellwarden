@@ -16,7 +16,7 @@ def flat(text: str) -> str:
 
 
 def test_the_changelog_has_the_1_38_0_section_above_1_37_0():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.43.0 (2026-12-21)\n")  # 1.38.1, 1.39.0, 1.40.0, 1.41.0, 1.42.0 and 1.43.0 sit above it
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.43.1 (2026-12-21)\n")  # 1.38.1, 1.39.0, 1.40.0, 1.41.0, 1.42.0, 1.43.0 and 1.43.1 sit above it
     assert CHANGELOG.index("## 1.38.1 (2026-12-18)") < CHANGELOG.index("## 1.38.0 (2026-12-18)")
     start = CHANGELOG.index("## 1.38.0 (2026-12-18)")
     entry = flat(CHANGELOG[start:CHANGELOG.index("## 1.37.0 (2026-12-17)")])

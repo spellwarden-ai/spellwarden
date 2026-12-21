@@ -307,6 +307,9 @@ class Identified:
     counted: tuple[str, ...] = ()
     nested: tuple[str, ...] = ()
     lf_digest: str | None = None
+    # 1.43.1: the accepted directory links the digest folds in (a skill's and those of the skills nested in it), relative to the
+    # folder; the digest covers them, so a link is never a file beside the digest
+    links: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -397,6 +400,12 @@ def _config_rows(candidates: Sequence[_Candidate],
     return rows, lost
 
 
+def _folded_links(found: Discovery, skill) -> tuple[str, ...]:
+    """The paths, from the scan root, of the accepted directory links `skill_identity` folds into `skill`'s digest: its own and
+    those of every skill nested under it, from the very inputs its digest is computed with."""
+    return tuple(link for link, _target in skill_identity.package_inputs(found, skill)[3])
+
+
 def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping[str, ProbeReport],
                          agents: Sequence[AgentReport]) -> Identities:
     """Every item of `found` that has a digest, by its digest form, and the items that have none with the gate's reason. A skill
@@ -416,11 +425,12 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
             continue
         root = "" if candidate.skill.path == "." else candidate.skill.path
         counted = tuple(sorted(ident.package_files(candidate.skill.files, root, candidate.skill.nested).files))
+        links = tuple(sorted(posixpath.relpath(link, root) if root else link for link in _folded_links(found, candidate.skill)))
         flat = _lf(candidate.skill.files)
         lf = skill_identity.skill_preimage(found, dataclasses.replace(candidate.skill, files=flat)) if flat else None
         rows.append(Identified("skill", clean(f"skill:{candidate.path}"), clean(candidate.name), digest, packaged[0],
                                keys=(candidate.path,), scope=(candidate.path,), folder=candidate.path, counted=counted,
-                               nested=tuple(candidate.skill.nested), lf_digest=_digest(lf[1]) if lf else None))
+                               nested=tuple(candidate.skill.nested), lf_digest=_digest(lf[1]) if lf else None, links=links))
     notices: list[Notice] = []
     for documents in (None, found.code_documents):  # configuration files, then servers declared in framework code
         built, missing = _config_rows(_config_candidates(found, ALL_KINDS, resolvers, notices, documents), probes)

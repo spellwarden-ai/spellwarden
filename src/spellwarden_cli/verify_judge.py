@@ -312,7 +312,8 @@ def _only_not_counted(directory: str, relative: str, nested: tuple[str, ...]) ->
 
 def outside_digest(listed: Sequence[str], item: Identified, folder: str) -> tuple[str, ...]:
     """What a package folder holds beside its digest, from the names `folder_files.beside` lists for the folder at `folder`: not
-    what no digest counts (`_not_counted`), and not a directory that holds nothing else."""
+    what no digest counts (`_not_counted`), and not a directory that holds nothing else. The directory links the digest folds in
+    are left out by `beside` itself (1.43.1)."""
     base = item.folder if item.folder not in (None, ".") else None
     nested = tuple(posixpath.relpath(path, base) if base else path for path in item.nested)
     nested = tuple(root.strip("/") for root in nested if root.strip("/"))

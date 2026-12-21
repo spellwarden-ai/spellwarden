@@ -40,4 +40,6 @@ def skill_preimage(found: Discovery, skill: SkillPackage) -> tuple[str, Iterator
     return package_preimage(*_inputs(found, skill))
 
 
-__all__ = ["skill_hashes", "skill_preimage"]
+package_inputs = _inputs  # 1.43.1: `identities` reads the folded links from the same inputs
+
+__all__ = ["package_inputs", "skill_hashes", "skill_preimage"]
