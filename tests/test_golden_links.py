@@ -2,6 +2,8 @@
 the bytes an older scanner wrote, and returns every other text unchanged."""
 from __future__ import annotations
 
+from golden_dashboard import HTML_LINE as DASHBOARD_PARAGRAPH
+from golden_dashboard import without_dashboard
 from golden_fix import without_fix_guidance
 from golden_links import DASHBOARD_LINE, without_links_back
 
@@ -33,3 +35,20 @@ def test_the_dashboard_line_is_the_one_a_local_run_writes():
     from spellwarden_cli.output import markdown
 
     assert DASHBOARD_LINE == markdown.dashboard_line("cli")
+
+
+def test_without_dashboard_takes_the_paragraph_out_of_the_html_report_once():
+    before = '<p class="outcome outcome-passed">passed</p>\n'
+    after = '<p class="report-it">False alarm or miss? Report it: x</p>\n</main>\n'
+    page = f"{before}{DASHBOARD_PARAGRAPH}{after}"
+    assert without_dashboard("report.html", page) == before + after
+    assert without_dashboard("report.html", page + DASHBOARD_PARAGRAPH) == before + after + DASHBOARD_PARAGRAPH  # once
+    assert without_fix_guidance("report.html", page) == before + after  # the older goldens' transforms take it out first
+
+
+def test_without_dashboard_returns_every_other_text_unchanged():
+    page = f"<main>\n{DASHBOARD_PARAGRAPH}</main>\n"
+    for name in ("report.json", "report.sarif", "report.txt", "report.md", "report.cdx.json", "gl-code-quality-report.json"):
+        assert without_dashboard(name, page) == page, name
+    assert without_dashboard("report.html", "<main>\n</main>\n") == "<main>\n</main>\n"
+    assert without_dashboard("report.html", DASHBOARD_PARAGRAPH.rstrip("\n")) == DASHBOARD_PARAGRAPH.rstrip("\n")  # a line, whole

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 
+from golden_dashboard import HTML_LINE as DASHBOARD_PARAGRAPH
+
 from spellwarden_cli.output import markdown
 from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT
 
@@ -22,6 +24,11 @@ def github_push(tmp_path) -> dict[str, str]:
     event.write_text(json.dumps({"repository": {"default_branch": "main", "visibility": "public"}}), encoding="utf-8")
     return {"CI": "true", "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(event),
             "GITHUB_REF_NAME": "main", "GITHUB_REPOSITORY": "acme/agents", "GITHUB_SERVER_URL": "https://github.com"}
+
+
+def gitlab_push() -> dict[str, str]:
+    """A GitLab `push` pipeline: no event payload to write, and no notice, so its reports can be compared with a local run's."""
+    return {"CI": "true", "GITLAB_CI": "true", "CI_PIPELINE_SOURCE": "push", "CI_PROJECT_ID": "42"}
 
 
 def scan(run_cli, repo, out, *extra: str, env: dict | None = None) -> tuple[int, dict[str, bytes]]:
@@ -47,7 +54,8 @@ def test_no_invite_leaves_out_the_line_and_the_offer_and_keeps_the_rule_links(tm
 
 def test_only_the_markdown_report_depends_on_the_run_and_a_repeated_run_writes_the_same_bytes(tmp_path, make_repo, run_cli):
     repo = make_repo(tmp_path / "project", FILES)
-    runs = {"local": ((), None), "no-invite": (("--no-invite",), None), "github push": ((), github_push(tmp_path))}
+    runs = {"local": ((), None), "no-invite": (("--no-invite",), None), "github push": ((), github_push(tmp_path)),
+            "gitlab push": ((), gitlab_push())}
     written = {}
     for name, (extra, env) in runs.items():
         code, first = scan(run_cli, repo, tmp_path / f"{name}-1", *extra, env=env)
@@ -55,17 +63,22 @@ def test_only_the_markdown_report_depends_on_the_run_and_a_repeated_run_writes_t
         assert code == 1, name  # SW-CFG-001 is high, the default threshold
         assert first == again, name
         written[name] = first
-    # 1.30.1 (engine 1.30.1 spec 5.2): `--no-invite` also leaves the report line out of the text and HTML reports, once each
+    # 1.30.1 (engine 1.30.1 spec 5.2): `--no-invite` also leaves the report line out of the text and HTML reports, once each;
+    # 1.42.0: and the dashboard paragraph out of the HTML report, once
     report_lines = {"report.txt": f"{REPORT_PROMPT} {REPORT_PAGE}\n".encode(),
                     "report.html": f'<p class="report-it">{REPORT_PROMPT} <a href="{REPORT_PAGE}">{REPORT_PAGE}</a></p>\n'.encode()}
     for _, file_name in OTHER_FORMATS:
-        assert written["local"][file_name] == written["github push"][file_name], file_name
+        assert written["local"][file_name] == written["github push"][file_name] == written["gitlab push"][file_name], file_name
         line = report_lines.get(file_name)
         if line is None:
             assert written["local"][file_name] == written["no-invite"][file_name], file_name
         else:
             assert written["local"][file_name].count(line) == 1, file_name
-            assert written["local"][file_name].replace(line, b"") == written["no-invite"][file_name], file_name
+            hidden = written["local"][file_name].replace(line, b"")
+            if file_name == "report.html":
+                assert hidden.count(DASHBOARD_PARAGRAPH.encode()) == 1, file_name
+                hidden = hidden.replace(DASHBOARD_PARAGRAPH.encode(), b"")
+            assert hidden == written["no-invite"][file_name], file_name
     pushed = written["github push"]["report.md"].decode("utf-8")
     assert pushed.endswith(markdown.SUMMARY_TAIL) and RULE_LINK.format("github-action") in pushed
     assert markdown.dashboard_line("github-action") in pushed and "utm_medium=cli" not in pushed

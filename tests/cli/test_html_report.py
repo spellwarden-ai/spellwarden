@@ -12,6 +12,7 @@ import random
 from pathlib import Path
 
 import pytest
+from golden_dashboard import HTML_LINE as DASHBOARD_LINE
 from html_checks import CSP, inert_problems, missing_from_html
 
 from spellwarden_scan import RULES_VERSION, Finding, Location, RuleSet, __version__
@@ -55,9 +56,10 @@ def test_escape_html_writes_text_that_cannot_become_markup():
 def test_the_fixture_with_script_and_markup_shows_them_as_text(tmp_path):
     text = record.html_report(tmp_path)
     golden = (record.GOLDEN / "html-escape.html").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
-    # 1.30.1 (engine 1.30.1 spec 5.2): the command writes the report line before `</main>`; every other byte is 1.18.0's
+    # 1.30.1 (engine 1.30.1 spec 5.2): the command writes the report line before `</main>`, and since 1.42.0 the dashboard paragraph
+    # before it; every other byte is 1.18.0's
     line = f'<p class="report-it">{REPORT_PROMPT} <a href="{REPORT_PAGE}">{REPORT_PAGE}</a></p>\n'
-    assert text.count(line) == 1 and text.replace(line, "") == golden
+    assert text.count(DASHBOARD_LINE) == 1 and text.count(line) == 1 and text.replace(DASHBOARD_LINE + line, "") == golden
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text and "&lt;img src=x onerror=alert(1)&gt;" in text
     assert "\\u{200B}" in text and "​" not in text and SCRIPT not in text and IMAGE not in text
     assert inert_problems(text) == []

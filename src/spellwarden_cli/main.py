@@ -138,8 +138,9 @@ def _add_scan(commands) -> None:
     scan.add_argument("--no-telemetry", action="store_true", help="send no usage ping")
     # Scan links back (spec 5.9): one flag, no settings key and no environment variable, so a scanned file cannot change it
     scan.add_argument("--no-invite", action="store_true",
-                      help="leave the Spellwarden dashboard line and the README badge offer out of the Markdown report, and the "
-                           "report-a-false-alarm line out of the text, Markdown and HTML reports; the rule page links stay")
+                      help="leave the Spellwarden dashboard line and the README badge offer out of the Markdown report, the "
+                           "dashboard paragraph out of the HTML report, and the report-a-false-alarm line out of the text, "
+                           "Markdown and HTML reports; the rule page links stay")
     upload = scan.add_mutually_exclusive_group()
     upload.add_argument("--upload", dest="upload", action="store_true", default=None,
                         help="in connected mode, upload the results in CI (default: on); with --user, upload the "
@@ -357,10 +358,13 @@ def _request_opts_out(root: str) -> bool:
 
 
 def _render(fmt: str, report: Report, links: markdown.MarkdownLinks) -> str:
-    """One report in one format. 1.30.1 (spec 5.2): the text and HTML reports get the report line by `links.report`."""
+    """One report in one format. 1.30.1 (spec 5.2): the text and HTML reports get the report line by `links.report`; 1.42.0: the
+    HTML report alone gets the dashboard paragraph by `links.invite`."""
     if fmt == "markdown":
         return markdown.render(report, links)
-    if fmt in ("text", "html"):
+    if fmt == "html":
+        return FORMATS[fmt](report, report_link=links.report, invite=links.invite)
+    if fmt == "text":
         return FORMATS[fmt](report, report_link=links.report)
     return FORMATS[fmt](report)
 
@@ -368,8 +372,9 @@ def _render(fmt: str, report: Report, links: markdown.MarkdownLinks) -> str:
 def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdout: TextIO,
                   links: markdown.MarkdownLinks | None = None) -> None:
     """Each format to its file (written to a temporary file in the same directory, then renamed) or to stdout. The Markdown
-    report receives `links` (scan links back spec 5.9), and since 1.30.1 the text and HTML reports its `report` switch; without
-    it, it is a local run's with no invitation and no report line."""
+    report receives `links` (scan links back spec 5.9), since 1.30.1 the text and HTML reports its `report` switch and since
+    1.42.0 the HTML report its `invite` switch (the dashboard paragraph); without it, it is a local run's with no invitation and
+    no report line."""
     for fmt, path in outputs:
         text = _render(fmt, report, links or markdown.LOCAL_LINKS)
         if path is None:

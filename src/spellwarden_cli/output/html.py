@@ -10,7 +10,9 @@ Content-Security-Policy, viewport, title, style), the title, the meta line, the 
 and errors, the clients, the findings by item (`section` and `article`, then, since 1.28.0, the findings in tests and fixtures by
 item inside one `details` element with its `summary`, which need no script and get the browser's default look), the items, the
 probes, the agents, the lock, the lint, the analysis and, since 1.30.1, the report line (`report_link`), whose anchor to the
-report forms on github.com is the one link that is no rule page."""
+report forms on github.com is the one link that is no rule page, and, since 1.42.0, the dashboard paragraph (`invite`) before it:
+written in free mode unless `--no-invite` is given, its one anchor is the tagged sign-up page `DASHBOARD_PAGE`, whatever the CI
+service."""
 from __future__ import annotations
 
 from collections import Counter
@@ -19,6 +21,7 @@ from spellwarden_scan.rules import RULE_ID_RE
 
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import agents as agent_view
+from spellwarden_cli.output import markdown
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
@@ -27,6 +30,8 @@ from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_t
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_DOCS = "https://spellwarden.ai/docs/rules/{}?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs"
+# 1.42.0: the dashboard paragraph's address; the medium is fixed, so the report is the same bytes in every environment
+DASHBOARD_PAGE = markdown.tagged(markdown.SIGNUP_PAGE, "html-report", "dashboard")
 TITLE = "Spellwarden scan report"
 SEVERITIES = ("critical", "high", "medium", "low")
 _OUTCOME = {0: "passed", 1: "failed", 2: "incomplete", 3: "failed"}
@@ -290,7 +295,17 @@ def _report_link(report: Report, enabled: bool) -> list[str]:
     return [f'<p class="report-it">{_e(report_forms.REPORT_PROMPT)} <a href="{page}">{page}</a></p>']
 
 
-def render(report: Report, *, report_link: bool = False) -> str:
+def _dashboard(report: Report, enabled: bool) -> list[str]:
+    """1.42.0 (spec 2.1): the paragraph that invites to the Spellwarden dashboard, before the report line; written when the run
+    may invite (`--no-invite` not given) and the report is in free mode, whatever the verdict. The words are Markdown's."""
+    if not (enabled and markdown.free_mode(report)):
+        return []
+    return [f'<p class="dashboard">Spellwarden dashboard: see the findings of all your repositories in one place and turn on a '
+            f'live status badge for each one. <a href="{_e(DASHBOARD_PAGE)}">Create an account</a>. To leave this paragraph '
+            "out, add <code>--no-invite</code>.</p>"]
+
+
+def render(report: Report, *, report_link: bool = False, invite: bool = False) -> str:
     open_findings = report.unsuppressed()
     counts = Counter(row.finding.severity for row in open_findings)
     outcome, verdict = _verdict(report)
@@ -312,6 +327,6 @@ def render(report: Report, *, report_link: bool = False) -> str:
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",
               *_in_tests_row(open_findings), "</table>"]
     parts += _notices(report) + _clients(report) + _findings(report) + _items(report) + _probes(report) + _agents(report)
-    parts += _lock(report) + _lint(report) + _analysis(report) + _report_link(report, report_link)
+    parts += _lock(report) + _lint(report) + _analysis(report) + _dashboard(report, invite) + _report_link(report, report_link)
     parts += ["</main>", "</body>", "</html>"]
     return escape.log_lines("\n".join(parts) + "\n")
