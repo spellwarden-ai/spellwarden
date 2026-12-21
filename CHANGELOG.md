@@ -8,6 +8,11 @@
 
 - `spellwarden verify` judged every skill that holds an accepted directory link as `changed`, with the notice `files_outside_digest` naming the link, even in a clean copy. The skill's digest (`spellwarden-package-links-v1`) already covers the link, so 1.43.1 no longer counts it, or the folders above it, as content outside the digest. Renaming or retargeting the link still changes the digest. `spellwarden hash` listed the same link as left out (`left_out` in `--json`, and the "not ..." line); it no longer does. The hash value is unchanged.
 
+Rule benchmark: no rate got worse than in 1.43.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.43.0's.
+
 ## 1.43.0 (2026-12-21)
 
 1.43.0 adds signed attestations: a scan can write what it found as a statement, and `spellwarden verify` checks that a directory still holds what a statement describes. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. No change to any existing output: a run without `--format attestation` prints what 1.42.0 printed, for every format and every exit code.
