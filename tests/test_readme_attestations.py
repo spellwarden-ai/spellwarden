@@ -85,8 +85,8 @@ def test_no_em_dash_no_exclamation_mark_in_the_new_text():
 
 
 def test_the_changelog_entry_says_no_rule_and_no_output_changed():
-    entry = CHANGELOG[:CHANGELOG.index("\n## 1.42.0")]
-    assert entry.startswith("# Changelog\n\n## 1.43.0 (2026-12-21)\n")
+    entry = CHANGELOG[CHANGELOG.index("## 1.43.0 (2026-12-21)\n"):CHANGELOG.index("\n## 1.42.0")]
+    assert CHANGELOG.index("## 1.43.1 (2026-12-21)\n") < CHANGELOG.index("## 1.43.0 (2026-12-21)\n")  # 1.43.1 sits above it
     assert "No rule changes" in entry and "No change to any existing output" in entry and "70+ rules" in entry
 
 
