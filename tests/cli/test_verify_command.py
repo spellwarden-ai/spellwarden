@@ -578,3 +578,27 @@ def test_a_run_that_cannot_check_a_signature_is_exit_2_with_the_existing_code(wo
                           env={"PATH": "", "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"})
     report = json.loads(done.stdout)
     assert done.returncode == 2 and [error["code"] for error in report["errors"]] == ["signature_check_unavailable"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a directory link needs a privilege on Windows")
+def test_a_skill_with_a_directory_link_its_digest_folds_in_verifies(tmp_path, make_repo, run_cli, key):
+    """1.43.1: the folded digest covers an accepted directory link, so the link is not a file outside the digest. 1.43.0 named
+    it (`files_outside_digest`) and every skill with such a link was `changed`, also in a clean copy."""
+    files = skill_files("linked")
+    files["skills/linked/templates/note.md"] = "# Release note\n"
+    repo = make_repo(tmp_path / "repo", files)
+    (repo / "skills" / "linked" / "docs").symlink_to("templates", target_is_directory=True)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "link")
+    statement = hosted(scan_statement(run_cli, repo, tmp_path))
+    assert statement["predicate"]["items"][0]["digest_form"] == "spellwarden-package-links-v1"
+    directory = tmp_path / "attestations"
+    write_signed(directory, statement, key)
+    keys = key_file(tmp_path, key)
+    code, report = verify(run_cli, repo, directory, keys)
+    assert (code, statuses(report)) == (0, {"skills/linked": "verified"})
+    assert "files_outside_digest" not in notice_codes(report, "skills/linked")
+    (repo / "skills" / "linked" / "docs").unlink()
+    (repo / "skills" / "linked" / "manuals").symlink_to("templates", target_is_directory=True)
+    code, report = verify(run_cli, repo, directory, keys)
+    assert (code, statuses(report)) == (3, {"skills/linked": "changed"})

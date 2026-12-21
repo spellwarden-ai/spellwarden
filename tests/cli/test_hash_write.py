@@ -58,6 +58,10 @@ def test_the_file_of_a_skill_with_an_accepted_directory_link_is_the_links_form(m
     (item,) = [row for row in statement["predicate"]["items"] if row["subject"] == "skill:skills/x"]
     assert item["digest_form"] == "spellwarden-package-links-v1"
     assert {subject["name"]: subject["digest"]["sha256"] for subject in statement["subject"]}["skill:skills/x"] == digest
+    # 1.43.1: the folded link is covered, so the hash does not name it as left out
+    code, out, err = run_cli(["hash", str(repo / "skills" / "x"), "--json"])
+    assert code == 0, err
+    assert ".agents/" not in json.loads(out)["left_out"] and ".agents/skills/" not in json.loads(out)["left_out"]
 
 
 def test_the_file_of_a_folder_that_is_no_skill_and_of_a_zip_have_their_hashes(run_cli, tmp_path):

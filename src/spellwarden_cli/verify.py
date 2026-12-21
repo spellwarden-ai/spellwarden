@@ -176,7 +176,7 @@ def _outside(root: str, item: Identified) -> tuple[str, ...]:
     if item.folder is None:
         return ()
     folder = os.path.join(root, item.folder)
-    return verify_judge.outside_digest(folder_files.beside(folder, item.counted), item, folder)
+    return verify_judge.outside_digest(folder_files.beside(folder, item.counted, item.links), item, folder)
 
 
 def _judged(items, statements, problems, options: Options, advisories: dict[str, str], root: str,

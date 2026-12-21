@@ -20,7 +20,7 @@ from spellwarden_scan.identity import (
     SKILL_FILE, LinkRefused, nested_skill_roots, package_files, package_hashes, package_preimage,
 )
 
-from spellwarden_cli import advisories, archive_links, discover, escape
+from spellwarden_cli import advisories, archive_links, discover, escape, skill_identity
 from spellwarden_cli.files import list_files
 from spellwarden_cli.folder_files import beside
 from spellwarden_cli.output import write_stdout
@@ -91,14 +91,17 @@ def _read(path: str, git: str | None) -> tuple[Hashed, bool]:
         counted = package_files({name: content for name, content in skill.files.items() if not advisories.is_cache(name)}, "",
                                 skill.nested).files
         hashed = Hashed(digest, reason, tuple(sorted(counted)), preimage=lambda: advisories.skill_preimage(found, skill))
+        # 1.43.1: a directory link the hash folds in is covered, so it is not listed as left out
+        folded = {link for link, _target in skill_identity.package_inputs(found, skill)[3]}
     else:
+        folded = set()
         unread = sorted((*(link.path for link in fileset.links), *fileset.too_large,
                          *(name for name in fileset.skipped_dirs if not advisories.is_cache(name + "/"))))
         hashed = (Hashed(reason=f"{unread[0]} was not read") if unread
                   else _of_files({name: fileset.read(name) for name in fileset.paths()}, []))
     if hashed.digest is None:
         return Hashed(reason=hashed.reason), fileset.git_listed
-    return dataclasses.replace(hashed, left_out=beside(path, hashed.files)), fileset.git_listed
+    return dataclasses.replace(hashed, left_out=beside(path, hashed.files, tuple(sorted(folded)))), fileset.git_listed
 
 
 def _of_zip(path: str) -> Hashed:
