@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.42.0 (2026-12-21)
+
+1.42.0 adds one paragraph to the HTML report. No rule is added, removed or changed, and the rules version stays 2026.12.20.
+
+### HTML report
+
+- In free mode (no connected block and no connected-mode error), the HTML report ends with the paragraph the Markdown report has had as a line since 1.26.0: "Spellwarden dashboard: see the findings of all your repositories in one place and turn on a live status badge for each one. Create an account. To leave this paragraph out, add `--no-invite`." It sits directly before the report forms paragraph and is written whatever the verdict.
+- Its link is always `https://dash.spellwarden.ai/signup?utm_source=scanner&utm_medium=html-report&utm_campaign=dashboard`, the medium the HTML report already uses for its rule links, so an HTML report stays byte-identical for the same files, settings and `--as-of` date in every environment.
+- `--no-invite` leaves it out, as it leaves out the Markdown line and the report forms paragraph. `scan --user` writes no such paragraph. A direct call of `html.render(report)` keeps its bytes: the paragraph needs `invite=True`. The style and the Content-Security-Policy of the report are unchanged.
+- `markdown.free_mode(report)` is now a public name.
+
 ## 1.41.0 (2026-12-20)
 
 1.41.0 adds two policy export targets, `agentcore-policy` (AWS AgentCore Policy) and `cloudflare-egress` (the egress proxy of a Cloudflare container sandbox). What else changed has a section of its own below. No rule is added and no finding of 1.40.0 is lost, lowered or moved. The files of the six older export targets are those of 1.40.0, except one sentence of the reason SW-EG-005 gives for a target that cannot enforce it and the engine and rules versions that the Zuplo export writes into its files.
