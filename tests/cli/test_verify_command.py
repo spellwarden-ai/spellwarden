@@ -206,6 +206,12 @@ def test_files_a_digest_does_not_cover_make_the_skill_changed(tmp_path, make_rep
     assert item["status"] == "changed"
     assert item["files_outside_digest"] == ["__pycache__/", "local.sh"]
     assert notice_codes(report, "skills/deploy") == ["files_outside_digest"]
+    import shutil
+
+    shutil.rmtree(folder / "__pycache__")
+    (folder / "local.sh").unlink()
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and report["items"][0]["status"] == "verified" and report["items"][0]["files_outside_digest"] == []
 
 
 def test_a_nested_skill_is_not_a_file_beside_its_parent(tmp_path, make_repo, run_cli, key):
@@ -260,6 +266,67 @@ def test_the_settings_file_of_the_directory_cannot_hide_an_unattested_skill(worl
     (repo / ".spellwarden" / "config.yml").write_text("version: 1\ninclude:\n  - skills/deploy/**\n", encoding="utf-8")
     code, report = verify(run_cli, repo, directory, keys)
     assert code == 3 and statuses(report) == {"skills/deploy": "verified", "skills/evil": "missing", "skills/notes": "verified"}
+
+
+@pytest.mark.parametrize("rule_file", [".gitignore", ".git/info/exclude"])
+def test_a_skill_folder_git_ignores_is_not_verified(world, run_cli, rule_file):
+    repo, directory, keys, _statement = world
+    (repo / "skills" / "evil").mkdir()
+    (repo / "skills" / "evil" / "SKILL.md").write_text(skill_files("evil")["skills/evil/SKILL.md"], encoding="utf-8")
+    rules = repo / rule_file
+    rules.write_text(rules.read_text(encoding="utf-8") + "\nskills/evil/\n" if rules.exists() else "skills/evil/\n",
+                     encoding="utf-8")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3
+    assert statuses(report) == {"skills/deploy": "verified", "skills/evil": "unidentified", "skills/notes": "verified"}
+    hidden = next(item for item in report["items"] if item["path"] == "skills/evil")
+    assert hidden["reason"] == "ignored_by_git"
+    code, out, _err = run_cli(["verify", str(repo), "--attestations", str(directory), "--keys", str(keys), "--as-of", AS_OF])
+    assert "unidentified: skill skills/evil: Not verified: git ignores this path" in out
+
+
+def test_an_ignored_cache_or_ignored_file_that_is_no_agent_content_changes_nothing(world, run_cli):
+    repo, directory, keys, _statement = world
+    (repo / ".gitignore").write_text("build/\n*.log\n", encoding="utf-8")
+    (repo / "build").mkdir()
+    (repo / "build" / "out.txt").write_text("x\n", encoding="utf-8")
+    (repo / "run.log").write_text("x\n", encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and statuses(report) == {"skills/deploy": "verified", "skills/notes": "verified"}
+
+
+def test_a_folder_with_no_agent_content_verifies_nothing_and_says_so(tmp_path, world, run_cli):
+    _repo, directory, keys, _statement = world
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    code, report = verify(run_cli, empty, directory, keys)
+    assert code == 2 and report["items"] == []
+    assert [error["code"] for error in report["errors"]] == ["verify_no_items"]
+
+
+def test_a_repository_that_requires_connected_mode_can_be_verified_in_ci(world, run_cli):
+    repo, directory, keys, _statement = world
+    (repo / ".spellwarden").mkdir()
+    (repo / ".spellwarden" / "config.yml").write_text("version: 1\nconnected:\n  required: true\n", encoding="utf-8")
+    code, out, _err = run_cli(["verify", str(repo), "--attestations", str(directory), "--keys", str(keys), "--as-of", AS_OF,
+                               "--format", "json"], env={"GITHUB_ACTIONS": "true", "CI": "true"})
+    report = json.loads(out)
+    assert code == 0 and report["errors"] == []
+    assert statuses(report) == {"skills/deploy": "verified", "skills/notes": "verified"}
+
+
+def test_the_default_statement_folder_is_the_checked_directory_s_wherever_verify_runs(world, run_cli, tmp_path):
+    repo, directory, keys, _statement = world
+    default = repo / ".spellwarden" / "attestations"
+    default.mkdir(parents=True)
+    for file in directory.iterdir():
+        (default / file.name).write_bytes(file.read_bytes())
+    git(repo, "add", "-A")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    code, out, _err = run_cli(["verify", str(repo), "--keys", str(keys), "--as-of", AS_OF, "--format", "json"], cwd=elsewhere)
+    assert code == 0 and json.loads(out)["exit_code"] == 0
 
 
 def test_findings_in_instruction_files_are_shown_and_fail_nothing(tmp_path, make_repo, run_cli, key):

@@ -54,6 +54,8 @@ def words(row: Row, fail_on: str) -> str:
     if row.status == "revoked":
         return f"Attestation revoked: {STATUS_REASONS.get(row.reason or '', row.reason or 'unknown')}"
     if row.status == "unidentified":
+        if row.reason == "ignored_by_git":
+            return "Not verified: git ignores this path, so no attestation of the repository covers it"
         return f"No stable digest: {row.reason}"
     return STATUS_WORDS[row.status]
 

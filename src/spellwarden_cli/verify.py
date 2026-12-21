@@ -14,8 +14,11 @@ from datetime import UTC, datetime, time
 from spellwarden_scan import attestation as att
 from spellwarden_scan.sigbundle import BUNDLE_MAX_BYTES
 
-from spellwarden_cli import ci, commands, folder_files, keylist, run, verify_judge, verify_output, verify_statements
+from spellwarden_cli import (
+    ci, commands, discover, files, folder_files, keylist, run, verify_judge, verify_output, verify_statements,
+)
 from spellwarden_cli.identities import AttestationInput, Identified
+from spellwarden_cli.settings import Connected
 from spellwarden_cli.output import attestation as attestation_output
 from spellwarden_cli.output import write_stdout
 from spellwarden_cli.verify_judge import GATES, Options, Row
@@ -28,6 +31,8 @@ UNREADABLE = "The attestation file {file} could not be read: {reason}."
 INVALID_FILE = "{file} is not a valid attestation: {reason}."
 NO_CHECK = ("Checking attestation signatures needs the Python package `cryptography`, which could not be imported on this Python "
             "({version}): {reason}. Install a `cryptography` build for this Python.")
+NO_ITEMS = ("No skill, server, plugin or agent card was found in {path}, so nothing was verified. Check the path, or remove "
+            "the check if the folder holds no agent content on purpose.")
 KEYS_UNREADABLE = "The key list {file} could not be read: {reason}."
 INSIDE = ("{file} lies inside {path}, so it is part of that content and changes its digest. Keep attestation files in a "
           "directory outside it.")
@@ -101,8 +106,12 @@ def _usage(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _statement_paths(args: argparse.Namespace) -> list[str]:
-    return list(args.attestations) if args.attestations else [DEFAULT_DIRECTORY] if os.path.isdir(DEFAULT_DIRECTORY) else []
+def _statement_paths(args: argparse.Namespace, root: str) -> list[str]:
+    """The statement files and folders to read: `--attestations`, else `.spellwarden/attestations` of the checked directory."""
+    if args.attestations:
+        return list(args.attestations)
+    default = os.path.join(root, DEFAULT_DIRECTORY)
+    return [default] if os.path.isdir(default) else []
 
 
 def _read(path: str) -> tuple[bytes | None, str | None]:
@@ -122,13 +131,13 @@ def _inside(file: str, folder: str, root: str) -> bool:
 def _collect(args: argparse.Namespace, keys: keylist.KeyList, moment: datetime, result: Result,
              root: str, items: tuple[Identified, ...]) -> Loaded | None:
     """Reads every statement file into a `Loaded`; None when the run must end (the error is in `result`)."""
-    given = _statement_paths(args)
+    given = _statement_paths(args, root)
     files, too_many = verify_statements.list_files(given)
     if too_many is not None:
         result.errors.append(("verify_too_many", "", too_many))
         return None
     if not files and not args.trusted_statement:
-        where = given[0] if given else DEFAULT_DIRECTORY
+        where = given[0] if given else os.path.join(root, DEFAULT_DIRECTORY)
         result.errors.append(("verify_no_statements", "", verify_statements.NO_STATEMENTS.format(dir=where)))
         return None
     for file in [*files, *args.trusted_statement]:
@@ -250,7 +259,9 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
         keys = attestations_live.merged_keys(keys, attestations_live.Session(), result.notices)
     # The directory's own `include` and `exclude` are ignored: whoever hands over the folder wrote that file, and a skill it
     # leaves out would be unread content that exits 0.
-    settings = dataclasses.replace(commands.settings_for(root, env), include=(), exclude=(), probe=args.probe, preset=None,
+    # Connected mode is off too: verify sends nothing and fetches no policy, so `connected.required` must not stop it.
+    settings = dataclasses.replace(commands.settings_for(root, env), include=(), exclude=(), connected=Connected(),
+                                   probe=args.probe, preset=None,
                                    preset_source=None, preset_origin=None, osv=False, osv_db=None, advisories_live=args.online)
     report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True))
     result.scanner_version = report.scanner_version
@@ -276,16 +287,47 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     result.rows = [_merged(group) for group in judged]
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
+    for kind, path in _ignored_content(root, settings, dict(env)):
+        result.rows.append(Row(kind, path, "", "", "unidentified", "ignored_by_git"))
     named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}
     for problem in loaded.problems:
         if not (problem.digests & named):
             result.errors.append(("attestation_invalid", problem.file, INVALID_FILE.format(
                 file=problem.file, reason=verify_statements.REASON_WORDS[problem.reason])))
+    if not result.rows and not result.errors:
+        result.errors.append(("verify_no_items", "", NO_ITEMS.format(path=args.path or ".")))
     facts = attestation_output.facts_of(report, data, scanned_at="2026-01-01T00:00:00Z")
     outside = sum(facts.outside_open.values())
     if outside:
         result.notices.append(("findings_outside_items", "", verify_judge.MESSAGES["findings_outside_items"].format(n=outside)))
     return result
+
+
+def _ignored_content(root: str, settings, env: dict[str, str]) -> list[tuple[str, str]]:
+    """The skills, plugin folders, agent cards and configuration files that lie in a path git ignores: `(kind, path)`.
+
+    The scan lists files the way git does, so content in an ignored folder is no item of it; an agent still loads it from
+    disk. The folder is walked without git and each such piece of content becomes a row that is not verified. Ignore rules
+    come from the folder that was handed over, so they are never trusted to leave content out."""
+    top = files.work_tree_top(root)
+    if top is None:
+        return []
+    ignored = [path.removeprefix("./") for path in files.ignored_paths(top, root, env)
+               if not path.rstrip("/").endswith("__pycache__")]
+    if not ignored:
+        return []
+
+    def hidden(path: str) -> bool:
+        return any(path == entry.rstrip("/") or (entry.endswith("/") and path.startswith(entry)) for entry in ignored)
+
+    walked = files.list_files(root, settings, git="", env=env)
+    found = discover.discover(walked, listed_cards=settings.a2a.cards, agents_configured=bool(settings.a2a.agents),
+                              instructions=False)
+    pieces = [("skill", skill.path) for skill in found.skills]
+    pieces += [("plugin-dir", plugin.path) for plugin in found.plugin_dirs]
+    pieces += [("agent-card", card.path) for card in found.agent_cards]
+    pieces += [("config", document.path) for document in found.documents]
+    return sorted({(kind, path) for kind, path in pieces if hidden(path)})
 
 
 def cmd_verify(args: argparse.Namespace) -> int:

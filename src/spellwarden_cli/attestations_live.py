@@ -4,7 +4,8 @@ followed, no credential and nothing about the directory sent. Both answers can o
 retire a key the scanner already trusts and adds none, and a status can revoke a statement or point to a newer one, never make
 one valid. Every failure is a reason the caller shows as a notice; nothing here raises for a bad answer.
 
-Limits: 10 seconds and 64 KiB for each answer, 30 seconds for all of them, and at most 200 status calls in a run."""
+Limits: 10 seconds and 64 KiB for each answer, 30 seconds for the key list and 30 seconds for the status calls (each a
+`Session` of its own, so the scan between them counts toward neither), and at most 200 status calls in a run."""
 from __future__ import annotations
 
 import json
@@ -56,7 +57,7 @@ class Status:
 
 
 class Session:
-    """The reads of one run: they share the limit of `TOTAL_SECONDS`, and the status calls their count."""
+    """Reads that share the limit of `TOTAL_SECONDS` from when the session is made, and the status calls their count."""
 
     def __init__(self, on_event: Callable[[str, dict], None] | None = None) -> None:
         self._on_event = on_event
