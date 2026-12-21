@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.43.0 (2026-12-21)
+
+1.43.0 adds signed attestations: a scan can write what it found as a statement, and `spellwarden verify` checks that a directory still holds what a statement describes. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. No change to any existing output: a run without `--format attestation` prints what 1.42.0 printed, for every format and every exit code.
+
+### Added
+
+- `spellwarden scan --format attestation [--output FILE]` writes the in-toto statement of the scan (a skill, a local plugin folder, a remote MCP server, a pinned command, plugin or marketplace and an agent card each by the digest of its content), with the counts of findings per severity, the accepted and the reviewed ones, and no evidence, path, line or fingerprint. A scan that read everything writes the type `scan/v1`; one that left content unread writes `scan-incomplete/v1`. The scanner signs nothing: sign the file in CI with `actions/attest` or `cosign attest-blob`. The format is refused with `--user` and `--staged`.
+- `spellwarden verify [PATH]` discovers the directory as `scan` does, reads signed statements (`--attestations`, default `.spellwarden/attestations`), checks the signatures of statements signed by Spellwarden with the keys the scanner ships (`--keys FILE` replaces them), and says per item `verified`, `failed`, `incomplete`, `missing`, `changed`, `stale`, `expired`, `invalid`, `unidentified` or `not_gated`. Exit 0 when everything is verified, 1 when a statement shows findings at or above `--fail-on`, 2 when something was not read in full, is not valid or could not be read, 3 when an item has no statement, changed, is too old or was admitted for a time that ended. `--require admission` and `--org` check a registry's admission statements; `--trusted-statement` takes what `gh attestation verify` or `cosign` verified for a statement signed in CI.
+- `spellwarden verify --online` fetches the published key list and the status of each statement, and reads the advisory feed. What it fetches can only take trust away: a key revoked, a statement revoked, content listed.
+- `spellwarden hash PATH --write FILE` writes the bytes whose SHA-256 is the package hash, for a tool that hashes a file.
+- Schemas: `attestation-scan-v1`, `attestation-scan-incomplete-v1`, `attestation-admission-v1`, `attestation-keys`, `attestation-status` and `verify`.
+
+### Changed
+
+- Nothing a scan prints. The code that names a configuration entry by its digest moved from `connected.py` to `identities.py`, and the package hash functions return the bytes they hash as well; every hash is the same.
+
+Rule benchmark: no rate got worse than in 1.42.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.42.0's.
+
 ## 1.42.0 (2026-12-21)
 
 1.42.0 adds one paragraph to the HTML report. No rule is added, removed or changed, and the rules version stays 2026.12.20.
