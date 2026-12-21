@@ -196,6 +196,18 @@ def verify(alg: str, key: Jwk, signing_input: bytes, signature: bytes) -> bool:
     return checked(alg, key, signing_input, signature)
 
 
+def verify_dsse(spki: bytes, pae: bytes, signature: bytes) -> bool:
+    """1.43.0: whether `signature`, DER-encoded ECDSA P-256 with SHA-256, is by the key whose `SubjectPublicKeyInfo` is `spki`
+    over `pae`, the pre-authentication encoding of a signed attestation. DER is accepted here only: `verify` above still refuses
+    it. Never raises for a bad key or signature. Raises `CheckUnavailable` when `cryptography` cannot be imported."""
+    try:
+        from spellwarden_cli.jws_verify import load_p256_spki, verify_dsse_p256
+    except ImportError as exc:
+        raise CheckUnavailable(f"{type(exc).__name__}: {exc}") from exc
+    public = load_p256_spki(spki)
+    return public is not None and verify_dsse_p256(public, pae, signature)
+
+
 def usable(key: Jwk) -> bool:
     """Whether `key` makes a `cryptography` key (`jws_verify.public_key`): an EC point off its curve does not, and is skipped as a
     candidate, as 1.33.0 dropped it at load (spec 11). Raises `CheckUnavailable` as `verify` does."""
