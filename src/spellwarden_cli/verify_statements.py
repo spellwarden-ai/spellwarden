@@ -208,10 +208,18 @@ def read_trusted(file: str, content: bytes, loaded: Loaded, *, moment: datetime)
             if not isinstance(statement, dict):
                 return False
             envelope = ((entry.get("attestation") or {}).get("bundle") or {}).get("dsseEnvelope") or {}
+            if "payload" not in envelope:
+                payloads.append((jcs_canonicalize(statement), statement))
+                continue
+            # the statement that is judged must be the payload gh verified, and the printed hash is of that payload
             try:
                 raw = b64decode(envelope["payload"], validate=True)
-            except (KeyError, ValueError, TypeError):
-                raw = jcs_canonicalize(statement)
+                same = jcs_canonicalize(_parse(raw)) == jcs_canonicalize(statement)
+            except (ValueError, TypeError, JcsError):
+                same = False
+            if not same:
+                loaded.problems.append(Problem(file, "malformed", _digests(statement)))
+                continue
             payloads.append((raw, statement))
     for raw, statement in payloads:
         checked = _checked(file, raw, statement, signer="ci", outside=True, moment=moment)

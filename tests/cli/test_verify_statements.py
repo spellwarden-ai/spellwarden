@@ -261,3 +261,34 @@ def test_cryptography_is_imported_by_one_module_only():
     importers = [path.name for path in (ROOT / "src").rglob("*.py")
                  if any(line.lstrip().startswith(("import cryptography", "from cryptography")) for line in path.read_text("utf-8").splitlines())]
     assert importers == ["jws_verify.py"]
+
+
+def gh_output_with_payload(statement: dict, payload: bytes) -> bytes:
+    entry = {"verificationResult": {"statement": statement},
+             "attestation": {"bundle": {"dsseEnvelope": {"payload": base64.b64encode(payload).decode("ascii")}}}}
+    return json.dumps([entry]).encode("utf-8")
+
+
+def test_the_output_of_gh_is_judged_only_when_its_statement_is_the_envelope_payload():
+    verified = att.scan_statement(scan_facts())
+    accepted, loaded = read_trusted(gh_output_with_payload(verified, att.statement_bytes(verified)))
+    (statement,) = loaded.statements
+    assert accepted and statement.payload_sha256 == __import__("hashlib").sha256(att.statement_bytes(verified)).hexdigest()
+    pretty = json.dumps(verified, indent=2).encode("utf-8")  # the same statement in other bytes is still that statement
+    accepted, loaded = read_trusted(gh_output_with_payload(verified, pretty))
+    assert accepted and [s.payload_sha256 for s in loaded.statements] == [__import__("hashlib").sha256(pretty).hexdigest()]
+
+
+def test_a_statement_edited_away_from_the_envelope_payload_is_refused():
+    verified = att.scan_statement(scan_facts())
+    edited = json.loads(json.dumps(verified))
+    edited["predicate"]["scanned_at"] = "2026-12-01T00:00:00Z"
+    accepted, loaded = read_trusted(gh_output_with_payload(edited, att.statement_bytes(verified)))
+    assert accepted and loaded.statements == [] and [problem.reason for problem in loaded.problems] == ["malformed"]
+    for payload in (b"not json", b"[]"):
+        accepted, loaded = read_trusted(gh_output_with_payload(verified, payload))
+        assert loaded.statements == [] and [problem.reason for problem in loaded.problems] == ["malformed"]
+    entry = json.loads(gh_output(verified))
+    entry[0]["attestation"] = {"bundle": {"dsseEnvelope": {"payload": "!!not base64!!"}}}
+    accepted, loaded = read_trusted(json.dumps(entry).encode("utf-8"))
+    assert loaded.statements == [] and [problem.reason for problem in loaded.problems] == ["malformed"]
