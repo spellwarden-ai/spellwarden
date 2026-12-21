@@ -44,5 +44,5 @@ def record() -> None:
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    sys.path.insert(0, str(ROOT / "tests"))  # golden_dashboard, which `settled` reads
+    sys.path.append(str(ROOT / "tests"))  # after tests/cli, so `import conftest` stays tests/cli/conftest.py; golden_dashboard, which `settled` reads
     record()
