@@ -364,3 +364,20 @@ def test_the_statement_goes_to_stdout_without_a_line_end_when_no_file_is_named(m
     assert out == json.dumps(json.loads(out), separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     assert hashlib.sha256(out.encode("utf-8")).hexdigest() == hashlib.sha256(jcs_canonicalize(json.loads(out))).hexdigest()
     assert "attestation_written" not in err and "Wrote the scan attestation" not in err
+
+
+@pytest.mark.parametrize("root", RECORDER.roots())
+def test_no_preset_changes_a_count_of_any_fixture_repository(run_cli, tmp_path, root):
+    repo = fixture_reports.build_repo(root, tmp_path / "repo")
+    _code, plain, _raw, _err = attest(run_cli, repo, tmp_path / "plain")
+    if plain is None:  # nothing with a digest (a server named by an insecure address, settings alone): no statement either way
+        for preset in ("strict", "balanced", "low-noise"):
+            assert attest(run_cli, repo, tmp_path / preset, "--preset", preset)[1] is None, preset
+        return
+    expected = [(item["subject"], item["result"], item["open_counts"], item["accepted_counts"], item["rules"])
+                for item in plain["predicate"]["items"]]
+    for preset in ("strict", "balanced", "low-noise"):
+        _code, statement, _raw, _err = attest(run_cli, repo, tmp_path / preset, "--preset", preset)
+        assert [(item["subject"], item["result"], item["open_counts"], item["accepted_counts"], item["rules"])
+                for item in statement["predicate"]["items"]] == expected, preset
+        assert statement["predicate"]["outside_items"] == plain["predicate"]["outside_items"], preset
