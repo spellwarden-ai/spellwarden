@@ -10,11 +10,11 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from spellwarden_scan.agentconfig import has_declared_pin, url_parts
-from spellwarden_scan.canonical import canonical_sha256
+from spellwarden_scan.canonical import canonical_chunks, canonical_sha256
 from spellwarden_scan.guardline import guard_line, hidden_guard
 from spellwarden_scan.hosts import bracketed_host
 from spellwarden_scan.model import PluginSource
@@ -208,6 +208,12 @@ def _folded(base: str, files: Mapping[str, bytes], links: Sequence[tuple[str, st
         raise LinkRefused(links[0][0], "link_name", f"directory link {links[0][0]!r} cannot be hashed: {exc}") from None
 
 
+def _owned_links(ordered: Sequence[tuple[str, str]], nested: Sequence[str]) -> list[tuple[str, str]]:
+    """The links that are not under a nested skill root (those belong to the nested skill)."""
+    inner = tuple(f"{nested_root.strip('/')}/" for nested_root in nested if nested_root.strip("/"))
+    return [(link, target) for link, target in ordered if not link.startswith(inner)]
+
+
 def package_hashes(files: Mapping[str, bytes], root: str, nested_roots: Iterable[str],
                    links: Sequence[tuple[str, str]]) -> PackageHashes:
     """1.30.1 (engine 1.30.1 spec 5.1.1, 5.1.2): the scan hash and the identity of the skill package at `root` ("" for the
@@ -239,8 +245,7 @@ def package_hashes(files: Mapping[str, bytes], root: str, nested_roots: Iterable
     if identified.unhashable:
         return PackageHashes(sha256, None)
     base = package_sha256(identified.files)
-    inner = tuple(f"{nested_root.strip('/')}/" for nested_root in nested if nested_root.strip("/"))
-    owned = [(link, target) for link, target in ordered if not link.startswith(inner)]
+    owned = _owned_links(ordered, nested)
     for link, target in owned:
         if not package_files({link: b""}, scope, nested).files or not package_files({f"{target}/x": b""}, scope, nested).files:
             raise LinkRefused(link, "uncovered", f"directory link {link!r} sits on or points at a path the package "
@@ -249,6 +254,31 @@ def package_hashes(files: Mapping[str, bytes], root: str, nested_roots: Iterable
     if not owned:
         return PackageHashes(sha256, base)
     return PackageHashes(sha256, _folded(base, identified.files, owned, prefix))
+
+
+PACKAGE_FORM = "spellwarden-package-v1"
+PACKAGE_LINKS_FORM = "spellwarden-package-links-v1"
+
+
+def package_preimage(files: Mapping[str, bytes], root: str, nested_roots: Iterable[str],
+                     links: Sequence[tuple[str, str]]) -> tuple[str, Iterator[bytes]] | None:
+    """1.43.0: the bytes whose SHA-256 is `package_hashes(...).package_sha256`, as `(digest_form, chunks)`.
+    `spellwarden-package-v1` is the canonical package serialisation of `package_files`, used when no link is folded in;
+    `spellwarden-package-links-v1` is the package hash in lowercase hex, a line feed and `link_digest_input`, used when one
+    is. None when the package is unhashable. Raises `LinkRefused` as `package_hashes` does, and makes no decision of
+    its own: it calls `package_hashes` first."""
+    if package_hashes(files, root, nested_roots, links).package_sha256 is None:
+        return None
+    scope = root.strip("/")
+    prefix = f"{scope}/" if scope else ""
+    nested = tuple(nested_roots)
+    identified = package_files(files, scope, nested)
+    owned = _owned_links(sorted(links), nested)
+    if not owned:
+        return PACKAGE_FORM, canonical_chunks(identified.files)
+    relative = [(link[len(prefix):], target[len(prefix):]) for link, target in owned]
+    base = package_sha256(identified.files).encode("ascii")
+    return PACKAGE_LINKS_FORM, iter((base + b"\n", link_digest_input(identified.files, relative)))
 
 
 # --- remote servers ------------------------------------------------------------------------------------------------
@@ -318,11 +348,9 @@ def _encode(raw: bytes) -> str:
     return "".join(chr(byte) if byte in _UNRESERVED else f"%{byte:02X}" for byte in raw)
 
 
-def server_identity(url: str) -> str | None:
-    """`sha256` hex of the normalised URL with its query sorted (userinfo and fragment are gone). Only the hash
-    leaves the runner, so keeping the query's values in the preimage costs no secrecy, and a change of tenant, role or
-    key in the query is a different endpoint. None when the URL holds `${` (its identity would differ on every
-    machine) or `normalise_url` is None."""
+def server_identity_preimage(url: str) -> str | None:
+    """The string `server_identity` hashes: the normalised URL with its query sorted (userinfo and fragment are gone). None when
+    the URL holds `${` or `normalise_url` is None."""
     if "${" in url:
         return None
     normalised = _normalised(url)
@@ -330,7 +358,16 @@ def server_identity(url: str) -> str | None:
         return None
     base, query = normalised
     query = _sorted_query(query)
-    return hashlib.sha256((f"{base}?{query}" if query else base).encode("utf-8")).hexdigest()
+    return f"{base}?{query}" if query else base
+
+
+def server_identity(url: str) -> str | None:
+    """`sha256` hex of the normalised URL with its query sorted (userinfo and fragment are gone). Only the hash
+    leaves the runner, so keeping the query's values in the preimage costs no secrecy, and a change of tenant, role or
+    key in the query is a different endpoint. None when the URL holds `${` (its identity would differ on every
+    machine) or `normalise_url` is None."""
+    preimage = server_identity_preimage(url)
+    return None if preimage is None else hashlib.sha256(preimage.encode("utf-8")).hexdigest()
 
 
 def request_link_url(url: str) -> str:
@@ -368,6 +405,12 @@ def plugin_identity(source: PluginSource) -> str | None:
         return None
     commit = source.sha if source.sha is not None else source.ref
     return f"git:{repository}@{commit.lower()}"  # type: ignore[union-attr]
+
+
+def plugin_identity_digest(identity: str) -> str:
+    """1.43.0: the SHA-256 hex of a plugin's or marketplace's gate identity string (`git:<url>@<commit>`) as UTF-8, the digest of
+    the form `spellwarden-git-identity-v1`."""
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 def marketplace_identity(source: PluginSource) -> str | None:
@@ -496,6 +539,12 @@ def is_launch_override_env(name: str) -> bool:
 class CommandIdentity:
     identity: str | None
     reason: str | None  # unpinned, unknown_launcher, unresolved or launch_override when identity is None
+
+
+def command_identity_bytes(found: CommandIdentity) -> bytes | None:
+    """1.43.0: the bytes whose SHA-256 is the digest of the form `spellwarden-command-v1`: the identity string as UTF-8, or None
+    when the launch has no identity. For a guarded entry the identity is that of the command behind the guard."""
+    return None if found.identity is None else found.identity.encode("utf-8")
 
 
 @dataclass(frozen=True, slots=True)
