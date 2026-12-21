@@ -98,8 +98,11 @@ def prompt_sha256(prompt: str) -> str:
 
 def settled(fmt: str, text: str) -> str:
     """`text` without what a later release changes by itself: the versions, and SARIF's table of every rule."""
+    from golden_dashboard import without_dashboard
     from spellwarden_scan import RULES_VERSION, __version__
 
+    if fmt == "html":  # 1.42.0: the dashboard paragraph is not part of the record made before it
+        text = without_dashboard("report.html", text)
     if fmt == "sarif":
         document = json.loads(text)
         document["runs"][0]["tool"]["driver"].pop("rules")
@@ -134,4 +137,5 @@ def record() -> None:
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.path.append(str(ROOT / "tests"))  # after tests/cli, so `import conftest` stays tests/cli/conftest.py; golden_dashboard, which `settled` reads
     record()

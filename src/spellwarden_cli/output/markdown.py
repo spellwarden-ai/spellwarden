@@ -73,7 +73,7 @@ BADGES_PAGE = "https://spellwarden.ai/docs/badges"
 class MarkdownLinks:
     """What the report's links and invitation lines depend on (spec 5.1); the default is a local run with no invitation."""
     medium: str = "cli"   # a value of MEDIUMS: the utm_medium of every spellwarden.ai and dash link the report writes
-    invite: bool = False  # the dashboard line may be written (free mode decides the rest, spec 5.5)
+    invite: bool = False  # the dashboard line, and since 1.42.0 the HTML paragraph, may be written (free mode decides the rest)
     badge: bool = False   # the badge offer may be written (free mode and the cap decide the rest, spec 5.6, 5.7)
     report: bool = False  # 1.30.1 (spec 5.2): the line that links the report forms may be written (`--no-invite` hides it)
 
@@ -456,8 +456,9 @@ def connected_section(report: Report) -> str:
     return "\n".join([*out, *_not_admitted(report)])
 
 
-def _free_mode(report: Report) -> bool:
-    """Spec 5.5: no connected block, no "Connected mode unavailable" line, and no error of connected mode."""
+def free_mode(report: Report) -> bool:
+    """Spec 5.5, public since 1.42.0 (the HTML report's dashboard paragraph asks it too): no connected block, no "Connected mode
+    unavailable" line, and no error of connected mode."""
     return connected_section(report) == "" and not any(error.code in CONNECTED_ERRORS for error in report.errors)
 
 
@@ -500,7 +501,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
         lines += [f"{_plural(baselined, 'accepted finding')} with {'its' if baselined == 1 else 'their'} reasons "
                   f"{'is' if baselined == 1 else 'are'} listed in the baseline file.", ""]
     lines += _reviewed(report, reviewed_rows, medium)
-    free = _free_mode(report)
+    free = free_mode(report)
     if links.invite and free:
         lines += [dashboard_line(medium), ""]
     if report_forms.shown(report, links.report):  # 1.30.1 (spec 5.2): part of the body, so `SUMMARY_TAIL` still comes last

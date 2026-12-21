@@ -1,7 +1,9 @@
 """What every test of the HTML report (1.18.0) checks: the document is inert (`inert_problems`: no script, no event attribute, no
 external asset, no form, no frame, no image, one style in the head without `url(`, the Content-Security-Policy meta, links only to
 `#` anchors, the tagged rule pages, since 1.30.1 the one address of the report forms (`report_link.REPORT_PAGE`, compared whole)
-and, since 1.31.0, the osv.dev record of an advisory whose id is an OSV id, attributes only the scanner's own), and it holds every
+and, since 1.31.0, the osv.dev record of an advisory whose id is an OSV id, and, since 1.42.0, the one sign-up address of the
+dashboard paragraph (`DASHBOARD_LINK`,
+https://dash.spellwarden.ai/signup?utm_source=scanner&utm_medium=html-report&utm_campaign=dashboard, compared whole), attributes only the scanner's own), and it holds every
 finding, notice and error the JSON report holds (`missing_from_html`)."""
 from __future__ import annotations
 
@@ -19,6 +21,8 @@ ADVISORY_LINK = re.compile(r"https://osv\.dev/vulnerability/[A-Za-z0-9][A-Za-z0-
 # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): the reviewed lines page, an entry's anchor after the campaign tags
 REVIEWED_LINK = re.compile(r"https://spellwarden\.ai/docs/reviewed-lines\?utm_source=scanner&utm_medium=html-report"
                            r"&utm_campaign=reviewed-lines#rl-[0-9]{4}")
+# 1.42.0 (engine 1.42.0 spec 2.1): the dashboard paragraph's address as a parser gives it (plain `&`); written here, not imported
+DASHBOARD_LINK = "https://dash.spellwarden.ai/signup?utm_source=scanner&utm_medium=html-report&utm_campaign=dashboard"
 ALLOWED_TAGS = frozenset({"html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "h3", "p", "span", "a", "code",
                           "pre", "table", "tr", "th", "td", "ul", "li", "section", "article", "br",
                           # 1.28.0 (spec 5.4): the collapsed findings in tests and fixtures; no script needed
@@ -86,7 +90,7 @@ def inert_problems(text: str) -> list[str]:
                 problems.append(f"attribute {name} on {tag}")
             elif (name == "href" and not value.startswith("#") and RULE_LINK.fullmatch(value) is None
                   and ADVISORY_LINK.fullmatch(value) is None and REVIEWED_LINK.fullmatch(value) is None
-                  and value != REPORT_PAGE):
+                  and value != REPORT_PAGE and value != DASHBOARD_LINK):
                 problems.append(f"link to {value!r}")
             elif name == "class" and re.fullmatch(r"[a-z0-9 -]+", value) is None:
                 problems.append(f"class {value!r}")

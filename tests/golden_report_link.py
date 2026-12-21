@@ -3,6 +3,8 @@ forms. `without_report_link` takes exactly that line out again, so the golden te
 their reports unchanged. Every other report, and a report without the line, comes back as the very same text."""
 from __future__ import annotations
 
+from golden_dashboard import without_dashboard
+
 from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT
 
 TEXT_LINE = f"{REPORT_PROMPT} {REPORT_PAGE}\n"
@@ -12,7 +14,9 @@ _BY_NAME = {"report.txt": TEXT_LINE, "report.md": MARKDOWN_LINE, "report.html": 
 
 
 def without_report_link(name: str, text: str) -> str:
-    """`text`, the report `name` (a golden recorder's file name), as a scanner before 1.30.1 would have written it."""
+    """`text`, the report `name` (a golden recorder's file name), as a scanner before 1.30.1 would have written it (and, first,
+    without the dashboard paragraph of 1.42.0, `golden_dashboard`)."""
+    text = without_dashboard(name, text)
     line = _BY_NAME.get(name)
     return text if line is None else text.replace(line, "", 1)
 

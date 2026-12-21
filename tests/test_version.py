@@ -1,4 +1,6 @@
-"""The current release is 1.41.0, which adds the AWS AgentCore Policy and Cloudflare sandbox egress exports and reads plain npm spellings
+"""The current release is 1.42.0, which adds a dashboard paragraph to the HTML report in free mode without changing a rule
+(rules version 2026.12.20, unchanged, 75 rules);
+1.41.0 adds the AWS AgentCore Policy and Cloudflare sandbox egress exports and reads plain npm spellings
 under SW-SKL-009 (rules version 2026.12.20, 75 rules);
 1.40.0 reads a probe's streamed answers to their end, shows an answer it could not read whole and
 masks more spellings of a credential (rules version 2026.12.19, 75 rules);
@@ -60,7 +62,7 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.41.0"
+    assert __version__ == "1.42.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
     assert RULES_VERSION == "2026.12.20"
     assert len(RuleSet.baseline()) == 75  # 1.37.0 adds SW-ADV-001
