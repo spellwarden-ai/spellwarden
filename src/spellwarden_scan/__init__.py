@@ -16,7 +16,9 @@ JavaScript and TypeScript) into configuration documents the `config` rules judge
 against OSV records (SW-DEP-001, SW-DEP-002). Since 1.31.0 also `ToolPin`, `PinError` and `read_pins`, the lock file's tool pins
 as data, which `build_export(..., pins=...)` turns into the agentgateway export's allow rules. Since 1.41.0 `build_export(...,
 egress=...)` takes an `EgressSnapshot` of a private registry's hosts for the Cloudflare sandbox egress export (`egress_origin`
-reads a server address as the origin the export admits), and `coverage_items` gives the coverage table of a target as data."""
+reads a server address as the origin the export admits), and `coverage_items` gives the coverage table of a target as data. Since
+1.43.0 `scan_statement` and `admission_statement` write the in-toto statements of signed attestations (the modules `attestation`
+and `sigbundle`), `check_statement` checks them, and `canonical_chunks` gives the bytes a package hash is taken over."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -38,7 +40,11 @@ from spellwarden_scan import osv  # OSV records and their matcher (engine 1.31.0
 from spellwarden_scan.manifests import read_manifest
 from spellwarden_scan.rules.config import launched_packages
 from spellwarden_scan.archive import REPOSITORY_LIMITS, ArchiveError, ArchiveLimits, list_zip, unpack_zip
-from spellwarden_scan.canonical import canonical_sha256
+from spellwarden_scan.attestation import (
+    AdmissionFacts, ItemFacts, ScanFacts, TooManySubjects, admission_statement, check_statement, new_statement_id, pae,
+    scan_predicate_type, scan_statement, statement_bytes,
+)
+from spellwarden_scan.canonical import canonical_chunks, canonical_sha256
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.evidence import mask_credentials
@@ -110,4 +116,7 @@ __all__ = [
     "ToolPin", "PinError", "read_pins",
     # reviewed lines spec 2026-12-07 section 5.2: added in 1.32.0
     "Reviewed", "REVIEW_ACCEPTOR",
+    # signed attestations: added in 1.43.0
+    "AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks", "check_statement",
+    "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
 ]
