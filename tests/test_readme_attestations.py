@@ -56,7 +56,7 @@ def test_the_addresses_limits_and_codes_are_the_codes():
         assert needle in text or needle in README, needle
     assert verify_statements.FILES_MAX == 2000 and verify_statements.BYTES_MAX == 64 * 2**20 and att.SUBJECTS_MAX == 1000
     assert verify_judge.MOST_NAMED == 20 and attestations_live.STATUS_CALLS == 200
-    for code in ("verify_narrowed", "keyless_not_checked", "trusted_statement_form", "verify_no_statements", "verify_too_many",
+    for code in ("keyless_not_checked", "trusted_statement_form", "verify_no_statements", "verify_too_many",
                  "verify_keys_unreadable", "attestations_inside_content", "signature_check_unavailable", "findings_outside_items",
                  "files_outside_digest", "line_endings_differ", "attested_at_other_commit", "tools_not_compared",
                  "online_key_ignored", "attestation_superseded", "status_unavailable", "admitted_by_allow_entry",

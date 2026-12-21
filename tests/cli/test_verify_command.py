@@ -247,16 +247,19 @@ def test_a_statement_file_inside_a_skill_folder_is_a_usage_error(tmp_path, make_
     assert "skills/deploy" in report["errors"][0]["message"] and report["items"] == []
 
 
-def test_the_settings_file_that_leaves_content_out_is_said_in_every_output(world, run_cli):
+def test_the_settings_file_of_the_directory_cannot_hide_an_unattested_skill(world, run_cli):
     repo, directory, keys, _statement = world
-    (repo / ".spellwarden").mkdir()
-    (repo / ".spellwarden" / "config.yml").write_text("version: 1\nexclude:\n  - skills/notes/**\n", encoding="utf-8")
+    (repo / "skills" / "evil").mkdir()
+    (repo / "skills" / "evil" / "SKILL.md").write_text(skill_files("evil")["skills/evil/SKILL.md"], encoding="utf-8")
     code, report = verify(run_cli, repo, directory, keys)
-    assert code == 0 and notice_codes(report) == ["verify_narrowed"]
-    assert report["notices"][0]["message"].startswith("The settings file of this directory leaves content out of the check (1 include")
-    assert statuses(report) == {"skills/deploy": "verified"}
-    code, out, _err = run_cli(["verify", str(repo), "--attestations", str(directory), "--keys", str(keys), "--as-of", AS_OF])
-    assert "notice verify_narrowed:" in out
+    assert code == 3 and statuses(report)["skills/evil"] == "missing"
+    (repo / ".spellwarden").mkdir()
+    (repo / ".spellwarden" / "config.yml").write_text("version: 1\nexclude:\n  - skills/evil/**\n", encoding="utf-8")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)["skills/evil"] == "missing"
+    (repo / ".spellwarden" / "config.yml").write_text("version: 1\ninclude:\n  - skills/deploy/**\n", encoding="utf-8")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report) == {"skills/deploy": "verified", "skills/evil": "missing", "skills/notes": "verified"}
 
 
 def test_findings_in_instruction_files_are_shown_and_fail_nothing(tmp_path, make_repo, run_cli, key):

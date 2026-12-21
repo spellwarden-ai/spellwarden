@@ -1467,7 +1467,7 @@ spellwarden verify [PATH] [--attestations DIR|FILE]... [--trusted-statement FILE
                    [--format text|json [--output FILE]]... [--quiet]
 ```
 
-`verify` discovers `PATH` as `scan` does (the directory's own settings file, `include` and `exclude`, and every error of a scan), reads the statements in `--attestations` (default `.spellwarden/attestations`: every `*.sigstore.json` file in it), and judges each item. When the settings file holds `include` or `exclude`, every output carries `verify_narrowed`, because what they leave out is not verified. The statuses:
+`verify` discovers `PATH` as `scan` does (the directory's own settings file and every error of a scan), reads the statements in `--attestations` (default `.spellwarden/attestations`: every `*.sigstore.json` file in it), and judges each item. It ignores `include` and `exclude` in the directory's settings file, because whoever hands over a folder writes that file and an item it left out would be unread content: a skill it names still needs a statement. The statuses:
 
 | Status | Meaning | Exit |
 |---|---|---|

@@ -40,8 +40,6 @@ MESSAGES = {
     "advisory_lists_content": ("A published Spellwarden advisory lists {path} ({id}). It counts as a critical finding, whatever "
                                "the attestation says."),
     "content_not_judged": "The attestation says the scan did not judge {n} parts of {path} ({codes}).",
-    "verify_narrowed": ("The settings file of this directory leaves content out of the check ({n} include or exclude patterns). "
-                        "What they leave out is not verified."),
     "admitted_by_allow_entry": ("{path} is admitted by an allow entry, an exception a person added. Nothing scanned it for the "
                                 "admission."),
     "attestation_superseded": ("Spellwarden has signed a newer attestation for the target of {path}. This one is still a true "

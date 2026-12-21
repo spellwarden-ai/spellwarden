@@ -242,17 +242,16 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
 
         session = attestations_live.Session()
         keys = attestations_live.merged_keys(keys, session, result.notices)
-    settings = dataclasses.replace(commands.settings_for(root, env), probe=args.probe, preset=None, preset_source=None,
-                                   preset_origin=None, osv=False, osv_db=None, advisories_live=args.online)
+    # The directory's own `include` and `exclude` are ignored: whoever hands over the folder wrote that file, and a skill it
+    # leaves out would be unread content that exits 0.
+    settings = dataclasses.replace(commands.settings_for(root, env), include=(), exclude=(), probe=args.probe, preset=None,
+                                   preset_source=None, preset_origin=None, osv=False, osv_db=None, advisories_live=args.online)
     report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True))
     result.scanner_version = report.scanner_version
     result.errors.extend((error.code, error.path, error.message) for error in report.errors)
     data = report.attestation
     if not isinstance(data, AttestationInput):
         return result
-    narrowed = len(settings.include) + len(settings.exclude)
-    if narrowed:
-        result.notices.append(("verify_narrowed", "", verify_judge.MESSAGES["verify_narrowed"].format(n=narrowed)))
     loaded = _collect(args, keys, now, result, root, data.identities.items)
     if loaded is None:
         return result
