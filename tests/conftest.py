@@ -560,3 +560,34 @@ def as_of_1_41_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.43.0: `report.py` gains two fields that no report serialises (the card digest of an agent and the input of the attestation
+# format); nothing else of 1.37.0's `report.py` moved. `as_of_1_43_0` applies this after the 1.41.0 changes, so the parity tests of
+# 1.38.1 still fail on any other difference.
+ENGINE_1_43_0_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ("    counts_toward_exit: bool = True\n",
+         "    counts_toward_exit: bool = True\n"
+         "    # 1.43.0: for a remote agent whose card was read, the SHA-256 of the card as parsed with its `signatures` kept (RFC 8785): the\n"
+         "    # digest of the attestation form `spellwarden-card-v1`. Not part of the report's agent entry.\n"
+         "    card_sha256: str | None = field(default=None, compare=False, repr=False)\n"),
+        ("    details: dict = field(default_factory=dict, compare=False, repr=False)\n",
+         "    details: dict = field(default_factory=dict, compare=False, repr=False)\n"
+         "    # 1.43.0: what `--format attestation` needs beyond the report (`identities.AttestationInput`): the identities of the run's\n"
+         "    # items and the findings as they were before `presets.apply`. Set by `run.scan` only when the format was asked for; no other\n"
+         "    # output reads it, and it is never serialised.\n"
+         "    attestation: object | None = field(default=None, compare=False, repr=False)\n"),
+    ),
+}
+
+
+def as_of_1_43_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.43.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_41_0(path, text)
+    for suffix, changes in ENGINE_1_43_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text
