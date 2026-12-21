@@ -74,6 +74,9 @@ def add_parser(subcommands) -> None:
                         help="statements older than this are stale (default: 30)")
     parser.add_argument("--min-rules-version", metavar="V", help="statements made with older rules are stale")
     parser.add_argument("--keys", metavar="FILE", help="a key list to trust in place of the one this scanner ships")
+    parser.add_argument("--online", action="store_true",
+                        help="also ask Spellwarden for the published key list, the status of each statement and the advisory "
+                             "feed; what it says can only take trust away")
     parser.add_argument("--probe", action="store_true", help="probe remote servers and compare their tool lists")
     parser.add_argument("--as-of", metavar="YYYY-MM-DD", default=None, help="judge freshness as of this day (default: today)")
     parser.add_argument("--format", action=_Format, metavar="FMT", dest="format", help="text (default) or json; repeatable")
@@ -192,6 +195,25 @@ def _rows(items, statements, problems, options: Options, advisories: dict[str, s
     return rows
 
 
+def _status(rows: list[Row], session, result: Result) -> None:
+    """Asks the status route about each statement the rows were judged by, and takes trust away where it says so: a revoked
+    statement makes its item `revoked`, a superseded one is noticed, one that cannot be checked changes nothing."""
+    from spellwarden_cli import attestations_live
+
+    ids = list(dict.fromkeys(row.statement.predicate["statement_id"] for row in rows
+                             if row.statement is not None and row.statement.predicate.get("statement_id")))
+    answers, notices = attestations_live.statuses(ids, session)
+    result.notices.extend((code, "", message) for code, message in notices)
+    for row in rows:
+        answer = answers.get(row.statement.predicate.get("statement_id")) if row.statement is not None else None
+        if answer is None or row.status in ("invalid", "incomplete"):
+            continue
+        if answer.status == "revoked":
+            row.status, row.reason = "revoked", answer.reason or "revoked"
+        elif answer.status == "superseded":
+            row.notices.append(verify_judge.message("attestation_superseded", path=row.path))
+
+
 def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     """The result of the command; usage problems are raised as `commands.CommandError`."""
     problem = _usage(args)
@@ -214,8 +236,14 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     except keylist.KeyListError as error:
         result.errors.append(("verify_keys_unreadable", "", KEYS_UNREADABLE.format(file=args.keys or "embedded", reason=error)))
         return result
+    session = None
+    if args.online:
+        from spellwarden_cli import attestations_live  # here: only an online run imports it
+
+        session = attestations_live.Session()
+        keys = attestations_live.merged_keys(keys, session, result.notices)
     settings = dataclasses.replace(commands.settings_for(root, env), probe=args.probe, preset=None, preset_source=None,
-                                   preset_origin=None, osv=False, osv_db=None, advisories_live=False)
+                                   preset_origin=None, osv=False, osv_db=None, advisories_live=args.online)
     report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True))
     result.scanner_version = report.scanner_version
     result.errors.extend((error.code, error.path, error.message) for error in report.errors)
@@ -238,6 +266,8 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
                       att.rules_version_key(args.min_rules_version) if args.min_rules_version else None, now, args.probe)
     head = ci.git_head_of(root, env=env)
     result.rows = _rows(data.identities.items, loaded.statements, loaded.problems, options, _advisories(data), root, head)
+    if session is not None:
+        _status(result.rows, session, result)
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
     named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}

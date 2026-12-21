@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/spellwarden-ai/spellwarden/blob/main/schemas/attestation-status.schema.json",
+  "title": "Spellwarden attestation status",
+  "description": "The answer of GET https://dash.spellwarden.ai/api/public/attestations/status/{statement_id}, which `spellwarden verify --online` reads. It names no organisation, target or digest. `reason` is one of the reasons listed, or any other short text; a verifier shows an unknown reason as it is.",
+  "type": "object",
+  "required": ["schema", "statement_id", "kind", "status", "superseded_by", "reason", "valid_until", "checked_at"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": 1},
+    "statement_id": {"type": "string", "pattern": "^att_[a-z2-7]{26}$"},
+    "kind": {"enum": ["scan", "admission"]},
+    "status": {"enum": ["current", "superseded", "revoked"]},
+    "superseded_by": {"type": ["string", "null"], "pattern": "^att_[a-z2-7]{26}$"},
+    "reason": {
+      "anyOf": [
+        {"type": "null"},
+        {"enum": ["left_registry", "allow_ended", "content_replaced", "advisory_published", "organisation_deleted", "key_revoked", "delisted"]},
+        {"type": "string", "maxLength": 80}
+      ]
+    },
+    "valid_until": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"},
+    "checked_at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"}
+  }
+}
