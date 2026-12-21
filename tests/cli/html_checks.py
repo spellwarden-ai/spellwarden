@@ -2,7 +2,8 @@
 external asset, no form, no frame, no image, one style in the head without `url(`, the Content-Security-Policy meta, links only to
 `#` anchors, the tagged rule pages, since 1.30.1 the one address of the report forms (`report_link.REPORT_PAGE`, compared whole)
 and, since 1.31.0, the osv.dev record of an advisory whose id is an OSV id, and, since 1.42.0, the one sign-up address of the
-dashboard paragraph (`DASHBOARD_LINK`, compared whole), attributes only the scanner's own), and it holds every
+dashboard paragraph (`DASHBOARD_LINK`,
+https://dash.spellwarden.ai/signup?utm_source=scanner&utm_medium=html-report&utm_campaign=dashboard, compared whole), attributes only the scanner's own), and it holds every
 finding, notice and error the JSON report holds (`missing_from_html`)."""
 from __future__ import annotations
 
