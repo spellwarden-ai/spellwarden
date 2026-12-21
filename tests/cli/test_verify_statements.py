@@ -292,3 +292,18 @@ def test_a_statement_edited_away_from_the_envelope_payload_is_refused():
     entry[0]["attestation"] = {"bundle": {"dsseEnvelope": {"payload": "!!not base64!!"}}}
     accepted, loaded = read_trusted(json.dumps(entry).encode("utf-8"))
     assert loaded.statements == [] and [problem.reason for problem in loaded.problems] == ["malformed"]
+
+
+@pytest.mark.parametrize("attestation", ["abc", 3, ["x"], {"bundle": "abc"}, {"bundle": {"dsseEnvelope": "abc"}}])
+def test_members_of_the_wrong_type_are_no_envelope_and_never_an_internal_error(attestation):
+    entry = json.loads(gh_output(att.scan_statement(scan_facts())))
+    entry[0]["attestation"] = attestation
+    accepted, loaded = read_trusted(json.dumps(entry).encode("utf-8"))
+    assert accepted and [statement.outside for statement in loaded.statements] == [True]
+
+
+def test_a_statement_with_a_number_canonical_json_cannot_hold_is_malformed():
+    statement = att.scan_statement(scan_facts())
+    statement["predicate"]["extra"] = 2**60
+    accepted, loaded = read_trusted(gh_output(statement))
+    assert accepted and loaded.statements == [] and [problem.reason for problem in loaded.problems] == ["malformed"]

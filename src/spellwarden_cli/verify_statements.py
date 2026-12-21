@@ -186,6 +186,12 @@ def read_signed(file: str, content: bytes, keys: KeyList, loaded: Loaded, *, mom
                                        result.when, False, result.digests))
 
 
+def _member(value: Any, name: str) -> dict:
+    """`value[name]` when both are JSON objects, else an empty one: a member of another type is no envelope."""
+    found = value.get(name) if isinstance(value, dict) else None
+    return found if isinstance(found, dict) else {}
+
+
 def read_trusted(file: str, content: bytes, loaded: Loaded, *, moment: datetime) -> bool:
     """Read one `--trusted-statement` file: the output of `gh attestation verify --format json` or the Sigstore bundle a keyless
     tool verified. Only a `signer: ci` statement is accepted this way. False when the file is neither."""
@@ -207,9 +213,12 @@ def read_trusted(file: str, content: bytes, loaded: Loaded, *, moment: datetime)
             statement = result.get("statement") if isinstance(result, dict) else None
             if not isinstance(statement, dict):
                 return False
-            envelope = ((entry.get("attestation") or {}).get("bundle") or {}).get("dsseEnvelope") or {}
+            envelope = _member(_member(_member(entry, "attestation"), "bundle"), "dsseEnvelope")
             if "payload" not in envelope:
-                payloads.append((jcs_canonicalize(statement), statement))
+                try:
+                    payloads.append((jcs_canonicalize(statement), statement))
+                except JcsError:
+                    loaded.problems.append(Problem(file, "malformed", _digests(statement)))
                 continue
             # the statement that is judged must be the payload gh verified, and the printed hash is of that payload
             try:
