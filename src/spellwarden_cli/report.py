@@ -274,6 +274,9 @@ class AgentReport:
     fetch: dict | None = None
     result: A2aScanResult | None = None
     counts_toward_exit: bool = True
+    # 1.43.0: for a remote agent whose card was read, the SHA-256 of the card as parsed with its `signatures` kept (RFC 8785): the
+    # digest of the attestation form `spellwarden-card-v1`. Not part of the report's agent entry.
+    card_sha256: str | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         result = self.result
