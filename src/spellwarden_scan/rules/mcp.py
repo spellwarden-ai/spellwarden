@@ -990,9 +990,29 @@ def _earliest(text: str, matchers: Iterable) -> tuple[int, int] | None:
     return min(((m.start(), m.end()) for m in found), default=None)
 
 
+# `_CONCEAL_MORE` reads `conceal\w*` up to the end of the word from each "conceal" in it: in one word that repeats "conceal" the time
+# grows with the square of its length, and a server can send a word of 16,000 characters. What follows the word is the same for each
+# of them, so if one can start a match, the first can, and only the last can stand right before a space. In a word this long the
+# others are misspelt before the text is searched: every pattern then finds the match it finds in the text itself.
+_LONG_WORD = re.compile(r"\w{100,}")
+_CONCEAL = re.compile("conceal", _I)
+
+
+def _searchable(seen: str) -> str:
+    """`seen` as the patterns read it, each of them in linear time. Every position stays."""
+    def thinned(long: re.Match) -> str:
+        word, places = long.group(), [match.end() for match in _CONCEAL.finditer(long.group())]
+        if len(places) < 3:
+            return word
+        first, last = places[0], places[-1] - len("conceal")
+        return word[:first] + _CONCEAL.sub("qonceal", word[first:last]) + word[last:]
+
+    return _LONG_WORD.sub(thinned, seen)
+
+
 def _first_match(text: str) -> tuple[int, int] | None:
     """The span of the earliest injection or concealment match in `text`, or None."""
-    return _earliest(text, (*P.INJECTION, *_TOOL_CONCEALMENT))
+    return _earliest(_searchable(text), (*P.INJECTION, *_TOOL_CONCEALMENT))
 
 
 def _finding(rule_id: str, severity: str, probe: ProbeResult, evidence: str, *, path: str | None = None,
@@ -1231,12 +1251,12 @@ def _new_readings(views: Joined, steering: bool, serious: bool) -> Iterator[tupl
     """`(severity, prefix, words)` of each reading of `views` that 1.44.0 did not have and that gives a severity: the first view
     with `_TOOL_SERIOUS`, then the view with its joined words apart, and that one with its joined capitals in lower case, with
     every pattern. A view equal to one before it is not read again."""
-    if serious and _is_serious(views.first):
-        start, end = _match_span(views.first, serious)
+    if serious and _is_serious(first := _searchable(views.first)):
+        start, end = _match_span(first, serious)
         yield "high", "", views.first[start:end]
     if views.second == views.first:
         return
-    for seen in dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second)):
+    for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
         severity = "high" if serious and _is_serious(seen) else _known_severity(seen, steering)
         if severity is None:
             continue
@@ -1257,14 +1277,14 @@ def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
     kinds = [kind for kind, on in switches.items() if on]
     views = split_joins(text, kinds)
     read = [("", views)]
-    severity = _known_severity(views.first, steering)
+    severity = _known_severity(seen := _searchable(views.first), steering)
     if severity is None and (tagged := tag_text(text)) is not None:
         views = split_joins(tagged, kinds)
         read.append((DECODED_TAGS, views))
-        severity = _known_severity(views.first, steering)
+        severity = _known_severity(seen := _searchable(views.first), steering)
     best = None
     if severity is not None:
-        start, end = _match_span(views.first, False)
+        start, end = _match_span(seen, False)
         best = _Reading(severity, True, True, views.first, read[-1][0], views.first[start:end])
         if severity == "high":
             return best

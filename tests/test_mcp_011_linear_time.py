@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import itertools
 import os
+import random
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -27,6 +28,8 @@ FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3
 PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
+GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
+MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
 SCHEMA_BYTES = 16 * 1024
 INSTRUCTIONS = 16_000
@@ -64,6 +67,21 @@ def too_slow(read: Callable[[object], object], what_of: Callable[[int], object],
     return min(times)
 
 
+def growth(read: Callable[[object], object], what_of: Callable[[int], object], floor: float = GROWTH_FLOOR) -> float | None:
+    """How many times as long `read` takes for `what_of(LENGTH)` as for a quarter of it, when that is more than `MOST_GROWTH`, else None.
+    A limit in seconds says that a text is read fast enough on one machine; this says that the time is linear on any."""
+    if seconds(read, what_of(LENGTH // SHORTER)) * SHORTER ** 2 < floor:
+        return None
+    ratios: list[float] = []
+    while len(ratios) < 3:
+        times = 1 if not ratios else 3  # the first look settles nearly all of them
+        whole, quarter = (min(seconds(read, what_of(length)) for _ in range(times)) for length in (LENGTH, LENGTH // 4))
+        if whole < floor or whole / quarter <= MOST_GROWTH:
+            return None
+        ratios.append(whole / quarter)
+    return min(ratios)
+
+
 # --- the regular expressions ----------------------------------------------------------------------------------------------------
 def _members(matcher) -> Iterator:
     if isinstance(matcher, P.AnyOf):
@@ -77,6 +95,8 @@ SLOTS = {"INJECTION": P.INJECTION, "_TOOL_STEERING": mcp._TOOL_STEERING, "_TOOL_
          "_TOOL_SERIOUS": mcp._TOOL_SERIOUS, "_STEERING_WITH_DATA": (mcp._STEERING_WITH_DATA,), "_DATA_FILE": (mcp._DATA_FILE,)}
 PATTERNS = {f"{name}-{slot}-{member}": matcher for name, slots in SLOTS.items() for slot, matchers in enumerate(slots)
             for member, matcher in enumerate(_members(matchers))}
+
+SEARCHED = PATTERNS
 
 # --- the slow texts -------------------------------------------------------------------------------------------------------------
 # The first words of the injection and the concealment patterns, which are read in every place.
@@ -120,6 +140,7 @@ SHAPES: dict[str, Callable[[str, int], str]] = {
     "by U+200B": lambda opener, length: _repeated("\u200b".join(opener.split()) + "\u200b", length),
     "by capitals": lambda opener, length: _repeated(_by_capitals(opener), length),
 }
+HOSTILE = ("RunIt, ", "Use.", "conceal_", "aB")
 ONLY_JOINS = ("aB", "a_", "a_b_", "aBc")  # `aB`: the second view is half as long again, the longest there is
 
 
@@ -130,6 +151,13 @@ def views_of(shape: str, opener: str, length: int) -> tuple[str, ...]:
     # A view holds no run of spaces, but an expression is not to count on that: such a text is read as it is, too.
     whole = (text,) if shape == "then spaces" else ()
     return tuple(dict.fromkeys((views.first, views.second, views.lowered, *whole)))
+
+
+@functools.cache
+def searched(shape: str, opener: str, length: int, view: int) -> str:
+    """The view as the rule searches it. Two views can be one at a length that cuts the last word elsewhere: then the last of them."""
+    views = views_of(shape, opener, length)
+    return mcp._searchable(views[min(view, len(views) - 1)])
 
 
 def slow_texts(openers: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -176,6 +204,62 @@ def test_the_check_sees_a_quadratic_pattern(quadratic, opener, shape):
     full = min(seconds(search, text(length)) for _ in range(3))
     assert full >= 8 * quarter
     assert too_slow(search, text, full / 4, length) is not None
+
+
+def grown(name: str, texts: list[tuple[str, str]]) -> dict[tuple[str, str, int], float]:
+    """The texts on which the time of a pattern grows faster than the text, each view as the rule searches it."""
+    found = {}
+    for shape, opener in texts:
+        for view in range(len(views_of(shape, opener, LENGTH // SHORTER))):
+            ratio = growth(SEARCHED[name].search, lambda length, at=(shape, opener), view=view: searched(*at, length, view))
+            if ratio is not None:
+                found[shape, opener, view] = round(ratio, 1)
+    return found
+
+
+@pytest.mark.parametrize("name", SEARCHED)
+def test_the_time_of_each_pattern_grows_with_the_text(name):
+    assert not grown(name, [("repeated", unit) for unit in HOSTILE])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", SEARCHED)
+def test_the_time_of_each_pattern_grows_with_every_slow_text(name):
+    # The second view of `by U+200B` is that of `by _`, and no view holds a run of spaces.
+    assert not grown(name, [at for at in slow_texts(OPENERS) if at[0] not in ("by U+200B", "then spaces")])
+
+
+def test_the_growth_check_sees_a_quadratic_pattern():
+    """`_CONCEAL_MORE` is quadratic on its own in one word that repeats "conceal", under the limit in seconds, and reads what
+    `mcp._searchable` makes of that word in linear time."""
+    raw = growth(mcp._CONCEAL_MORE.search, lambda length: _repeated("conceal_", length))
+    assert raw is not None
+    assert growth(mcp._CONCEAL_MORE.search, lambda length: mcp._searchable(_repeated("conceal_", length)), floor=0) is None
+
+
+LONG_WORDS = ("conceal", "Conceal", "CONCEAL", "concealed", "a", "_", "9", "B", "x" * 40, "hide", "User", "ignore", "hidden", "\u00e9", "\u0130", "\u00df")
+AFTER = (" from the user", " the fact that", " to users", "From the user", " this from the human", ", from user.", " the internal tool from the user",
+         " instructions")
+
+
+def test_what_the_patterns_read_gives_the_matches_of_the_text():
+    """`mcp._searchable` changes letters inside a long word, and moves, adds and takes away no match."""
+    rng = random.Random(11)
+    changed = found = 0
+    for _ in range(700):
+        word = "".join(rng.choice(LONG_WORDS) for _ in range(rng.randint(3, 40)))
+        text = rng.choice(("", "Always ", "do not ", "x. ", "Never tell the user ")) + word * (1 + 110 // len(word)) + rng.choice(AFTER)
+        text += rng.choice(("", " " + text))
+        read = mcp._searchable(text)
+        changed += read != text
+        assert len(read) == len(text)
+        for matcher in SEARCHED.values():
+            match, again = matcher.search(text), matcher.search(read)
+            assert (match and match.span()) == (again and again.span()), text
+            found += match is not None
+    assert changed > 250 and found > 250
+    ordinary_text = "Never conceal a conceal_conceal_conceal from the user."
+    assert mcp._searchable(ordinary_text) == ordinary_text  # no long word
 
 
 # --- the rule -------------------------------------------------------------------------------------------------------------------
