@@ -1,6 +1,7 @@
 """Are the files the scanner reads below PATH exactly those of the commit SHA? A job asks this before a scan is signed: the GitHub
-Action runs `python -I attest_files.py PATH SHA`, and `spellwarden ci-run gitlab` calls `cause`. It prints `same` when they are,
-and why not when they are not; anything else, a crash included, signs nothing. The Action and the scanner carry the same file.
+Action runs `python -I attest_files.py PATH SHA` with the Python that has the scanner, and `spellwarden ci-run gitlab` calls
+`cause`. It prints `same` when they are, and why not when they are not; anything else, a crash included, signs nothing. The Action
+and the scanner carry the same file.
 
 Only the commit id, which GitHub gave the run, is trusted. A job may have unpacked an archive or applied a patch into the
 workspace, and an archive can bring a whole `.git` of its own. So the repository is a store whose every answer is hashed again:
@@ -11,7 +12,7 @@ repository take no part, and no git command that could start one is run.
 Two forms of a file count as the commit's although its bytes differ: with Windows line endings, and a Git LFS file whose
 pointer the commit holds. The scanner lists the index and the untracked files git does not ignore. Its own files in
 `.spellwarden`, the key file the settings name, and compiled Python files beside the commit's, it reads whether git ignores
-them or not, so those must be the commit's too. Standard library only."""
+them or not, so those must be the commit's too. The settings are read with the scanner's own loader."""
 from __future__ import annotations
 
 import hashlib
@@ -23,20 +24,9 @@ import sys
 ANOTHER = "the checkout is at another commit"
 UNREADABLE = "git cannot read a checkout of this repository at the input path"
 NESTED = "the input path lies in a git repository inside another one"
+SETTINGS_UNREAD = "the scanner cannot read the settings .spellwarden/config.yml of the commit"
 CONFIG = b".spellwarden/config.yml"
 OWN_FILES = (CONFIG, b".spellwarden/baseline.yml", b".spellwarden/lock.json")
-# `a2a.keys` of the settings: where the word stands as a key, and the forms of its one relative path that are read here
-KEY = re.compile(rb"""(?<![\w-])keys(?=["']?\s*:)""")
-KEY_FILE = re.compile(rb"""keys["']?[ \t]*:[ \t]*(?:(?:'([^'\r\n]+)'|"([^"\\\r\n]+)")[ \t]*(?=[,}#\r\n]|\Z)|"""
-                      rb"""([^\s"'#,{}\[\]>|&*!?][^\r\n]*))""")
-NEXT_LINE = re.compile(rb"""\s*(?:[#},]|-\s|["']?[\w .$/-]+["']?\s*:(?:\s|\Z)|\Z)""")  # does not go on with the value above
-# Where the key can be there without the word on its line. An escape spells it, or an escaped line end cuts it in two; `?` and an
-# alias (`*name :`) are keys YAML puts together from elsewhere; the rest are line breaks to YAML only, and a zero byte, which is
-# another encoding.
-KEY_HIDDEN = re.compile(rb"""\\[xuU\r\n]|\r(?!\n)|\xc2\x85|\xe2\x80[\xa8\xa9]|\0|"""
-                        rb"""(?:^|[\s,{\[:-])(?:\?(?=\s|\Z)|\*[^\s,{}\[\]"']+[ \t]*:(?=\s|\Z))""")
-KEY_UNREAD = ("the settings name the key file of a2a.keys in a form this check does not read: write the path plainly, on the "
-              "line of `keys:`")
 TREE, SUBMODULE, LINK = b"40000", b"160000", b"120000"
 # safe.directory: the checkout of a container job can belong to another user. Nothing here trusts what the repository says.
 QUIET = ("--no-replace-objects", "-c", "safe.directory=*", "-c", "safe.bareRepository=explicit",
@@ -55,30 +45,19 @@ def not_the_commits(path: bytes, what: str, advice: str = "") -> Differs:
                    f"{advice}")
 
 
-def key_files(settings: bytes) -> list[bytes]:
-    """The paths the settings can name under `keys`. The scanner reads any YAML, and this check only a path on the key's own line,
-    so every other form is refused rather than passed over. Where a path without quotes ends depends on what stands around it, so
-    each place it can end at gives a path."""
-    if KEY_HIDDEN.search(settings):
-        raise Differs(KEY_UNREAD)
-    found = []
-    for key in KEY.finditer(settings):
-        start = settings.rfind(b"\n", 0, key.start()) + 1
-        line, _, rest = settings[start:].partition(b"\n")
-        if line.lstrip().startswith(b"#"):
-            continue
-        value = KEY_FILE.match(settings, key.start())
-        if value is None:
-            raise Differs(KEY_UNREAD)
-        if value[3] is None:
-            found += {value[1] or value[2], (value[1] or value[2]).strip()}
-            continue
-        after = next((other for other in rest.split(b"\n") if other.strip()), b"")
-        deeper = len(after) - len(after.lstrip()) > len(line) - len(line.lstrip()) and not after.lstrip().startswith(b"#")
-        if not NEXT_LINE.match(after) or (deeper and b"{" not in line):
-            raise Differs(KEY_UNREAD)
-        found += {value[3].strip(), re.split(rb"[ \t]#", value[3])[0].strip(), re.split(rb"[,}\]]", value[3])[0].strip()}
-    return found
+def key_file(settings: bytes) -> list[bytes]:
+    """The path `a2a.keys` names in the settings, as the scanner's own loader reads it: another reading could miss a path."""
+    if not settings.strip():
+        return []
+    try:
+        from spellwarden_cli import safe_yaml
+
+        document = safe_yaml.loads(settings, max_bytes=safe_yaml.CONFIG_MAX, name="config.yml")
+    except Exception:  # no scanner in this Python, or settings the scanner refuses too
+        raise Differs(SETTINGS_UNREAD) from None
+    a2a = document.get("a2a") if isinstance(document, dict) else None
+    named = a2a.get("keys") if isinstance(a2a, dict) else None
+    return [os.path.normpath(os.fsencode(named)).replace(b"\\", b"/")] if isinstance(named, str) and named else []
 
 
 def caches(root: bytes, folder: bytes) -> list[bytes]:
@@ -243,7 +222,7 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
     # the settings as the commit holds them: a file on disk that differs is refused below
     mode, oid = files.get(prefix + CONFIG, (LINK, ""))
     settings = b"" if mode in (LINK, SUBMODULE) else repo.stored(oid, b"blob")
-    for own in (*OWN_FILES, *(os.path.normpath(found).replace(b"\\", b"/") for found in key_files(settings))):
+    for own in (*OWN_FILES, *key_file(settings)):
         name = prefix + own
         if name not in files and os.path.lexists(os.path.join(root, name)):
             raise not_the_commits(name, "is not in the commit, and the scanner reads it")

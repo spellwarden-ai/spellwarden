@@ -223,7 +223,8 @@ def test_a_checkout_with_a_file_that_is_not_the_commits_writes_no_statement(chan
 @pytest.mark.parametrize(("name", "settings", "why"), [
     ("skills/report/__pycache__/run.cpython-312.pyc", None, "run.cpython-312.pyc is not in the commit, and the scanner reads it"),
     ("ignored/keys.json", "a2a:\n  keys: ignored/keys.json\n", "ignored/keys.json is not in the commit, and the scanner reads it"),
-    ("ignored/keys.json", "a2a:\n  keys: >-\n    ignored/keys.json\n", "a form this check does not read"),
+    ("ignored/keys.json", "a2a:\n  keys: >-\n    ignored/keys.json\n", "ignored/keys.json is not in the commit, and the scanner reads it"),
+    ("ignored/keys.json", "a2a:\n  keys: &a ignored/keys.json\n", "the scanner cannot read the settings"),
     ("ignored/run.pyc", None, None)])
 def test_an_ignored_file_the_scanner_reads_is_the_commits_or_nothing_is_written(name, settings, why, tmp_path, make_repo):
     files = {".gitignore": "ignored/\n*.pyc\n", "skills/report/SKILL.md": SKILL}
