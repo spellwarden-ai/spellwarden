@@ -147,6 +147,11 @@ def _add_scan(commands) -> None:
                         help="in connected mode, upload the results in CI (default: on); with --user, upload the "
                              "workstation inventory (default: off)")
     upload.add_argument("--no-upload", dest="upload", action="store_false")
+    # 1.45.0: what Spellwarden signed about the items of this run, kept with the pipeline's files
+    scan.add_argument("--save-attestations", metavar="DIR", default=None,
+                      help="in connected mode, save Spellwarden's signed statements about the scanned items as files in DIR, a "
+                           "directory outside every skill and plugin folder; what cannot be saved is a notice and never changes "
+                           "the exit code")
     # 1.19.0: the file set, the settings, the baseline and the lock from the git index; nothing sent to Spellwarden (the hook)
     scan.add_argument("--staged", action="store_true",
                       help="scan what is staged in the git index only, never untracked files or unstaged changes; sends "
@@ -325,7 +330,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),
-                              attestation=any(pair[0] in attestation.STATEMENT_FORMATS for pair in (args.outputs or ())))
+                              attestation=any(pair[0] in attestation.STATEMENT_FORMATS for pair in (args.outputs or ())),
+                              save_attestations=getattr(args, "save_attestations", None))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -502,11 +508,15 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
             return f"--format {statement} scans a repository and cannot be used with --user"
         if getattr(args, "staged", False):
             return f"--format {statement} describes the files of a commit and cannot be used with --staged"
+    saved = getattr(args, "save_attestations", None)
+    if saved is not None and not saved.strip():  # 1.45.0
+        return "--save-attestations needs a directory"
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"
-        if args.upload:
-            return "--staged sends nothing to Spellwarden and cannot be used with --upload"
+        for flag, given in (("--upload", args.upload), ("--save-attestations", saved is not None)):
+            if given:
+                return f"--staged sends nothing to Spellwarden and cannot be used with {flag}"
     if not args.user:
         for flag, given in (("--inventory", args.inventory), ("--device-label", args.device_label is not None)):
             if given:
@@ -520,7 +530,8 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
                         ("--osv-db", getattr(args, "osv_db", None) is not None),
                         ("--osv-cache", getattr(args, "osv_cache", None) is not None),
                         ("--advisories-live", getattr(args, "advisories_live", None) is True),
-                        ("--repo", getattr(args, "repo", None) is not None)):
+                        ("--repo", getattr(args, "repo", None) is not None),
+                        ("--save-attestations", saved is not None)):
         if given:
             return f"--user scans the home directory and cannot be used with {flag}"
     if args.inventory and args.probe:

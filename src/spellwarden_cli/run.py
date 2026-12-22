@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 import hashlib
 import os
+import posixpath
 import re
 import time
 from typing import TYPE_CHECKING
@@ -20,6 +21,7 @@ from spellwarden_scan import (RULES_VERSION, Finding, OrgRuleBudget, RuleSet, __
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
+from spellwarden_scan.identity import is_skill_file
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
@@ -35,6 +37,7 @@ from spellwarden_cli.settings import Settings
 if TYPE_CHECKING:
     from spellwarden_cli.analysis import AnalyzeOptions
     from spellwarden_cli.ci import CiContext, RevisionSource
+    from spellwarden_cli.connected import ConnectedState
 
 
 # 1.24.0 (speed and deadline spec 10.2): the clock of `--time-limit`, as `connected.CLOCK` is that of the org-rule budget; tests
@@ -81,6 +84,15 @@ class ScanOptions:
     advisories_cache: str | None = None
     # 1.43.0: `--format attestation` was asked for; the run keeps the identities and the findings before the preset for it
     attestation: bool = False
+    # 1.45.0: `--save-attestations DIR` as given (relative to the current directory); None: the option was not given
+    save_attestations: str | None = None
+
+
+# 1.45.0: `--save-attestations` in a run that has no credential and is no request of a fork or by Dependabot
+NOT_CONNECTED = ("--save-attestations works in connected mode only: set SPELLWARDEN_ORG with the pipeline's identity, or "
+                 "SPELLWARDEN_API_KEY with a CI key.")
+UNCONNECTED = "this run was not connected to Spellwarden"  # the reason of the notice in a run that could not be connected
+NO_REGISTRY = "the organisation has no private registry"
 
 
 def connected_config_problem(options: ScanOptions) -> Notice | None:
@@ -120,6 +132,50 @@ def _stopped(options: ScanOptions, notices: list[Notice], problem: Notice) -> Re
                   notices=tuple(notices), errors=(problem,), repo_prefix=None, rules=RuleSet.baseline()).sorted()
 
 
+def _content_folders(found: Discovery) -> list[str]:
+    """The folder of every skill and local plugin of the scan, sorted: also of one that was found and not read (over the limits,
+    a member that cannot be read, the time limit), which `found.skills` and `found.plugin_dirs` leave out."""
+    folders = {skill.path for skill in found.skills} | {plugin.path for plugin in found.plugin_dirs}
+    folders |= {error.path for error in found.errors if error.code == "package_too_large"}
+    if found.fileset is not None:
+        folders |= {posixpath.dirname(path) or "." for path in found.fileset.paths() if is_skill_file(path)}
+    return sorted(folders)
+
+
+def _inside_content(options: ScanOptions, found: Discovery) -> Notice | None:
+    """1.45.0: the error `attestations_inside_content` when the directory of `--save-attestations` is the folder of a skill or a
+    local plugin, or lies in one: what is saved there would change that item's digest. None otherwise."""
+    from spellwarden_cli.attestation_files import INSIDE, lies_inside
+
+    given = options.save_attestations or ""
+    folder = next((folder for folder in _content_folders(found) if lies_inside(given, folder, options.root)), None)
+    if folder is None:
+        return None
+    return Notice("attestations_inside_content", folder, INSIDE.format(file=given, path=folder))
+
+
+def _save_attestations(options: ScanOptions, found: Discovery, state: ConnectedState | None) -> list[Notice]:
+    """1.45.0: `--save-attestations`, the last connected call of a run. It asks for the statements of every item a registry check
+    of the whole repository would send, whatever this request changed and whether or not the check was made. The notices for what
+    was not saved are all it adds: nothing here, an error of its own included, can change the exit code."""
+    from spellwarden_cli import connected, save_attestations  # here: a scan without the option loads nothing for it
+
+    if state is None:
+        return [save_attestations.not_saved(UNCONNECTED)]
+    if state.registry_name is None:
+        return [save_attestations.not_saved(NO_REGISTRY)]
+    try:
+        from spellwarden_cli.attestation_files import wanted
+
+        repeated: list[Notice] = []  # the gate's walk said them already, or the gate is off and they are not said at all
+        candidates, _resolvers = connected.registry_candidates(found, options, state.ci_policy["gate"], repeated)
+        asked, unaskable = wanted(candidates)
+        return save_attestations.save(state.client, state.session.org["slug"], asked, unaskable, options.save_attestations or "",
+                                      log=options.log)
+    except Exception as exc:  # noqa: BLE001 -- whatever it was, the scan is done and its result stands
+        return [save_attestations.not_saved(f"internal error: {type(exc).__name__}")]
+
+
 def scan(options: ScanOptions) -> Report:
     from spellwarden_cli import ci, connected
 
@@ -137,9 +193,15 @@ def scan(options: ScanOptions) -> Report:
     # only kept: `required` decides after discovery, which the Dependabot exemption needs (P35).
     credentials = options.credentials if options.credentials is not None else Credentials(None, None, None, None, None)
     context = options.context
+    saving = options.staged is None and options.save_attestations is not None
     if options.staged is None and context is None and (credentials.org or credentials.key is not None
-                                                       or options.settings.connected.required):
+                                                       or options.settings.connected.required or saving):
         context = ci.detect(options.env)
+    if saving and context is not None and connected.activation(options.settings, context, credentials) is None:
+        # 1.45.0: a request of a fork or by Dependabot gets no secrets, which nothing in it can change: it is scanned, and a
+        # notice says that no statement was saved. Any other run without a credential is set up wrongly.
+        if not (context.is_request and (context.fork or context.dependabot)):
+            return _stopped(options, early, Notice("connected_config", "", NOT_CONNECTED))
     state = stop = None
     if options.staged is None and context is not None and connected.activation(options.settings, context,
                                                                                credentials) is not None:
@@ -162,6 +224,10 @@ def scan(options: ScanOptions) -> Report:
     notices: list[Notice] = [*fileset.notices, *found.notices, *early]
     errors: list[Notice] = [*fileset.errors, *found.errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
+    if saving:  # 1.45.0: as soon as the folders are known, connected or not, and before anything but the policy is asked for
+        misplaced = _inside_content(options, found)
+        if misplaced is not None:
+            return _stopped(options, early, misplaced)
     if stop is not None and context is not None:
         changed = ci.changed_paths(options.root, context, env=options.env) if context.is_request and context.dependabot else None
         error, notice = connected.decide_stop(stop, options.settings, context, found, changed)
@@ -261,6 +327,8 @@ def scan(options: ScanOptions) -> Report:
         report = sent if outcome.get("status") == "uploaded" else report
         report.connected["upload"] = outcome
         report = dataclasses.replace(report, notices=(*report.notices, connected.upload_notice(outcome))).sorted()
+    if saving:  # 1.45.0: after the upload, whose body never holds these notices and whose calls come first in the run's budget
+        report = dataclasses.replace(report, notices=(*report.notices, *_save_attestations(options, found, state))).sorted()
     # 1.32.0 (engine review finding 1): the reports' expired-entry notices say the review keeps a row accepted; after the upload,
     # whose body carries the baseline's own words
     report = dataclasses.replace(report, notices=tuple(reword_expired(report.findings, report.notices))).sorted()
