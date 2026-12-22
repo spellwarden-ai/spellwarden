@@ -18,7 +18,7 @@ from spellwarden_scan import RULES_VERSION, RuleSet, TooManySubjects, __version_
 import dataclasses
 
 from spellwarden_cli import api, files, run
-from spellwarden_cli.output import FORMATS, markdown, write_stdout
+from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials, Secret, read_credentials, take_secret
@@ -82,8 +82,8 @@ def _add_scan(commands) -> None:
     scan.add_argument("--device-label", metavar="TEXT",
                       help="with --user --upload: the name your organisation sees for this device (kept for later runs)")
     scan.add_argument("--format", action=_FormatAction, metavar="FMT", dest="format",
-                      help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html or attestation; "
-                           "repeatable")
+                      help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html, attestation, "
+                           "attestation-predicate, attestation-type or attestation-subjects; repeatable")
     scan.add_argument("--output", action=_OutputAction, metavar="FILE", help="the file the preceding --format writes")
     scan.add_argument("--fail-on", choices=FAIL_ON, default=None, help="fail at this severity or worse (default: high)")
     # 1.18.0: the severities of named rules (`presets.ROWS`); no preset, or balanced, is the scanner's behaviour without presets
@@ -325,7 +325,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),
-                              attestation=any(pair[0] == "attestation" for pair in (args.outputs or ())))
+                              attestation=any(pair[0] in attestation.STATEMENT_FORMATS for pair in (args.outputs or ())))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -374,11 +374,9 @@ def _render(fmt: str, report: Report, links: markdown.MarkdownLinks) -> str:
     return FORMATS[fmt](report)
 
 
-def _attestation_built(report: Report, *, quiet: bool):
-    """The statement of `report` (`output.attestation.Built`); None, after the error `attestation_too_many_subjects` or
-    `attestation_no_subjects`, when there is nothing to write. The exit code of the run is not touched either way."""
-    from spellwarden_cli.output import attestation
-
+def _attestation_built(report: Report, *, quiet: bool) -> attestation.Built | None:
+    """The statement of `report`; None, after the error `attestation_too_many_subjects` or `attestation_no_subjects`, when there
+    is nothing to write. The exit code of the run is not touched either way."""
     try:
         return attestation.build(report)
     except TooManySubjects as exc:
@@ -398,18 +396,28 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
     1.42.0 the HTML report its `invite` switch (the dashboard paragraph); without it, it is a local run's with no invitation and
     no report line. 1.43.0: the format `attestation` says on stderr what it wrote and what it could not cover (`quiet` leaves the
     notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is.
-    Returns the outputs that were written."""
+    1.45.0: the formats of `attestation.STATEMENT_FORMATS` are written from one statement, built at the first of them, and what it
+    could not cover is said once. Returns the outputs that were written."""
     written: list[tuple[str, str | None]] = []
+    built: attestation.Built | None = None
+    texts: dict[str, str] | None = None  # of the statement formats asked for; None until the first of them, empty: none to write
     for fmt, path in outputs:
         said: list[tuple[str, str]] = []
-        if fmt == "attestation":
-            built = _attestation_built(report, quiet=quiet)
+        if fmt in attestation.STATEMENT_FORMATS:
+            whole = path if fmt == "attestation" else None  # only the file of the whole statement gets a line of its own
+            if texts is None:
+                built = _attestation_built(report, quiet=quiet)
+                # every text before the first file: a text that is refused leaves no part of the statement for a signer to sign
+                texts = {} if built is None else {name: attestation.text_of(built, name) for name, _ in outputs
+                                                  if name in attestation.STATEMENT_FORMATS}
+                said = [] if built is None else attestation.notices(built, whole)
+            elif built is not None and whole is not None:
+                said = [attestation.written_notice(built, whole)]
             if built is None:
                 continue
-            from spellwarden_cli.output import attestation
-
-            text = built.text
-            said = [] if quiet else attestation.notices(built, path)
+            if quiet:
+                said = []
+            text = texts[fmt]
         else:
             text = _render(fmt, report, links or markdown.LOCAL_LINKS)
         if path is None:
@@ -488,11 +496,12 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     problem = _advisories_problem(args)
     if problem is not None:
         return problem
-    if any(fmt == "attestation" for fmt, _ in outputs):  # 1.43.0: a statement is about the files of a commit
+    statement = next((fmt for fmt, _ in outputs if fmt in attestation.STATEMENT_FORMATS), None)
+    if statement is not None:  # 1.43.0: a statement is about the files of a commit
         if args.user:
-            return "--format attestation scans a repository and cannot be used with --user"
+            return f"--format {statement} scans a repository and cannot be used with --user"
         if getattr(args, "staged", False):
-            return "--format attestation describes the files of a commit and cannot be used with --staged"
+            return f"--format {statement} describes the files of a commit and cannot be used with --staged"
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"

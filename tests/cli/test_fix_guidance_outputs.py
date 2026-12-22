@@ -15,6 +15,7 @@ from html_checks import inert_problems
 
 from spellwarden_cli import escape
 from spellwarden_cli.output import FORMATS
+from spellwarden_cli.output.attestation import STATEMENT_FORMATS
 from spellwarden_cli.output.sarif import HELP_URI
 from spellwarden_cli.report import FIX_TAGS
 
@@ -87,6 +88,6 @@ def test_code_quality_is_unchanged_and_no_output_holds_an_upper_case_rule_page()
     quality = FORMATS["gitlab-codequality"](report())
     assert "fix" not in quality and "rule-fix" not in quality and "recommendation" not in quality
     for name, render in FORMATS.items():
-        if name == "attestation":  # a statement holds no rule page, and needs the identities of a run
+        if name in STATEMENT_FORMATS:  # a statement holds no rule page, and needs the identities of a run
             continue
         assert UPPER_PAGE.search(render(report())) is None, name
