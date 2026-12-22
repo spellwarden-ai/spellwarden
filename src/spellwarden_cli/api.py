@@ -140,16 +140,18 @@ def proxy_for(env: Mapping[str, str], target_host: str) -> ProxyConfig | None:
 class ApiError(Exception):
     """An answer or a failure mapped to a report error code (6.3). `message` is the server's own message when it
     sent one (never a credential: the server never echoes one), else this module's description; `body` is the parsed
-    JSON of an error answer."""
+    JSON of an error answer. `reason` (1.45.0) is why no answer came, as a value: `too_large` for an answer over
+    `RESPONSE_MAX`, `timeout`, the name of a connection failure; None when the service answered or was not asked."""
 
     def __init__(self, code: str, message: str = "", *, status: int | None = None, request_id: str | None = None,
-                 body: dict | None = None) -> None:
+                 body: dict | None = None, reason: str | None = None) -> None:
         super().__init__(f"{code}: {message}" if message else code)
         self.code = code
         self.status = status
         self.message = message
         self.request_id = request_id
         self.body = body
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -364,8 +366,8 @@ def _classify(status: int, code: str) -> str:
     return "connected_unavailable"
 
 
-def _unavailable(message: str, *, status: int | None = None) -> ApiError:
-    return ApiError("connected_unavailable", message, status=status)
+def _unavailable(message: str, *, status: int | None = None, reason: str | None = None) -> ApiError:
+    return ApiError("connected_unavailable", message, status=status, reason=reason)
 
 
 class ApiClient:
@@ -471,7 +473,8 @@ class ApiClient:
                     retried["connect"] = True
                     self._wait(RETRY_WAIT_SECONDS)
                     continue
-                raise _unavailable(f"the Spellwarden service could not be reached ({failure.reason})") from None
+                raise _unavailable(f"the Spellwarden service could not be reached ({failure.reason})",
+                                   reason=failure.reason) from None
             self._spent += self._clock() - begin
             if status == 429 and not retried["429"]:
                 wait = min(self._retry_after(response_headers), float(RETRY_AFTER_MAX), self._left())
