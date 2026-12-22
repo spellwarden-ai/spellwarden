@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from spellwarden_scan.normalise import visible
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import RuleSet, mcp
 
@@ -66,8 +67,11 @@ def test_the_record_is_not_thin():
     assert {row["severity"] for row in RECORD} == {"medium", "high"}  # a text that gives no finding has no row
     assert all(row["evidence"] and row["fingerprint"] for row in RECORD)
     assert sum(row["evidence"].startswith("Decoded from Unicode tag characters: ") for row in RECORD) >= 20
-    # In the instructions the evidence is the part round the match, not the whole text.
-    assert sum(row["place"] == "instructions" and len(row["evidence"]) < len(row["text"]) for row in RECORD) >= 15
+    # In the instructions the evidence is read with white space collapsed and invisible characters gone, and of a long text it is
+    # only the part round the match.
+    instructions = [row for row in RECORD if row["place"] == "instructions"]
+    assert sum(len(row["evidence"]) < len(row["text"]) for row in instructions) >= 15
+    assert sum(len(row["evidence"]) < len(" ".join(visible(row["text"]).split())) for row in instructions) >= 4
 
 
 def test_the_record_is_in_order_and_holds_each_text_once_a_place():
