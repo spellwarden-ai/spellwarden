@@ -638,6 +638,7 @@ class Package:
         member_executable: set[str] = set()
         notices: list[ScanNotice] = []
         honest: list[str] = []  # spec 8.3a: honestly named archives whose directory shows scripts or Markdown, with counts
+        unopened: list[str] = []  # 1.45.0: archives of a format the scanner does not open, whatever is done with their bytes
         budget = [containers.EXPANDED_MAX]
         member_files: dict[str, bytes] = {}
         folded = bytecode.folded_paths(paths)  # verification r5 Y15: a source found as a case-insensitive file system finds it
@@ -712,6 +713,8 @@ class Package:
                     _collect(container, path, "", found, units, member_files, member_markdown, member_executable)
                     if container.script_members and container.kind in ("plain", "executable") and not container.reasons:
                         honest.append(f"{path} ({container.script_members})")
+            if containers.other_archive(content) is not None:  # a disguised or hidden one was refused above
+                unopened.append(path)
             named_text = _named_as_text(path, content, path in markdown, path in kept)
             if len(content) > TEXT_MAX:
                 # D55: a text name over the limit is an error, as in 1.32.0 whatever it starts with, and so is any file whose head
@@ -746,6 +749,8 @@ class Package:
             if units[path].text:
                 text = content.decode("utf-8", errors="replace")
             else:
+                if containers.other_archive(content) is not None:
+                    unopened.append(path)
                 executable = path in member_executable
                 reading = read(path, content, _named_as_text(path, content, path in member_markdown, executable),
                                executable)  # D55, as for a file
@@ -790,6 +795,10 @@ class Package:
         if honest:
             notices.append(ScanNotice("archive_members_not_read", "", "Archives whose script or Markdown members are not read "
                                       f"(shown, not judged): {', '.join(honest)}"))
+        if unopened:  # 1.45.0: an honest archive of another format is a stated limit, never an error
+            shown = sorted({_shown(path) for path in unopened})
+            notices.append(ScanNotice("archive_not_read", "", "Archives of a format the scanner does not open (shown, not "
+                                      f"judged): {', '.join(shown)}"))
         if binary_named:  # verification r6 Z9: never dropped without a word
             named = [_shown(path) for path in binary_named]
             notices.append(ScanNotice("binary_named_as_text", "", "Files with a text or script name whose bytes start as an "
