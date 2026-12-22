@@ -211,6 +211,19 @@ def test_the_messages_are_printed_once_and_quiet_leaves_them_out(order, make_rep
     assert code == 2 and lines == [] and None not in files.values()
 
 
+@pytest.mark.parametrize("empty", [False, True])
+def test_the_statement_alone_asked_for_twice_says_everything_for_each_file(empty, make_repo, run_cli, tmp_path):
+    """As 1.44.0 did: only a run that also asks for a part of the statement says it once."""
+    repo = make_repo(tmp_path / "repo", {**({} if empty else skill_files("a")), **INSECURE})
+    twice = [part for name in ("one", "two") for part in ("--format", "attestation", "--output", str(tmp_path / name))]
+    lines = run_cli(["scan", str(repo), "--no-telemetry", "--as-of", AS_OF, *twice])[2].splitlines()
+    assert len(said(lines, "attestation_unidentified")) == 2
+    assert len(said(lines, "attestation_no_subjects")) == (2 if empty else 0)
+    assert (tmp_path / "one").exists() is (tmp_path / "two").exists() is (not empty)
+    if not empty:
+        assert (tmp_path / "one").read_bytes() == (tmp_path / "two").read_bytes()
+
+
 @pytest.mark.parametrize("fmt", FOUR)
 @pytest.mark.parametrize(("flag", "words"), [("--user", "scans a repository and cannot be used with --user"),
                                              ("--staged", "describes the files of a commit and cannot be used with --staged")])

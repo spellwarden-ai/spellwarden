@@ -403,7 +403,9 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
     no report line. 1.43.0: the format `attestation` says on stderr what it wrote and what it could not cover (`quiet` leaves the
     notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is.
     1.45.0: the formats of `attestation.STATEMENT_FORMATS` are written from one statement, built at the first of them, and what it
-    could not cover is said once. Returns the outputs that were written."""
+    could not cover is said once; a run that asks for `attestation` alone, more than once, says it for each file, as before.
+    Returns the outputs that were written."""
+    alone = {fmt for fmt, _path in outputs if fmt in attestation.STATEMENT_FORMATS} == {"attestation"}
     written: list[tuple[str, str | None]] = []
     built: attestation.Built | None = None
     texts: dict[str, str] | None = None  # of the statement formats asked for; None until the first of them, empty: none to write
@@ -411,7 +413,7 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
         said: list[tuple[str, str]] = []
         if fmt in attestation.STATEMENT_FORMATS:
             whole = path if fmt == "attestation" else None  # only the file of the whole statement gets a line of its own
-            if texts is None:
+            if texts is None or alone:
                 built = _attestation_built(report, quiet=quiet)
                 # every text before the first file: a text that is refused leaves no part of the statement for a signer to sign
                 texts = {} if built is None else {name: attestation.text_of(built, name) for name, _ in outputs
