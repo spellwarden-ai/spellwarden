@@ -156,7 +156,9 @@ def scan_file(answered: object, statement_id: str | None) -> NamedFile:
 
 def lies_inside(target: str, folder: str, root: str) -> bool:
     """Whether `target` is `folder` (relative to `root`) or lies in it, by their real paths: a link into the folder is inside it.
-    Neither has to exist."""
+    Neither has to exist. Where the file system ignores case, a name written in another case is the same folder."""
+    from spellwarden_cli.advisories import holds
+
     place = os.path.realpath(os.path.join(root, folder))
     path = os.path.realpath(target)
-    return path == place or path.startswith(place + os.sep)
+    return path == place or path.startswith(place.rstrip(os.sep) + os.sep) or holds(place, path)
