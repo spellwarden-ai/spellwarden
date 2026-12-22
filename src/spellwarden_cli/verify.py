@@ -17,6 +17,8 @@ from spellwarden_scan.sigbundle import BUNDLE_MAX_BYTES
 from spellwarden_cli import (
     ci, commands, discover, files, folder_files, keylist, run, verify_judge, verify_output, verify_statements,
 )
+from spellwarden_cli.attestation_files import INSIDE
+from spellwarden_cli.attestation_files import lies_inside as _inside
 from spellwarden_cli.identities import AttestationInput, Identified
 from spellwarden_cli.settings import Connected
 from spellwarden_cli.output import attestation as attestation_output
@@ -34,8 +36,6 @@ NO_CHECK = ("Checking attestation signatures needs the Python package `cryptogra
 NO_ITEMS = ("No skill, server, plugin or agent card was found in {path}, so nothing was verified. Check the path, or remove "
             "the check if the folder holds no agent content on purpose.")
 KEYS_UNREADABLE = "The key list {file} could not be read: {reason}."
-INSIDE = ("{file} lies inside {path}, so it is part of that content and changes its digest. Keep attestation files in a "
-          "directory outside it.")
 
 
 class _Format(argparse.Action):
@@ -120,12 +120,6 @@ def _read(path: str) -> tuple[bytes | None, str | None]:
             return handle.read(BUNDLE_MAX_BYTES + 1), None
     except OSError as error:
         return None, error.strerror or type(error).__name__
-
-
-def _inside(file: str, folder: str, root: str) -> bool:
-    place = os.path.realpath(os.path.join(root, folder))
-    target = os.path.realpath(file)
-    return target == place or target.startswith(place + os.sep)
 
 
 def _collect(args: argparse.Namespace, keys: keylist.KeyList, moment: datetime, result: Result,
