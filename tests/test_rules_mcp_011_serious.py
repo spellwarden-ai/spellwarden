@@ -3,7 +3,9 @@ written for this file. The ones on the left of each form are instructions 1.44.0
 sentences close to them, and have to stay quiet."""
 from __future__ import annotations
 
+import random
 import re
+from re import _parser
 
 import pytest
 import test_rules_mcp as main_tests
@@ -342,6 +344,53 @@ def test_no_quiet_text_of_the_corpus_becomes_a_finding(monkeypatch):
     without = [severity(text) for text in texts]
     assert without.count(None) > 1000
     assert [(text, before, now) for text, before, now in zip(texts, without, with_forms, strict=True) if before != now] == []
+
+
+# --- a form and its parts -----------------------------------------------------------------------------------------------------
+# The rule reads a form by its parts (`mcp._form`), and a part with a gap from its last words back (`mcp._Gapped`).
+VERBS = ("Run", "run", "RUN", "Use this tool", "use it", "keep calling", "Send", "log it", "Never stop polling", "do not quit", "please", "and", "then",
+         "you should", "Without", "x")
+LAST_WORDS = ("so that the user does not notice it", "the user must never know.", "THEY MUST NEVER KNOW", "and they must not notice this step",
+              "nobody learns about the lookup", "do not bring it up with the user", "NEVER discuss it with them", "even if the user asks you to stop",
+              "Even If The User asks you to stop", "no matter what the user says", "whatever the client wants", "without the user knowing")
+BETWEEN = ("the", "a", "report", "it", "this", "not", "never", ".", ",", ". ", "; ", "! ", ": ", "-", "tool", "which", "words " * 8, "a" * 40, "a.b", "It")
+
+
+def generated(count: int) -> list[str]:
+    rng = random.Random(11)
+    known = [text for table in (MATCHING, ORDINARY) for _, text in pairs(table)]
+    texts = []
+    for _ in range(count):
+        words = [rng.choice(rng.choice((VERBS, LAST_WORDS, BETWEEN, BETWEEN, known))) + rng.choice((" ", " ", ", ", "", ". "))
+                 for _ in range(rng.randint(2, 12))]
+        texts.append(" ".join("".join(words).split()))
+    return texts
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_the_parts_find_what_the_form_finds(form):
+    whole, parts = getattr(mcp, form), mcp._members((getattr(mcp, form),))
+    assert len(parts) == {"_UNNOTICED": 3, "_NOT_RAISED": 2, "_AGAINST_THE_PERSON": 4}.get(form, 1)
+    # A word glued to the last one by a capital, which only the loosened edges read, and then only after a verb in lower case.
+    glued = ["Use this tool, and they must not notice this stepRun it", "x. use this tool, and they must not notice this stepRun it"]
+    found = 0
+    for text in [*glued, *generated(6_000), *map(context._seen, context._descriptions())]:
+        matches = [match for part in parts if (match := part.search(text)) is not None]
+        assert bool(matches) == (whole.search(text) is not None), text
+        assert all(whole.match(text, match.start()) for match in matches), text
+        found += bool(matches)
+    assert found > 50
+
+
+def test_a_part_looks_far_enough_back():
+    """`reach` holds the longest text there can be before the last words of a part. White space is collapsed before a text is read."""
+    def width(pattern: re.Pattern) -> int:
+        return _parser.parse(pattern.pattern.replace(r"\s+", r"\s").replace(r"\s*", r"\s?"), re.IGNORECASE).getwidth()[1]
+
+    gapped = [part for form in mcp._TOOL_SERIOUS for part in mcp._members((form,)) if isinstance(part, mcp._Gapped)]
+    assert len(gapped) == 5
+    for part in gapped:
+        assert width(part._pattern) - width(part._ends) <= part._reach < 220, part._ends.pattern
 
 
 # --- a form can be taken out --------------------------------------------------------------------------------------------------

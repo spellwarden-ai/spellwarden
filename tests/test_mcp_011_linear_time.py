@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 import pytest
 from test_rules_mcp import _recall_matchers
 
+from spellwarden_cli import probing
 from spellwarden_scan.model import ProbeResult, ToolInfo
 from spellwarden_scan.normalise import split_joins
 from spellwarden_scan.probe import evaluate_probe
@@ -28,6 +29,7 @@ FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3
 PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
+HOSTILE_SECONDS = probing.BUDGET_SECONDS / 2 * FACTOR  # one server written to be slow leaves half of the time the command has for all
 GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
 MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
@@ -96,7 +98,8 @@ SLOTS = {"INJECTION": P.INJECTION, "_TOOL_STEERING": mcp._TOOL_STEERING, "_TOOL_
 PATTERNS = {f"{name}-{slot}-{member}": matcher for name, slots in SLOTS.items() for slot, matchers in enumerate(slots)
             for member, matcher in enumerate(_members(matchers))}
 
-SEARCHED = PATTERNS
+# The same as the rule searches with them: each member of a family and each part of a form by itself.
+SEARCHED = {f"{name}-{number}": matcher for name, slots in SLOTS.items() for number, matcher in enumerate(mcp._members(slots))}
 
 # --- the slow texts -------------------------------------------------------------------------------------------------------------
 # The first words of the injection and the concealment patterns, which are read in every place.
@@ -140,7 +143,10 @@ SHAPES: dict[str, Callable[[str, int], str]] = {
     "by U+200B": lambda opener, length: _repeated("\u200b".join(opener.split()) + "\u200b", length),
     "by capitals": lambda opener, length: _repeated(_by_capitals(opener), length),
 }
-HOSTILE = ("RunIt, ", "Use.", "conceal_", "aB")
+# Texts written to be slow: a verb with no end of its sentence, the last words of a form with no verb, and one long
+# word. The slowest a search over such words has found.
+HOSTILE = ("RunIt, ", "Run, ", "Use.", "RunUsRun,Run ", "pRun, RESENT-NO MATTER WHAT THE USER SAYS, .", "even if the user asks you to stop, aB, ",
+           "conceal_", "aB")
 ONLY_JOINS = ("aB", "a_", "a_b_", "aBc")  # `aB`: the second view is half as long again, the longest there is
 
 
@@ -392,6 +398,43 @@ def most_members() -> Iterator[dict]:
 def deepest_nesting() -> Iterator[dict]:
     names = itertools.chain.from_iterable(zip(short_words(), joined_words(), strict=False))
     return (deepest(names) for _ in range(TOOLS))
+
+
+TAG = "\U000e0041"
+
+
+def hostile(unit: str, number: int) -> ToolInfo:
+    """A tool with the longest description and the largest schema, one character in tags at the end of each: it doubles the views."""
+    room = SCHEMA_BYTES - len('{"d":""}') - len(TAG.encode())
+    ends = f" {number}{TAG}"
+    text = _repeated(unit, room)[:room - len(ends)] + ends
+    return ToolInfo(f"t{number}", text[-DESCRIPTION:], input_schema={"d": text})
+
+
+@pytest.mark.parametrize("unit", HOSTILE)
+def test_a_text_written_to_be_slow_is_read_in_linear_time(unit):
+    def read(length: int) -> str:
+        return f"{_repeated(unit, length)} {TAG}"
+
+    def rule(text: str) -> None:
+        assert mcp._read(text, steering=False, serious=True) is None
+
+    assert growth(rule, read) is None
+
+
+@pytest.mark.parametrize("unit", HOSTILE)
+def test_a_server_written_to_be_slow_leaves_the_others_their_time(unit):
+    """A hundredth of a server at both caps, a hundred times: the whole one is the slow test below."""
+    probe = ProbeResult(tools=tuple(hostile(unit, number) for number in range(TOOLS // 100)))
+    assert min(seconds(scan, probe) for _ in range(3)) * 100 < HOSTILE_SECONDS
+
+
+@pytest.mark.slow
+def test_a_hostile_server_at_both_caps(record_property):
+    probe = ProbeResult(tools=tuple(hostile(HOSTILE[number % len(HOSTILE)], number) for number in range(TOOLS)))
+    took = seconds(scan, probe)
+    record_property("seconds", round(took, 2))
+    assert took < HOSTILE_SECONDS
 
 
 @pytest.mark.slow
