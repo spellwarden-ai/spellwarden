@@ -7,11 +7,11 @@ import json
 
 import pytest
 from attestation_support import schema_problems
-from test_ci_run import MR, PUSH, TODAYS_VALID_ARGV, VALID, _fake_scan, _scans
+from test_ci_run import FORK_MR, MR, PUSH, TODAYS_VALID_ARGV, VALID, _fake_scan, _scans
 
 from spellwarden_scan import attestation as att
 
-from spellwarden_cli import ci
+from spellwarden_cli import ci, main
 
 NAME = "spellwarden-scan.intoto.json"
 PAIR = ["--format", "attestation", "--output", NAME]
@@ -96,6 +96,8 @@ def test_the_directory_is_one_argument_whatever_it_holds(value, pipeline, tmp_pa
     argv, problems, _, updates = ci.gitlab_argv({**VALID, **pipeline, "SW_SAVE_ATTESTATIONS": f"  {value}\n"})
     assert problems == [] and updates == {}
     assert argv.count(f"--save-attestations={value}") == 1
+    args = main.build_parser().parse_args(argv)  # the scan's own reading of the list
+    assert (args.save_attestations, args.upload, args.path) == (value, None, ".")
     argv.remove(f"--save-attestations={value}")
     assert argv == TODAYS_VALID_ARGV
 
@@ -179,3 +181,14 @@ def test_a_scan_with_more_items_than_one_statement_carries_leaves_no_file(tmp_pa
     monkeypatch.setattr(att, "SUBJECTS_MAX", 2)
     assert ci.run_gitlab(_in_pipeline(monkeypatch, {**ON, **MAIN})) == 1  # the scan's own code
     assert not (repo / NAME).exists() and (repo / "spellwarden.json").is_file()
+
+
+def test_a_merge_request_from_a_fork_scans_and_says_the_statements_were_not_saved(tmp_path, monkeypatch, make_repo):
+    """A fork's pipeline gets no secrets, so it cannot connect: the job needs no condition of its own for the input."""
+    repo = make_repo(tmp_path / "project", {".mcp.json": PLAIN})
+    monkeypatch.chdir(repo)
+    env = _in_pipeline(monkeypatch, {**VALID, **FORK_MR, "SW_TELEMETRY": "false"})
+    assert ci.run_gitlab(env) == 1
+    assert ci.run_gitlab({**env, "SW_SAVE_ATTESTATIONS": "attestations"}) == 1
+    notices = [notice["code"] for notice in json.loads((repo / "spellwarden.json").read_text(encoding="utf-8"))["notices"]]
+    assert notices.count("attestations_not_saved") == 1 and not (repo / "attestations").exists()
