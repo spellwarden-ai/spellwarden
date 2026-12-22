@@ -188,6 +188,22 @@ def test_a_plugin_folder_given_itself_is_never_said_to_have_changed(tmp_path, ma
         assert code == 3 and plugin_status(report) == [(".", "missing")]
 
 
+def test_a_plugin_scanned_and_checked_as_its_own_folder_is_never_verified(tmp_path, make_repo, run_cli, key):
+    """What the README says of it: scanned from the folder above, unchanged content is `verified`; scanned as its own folder, its
+    digest covers none of its files, so it is `changed` whether or not one of them changed."""
+    repo = make_repo(tmp_path / "repo", PLUGIN)
+    keys = key_file(tmp_path, key)
+    for name, folder, path, unchanged in (("above", repo, "kit", ("verified", 0)), ("own", repo / "kit", ".", ("changed", 3))):
+        scratch = tmp_path / name
+        scratch.mkdir()
+        write_signed(scratch / "att", hosted(scan_statement(run_cli, folder, scratch)), key)
+        for (status, exit_code), content in ((unchanged, "Go.\n"), (("changed", 3), "Go on.\n")):
+            write_tree(repo, {"kit/commands/go.md": f"---\ndescription: Goes.\n---\n\n{content}"})
+            code, report = verify(run_cli, folder, scratch / "att", keys)
+            assert (code, plugin_status(report)) == (exit_code, [(path, status)])
+        write_tree(repo, PLUGIN)
+
+
 def test_the_statement_and_the_reports_of_a_root_skill_are_what_they_were(attested, tmp_path, make_repo, run_cli):
     repo = make_repo(tmp_path / "zfolder", {"SKILL.md": SKILL.format(name="zsecond-name").replace("Does zsecond-name.", "Runs.")})
     statement = scan_statement(run_cli, repo, tmp_path)

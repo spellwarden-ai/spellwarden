@@ -229,8 +229,14 @@ def test_new_links_carry_the_campaign_tags_and_identifiers_do_not():
 def test_the_own_folder_rule_is_said():
     own = paragraph("Since 1.45.0 a skill's own folder", SIGNED)
     has(own, "the name in its front matter", "its folder's name when it has none", "`changed`",
-        "Only the digest makes it `verified`", "`missing`",
-        "for skills only: to check a local plugin, give the folder that was scanned")
+        "Only the digest makes a skill `verified`", "`missing`",
+        "This is for skills only.",
+        "A local plugin given as `PATH` itself is never `verified`, even when nothing changed",
+        "its digest covers none of its files there", "`changed` when its own folder was scanned as well",
+        "scan the folder above it and give `verify` that folder")
+    assert "to check a local plugin, give the folder that was scanned" not in own  # untrue when that was the plugin's own folder
+    (row,) = [line for line in SIGNED.splitlines() if line.startswith("| a local plugin folder |")]
+    has(row, "`plugin-dir:PATH`", "none of its files when it is the scanned folder itself (`plugin-dir:.`)")
 
 
 def test_the_ci_section_and_the_wrappers_note_have_the_two_inputs():
