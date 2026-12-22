@@ -32,6 +32,7 @@ from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
 from spellwarden_scan import Location, OrgRuleBudget, ProbeResult, RuleSet, evaluate_probe, toolhash
+from spellwarden_scan.rules import mcp
 from spellwarden_scan.version import __version__
 
 from spellwarden_cli import escape
@@ -315,6 +316,11 @@ def schema_notices(report: ProbeReport) -> list[Notice]:
         found.append(Notice("probe_list_incomplete", report.item,
                             f"the input schema of 1 tool {why}; its description was checked" if count == 1
                             else f"the input schemas of {count} tools {why}; their descriptions were checked"))
+    if report.result is not None and (count := report.result.schema_findings_left_out):
+        found.append(Notice("findings_truncated", report.item,
+                            f"{count} more finding{'s' * (count > 1)} in the input schemas of the server's tools "
+                            f"{'was' if count == 1 else 'were'} not kept (at most {mcp.SCHEMA_FINDINGS} a tool); every text was "
+                            "checked"))
     if report.result is not None and report.result.truncated:
         found.append(Notice("findings_truncated", report.item, f"{report.result.truncated} more findings were not kept"))
     return found

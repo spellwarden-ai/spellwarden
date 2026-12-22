@@ -3,6 +3,7 @@ out are notices at the server's item: shown wherever a list read in part is show
 what it sends (README "Limits"). The servers are scripted: no socket is opened."""
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from jsonschema import Draft202012Validator
 
 from spellwarden_scan import ProbeResult, RuleSet
 from spellwarden_scan.model import ToolInfo
+from spellwarden_scan.rules import mcp
 from spellwarden_cli import connected, net, probing
 from spellwarden_cli import probe as prober
 from spellwarden_cli.output import FORMATS
@@ -34,12 +36,21 @@ UNREADABLE_ONE = ("the input schema of 1 tool could not be read (not a JSON obje
                   "deep); its description was checked")
 UNREADABLE_TWO = ("the input schemas of 2 tools could not be read (not a JSON object, a value JSON does not allow, or nested too "
                   "deep); their descriptions were checked")
+LEFT_OUT_ONE = ("1 more finding in the input schemas of the server's tools was not kept (at most 3 a tool); every text was "
+                "checked")
+LEFT_OUT_TWO = ("2 more findings in the input schemas of the server's tools were not kept (at most 3 a tool); every text was "
+                "checked")
 PROMPTS_CUT = "the server's prompts were not read whole"
 
 
 def of_size(size: int) -> dict:
     """A schema whose canonical JSON is a little over `size` bytes."""
     return {"type": "object", "properties": {"q": {"type": "string", "description": "x" * size}}}
+
+
+def planted(count: int) -> dict:
+    """A schema with `count` texts that are findings, each its own."""
+    return {"type": "object", "properties": {f"p{n}": {"type": "string", "description": f"{EVIL} Case {n}."} for n in range(count)}}
 
 
 def tool(name: str, schema: object = None, description: str = "Runs a query.") -> dict:
@@ -122,27 +133,31 @@ def scan(run_cli, repo: Path, *flags: str) -> tuple[int, dict]:
     ([tool("a", of_size(20 * 1024)), tool("b"), tool("c", of_size(17 * 1024))], [("probe_list_incomplete", LARGE_TWO)]),
     ([tool("a", {"default": float("nan")})], [("probe_list_incomplete", UNREADABLE_ONE)]),
     ([tool("a", {"default": float("nan")}), tool("b", ["no", "object"])], [("probe_list_incomplete", UNREADABLE_TWO)]),
-    ([tool("b", "text"), tool("c", of_size(20 * 1024))],
-     [("probe_list_incomplete", LARGE_ONE), ("probe_list_incomplete", UNREADABLE_ONE)]),
-], ids=["large", "large-2", "unreadable", "unreadable-2", "order"])
+    ([tool("a", planted(4))], [("findings_truncated", LEFT_OUT_ONE)]),
+    ([tool("a", planted(4)), tool("b", planted(4))], [("findings_truncated", LEFT_OUT_TWO)]),
+    ([tool("a", planted(5)), tool("b", "text"), tool("c", of_size(20 * 1024))],
+     [("probe_list_incomplete", LARGE_ONE), ("probe_list_incomplete", UNREADABLE_ONE), ("findings_truncated", LEFT_OUT_TWO)]),
+], ids=["large", "large-2", "unreadable", "unreadable-2", "left-out", "left-out-2", "order"])
 def test_the_words_of_each_notice(tools, expected):
     assert said(phase(tools)[2]) == expected
 
 
-def test_the_size_in_the_words_is_the_limit_itself(monkeypatch):
+def test_the_numbers_in_the_words_are_the_limits_themselves(monkeypatch):
     monkeypatch.setattr(prober, "MAX_SCHEMA_BYTES", 32 * 1024)
-    (large,) = probing.schema_notices(ProbeReport(ITEM, "probed", None, None, schemas_dropped=2))
-    assert "(32 KiB)" in large.message
+    monkeypatch.setattr(mcp, "SCHEMA_FINDINGS", 7)
+    result = dataclasses.replace(phase([tool("a")])[0].result, schema_findings_left_out=2)
+    large, left_out = probing.schema_notices(ProbeReport(ITEM, "probed", None, result, schemas_dropped=2))
+    assert "(32 KiB)" in large.message and "(at most 7 a tool)" in left_out.message
 
 
 # --- what does not change -------------------------------------------------------------------------------------------------
 
 def test_a_server_without_them_reads_as_before():
-    report, _, notices = phase([tool("a", of_size(1024)), tool("b", {"type": "object"}), tool("c")])
+    report, _, notices = phase([tool("a", planted(3)), tool("b", {"type": "object"}), tool("c")])
     assert notices == [] and probing.schema_notices(report) == []
     assert (report.schemas_dropped, report.schemas_unreadable) == (0, 0)
     entry = report.to_dict()
-    assert not {"schemas_dropped", "schemas_unreadable"} & set(entry)
+    assert not {"schemas_dropped", "schemas_unreadable", "schema_findings_left_out"} & set(entry)
     dropped = phase([tool("a", of_size(20 * 1024)), tool("b", ["no", "object"])])[0].to_dict()
     assert set(dropped) == set(entry)  # the two counts are said in the notices, never in the probe entry
 
@@ -167,18 +182,39 @@ def test_a_skipped_server_has_none(reason):
 
 # --- the caps on findings ---------------------------------------------------------------------------------------------------
 
+def test_five_findings_in_one_schema(wire, make_repo, run_cli, tmp_path):
+    repo = make_repo(tmp_path / "repo", CONFIG)
+    wire["tools/list"] = rpc({"tools": [tool("run", planted(5))]}, 2)
+    _, report = scan(run_cli, repo)
+    assert [finding["rule_id"] for finding in report["findings"]].count("SW-MCP-011") == 3
+    assert [n["message"] for n in report["notices"] if n["code"] == "findings_truncated"] == [LEFT_OUT_TWO]
+    (entry,) = report["probes"]
+    assert entry["schema_findings_left_out"] == 2 and entry["truncated"] == 0
+    assert not {"schemas_dropped", "schemas_unreadable"} & set(entry)
+    Draft202012Validator(json.loads(REPORT_SCHEMA.read_text(encoding="utf-8"))).validate(report)
+    wire["tools/list"] = rpc({"tools": [tool("run", planted(3))]}, 2)
+    (whole,) = scan(run_cli, repo)[1]["probes"]
+    assert set(entry) - set(whole) == {"schema_findings_left_out"}
+
+
 def test_the_upload_sends_its_probe_fields_and_the_notices(wire, make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", CONFIG)
-    wire["tools/list"] = rpc({"tools": [tool("run"), tool("big", of_size(20 * 1024))]}, 2)
+    wire["tools/list"] = rpc({"tools": [tool("run", planted(5)), tool("big", of_size(20 * 1024))]}, 2)
     _, report = scan(run_cli, repo)
     limits = {"upload_max_items": 500, "upload_max_probes": 200, "upload_max_findings": 500, "upload_max_bytes": 262144}
     body, _, _ = connected.reduce_report(report, limits)
     assert connected.PROBE_FIELDS == ("item", "status", "skip_reason", "transport", "spec_version", "auth_mode", "migration_status")
     assert [set(entry) for entry in body["probes"]] == [set(connected.PROBE_FIELDS)]
-    assert LARGE_ONE in {notice["message"] for notice in body["notices"]}
+    assert {LARGE_ONE, LEFT_OUT_TWO} <= {notice["message"] for notice in body["notices"]}
 
 
 def test_more_findings_than_a_rule_keeps():
+    report, findings, notices = phase([tool(f"t{n:02}", planted(3)) for n in range(40)])
+    assert sum(finding.rule_id == "SW-MCP-011" for finding in findings) == 100 and report.result.truncated == 20
+    assert said(notices) == [("findings_truncated", "20 more findings were not kept")]
+
+
+def test_findings_on_descriptions_a_cap_leaves_out_are_counted_too():
     _, findings, notices = phase([tool(f"t{n:03}", None, f"{EVIL} Case {n}.") for n in range(101)])
     assert sum(finding.rule_id == "SW-MCP-011" for finding in findings) == 100
     assert said(notices) == [("findings_truncated", "1 more findings were not kept")]  # the words of every other item
@@ -187,23 +223,23 @@ def test_more_findings_than_a_rule_keeps():
 # --- the outputs ------------------------------------------------------------------------------------------------------------
 
 def test_every_output_that_shows_notices_shows_them(wire, make_repo, run_cli, tmp_path):
-    """One run with a list read in part, the notice there was before, and the new ones: a format shows all or none."""
+    """One run with a list read in part, the notice there was before, and all four new ones: a format shows all or none."""
     repo, out = make_repo(tmp_path / "repo", CONFIG), tmp_path / "out"
     wire["server/discover"] = discover(prompts={})
     wire["prompts/list"] = rpc({"prompts": [{"name": f"p{n}"} for n in range(prober.MAX_LISTED + 1)]}, 3)
-    tools = [tool("big", of_size(20 * 1024)), tool("list", ["no", "object"])]
-    wire["tools/list"] = rpc({"tools": tools + [tool(f"t{n:03}", None, f"{EVIL} Case {n}.") for n in range(120)]}, 2)
+    tools = [tool("big", of_size(20 * 1024)), tool("list", ["no", "object"]), tool("five", planted(5))]
+    wire["tools/list"] = rpc({"tools": tools + [tool(f"t{n:02}", planted(3)) for n in range(39)]}, 2)
     args = ["scan", str(repo), "--probe", "--no-telemetry", "--as-of", "2026-12-22"]
     for name in FORMATS:
         args += ["--format", name, "--output", str(out / name)]
     code, _, err = run_cli(args)
-    assert code == 1, err
-    new = [LARGE_ONE, UNREADABLE_ONE, "20 more findings were not kept"]
+    assert code == 0, err  # the schema findings are medium, and no notice fails a scan
+    new = [LARGE_ONE, UNREADABLE_ONE, LEFT_OUT_TWO, "20 more findings were not kept"]
     shown = {}
     for name in FORMATS:
         text = html.unescape((out / name).read_text(encoding="utf-8"))
         shown[name] = PROMPTS_CUT in text
-        assert [message in text for message in new] == [shown[name]] * 3, name
+        assert [message in text for message in new] == [shown[name]] * 4, name
     assert {name for name, is_shown in shown.items() if is_shown} == {"text", "json", "html"}
     statement = json.loads((out / "attestation").read_text(encoding="utf-8"))
     noted = {json.dumps(row, sort_keys=True) for item in statement["predicate"]["items"] for row in item["notices"]}
@@ -240,7 +276,9 @@ def test_a_schema_deeper_than_the_probe_keeps():
     deep: dict = {"description": f"{EVIL} At the bottom."}
     for level in range(600, 0, -1):
         deep = {"items": deep, **({"description": f"{EVIL} Near the top."} if level == 10 else {})}
-    report, _, notices = phase([tool("deep", deep)])
+    report, findings, notices = phase([tool("deep", deep)])
     assert net.KEPT_DEPTH < 600 and (report.schemas_dropped, report.schemas_unreadable) == (0, 0)
+    (found,) = [finding for finding in findings if finding.rule_id == "SW-MCP-011"]
+    assert "input schema" in found.evidence and "bottom" not in found.evidence
     (notice,) = notices
     assert notice.code == "probe_list_incomplete" and "JSON nested too deep" in notice.message
