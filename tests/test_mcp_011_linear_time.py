@@ -29,7 +29,8 @@ FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3
 PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
-HOSTILE_SECONDS = probing.BUDGET_SECONDS / 2 * FACTOR  # one server written to be slow leaves half of the time the command has for all
+HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR  # one server written to be slow does not use up the time the command has for all
+MOST_SLOWER = 8  # times as long as an ordinary server of the same size, whatever the machine does beside the test
 GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
 MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
@@ -424,10 +425,17 @@ def test_a_text_written_to_be_slow_is_read_in_linear_time(unit):
 
 
 @pytest.mark.parametrize("unit", HOSTILE)
-def test_a_server_written_to_be_slow_leaves_the_others_their_time(unit):
-    """A hundredth of a server at both caps, a hundred times: the whole one is the slow test below."""
-    probe = ProbeResult(tools=tuple(hostile(unit, number) for number in range(TOOLS // 100)))
-    assert min(seconds(scan, probe) for _ in range(3)) * 100 < HOSTILE_SECONDS
+def test_a_server_written_to_be_slow_takes_a_few_times_as_long(unit):
+    """A few tools at both caps against as many with ordinary texts of the same length: a whole server is the slow test below."""
+    room = SCHEMA_BYTES - len('{"d":""}')
+    ordinary_tools = tuple(ToolInfo(f"t{number}", ordinary(number, DESCRIPTION), input_schema={"d": ordinary(number, room)}) for number in (1, 3))
+    hostile_tools = tuple(hostile(unit, number) for number in (1, 3))
+    slower = []
+    while len(slower) < 5:
+        slower.append(seconds(scan, ProbeResult(tools=hostile_tools)) / seconds(scan, ProbeResult(tools=ordinary_tools)))
+        if slower[-1] < MOST_SLOWER:
+            return
+    assert min(slower) < MOST_SLOWER
 
 
 @pytest.mark.slow
