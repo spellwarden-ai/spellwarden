@@ -8,6 +8,7 @@ import io
 import lzma
 import re
 import tarfile
+import zipfile
 
 import pytest
 from conftest import clean_md, make_package
@@ -166,11 +167,17 @@ def test_an_honest_zip_that_lists_archives_is_named_with_their_number():
 
 
 
-def test_an_archive_in_an_honest_zip_is_told_by_its_first_bytes_too():
+def test_an_archive_in_an_honest_zip_is_told_by_its_first_bytes_too(monkeypatch):
     """A gzip named `payload.bin` in a ZIP is as unread as one named `tools.tar.gz`. A member that cannot be read is passed over."""
     tar = tar_of("run.sh", RUN_SH)
     assert named(scan({"bundle.zip": zip_bytes({"payload.bin": GZIP, "data": tar, "x.tgz": GZIP, "a.png": b"x"})})) == [
         "bundle.zip (3 archives in it)"]
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_LZMA) as archive:  # neither stored nor deflated: never expanded for a notice
+        archive.writestr("payload.bin", b"\x1f\x8b\x08\x00" + bytes(1 << 20))
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda *_args, **_kwargs: pytest.fail("a member was opened"))
+    assert scan({"bundle.zip": packed.getvalue()}).notices == ()
+    monkeypatch.undo()
     whole = bytearray(zip_bytes({"payload.bin": GZIP * 40}))
     assert whole[:4] == b"PK\x03\x04"
     start = 30 + int.from_bytes(whole[26:28], "little") + int.from_bytes(whole[28:30], "little")

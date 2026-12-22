@@ -627,11 +627,13 @@ def read_starts(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, size: int =
                 tick: Callable[[int, str], None] | None = None) -> Iterator[bytes]:
     """1.45.0: the first `size` bytes of every regular entry of a zip held in memory, without the names in `skip`. For a notice
     about an archive that is not unpacked, so an entry that is encrypted or cannot be read is passed over and is never an error.
+    So is one that is neither stored nor deflated: `zipfile` bounds what a read of the other methods expands to by the compressed
+    bytes alone, and a few KiB of LZMA hold tens of MiB.
     Raises `ArchiveError` as `_open` does, which also bounds the number of entries. `tick` is called `tick(size, name)` before
     each entry is opened."""
     archive, infos = _open(data, limits)
     for info in _regular(infos):
-        if info.filename in skip or info.flag_bits & 0x1:
+        if info.filename in skip or info.flag_bits & 0x1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             continue
         if tick is not None:
             tick(size, info.filename)
