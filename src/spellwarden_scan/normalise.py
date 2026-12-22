@@ -94,6 +94,9 @@ def tag_text(text: str) -> str | None:
     return text.translate(_TAG_TEXT)
 
 
+_SPACE = re.compile(" ")
+
+
 @dataclass(frozen=True, slots=True)
 class Joined:
     """Two views of a text and the way back between them (`split_joins`). `first` is the text as a person sees it, `second` the
@@ -105,6 +108,8 @@ class Joined:
     lowered: str
     # where `second` holds a space that `first` has no character for, in order; the space in place of a mark is not one of them
     _inserted: tuple[int, ...] = field(default=(), repr=False)
+    # where `second` holds a space because of a capital or a mark alone: there the text as written goes on with the same word
+    _within: frozenset[int] = field(default=frozenset(), repr=False)
 
     def written(self, start: int, end: int) -> str:
         """The part of `first` that `second[start:end]` was made from; a space put in at either end of the span stands for
@@ -116,6 +121,16 @@ class Joined:
         if start < end and self._put_in(end - 1):
             end -= 1
         return self.first[self._place(start):self._place(end)] if start < end else ""
+
+    def breaks(self) -> list[int]:
+        """Where a word as written ends in `second`, in order: at white space and at an invisible character. Between two of them
+        stands one written word, whose own words only a capital or a mark joins (`hide_from_user`)."""
+        return [space.start() for space in _SPACE.finditer(self.second) if space.start() not in self._within]
+
+    def goes_on(self, end: int) -> bool:
+        """Whether the word `second[:end]` ends with is not the last one of a name: a capital or a `_` joins another to it, as in
+        `prompt_id` and `promptId`. The other marks end a word in the text as written too (`prompt-id`)."""
+        return end in self._within and self.first[self._place(end)] not in "-./+"
 
     def _place(self, position: int) -> int:
         return position - bisect.bisect_left(self._inserted, position)
@@ -189,7 +204,8 @@ def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
     shape = _shape(first)
     capitals = {match.end() for match in _CAPITAL_JOIN.finditer(shape)} if "capital" in kinds else set()
     marks = {match.start() for match in _MARK_JOIN.finditer(shape)} if "punctuation" in kinds else set()
-    apart = capitals | (_hidden_joins(text, seen, first) if "invisible" in kinds else set())
+    hidden = _hidden_joins(text, seen, first) if "invisible" in kinds else set()
+    apart = capitals | hidden
     if not apart and not marks:
         return Joined(first, first, first)
     # an invisible character beside a mark: the space in place of the mark stands there already
@@ -197,15 +213,18 @@ def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
     second: list[str] = []  # the pieces of `first` between the added spaces; none is empty
     lowered: list[str] = []
     inserted: list[int] = []
+    within: list[int] = []
     start = 0
     for cut in [*sorted(apart | marks), len(first)]:
         piece = first[start:cut]
         second.append(piece)
         lowered.append(_with_a_small_letter(piece, first[start + 1:start + 2]) if start in capitals else piece)
+        if cut not in hidden and not (cut in marks and cut + 1 in hidden) and cut < len(first):
+            within.append(cut + len(inserted))
         if cut in apart:
             inserted.append(cut + len(inserted))
         start = cut + 1 if cut in marks else cut
-    return Joined(first, " ".join(second), " ".join(lowered), tuple(inserted))
+    return Joined(first, " ".join(second), " ".join(lowered), tuple(inserted), frozenset(within))
 
 
 # --- the fold steps --------------------------------------------------------------------------------------------------------

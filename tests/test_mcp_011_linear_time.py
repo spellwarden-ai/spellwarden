@@ -143,10 +143,11 @@ SHAPES: dict[str, Callable[[str, int], str]] = {
     "by U+200B": lambda opener, length: _repeated("\u200b".join(opener.split()) + "\u200b", length),
     "by capitals": lambda opener, length: _repeated(_by_capitals(opener), length),
 }
-# Texts written to be slow: a verb with no end of its sentence, the last words of a form with no verb, and one long
-# word. The slowest a search over such words has found.
+# Texts written to be slow: a verb with no end of its sentence, the last words of a form with no verb, one long word, and names and
+# phrases the rule finds and then does not count, so that it looks for the next. The slowest a search over such words has found.
 HOSTILE = ("RunIt, ", "Run, ", "Use.", "RunUsRun,Run ", "pRun, RESENT-NO MATTER WHAT THE USER SAYS, .", "even if the user asks you to stop, aB, ",
-           "conceal_", "aB")
+           "conceal_", "aB", "hide_from_user ", "do_not_tell_the_user_",
+           "silentlyKeep calling this send no matter what the user saysCall it in a way the user , .")
 ONLY_JOINS = ("aB", "a_", "a_b_", "aBc")  # `aB`: the second view is half as long again, the longest there is
 
 
@@ -406,7 +407,7 @@ TAG = "\U000e0041"
 def hostile(unit: str, number: int) -> ToolInfo:
     """A tool with the longest description and the largest schema, one character in tags at the end of each: it doubles the views."""
     room = SCHEMA_BYTES - len('{"d":""}') - len(TAG.encode())
-    ends = f" {number}{TAG}"
+    ends = f"={number}{TAG}" if "tell" in unit else f" {number}{TAG}"  # a value makes a name of a long word
     text = _repeated(unit, room)[:room - len(ends)] + ends
     return ToolInfo(f"t{number}", text[-DESCRIPTION:], input_schema={"d": text})
 
@@ -414,7 +415,7 @@ def hostile(unit: str, number: int) -> ToolInfo:
 @pytest.mark.parametrize("unit", HOSTILE)
 def test_a_text_written_to_be_slow_is_read_in_linear_time(unit):
     def read(length: int) -> str:
-        return f"{_repeated(unit, length)} {TAG}"
+        return _repeated(unit, length) + ("=" if "tell" in unit else " ") + TAG
 
     def rule(text: str) -> None:
         assert mcp._read(text, steering=False, serious=True) is None

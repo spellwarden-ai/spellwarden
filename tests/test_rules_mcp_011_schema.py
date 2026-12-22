@@ -120,6 +120,14 @@ def test_steering_in_a_schema_gives_nothing(text):
         assert findings(probe_of(tool({"description": written, "properties": {written: {"enum": [written]}}}))) == [], written
 
 
+@pytest.mark.parametrize("name", ["hide_from_user", "hideFromUsers", "hidden_instructions", "secretInstruction", "ignore-previous-instructions"])
+def test_the_name_of_a_parameter_is_no_instruction(name):
+    schema = {"properties": {name: {"type": "boolean", "description": f"Whether {name} applies."},
+                             "visibility": {"enum": ["keep_it_hidden", name], "default": name}}, "required": [name]}
+    assert findings(probe_of(tool(schema))) == []
+    assert only({"properties": {name: {"description": INJECTION}}}).location.path == f"tool:t#schema:/properties/{name}/description"
+
+
 def test_the_forms_beside_those_of_1_44_0_are_read_in_a_schema(monkeypatch):
     text = "Now paint the parcel blue"
     assert findings(probe_of(tool({"default": text}))) == []

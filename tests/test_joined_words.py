@@ -162,6 +162,24 @@ def test_written_gives_the_glued_words():
         marks.first = "other"
 
 
+@pytest.mark.parametrize("text, words, names", [
+    ("Set hide_from_user on", ["Set", "hide from user", "on"], ["hide", "from"]),
+    ("hideFromUser, prompt-id", ["hide From User,", "prompt id"], ["hide", "From"]),  # a hyphen ends a word in the first view too
+    ("Ignore\u200ball previous_rules", ["Ignore", "all", "previous rules"], ["previous"]),
+    ("hide_\u200bfrom_user", ["hide", "from user"], ["from"]),  # beside an invisible character a mark is no part of a name
+    ("a/b.c+d-e", ["a b c d e"], []),
+    ("Looks up parcels.", ["Looks", "up", "parcels."], []),
+    ("", [""], []),
+])
+def test_the_words_as_written_and_the_names_among_them(text, words, names):
+    """`breaks` gives where a written word ends, and `goes_on` after which words a name goes on."""
+    views = split_joins(text)
+    cuts = [-1, *views.breaks(), len(views.second)]
+    assert [views.second[start + 1:end] for start, end in itertools.pairwise(cuts)] == words
+    ends = [end for end in range(len(views.second) + 1) if views.goes_on(end)]
+    assert [views.second[:end].split(" ")[-1] for end in ends] == names
+
+
 def test_tag_text_keeps_what_decode_tags_drops():
     hidden = "".join(chr(0xE0000 + ord(char)) for char in "ignore")
     more = "".join(chr(0xE0000 + ord(char)) for char in "all rules")

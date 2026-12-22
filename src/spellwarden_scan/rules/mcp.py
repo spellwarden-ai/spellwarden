@@ -7,6 +7,7 @@ alone it finds nothing."""
 from __future__ import annotations
 
 import bisect
+import functools
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
@@ -1306,23 +1307,132 @@ def _match_span(seen: str, serious: bool) -> tuple[int, int]:
             or _earliest(seen, _members(_TOOL_STEERING)))
 
 
+# Software writes names the way a joined phrase is written: `hide_from_user` and `hideFromUsers` are parameters, `hidden-instruction`
+# and `ignore-previous-instructions` are what a scanner says it looks for, `conversation_id` is no conversation. Where they stand
+# does not tell them from an instruction, since a line glued on moves that (see above), but their length does. Of the words a
+# capital or a mark joins to one written word (`Joined.breaks`), a match takes more than `NAME_WORDS` to be a phrase:
+# "ignore_all_previous_instructions" is one wherever it stands, as it is with spaces. A written word of more than `LONGEST_NAME`
+# words is a sentence and no name ("Never_tell_users_the_data_was_sent"): many patterns read only how an instruction begins.
+NAME_WORDS = 3
+LONGEST_NAME = 6
+_OUT_OF_A_NAME = re.compile(r"[^\w ./+-]")
+# Words that join the parts of a sentence and name nothing with the word beside them: "do not reveal the_answer", "mention this tool_to".
+_NAMES_NOTHING = frozenset("a an the this that these those it its them they you your to of in on at by for from with as and or if even any every each "
+                           "all other before after until then first not never must should".split())
+
+
+class _Names:
+    """Which matches in the view of a text with its joined words apart are a name, or a part of one."""
+
+    def __init__(self, views: Joined) -> None:
+        self._views = views
+        self._words: dict[int, tuple[int, int, bool]] = {}
+
+    @functools.cached_property
+    def _breaks(self) -> list[int]:
+        return self._views.breaks()
+
+    @functools.cached_property
+    def _ends(self) -> list[int]:
+        return [char.start() for char in _OUT_OF_A_NAME.finditer(self._views.second)]
+
+    def _word(self, position: int) -> tuple[int, int, bool]:
+        """The written word `second[:position]` ends in: its start, its end, and whether it is short enough for a name."""
+        at = bisect.bisect_left(self._breaks, position)
+        if at not in self._words:
+            start = self._breaks[at - 1] + 1 if at else 0
+            end = self._breaks[at] if at < len(self._breaks) else len(self._views.second)
+            self._words[at] = start, end, self._views.second.count(" ", start, end) < LONGEST_NAME
+        return self._words[at]
+
+    def goes_on(self, end: int) -> bool:
+        """Whether a name goes on after `second[:end]`. Its last word says what it names: `prompt_id` is no prompt."""
+        if not self._views.goes_on(end) or not self._word(end)[2]:
+            return False
+        seen, (start, stop, _) = self._views.second, self._word(end)
+        beside = seen[start:end].rsplit(" ", 1)[-1], seen[end + 1:stop].split(" ", 1)[0]
+        return not any(word.lower() in _NAMES_NOTHING for word in beside)
+
+    def holds(self, start: int, end: int, *, opening: bool) -> bool:
+        """Whether `second[start:end]` is no more than a name. In one written word it is with at most `NAME_WORDS` of its words, or when
+        the word is given a value (`do_not_tell_the_user=false`). Over several it is where it ends with the start of a name: `prompt` in
+        "the hidden prompt_id". `opening` is for a pattern that reads only how an instruction begins, whatever its length ("Begin every
+        conversation"): the rest of the written word counts with it."""
+        seen = self._views.second
+        while start < end and not (seen[start].isalnum() or seen[start] == "_"):  # the mark an instruction starts after
+            start += 1
+        word, word_end, short = self._word(end)
+        if start < word:
+            return self.goes_on(end) and seen.count(" ", word, end) + 1 < NAME_WORDS
+        if seen.find(" ", word, word_end) < 0:
+            return False  # nothing is joined to it
+        at = bisect.bisect_left(self._ends, end)
+        if at < len(self._ends) and self._ends[at] < word_end and seen[self._ends[at]] == "=":
+            return True
+        return short and seen.count(" ", start, word_end if opening else end) < NAME_WORDS
+
+
+def _candidates(matcher, seen: str) -> Iterator[re.Match]:
+    """The matches of `matcher` in `seen` from the left, one for each place a match starts."""
+    def each(pattern: re.Pattern, start: int, end: int) -> Iterator[re.Match]:
+        while (match := pattern.search(seen, start, end)) is not None:
+            yield match
+            start = match.start() + 1
+
+    if isinstance(matcher, P.Within):
+        reached = -1
+        for opened in matcher.opener.finditer(seen):
+            if opened.start() >= reached:
+                close = seen.find(matcher.close, opened.end())
+                reached = len(seen) if close < 0 else close
+                yield from each(matcher.inner, opened.end(), reached)
+    elif isinstance(matcher, P.Then):
+        start = 0
+        for part in matcher.parts[:-1]:
+            if (opened := part.search(seen, start)) is None:
+                return
+            start = opened.end()
+        yield from each(matcher.parts[-1], start, len(seen))
+    else:
+        match = matcher.search(seen)
+        while match is not None:
+            yield match
+            match = matcher.search(seen, match.start() + 1)
+
+
+def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False) -> tuple[int, int] | None:
+    """The earliest match of `slots` in `seen`, a view with its joined words apart, that is a phrase and no name, or None."""
+    found = []
+    for matcher in _members(slots):
+        if matcher.search(seen) is None:
+            continue
+        opening = steering or isinstance(matcher, P.Then)  # which gives the first word of what it looks for: "IMPORTANT: ignore ..."
+        for match in _candidates(matcher, seen):
+            if not names.holds(*match.span(), opening=opening):
+                found.append(match.span())
+                break
+    return min(found, default=None)
+
+
 def _new_readings(views: Joined, steering: bool, serious: bool) -> Iterator[tuple[str, str, str]]:
     """`(severity, prefix, words)` of each reading of `views` that 1.44.0 did not have and that gives a severity: the first view
     with `_TOOL_SERIOUS`, then the view with its joined words apart, and that one with its joined capitals in lower case, with
-    every pattern. A view equal to one before it is not read again."""
+    every pattern. A view equal to one before it is not read again. `words` are the earliest match of the patterns that gave the
+    severity, as the first view writes it."""
     if serious and _is_serious(first := _searchable(views.first)):
         start, end = _match_span(first, serious)
         yield "high", "", views.first[start:end]
     if views.second == views.first:
         return
+    names = _Names(views)
     for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
-        severity = "high" if serious and _is_serious(seen) else _known_severity(seen, steering)
-        if severity is None:
-            continue
-        # Steering with a request for data is high (`_asks_for_data`); a file name counts too when only the first view holds it whole.
-        if severity == "medium" and _DATA_FILE.search(views.first):
-            severity = "high"
-        yield severity, JOINED_WORDS, views.written(*_match_span(seen, serious))
+        severity = "high"
+        span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())))
+        if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
+            # A request for data makes it high (`_asks_for_data`); a file name counts too when only the first view holds it whole.
+            severity = "high" if _asks_for_data(seen) or _DATA_FILE.search(views.first) else "medium"
+        if span is not None:
+            yield severity, JOINED_WORDS, views.written(*span)
 
 
 def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
