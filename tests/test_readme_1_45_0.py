@@ -165,7 +165,9 @@ def test_the_section_on_saved_statements_has_the_codes_limits_and_the_warning():
         "a statement an earlier run saved stays in `DIR`", "until its `valid_until` or `--max-age` ends it",
         "starts from an empty directory",
         f"At most {save_attestations.NOT_AVAILABLE_MAX} items without a statement are named", "the count of the rest",
-        "never written over each other", "names the file")
+        "never written over each other", "names the file", "only adds files", "never replaces or deletes what it finds in `DIR`",
+        "A file already there with the same content counts as saved")
+    assert "adds and replaces" not in SAVED
     has(SAVED, "the first 12 characters of the digest", "The date of an admission is the day it was issued")
 
 

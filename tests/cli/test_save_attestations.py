@@ -4,6 +4,7 @@ the test's own, which nothing here checks. No test opens a socket."""
 from __future__ import annotations
 
 import base64
+import errno
 import functools
 import hashlib
 import os
@@ -191,35 +192,120 @@ def test_the_line_of_a_run_that_saved_is_escaped_for_a_terminal(tmp_path):
     assert len(lines) == 1 and "1 file " in lines[0] and "o\\u{200B}ut" in lines[0] and "\u200b" not in lines[0]
 
 
+NAME = "spellwarden-admission-skill-deploy-aaaaaaaaaaaa-20261220.sigstore.json"  # of the admission of `skill(SHA_A)`
+TAKEN = f"1 attestation was not written because its file name is already taken in the directory ({NAME})"
+
+
 def test_a_second_run_leaves_the_same_files_and_other_files_alone(tmp_path):
     asked = skill(SHA_A)
     out = tmp_path / "out"
     out.mkdir()
     (out / "README.txt").write_text("mine", encoding="utf-8")
     (out / "spellwarden-admission-skill-deploy-cccccccccccc-20261101.sigstore.json").write_text("older", encoding="utf-8")
-    (out / "spellwarden-admission-skill-deploy-aaaaaaaaaaaa-20261220.sigstore.json").write_text("half a fi", encoding="utf-8")
     admitted = admission(asked)
-    kept = {"README.txt": "mine", "spellwarden-admission-skill-deploy-cccccccccccc-20261101.sigstore.json": "older",
-            "spellwarden-admission-skill-deploy-aaaaaaaaaaaa-20261220.sigstore.json": admitted}
-    for _run in range(2):
-        refused, _missing, _lines = save(Service(in_turn(of(entry(asked, admitted)))), [asked], out)
-        assert refused == [] and files(out) == kept  # and no temporary file is left
+    kept = {"README.txt": "mine", "spellwarden-admission-skill-deploy-cccccccccccc-20261101.sigstore.json": "older", NAME: admitted}
+    for _run in range(2):  # the second finds the very file it would write, which counts as saved
+        refused, _missing, lines = save(Service(in_turn(of(entry(asked, admitted)))), [asked], out)
+        assert refused == [] and files(out) == kept and "1 file " in lines[0]  # and no temporary file is left
 
 
-def test_a_link_of_the_files_name_is_replaced_not_followed(tmp_path):
-    asked = skill(SHA_A)
-    out, target = tmp_path / "out", tmp_path / "elsewhere.txt"
+@pytest.mark.parametrize("size", ["other", "same"])
+def test_a_file_the_run_did_not_write_is_never_replaced(tmp_path, size):
+    first, second = skill(SHA_A), skill(SHA_B)
+    entries = entry(first, admission(first)), entry(second, admission(second))
+    mine = "mine" if size == "other" else "x" * len(entries[0]["admission"])
+    out = tmp_path / "out"
     out.mkdir()
-    target.write_text("not to be written", encoding="utf-8")
-    name = out / "spellwarden-admission-skill-deploy-aaaaaaaaaaaa-20261220.sigstore.json"
+    (out / NAME).write_text(mine, encoding="utf-8")
+    refused, missing, lines = save(Service(in_turn(of(*entries))), [first, second], out)
+    other = NAME.replace("a" * 12, "b" * 12)
+    assert files(out) == {NAME: mine, other: entries[1]["admission"]}  # the next one is saved all the same
+    assert refused == [SAVED.format(TAKEN)] and missing == [] and "1 file " in lines[0]
+
+
+def test_every_taken_name_is_counted_and_the_first_is_named(tmp_path):
+    asked = skills(3)
+    names = [NAME.replace("a" * 12, one.digest[:12]) for one in asked]
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in names[1:]:
+        (out / name).write_text("mine", encoding="utf-8")
+    refused, _missing, _lines = save(Service(holding(*(entry(one, admission(one)) for one in asked))), asked, out)
+    assert refused == [SAVED.format("2 attestations were not written because their file names are already taken in the directory "
+                                    f"(the first is {names[1]})")]
+
+
+@pytest.mark.parametrize("target", ["a file", "the same content", "nothing", "a directory"])
+def test_a_link_of_the_files_name_is_neither_followed_nor_replaced(tmp_path, target):
+    asked = skill(SHA_A)
+    admitted = admission(asked)
+    out, elsewhere = tmp_path / "out", tmp_path / "elsewhere"
+    out.mkdir()
+    if target == "a directory":
+        elsewhere.mkdir()
+    elif target != "nothing":
+        elsewhere.write_text(admitted if target == "the same content" else "not to be written", encoding="utf-8", newline="")
+    before = elsewhere.read_bytes() if elsewhere.is_file() else None
     try:
-        os.symlink(target, name)
+        os.symlink(elsewhere, out / NAME, target_is_directory=target == "a directory")
     except (OSError, NotImplementedError):
         pytest.skip("this system makes no symbolic link")
-    admitted = admission(asked)
-    assert save(Service(in_turn(of(entry(asked, admitted)))), [asked], out)[0] == []
-    assert not name.is_symlink() and name.read_text(encoding="utf-8") == admitted
-    assert target.read_text(encoding="utf-8") == "not to be written"
+    refused, _missing, lines = save(Service(in_turn(of(entry(asked, admitted)))), [asked], out)
+    assert refused == [SAVED.format(TAKEN)] and lines == []
+    assert [path.name for path in out.iterdir()] == [NAME] and (out / NAME).is_symlink()
+    assert (elsewhere.read_bytes() if elsewhere.is_file() else None) == before and elsewhere.exists() is (target != "nothing")
+
+
+def test_a_directory_of_the_files_name_is_left_and_the_rest_is_saved(tmp_path):
+    asked = skill(SHA_A)
+    ident = statement_id("scan")
+    out = tmp_path / "out"
+    (out / NAME).mkdir(parents=True)
+    scanned = skill_scan(asked, ident)
+    refused, _missing, lines = save(Service(in_turn(of(entry(asked, admission(asked, names_scan=ident), scanned)))), [asked], out)
+    assert refused == [SAVED.format(TAKEN)] and "1 file " in lines[0] and list((out / NAME).iterdir()) == []
+    assert [path.read_bytes().decode("utf-8") for path in out.iterdir() if path.is_file()] == [scanned]
+
+
+@pytest.mark.parametrize("links", ["with hard links", "without"])
+def test_a_file_that_appears_while_saving_is_not_replaced(tmp_path, monkeypatch, links):
+    """Two runs write into one directory at once: whoever comes second finds the name taken after it looked."""
+    asked = skill(SHA_A)
+    admitted, out, real = admission(asked), tmp_path / "out", os.link
+
+    def link(source, target, **options):
+        if there is not None:
+            Path(target).write_text(there, encoding="utf-8", newline="")
+        if links == "without":
+            raise PermissionError(1, "Operation not permitted")
+        return real(source, target, **options)
+
+    monkeypatch.setattr(os, "link", link)
+    for number, (there, said) in enumerate(((None, []), ("mine", [SAVED.format(TAKEN)]), (admitted, []))):
+        directory = out / str(number)
+        refused, _missing, _lines = save(Service(in_turn(of(entry(asked, admitted)))), [asked], directory)
+        assert refused == said and files(directory) == {NAME: admitted if there is None else there}
+
+
+@pytest.mark.parametrize("step", ["fsync", "write"])
+def test_a_write_that_fails_leaves_no_part_of_a_file(tmp_path, monkeypatch, step):
+    asked = skill(SHA_A)
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def opened(descriptor: int, _mode: str) -> None:
+        os.close(descriptor)
+        full()
+
+    if step == "fsync":  # while the temporary file is written
+        monkeypatch.setattr(os, "fsync", full)
+    else:  # while the file itself is written, on a file system without hard links
+        monkeypatch.setattr(os, "link", full)
+        monkeypatch.setattr(os, "fdopen", opened)
+    refused, _missing, lines = save(Service(in_turn(of(entry(asked, admission(asked))))), [asked], tmp_path / "out")
+    assert len(refused) == 1 and "could not be written (No space left on device); 1 item was left out" in refused[0] and lines == []
+    assert list((tmp_path / "out").iterdir()) == []
 
 
 def test_two_statements_of_one_file_name_never_replace_each_other(tmp_path):
@@ -441,17 +527,23 @@ def test_a_directory_that_cannot_be_written_is_a_notice(tmp_path):
     assert blocked.read_text(encoding="utf-8") == "here first"
 
 
-def test_a_file_that_cannot_be_written_leaves_the_earlier_ones(tmp_path):
+def test_a_file_that_cannot_be_written_leaves_the_earlier_ones(tmp_path, monkeypatch):
     asked = skills(3)
     ident = statement_id("second")
     entries = [entry(asked[0], admission(asked[0])), entry(asked[1], admission(asked[1], names_scan=ident), skill_scan(asked[1], ident)),
                entry(asked[2], admission(asked[2]))]
     out = tmp_path / "out"
-    taken = out / f"spellwarden-scan-skill-deploy-{asked[1].digest[:12]}-20261221.sigstore.json"
-    taken.mkdir(parents=True)  # a directory where the second item's scan statement goes
+    left, real = [True, True, False], os.fsync  # the disk is full at the third file, the second item's scan statement
+
+    def fsync(descriptor: int) -> None:
+        if not left.pop(0):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fsync)
     refused, _missing, lines = save(Service(in_turn(of(*entries))), asked, out)
     assert len(refused) == 1 and refused[0].endswith("; 2 items were left out. The scan result does not change.")
-    assert sorted(path.name for path in out.iterdir() if path.is_file()) == sorted(
+    assert sorted(path.name for path in out.iterdir()) == sorted(
         f"spellwarden-admission-skill-deploy-{one.digest[:12]}-20261220.sigstore.json" for one in asked[:2])
     assert "2 files" in lines[0]
 
@@ -481,8 +573,11 @@ def test_the_messages_have_no_dash_and_no_exclamation_mark(tmp_path):
     ids = [statement_id(str(n)) for n in range(3)]
     clash = [entry(one, admission(one, "search", ident), server_scan(one, ident, SHA_A))
              for one, ident in zip(servers, ids, strict=True)]
-    blocked = tmp_path / "file"
+    blocked, held = tmp_path / "file", tmp_path / "held"
     blocked.write_text("x", encoding="utf-8")
+    held.mkdir()
+    for one in (first, second):
+        (held / NAME.replace("a" * 12, one.digest[:12])).write_text("mine", encoding="utf-8")
 
     def too_large(_body: dict) -> dict:
         raise TOO_LARGE
@@ -494,6 +589,8 @@ def test_the_messages_have_no_dash_and_no_exclamation_mark(tmp_path):
             (in_turn(of(entry(first, admission(first)), entry(second, 7))), [first, second], None),
             (in_turn(of(entry(first, 7), entry(second, 7))), [first, second], None),
             (in_turn(of(*clash[:2])), servers[:2], None), (in_turn(of(*clash)), servers, None),
+            (in_turn(of(entry(first, admission(first)))), [first], held),
+            (in_turn(of(entry(first, admission(first)), entry(second, admission(second)))), [first, second], held),
             (in_turn(of(entry(first, admission(first)))), [first], blocked), (in_turn(), skills(52), None)]):
         for part in save(Service(answer), asked, directory or tmp_path / str(number)):
             said.extend(part)
@@ -501,7 +598,8 @@ def test_the_messages_have_no_dash_and_no_exclamation_mark(tmp_path):
     text = "\n".join(said)
     for words in ("does not offer them yet", "could not be reached", "was not understood", "200 items were left out", "2 MiB",
                   "60 calls", "attestations was not valid", "attestations were not valid", "another has its file name",
-                  "others have their file names", "could not be written", "1 item was left out", "2 more items", "not connected"):
+                  "others have their file names", "its file name is already taken", "their file names are already taken",
+                  "could not be written", "1 item was left out", "2 more items", "not connected"):
         assert words in text, words
     assert not [mark for mark in ("\u2014", "\u2013", "!") if mark in text]
 

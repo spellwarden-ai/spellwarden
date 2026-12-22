@@ -7,11 +7,15 @@ when there is none; other members are ignored. `attestation_files` checks each b
 An answer over the client's 2 MiB, or a 413, halves the call. Everything else that goes wrong is a notice, never an error and
 never a reason for another exit code: `attestations_not_saved` once for each reason, with the items left out for it, and
 `attestation_not_available` for an item the service has no statement for. The two never mix: an item a failure left out is not
-said to have none. A file is whole or absent, and no statement replaces another of the same run."""
+said to have none. A file is whole or absent, and nothing that has a statement's file name is ever replaced: not another statement
+of the run, not a file the run finds in the directory, not a link."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import stat
+import tempfile
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Protocol
@@ -19,7 +23,6 @@ from typing import Protocol
 from spellwarden_cli import escape
 from spellwarden_cli.api import ApiError
 from spellwarden_cli.attestation_files import InvalidBundle, NamedFile, Wanted, admission_file, scan_file
-from spellwarden_cli.hashcmd import write_preimage
 from spellwarden_cli.report import Notice
 
 IDENTITIES_MAX = 3600  # what the route takes in one call; a run with more goes on in further calls
@@ -75,19 +78,75 @@ def _failure(error: ApiError) -> str:
     return error.message.rstrip().removesuffix(".") or error.code
 
 
+def _holds(target: str, content: bytes) -> bool:
+    """Whether `target` is a regular file, not a link to one, with exactly these bytes."""
+    try:
+        there = os.lstat(target)
+        if not stat.S_ISREG(there.st_mode) or there.st_size != len(content):
+            return False
+        with open(target, "rb") as file:
+            return file.read(len(content) + 1) == content
+    except OSError:
+        return False
+
+
+def _create(directory: str, name: str, content: bytes) -> bool:
+    """Make the file `name` in `directory`, whole or not at all, in the place of nothing. True when the file is there with these
+    bytes, also when it was there before; False when anything else has the name, which stays as it is. Raises `OSError` or
+    `ValueError` when it cannot be written."""
+    target = os.path.join(directory, name)
+    if os.path.lexists(target):
+        return _holds(target, content)
+    os.makedirs(directory, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(dir=directory, prefix=".spellwarden-", delete=False)
+    try:
+        with handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(handle.name, target)  # unlike a rename, it fails when something has the name by now
+            return True
+        except FileExistsError:
+            return _holds(target, content)
+        except OSError:  # a file system without hard links
+            return _create_exclusively(target, content)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(handle.name)
+
+
+def _create_exclusively(target: str, content: bytes) -> bool:
+    """`_create` where no hard link can be made: the name is taken first, then the file is written, and removed if that fails."""
+    try:
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    except FileExistsError:
+        return _holds(target, content)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(content)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(target)
+        raise
+    return True
+
+
 class _Saved:
     """What one run saved and what it could not: file names, counts and item keys, never an answer."""
 
     def __init__(self, org: str, directory: str) -> None:
         self._org = org
         self._directory = directory
-        self.files: dict[str, str] = {}  # the name of each file written to the SHA-256 of its content
+        self.files: dict[str, str] = {}  # the name of each file saved (or found with the same content) to its SHA-256
         self.answered = False  # the service gave at least one answer that was understood
         self.missing: set[str] = set()  # the items it has no statement for
         self._left: dict[str, set[str]] = {}  # why items were left out, in the order met, to those items
         self._invalid = 0
         self._same_name = 0
         self._first_same_name = ""
+        self._taken = 0
+        self._first_taken = ""
 
     def leave(self, reason: str, *batches: Iterable[Wanted]) -> None:
         self._left.setdefault(reason, set()).update(key for batch in batches for one in batch for key in one.items)
@@ -128,11 +187,15 @@ class _Saved:
         written = self.files.get(file.name)
         if written is None:
             try:
-                write_preimage(os.path.join(self._directory, file.name), iter((file.content,)))
+                saved = _create(self._directory, file.name, file.content)
             except (OSError, ValueError) as error:  # ValueError: a path no system takes, such as one with a NUL
                 why = getattr(error, "strerror", None) or type(error).__name__
                 raise _Unwritable(f"the directory {self._directory} could not be written ({why})") from None
-            self.files[file.name] = digest
+            if saved:
+                self.files[file.name] = digest
+            else:  # what this run did not write is not its to replace
+                self._taken += 1
+                self._first_taken = self._first_taken or file.name
         elif written != digest:  # the name holds the first subject's digest only, which two statements can share
             self._same_name += 1
             self._first_same_name = self._first_same_name or file.name
@@ -146,6 +209,12 @@ class _Saved:
         elif self._same_name:
             reasons.append(f"{self._same_name} attestations were not written because others have their file names (the first is "
                            f"{self._first_same_name})")
+        if self._taken == 1:
+            reasons.append("1 attestation was not written because its file name is already taken in the directory "
+                           f"({self._first_taken})")
+        elif self._taken:
+            reasons.append(f"{self._taken} attestations were not written because their file names are already taken in the "
+                           f"directory (the first is {self._first_taken})")
         missing = sorted(self.missing)
         said = [not_available(item) for item in missing[:NOT_AVAILABLE_MAX]]
         rest = len(missing) - len(said)
