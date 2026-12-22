@@ -24,6 +24,11 @@
 - `spellwarden verify` on a skill's own folder answered `missing` when the content differed from its signed statement, although the same command on the parent folder answered `changed`. It now answers `changed`: the folder is matched with a statement by the name in the skill's front matter or, when it has none, by the folder's own name. Both answers are exit 3, and no answer becomes a pass, because `verified` still needs the digest.
 - A scan of a folder that is itself a local plugin (`plugin-dir:.` in the statement of `--format attestation`, since 1.43.0) named the SHA-256 of no content, the same for every such plugin, so the statement described none of its files and `spellwarden verify` could never confirm it. It now names the package hash that `spellwarden hash` prints. No check passed wrongly: an unchanged plugin was `changed` or `missing`, and is now `verified`. Scan and sign such a folder again; a statement made by an earlier version is `changed`. A plugin in a folder below the scanned one was always right.
 
+Rule benchmark: no rate got worse than in 1.44.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.44.0's.
+
 ## 1.44.0 (2026-12-22)
 
 The embedded key list trusts Spellwarden's signing key and its standby. No other change: no rule changes (the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules), and no scan output changes.
