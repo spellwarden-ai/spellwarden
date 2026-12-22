@@ -3,7 +3,9 @@ refusing, the key list (its schema, its keyids, the embedded copy) and the merge
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import zipfile
@@ -189,14 +191,26 @@ def test_a_key_only_the_published_copy_names_is_ignored_and_named(key):
 
 # --- the embedded list --------------------------------------------------------------------------------------------------------
 
-def test_the_embedded_list_validates_has_no_key_and_each_key_has_its_id():
+# 1.44.0: Spellwarden's signing key and its standby, ECDSA P-256 keys in AWS KMS (eu-central-1), the same bytes as the published copy at
+# https://spellwarden.ai/.well-known/spellwarden-attestation-keys.json (the landing page's test pins the same digest).
+EMBEDDED_KEYS = (("spellwarden-b16f8890ccc74652", "active"), ("spellwarden-66d7a3d6a192c283", "standby"))
+EMBEDDED_SHA256 = "7304fdde47a6d2068b947b86bb520f30b1c8c4aae5ae2fc83551524a595f644a"
+
+
+def test_the_embedded_list_validates_holds_the_active_key_and_the_standby_and_each_key_has_its_id():
     content = Path(keylist.embedded_path()).read_bytes()
     jsonschema.validate(json.loads(content), KEYS_SCHEMA)
     loaded = keylist.load_embedded()
-    assert loaded.keys == ()  # this release trusts no signing key yet; the release that does lists it
-    assert json.loads(content)["keys"] == []
+    assert tuple((key.keyid, key.status) for key in loaded.keys) == EMBEDDED_KEYS
+    assert len(content) == 1008 and hashlib.sha256(content).hexdigest() == EMBEDDED_SHA256
     for entry in json.loads(content)["keys"]:
         assert entry["keyid"] == keylist.keyid_of(keylist.spki_of(entry["public_key_pem"]))
+        assert entry["algorithm"] == "ecdsa-p256-sha256" and entry["revoked_at"] is None and entry["retired_at"] is None
+
+
+@pytest.mark.skipif(not os.environ.get("SPELLWARDEN_LANDING_KEYS"), reason="SPELLWARDEN_LANDING_KEYS names the landing page's copy")
+def test_the_embedded_list_equals_the_published_copy_given_to_the_test():
+    assert Path(keylist.embedded_path()).read_bytes() == Path(os.environ["SPELLWARDEN_LANDING_KEYS"]).read_bytes()
 
 
 def test_the_embedded_list_is_package_data_of_the_wheel_and_the_sdist():
@@ -213,4 +227,4 @@ def test_the_built_wheel_holds_the_embedded_list(tmp_path):
     wheel = next(tmp_path.glob("spellwarden-*.whl"))
     with zipfile.ZipFile(wheel) as archive:
         listed = archive.read("spellwarden_cli/attestation-keys.json")
-    assert keylist.load_key_list(listed).keys == ()
+    assert tuple((key.keyid, key.status) for key in keylist.load_key_list(listed).keys) == EMBEDDED_KEYS

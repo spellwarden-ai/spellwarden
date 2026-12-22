@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.44.0 (2026-12-22)
+
+The embedded key list trusts Spellwarden's signing key and its standby. No other change: no rule changes (the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules), and no scan output changes.
+
+### Changed
+
+- `src/spellwarden_cli/attestation-keys.json`, the list `spellwarden verify` trusts for statements signed by Spellwarden, holds the active key `spellwarden-b16f8890ccc74652` and the standby `spellwarden-66d7a3d6a192c283`: ECDSA P-256 keys generated in AWS KMS in Frankfurt, which never leave it. The list is byte for byte the published copy at `https://spellwarden.ai/.well-known/spellwarden-attestation-keys.json`. The standby signs nothing until it is promoted; trusting it now means a revocation of the active key needs no scanner release. 1.43.x trusted no Spellwarden key.
+
+Rule benchmark: no rate got worse than in 1.43.1.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.43.1's.
+
 ## 1.43.1 (2026-12-21)
 
 1.43.1 fixes how `spellwarden verify` and `spellwarden hash` treat a directory link inside a skill. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. No scan output changes.
