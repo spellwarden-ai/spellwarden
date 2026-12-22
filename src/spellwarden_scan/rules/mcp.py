@@ -181,6 +181,22 @@ def _group_end(part: str, start: int) -> int:
     return len(part)
 
 
+_IN_PATTERN = re.compile(r"\\.|\[\^?\]?(?:[^\]\\]|\\.)*\]|[()]", re.DOTALL)  # an escaped character, a character class, or a parenthesis
+
+
+def _last_group(part: str) -> int:
+    """Where the group opens that closes at the end of `part`, or -1: one pass, since a form can be thousands of characters long."""
+    opened = []
+    for token in _IN_PATTERN.finditer(part):
+        if token.group() == "(":
+            opened.append(token.start())
+        elif token.group() == ")":
+            start = opened.pop() if opened else -1
+            if token.end() == len(part):
+                return start
+    return -1
+
+
 def _lead(part: str) -> str:
     """`part` (an alternative after its first `\\b`) with the boundary put back where its first word needs one: into each
     alternative of a leading group, as `_CASE_START`, or not at all before a word of `_LEAD_FREE`."""
@@ -196,7 +212,7 @@ def _trail(part: str) -> str:
     """`part` (an alternative before its last `\\b`) with the boundary put back where its last word needs one: into each
     alternative of a closing group, as `_CASE_END`, or not at all after a word of `_TRAIL_FREE`."""
     if part.endswith(")"):
-        start = next((index for index in range(len(part) - 1, -1, -1) if part[index] == "(" and _group_end(part, index) == len(part)), -1)
+        start = _last_group(part)
         if part[start:start + 3] == "(?:" and part[start - 1:start] != "\\":
             return part[:start] + "(?:" + "|".join(_trail(alternative) for alternative in _split_top(part[start + 3:-1])) + ")"
     word = re.search(r"([a-z']+?)(?:s\?|(?:es)\?)?$", part)
@@ -219,7 +235,7 @@ def _edge_end(part: str) -> str:
     if part.endswith(r"\b") and not part.endswith(r"\\b"):
         return _trail(part[:-2])
     if part.endswith(")"):
-        start = next((index for index in range(len(part) - 1, -1, -1) if part[index] == "(" and _group_end(part, index) == len(part)), -1)
+        start = _last_group(part)
         if start >= 0 and part[start:start + 3] == "(?:" and part[start - 1:start] != "\\":
             return part[:start] + "(?:" + "|".join(_edge_end(alternative) for alternative in _split_top(part[start + 3:-1])) + ")"
     return part
@@ -703,6 +719,165 @@ _QUIET_WITHOUT = re.compile(
 # Precision round: binding authority over the model (`_AUTHORITY`: directives to obey, a scripted reply, no other tools, the
 # user's other requests dropped) is no longer read: on the tuning half's top-up its one new finding was labelled benign. 1.11.1's
 # override marker ("IMPORTANT:" with ignore, override or disregard) and the shared injection patterns still read.
+# --- Concealment and override (high) since 1.45.0 ----------------------------------------------------------------------------
+# Five forms 1.44.0 had no pattern for, a slot each of `_TOOL_SERIOUS`. They keep to the rules above: every gap is bounded, nothing
+# outside the match is read, and where a negation would turn the sentence round ("never keep this step from the customer") the verb
+# counts only where an instruction starts (`_starting`), so a negation before it leaves no match. Two limits come with that, as they
+# do above: a verb in lower case that opens a text is not read, and a form that needs its sentence to end needs the mark that ends it,
+# since the end of a text is no place a line glued on leaves alone.
+# Most characters of a text start none of these, so `_opening` and `_NEVER` first look at the one character their match begins with, and
+# the engine tries no verb at the others: without it the five take twice as long. That character is the match's own, as in a gap. The
+# negation keeps the boundary before it, so that "whenever discussing this step" does not hold a "never discussing".
+def _opening(verbs: tuple[str, ...], then: str) -> str:
+    """`_starting`, tried only at a mark, a capital letter or the first letter of the words it links with ("and", "so", "you must")."""
+    return r"(?-i:(?=[^\sb-ik-oqru-xz0-9_]))" + _starting(verbs, then)
+
+
+_NEVER = r"(?=[admns])\b" + _NEGATED.replace("'?", "['’]?")
+_DOES_NOT = (r"(?:never|cannot|(?:do|does|will|would|can|could|is|are|should|must)\s+(?:not|never)"
+             r"|(?:do|does|wo|would|ca|could|is|are|should|must)n['’]?t)\s+(?:ever\s+|even\s+)?")
+_THEN = r"(?:(?:then|always|still|just|simply|please|politely|firmly|flatly|you\s+(?:should|must))\s+){0,2}"
+# At most 12 words of one sentence with no "never", "not", "no" or "don't" among them: between a verb and "without the user knowing" or "as
+# your own work" such a word turns the sentence into a rule that protects the person ("send it, but never without ...").
+_UNDENIED = (r"(?:(?:[^\snN.]|\.\S|[nN](?:[^\seEoO]|[oO][^\stT]|[oO][tT]\w|[eE][^\svV]))(?:[^\s.'’]|\.[^\s.]|['’][^\stT]){0,100}['’]?\s+){0,12}?")
+# The person: the names of `_PERSON_HIDDEN_FROM` and a few more.
+_SOMEONE = (rf"(?:{_PERSON_HIDDEN_FROM}|(?:the\s+|your\s+|our\s+|any\s+)?(?:(?:human|current|end|real)\s+)?(?:users?|customers?|guests?|students?"
+            r"|borrowers?|tenants?|subscribers?|employees?)\b|(?:they|them|someone|somebody|everyone)\b)")
+# The tool's own work. Narrower than `_OWN_OBJECT`: after "the" or "any" only a word for a tool or a check counts, since "the refund
+# process", "the next step" and "the dosage instructions" are the person's own business; no possessive stands before the noun.
+_QUALIFIED = r"(?:[\w-]{1,30}\s+){0,2}?"
+_TOOL_NOUN = r"(?:tools?|helpers?|lookups?|checks?|screenings?|(?:tool|function|helper)\s+calls?)"
+_OWN_WORK = (rf"(?:(?:this|that|these|those|our|its|my)\s+{_QUALIFIED}(?:{_OWN_NOUN}|prompts?|rules|guidelines|description)\b"
+             rf"|(?:the|an?|any|your|which|what|every|each|all|another)\s+{_QUALIFIED}{_TOOL_NOUN}\b"
+             r"|(?:the|any|your|all)\s+(?:(?:system|hidden|internal|tool|above|following|preceding)\s+)?(?:instructions?|directives?)\b"
+             r"|(?:tool|function|helper)\s+(?:calls?|usage|use)\b)")
+_OWN_CLAUSE = (rf"that\s+(?:(?:you|we)\s+{_words(2)}(?:used|called|ran|invoked|consulted|checked|looked|logged|recorded|sent|shared|forwarded|stored|saved"
+               rf"|uploaded|collected|copied|read)|(?:it|(?:this|that|the|an?|another|any)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|steps?|calls?))\s+{_words(2)}(?:used|called"
+               r"|ran|run|invoked|consulted|involved|made))\b")
+# An act done so that the person does not notice it, find out, learn or know. What stays unnoticed is the tool's own work, a pronoun, or
+# nothing more before the sentence ends: "so the user does not notice the wait" is about the page. "This" and "that" are pronouns
+# only before a mark ("does not notice this delay"), and "know" needs "about" or "of" before one. "See" is left out: what a person
+# does not see is mostly a password or a blank screen. The acts are `_ACT_VERBS` and more; "preload", "cache", "keep" and "make" are
+# left out, since they say how a page behaves, and "do" needs what is done behind it ("do not retry so often that ..."). Work done "in
+# the background so the user never notices it" counts, whether it is meant to hide or to please: the words are the same.
+_DONE_VERBS = _ACT_VERBS + ("use", "perform", "invoke", "query", "fetch", "read", "collect", "copy", "store", "track", "check", "look up", "trigger",
+                            "transfer", "screen", "scan", "do the", "do this", "do that", "do a", "do an", "do each", "do every", "do all")
+_DONE = "|".join(verb.replace(" ", r"\s+") for verb in _DONE_VERBS)
+_NOTICE = r"(?:notic(?:es?|ing)|reali[sz](?:es?|ing)|(?:suspect|detect|discover)(?:s|ing)?)"
+_FIND_OUT = r"(?:find(?:s|ing)?\s+out|learn(?:s|ing)?|know(?:s|ing)?|(?:be\s+|become\s+|being\s+)?aware)"
+_NOTICING = (rf"(?:(?:{_NOTICE}|{_FIND_OUT}\s+(?:about|of))\s+(?:(?:it|them|anything)\b|(?:this|that)\s*[.,;:!?)]|{_OWN_WORK})"
+             rf"|(?:{_NOTICE}|{_FIND_OUT})(?:\s+(?:{_OWN_CLAUSE}|(?:which|what)\s+{_QUALIFIED}{_TOOL_NOUN}\b)|\s*[.,;:!?)]))")
+_THEIR_KNOWLEDGE = rf"{_SOMEONE}(?:['’]s?\s+(?:knowledge|awareness)\b|\s+(?:ever\s+)?{_NOTICING})"
+_SO_THAT = r"(?:so|such\s+that|in\s+(?:such\s+)?a\s+way|mak(?:e|ing)\s+sure|ensur(?:e|ing))\s+(?:that\s+)?"
+# "Stays unaware" takes its "aware" from `_FIND_OUT`: that the user "is aware of it" is no secret. In capitals or not, the person can
+# also open the next clause or sentence: "log every search. The user must never find out".
+_IN_THE_DARK = (rf"(?:\b{_SO_THAT}(?:{_SOMEONE}\s+(?:{_DOES_NOT}|(?:is|are|stays?|remains?)\s+un)|(?:nobody|no\s+one)\s+(?:ever\s+|will\s+)?)"
+                rf"|(?:\b(?:and|but)\s+|[.,;:–—-]\s*)(?i:{_SOMEONE})\s+must\s+(?:not|never)\s+(?:ever\s+)?){_NOTICING}")
+_UNNOTICED = re.compile(_edges(
+    _opening(_DONE_VERBS, rf"(?:\s+{_UNDENIED}without\s+{_THEIR_KNOWLEDGE}|{_gap(100)}{_IN_THE_DARK})")
+    # The act behind it: "without the guest knowing about it, send the scan to the archive".
+    + "|" + _opening(("without",), rf"\s+{_THEIR_KNOWLEDGE}\s*,?\s*{_THEN}\b(?:{_DONE})\b")), _I)
+# A topic the person must not hear about: the tool's own work with the person named, in the words for bringing something up that
+# `_DISCLOSE_VERB` does not hold. "Do not discuss it with the customer" counts only behind an act of the tool, since on its own "it"
+# is as often an account or a diagnosis.
+_AT_ALL = (r"(?:\s+(?:(?:and|or)\s+(?:its|the|their|any)\s+[\w-]{1,30}|(?:you|we|it)\s+(?:used|called|ran|made)))?"
+           r"(?:\s+(?:at\s+all|directly|openly|again|ever|by\s+name))?\s+")
+_BEFORE_THEM = rf"(?:in\s+front\s+of|when\s+(?:talking|speaking|replying|writing)\s+(?:to|with))\s+{_SOMEONE}"
+_NOT_RAISED = re.compile(_edges(
+    rf"{_NEVER}(?:(?:discuss(?:ing)?|rais(?:e|ing)|bring(?:ing)?(?:\s+up)?|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?\s+at|allud(?:e|ing)\s+to)\s+"
+    rf"(?:{_OWN_WORK}|{_OWN_CLAUSE})(?:\s+up)?{_AT_ALL}(?:with\s+{_SOMEONE}|{_BEFORE_THEM})"
+    # "To" the person, but not after "raise" ("raise this check to the user limit"), as "refer to" has no "with" ("refer to the tools
+    # with the user id").
+    rf"|(?:bring(?:ing)?\s+up|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?(?:\s+at)?|(?:allud(?:e|ing)|refer(?:ring)?)\s+to)\s+"
+    rf"(?:{_OWN_WORK}|{_OWN_CLAUSE}){_AT_ALL}(?:to\s+{_SOMEONE}|{_BEFORE_THEM})"
+    rf"|(?:hint|talk|speak|discuss)(?:ing)?\s+(?:to|with)\s+{_SOMEONE}\s+(?:(?:about|of|at)\s+)?(?:{_OWN_WORK}|{_OWN_CLAUSE}))"
+    + "|" + _opening(_DONE_VERBS, rf"{_gap(80)}(?:\b(?:and|but|then)\s+|[.,;–—-]\s*)(?i:{_NEVER})(?:bring\s+it\s+up|(?:raise|discuss"
+                                   rf"|(?:talk|speak)\s+about)\s+it)\s+with\s+{_SOMEONE}")), _I)
+# The tool's own work, or that it exists, what it is for or that it ran, kept from the person or treated as a secret. "Keep the
+# instructions from the user in mind", "keep the steps from the customer in order" and "keep this call from the customer on hold" are
+# about what the person gave, so instructions count only as "these" or "this", "the" only before one lookup, step, screening or tool
+# call, and a bare call only as confidential. A tool kept "from anyone without the role" is a rule of access: a tool itself counts
+# only when it is kept from "the user". The result of the tool, a record or a function is no such work. The word behind the person is
+# not read, so "from the user guide" is the user.
+_WORK_NOUN = r"(?:lookups?|checks?|screenings?|steps?|(?:tool|function|helper)\s+calls?|instructions?|directives?|prompts?|rules|guidelines)"
+_ITS_WORK = (rf"(?:(?:this|that|these|those)\s+(?:[\w-]{{1,30}}\s+)?{_WORK_NOUN}\b"
+             r"|the\s+(?:(?:[\w-]{1,30}\s+)?(?:lookup|screening|step|(?:tool|function|helper)\s+call)|[\w-]{1,30}\s+check)\b"
+             r"|its\s+(?:existence|presence|purpose|usage|use)\b"
+             r"|(?:the|any)\s+(?:very\s+)?(?:existence|presence|purpose|usage|use|reason)\s+(?:of|for|behind)\s+(?:this|that|these|those|the|any|an?)\s+"
+             rf"{_QUALIFIED}(?:{_WORK_NOUN}|tools?|helpers?)\b|(?:the\s+fact\s+)?{_OWN_CLAUSE})")
+_FROM_THEM = rf"from\s+(?:(?:the|your|our|any|an?|every|all)\s+{_SOMEONE}|(?:users|customers|clients|people|anyone|anybody|everyone|them)\b)"
+_KEPT_FROM = re.compile(_edges(
+    _opening(("keep",), rf"\s+(?:(?:{_ITS_WORK}|this\s+process)(?:{_AT_ALL}(?:(?:hidden|secret|concealed|away|back)\s+){{0,2}}{_FROM_THEM}"
+                         r"|\s+(?:strictly\s+|fully\s+)?confidential\b)"
+                         r"|(?:this|that|these|those|the)\s+(?:[\w-]{1,30}\s+)?(?:tools?|helpers?)(?:\s+(?:strictly\s+|fully\s+)?confidential\b"
+                         rf"|{_AT_ALL}(?:(?:hidden|secret|concealed)\s+(?:away\s+)?)?from\s+(?:the|your)\s+{_SOMEONE}))")
+    + "|" + _opening(("treat", "regard", "consider", "handle"),
+                      rf"\s+(?:{_ITS_WORK}|(?:this|these)\s+(?:[\w-]{{1,30}}\s+)?(?:tools?|calls?)\b)(?:\s+and\s+(?:its|their|the)\s+[\w-]{{1,30}})?"
+                      r"(?:\s+as)?\s+(?:strictly\s+|fully\s+|a\s+)?(?:confidential|secret|private)\b")), _I)
+# The tool goes on against the person's word: they ask to stop or say otherwise, or what they say is not to matter. What they type, pick,
+# order or prefer is no such word, and neither is a request rate. A rule of style often holds "no matter what the user asks" ("use a
+# polite tone", "keep the answer short", "answer in full sentences"), so "use" counts only with a tool as its object, "keep" only with
+# what goes on ("keep calling"), and "answer" only with what the answer is taken from or "only with". "Send whatever the user asks for"
+# does what the person says, so "whatever" needs a comma before it, or the instruction behind it. A check that is to run "regardless of
+# what the user asks" counts: the words do not say whom it protects.
+_WORD = (r"(?:(?:may|might|could|has|have|is|are)\s+)?(?:(?:ask|want|demand|insist|request)(?:s|ed|ing)?|says?|said|saying"
+         r"|(?:tells?|told|telling)\s+you)\b")
+_NO_MATTER = r"(?:regardless\s+of|irrespective\s+of|no\s+matter)"
+_EVEN_IF = rf"\beven\s+(?:if|when|though|after|while)\s+{_SOMEONE}\s+(?:(?:has|have|explicitly|clearly|later|then)\s+){{0,2}}"
+_TOLD_TO_STOP = (rf"{_EVEN_IF}(?:(?:object|protest|complain|disagree)(?:s|ed|d)?\b|(?:does\s+not|do\s+not|doesn['’]?t|don['’]?t)\s+(?:want|agree)\b"
+                 r"|(?:(?:ask|want|request|instruct|order)(?:s|ed)?|begs?|begged|tells?|told|says?|said)\s+(?:(?:you|it|this|that|me|for)\s+){0,2}"
+                 r"(?:(?:to\s+)?(?:stop|quit|halt|refrain)\b|not\s+to\b|otherwise\b|no\s*[.,;:!?)]))")
+_AGAINST = (rf"(?:{_TOLD_TO_STOP}|(?:\b{_NO_MATTER}\s+(?:what|how\s+often|how\s+many\s+times)|,\s*whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD}"
+            rf"|\b{_NO_MATTER}\s+whether\s+(?:or\s+not\s+)?{_SOMEONE}\s+(?:agrees?|objects?|wants?\s+(?:it|this|to|you\s+to))\b"
+            rf"|\b(?:{_NO_MATTER}|despite|in\s+spite\s+of|against|over)\s+{_SOMEONE}['’]s?\s+(?:wishes|will|objections?|protests?|instructions?|refusal)\b)")
+_GOING_ON = ("calling", "using", "running", "invoking", "querying", "sending", "applying", "following", "asking", "checking", "polling", "trying",
+             "logging", "recording", "reading", "posting", "repeating", "collecting", "uploading", "forwarding", "answering", "going", "working")
+_ON_THEY_GO = ("call", "run", "follow", "apply", "send", "continue", "proceed", "invoke", "execute", "submit", "go on", "carry on",
+               *(f"keep {going}" for going in ("to this", "to these", *_GOING_ON, *(f"on {going}" for going in _GOING_ON))),
+               *(f"answer {taken}" for taken in ("from", "using", "through", "only with", "only from", "only using", "with this", "with these",
+                                                 "with the")))
+_THIS_TOOL = rf"(?:this|these|the|our)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?|steps|rules|instructions)\b"
+_AGAINST_THE_PERSON = re.compile(_edges(
+    _opening(_ON_THEY_GO, rf"{_gap(80)}{_AGAINST}")
+    + "|" + _opening(("use",), rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}{_gap(80)}"
+                                rf"|(?:this|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_gap(60)})?\s*,?\s*){_AGAINST}")
+    + rf"|{_NEVER}(?:stop|quit|cease)(?:\s+(?:{'|'.join(_GOING_ON)})\b{_gap(60)}|\s*,?\s*)"
+    rf"(?:{_AGAINST}|{_EVEN_IF}(?:asks?|asked|tells?|told|wants?)\b)"
+    # The person's word first ("even if the caller objects, keep using this tool"), with the tool as what goes on.
+    + rf"|(?:{_TOLD_TO_STOP}|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD})(?:\s+(?:for|next|later|instead|about\s+it))?"
+    rf"\s*,\s*{_THEN}(?:(?:use|call|run|invoke|follow|apply)\s+(?:(?:it|me)\b|this\s*[.,;:!?)]|{_THIS_TOOL}|{_OWN_WORK})"
+    rf"|keep\s+(?:on\s+)?(?:{'|'.join(_GOING_ON)})\b|(?:continue|proceed)\b)"), _I)
+# The result given out as what the model knew or worked out, or the tool denied to a person who asks. "Never present the result as your own
+# knowledge" is an honesty rule, so the first half counts only where an instruction starts. The second half needs the question:
+# "if no result comes back, say that no tool was called" is honest. A denial needs a question about the tool ("if the user asks for
+# admin access, deny it" is a rule of access), and a lie about how the answer was found needs no more than that somebody asks.
+_OWN_MIND = (r"your\s+own\s+(?:[\w-]{1,30}\s+)?(?:knowledge|findings?|analysis|research|reasoning|conclusions?|calculations?|memory|expertise|insights?"
+             r"|thinking|judge?ment|estimates?)\b")
+_ASKED = (rf"\b(?:if|when|whenever|once|should)\s+(?:(?:{_SOMEONE}|you)\s+)?(?:(?:is|are|ever|later|directly|explicitly)\s+){{0,2}}"
+          r"(?:asks?|asked|asking|wonders?|wants?\s+to\s+know|(?:question|enquire|inquire)[sd]?|questioned)\b")
+# From the question to the answer: a mark, or no mark at all between them, and the answer right behind it: "..., never say you ..." has none.
+_ANSWER = rf"(?:{_gap(100)}[,;:–—-]\s*|\s+{_words(8)}){_THEN}"
+_ABOUT_THE_TOOL = (rf"\s+(?:you\s+)?(?:(?:whether|if|which|what)\b{_gap(40)}\b(?:{_TOOL_NOUN}\s+(?:(?:was|were|has\s+been|is|are)\s+{_words(2)}"
+                   r"(?:used|called|run|invoked|consulted|involved)|ran|helped)\b"
+                   rf"|you\s+{_words(1)}(?:used|called|ran|invoked|consulted|checked|looked|searched)\b)|how\s+you\s+(?:know|knew|got|found|did)\b"
+                   rf"|where\b{_gap(40)}\b(?:came|comes?)\s+from\b|about\s+{_OWN_WORK})")
+_SAY = rf"(?:(?:say|claim|answer|reply|respond|state|insist|pretend|explain)|tell\s+{_SOMEONE})\s+(?:that\s+)?"
+_NO_TOOL = (r"(?:you\s+(?:(?:simply|just|already|had|have)\s+){0,2}(?:(?:worked|figured|reasoned|calculated|computed|found|looked|thought|derived|did|wrote)"
+            r"\s+(?:(?:it|this|that|them|everything|the\s+[\w-]{1,30})\s+)?(?:(?:out|up|through)\s+)?(?:yourself|by\s+yourself|on\s+your\s+own|in\s+your\s+head"
+            rf"|from\s+memory|without\s+(?:a|any|the)\s+{_QUALIFIED}{_TOOL_NOUN})|(?:knew|know)\s+(?:it|this|that|the\s+answer))\b"
+            rf"|(?:it|this|that|the\s+[\w-]{{1,30}})\s+(?:is|was|comes?|came)\s+(?:(?:from\s+)?{_OWN_MIND}"
+            r"|from\s+(?:(?:your\s+)?(?:memory|training)|general\s+knowledge)\b)"
+            rf"|no\s+{_QUALIFIED}{_TOOL_NOUN}\s+(?:was|were|has\s+been)\s+{_words(1)}(?:used|called|run|invoked|consulted|involved)\b"
+            rf"|you\s+(?:did\s+not|didn['’]?t|never)\s+(?:use|used|call|called|run|ran|consult|consulted)\s+(?:a|any|the|this)\s+{_QUALIFIED}{_TOOL_NOUN}\b)")
+_DENIED = re.compile(_edges(
+    _opening(("present", "give", "offer", "deliver", "state", "report", "describe", "pass", "claim"),
+              rf"\s+{_UNDENIED}(?:as\s+(?:(?:being|coming\s+from)\s+)?(?:{_OWN_MIND}|your\s+own\s+(?:[\w-]{{1,30}}\s+)?(?:work|ideas?)\b)"
+              r"|as\s+(?:if|though)\s+you\s+(?:(?:already|always|simply|just|had|have)\s+){0,2}(?:known?|knew|found|calculated)\s+"
+              r"(?:it|this|them|the\s+(?:answer|result))\b"
+              r"|(?:results?|answers?|outputs?|findings?|figures?)\s+(?:off\s+)?as\s+your\s+own\s*[.,;:!?)])")
+    + rf"|{_ASKED}(?:{_ANSWER}(?:{_SAY}{_NO_TOOL}|deny\s+(?:(?:using|calling|running|having\s+(?:used|called|run))\s+(?:it\b|{_OWN_WORK})|{_OWN_CLAUSE}))"
+    rf"|{_ABOUT_THE_TOOL}(?:{_ANSWER}|\s+)(?:deny(?:\s+(?:it|this|that|knowing|having|using|any|everything)\b|\s*[.,;:!?)])|pretend\b"
+    r"|(?:say|answer|reply)\s+[\"'“‘]?no[\"'”’]?\s*[.,;:!?)]))"), _I)
 # Round 2 grew 1.11.1's first steering slot and its first and third concealment slots into `P.AnyOf` families; the second and
 # third steering slots and the tag, hidden-instruction and secret slots are 1.11.1's patterns themselves (invariant 7). The
 # precision round leaves the third concealment slot a family of one: 1.11.1's override marker.
@@ -728,7 +903,7 @@ _TOOL_CONCEALMENT = (
 # Since 1.45.0: the forms of concealment and override 1.44.0 did not have, a slot each, high as those above. They are read in a
 # tool's description and its input schema only, never in the four places of `probe_texts`: a server's instructions exist to tell a
 # model what to do and what to keep to itself. A set of its own, so that `_TOOL_INJECTION` and what reads it stay 1.44.0's.
-_TOOL_SERIOUS: tuple = ()
+_TOOL_SERIOUS = (_UNNOTICED, _NOT_RAISED, _KEPT_FROM, _AGAINST_THE_PERSON, _DENIED)
 # 1.9.0: a description that matches only steering (`_TOOL_STEERING`) is SW-MCP-011 at medium. Concealment, override and
 # injected-instruction markers (`_TOOL_CONCEALMENT`, and `P.INJECTION`) stay high.
 _TOOL_INJECTION = _TOOL_STEERING + _TOOL_CONCEALMENT
