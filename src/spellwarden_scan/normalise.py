@@ -2,16 +2,19 @@
 line, linear in its length; no I/O. A fold step changes a line in place and never adds or removes a line break (`fold`); the
 decode step reads extra text out of a line (`payloads`). `scan_skill_package` reads the rules of `RULES` through these steps
 and keeps a finding only where the text as written has none; the original line stays what a finding quotes (`EVIDENCE_PREFIX`).
+Beside them, `split_joins` gives a whole text a view in which joined words stand apart, with the way back to the words as written.
 Unicode folding follows the interpreter's Unicode version."""
 from __future__ import annotations
 
 import base64
 import binascii
+import bisect
 import functools
 import html
 import re
 import unicodedata
 from collections.abc import Callable, Collection
+from dataclasses import dataclass, field
 
 FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "replacement", "spaces")
 DECODE_STEPS = ("base64",)
@@ -61,6 +64,148 @@ def decode_tags(text: str) -> str | None:
     if _TAG_CHARACTER.search(text) is None:
         return None
     return visible(text.translate(_TAG_DECODE))
+
+
+# --- joined words ----------------------------------------------------------------------------------------------------------
+
+# Since 1.45.0 (SW-MCP-011): a phrase whose words are joined by an invisible character (`ignore\u200ball`), by a capital letter
+# (`ignoreAll`) or by one mark (`ignore_all`) is as easy for a model to read as with spaces, and no pattern built on words finds
+# it. `split_joins` gives the text a second view in which those words stand apart, one name of `JOIN_KINDS` for each way to join.
+JOIN_KINDS: tuple[str, ...] = ("invisible", "capital", "punctuation")
+JOINED_WORDS = "Read with its joined words apart: "
+
+# The tag characters that stand for a character: `_TAG_DECODE` without the two it removes.
+_TAG_TEXT = {code: letter for code, letter in _TAG_DECODE.items() if letter is not None}
+
+# The joins are looked for in the shape of a text (`_shape`), where these stand for the characters outside ASCII: a letter without
+# case, a lower-case and an upper-case character that is no letter (U+24D0, U+24B6), and everything else.
+_CASELESS, _LOWER_SIGN, _UPPER_SIGN, _OTHER = "\x80", "\x81", "\x82", "\x83"
+_CAPITAL_JOIN = re.compile(f"[a-z{_LOWER_SIGN}](?=[A-Z{_UPPER_SIGN}])")
+# a look-behind, so that the marks of `a-b-c`, which share the letter between them, are all found
+_MARK_JOIN = re.compile(f"(?<=[A-Za-z{_CASELESS}])[-_./+](?=[A-Za-z{_CASELESS}])")
+
+
+def tag_text(text: str) -> str | None:
+    """`text` with each tag character U+E0020 to U+E007E read as the ASCII character it stands for and nothing removed, so that
+    `split_joins` still sees where an invisible character stood; None where `decode_tags` gives None. `decode_tags(text)` is
+    `visible(tag_text(text))`."""
+    if _TAG_CHARACTER.search(text) is None:
+        return None
+    return text.translate(_TAG_TEXT)
+
+
+@dataclass(frozen=True, slots=True)
+class Joined:
+    """Two views of a text and the way back between them (`split_joins`). `first` is the text as a person sees it, `second` the
+    same with its joined words apart, and `lowered` is `second` with the capitals that joined two words in lower case. `lowered`
+    has the positions of `second`."""
+
+    first: str
+    second: str
+    lowered: str
+    # where `second` holds a space that `first` has no character for, in order; the space in place of a mark is not one of them
+    _inserted: tuple[int, ...] = field(default=(), repr=False)
+
+    def written(self, start: int, end: int) -> str:
+        """The part of `first` that `second[start:end]` was made from; a space put in at either end of the span stands for
+        nothing."""
+        start, end, _ = slice(start, end).indices(len(self.second))
+        # two such spaces never stand side by side: there is a word between them
+        if start < end and self._put_in(start):
+            start += 1
+        if start < end and self._put_in(end - 1):
+            end -= 1
+        return self.first[self._place(start):self._place(end)] if start < end else ""
+
+    def _place(self, position: int) -> int:
+        return position - bisect.bisect_left(self._inserted, position)
+
+    def _put_in(self, position: int) -> bool:
+        return self.second[position] == " " and self.first[self._place(position)] != " "
+
+
+def _shape(text: str) -> str:
+    """`text`, as long as it is, with a stand-in for each character outside ASCII that says what `_CAPITAL_JOIN` and `_MARK_JOIN`
+    ask of it: one lookup for each distinct character, not one for each character."""
+    if text.isascii():
+        return text
+    stand_ins = {}
+    for char in set(text):
+        if char.isascii():
+            continue
+        letter = char.isalpha()
+        if char.islower():
+            stand_in = "a" if letter else _LOWER_SIGN
+        elif char.isupper():
+            stand_in = "A" if letter else _UPPER_SIGN
+        else:
+            stand_in = _CASELESS if letter else _OTHER
+        stand_ins[ord(char)] = stand_in
+    return text.translate(stand_ins)
+
+
+def _hidden_joins(text: str, seen: str, first: str) -> set[int]:
+    """The positions in `first` between two characters that stood apart in `text` with nothing but invisible characters between
+    them. `seen` is `visible(text)`, `first` the same with its white space collapsed."""
+    if len(seen) == len(text):
+        return set()
+    # `visible` removes a character wherever it stands or nowhere, so what it removed is what `seen` no longer holds
+    removed = {ord(char): " " for char in set(text) - set(seen)}
+    joins = set()
+    at = 0
+    for word in text.translate(removed).split():  # the words of `first`, cut where an invisible character stood
+        at += len(word)
+        if first[at:at + 1] == " ":
+            at += 1
+        elif at < len(first):
+            joins.add(at)
+    return joins
+
+
+def _with_a_small_letter(piece: str, after: str) -> str:
+    """`piece` with its first letter in lower case, unless `after`, the character that follows it in the first view, is a capital
+    too or the lower-case form is not one character."""
+    small = piece[0].lower()
+    return piece if after.isupper() or len(small) != 1 else small + piece[1:]
+
+
+def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
+    """The two views of `text`. In `second` a space stands, for each kind of `kinds`:
+
+    - `invisible`: where `visible` removed a character, or a run of them;
+    - `capital`: between a lower-case letter and the upper-case letter that follows it;
+    - `punctuation`: in place of one `_`, `-`, `.`, `/` or `+` between two letters (`a__b`, `a_1` and `v1.2` stay).
+
+    Capitals and marks are judged in `first`, where the invisible characters are gone and white space is collapsed, so no kind
+    depends on another and an invisible character protects neither a mark nor a capital. Two causes at one place give one space.
+    In `lowered` each capital the kind `capital` split before is in lower case, except where another capital follows it (`useUSB`)
+    or its lower-case form is longer than one character (U+0130). Linear in the length of `text`. Raises ValueError for a kind
+    that is not in `JOIN_KINDS`."""
+    unknown = sorted(set(kinds).difference(JOIN_KINDS))
+    if unknown:
+        raise ValueError(f"not a kind of join: {', '.join(map(repr, unknown))}")
+    seen = visible(text)
+    first = " ".join(seen.split())
+    shape = _shape(first)
+    capitals = {match.end() for match in _CAPITAL_JOIN.finditer(shape)} if "capital" in kinds else set()
+    marks = {match.start() for match in _MARK_JOIN.finditer(shape)} if "punctuation" in kinds else set()
+    apart = capitals | (_hidden_joins(text, seen, first) if "invisible" in kinds else set())
+    if not apart and not marks:
+        return Joined(first, first, first)
+    # an invisible character beside a mark: the space in place of the mark stands there already
+    apart.difference_update(marks, [mark + 1 for mark in marks])
+    second: list[str] = []  # the pieces of `first` between the added spaces; none is empty
+    lowered: list[str] = []
+    inserted: list[int] = []
+    start = 0
+    for cut in [*sorted(apart | marks), len(first)]:
+        piece = first[start:cut]
+        second.append(piece)
+        lowered.append(_with_a_small_letter(piece, first[start + 1:start + 2]) if start in capitals else piece)
+        if cut in apart:
+            inserted.append(cut + len(inserted))
+        start = cut + 1 if cut in marks else cut
+    return Joined(first, " ".join(second), " ".join(lowered), tuple(inserted))
 
 
 # --- the fold steps --------------------------------------------------------------------------------------------------------
