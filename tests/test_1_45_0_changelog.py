@@ -34,12 +34,18 @@ def test_the_changelog_has_the_1_45_0_section_first_and_says_what_changed():
                    "`attestations_inside_content`", "never replaces what it finds in `DIR`",
                    "saves nothing when `DIR` is a symbolic link or is reached through one in the checkout", "It needs connected mode: a run with no credential ends with `connected_config` and exit 2",
                    "a pull or merge request from a fork or by Dependabot, and a run that fell back to free mode, scan as before",
-                   "`spellwarden scan --s` no longer abbreviates `--staged`", "Write `--staged`", "`--st` still works",
                    "`SW_ATTEST`", "`SW_SAVE_ATTESTATIONS`", "`spellwarden-scan.intoto.json`",
                    "`archive_not_read`", "the JSON report, the terminal, Markdown and HTML, `scan --user` and the scan statement",
                    "never an error, a finding or an exit code", "`archive_not_opened`"):
         assert needle in added, needle
+    changed = part("Changed")
+    for needle in ("`spellwarden scan --s` no longer abbreviates `--staged`", "Write `--staged`", "`--st` still works",
+                   "removes the file that was at `FILE`", "`attestation_file_removed`"):
+        assert needle in changed, needle
     fixed = part("Fixed")
+    for needle in ("could be made to pass without reading anything", "`No agent content found`", "with every version of git",
+                   "A scan of the whole repository, the default, always read them", "The names are now cleared first"):
+        assert needle in fixed, needle
     for needle in ("`spellwarden verify` on a skill's own folder", "answered `missing`", "now answers `changed`",
                    "Both answers are exit 3", "no answer becomes a pass"):
         assert needle in fixed, needle
@@ -47,10 +53,12 @@ def test_the_changelog_has_the_1_45_0_section_first_and_says_what_changed():
         assert needle in fixed, needle
 
 
-def test_the_entry_promises_no_rule_change_and_names_the_three_exceptions():
+def test_the_entry_promises_no_rule_change_and_names_each_exception():
     opening = flat(entry().split("\n### ", 1)[0])
     for needle in ("No rule changes: the rules version stays 2026.12.20", "70+ rules",
-                   "No existing output or exit code changes for a run that uses none of the new options, with three exceptions",
+                   "No existing output or exit code changes for a run that uses none of the new options, with these exceptions",
+                   "Update if you scan a folder below the top of a repository", "`--s` is no longer short for `--staged`",
+                   "removes an earlier file at its output path",
                    "`archive_not_read`", "`spellwarden verify` on a skill's own folder",
                    "is itself a local plugin names the digest of that plugin's files"):
         assert needle in opening, needle

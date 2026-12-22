@@ -115,7 +115,7 @@ def test_the_archive_notice_is_explained_where_the_reader_looks():
         "unpack the archive to have its content scanned")
     assert limit.count(". ") == 0 and limit.endswith(".")  # one sentence
     has(paragraph("Since 1.45.0", SCHEMAS), "`attestations_inside_content`", "refuses a report that holds it",
-        "`archive_not_read`", "`attestation_not_available`", "`attestations_not_saved`", "prints what 1.44.0 printed")
+        "`archive_not_read`", "`attestation_not_available`", "`attestations_not_saved`", "is in the CHANGELOG, first a fix for scans of a folder below the top of a repository")
 
 
 def test_the_section_says_how_the_ci_formats_are_written_and_when_not():
@@ -129,7 +129,7 @@ def test_the_two_ci_flows_are_the_specs_commands():
     assert f"```sh{GITHUB_COMMANDS}```" in GITHUB
     assert f"```sh{GITLAB_COMMANDS}```" in GITLAB
     has(GITHUB, "`attest: true`", "from its 1.45.0 release", "`id-token: write`", "`attestations: write`",
-        "`artifact-metadata: write`", "only on `push`, `schedule` and `workflow_dispatch` of the default branch",
+        "holding no file that differs from it", "only on `push`, `schedule` and `workflow_dispatch` of the default branch",
         "with the checkout at the commit of the event", "`scan-incomplete/v1`",
         "`--source-ref` with the default branch is what refuses a statement made over a pull request's content",
         "checks the signature and the type and nothing in the statement", "at most 30 attestations", "`--limit`")
