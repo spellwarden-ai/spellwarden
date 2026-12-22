@@ -129,6 +129,27 @@ def work_tree_top(root: str) -> str | None:
         current = parent
 
 
+GIT_LAYOUT = "a folder at or above the scanned one, inside the repository, is laid out like a git repository of its own"
+
+
+def git_layout(root: str) -> bool:
+    """1.45.0: whether git, started in `root`, would take a folder of the checkout for its repository. git looks for `.git` at
+    each directory on the way up, and also takes a directory that itself holds `HEAD`, `objects` and `refs`. Unlike `.git`, those
+    can be committed: such a folder brings its own index, ignore rules and settings, so what git lists is what its author chose.
+    `safe.bareRepository` refuses it from git 2.38 on; this holds for every git. It asks for less than git does (`HEAD` and one of
+    the others): the answer only decides where git is started."""
+    current = os.path.realpath(root)
+    while not os.path.lexists(os.path.join(current, ".git")):
+        if os.path.lexists(os.path.join(current, "HEAD")) and any(
+                os.path.lexists(os.path.join(current, name)) for name in ("objects", "refs", "commondir", "config")):
+            return True
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
+    return False
+
+
 def find_git(platform: str = sys.platform) -> str | None:
     """The `git` of `PATH`, from its absolute directories only (1.36.0). `shutil.which` on Windows looks in the current directory
     first, and so does starting a bare `git`: a scan started inside a repository would run a `git.exe` the repository holds. An
@@ -432,6 +453,8 @@ def _git_command(executable: str, top: str, root: str, *args: str) -> list[str]:
 
 def _git(executable: str, top: str, root: str, *args: str, env: Mapping[str, str] | None = None,
          stdin: bytes | None = None) -> bytes:
+    if git_layout(root):
+        raise _GitFailed(GIT_LAYOUT)
     command = _git_command(executable, top, root, *args)
     feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
@@ -457,11 +480,19 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
                  skipped: list[str]) -> tuple[str, list[tuple[str, str | None]]]:
     """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
     index whatever happens to the untracked ones: git needs a tracked `.gitignore` to list those, and one of a partial clone it
-    may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them."""
-    prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
-    staged = _git(executable, top, root, "ls-files", "-z", "--stage", "--full-name", env=env)
+    may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them. In a folder
+    that git would take for a repository (`git_layout`) git is started at `top` instead, and asked for this folder only."""
+    only: tuple[str, ...] = ()
+    if git_layout(root):
+        inside = os.path.relpath(os.path.realpath(root), os.path.realpath(top)).replace(os.sep, "/")
+        if inside == ".." or inside.startswith("../") or os.path.isabs(inside):
+            raise _GitFailed(GIT_LAYOUT)
+        prefix, only, root = inside + "/", ("--", f":(top,literal){inside}"), top
+    else:
+        prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
+    staged = _git(executable, top, root, "ls-files", "-z", "--stage", "--full-name", *only, env=env)
     try:
-        others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", env=env)
+        others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", *only, env=env)
     except _GitFailed as exc:
         notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
                                                      "for them, files that git ignores included"))
