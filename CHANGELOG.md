@@ -15,7 +15,7 @@
 
 ### Fixed
 
-- `spellwarden verify` on a skill's own folder answered `missing` when the content differed from its signed statement, although the same command on the parent folder answered `changed`. It now answers `changed`: the folder is matched with a statement by the name in the skill's front matter or, when it has none, by the folder's own name. A local plugin's own folder is matched by its folder's name in the same way. Both are exit 3, and no answer becomes a pass, because `verified` still needs the digest.
+- `spellwarden verify` on a skill's own folder answered `missing` when the content differed from its signed statement, although the same command on the parent folder answered `changed`. It now answers `changed`: the folder is matched with a statement by the name in the skill's front matter or, when it has none, by the folder's own name. Both answers are exit 3, and no answer becomes a pass, because `verified` still needs the digest.
 
 ## 1.44.0 (2026-12-22)
 

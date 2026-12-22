@@ -312,8 +312,9 @@ class Identified:
     # 1.43.1: the accepted directory links the digest folds in (a skill's and those of the skills nested in it), relative to the
     # folder; the digest covers them, so a link is never a file beside the digest
     links: tuple[str, ...] = ()
-    # 1.45.0: a skill or a plugin folder that is the scan root itself (`.`): the name it has when the folder above it is given.
-    # Read by `verify_judge.judge` only, to tell a changed item from one without a statement; no output holds it
+    # 1.45.0: a skill that is the scan root itself (`.`): the name it has when the folder above it is given. Read by
+    # `verify_judge.judge` only, to tell a changed item from one without a statement; no output holds it. A plugin folder that is
+    # the scan root has none: its digest does not tell unchanged content from changed content
     alias: str | None = None
 
 
@@ -411,15 +412,14 @@ def _folded_links(found: Discovery, skill) -> tuple[str, ...]:
     return tuple(link for link, _target in skill_identity.package_inputs(found, skill)[3])
 
 
-def _own_name(root: str, skill: SkillPackage | None = None) -> str | None:
-    """The name of the item that is the scan root itself: the `name` of `skill`'s front matter, else (a plugin folder, or a front
-    matter without a name or one that cannot be read) the name of the folder `root`; None when neither leaves a visible one."""
+def _own_name(root: str, skill: SkillPackage) -> str | None:
+    """The name of the skill that is the scan root itself: the `name` of its front matter, else (a front matter without a name or
+    one that cannot be read) the name of the folder `root`; None when neither leaves a visible one."""
     names = [os.path.basename(root)]
-    if skill is not None:
-        try:
-            names.insert(0, metadata_of(skill.engine_files()).name or "")
-        except ValueError:  # past a limit (`FrontmatterLimit`), or a value YAML cannot build: it gives no name
-            pass
+    try:
+        names.insert(0, metadata_of(skill.engine_files()).name or "")
+    except ValueError:  # past a limit (`FrontmatterLimit`), or a value YAML cannot build: it gives no name
+        pass
     return next((name for name in (clean(name).strip()[:att.NAME_MAX] for name in names) if name), None)
 
 
@@ -466,8 +466,7 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
         lf = ident.package_preimage(flat, directory.path, nested, ()) if flat else None
         rows.append(Identified("plugin-dir", clean(f"plugin-dir:{directory.path}"), name, _digest(packaged[1]), packaged[0],
                                keys=(directory.path,), scope=(directory.path,), folder=directory.path, counted=counted,
-                               nested=tuple(nested), lf_digest=_digest(lf[1]) if lf else None,
-                               alias=_own_name(options.root) if directory.path == "." else None))
+                               nested=tuple(nested), lf_digest=_digest(lf[1]) if lf else None))
     cards = {card.path: card for card in found.agent_cards}
     for agent in agents:
         subject, where = ("agent-card:", agent.item.partition(":")[2])

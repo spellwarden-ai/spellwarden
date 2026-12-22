@@ -1,11 +1,10 @@
-"""`spellwarden verify` given the skill's (or the plugin's) own folder: the item is `.`, and it is connected with a statement by its
-own name, the `name` of its front matter or else the folder's, so a changed skill is `changed` as it is when the folder above is
-given. The digest alone still decides what is `verified`."""
+"""`spellwarden verify` given the skill's own folder: the item is `.`, and it is connected with a statement by its own name, the
+`name` of its front matter or else the folder's, so a changed skill is `changed` as it is when the folder above is given. The
+digest alone still decides what is `verified`. A local plugin's own folder has no second name."""
 from __future__ import annotations
 
 import dataclasses
 import json
-import shutil
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -174,18 +173,19 @@ def plugin_status(report: dict) -> list[tuple[str, str]]:
     return [(row["path"], row["status"]) for row in report["items"] if row["kind"] == "plugin-dir"]
 
 
-def test_a_plugin_folder_given_itself(tmp_path, make_repo, run_cli, key):
+def test_a_plugin_folder_given_itself_is_never_said_to_have_changed(tmp_path, make_repo, run_cli, key):
+    """The second name is a skill's only. A plugin folder that is the scan root is not told apart from a changed one by its
+    digest, so the answer stays `missing`, with unchanged content as with changed content."""
     repo = make_repo(tmp_path / "repo", PLUGIN)
     statement = hosted(scan_statement(run_cli, repo, tmp_path))
     assert "plugin-dir:kit" in [subject["name"] for subject in statement["subject"]]
     write_signed(tmp_path / "att", statement, key)
     keys = key_file(tmp_path, key)
-    write_tree(repo, {"kit/commands/go.md": "---\ndescription: Goes.\n---\n\nGo on.\n"})
-    assert plugin_status(verify(run_cli, repo, tmp_path / "att", keys)[1]) == [("kit", "changed")]
-    code, report = verify(run_cli, repo / "kit", tmp_path / "att", keys)
-    assert code == 3 and plugin_status(report) == [(".", "changed")]
-    shutil.copytree(repo / "kit", tmp_path / "gear")  # the folder's name is a plugin folder's name, not its manifest's
-    assert plugin_status(verify(run_cli, tmp_path / "gear", tmp_path / "att", keys)[1]) == [(".", "missing")]
+    for above, content in (("verified", {}), ("changed", {"kit/commands/go.md": "---\ndescription: Goes.\n---\n\nGo on.\n"})):
+        write_tree(repo, content)
+        assert plugin_status(verify(run_cli, repo, tmp_path / "att", keys)[1]) == [("kit", above)]
+        code, report = verify(run_cli, repo / "kit", tmp_path / "att", keys)
+        assert code == 3 and plugin_status(report) == [(".", "missing")]
 
 
 def test_the_statement_and_the_reports_of_a_root_skill_are_what_they_were(attested, tmp_path, make_repo, run_cli):
@@ -238,6 +238,8 @@ def test_only_the_given_folder_itself_has_a_second_name(tmp_path):
         ".mcp.json": json.dumps({"mcpServers": {"tools": {"url": "https://tools.example.com/mcp"}}})})
     assert {row.kind for row in rows} >= {"skill", "plugin-dir", "mcp-server"}
     assert {row.subject: row.alias for row in rows if row.alias is not None} == {"skill:.": "top"}
+    plugin = {path.removeprefix("kit/"): text for path, text in PLUGIN.items() if path.startswith("kit/")}
+    assert [(row.subject, row.alias) for row in identified_in(tmp_path / "kit", plugin)] == [("plugin-dir:.", None)]
 
 
 def test_merging_rows_keeps_the_second_name():

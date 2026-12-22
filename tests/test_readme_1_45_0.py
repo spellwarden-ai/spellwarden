@@ -225,7 +225,8 @@ def test_new_links_carry_the_campaign_tags_and_identifiers_do_not():
 def test_the_own_folder_rule_is_said():
     own = paragraph("Since 1.45.0 a skill's own folder", SIGNED)
     has(own, "the name in its front matter", "its folder's name when it has none", "`changed`",
-        "Only the digest makes it `verified`", "`missing`")
+        "Only the digest makes it `verified`", "`missing`",
+        "for skills only: to check a local plugin, give the folder that was scanned")
 
 
 def test_the_ci_section_and_the_wrappers_note_have_the_two_inputs():

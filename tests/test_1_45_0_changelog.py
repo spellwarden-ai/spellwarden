@@ -39,10 +39,10 @@ def test_the_changelog_has_the_1_45_0_section_first_and_says_what_changed():
                    "never an error, a finding or an exit code", "`archive_not_opened`"):
         assert needle in added, needle
     fixed = part("Fixed")
-    for needle in ("`spellwarden verify` on a skill's own folder", "answered `missing`", "now answers `changed`", "A local plugin's own folder",
-                   "Both are exit 3",
-                   "no answer becomes a pass"):
+    for needle in ("`spellwarden verify` on a skill's own folder", "answered `missing`", "now answers `changed`",
+                   "Both answers are exit 3", "no answer becomes a pass"):
         assert needle in fixed, needle
+    assert "plugin" not in fixed  # a plugin's own folder is answered as before
 
 
 def test_the_entry_promises_no_rule_change_and_names_the_two_exceptions():
