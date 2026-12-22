@@ -4,6 +4,7 @@ reaches the scan as the text of one directory, whatever it holds."""
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 from attestation_support import schema_problems
@@ -14,6 +15,7 @@ from spellwarden_scan import attestation as att
 from spellwarden_cli import ci, main
 
 NAME = "spellwarden-scan.intoto.json"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 PAIR = ["--format", "attestation", "--output", NAME]
 MAIN = {**PUSH, "CI_COMMIT_BRANCH": "main", "CI_DEFAULT_BRANCH": "main"}
 ON = {**VALID, "SW_TELEMETRY": "false", "SW_ATTEST": "true"}
@@ -44,7 +46,8 @@ PLAIN = json.dumps({"mcpServers": {"plain": {"url": "http://mcp.example.com/mcp"
 ])
 def test_the_statement_is_written_exactly_where_the_attest_job_runs(changes, written, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    env = {name: value for name, value in {**ON, **MAIN, **changes}.items() if value is not None}
+    monkeypatch.setattr(ci, "git_head_of", lambda *_args, **_kwargs: COMMIT)
+    env = {name: value for name, value in {**ON, **MAIN, "CI_COMMIT_SHA": COMMIT, **changes}.items() if value is not None}
     assert ci.gitlab_attests(env) is written
     seen = _scans(monkeypatch)
     assert ci.run_gitlab(env) == 0
@@ -170,9 +173,28 @@ def test_a_statement_name_that_cannot_be_removed_stops_the_job_only_when_the_inp
 
 
 def _in_pipeline(monkeypatch, env: dict) -> dict:
+    """`env` in the process too, at the commit of the checkout, as GitLab sets it."""
+    env = {"CI_COMMIT_SHA": ci.git_head_of(".", env=os.environ), **env}
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     return env
+
+
+@pytest.mark.parametrize("sha", ["0" * 40, "", "main", "HEAD"])
+def test_a_job_whose_checkout_is_not_at_the_commit_of_the_pipeline_writes_no_statement(sha, tmp_path, monkeypatch, make_repo, capsys):
+    """Whoever starts a pipeline with variables can set `CI_COMMIT_SHA`."""
+    repo = make_repo(tmp_path / "project", {".mcp.json": PLAIN, "skills/deploy/SKILL.md": SKILL, NAME: "PLANTED"})
+    monkeypatch.chdir(repo)
+    assert ci.run_gitlab(_in_pipeline(monkeypatch, {**ON, **MAIN, "CI_COMMIT_SHA": sha})) == 1
+    assert not (repo / NAME).exists() and (repo / "spellwarden.json").is_file()
+    assert "attestation_other_commit" in capsys.readouterr().err
+
+
+def test_a_checkout_whose_commit_git_cannot_tell_writes_no_statement(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    seen = _scans(monkeypatch)
+    assert ci.run_gitlab({**ON, **MAIN, "CI_COMMIT_SHA": COMMIT}) == 0
+    assert NAME not in seen[0][0] and "spellwarden.json" in seen[0][0]
 
 
 def test_a_job_writes_the_statement_and_exits_with_the_scan_code(tmp_path, monkeypatch, make_repo):

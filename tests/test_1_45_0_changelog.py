@@ -43,7 +43,7 @@ def test_the_changelog_has_the_1_45_0_section_first_and_says_what_changed():
                    "removes the file that was at `FILE`", "`attestation_file_removed`"):
         assert needle in changed, needle
     fixed = part("Fixed")
-    for needle in ("could be made to pass without reading anything", "`No agent content found`", "with every version of git",
+    for needle in ("could be made to pass without reading anything", "`No agent content found`", "without relying on the version of git",
                    "A scan of the whole repository, the default, always read them", "The names are now cleared first"):
         assert needle in fixed, needle
     for needle in ("`spellwarden verify` on a skill's own folder", "answered `missing`", "now answers `changed`",

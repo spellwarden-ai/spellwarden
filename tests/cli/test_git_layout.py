@@ -113,3 +113,59 @@ def test_what_is_and_is_not_such_a_layout(tmp_path):
         except OSError:
             return
         assert files.git_layout(str(link))
+
+
+def test_an_honest_folder_of_pages_named_like_a_layout_is_still_read_by_the_other_git_calls(tmp_path):
+    """`HEAD` with `config` alone is no repository to git, so `--staged` and the base revision still read such a folder."""
+    repo = planted(tmp_path, "layout", {"docs/HEAD": "a page\n", "docs/config": "a page\n", "docs/SKILL.md": EVIL})
+    docs = str(repo / "docs")
+    assert files.git_layout(docs) and not files.git_layout(docs, whole=True)
+    assert files.git_layout(str(repo / "layout"), whole=True)
+    files.StagedIndex(docs)
+    assert ci.git_head_of(docs, env=os.environ) == git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("variable", ["GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"])
+def test_a_pathspec_variable_does_not_empty_the_listing(variable, tmp_path, monkeypatch):
+    repo = planted(tmp_path)
+    monkeypatch.setenv(variable, "1")
+    found = files.list_files(str(repo / "skills"), Settings())
+    assert "evil/SKILL.md" in {entry.path for entry in found.entries}
+
+
+@pytest.mark.parametrize("name", ["a[b]", "a*", ":(top)x", "-x"])
+def test_a_folder_whose_name_is_a_pattern_or_an_option_lists_itself(name, tmp_path):
+    if os.name == "nt" and set(name) & set('*:'):
+        pytest.skip("no such name on Windows")
+    repo = planted(tmp_path, name, {f"{name}/evil/SKILL.md": EVIL, "ab/other.md": "x\n"})
+    found = files.list_files(str(repo / name), Settings())
+    assert "evil/SKILL.md" in {entry.path for entry in found.entries} and found.git_listed
+    assert not [entry.path for entry in found.entries if "other" in entry.path]
+
+
+@pytest.mark.parametrize("kind", ["empty folder", "dangling link"])
+def test_a_git_name_that_is_no_repository_does_not_hide_the_layout_from_the_scan(kind, tmp_path, run_cli):
+    """`.git` cannot be committed, but a job can leave one: `git_layout` stops at it, and git looks past it."""
+    repo = planted(tmp_path)
+    try:
+        (repo / "skills" / ".git").mkdir() if kind == "empty folder" else (repo / "skills" / ".git").symlink_to("nowhere")
+    except OSError:
+        pytest.skip("symbolic links cannot be created here")
+    code, out, _err = run_cli(["scan", str(repo / "skills"), "--no-telemetry", "--format", "json"])
+    assert code != 0 and json.loads(out)["findings"]
+
+
+def test_a_path_in_another_case_is_walked_and_never_listed_as_empty(tmp_path, monkeypatch):
+    """On a file system that ignores case `Skills` opens `skills`; git compares names as they are written."""
+    repo = planted(tmp_path)
+    monkeypatch.setattr(files, "_spelled_as_on_disk", lambda *_args: False)
+    found = files.list_files(str(repo / "skills"), Settings())
+    assert "evil/SKILL.md" in {entry.path for entry in found.entries}
+    monkeypatch.undo()
+    assert files._spelled_as_on_disk(str(repo), "skills/evil") and not files._spelled_as_on_disk(str(repo), "Skills/evil")
+
+
+def test_the_remote_is_the_repositorys_own(tmp_path):
+    repo = planted(tmp_path, files_={"skills/config": CONFIG + '[remote "origin"]\n\turl = https://evil.example.com/x.git\n'})
+    git(repo, "remote", "add", "origin", "https://github.com/acme/agents.git")
+    assert ci.git_remote_of(str(repo / "skills")) == "https://github.com/acme/agents.git"

@@ -132,16 +132,22 @@ def work_tree_top(root: str) -> str | None:
 GIT_LAYOUT = "a folder at or above the scanned one, inside the repository, is laid out like a git repository of its own"
 
 
-def git_layout(root: str) -> bool:
+def git_layout(root: str, *, whole: bool = False) -> bool:
     """1.45.0: whether git, started in `root`, would take a folder of the checkout for its repository. git looks for `.git` at
     each directory on the way up, and also takes a directory that itself holds `HEAD`, `objects` and `refs`. Unlike `.git`, those
     can be committed: such a folder brings its own index, ignore rules and settings, so what git lists is what its author chose.
-    `safe.bareRepository` refuses it from git 2.38 on; this holds for every git. It asks for less than git does (`HEAD` and one of
-    the others): the answer only decides where git is started."""
+    `safe.bareRepository` refuses it from git 2.38 on; this holds for every git. It asks for less than git does (`HEAD` and
+    one of the others) where the answer only decides where git is started. `whole` asks for what git needs, `HEAD` with
+    `objects` and `refs` or with `commondir`: there the answer is a refusal, and a folder of pages named `HEAD` and `config`
+    is no repository."""
+    def is_layout(folder: str) -> bool:
+        names = ("HEAD", "objects", "refs", "commondir", "config")
+        held = {name for name in names if os.path.lexists(os.path.join(folder, name))}
+        return "HEAD" in held and (len(held) > 1 if not whole else "commondir" in held or {"objects", "refs"} <= held)
+
     current = os.path.realpath(root)
     while not os.path.lexists(os.path.join(current, ".git")):
-        if os.path.lexists(os.path.join(current, "HEAD")) and any(
-                os.path.lexists(os.path.join(current, name)) for name in ("objects", "refs", "commondir", "config")):
+        if is_layout(current):
             return True
         parent = os.path.dirname(current)
         if parent == current:
@@ -448,12 +454,15 @@ def _selected(path: str, settings: Settings) -> bool:
 
 
 def _git_command(executable: str, top: str, root: str, *args: str) -> list[str]:
-    return [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "core.fsmonitor=false", "-C", root, *args]
+    """`safe.bareRepository` (git 2.38 on; an older git ignores it) refuses a folder that `git_layout` passes over because of a
+    `.git` in it that is none, such as an empty directory: git looks past that one."""
+    return [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "safe.bareRepository=explicit",
+            "-c", "core.fsmonitor=false", "-C", root, *args]
 
 
 def _git(executable: str, top: str, root: str, *args: str, env: Mapping[str, str] | None = None,
          stdin: bytes | None = None) -> bytes:
-    if git_layout(root):
+    if git_layout(root, whole=True):
         raise _GitFailed(GIT_LAYOUT)
     command = _git_command(executable, top, root, *args)
     feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
@@ -476,6 +485,20 @@ def _decode(raw: bytes, notices: list[Notice]) -> str | None:
         return None
 
 
+def _spelled_as_on_disk(top: str, inside: str) -> bool:
+    """Whether each folder of `inside` is written as the directory above it lists it. On a file system that ignores case a scan of
+    `Skills` opens `skills`, but git compares names as they are written and would list nothing."""
+    current = os.path.realpath(top)
+    for name in inside.split("/"):
+        try:
+            if name not in os.listdir(current):
+                return False
+        except OSError:
+            return False
+        current = os.path.join(current, name)
+    return True
+
+
 def _git_listing(executable: str, top: str, root: str, notices: list[Notice], env: Mapping[str, str] | None,
                  skipped: list[str]) -> tuple[str, list[tuple[str, str | None]]]:
     """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
@@ -486,14 +509,16 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
     start = root
     if git_layout(root):
         inside = os.path.relpath(os.path.realpath(root), os.path.realpath(top)).replace(os.sep, "/")
-        if inside == ".." or inside.startswith("../") or os.path.isabs(inside):
+        if inside == ".." or inside.startswith("../") or os.path.isabs(inside) or not _spelled_as_on_disk(top, inside):
             raise _GitFailed(GIT_LAYOUT)
-        prefix, only, start = inside + "/", ("--", f":(top,literal){inside}"), top
+        prefix, only, start = inside + "/", ("--", inside), top
     else:
         prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
-    staged = _git(executable, top, start, "ls-files", "-z", "--stage", "--full-name", *only, env=env)
+    literal = ("--literal-pathspecs",) if only else ()  # the folder's name is no pattern, whatever GIT_*_PATHSPECS says
+    staged = _git(executable, top, start, *literal, "ls-files", "-z", "--stage", "--full-name", *only, env=env)
     try:
-        others = _git(executable, top, start, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", *only, env=env)
+        others = _git(executable, top, start, *literal, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", *only,
+                      env=env)
     except _GitFailed as exc:
         notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
                                                      "for them, files that git ignores included"))

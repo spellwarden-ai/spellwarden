@@ -129,8 +129,8 @@ def test_the_two_ci_flows_are_the_specs_commands():
     assert f"```sh{GITHUB_COMMANDS}```" in GITHUB
     assert f"```sh{GITLAB_COMMANDS}```" in GITLAB
     has(GITHUB, "`attest: true`", "from its 1.45.0 release", "`id-token: write`", "`attestations: write`",
-        "holding no file that differs from it", "only on `push`, `schedule` and `workflow_dispatch` of the default branch",
-        "with the checkout at the commit of the event", "`scan-incomplete/v1`",
+        "no changed, missing or untracked file below `path`", "only on `push`, `schedule` and `workflow_dispatch` of the default branch",
+        "with a complete checkout at the commit of the event", "`scan-incomplete/v1`",
         "`--source-ref` with the default branch is what refuses a statement made over a pull request's content",
         "checks the signature and the type and nothing in the statement", "at most 30 attestations", "`--limit`")
     has(GITLAB, "`attest: true`", "from its 1.45.0 release", f"`{ci.GITLAB_ATTESTATION}`", "a second job", "`cosign`",

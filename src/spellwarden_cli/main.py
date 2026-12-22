@@ -395,11 +395,22 @@ def _attestation_built(report: Report, *, quiet: bool) -> attestation.Built | No
     return None
 
 
-def _remove_earlier(path: str | None) -> None:
+class _OutputError(Exception):
+    """A file a scan cannot put right; ends the run with exit 2 and the message, as no internal error."""
+
+
+def _remove_earlier(path: str | None, written: list[tuple[str, str | None]]) -> None:
     """1.45.0: a run that writes no statement leaves no file of an earlier one at the output path, where the next step would sign
-    it as this run's. A path that is no file (a directory, a device) is left alone."""
-    if path is not None and (os.path.isfile(path) or os.path.islink(path)):
-        os.unlink(path)
+    it as this run's. A path that is no file (a directory, a device) is left alone, and so is a report this
+    run just wrote to the same path."""
+    if path is None or any(other is not None and os.path.abspath(other) == os.path.abspath(path) for _, other in written):
+        return
+    if os.path.isfile(path) or os.path.islink(path):
+        try:
+            os.unlink(path)
+        except OSError as exc:
+            raise _OutputError(f"cannot remove {path}: {type(exc).__name__}. This run wrote no attestation, and the file there "
+                               "could be signed in its place") from exc
         _stderr(f"attestation_file_removed: {escape.terminal(path)} was removed: this run wrote no attestation, and the file "
                 "that was there could be signed in its place")
 
@@ -432,7 +443,7 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
             elif built is not None and whole is not None:
                 said = [attestation.written_notice(built, whole)]
             if built is None:
-                _remove_earlier(path)
+                _remove_earlier(path, written)
                 continue
             if quiet:
                 said = []
@@ -612,6 +623,9 @@ def main(argv: list[str] | None = None, *, notices: tuple[Notice, ...] = ()) -> 
     try:
         return int(args.handler(args))
     except KeyboardInterrupt:
+        return 2
+    except _OutputError as exc:
+        _stderr(str(exc))
         return 2
     except Exception as exc:  # never a traceback and never exit 1 for an internal error (spec 6.2)
         _stderr(f"internal error: {type(exc).__name__}: {exc}")

@@ -139,7 +139,9 @@ def git_remote_of(root: str, *, env: Mapping[str, str] | None = None) -> str | N
     if top is None or executable is None:
         return None
     try:
-        done = subprocess.run([executable, "-c", f"safe.directory={top}", "-C", root, "remote", "get-url", "origin"],
+        # at the top: a folder below it can be laid out like a repository of its own, with another origin
+        done = subprocess.run([executable, "-c", f"safe.directory={top}", "-c", "safe.bareRepository=explicit", "-C", top,
+                               "remote", "get-url", "origin"],
                               capture_output=True, text=True, timeout=10, check=False,
                               env=dict(os.environ) if env is None else dict(env))
     except (OSError, subprocess.SubprocessError):
@@ -491,15 +493,15 @@ class _TemporaryUnusable(OSError):
 
 def _run_git(executable: str, top: str, root: str, *args: str, timeout: float = GIT_TIMEOUT,
              env: Mapping[str, str] | None = None, stdin: bytes | None = None) -> bytes:
-    """`git -c safe.directory=<top> -c core.fsmonitor=false -C <root> <args>` (the form of `files._git`, spec 6.4), with
-    a timeout per call and no prompt; raises `OSError` naming the failure. `stdin` is the bytes git reads (through a
-    temporary file, like its output), else nothing."""
+    """`git -c safe.directory=<top> -c safe.bareRepository=explicit -c core.fsmonitor=false -C <root> <args>`
+    (the form of `files._git`, spec 6.4), with a timeout per call and no prompt; raises `OSError` naming the
+    failure. `stdin` is the bytes git reads (through a temporary file, like its output), else nothing."""
     from spellwarden_cli.files import GIT_LAYOUT, git_layout
 
-    if git_layout(root):
+    if git_layout(root, whole=True):
         raise OSError(GIT_LAYOUT)
-    command = [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "core.fsmonitor=false",
-               "-C", root, *args]
+    command = [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "safe.bareRepository=explicit",
+               "-c", "core.fsmonitor=false", "-C", root, *args]
     environment = {**(env if env is not None else os.environ), "GIT_TERMINAL_PROMPT": "0"}
     # The timeout is hard on every OS: git's output goes to temporary files, so nothing waits on a pipe that a helper
     # such as `git-remote-https` still holds, and git runs in its own process group, which is killed whole.
@@ -1102,6 +1104,14 @@ def run_gitlab(env: Mapping[str, str]) -> int:
         print(f"spellwarden: error: {problem}", file=sys.stderr)
     if stuck or problems:
         return 2
+    if argv[-6:-2] == ["--format", "attestation", "--output", GITLAB_ATTESTATION]:
+        # The statement names CI_COMMIT_SHA, which whoever starts the pipeline with variables can set, so it is written only when
+        # that is the commit of the checkout that is scanned.
+        head = git_head_of(argv[1], env=env)
+        if head is None or head != _object_id(env.get("CI_COMMIT_SHA")):
+            del argv[-6:-2]
+            print("spellwarden: attestation_other_commit: no attestation is written, because the checkout is not at the commit "
+                  "CI_COMMIT_SHA names, or git could not tell. The scan runs as usual.", file=sys.stderr)
     from spellwarden_cli import forge, main as cli
 
     os.environ.update(updates)  # SPELLWARDEN_ORG for the scan, which reads os.environ (O3 P12)

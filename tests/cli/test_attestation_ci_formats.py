@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import os
 import re
 
 import pytest
@@ -292,3 +293,31 @@ def test_a_run_without_them_is_what_it_was(monkeypatch):
 
     monkeypatch.setattr(output, "build", refused)
     assert RECORDER.report_digests() == GOLDEN
+
+
+def test_a_report_this_run_wrote_to_the_same_path_is_not_removed(make_repo, run_cli, tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo", skill_files("a", "b", "c"))
+    monkeypatch.setattr(att, "SUBJECTS_MAX", 2)
+    both = str(tmp_path / "out.json")
+    code, _out, err = run_cli(["scan", str(repo), "--no-telemetry", "--as-of", AS_OF, "--format", "json", "--output", both,
+                               "--format", "attestation", "--output", both])
+    assert code == 0 and "attestation_file_removed" not in err
+    assert json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["exit_code"] == 0
+
+
+def test_an_earlier_file_that_cannot_be_removed_is_an_ordinary_error(make_repo, run_cli, tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo", skill_files("a", "b", "c"))
+    monkeypatch.setattr(att, "SUBJECTS_MAX", 2)
+    earlier = tmp_path / "earlier.json"
+    earlier.write_bytes(b"earlier")
+    real = os.unlink
+
+    def refuse(path, *args, **kwargs):
+        if str(path) == str(earlier):
+            raise PermissionError(13, "no")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", refuse)
+    code, _out, err = run_cli(["scan", str(repo), "--no-telemetry", "--as-of", AS_OF, "--format", "attestation", "--output",
+                               str(earlier)])
+    assert code == 2 and "cannot remove" in err and "internal error" not in err
