@@ -68,6 +68,23 @@ def test_the_listing_is_the_one_of_the_repository_itself(tmp_path):
     assert found.repo_prefix == "skills/" and found.git_listed
 
 
+def test_when_git_cannot_list_the_untracked_files_only_this_folder_is_walked(tmp_path, monkeypatch):
+    repo = planted(tmp_path)
+    (repo / "skills" / "new.md").write_text("x\n", encoding="utf-8")
+    real = files._git
+
+    def failing(executable, top, root, *args, **kwargs):
+        if "--others" in args and "--exclude-standard" in args:
+            raise files._GitFailed("no")
+        return real(executable, top, root, *args, **kwargs)
+
+    monkeypatch.setattr(files, "_git", failing)
+    found = files.list_files(str(repo / "skills"), Settings())
+    paths = {entry.path for entry in found.entries}
+    assert {"evil/SKILL.md", "new.md"} <= paths and "outside.md" not in paths and not [p for p in paths if p.startswith("skills/")]
+    assert "git_unavailable" in {notice.code for notice in found.notices}
+
+
 def test_the_other_git_calls_refuse_such_a_folder(tmp_path):
     repo = planted(tmp_path)
     executable = files.find_git()

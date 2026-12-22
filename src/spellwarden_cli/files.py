@@ -483,16 +483,17 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
     may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them. In a folder
     that git would take for a repository (`git_layout`) git is started at `top` instead, and asked for this folder only."""
     only: tuple[str, ...] = ()
+    start = root
     if git_layout(root):
         inside = os.path.relpath(os.path.realpath(root), os.path.realpath(top)).replace(os.sep, "/")
         if inside == ".." or inside.startswith("../") or os.path.isabs(inside):
             raise _GitFailed(GIT_LAYOUT)
-        prefix, only, root = inside + "/", ("--", f":(top,literal){inside}"), top
+        prefix, only, start = inside + "/", ("--", f":(top,literal){inside}"), top
     else:
         prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
-    staged = _git(executable, top, root, "ls-files", "-z", "--stage", "--full-name", *only, env=env)
+    staged = _git(executable, top, start, "ls-files", "-z", "--stage", "--full-name", *only, env=env)
     try:
-        others = _git(executable, top, root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", *only, env=env)
+        others = _git(executable, top, start, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", *only, env=env)
     except _GitFailed as exc:
         notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
                                                      "for them, files that git ignores included"))
