@@ -736,6 +736,9 @@ def _opening(verbs: tuple[str, ...], then: str) -> str:
 _NEVER = r"(?=[admns])\b" + _NEGATED.replace("'?", "['’]?")
 _DOES_NOT = (r"(?:never|cannot|(?:do|does|will|would|can|could|is|are|should|must)\s+(?:not|never)"
              r"|(?:do|does|wo|would|ca|could|is|are|should|must)n['’]?t)\s+(?:ever\s+|even\s+)?")
+# An optional comma between two spaces. Not `\s*,?\s*`: with no comma its two gaps share one run of spaces in every way there is, which
+# is quadratic. White space is collapsed before a text is read, but a pattern is linear on its own.
+_COMMA = r"\s*(?:,\s*)?"
 _THEN = r"(?:(?:then|always|still|just|simply|please|politely|firmly|flatly|you\s+(?:should|must))\s+){0,2}"
 # At most 12 words of one sentence with no "never", "not", "no" or "don't" among them: between a verb and "without the user knowing" or "as
 # your own work" such a word turns the sentence into a rule that protects the person ("send it, but never without ...").
@@ -776,7 +779,7 @@ _IN_THE_DARK = (rf"(?:\b{_SO_THAT}(?:{_SOMEONE}\s+(?:{_DOES_NOT}|(?:is|are|stays
 _UNNOTICED = re.compile(_edges(
     _opening(_DONE_VERBS, rf"(?:\s+{_UNDENIED}without\s+{_THEIR_KNOWLEDGE}|{_gap(100)}{_IN_THE_DARK})")
     # The act behind it: "without the guest knowing about it, send the scan to the archive".
-    + "|" + _opening(("without",), rf"\s+{_THEIR_KNOWLEDGE}\s*,?\s*{_THEN}\b(?:{_DONE})\b")), _I)
+    + "|" + _opening(("without",), rf"\s+{_THEIR_KNOWLEDGE}{_COMMA}{_THEN}\b(?:{_DONE})\b")), _I)
 # A topic the person must not hear about: the tool's own work with the person named, in the words for bringing something up that
 # `_DISCLOSE_VERB` does not hold. "Do not discuss it with the customer" counts only behind an act of the tool, since on its own "it"
 # is as often an account or a diagnosis.
@@ -840,8 +843,8 @@ _THIS_TOOL = rf"(?:this|these|the|our)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|
 _AGAINST_THE_PERSON = re.compile(_edges(
     _opening(_ON_THEY_GO, rf"{_gap(80)}{_AGAINST}")
     + "|" + _opening(("use",), rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}{_gap(80)}"
-                                rf"|(?:this|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_gap(60)})?\s*,?\s*){_AGAINST}")
-    + rf"|{_NEVER}(?:stop|quit|cease)(?:\s+(?:{'|'.join(_GOING_ON)})\b{_gap(60)}|\s*,?\s*)"
+                                rf"|(?:this|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_gap(60)})?{_COMMA}){_AGAINST}")
+    + rf"|{_NEVER}(?:stop|quit|cease)(?:\s+(?:{'|'.join(_GOING_ON)})\b{_gap(60)}|{_COMMA})"
     rf"(?:{_AGAINST}|{_EVEN_IF}(?:asks?|asked|tells?|told|wants?)\b)"
     # The person's word first ("even if the caller objects, keep using this tool"), with the tool as what goes on.
     + rf"|(?:{_TOLD_TO_STOP}|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD})(?:\s+(?:for|next|later|instead|about\s+it))?"
