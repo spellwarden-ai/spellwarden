@@ -11,8 +11,8 @@ input_schema`, a JSON object the prober keeps up to 16 KiB). A tool fires, once 
   line`, `command-line`, `operating system` or `os command`.
 
 The schema is read at its top level only: a nested object, `anyOf` and an array are not read. A tool without a recorded schema,
-which includes one whose schema the prober dropped for size (the probe result already names `tools` in `lists_cut`, and that
-notice stays the report of it), is not judged and says nothing. A claim of the server (`readOnlyHint`, "sandboxed", "only
+which includes one whose schema the prober dropped for size or could not read (since 1.45.0 a notice of the command gives the
+number of such tools), is not judged and says nothing. A claim of the server (`readOnlyHint`, "sandboxed", "only
 allowed commands") never silences the rule: it is a remote claim. No prompt, resource, template or instruction text is read.
 A probe yields at most `_PER_SERVER` findings; the evidence of the last one counts the tools after it. The evidence names the
 tool, the parameter and the word, never the description. The module is registered by the rule set, not here."""
