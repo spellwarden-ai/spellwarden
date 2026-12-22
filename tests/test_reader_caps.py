@@ -123,6 +123,7 @@ NOT_CAPS = {
     # fold 6, verification r5 Y26: the modules the walk now covers
     ("containers", "_PROGRAM_REACH"): "owner decision D53's reach (a definition: test_d53_* in test_container_tools.py)",
     ("archive", "HEAD_SIZE"): "the first bytes of a member spec 8.3 reads (a definition, with _HEAD_REACH)",
+    ("archive", "START_SIZE"): "the first bytes that tell an archive in a ZIP that is not unpacked (a definition: a tar header)",
     ("archive", "_CHUNK"): "the read size of one decompression step (cadence)",
     ("archive", "LINK_MAX"): "1.32.0's link-text bound: past it the archive is refused (test_archive_links.py)",
     ("archive", "MAX_DIRECTORY_LINKS"): "1.32.0's bound: past it a link is refused (test_1_29_1_archive_directory_links.py)",

@@ -153,7 +153,8 @@ def test_a_member_of_a_zip_whose_members_are_read_is_named_with_its_container():
 
 
 def test_an_honest_zip_that_lists_archives_is_named_with_their_number():
-    """Its members are never unpacked, so their names are all there is to count: an archive in one more ZIP is no silence."""
+    """Its members are never unpacked, so their names and first bytes are all there is to count: an archive in one more ZIP is no
+    silence."""
     result = scan({"payload.zip": zip_bytes({"lib/tools.tar.gz": GZIP, "run.sh": RUN_SH})})
     assert [notice.code for notice in result.notices] == ["archive_members_not_read", "archive_not_read"]
     assert named(result) == ["payload.zip (1 archive in it)"]
@@ -162,6 +163,20 @@ def test_an_honest_zip_that_lists_archives_is_named_with_their_number():
     assert [notice.code for notice in alone.notices] == ["archive_not_read"] and alone.findings == ()
     assert named(alone) == ["a.7z, payload.zip (2 archives in it)"]
     assert scan({"pictures.zip": zip_bytes({"a.png": b"x", "targz": b"x", "zip/b.png": b"x"})}).notices == ()
+
+
+
+def test_an_archive_in_an_honest_zip_is_told_by_its_first_bytes_too():
+    """A gzip named `payload.bin` in a ZIP is as unread as one named `tools.tar.gz`. A member that cannot be read is passed over."""
+    tar = tar_of("run.sh", RUN_SH)
+    assert named(scan({"bundle.zip": zip_bytes({"payload.bin": GZIP, "data": tar, "x.tgz": GZIP, "a.png": b"x"})})) == [
+        "bundle.zip (3 archives in it)"]
+    whole = bytearray(zip_bytes({"payload.bin": GZIP * 40}))
+    assert whole[:4] == b"PK\x03\x04"
+    start = 30 + int.from_bytes(whole[26:28], "little") + int.from_bytes(whole[28:30], "little")
+    whole[start] ^= 0xFF
+    broken = scan({"bundle.zip": bytes(whole)})
+    assert broken.findings == () and broken.notices == ()
 
 
 def test_a_file_that_is_both_is_named_once():

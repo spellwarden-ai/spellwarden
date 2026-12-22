@@ -714,7 +714,7 @@ class Package:
                     _collect(container, path, "", found, units, member_files, member_markdown, member_executable)
                     if container.script_members and container.kind in ("plain", "executable") and not container.reasons:
                         honest.append(f"{path} ({container.script_members})")
-                    if container.archive_members:  # 1.45.0: counted by their names, never opened
+                    if container.archive_members:  # 1.45.0: told by their names or first bytes, never opened
                         many = container.archive_members
                         holding[path] = f"{path} ({many} archive{'' if many == 1 else 's'} in it)"
             if containers.other_archive(content) is not None:  # a disguised or hidden one was refused above
