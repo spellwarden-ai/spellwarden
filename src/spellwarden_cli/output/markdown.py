@@ -309,13 +309,23 @@ def _errors(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _named(message: str) -> str:
+    """The words of a notice that ends in a list of names (its count stands before them), cut between two names."""
+    if len(message) <= CELL_MAX:
+        return message
+    rest = ", and more in the JSON report"
+    head, comma, _name = message[:CELL_MAX - len(rest) + 2].rpartition(", ")
+    return head + rest if comma and ": " in head else _short(message)  # one name longer than the line is cut as any text is
+
+
 def _not_judged(report: Report) -> list[str]:
     """1.45.0: the skills and instruction files that hold an archive the scanner does not open, at most `MAX_ROWS` with the line
     that counts the rest; nothing when there are none. No other notice is listed here: the JSON report holds them all."""
     rows = [notice for notice in report.notices if notice.code == "archive_not_read"]
     if not rows:
         return []
-    lines = ["**Not judged:**", "", *(f"- {row.code} {_code(row.path)}: {_text(row.message)}" for row in rows[:MAX_ROWS])]
+    lines = ["**Not judged:**", "", *(f"- {row.code} {_code(row.path)}: {escape.markdown(_named(row.message))}"
+                                            for row in rows[:MAX_ROWS])]
     if len(rows) > MAX_ROWS:
         lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
     return lines + [""]

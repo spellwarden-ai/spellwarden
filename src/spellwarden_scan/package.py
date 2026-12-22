@@ -639,6 +639,7 @@ class Package:
         notices: list[ScanNotice] = []
         honest: list[str] = []  # spec 8.3a: honestly named archives whose directory shows scripts or Markdown, with counts
         unopened: list[str] = []  # 1.45.0: archives of a format the scanner does not open, whatever is done with their bytes
+        holding: dict[str, str] = {}  # 1.45.0: ZIP archives that are not unpacked and list archives among their members, as named
         budget = [containers.EXPANDED_MAX]
         member_files: dict[str, bytes] = {}
         folded = bytecode.folded_paths(paths)  # verification r5 Y15: a source found as a case-insensitive file system finds it
@@ -713,6 +714,9 @@ class Package:
                     _collect(container, path, "", found, units, member_files, member_markdown, member_executable)
                     if container.script_members and container.kind in ("plain", "executable") and not container.reasons:
                         honest.append(f"{path} ({container.script_members})")
+                    if container.archive_members:  # 1.45.0: counted by their names, never opened
+                        many = container.archive_members
+                        holding[path] = f"{path} ({many} archive{'' if many == 1 else 's'} in it)"
             if containers.other_archive(content) is not None:  # a disguised or hidden one was refused above
                 unopened.append(path)
             named_text = _named_as_text(path, content, path in markdown, path in kept)
@@ -795,9 +799,9 @@ class Package:
         if honest:
             notices.append(ScanNotice("archive_members_not_read", "", "Archives whose script or Markdown members are not read "
                                       f"(shown, not judged): {', '.join(honest)}"))
-        if unopened:  # 1.45.0: an honest archive of another format is a stated limit, never an error
-            shown = sorted({_shown(path) for path in unopened})
-            notices.append(ScanNotice("archive_not_read", "", "Archives of a format the scanner does not open (shown, not "
+        if unopened or holding:  # 1.45.0: an honest archive of another format is a stated limit, never an error
+            shown = sorted({_shown(path) for path in unopened if path not in holding} | set(holding.values()))
+            notices.append(ScanNotice("archive_not_read", "", f"Archives the scanner does not open ({len(shown)}, shown, not "
                                       f"judged): {', '.join(shown)}"))
         if binary_named:  # verification r6 Z9: never dropped without a word
             named = [_shown(path) for path in binary_named]

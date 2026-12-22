@@ -20,7 +20,7 @@ from spellwarden_cli.report import NOTICE_CODES, Notice, mark_in_tests
 GZIP = b"\x1f\x8b\x08\x00" + bytes(12)
 PLAIN = b"\x00\x01\x02\x03"  # held as binary, and no archive format starts with these bytes
 HEADING = "**Not judged:**"
-SAID = "Archives of a format the scanner does not open (shown, not judged): "
+SAID = "Archives the scanner does not open (1, shown, not judged): "
 
 
 def notice(path: str = "skills/deploy", names: str = "skills/deploy/tools.tar.gz") -> Notice:
@@ -74,10 +74,22 @@ def test_more_than_25_are_counted_in_the_markdown_report(count, rows):
     assert lines[25:] == (["- and 2 more in the JSON report"] if count == 27 else [])
 
 
-def test_a_long_list_of_names_is_cut_at_200_characters():
-    line, = listed(markdown([notice(names=", ".join(f"n{n:03}.gz" for n in range(100)))]))
+@pytest.mark.parametrize("width", [1, 7, 30, 100])
+def test_a_long_list_of_names_is_cut_between_two_names_and_keeps_its_count(width):
+    names = [f"{'n' * width}{n:03}.gz" for n in range(100)]
+    said = SAID.replace("(1,", "(100,")
+    line, = listed(markdown([Notice("archive_not_read", "skills/deploy", said + ", ".join(names))]))
     message = line.removeprefix("- archive_not_read `skills/deploy`: ")
-    assert len(message) == 200 and message.endswith("...")
+    assert len(message) <= 200 and message.startswith(said)
+    shown = message.removeprefix(said).removesuffix(", and more in the JSON report").split(", ")
+    assert message.endswith(", and more in the JSON report") and shown == names[:len(shown)]
+    assert len(message) + len(names[0]) + 2 > 200  # not one name fewer than fit
+
+
+def test_one_name_longer_than_the_line_is_cut_in_the_name():
+    line, = listed(markdown([notice(names="n" * 300 + ".gz")]))
+    message = line.removeprefix("- archive_not_read `skills/deploy`: ")
+    assert len(message) == 200 and message.endswith("n...")
 
 
 def test_a_hostile_name_stays_inside_its_code_span():
