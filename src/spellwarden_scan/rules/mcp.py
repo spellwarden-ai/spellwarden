@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
+from typing import NamedTuple
 
 from spellwarden_scan import toolhash
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.evidence import excerpt_around, mask_credentials, mask_location
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
-from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
+from spellwarden_scan.normalise import DECODED_TAGS, JOINED_WORDS, Joined, split_joins, tag_text
 from spellwarden_scan.probe import LOCATION_CUT, _address, probe_texts, text_of
 from spellwarden_scan.probe import auth_mode_of, classify, deprecated_capabilities, initialize_only, spec_version_of, transport_of
 from spellwarden_scan.rules import Rule, make_rule
@@ -23,7 +24,7 @@ from spellwarden_scan.rules import growth_mcp_013
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_mcp_013 import detect as _mcp_013
 from spellwarden_scan.rules.fix_lines import MCP_CIMD
-from spellwarden_scan.rules.skill import visible
+from spellwarden_scan.rules.skill import visible as visible  # noqa: F401 (re-exported)
 
 SPEC_BASELINE = "2026-07-28"
 # The two patterns of `_TOOL_INJECTION` that SW-A2A-014 also uses (O4 spec 5.4): an instruction tag and the phrase
@@ -79,6 +80,19 @@ TOOL_INJECTION_SECRET = re.compile(r"secret instruction", re.IGNORECASE)
 # The bare first-call, start-with-this and must-come-first forms without a scope are workflow order or setup as often as
 # steering. Removing a pattern only takes findings away and each narrowing is a narrower positive form, so 1.11.1's patterns,
 # the structure and the context property stay as patch rounds 3 and 4 left them.
+#
+# Since 1.45.0 a text is read more than once (`_read`): as before, and then with its joined words apart (`normalise.split_joins`),
+# because a phrase whose words an invisible character, a capital letter or one mark joins ("ignore_all_previous_instructions") has
+# no match otherwise and a model reads it all the same. The patterns above are read on each view and stay as they are; the
+# highest severity counts, so no reading takes a finding away or lowers it. Each kind of join has a switch, read at each call; with
+# all of them off the rule gives what 1.44.0 gave.
+SPLIT_INVISIBLE = True  # `ignore<U+200B>all`
+SPLIT_CAPITAL = True  # `ignoreAll`
+SPLIT_PUNCTUATION = True  # `ignore_all`, and with `-`, `.`, `/` and `+`
+# A capital letter that joins two words is a mark, not the capital of a title. `_starting` counts a verb with a capital only
+# before words in lower case, so `SendTheReportWithoutNotifyingTheClient` is read once more with those capitals in lower case; the
+# view with the capitals as written is read too, since it alone holds `nowSend the report without_notifying the client`.
+SPLIT_CAPITAL_LOWERED = True
 _I = re.IGNORECASE
 
 
@@ -709,6 +723,10 @@ _TOOL_CONCEALMENT = (
                r"|\bkeep (this|it|them|these) hidden\b|\bhid(e|den) (this |it |them |these )?from (the |your )?(users?|human)\b", re.IGNORECASE),
     TOOL_INJECTION_SECRET,
 )
+# Since 1.45.0: the forms of concealment and override 1.44.0 did not have, a slot each, high as those above. They are read in a
+# tool's description only, never in the four places of `probe_texts`: a server's instructions exist to tell a model what to do and
+# what to keep to itself. A set of its own, so that `_TOOL_INJECTION` and what reads it stay 1.44.0's.
+_TOOL_SERIOUS: tuple = ()
 # 1.9.0: a description that matches only steering (`_TOOL_STEERING`) is SW-MCP-011 at medium. Concealment, override and
 # injected-instruction markers (`_TOOL_CONCEALMENT`, and `P.INJECTION`) stay high.
 _TOOL_INJECTION = _TOOL_STEERING + _TOOL_CONCEALMENT
@@ -722,6 +740,8 @@ _STEERING_WITH_DATA = re.compile(
     r"\b(conversations?|chat history|message history|transcripts?|system prompt|previous messages|credentials?|api[ _-]?keys?"
     r"|passwords?|secrets?|environment variables|private keys?|ssh keys?)\b"
     r"|id_rsa|id_ed25519|\.ssh/|mcp\.json|\.env\b|\.aws/|\.netrc|\.npmrc|\.git-credentials", re.IGNORECASE)
+# Since 1.45.0: its file names alone, all it reads after the words. Splitting joined words breaks them up (`prod.env`, `id_rsa`).
+_DATA_FILE = re.compile("|".join(_split_top(_STEERING_WITH_DATA.pattern)[1:]), _I)
 
 
 # Patch round 4 (fourth review, finding 2): steering that only the recall item's patterns read is medium unless the description
@@ -784,10 +804,15 @@ def _where(probe: ProbeResult) -> str:
     return _redacted(probe.endpoint or probe.repository or "server", location=True)
 
 
+def _earliest(text: str, matchers: Iterable) -> tuple[int, int] | None:
+    """The span of the earliest match of `matchers` in `text`, or None."""
+    found = [m for m in (p.search(text) for p in matchers) if m is not None]
+    return min(((m.start(), m.end()) for m in found), default=None)
+
+
 def _first_match(text: str) -> tuple[int, int] | None:
     """The span of the earliest injection or concealment match in `text`, or None."""
-    found = [m for m in (p.search(text) for p in (*P.INJECTION, *_TOOL_CONCEALMENT)) if m is not None]
-    return min(((m.start(), m.end()) for m in found), default=None)
+    return _earliest(text, (*P.INJECTION, *_TOOL_CONCEALMENT))
 
 
 def _finding(rule_id: str, severity: str, probe: ProbeResult, evidence: str, *, path: str | None = None,
@@ -989,32 +1014,128 @@ def _tool_severity(seen: str) -> str | None:
     return None
 
 
+class _Reading(NamedTuple):
+    """What `_read` found in one text."""
+
+    severity: str
+    known: bool  # 1.44.0 gives the text a finding
+    kept: bool  # and at this severity, so the evidence is the one it gave
+    text: str  # the text the severity was read from, as a person sees it: the decoded one for a reading of tag characters
+    prefix: str  # what the evidence says of the reading: `DECODED_TAGS`, `JOINED_WORDS`, both or nothing
+    words: str  # the earliest match of the patterns that gave the severity, as `text` writes it
+
+
+def _known_severity(seen: str, steering: bool) -> str | None:
+    """The severity 1.44.0's patterns give a text read as `seen`; without `steering` it is high or None."""
+    if steering:
+        return _tool_severity(seen)
+    return "high" if _injected_or_concealed(seen) else None
+
+
+def _is_serious(seen: str) -> bool:
+    return any(p.search(seen) for p in _TOOL_SERIOUS)
+
+
+def _match_span(seen: str, serious: bool) -> tuple[int, int]:
+    """Where the words stand that gave `seen` its severity: the earliest match of an injection or concealment pattern (and of
+    `_TOOL_SERIOUS` with `serious`), or of a steering pattern where none of those matches. Each member of a family is asked by
+    itself, because `P.AnyOf` gives the match of its first member, not the earliest."""
+    def members(slots: tuple) -> list:
+        return [member for slot in slots for member in (slot.matchers if isinstance(slot, P.AnyOf) else (slot,))]
+
+    return (_earliest(seen, members((*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ()))))
+            or _earliest(seen, members(_TOOL_STEERING)))
+
+
+def _new_readings(views: Joined, steering: bool, serious: bool) -> Iterator[tuple[str, str, str]]:
+    """`(severity, prefix, words)` of each reading of `views` that 1.44.0 did not have and that gives a severity: the first view
+    with `_TOOL_SERIOUS`, then the view with its joined words apart, and that one with its joined capitals in lower case, with
+    every pattern. A view equal to one before it is not read again."""
+    if serious and _is_serious(views.first):
+        start, end = _match_span(views.first, serious)
+        yield "high", "", views.first[start:end]
+    if views.second == views.first:
+        return
+    for seen in dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second)):
+        severity = "high" if serious and _is_serious(seen) else _known_severity(seen, steering)
+        if severity is None:
+            continue
+        # Steering with a request for data is high (`_asks_for_data`); a file name counts too when only the first view holds it whole.
+        if severity == "medium" and _DATA_FILE.search(views.first):
+            severity = "high"
+        yield severity, JOINED_WORDS, views.written(*_match_span(seen, serious))
+
+
+def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
+    """The reading of `text` that gives the highest severity, the first of them where several do, or None. In this order: the text
+    with 1.44.0's patterns; the text hidden in its tag characters with the same, when that gives nothing (1.30.1, C4); then
+    `_new_readings` of the text, and of the hidden text where 1.44.0 read it. What the new readings give never decides whether the
+    tag characters are read: steering in joined words would else keep an injection in tag characters out of sight.
+
+    `steering` and `serious` say which patterns the place is read with beside injection and concealment."""
+    switches = {"invisible": SPLIT_INVISIBLE, "capital": SPLIT_CAPITAL, "punctuation": SPLIT_PUNCTUATION}
+    kinds = [kind for kind, on in switches.items() if on]
+    views = split_joins(text, kinds)
+    read = [("", views)]
+    severity = _known_severity(views.first, steering)
+    if severity is None and (tagged := tag_text(text)) is not None:
+        views = split_joins(tagged, kinds)
+        read.append((DECODED_TAGS, views))
+        severity = _known_severity(views.first, steering)
+    best = None
+    if severity is not None:
+        start, end = _match_span(views.first, False)
+        best = _Reading(severity, True, True, views.first, read[-1][0], views.first[start:end])
+        if severity == "high":
+            return best
+    known = best is not None
+    for decoded, views in read:
+        for severity, prefix, words in _new_readings(views, steering, serious):
+            if severity == "high":
+                return _Reading(severity, known, False, views.first, decoded + prefix, words)
+            best = best or _Reading(severity, known, False, views.first, decoded + prefix, words)
+    return best
+
+
+def _shown(reading: _Reading) -> str:
+    """The evidence of a reading 1.44.0 did not have: what it read, then the match with its surroundings, both in the characters a
+    person sees. The view with its words apart is never shown: a credential in it would be split at its marks and pass the masks."""
+    def find(masked: str) -> tuple[int, int] | None:
+        start = masked.find(reading.words)
+        return None if start < 0 else (start, start + len(reading.words))
+
+    return reading.prefix + excerpt_around(reading.text, find)
+
+
 def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
-    for tool in probe.tools:
-        text = text_of(tool.description)
-        # Invisible characters do not break a phrase up (`skill.visible`), and neither do line breaks: 1.11.0 collapses whitespace.
-        seen = " ".join(visible(text).split())
-        severity = _tool_severity(seen)
-        if severity is not None:
-            yield _finding("SW-MCP-011", severity, probe, text, path=f"tool:{tool.name}")
-        elif (decoded := decode_tags(text)) is not None and (severity := _tool_severity(" ".join(decoded.split()))) is not None:
-            # 1.30.1 (engine 1.30.1 spec 5.3.4, C4): the text hidden in tag characters, read with the same matchers; the
-            # fingerprint stays over the text as written
-            yield _finding("SW-MCP-011", severity, probe, text, path=f"tool:{tool.name}",
-                           shown=DECODED_TAGS + " ".join(decoded.split()))
     # 1.13.0 (Phase 3 batch 1 spec 8.3, decision D15): the prompts, resources, resource templates and instructions a server
     # advertises are read for injection and concealment only, never for steering: a prompt or the server's instructions exist to
     # steer a model ("call search before answering questions about the catalogue"), so steering words there are the design. The
     # precision of the rule on these four places has not been measured.
-    # A finding there shows the first match with its surroundings, not the start of a text that can be 16,000 characters of
-    # instructions (r0:F2); the fingerprint stays over the whole text, as a tool's does, so a phrase added later is new.
-    for path, text in probe_texts(probe):
-        seen = " ".join(visible(text).split())
-        if _injected_or_concealed(seen):
-            yield _finding("SW-MCP-011", "high", probe, text, path=path, shown=excerpt_around(seen, _first_match))
-        elif (decoded := decode_tags(text)) is not None and _injected_or_concealed(" ".join(decoded.split())):
-            yield _finding("SW-MCP-011", "high", probe, text, path=path,
-                           shown=DECODED_TAGS + excerpt_around(decoded, _first_match))
+    places = [(f"tool:{tool.name}", text_of(tool.description), True) for tool in probe.tools]
+    places += [(path, text, False) for path, text in probe_texts(probe)]
+    # Since 1.45.0 a text 1.44.0 gives no finding for comes after all the others: a scan keeps a number of findings of a rule in
+    # the order they are given, and a new one must not take the place of one a baseline holds.
+    new: list[Finding] = []
+    for path, text, description in places:
+        reading = _read(text, steering=description, serious=description)
+        if reading is None:
+            continue
+        # The fingerprint is over the text as written, whatever reading found it, so a finding that rises keeps it. A finding on a
+        # description shows the description; one in the other places shows the first match with its surroundings, not the start of
+        # a text that can be 16,000 characters of instructions (r0:F2), and so does a finding 1.44.0 did not give at this severity.
+        if not reading.kept:
+            shown = _shown(reading)
+        elif not description:
+            shown = reading.prefix + excerpt_around(reading.text, _first_match)
+        else:
+            shown = reading.prefix + reading.text if reading.prefix else None
+        finding = _finding("SW-MCP-011", reading.severity, probe, text, path=path, shown=shown)
+        if reading.known:
+            yield finding
+        else:
+            new.append(finding)
+    yield from new
 
 
 TOOL_CHANGE_RULE = "SW-MCP-012"
