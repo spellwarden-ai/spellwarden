@@ -148,6 +148,18 @@ def test_a_planted_statement_is_removed_when_the_input_is_on_and_left_when_it_is
     assert kind != "link" or outside.read_text(encoding="utf-8") == "OUTSIDE"
 
 
+def test_a_name_that_cannot_be_removed_does_not_keep_the_others(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    seen = _scans(monkeypatch)
+    names = [output for _, output in ci.GITLAB_OUTPUTS] + [NAME]
+    (tmp_path / names[0]).mkdir()
+    for output in names[1:]:
+        (tmp_path / output).write_text("PLANTED", encoding="utf-8")
+    assert ci.run_gitlab({**ON, **MAIN}) == 2 and seen == []
+    assert f"cannot remove {names[0]}" in capsys.readouterr().err
+    assert [output for output in names if (tmp_path / output).exists()] == names[:1]
+
+
 def test_a_statement_name_that_cannot_be_removed_stops_the_job_only_when_the_input_is_on(tmp_path, monkeypatch, capsys):
     (tmp_path / NAME).mkdir()
     monkeypatch.chdir(tmp_path)

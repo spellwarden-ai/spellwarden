@@ -1088,7 +1088,8 @@ def run_gitlab(env: Mapping[str, str]) -> int:
     # never this job's report, so it is removed before the scan and only what the scan writes is uploaded or posted. That comes
     # before a refused input ends the job: the job uploads its files whatever its exit code, and a later one signs the statement.
     # The statement's name is reserved wherever `SW_ATTEST` is set and not `false`, also in a pipeline that writes none; without
-    # the input it is a file of the repository like any other.
+    # the input it is a file of the repository like any other. Every name is tried before a failure ends the job.
+    stuck = False
     for _, output in _gitlab_outputs(attestation=env.get("SW_ATTEST", "") not in ("", "false")):
         try:
             if os.path.lexists(output):
@@ -1096,10 +1097,10 @@ def run_gitlab(env: Mapping[str, str]) -> int:
         except OSError as exc:
             print(f"spellwarden: error: cannot remove {output} from the job directory, a name the job's reports "
                   f"use: {type(exc).__name__}", file=sys.stderr)
-            return 2
-    if problems:
-        for problem in problems:
-            print(f"spellwarden: error: {problem}", file=sys.stderr)
+            stuck = True
+    for problem in problems:
+        print(f"spellwarden: error: {problem}", file=sys.stderr)
+    if stuck or problems:
         return 2
     from spellwarden_cli import forge, main as cli
 
