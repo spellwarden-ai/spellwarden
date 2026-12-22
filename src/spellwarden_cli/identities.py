@@ -15,9 +15,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from spellwarden_scan import attestation as att
 from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
 from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.frontmatter import metadata_of
 
 from spellwarden_cli import ci, paths, skill_identity
 from spellwarden_cli.report import AgentReport, Notice, ProbeReport, ReportFinding
@@ -310,6 +312,9 @@ class Identified:
     # 1.43.1: the accepted directory links the digest folds in (a skill's and those of the skills nested in it), relative to the
     # folder; the digest covers them, so a link is never a file beside the digest
     links: tuple[str, ...] = ()
+    # 1.45.0: a skill or a plugin folder that is the scan root itself (`.`): the name it has when the folder above it is given.
+    # Read by `verify_judge.judge` only, to tell a changed item from one without a statement; no output holds it
+    alias: str | None = None
 
 
 @dataclass(frozen=True)
@@ -354,7 +359,7 @@ def _merge(rows: Sequence[Identified]) -> tuple[Identified, ...]:
             held.kind, held.subject, held.name, held.digest, held.digest_form, held.identity, held.commit,
             tuple(dict.fromkeys((*held.keys, *row.keys))), tuple(dict.fromkeys((*held.entries, *row.entries))),
             tuple(dict.fromkeys((*held.scope, *row.scope))), held.tools or row.tools, held.folder, held.counted, held.nested,
-            held.lf_digest)
+            held.lf_digest, alias=held.alias or row.alias)
     merged = []
     for name, digests in by_name.items():
         for digest, row in digests.items():
@@ -406,6 +411,18 @@ def _folded_links(found: Discovery, skill) -> tuple[str, ...]:
     return tuple(link for link, _target in skill_identity.package_inputs(found, skill)[3])
 
 
+def _own_name(root: str, skill: SkillPackage | None = None) -> str | None:
+    """The name of the item that is the scan root itself: the `name` of `skill`'s front matter, else (a plugin folder, or a front
+    matter without a name or one that cannot be read) the name of the folder `root`; None when neither leaves a visible one."""
+    names = [os.path.basename(root)]
+    if skill is not None:
+        try:
+            names.insert(0, metadata_of(skill.engine_files()).name or "")
+        except ValueError:  # past a limit (`FrontmatterLimit`), or a value YAML cannot build: it gives no name
+            pass
+    return next((name for name in (clean(name).strip()[:att.NAME_MAX] for name in names) if name), None)
+
+
 def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping[str, ProbeReport],
                          agents: Sequence[AgentReport]) -> Identities:
     """Every item of `found` that has a digest, by its digest form, and the items that have none with the gate's reason. A skill
@@ -430,7 +447,8 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
         lf = skill_identity.skill_preimage(found, dataclasses.replace(candidate.skill, files=flat)) if flat else None
         rows.append(Identified("skill", clean(f"skill:{candidate.path}"), clean(candidate.name), digest, packaged[0],
                                keys=(candidate.path,), scope=(candidate.path,), folder=candidate.path, counted=counted,
-                               nested=tuple(candidate.skill.nested), lf_digest=_digest(lf[1]) if lf else None, links=links))
+                               nested=tuple(candidate.skill.nested), lf_digest=_digest(lf[1]) if lf else None, links=links,
+                               alias=_own_name(options.root, candidate.skill) if candidate.path == "." else None))
     notices: list[Notice] = []
     for documents in (None, found.code_documents):  # configuration files, then servers declared in framework code
         built, missing = _config_rows(_config_candidates(found, ALL_KINDS, resolvers, notices, documents), probes)
@@ -448,7 +466,8 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
         lf = ident.package_preimage(flat, directory.path, nested, ()) if flat else None
         rows.append(Identified("plugin-dir", clean(f"plugin-dir:{directory.path}"), name, _digest(packaged[1]), packaged[0],
                                keys=(directory.path,), scope=(directory.path,), folder=directory.path, counted=counted,
-                               nested=tuple(nested), lf_digest=_digest(lf[1]) if lf else None))
+                               nested=tuple(nested), lf_digest=_digest(lf[1]) if lf else None,
+                               alias=_own_name(options.root) if directory.path == "." else None))
     cards = {card.path: card for card in found.agent_cards}
     for agent in agents:
         subject, where = ("agent-card:", agent.item.partition(":")[2])
