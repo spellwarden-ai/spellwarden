@@ -67,6 +67,42 @@ def test_past_a_probe_cap_the_hashes_differ_and_the_cut_is_reported():
     assert len(mcp_entries.prompt_info(many, NO_CAPS).arguments) == 21
 
 
+def _schema_of_size(size: int) -> dict:
+    """An object whose canonical JSON is exactly `size` bytes."""
+    return {"description": "s" * (size - len('{"description":""}'))}
+
+
+def _nested(depth: int) -> dict:
+    schema: dict = {}
+    for _ in range(depth):
+        schema = {"items": schema}
+    return schema
+
+
+def test_why_a_schema_is_not_kept():
+    size, unreadable = mcp_entries.SCHEMA_TOO_LARGE, mcp_entries.SCHEMA_UNREADABLE
+    assert (size, unreadable) == ("size", "unreadable")
+    # (what it is, the entry, why the probe does not keep its schema, why a reading with no cap does not)
+    table = [
+        ("no schema", {}, None, None), ("a null one", {"inputSchema": None}, None, None),
+        ("an empty object", {"inputSchema": {}}, None, None), ("a kept one", {"inputSchema": SCHEMA}, None, None),
+        ("at the cap", {"inputSchema": _schema_of_size(16_384)}, None, None),
+        ("one byte over", {"inputSchema": _schema_of_size(16_385)}, size, None),
+        ("over in bytes, not in characters", {"inputSchema": {"description": "\u00e9" * 8_200}}, size, None),
+        ("not a number", {"inputSchema": {"default": float("nan")}}, unreadable, None),
+        ("infinite", {"inputSchema": {"default": float("inf")}}, unreadable, None),
+        ("nested too deep", {"inputSchema": _nested(200_000)}, unreadable, None),  # past the limit of every Python version
+        ("a lone surrogate", {"inputSchema": {"description": "\ud800"}}, unreadable, None),
+        *((f"no object: {value!r}", {"inputSchema": value}, unreadable, unreadable)
+          for value in (["type"], [], "object", "", 7, 0, True, False)),
+    ]
+    for what, entry, probed, uncut in table:
+        for caps, reason in ((PROBE_CAPS, probed), (NO_CAPS, uncut)):
+            assert mcp_entries.schema_drop({"name": "t", **entry}, caps) == reason, what
+            kept = mcp_entries.schema_of(entry.get("inputSchema"), caps) is not None
+            assert kept is (reason is None and entry.get("inputSchema") is not None), what
+
+
 @pytest.mark.parametrize("builder, entry", [
     (mcp_entries.tool_info, {"description": "no name"}), (mcp_entries.tool_info, "text"),
     (mcp_entries.prompt_info, {"name": 7}), (mcp_entries.resource_info, {"name": "no uri"}),

@@ -14,10 +14,10 @@ from dataclasses import replace
 from functools import partial
 from urllib.parse import urlsplit
 
-from spellwarden_scan import AuthServerMetadata, ProbeResult, toolhash
+from spellwarden_scan import AuthServerMetadata, ProbeResult, ToolInfo, toolhash
 from spellwarden_scan.mcp_entries import (
-    PROBE_CAPS, entry_cut, prompt_info, resource_info, schema_of, template_info, tool_cut, tool_info,
-    unread_members, unread_server_info,
+    PROBE_CAPS, SCHEMA_TOO_LARGE, SCHEMA_UNREADABLE, entry_cut, prompt_info, resource_info, schema_drop, schema_of,
+    template_info, tool_cut, tool_info, unread_members, unread_server_info,
 )
 from spellwarden_scan.text import replace_lone_surrogates_in_json
 
@@ -213,9 +213,11 @@ class _Probe:
             tools, whole = (self._later_pages("tools/list", "tools", listed_tools, _cursor(listed, list_result), MAX_TOOLS)
                             if isinstance(listed_tools, list) else ([], False))
             kept = self._kept("tools", "tools", tools, whole, MAX_TOOLS)
-            state["tools"] = tuple(_tool_of(tool) for tool in kept if isinstance(tool, dict) and isinstance(tool.get("name"), str))
-            if any(_tool_cut(tool) for tool in kept if isinstance(tool, dict) and isinstance(tool.get("name"), str)):
+            named = [tool for tool in kept if isinstance(tool, dict) and isinstance(tool.get("name"), str)]
+            state["tools"] = tuple(_tool_of(tool) for tool in named)
+            if any(_tool_cut(tool) for tool in named):
                 state["lists_cut"] = (*state.get("lists_cut", ()), "tools")
+            self._note_schemas(named, state["tools"])
             self._note_unread("tools", kept)
             if self.page_unread is not None:
                 state["tools_partial"] = self.page_unread  # 1.40.0: a later page was not read whole; the tools read stay judged
@@ -235,6 +237,14 @@ class _Probe:
         if not state.get("reachable"):
             state.setdefault("error", "unreachable")
         return ProbeResult(**state)
+
+    def _note_schemas(self, entries: list, tools: tuple[ToolInfo, ...]) -> None:
+        """Since 1.45.0: names the tools whose input schema was not kept, by reason (`schemas_dropped`, `schemas_unreadable`).
+        `tools` are the tools read from `entries`, one each. The reason is asked for only when no schema was kept: it writes the
+        schema out once more."""
+        reasons = [(tool.name, _schema_drop(entry)) for entry, tool in zip(entries, tools, strict=True) if tool.input_schema is None]
+        self.state["schemas_dropped"] = tuple(name for name, reason in reasons if reason == SCHEMA_TOO_LARGE)
+        self.state["schemas_unreadable"] = tuple(name for name, reason in reasons if reason == SCHEMA_UNREADABLE)
 
     def _note_unread(self, kind: str, entries: list) -> None:
         """1.37.0 (P6-7): adds what `entries` hold that the probe does not keep to `members_not_read`, sorted."""
@@ -679,6 +689,7 @@ def _merged(results: list[dict]) -> dict | None:
 # `spellwarden lock --approve` read entries as the probe does without importing this module (it imports `net`). The probe
 # reads with its own caps (`PROBE_CAPS`, the constants above); these names stay for the probe and its tests.
 _schema_of = partial(schema_of, caps=PROBE_CAPS)
+_schema_drop = partial(schema_drop, caps=PROBE_CAPS)
 _tool_cut = partial(tool_cut, caps=PROBE_CAPS)
 _entry_cut = partial(entry_cut, caps=PROBE_CAPS)
 _tool_of = partial(tool_info, caps=PROBE_CAPS)

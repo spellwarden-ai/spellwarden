@@ -52,6 +52,10 @@ BAD_NUMBER = "a number JSON does not allow"
 TOO_DEEP = "too deep"
 CARRIAGE_RETURN = "a carriage return inside the message"  # 1.31.0 review M1
 
+# Since 1.45.0: why `schema_of` kept no schema of a tool that gives one (`schema_drop`).
+SCHEMA_TOO_LARGE = "size"
+SCHEMA_UNREADABLE = "unreadable"
+
 
 def _cut(text: str, limit: int | None) -> str:
     return text if limit is None else text[:limit]
@@ -70,6 +74,14 @@ def _title(entry: Mapping, caps: Caps) -> str | None:
     return _cut(title, caps.title) if isinstance(title, str) and title else None
 
 
+def _canonical_size(schema: dict) -> int | None:
+    """The bytes of `schema` as canonical JSON (sorted keys, no whitespace, UTF-8); None when it cannot be written as such."""
+    try:
+        return len(json.dumps(schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    except (TypeError, ValueError, RecursionError):  # UnicodeEncodeError is a ValueError
+        return None
+
+
 def schema_of(value: object, caps: Caps) -> dict | None:
     """A tool's `inputSchema` when it is a JSON object whose canonical JSON (sorted keys, no whitespace, UTF-8) is at most
     `caps.schema_bytes`; anything else is no schema (Phase C spec 5.6). With no cap every object is kept: `toolhash` holds
@@ -78,12 +90,25 @@ def schema_of(value: object, caps: Caps) -> dict | None:
         return None
     if caps.schema_bytes is None:
         return value
-    try:
-        canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        size = len(canonical.encode("utf-8"))
-    except (TypeError, ValueError, RecursionError):  # UnicodeEncodeError is a ValueError
+    size = _canonical_size(value)
+    return value if size is not None and size <= caps.schema_bytes else None
+
+
+def schema_drop(entry: Mapping, caps: Caps) -> str | None:
+    """Since 1.45.0: why `schema_of` keeps no schema of the `tools/list` entry `entry`: `SCHEMA_TOO_LARGE` for an object over
+    `caps.schema_bytes`, `SCHEMA_UNREADABLE` for a value that is no object or that cannot be written as JSON (`NaN`, nested too
+    deep). None when the schema is kept, and when the entry gives none (absent or null)."""
+    schema = entry.get("inputSchema")
+    if schema is None:
         return None
-    return value if size <= caps.schema_bytes else None
+    if not isinstance(schema, dict):
+        return SCHEMA_UNREADABLE
+    if caps.schema_bytes is None:
+        return None
+    size = _canonical_size(schema)
+    if size is None:
+        return SCHEMA_UNREADABLE
+    return SCHEMA_TOO_LARGE if size > caps.schema_bytes else None
 
 
 def tool_info(entry: object, caps: Caps) -> ToolInfo | None:

@@ -404,6 +404,12 @@ class ProbeResult(_Model):
     # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
     # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
     capabilities_unread: str | None = None
+    # Since 1.45.0: the names of the tools whose input schema the prober did not keep, in the order of the list, one entry for
+    # each tool: `schemas_dropped` when it is larger than MAX_SCHEMA_BYTES, `schemas_unreadable` when it is no JSON object or
+    # cannot be written as JSON. No rule judged such a schema; the tool's description is judged. Each is left out of `to_dict`
+    # when empty.
+    schemas_dropped: tuple[str, ...] = ()
+    schemas_unreadable: tuple[str, ...] = ()
     # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
     # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did
     # not see; never serialised and never compared, so every stored probe stays as it was.
@@ -424,7 +430,7 @@ _LISTING_DEFAULTS: dict[str, Any] = {
     "resources": [],
     "resources_complete": False, "resource_templates": [], "resource_templates_complete": False, "lists_read": [],
     "lists_cut": [], "lists_doubtful": [], "entries_unsettled": [], "lists_apart": [], "tools_partial": None,
-    "capabilities_unread": None,
+    "capabilities_unread": None, "schemas_dropped": [], "schemas_unreadable": [],
 }
 
 
@@ -743,6 +749,6 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
                            "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
-                           "other_instructions", "aliases",
+                           "other_instructions", "schemas_dropped", "schemas_unreadable", "aliases",
                            "includes", "not_read",
                            "names", "unread"})  # review osv M5, m7
