@@ -52,7 +52,8 @@ def not_the_commits(path: bytes, what: str, advice: str = "") -> Differs:
 def key_files(settings: bytes) -> list[bytes]:
     """The paths the settings name under `keys`. The scanner reads any YAML, and this check only a path on the key's own line, so
     every other form is refused rather than passed over."""
-    if re.search(rb"\\[xuU]", settings):  # an escape can spell the key itself
+    # an escape can spell the key itself; the next three are line breaks to YAML only; a zero byte is another encoding
+    if re.search(rb"\\[xuU]|\r(?!\n)|\xc2\x85|\xe2\x80[\xa8\xa9]|\0", settings):
         raise Differs(KEY_UNREAD)
     found = []
     for key in KEY.finditer(settings):
@@ -69,15 +70,23 @@ def key_files(settings: bytes) -> list[bytes]:
     return found
 
 
-def is_cache(name: bytes, folders: set[bytes]) -> bool:
-    """Whether the ignored file `name` is a compiled Python file the scanner reads: beside a file of the commit, or in the
-    `__pycache__` of a folder of the commit, which can be a link."""
-    folder, _, last = name.rpartition(b"/")
-    if last.lower() == b"__pycache__":
-        return folder in folders
-    if folder.rpartition(b"/")[2].lower() == b"__pycache__":
-        folder = folder.rpartition(b"/")[0]
-    return last.lower().endswith(b".pyc") and folder in folders
+def caches(root: bytes, folder: bytes) -> list[bytes]:
+    """The compiled Python files the scanner reads for `folder` of the commit: beside its files and in its `__pycache__`, from the
+    disk, because git lists neither what is in a repository of its own nor what a link leads to."""
+    found, left = [], [folder]
+    while left:
+        place = left.pop()
+        try:
+            names = os.listdir(os.path.join(root, place))
+        except OSError:  # no folder: a file of the commit that is gone is refused by its name
+            continue
+        for name in names:
+            path = place + b"/" + name if place else name
+            if name.lower().endswith(b".pyc"):
+                found.append(path)
+            elif name.lower() == b"__pycache__" and place == folder:
+                left.append(path)
+    return sorted(found)
 
 
 def find_git() -> str:
@@ -215,10 +224,11 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
         while name.rpartition(b"/")[0] not in folders:
             name = name.rpartition(b"/")[0]
             folders.add(name)
-    for name in repo.git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--full-name", "--", ".").split(b"\0"):
-        if name and is_cache(name, folders):
-            raise not_the_commits(name, "is not in the commit, and the scanner reads it")
     root = os.fsencode(top)
+    for folder in sorted(folders):
+        for name in caches(root, folder):
+            if name not in files:
+                raise not_the_commits(name, "is not in the commit, and the scanner reads it")
     # the settings as the commit holds them: a file on disk that differs is refused below
     mode, oid = files.get(prefix + CONFIG, (LINK, ""))
     settings = b"" if mode in (LINK, SUBMODULE) else repo.stored(oid, b"blob")
