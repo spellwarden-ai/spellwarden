@@ -253,6 +253,10 @@ class ProbeReport:
     # and the lists with a text cut (`lists_cut`); not part of the probe entry
     lists_doubtful: tuple[str, ...] = field(default=(), compare=False)
     lists_cut: tuple[str, ...] = field(default=(), compare=False)
+    # 1.45.0: how many tools have an input schema the probe did not keep, for its size or because it could not be read
+    # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry
+    schemas_dropped: int = field(default=0, compare=False)
+    schemas_unreadable: int = field(default=0, compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}
