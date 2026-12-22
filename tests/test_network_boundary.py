@@ -68,7 +68,7 @@ def test_the_network_modules_are_the_ones_that_exist_and_need_it():
 def test_only_the_named_modules_run_subprocesses():
     offenders = sorted(name for name, tree in modules() if reaches(imported(tree), ("subprocess",)) and name not in SUBPROCESS_MODULES)
     assert offenders == []
-    assert len(SUBPROCESS_MODULES) == 3
+    assert len(SUBPROCESS_MODULES) == 4
 
 
 def _local_module(name: str, trees: dict) -> str | None:
