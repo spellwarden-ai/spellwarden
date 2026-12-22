@@ -17,7 +17,7 @@ from spellwarden_scan import RULES_VERSION, RuleSet, TooManySubjects, __version_
 
 import dataclasses
 
-from spellwarden_cli import api, files, run
+from spellwarden_cli import api, escape, files, run
 from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
@@ -395,13 +395,23 @@ def _attestation_built(report: Report, *, quiet: bool) -> attestation.Built | No
     return None
 
 
+def _remove_earlier(path: str | None) -> None:
+    """1.45.0: a run that writes no statement leaves no file of an earlier one at the output path, where the next step would sign
+    it as this run's. A path that is no file (a directory, a device) is left alone."""
+    if path is not None and (os.path.isfile(path) or os.path.islink(path)):
+        os.unlink(path)
+        _stderr(f"attestation_file_removed: {escape.terminal(path)} was removed: this run wrote no attestation, and the file "
+                "that was there could be signed in its place")
+
+
 def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdout: TextIO,
                   links: markdown.MarkdownLinks | None = None, quiet: bool = False) -> list[tuple[str, str | None]]:
     """Each format to its file (written to a temporary file in the same directory, then renamed) or to stdout. The Markdown
     report receives `links` (scan links back spec 5.9), since 1.30.1 the text and HTML reports its `report` switch and since
     1.42.0 the HTML report its `invite` switch (the dashboard paragraph); without it, it is a local run's with no invitation and
     no report line. 1.43.0: the format `attestation` says on stderr what it wrote and what it could not cover (`quiet` leaves the
-    notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is.
+    notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is, and
+    since 1.45.0 remove the file that was at the path.
     1.45.0: the formats of `attestation.STATEMENT_FORMATS` are written from one statement, built at the first of them, and what it
     could not cover is said once; a run that asks for `attestation` alone, more than once, says it for each file, as before.
     Returns the outputs that were written."""
@@ -422,6 +432,7 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
             elif built is not None and whole is not None:
                 said = [attestation.written_notice(built, whole)]
             if built is None:
+                _remove_earlier(path)
                 continue
             if quiet:
                 said = []

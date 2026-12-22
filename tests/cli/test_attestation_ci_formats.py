@@ -172,16 +172,23 @@ def test_above_the_limit_none_of_the_four_is_written(quiet, make_repo, run_cli, 
     assert not any("wrote the attestation" in line for line in lines)
 
 
-def test_a_file_of_an_earlier_run_is_left_when_nothing_is_written(make_repo, run_cli, tmp_path, monkeypatch):
+@pytest.mark.parametrize("quiet", [(), ("--quiet",)])
+def test_a_file_of_an_earlier_run_is_removed_when_nothing_is_written(quiet, make_repo, run_cli, tmp_path, monkeypatch):
+    """Left there, the next step would sign it as this run's. A directory at the path is no statement and stays."""
     repo = make_repo(tmp_path / "repo", skill_files("a", "b", "c"))
     monkeypatch.setattr(att, "SUBJECTS_MAX", 2)
     asked: list[str] = []
     for fmt in FOUR:
         (tmp_path / fmt).write_bytes(b"earlier")
         asked += ["--format", fmt, "--output", str(tmp_path / fmt)]
-    code, _out, err = run_cli(["scan", str(repo), "--no-telemetry", "--as-of", AS_OF, *asked])
+    code, _out, err = run_cli(["scan", str(repo), "--no-telemetry", "--as-of", AS_OF, *quiet, *asked])
     assert code == 0 and "attestation_too_many_subjects" in err
-    assert {(tmp_path / fmt).read_bytes() for fmt in FOUR} == {b"earlier"}
+    assert not [fmt for fmt in FOUR if (tmp_path / fmt).exists()]
+    assert len(said(err.splitlines(), "attestation_file_removed")) == len(FOUR)
+    (tmp_path / "attestation").mkdir()
+    code, _out, err = run_cli(["scan", str(repo), "--no-telemetry", "--as-of", AS_OF,
+                               "--format", "attestation", "--output", str(tmp_path / "attestation")])
+    assert code == 0 and (tmp_path / "attestation").is_dir() and "attestation_file_removed" not in err
 
 
 def test_with_no_item_none_is_written(make_repo, run_cli, tmp_path):

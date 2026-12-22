@@ -494,6 +494,10 @@ def _run_git(executable: str, top: str, root: str, *args: str, timeout: float = 
     """`git -c safe.directory=<top> -c core.fsmonitor=false -C <root> <args>` (the form of `files._git`, spec 6.4), with
     a timeout per call and no prompt; raises `OSError` naming the failure. `stdin` is the bytes git reads (through a
     temporary file, like its output), else nothing."""
+    from spellwarden_cli.files import GIT_LAYOUT, git_layout
+
+    if git_layout(root):
+        raise OSError(GIT_LAYOUT)
     command = [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "core.fsmonitor=false",
                "-C", root, *args]
     environment = {**(env if env is not None else os.environ), "GIT_TERMINAL_PROMPT": "0"}
@@ -1080,15 +1084,12 @@ def run_gitlab(env: Mapping[str, str]) -> int:
     exit with the scan's code."""
     notices: list[Notice] = []
     argv, problems, comment, updates = gitlab_argv(env, notices)
-    if problems:
-        for problem in problems:
-            print(f"spellwarden: error: {problem}", file=sys.stderr)
-        return 2
     # The output names are reserved: a file, or a symbolic link, of that name in the checkout is the revision's,
-    # never this job's report, so it is removed before the scan and only what the scan writes is uploaded or posted.
-    # The statement's name is reserved wherever `SW_ATTEST` is true, also in a pipeline that writes none; without the input it
-    # is a file of the repository like any other.
-    for _, output in _gitlab_outputs(attestation=env.get("SW_ATTEST") == "true"):
+    # never this job's report, so it is removed before the scan and only what the scan writes is uploaded or posted. That comes
+    # before a refused input ends the job: the job uploads its files whatever its exit code, and a later one signs the statement.
+    # The statement's name is reserved wherever `SW_ATTEST` is set and not `false`, also in a pipeline that writes none; without
+    # the input it is a file of the repository like any other.
+    for _, output in _gitlab_outputs(attestation=env.get("SW_ATTEST", "") not in ("", "false")):
         try:
             if os.path.lexists(output):
                 os.unlink(output)
@@ -1096,6 +1097,10 @@ def run_gitlab(env: Mapping[str, str]) -> int:
             print(f"spellwarden: error: cannot remove {output} from the job directory, a name the job's reports "
                   f"use: {type(exc).__name__}", file=sys.stderr)
             return 2
+    if problems:
+        for problem in problems:
+            print(f"spellwarden: error: {problem}", file=sys.stderr)
+        return 2
     from spellwarden_cli import forge, main as cli
 
     os.environ.update(updates)  # SPELLWARDEN_ORG for the scan, which reads os.environ (O3 P12)

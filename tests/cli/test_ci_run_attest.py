@@ -74,10 +74,11 @@ def test_the_arguments_without_the_new_variables_are_1_44_0s(extra, tmp_path, mo
 
 
 @pytest.mark.parametrize("value", ["yes", "TRUE", "True", "1", " true", "true\n", " ", "\x1b[31mtrue"])
-def test_another_value_of_attest_is_a_problem_and_removes_nothing(value, tmp_path, monkeypatch, capsys):
+def test_another_value_of_attest_is_a_problem_and_the_reserved_names_go_first(value, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     seen = _scans(monkeypatch)
-    for _, output in ci.GITLAB_OUTPUTS:
+    names = [output for _, output in ci.GITLAB_OUTPUTS] + [NAME]
+    for output in names:
         (tmp_path / output).write_text("PLANTED", encoding="utf-8")
     env = {**ON, **MAIN, "SW_ATTEST": value}
     assert ci.gitlab_attests(env) is False
@@ -85,7 +86,20 @@ def test_another_value_of_attest_is_a_problem_and_removes_nothing(value, tmp_pat
     assert ci.run_gitlab(env) == 2 and seen == []
     err = capsys.readouterr().err
     assert "spellwarden: error: input attest: " in err and "\x1b" not in err
-    assert all((tmp_path / output).read_text(encoding="utf-8") == "PLANTED" for _, output in ci.GITLAB_OUTPUTS)
+    assert not [output for output in names if (tmp_path / output).exists()]
+
+
+@pytest.mark.parametrize("wrong", [{"SW_FAIL_ON": "severe"}, {"SW_PRESET": "medium"}, {"SW_ANALYZE": "true"}])
+def test_a_planted_report_or_statement_is_gone_when_an_input_is_refused(wrong, tmp_path, monkeypatch):
+    """The job uploads its files whatever its exit code, and the signing job runs after a failed scan job: a file the repository
+    planted under a reserved name must not be there to sign."""
+    monkeypatch.chdir(tmp_path)
+    seen = _scans(monkeypatch)
+    names = [output for _, output in ci.GITLAB_OUTPUTS] + [NAME]
+    for output in names:
+        (tmp_path / output).write_text("PLANTED", encoding="utf-8")
+    assert ci.run_gitlab({**ON, **MAIN, **wrong}) == 2 and seen == []
+    assert not [output for output in names if (tmp_path / output).exists()]
 
 
 @pytest.mark.parametrize("pipeline", [{}, MAIN, MR])
