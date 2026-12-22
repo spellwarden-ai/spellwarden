@@ -26,9 +26,15 @@ NESTED = "the input path lies in a git repository inside another one"
 CONFIG = b".spellwarden/config.yml"
 OWN_FILES = (CONFIG, b".spellwarden/baseline.yml", b".spellwarden/lock.json")
 # `a2a.keys` of the settings: where the word stands as a key, and the forms of its one relative path that are read here
-KEY = re.compile(rb"""(?<![\w-])keys(?=["']?\s*:)|(?<=\?)[ \t]+["']?keys""")
-KEY_FILE = re.compile(rb"""keys["']?[ \t]*:[ \t]*(?:'([^'\r\n]+)'|"([^"\\\r\n]+)"|"""
-                      rb"""([^\s"'#,{}\[\]>|&*!?][^"'#,}\r\n]*))[ \t]*(?=[,}#\r\n]|\Z)""")
+KEY = re.compile(rb"""(?<![\w-])keys(?=["']?\s*:)""")
+KEY_FILE = re.compile(rb"""keys["']?[ \t]*:[ \t]*(?:(?:'([^'\r\n]+)'|"([^"\\\r\n]+)")[ \t]*(?=[,}#\r\n]|\Z)|"""
+                      rb"""([^\s"'#,{}\[\]>|&*!?][^\r\n]*))""")
+NEXT_LINE = re.compile(rb"""\s*(?:[#},]|-\s|["']?[\w .$/-]+["']?\s*:(?:\s|\Z)|\Z)""")  # does not go on with the value above
+# Where the key can be there without the word on its line. An escape spells it, or an escaped line end cuts it in two; `?` and an
+# alias (`*name :`) are keys YAML puts together from elsewhere; the rest are line breaks to YAML only, and a zero byte, which is
+# another encoding.
+KEY_HIDDEN = re.compile(rb"""\\[xuU\r\n]|\r(?!\n)|\xc2\x85|\xe2\x80[\xa8\xa9]|\0|"""
+                        rb"""(?:^|[\s,{\[:-])(?:\?(?=\s|\Z)|\*[^\s,{}\[\]"']+[ \t]*:(?=\s|\Z))""")
 KEY_UNREAD = ("the settings name the key file of a2a.keys in a form this check does not read: write the path plainly, on the "
               "line of `keys:`")
 TREE, SUBMODULE, LINK = b"40000", b"160000", b"120000"
@@ -50,10 +56,10 @@ def not_the_commits(path: bytes, what: str, advice: str = "") -> Differs:
 
 
 def key_files(settings: bytes) -> list[bytes]:
-    """The paths the settings name under `keys`. The scanner reads any YAML, and this check only a path on the key's own line, so
-    every other form is refused rather than passed over."""
-    # an escape can spell the key itself; the next three are line breaks to YAML only; a zero byte is another encoding
-    if re.search(rb"\\[xuU]|\r(?!\n)|\xc2\x85|\xe2\x80[\xa8\xa9]|\0", settings):
+    """The paths the settings can name under `keys`. The scanner reads any YAML, and this check only a path on the key's own line,
+    so every other form is refused rather than passed over. Where a path without quotes ends depends on what stands around it, so
+    each place it can end at gives a path."""
+    if KEY_HIDDEN.search(settings):
         raise Differs(KEY_UNREAD)
     found = []
     for key in KEY.finditer(settings):
@@ -62,11 +68,16 @@ def key_files(settings: bytes) -> list[bytes]:
         if line.lstrip().startswith(b"#"):
             continue
         value = KEY_FILE.match(settings, key.start())
-        after = next((other for other in rest.split(b"\n") if other.strip()), b"")
-        # a line further in than the key's goes on with its value
-        if value is None or (value[3] and len(after) - len(after.lstrip()) > len(line) - len(line.lstrip())):
+        if value is None:
             raise Differs(KEY_UNREAD)
-        found.append((value[1] or value[2] or value[3]).strip())
+        if value[3] is None:
+            found += {value[1] or value[2], (value[1] or value[2]).strip()}
+            continue
+        after = next((other for other in rest.split(b"\n") if other.strip()), b"")
+        deeper = len(after) - len(after.lstrip()) > len(line) - len(line.lstrip()) and not after.lstrip().startswith(b"#")
+        if not NEXT_LINE.match(after) or (deeper and b"{" not in line):
+            raise Differs(KEY_UNREAD)
+        found += {value[3].strip(), re.split(rb"[ \t]#", value[3])[0].strip(), re.split(rb"[,}\]]", value[3])[0].strip()}
     return found
 
 
@@ -238,9 +249,11 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
             raise not_the_commits(name, "is not in the commit, and the scanner reads it")
 
     for name, (mode, oid) in files.items():
-        if mode == SUBMODULE:  # the scanner does not enter one
-            continue
         full = os.path.join(root, name)
+        if mode == SUBMODULE:  # the scanner does not enter one, and reads a file that lies in its place
+            if os.path.lexists(full) and (os.path.islink(full) or not os.path.isdir(full)):
+                raise not_the_commits(name, "is changed")
+            continue
         try:
             if os.path.islink(full):
                 same = mode == LINK and repo.is_content(os.fsencode(os.readlink(full)).replace(os.fsencode(os.sep), b"/"), oid)
