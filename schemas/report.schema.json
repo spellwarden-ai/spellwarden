@@ -344,7 +344,8 @@
                           "workstation_no_credential", "workstation_label_missing", "workstation_upload_too_large",
                           "workstation_upload_failed", "analysis_incomplete", "staged_unavailable",
                           "time_limit", "framework_code_limit", "dependencies_limit", "osv_db_unusable",
-                          "signature_check_unavailable", "parser_unavailable"]},
+                          "signature_check_unavailable", "parser_unavailable",
+                          "attestations_inside_content"]},
         "path": {"type": "string"},
         "message": {"type": "string"}
       }

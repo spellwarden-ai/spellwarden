@@ -592,3 +592,33 @@ def as_of_1_43_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.45.0: `report.py` gains codes only, one error code and three notice codes, each appended at the end of its list; nothing
+# else of 1.37.0's `report.py` moved. `as_of_1_45_0` applies this after the 1.43.0 changes, so the parity tests of 1.38.1 still fail
+# on any other difference.
+ENGINE_1_45_0_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ('               "signature_check_unavailable", "parser_unavailable")\n',
+         '               "signature_check_unavailable", "parser_unavailable",\n'
+         '               # 1.45.0: `scan --save-attestations` named a directory inside a skill or plugin folder of the scan, where the\n'
+         "               # saved files would change that item's digest\n"
+         '               "attestations_inside_content")\n'),
+        ('                "registry_server_unreachable")\n',
+         '                "registry_server_unreachable",\n'
+         '                # 1.45.0: an archive of a format the scanner does not open (shown, not judged); Spellwarden has no current\n'
+         '                # attestation for an item; the attestations could not be fetched, which changes no result\n'
+         '                "archive_not_read", "attestation_not_available", "attestations_not_saved")\n'),
+    ),
+}
+
+
+def as_of_1_45_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.45.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_43_0(path, text)
+    for suffix, changes in ENGINE_1_45_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

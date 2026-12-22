@@ -46,7 +46,10 @@ ERROR_CODES = (*DOCUMENT_ERRORS, "unsafe_path", "case_collision", "unreadable", 
                "dependencies_limit", "osv_db_unusable",
                # 1.34.0 (spec 11): a signature that could not be checked (`cryptography` missing), and a source file whose parser
                # could not be loaded (run 2 of the text reading model)
-               "signature_check_unavailable", "parser_unavailable")
+               "signature_check_unavailable", "parser_unavailable",
+               # 1.45.0: `scan --save-attestations` named a directory inside a skill or plugin folder of the scan, where the
+               # saved files would change that item's digest
+               "attestations_inside_content")
 # The error codes whose message says what to fix (O3 spec 6.9); the Markdown report prints them whole.
 CONNECTED_ERRORS = ERROR_CODES[ERROR_CODES.index("connected_config"):ERROR_CODES.index("registry_check_too_large") + 1]
 NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "symlink_skipped", "file_too_large",
@@ -102,7 +105,10 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.37.0: skills compared by two hashes of which neither is listed, since git ignores files in them
                 "advisories_ignored_files",
                 # 1.40.0: the private registry does not admit a server because Spellwarden's latest scan could not reach it
-                "registry_server_unreachable")
+                "registry_server_unreachable",
+                # 1.45.0: an archive of a format the scanner does not open (shown, not judged); Spellwarden has no current
+                # attestation for an item; the attestations could not be fetched, which changes no result
+                "archive_not_read", "attestation_not_available", "attestations_not_saved")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
