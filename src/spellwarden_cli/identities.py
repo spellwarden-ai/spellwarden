@@ -455,15 +455,16 @@ def statement_identities(found: Discovery, options: ScanOptions, probes: Mapping
         rows.extend(built)
         lost.extend(missing)
     for directory in found.plugin_dirs:
-        nested = ident.nested_skill_roots(directory.files, directory.path)
-        packaged = ident.package_preimage(directory.files, directory.path, nested, ())
+        root = "" if directory.path == "." else directory.path  # 1.45.0: with ".", no file was under the root
+        nested = ident.nested_skill_roots(directory.files, root)
+        packaged = ident.package_preimage(directory.files, root, nested, ())
         if packaged is None:
             lost.append(("plugin-dir", clean(directory.path), "unhashable"))
             continue
         name = clean(posixpath.basename(directory.path) or ".")
-        counted = tuple(sorted(ident.package_files(directory.files, directory.path, nested).files))
+        counted = tuple(sorted(ident.package_files(directory.files, root, nested).files))
         flat = _lf(directory.files)
-        lf = ident.package_preimage(flat, directory.path, nested, ()) if flat else None
+        lf = ident.package_preimage(flat, root, nested, ()) if flat else None
         rows.append(Identified("plugin-dir", clean(f"plugin-dir:{directory.path}"), name, _digest(packaged[1]), packaged[0],
                                keys=(directory.path,), scope=(directory.path,), folder=directory.path, counted=counted,
                                nested=tuple(nested), lf_digest=_digest(lf[1]) if lf else None))

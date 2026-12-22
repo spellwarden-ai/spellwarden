@@ -104,12 +104,13 @@ def test_the_usage_line_and_the_table_name_the_new_option_and_formats():
 
 def test_the_archive_notice_is_explained_where_the_reader_looks():
     has(READS, "an archive of another format (tar, gzip, bzip2, xz, zstd, 7z, rar) is not opened",
+        "In a skill or an instruction file, an archive", "`kit.zip (2 archives in it)`", "only the names are read",
         "the notice `archive_not_read`", "is named `container (member path)`", "A plain tar whose bytes read as text is judged as that text",
         "is still the error `unreadable` (`archive_not_opened`)",
         "of them the Markdown report lists `archive_not_read` and no other",
         "the SARIF, GitLab Code Quality and CycloneDX reports show none")
     assert "the Markdown, SARIF, GitLab Code Quality and CycloneDX reports show none" not in README
-    limit = flat(paragraph("Since 1.45.0 an archive in a skill, in a format the scanner does not open", LIMITS))
+    limit = flat(paragraph("Since 1.45.0 an archive in a skill or an instruction file, in a format the scanner does not open", LIMITS))
     has(limit, "`archive_not_read`", "the archive is shown and its members are never judged", "never passes by silence",
         "unpack the archive to have its content scanned")
     assert limit.count(". ") == 0 and limit.endswith(".")  # one sentence
@@ -231,12 +232,12 @@ def test_the_own_folder_rule_is_said():
     has(own, "the name in its front matter", "its folder's name when it has none", "`changed`",
         "Only the digest makes a skill `verified`", "`missing`",
         "This is for skills only.",
-        "A local plugin given as `PATH` itself is never `verified`, even when nothing changed",
-        "its digest covers none of its files there", "`changed` when its own folder was scanned as well",
-        "scan the folder above it and give `verify` that folder")
-    assert "to check a local plugin, give the folder that was scanned" not in own  # untrue when that was the plugin's own folder
+        "A local plugin given as `PATH` itself is `verified` when nothing changed",
+        "it is `changed` if its own folder was scanned too, and `missing` if the folder above was",
+        "Up to 1.44.0", "scan and sign that folder again")
+    assert "covers none of its files" not in README
     (row,) = [line for line in SIGNED.splitlines() if line.startswith("| a local plugin folder |")]
-    has(row, "`plugin-dir:PATH`", "none of its files when it is the scanned folder itself (`plugin-dir:.`)")
+    has(row, "`plugin-dir:PATH`", "the package hash of the folder")
 
 
 def test_the_ci_section_and_the_wrappers_note_have_the_two_inputs():

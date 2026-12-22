@@ -1,9 +1,11 @@
 """`spellwarden verify` given the skill's own folder: the item is `.`, and it is connected with a statement by its own name, the
 `name` of its front matter or else the folder's, so a changed skill is `changed` as it is when the folder above is given. The
-digest alone still decides what is `verified`. A local plugin's own folder has no second name."""
+digest alone still decides what is `verified`. A local plugin's own folder has no second name: unchanged content is
+`verified` by its digest there too, changed content is `missing`."""
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -173,35 +175,49 @@ def plugin_status(report: dict) -> list[tuple[str, str]]:
     return [(row["path"], row["status"]) for row in report["items"] if row["kind"] == "plugin-dir"]
 
 
-def test_a_plugin_folder_given_itself_is_never_said_to_have_changed(tmp_path, make_repo, run_cli, key):
-    """The second name is a skill's only. A plugin folder that is the scan root is not told apart from a changed one by its
-    digest, so the answer stays `missing`, with unchanged content as with changed content."""
+def test_a_plugin_folder_given_itself_is_verified_by_its_digest_and_never_said_to_have_changed(tmp_path, make_repo, run_cli, key):
+    """The second name is a skill's only, so changed content is `missing` there and `changed` when the folder above is given."""
     repo = make_repo(tmp_path / "repo", PLUGIN)
     statement = hosted(scan_statement(run_cli, repo, tmp_path))
     assert "plugin-dir:kit" in [subject["name"] for subject in statement["subject"]]
     write_signed(tmp_path / "att", statement, key)
     keys = key_file(tmp_path, key)
-    for above, content in (("verified", {}), ("changed", {"kit/commands/go.md": "---\ndescription: Goes.\n---\n\nGo on.\n"})):
+    changed = {"kit/commands/go.md": "---\ndescription: Goes.\n---\n\nGo on.\n"}
+    for above, itself, content in (("verified", "verified", {}), ("changed", "missing", changed)):
         write_tree(repo, content)
         assert plugin_status(verify(run_cli, repo, tmp_path / "att", keys)[1]) == [("kit", above)]
         code, report = verify(run_cli, repo / "kit", tmp_path / "att", keys)
-        assert code == 3 and plugin_status(report) == [(".", "missing")]
+        assert plugin_status(report) == [(".", itself)]
 
 
-def test_a_plugin_scanned_and_checked_as_its_own_folder_is_never_verified(tmp_path, make_repo, run_cli, key):
-    """What the README says of it: scanned from the folder above, unchanged content is `verified`; scanned as its own folder, its
-    digest covers none of its files, so it is `changed` whether or not one of them changed."""
+def test_a_plugin_scanned_and_checked_as_its_own_folder_is_verified_until_it_changes(tmp_path, make_repo, run_cli, key):
     repo = make_repo(tmp_path / "repo", PLUGIN)
     keys = key_file(tmp_path, key)
-    for name, folder, path, unchanged in (("above", repo, "kit", ("verified", 0)), ("own", repo / "kit", ".", ("changed", 3))):
+    for name, folder, path in (("above", repo, "kit"), ("own", repo / "kit", ".")):
         scratch = tmp_path / name
         scratch.mkdir()
         write_signed(scratch / "att", hosted(scan_statement(run_cli, folder, scratch)), key)
-        for (status, exit_code), content in ((unchanged, "Go.\n"), (("changed", 3), "Go on.\n")):
+        for (status, exit_code), content in ((("verified", 0), "Go.\n"), (("changed", 3), "Go on.\n")):
             write_tree(repo, {"kit/commands/go.md": f"---\ndescription: Goes.\n---\n\n{content}"})
             code, report = verify(run_cli, folder, scratch / "att", keys)
             assert (code, plugin_status(report)) == (exit_code, [(path, status)])
         write_tree(repo, PLUGIN)
+
+
+def test_a_plugin_at_the_scan_root_has_the_digest_of_its_files(tmp_path, make_repo, run_cli):
+    """Up to 1.44.0 it was the SHA-256 of nothing for every such plugin: no file is under a root named `.`."""
+    kit = {path.removeprefix("kit/"): text for path, text in PLUGIN.items() if path.startswith("kit/")}
+    other = {**kit, "commands/go.md": "---\ndescription: Goes.\n---\n\nGo on.\n", "skills/a/SKILL.md": SKILL.format(name="a")}
+    digests = []
+    for name, files in (("one", kit), ("two", other)):
+        above = make_repo(tmp_path / name, {**{f"kit/{path}": text for path, text in files.items()},
+                                            ".claude-plugin/marketplace.json": PLUGIN[".claude-plugin/marketplace.json"]})
+        found = {(folder.name, subject["name"]): subject["digest"]["sha256"] for folder in (above, above / "kit")
+                 for subject in scan_statement(run_cli, folder, tmp_path)["subject"] if subject["name"].startswith("plugin-dir:")}
+        assert set(found) == {(name, "plugin-dir:kit"), ("kit", "plugin-dir:.")} and len(set(found.values())) == 1
+        assert found["kit", "plugin-dir:."] in run_cli(["hash", str(above / "kit")])[1]
+        digests.append(found["kit", "plugin-dir:."])
+    assert len(set(digests)) == 2 and hashlib.sha256(b"").hexdigest() not in digests
 
 
 def test_the_statement_and_the_reports_of_a_root_skill_are_what_they_were(attested, tmp_path, make_repo, run_cli):

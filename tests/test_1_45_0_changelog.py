@@ -43,14 +43,16 @@ def test_the_changelog_has_the_1_45_0_section_first_and_says_what_changed():
     for needle in ("`spellwarden verify` on a skill's own folder", "answered `missing`", "now answers `changed`",
                    "Both answers are exit 3", "no answer becomes a pass"):
         assert needle in fixed, needle
-    assert "plugin" not in fixed  # a plugin's own folder is answered as before
+    for needle in ("`plugin-dir:.`", "the SHA-256 of no content", "No check passed wrongly", "Scan and sign such a folder again"):
+        assert needle in fixed, needle
 
 
-def test_the_entry_promises_no_rule_change_and_names_the_two_exceptions():
+def test_the_entry_promises_no_rule_change_and_names_the_three_exceptions():
     opening = flat(entry().split("\n### ", 1)[0])
     for needle in ("No rule changes: the rules version stays 2026.12.20", "70+ rules",
-                   "No existing output or exit code changes for a run that uses none of the new options, with two exceptions",
-                   "`archive_not_read`", "`spellwarden verify` on a skill's own folder"):
+                   "No existing output or exit code changes for a run that uses none of the new options, with three exceptions",
+                   "`archive_not_read`", "`spellwarden verify` on a skill's own folder",
+                   "is itself a local plugin names the digest of that plugin's files"):
         assert needle in opening, needle
 
 
