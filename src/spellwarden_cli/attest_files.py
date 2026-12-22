@@ -158,7 +158,10 @@ class Repository:
         return files
 
     def is_content(self, data: bytes, oid: str) -> bool:
-        if self.name_of(b"blob", data) == oid or (b"\r\n" in data and self.name_of(b"blob", data.replace(b"\r\n", b"\n")) == oid):
+        if self.name_of(b"blob", data) == oid:
+            return True
+        # git writes no "\r\r\n" of its own, and to YAML it is a line more
+        if b"\r\n" in data and b"\r\r\n" not in data and self.name_of(b"blob", data.replace(b"\r\n", b"\n")) == oid:
             return True
         pointer = b"version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n" % (
             hashlib.sha256(data).hexdigest().encode(), len(data))
@@ -219,9 +222,13 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
         for name in caches(root, folder):
             if name not in files:
                 raise not_the_commits(name, "is not in the commit, and the scanner reads it")
-    # the settings as the commit holds them: a file on disk that differs is refused below
-    mode, oid = files.get(prefix + CONFIG, (LINK, ""))
-    settings = b"" if mode in (LINK, SUBMODULE) else repo.stored(oid, b"blob")
+    settings = b""
+    if files.get(prefix + CONFIG, (LINK, ""))[0] not in (LINK, SUBMODULE):
+        try:  # the bytes the scanner reads: the commit can hold a pointer in their place; other bytes are refused below
+            with open(os.path.join(root, prefix + CONFIG), "rb") as handle:
+                settings = handle.read()
+        except OSError:  # refused below by its name
+            pass
     for own in (*OWN_FILES, *key_file(settings)):
         name = prefix + own
         if name not in files and os.path.lexists(os.path.join(root, name)):
