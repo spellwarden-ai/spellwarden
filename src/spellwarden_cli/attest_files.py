@@ -10,7 +10,8 @@ repository take no part, and no git command that could start one is run.
 
 Two forms of a file count as the commit's although its bytes differ: with Windows line endings, and a Git LFS file whose
 pointer the commit holds. The scanner lists the index and the untracked files git does not ignore; its own files in
-`.spellwarden` it reads whether git ignores them or not, so those must be the commit's too. Standard library only."""
+`.spellwarden`, and the key file the settings name, it reads whether git ignores them or not, so those must be the commit's
+too. Standard library only."""
 from __future__ import annotations
 
 import hashlib
@@ -22,7 +23,9 @@ import sys
 ANOTHER = "the checkout is at another commit"
 UNREADABLE = "git cannot read a checkout of this repository at the input path"
 NESTED = "the input path lies in a git repository inside another one"
-OWN_FILES = (b"config.yml", b"baseline.yml", b"lock.json")
+CONFIG = b".spellwarden/config.yml"
+OWN_FILES = (CONFIG, b".spellwarden/baseline.yml", b".spellwarden/lock.json")
+KEY_FILE = re.compile(rb"""\bkeys["']?[ \t]*:[ \t]*["']?([^"'#,}\r\n]+)""")  # `a2a.keys` of the settings, one relative path
 TREE, SUBMODULE, LINK = b"40000", b"160000", b"120000"
 # safe.directory: the checkout of a container job can belong to another user. Nothing here trusts what the repository says.
 QUIET = ("--no-replace-objects", "-c", "safe.directory=*", "-c", "safe.bareRepository=explicit",
@@ -150,6 +153,9 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
     tree = repo.stored(sha, b"commit").split(b"\n", 1)[0].removeprefix(b"tree ").decode("ascii", "replace")
     inside, prefix = os.path.relpath(os.path.realpath(path), top), b""
     for part in [] if inside == os.curdir else os.fsencode(inside).split(os.fsencode(os.sep)):
+        # git passes over a `.git` that is no repository; the scanner takes the first one for its work tree
+        if os.path.lexists(os.path.join(os.fsencode(top), prefix, part, b".git")):
+            raise Differs(NESTED)
         tree = next((oid for mode, name, oid in repo.entries(tree) if name == part and mode == TREE), "")
         prefix += part + b"/"
         if not tree:
@@ -169,8 +175,11 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
         if name:
             raise not_the_commits(name, "is untracked")
     root = os.fsencode(top)
-    for own in OWN_FILES:
-        name = prefix + b".spellwarden/" + own
+    # the settings as the commit holds them: a file on disk that differs is refused below
+    mode, oid = files.get(prefix + CONFIG, (LINK, ""))
+    settings = b"" if mode in (LINK, SUBMODULE) else repo.stored(oid, b"blob")
+    for own in (*OWN_FILES, *(os.path.normpath(found.strip()).replace(b"\\", b"/") for found in KEY_FILE.findall(settings))):
+        name = prefix + own
         if name not in files and os.path.lexists(os.path.join(root, name)):
             raise not_the_commits(name, "is not in the commit, and the scanner reads it")
 
