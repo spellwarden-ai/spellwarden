@@ -50,8 +50,10 @@ _FALSE = ("0", "false", "no", "off")
 # `JENKINS_URL`. Woodpecker sets `CI=woodpecker` and `CI_SYSTEM_NAME=woodpecker` (its documented variables).
 CI_MARKERS = ("JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "BUILDKITE", "CIRCLECI",
               "BITBUCKET_BUILD_NUMBER", "CODEBUILD_BUILD_ID", "DRONE", "TRAVIS", "CI_SYSTEM_NAME")
+# 1.45.0: the last one, the statement the component's signing job signs, is an output only with `SW_ATTEST` (`_gitlab_outputs`).
+GITLAB_ATTESTATION = "spellwarden-scan.intoto.json"
 GITLAB_OUTPUTS = (("gitlab-codequality", "gl-code-quality-report.json"), ("sarif", "spellwarden.sarif"),
-                  ("markdown", "spellwarden.md"), ("json", "spellwarden.json"))
+                  ("markdown", "spellwarden.md"), ("json", "spellwarden.json"), ("attestation", GITLAB_ATTESTATION))
 GITLAB_MARKDOWN = dict(GITLAB_OUTPUTS)["markdown"]
 _SCP_REMOTE = re.compile(r"^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):/?([^/]+)/")
 _OBJECT_ID = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
@@ -990,6 +992,21 @@ def _analyzer_argv(env: Mapping[str, str], problems: list[str], notices: list[No
     return [] if len(problems) > before else ["--analyze", "--model-endpoint", endpoint, "--model", model]
 
 
+def gitlab_attests(env: Mapping[str, str]) -> bool:
+    """1.45.0: whether this pipeline's scan writes the statement: `SW_ATTEST` is `true` and the rule of the component's signing
+    job holds, `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH` with `$CI_PIPELINE_SOURCE` one of `push`, `schedule` and `web`. The two
+    must stay the same rule, or a statement is written that no job signs, or a job finds none to sign. So this reads GitLab's own
+    variables, never `CiContext.run_kind`, whose default branch `SPELLWARDEN_DEFAULT_BRANCH` can change."""
+    branch = env.get("CI_COMMIT_BRANCH", "")  # GitLab sets none in a merge request's or a tag's pipeline
+    return (env.get("SW_ATTEST") == "true" and branch != "" and branch == env.get("CI_DEFAULT_BRANCH")
+            and env.get("CI_PIPELINE_SOURCE") in GITLAB_TRUSTED_SOURCES)
+
+
+def _gitlab_outputs(*, attestation: bool) -> tuple[tuple[str, str], ...]:
+    """`GITLAB_OUTPUTS`, without the statement unless `attestation`."""
+    return tuple(pair for pair in GITLAB_OUTPUTS if attestation or pair[1] != GITLAB_ATTESTATION)
+
+
 def gitlab_argv(env: Mapping[str, str], notices: list[Notice] | None = None
                 ) -> tuple[list[str], list[str], bool, dict[str, str]]:
     """The `spellwarden scan` arguments of the component's job from its `SW_*` variables, the problems found (the
@@ -999,7 +1016,9 @@ def gitlab_argv(env: Mapping[str, str], notices: list[Notice] | None = None
     change what an input chose (6.3). The notices the scan's report must carry (1.17.0: `analyzer_no_key`) are appended
     to `notices`. 1.18.0: `SW_PRESET` (the input `preset`) adds `--preset VALUE` when it is not empty. 1.20.0:
     `SW_FOLLOW_LINKS` (`true` or `false`, default `false`) adds `--follow-links` when it is `true`. Scan links back: `SW_INVITE`
-    (`true` or `false`, default `true`) adds `--no-invite` when it is `false`."""
+    (`true` or `false`, default `true`) adds `--no-invite` when it is `false`. 1.45.0: `SW_ATTEST` (`true` or `false`, default
+    `false`) adds the format `attestation` in the pipelines `gitlab_attests` names; `SW_SAVE_ATTESTATIONS` (a directory, empty by
+    default) adds the one argument `--save-attestations=VALUE`, so no value is ever read as an option of its own."""
     problems: list[str] = []
     path = env.get("SW_PATH") or "."
     fail_on = _choice(env, "SW_FAIL_ON", "fail-on", FAIL_ON, problems)
@@ -1017,6 +1036,9 @@ def gitlab_argv(env: Mapping[str, str], notices: list[Notice] | None = None
     invite = env.get("SW_INVITE", "")
     if invite:  # scan links back (spec 5.10): unset or empty is `true`, as the component's default
         _choice(env, "SW_INVITE", "invite", ("true", "false"), problems)
+    if env.get("SW_ATTEST", ""):  # 1.45.0: unset or empty is `false`, as the component's default
+        _choice(env, "SW_ATTEST", "attest", ("true", "false"), problems)
+    save_attestations = env.get("SW_SAVE_ATTESTATIONS", "").strip()
     org = env.get("SW_ORG", "").strip()
     updates: dict[str, str] = {}
     if org:
@@ -1045,7 +1067,9 @@ def gitlab_argv(env: Mapping[str, str], notices: list[Notice] | None = None
     argv += analyzer
     if preset in PRESETS:  # empty: no flag, so the scanner's own settings decide, as before 1.18.0
         argv += ["--preset", preset]
-    for fmt, output in GITLAB_OUTPUTS:
+    if save_attestations:
+        argv.append(f"--save-attestations={save_attestations}")
+    for fmt, output in _gitlab_outputs(attestation=gitlab_attests(env)):
         argv += ["--format", fmt, "--output", output]
     argv += ["--format", "text"]
     return argv, problems, comment == "true", updates if not problems else {}
@@ -1062,7 +1086,9 @@ def run_gitlab(env: Mapping[str, str]) -> int:
         return 2
     # The output names are reserved: a file, or a symbolic link, of that name in the checkout is the revision's,
     # never this job's report, so it is removed before the scan and only what the scan writes is uploaded or posted.
-    for _, output in GITLAB_OUTPUTS:
+    # The statement's name is reserved wherever `SW_ATTEST` is true, also in a pipeline that writes none; without the input it
+    # is a file of the repository like any other.
+    for _, output in _gitlab_outputs(attestation=env.get("SW_ATTEST") == "true"):
         try:
             if os.path.lexists(output):
                 os.unlink(output)

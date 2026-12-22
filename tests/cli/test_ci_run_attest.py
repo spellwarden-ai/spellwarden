@@ -1,0 +1,181 @@
+"""`spellwarden ci-run gitlab` and signed attestations: `SW_ATTEST` writes the scan's statement in exactly the pipelines whose
+signing job runs, a file of the statement's name from the checkout is never taken for the job's own, and `SW_SAVE_ATTESTATIONS`
+reaches the scan as the text of one directory, whatever it holds."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from attestation_support import schema_problems
+from test_ci_run import MR, PUSH, TODAYS_VALID_ARGV, VALID, _fake_scan, _scans
+
+from spellwarden_scan import attestation as att
+
+from spellwarden_cli import ci
+
+NAME = "spellwarden-scan.intoto.json"
+PAIR = ["--format", "attestation", "--output", NAME]
+MAIN = {**PUSH, "CI_COMMIT_BRANCH": "main", "CI_DEFAULT_BRANCH": "main"}
+ON = {**VALID, "SW_TELEMETRY": "false", "SW_ATTEST": "true"}
+SKILL = "---\nname: deploy\ndescription: Does deploy.\nversion: 1.0.0\nlicense: Apache-2.0\n---\n\nRun it.\n"
+PLAIN = json.dumps({"mcpServers": {"plain": {"url": "http://mcp.example.com/mcp"}}}, indent=2)
+
+
+@pytest.mark.parametrize(("changes", "written"), [
+    ({}, True),
+    ({"CI_PIPELINE_SOURCE": "schedule"}, True),
+    ({"CI_PIPELINE_SOURCE": "web"}, True),
+    ({"CI_COMMIT_BRANCH": "trunk", "CI_DEFAULT_BRANCH": "trunk"}, True),
+    ({"CI_COMMIT_BRANCH": "main", "SPELLWARDEN_DEFAULT_BRANCH": "other"}, True),
+    *(({"CI_PIPELINE_SOURCE": source}, False) for source in (
+        "api", "trigger", "parent_pipeline", "pipeline", "merge_request_event", "external_pull_request_event", "chat", "Push", "",
+        None)),
+    ({"CI_COMMIT_BRANCH": "feature"}, False),
+    ({"CI_COMMIT_BRANCH": "feature", "SPELLWARDEN_DEFAULT_BRANCH": "feature"}, False),
+    ({"CI_COMMIT_BRANCH": "Main"}, False),
+    ({"CI_COMMIT_BRANCH": None}, False),                                                      # a tag has no branch
+    ({"CI_COMMIT_BRANCH": None, "CI_COMMIT_REF_NAME": "main"}, False),                        # a tag called `main`
+    ({"CI_COMMIT_BRANCH": "", "CI_DEFAULT_BRANCH": ""}, False),
+    ({"CI_COMMIT_BRANCH": None, "CI_DEFAULT_BRANCH": None}, False),
+    ({"CI_DEFAULT_BRANCH": None}, False),
+    ({"SW_ATTEST": "false"}, False),
+    ({"SW_ATTEST": ""}, False),
+    ({"SW_ATTEST": None}, False),
+])
+def test_the_statement_is_written_exactly_where_the_attest_job_runs(changes, written, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    env = {name: value for name, value in {**ON, **MAIN, **changes}.items() if value is not None}
+    assert ci.gitlab_attests(env) is written
+    seen = _scans(monkeypatch)
+    assert ci.run_gitlab(env) == 0
+    argv = seen[0][0]
+    assert (NAME in argv, "attestation" in argv) == (written, written)
+    assert capsys.readouterr() == ("", "")  # which pipelines sign is the component's to say, not this job's
+
+
+def test_a_merge_request_pipeline_writes_no_statement(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    env = {**ON, **MR, "CI_DEFAULT_BRANCH": "main", "CI_COMMIT_REF_NAME": "main"}
+    assert ci.gitlab_attests(env) is False and NAME not in ci.gitlab_argv(env)[0]
+
+
+def test_the_arguments_gain_the_format_before_the_text_report(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    argv = ci.gitlab_argv({**VALID, **MAIN, "SW_ATTEST": "true"})
+    assert argv == ([*TODAYS_VALID_ARGV[:-2], *PAIR, "--format", "text"], [], False, {})
+    assert ci.GITLAB_ATTESTATION == NAME and ci.GITLAB_OUTPUTS[4:] == (("attestation", NAME),)
+
+
+@pytest.mark.parametrize("extra", [{}, MAIN, MR])
+def test_the_arguments_without_the_new_variables_are_1_44_0s(extra, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for unused in ({}, {"SW_ATTEST": "", "SW_SAVE_ATTESTATIONS": ""}, {"SW_ATTEST": "false", "SW_SAVE_ATTESTATIONS": " \n"}):
+        assert ci.gitlab_argv({**VALID, **extra, **unused}) == (TODAYS_VALID_ARGV, [], False, {})
+
+
+@pytest.mark.parametrize("value", ["yes", "TRUE", "True", "1", " true", "true\n", " ", "\x1b[31mtrue"])
+def test_another_value_of_attest_is_a_problem_and_removes_nothing(value, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    seen = _scans(monkeypatch)
+    for _, output in ci.GITLAB_OUTPUTS:
+        (tmp_path / output).write_text("PLANTED", encoding="utf-8")
+    env = {**ON, **MAIN, "SW_ATTEST": value}
+    assert ci.gitlab_attests(env) is False
+    assert ci.gitlab_argv(env)[1] == [f"input attest: {ci.escape.terminal(value)!r} is not one of true, false"]
+    assert ci.run_gitlab(env) == 2 and seen == []
+    err = capsys.readouterr().err
+    assert "spellwarden: error: input attest: " in err and "\x1b" not in err
+    assert all((tmp_path / output).read_text(encoding="utf-8") == "PLANTED" for _, output in ci.GITLAB_OUTPUTS)
+
+
+@pytest.mark.parametrize("pipeline", [{}, MAIN, MR])
+@pytest.mark.parametrize("value", [
+    "attestations", ".spellwarden/attestations", "--upload", "-", "--", "a b", "$(id)", "`id`", "x;y", "a=b", "a\nb", "--output=x"])
+def test_the_directory_is_one_argument_whatever_it_holds(value, pipeline, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    argv, problems, _, updates = ci.gitlab_argv({**VALID, **pipeline, "SW_SAVE_ATTESTATIONS": f"  {value}\n"})
+    assert problems == [] and updates == {}
+    assert argv.count(f"--save-attestations={value}") == 1
+    argv.remove(f"--save-attestations={value}")
+    assert argv == TODAYS_VALID_ARGV
+
+
+def _planted(path, kind: str, target) -> None:
+    if kind == "file":
+        path.write_text("PLANTED", encoding="utf-8")
+        return
+    try:
+        path.symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links cannot be created here")
+
+
+@pytest.mark.parametrize("kind", ["file", "link", "dangling link"])
+@pytest.mark.parametrize("pipeline", [MAIN, {**MAIN, "CI_COMMIT_BRANCH": "feature"}, MR])
+def test_a_planted_statement_is_removed_when_the_input_is_on_and_left_when_it_is_off(kind, pipeline, tmp_path, monkeypatch):
+    outside, job = tmp_path / "outside.json", tmp_path / "job"
+    job.mkdir()
+    if kind != "dangling link":
+        outside.write_text("OUTSIDE", encoding="utf-8")
+    planted = job / NAME
+    _planted(planted, kind, outside)
+    monkeypatch.chdir(job)
+    _fake_scan(monkeypatch, 0)
+    for off in ({}, {"SW_ATTEST": ""}, {"SW_ATTEST": "false"}):
+        assert ci.run_gitlab({**VALID, **pipeline, **off}) == 0
+        assert planted.is_symlink() if kind != "file" else planted.read_text(encoding="utf-8") == "PLANTED"
+    there: list[bool] = []
+    _fake_scan(monkeypatch, 0, then=lambda: there.append(planted.exists() or planted.is_symlink()))
+    assert ci.run_gitlab({**ON, **pipeline}) == 0
+    assert there == [False]  # gone before the scan, which could otherwise fail and leave it for the artifact
+    assert not planted.exists() and not planted.is_symlink()
+    assert kind != "link" or outside.read_text(encoding="utf-8") == "OUTSIDE"
+
+
+def test_a_statement_name_that_cannot_be_removed_stops_the_job_only_when_the_input_is_on(tmp_path, monkeypatch, capsys):
+    (tmp_path / NAME).mkdir()
+    monkeypatch.chdir(tmp_path)
+    seen = _scans(monkeypatch)
+    assert ci.run_gitlab({**ON, **MR}) == 2 and seen == []
+    assert f"cannot remove {NAME}" in capsys.readouterr().err
+    assert ci.run_gitlab({**VALID, **MAIN}) == 0 and len(seen) == 1 and (tmp_path / NAME).is_dir()
+
+
+def _in_pipeline(monkeypatch, env: dict) -> dict:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    return env
+
+
+def test_a_job_writes_the_statement_and_exits_with_the_scan_code(tmp_path, monkeypatch, make_repo):
+    repo = make_repo(tmp_path / "project", {".mcp.json": PLAIN, "skills/deploy/SKILL.md": SKILL, NAME: "PLANTED"})
+    monkeypatch.chdir(repo)
+    env = _in_pipeline(monkeypatch, {**ON, **MAIN})
+    assert ci.run_gitlab(env) == 1  # SW-CFG-001 is high, the default threshold
+    statement = json.loads((repo / NAME).read_text(encoding="utf-8"))
+    assert schema_problems(statement) == []
+    assert "skill:skills/deploy" in [subject["name"] for subject in statement["subject"]]
+    for _, output in ci.GITLAB_OUTPUTS:
+        assert (repo / output).is_file(), output
+    assert ci.run_gitlab({**env, "SW_FAIL_ON": "never"}) == 0 and (repo / NAME).is_file()
+    assert ci.run_gitlab({**env, "CI_COMMIT_BRANCH": "feature"}) == 1 and not (repo / NAME).exists()  # not the last run's
+
+
+@pytest.mark.parametrize(("files", "code"), [
+    ({"README.md": "nothing to scan\n"}, 0),
+    ({"skills/deploy/SKILL.md": SKILL, ".spellwarden/config.yml": "no-such-key: 1\n"}, 2),  # a run that stops before it scans
+])
+def test_a_scan_with_nothing_to_name_leaves_no_file(files, code, tmp_path, monkeypatch, make_repo):
+    repo = make_repo(tmp_path / "project", {**files, NAME: "PLANTED"})
+    monkeypatch.chdir(repo)
+    assert ci.run_gitlab(_in_pipeline(monkeypatch, {**ON, **MAIN})) == code
+    assert not (repo / NAME).exists()
+
+
+def test_a_scan_with_more_items_than_one_statement_carries_leaves_no_file(tmp_path, monkeypatch, make_repo):
+    files = {f"skills/s{n}/SKILL.md": SKILL.replace("deploy", f"s{n}") for n in range(3)}
+    repo = make_repo(tmp_path / "project", {**files, ".mcp.json": PLAIN, NAME: "PLANTED"})
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(att, "SUBJECTS_MAX", 2)
+    assert ci.run_gitlab(_in_pipeline(monkeypatch, {**ON, **MAIN})) == 1  # the scan's own code
+    assert not (repo / NAME).exists() and (repo / "spellwarden.json").is_file()
