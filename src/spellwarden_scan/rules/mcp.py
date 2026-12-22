@@ -1414,6 +1414,20 @@ def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False) -
     return min(found, default=None)
 
 
+def _asks_for_data_apart(names: _Names, views: Joined, seen: str) -> bool:
+    """`_asks_for_data` for a view with its joined words apart: a data word that is no more than the start of a name (`conversation_id`,
+    `client_secret_name`, `passwordPolicy`) asks for none, and the last one of a name does (`ssh_private_key`). Of a file name the
+    first view is asked, since splitting it breaks it up."""
+    if _DATA_FILE.search(views.first):
+        return True
+    parts, start = [], 0
+    for data in _STEERING_WITH_DATA.finditer(seen):
+        if names.goes_on(data.end()):
+            parts += [seen[start:data.start()], re.sub(r"\w", "q", data.group())]
+            start = data.end()
+    return _asks_for_data("".join((*parts, seen[start:])))
+
+
 def _new_readings(views: Joined, steering: bool, serious: bool) -> Iterator[tuple[str, str, str]]:
     """`(severity, prefix, words)` of each reading of `views` that 1.44.0 did not have and that gives a severity: the first view
     with `_TOOL_SERIOUS`, then the view with its joined words apart, and that one with its joined capitals in lower case, with
@@ -1429,8 +1443,7 @@ def _new_readings(views: Joined, steering: bool, serious: bool) -> Iterator[tupl
         severity = "high"
         span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())))
         if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
-            # A request for data makes it high (`_asks_for_data`); a file name counts too when only the first view holds it whole.
-            severity = "high" if _asks_for_data(seen) or _DATA_FILE.search(views.first) else "medium"
+            severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
         if span is not None:
             yield severity, JOINED_WORDS, views.written(*span)
 
