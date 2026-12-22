@@ -540,7 +540,8 @@ def test_r3_v26_the_names_test_doubles_in_time_when_the_source_doubles():
     ratios = []
     for _ in range(5):  # each pair is timed back to back: a machine that is slow for a while is slow for both, or in one pair only
         ratios.append(timed(*large) / timed(*small))
-        if ratios[-1] < 16:  # linear: eight times the source, at most 16 times the time (measured 10; quadratic would be 64 times)
+        if ratios[-1] < 32:  # linear: eight times the source, at most 32 times the time (measured 10 here, 18 to 24 on a loaded release runner
+            # on 22 December 2026, in all five pairs; quadratic would be 64 times, so 32 still fails it)
             return
     raise AssertionError(ratios)
 
