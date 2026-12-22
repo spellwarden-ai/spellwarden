@@ -18,9 +18,11 @@ import stat
 import tempfile
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import PurePath
 from typing import Protocol
 
 from spellwarden_cli import escape
+from spellwarden_cli.advisories import in_checkout
 from spellwarden_cli.api import ApiError
 from spellwarden_cli.attestation_files import InvalidBundle, NamedFile, Wanted, admission_file, scan_file
 from spellwarden_cli.report import Notice
@@ -29,6 +31,7 @@ IDENTITIES_MAX = 3600  # what the route takes in one call; a run with more goes 
 BATCH = 200  # identities in one call: about 1 MiB of answer, half of what the client reads
 CALLS_MAX = 60  # calls in one run, the halved ones included
 NOT_AVAILABLE_MAX = 50  # items without a statement that are named; the others are counted
+LINKS_MAX = 40  # links followed on the way to the directory: what Linux follows in one path
 NOT_AVAILABLE = "Spellwarden has no current attestation for {path}."
 NOT_SAVED = "Spellwarden's attestations could not be fetched: {reason}. The scan result does not change."
 NOT_OFFERED = "this Spellwarden server does not offer them yet"
@@ -53,6 +56,35 @@ def not_available(item: str) -> Notice:
     """`item` is a report's item key. The notice has no path: with one, a statement would count it as content of the item that
     the scan did not judge."""
     return Notice("attestation_not_available", "", NOT_AVAILABLE.format(path=item))
+
+
+def through_a_link(directory: str, root: str, env: Mapping[str, str]) -> str | None:
+    """Why nothing may be written to `directory` (as given, from the current directory), None when nothing is against it. It must
+    not be a symbolic link, nor be reached through one that lies where a commit of the scanned repository can put files
+    (`advisories.in_checkout`): whoever made the commit would choose where the files go. Any other link on the way, such as
+    `/tmp` on macOS, is followed one step at a time, so neither `link/..` nor a link to a link is a way around it."""
+    given = PurePath(directory)
+    names = given.parts[1:] if given.anchor else given.parts
+    left = deque((name, os.path.join(given.anchor, *names[:number])) for number, name in enumerate(names, 1))
+    place = given.anchor or os.getcwd()
+    followed = 0
+    while left:
+        name, shown = left.popleft()  # `shown`: `directory` as given, up to the part this name comes from
+        step = os.path.dirname(place) if name == ".." else os.path.join(place, name)
+        if name == ".." or not os.path.islink(step):
+            place = step
+            continue
+        if not left:
+            return f"the directory {directory} is a symbolic link"
+        if in_checkout(place, root, env):
+            return f"the directory {directory} is reached through the symbolic link {shown}"
+        followed += 1
+        if followed > LINKS_MAX:
+            return f"the directory {directory} is reached through too many symbolic links"
+        target = PurePath(os.readlink(step))
+        left.extendleft((part, shown) for part in reversed(target.parts[1:] if target.anchor else target.parts))
+        place = target.anchor or place
+    return None
 
 
 def _entries(answer: object) -> dict[tuple[str, str], dict] | None:
@@ -275,4 +307,4 @@ def save(client: _Client, org: str, asked: Sequence[Wanted], unaskable: Sequence
 
 
 __all__ = ["BATCH", "CALLS_MAX", "IDENTITIES_MAX", "NOT_AVAILABLE", "NOT_AVAILABLE_MAX", "NOT_SAVED", "not_available",
-           "not_saved", "save"]
+           "not_saved", "save", "through_a_link"]

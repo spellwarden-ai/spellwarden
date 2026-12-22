@@ -164,14 +164,17 @@ def _save_attestations(options: ScanOptions, found: Discovery, state: ConnectedS
         return [save_attestations.not_saved(UNCONNECTED)]
     if state.registry_name is None:
         return [save_attestations.not_saved(NO_REGISTRY)]
+    directory = options.save_attestations or ""
     try:
         from spellwarden_cli.attestation_files import wanted
 
+        linked = save_attestations.through_a_link(directory, options.root, options.env)
+        if linked is not None:  # said before anything is asked for: there is nowhere to put an answer
+            return [save_attestations.not_saved(linked)]
         repeated: list[Notice] = []  # the gate's walk said them already, or the gate is off and they are not said at all
         candidates, _resolvers = connected.registry_candidates(found, options, state.ci_policy["gate"], repeated)
         asked, unaskable = wanted(candidates)
-        return save_attestations.save(state.client, state.session.org["slug"], asked, unaskable, options.save_attestations or "",
-                                      log=options.log)
+        return save_attestations.save(state.client, state.session.org["slug"], asked, unaskable, directory, log=options.log)
     except Exception as exc:  # noqa: BLE001 -- whatever it was, the scan is done and its result stands
         return [save_attestations.not_saved(f"internal error: {type(exc).__name__}")]
 

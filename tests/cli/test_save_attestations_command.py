@@ -303,6 +303,101 @@ def test_a_directory_beside_the_skills_is_accepted(make_repo, run_cli, tmp_path,
     assert len(list((tmp_path / "skills" / "deploy").iterdir())) == 6
 
 
+def link_to(link: Path, target: Path) -> None:
+    """Make the directory `target` and the link `link` to it, or skip the test."""
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("links cannot be made here")
+
+
+@pytest.mark.parametrize("scanned, directory, said", [
+    (".", "attestations", "is a symbolic link"),
+    (".", "attestations/", "is a symbolic link"),
+    (".", "./attestations/.", "is a symbolic link"),
+    (".", "attestations/new/deep", "is reached through the symbolic link attestations"),
+    (".", "skills/../attestations/new", "is reached through the symbolic link skills/../attestations"),
+    (".", "attestations/../out", "is reached through the symbolic link attestations"),  # `..` of where the link leads
+    ("skills", "attestations/new", "is reached through the symbolic link attestations"),  # in the checkout, beside the scan root
+])
+def test_a_link_a_commit_can_make_is_not_followed(make_repo, run_cli, tmp_path, api_double, scanned, directory, said):
+    fake, _ = api_double
+    repo = base_repo(make_repo, tmp_path)
+    home = tmp_path / "runner" / "home"
+    link_to(repo / "attestations", home)
+    argv = ["scan", scanned, "--format", "json", "--no-telemetry"]
+    script(fake)
+    without, plain, _ = run_cli(argv, cwd=repo, env=env_of())
+    for given in (directory, str(repo) + "/" + directory):
+        script(fake)
+        code, out, err = run_cli([*argv, "--save-attestations", given], cwd=repo, env=env_of())
+        assert code == without == 0, err
+        report = json.loads(out)
+        reason = said.replace("symbolic link ", f"symbolic link {repo}/") if given != directory else said
+        (message,) = messages(report, "attestations_not_saved")
+        assert message.replace("\\", "/") == NOT_SAVED.format(f"the directory {given} {reason}").replace("\\", "/")
+        assert without_notices(report) == json.loads(plain) and ATTESTATIONS_PATH not in paths_of(fake)
+        assert list(home.iterdir()) == [] and [path.name for path in home.parent.iterdir()] == ["home"]
+
+
+def test_a_link_outside_that_leads_to_one_in_the_checkout_is_not_followed(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    repo = base_repo(make_repo, tmp_path)
+    home, outer = tmp_path / "home", tmp_path / "outer"
+    link_to(repo / "attestations", home)
+    outer.symlink_to(repo / "attestations", target_is_directory=True)
+    script(fake)
+    code, report, _, err = scan_json(run_cli, repo, env_of(), "--save-attestations", str(outer / "new"))
+    assert code == 0, err
+    assert messages(report, "attestations_not_saved") == [
+        NOT_SAVED.format(f"the directory {outer / 'new'} is reached through the symbolic link {outer}")]
+    assert list(home.iterdir()) == []
+
+
+def test_links_that_never_end_are_a_notice(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    repo = base_repo(make_repo, tmp_path)
+    link_to(tmp_path / "probe", tmp_path / "home")
+    (tmp_path / "one").symlink_to(tmp_path / "two", target_is_directory=True)
+    (tmp_path / "two").symlink_to(tmp_path / "one", target_is_directory=True)
+    script(fake)
+    directory = str(tmp_path / "one" / "new")
+    code, report, _, err = scan_json(run_cli, repo, env_of(), "--save-attestations", directory)
+    assert code == 0, err
+    assert messages(report, "attestations_not_saved") == [
+        NOT_SAVED.format(f"the directory {directory} is reached through too many symbolic links")]
+
+
+def test_a_directory_that_is_a_link_is_refused_outside_the_checkout_too(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    repo = base_repo(make_repo, tmp_path)
+    link_to(tmp_path / "kept", tmp_path / "elsewhere")
+    script(fake)
+    code, report, _, err = scan_json(run_cli, repo, env_of(), "--save-attestations", str(tmp_path / "kept"))
+    assert code == 0, err
+    assert messages(report, "attestations_not_saved") == [NOT_SAVED.format(f"the directory {tmp_path / 'kept'} is a symbolic link")]
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_a_link_above_the_checkout_is_followed(make_repo, run_cli, tmp_path, api_double):
+    """As on macOS, where `/tmp` is a link: no commit put it there."""
+    fake, _ = api_double
+    real = tmp_path / "real"
+    repo = base_repo(make_repo, real)
+    link_to(tmp_path / "tmp", real)
+    seen = tmp_path / "tmp" / "repo"
+    for number, (cwd, scanned, directory) in enumerate([
+            (tmp_path, str(seen), str(seen / "out0")), (seen, ".", "out1"), (seen, ".", str(tmp_path / "tmp" / "beside" / "out2")),
+            (tmp_path, str(repo), "tmp/repo/out3"), (repo, ".", "../out4"), (repo / "skills", "..", "../new/out5")]):
+        script(fake)
+        code, out, err = run_cli(["scan", scanned, "--format", "json", "--no-telemetry", "--save-attestations", directory],
+                                 cwd=cwd, env=env_of())
+        assert code == 0 and messages(json.loads(out), "attestations_not_saved") == [], (directory, err)
+        (made,) = real.rglob(f"out{number}")
+        assert len(list(made.iterdir())) == 6, directory
+
+
 # --- a run that is not connected ----------------------------------------------------------------------------------------------
 
 def test_without_a_credential_it_is_an_error_that_says_what_to_set(make_repo, run_cli, tmp_path, api_double):
