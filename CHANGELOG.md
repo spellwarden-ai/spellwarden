@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.45.0 (2026-12-22)
+
+1.45.0 is for teams that sign what a scan found in their own CI, and for teams that keep Spellwarden's signed statements with a pipeline's files. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. No existing output or exit code changes for a run that uses none of the new options, with two exceptions: a scan names archives it does not open in the new notice `archive_not_read`, and `spellwarden verify` on a skill's own folder answers `changed` where it answered `missing`.
+
+### Added
+
+- Three formats of `spellwarden scan` beside `attestation`, for CI tools that take the parts of a statement separately. `attestation-predicate` writes the predicate alone, `attestation-type` writes one line with the predicate type, and `attestation-subjects` writes one line for each item, its SHA-256 digest and its name. They are what the inputs `predicate-path`, `predicate-type` and `subject-checksums` of GitHub's `actions/attest` take. All the formats of one run come from the same statement, so they always agree, and a scan that left content unread has the type `scan-incomplete/v1` in each of them. As with `attestation`, they are refused with `--user` and `--staged`, they never change the exit code, and none is written for more than 1,000 items. The scanner still signs nothing and holds no private key.
+- `spellwarden scan --save-attestations DIR` asks Spellwarden, after the registry check, for the current signed statements of the items the registry admits, and writes them into `DIR` for `spellwarden verify --attestations DIR`. It never changes the result of the scan. The notice `attestation_not_available` names an item that has no current statement, and the notice `attestations_not_saved` says why statements could not be fetched or saved. `DIR` inside the folder of a skill or a plugin is the error `attestations_inside_content` (exit 2), because the files would change that content's digest. Saving does not check the signatures; `spellwarden verify` does.
+- It needs connected mode: a run with no credential ends with `connected_config` and exit 2, while a pull or merge request from a fork or by Dependabot, and a run that fell back to free mode, scan as before and add the notice `attestations_not_saved`. The saved files name the organisation, its registry's policy values and the counts of each admitted item, so a job of a public repository should not publish `DIR` unless that is meant.
+- `spellwarden scan --s` no longer abbreviates `--staged`, because two options now start that way, and is refused as ambiguous. Write `--staged`; `--st` still works.
+- For the GitLab component, `spellwarden ci-run gitlab` reads two more variables. With `SW_ATTEST` set to `true` it also writes the statement to `spellwarden-scan.intoto.json`, for a later job to sign, in push, scheduled and manually started pipelines of the default branch. `SW_SAVE_ATTESTATIONS` is the directory for `--save-attestations`. With neither set, the job runs as before.
+- The notice `archive_not_read` names the archives in a skill or an instruction file that the scanner does not open: tar, gzip, bzip2, xz, zstd, 7z and rar. Until now such an archive, under its own name, was passed over without a word. The notice shows in the JSON report, the terminal, Markdown and HTML, `scan --user` and the scan statement, and `spellwarden verify` names it in its notice `content_not_judged`. It is never an error, a finding or an exit code: unpack the archive to have its content scanned. A plain tar whose bytes read as text is still judged as that text, and is named too. An archive that is disguised or hidden is still the error `unreadable` (`archive_not_opened`).
+
+### Fixed
+
+- `spellwarden verify` on a skill's own folder answered `missing` when the content differed from its signed statement, although the same command on the parent folder answered `changed`. It now answers `changed`: the folder is matched with a statement by the name in the skill's front matter or, when it has none, by the folder's own name. A local plugin's own folder is matched by its folder's name in the same way. Both are exit 3, and no answer becomes a pass, because `verified` still needs the digest.
+
 ## 1.44.0 (2026-12-22)
 
 The embedded key list trusts Spellwarden's signing key and its standby. No other change: no rule changes (the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules), and no scan output changes.

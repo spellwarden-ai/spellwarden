@@ -1,5 +1,8 @@
-"""The current release is 1.44.0, whose embedded key list trusts Spellwarden's signing key and its standby, without changing a rule
-(rules version 2026.12.20, unchanged, 75 rules); 1.43.1 stops `spellwarden verify` and `spellwarden hash` naming a directory link the digest folds
+"""The current release is 1.45.0, which adds three attestation formats for CI, `scan --save-attestations` and the notice
+`archive_not_read`, and lets `spellwarden verify` say `changed` on a skill's own folder, without changing a rule
+(rules version 2026.12.20, unchanged, 75 rules); 1.44.0 has an embedded key list that
+trusts Spellwarden's signing key and its standby, without changing a rule (rules version 2026.12.20, unchanged, 75 rules);
+1.43.1 stops `spellwarden verify` and `spellwarden hash` naming a directory link the digest folds
 in as content outside it, without changing a rule (rules version 2026.12.20, unchanged, 75 rules);
 1.43.0 writes scan attestations and adds `spellwarden verify` without changing a rule
 (rules version 2026.12.20, unchanged, 75 rules);
@@ -67,7 +70,7 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.44.0"
+    assert __version__ == "1.45.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
     assert RULES_VERSION == "2026.12.20"
     assert len(RuleSet.baseline()) == 75  # 1.37.0 adds SW-ADV-001
