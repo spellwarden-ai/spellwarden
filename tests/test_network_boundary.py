@@ -16,6 +16,8 @@ NETWORK_MODULES = {"spellwarden_cli/net.py", "spellwarden_cli/ping.py", "spellwa
                    # 1.17.0 (Phase 4 batch B spec 11.3): the model endpoint the user names for --analyze, imported only under it
                    "spellwarden_cli/model_client.py"}
 SUBPROCESS_MODULES = {"spellwarden_cli/files.py", "spellwarden_cli/ci.py",
+                      # 1.45.0: git, to compare the checkout with the commit before a statement is written in a GitLab job
+                      "spellwarden_cli/attest_files.py",
                       # 1.31.0 (engine 1.31.0 spec 4.4): starts the MCP server of `spellwarden guard` and `lock --approve`
                       "spellwarden_cli/serverproc.py"}
 # 1.31.0 (claim S5): the modules of a `spellwarden guard` process, whose whole `spellwarden_cli` import graph must hold no network
@@ -63,7 +65,7 @@ def test_the_network_modules_are_the_ones_that_exist_and_need_it():
             assert reaches(imported(tree), NETWORK), f"{name} is allowed the network but does not use it"
 
 
-def test_only_files_ci_and_serverproc_run_subprocesses():
+def test_only_the_named_modules_run_subprocesses():
     offenders = sorted(name for name, tree in modules() if reaches(imported(tree), ("subprocess",)) and name not in SUBPROCESS_MODULES)
     assert offenders == []
     assert len(SUBPROCESS_MODULES) == 3

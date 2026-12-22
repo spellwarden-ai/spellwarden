@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.45.0 (2026-12-22)
+## 1.45.0 (2026-12-23)
 
 1.45.0 is for teams that sign what a scan found in their own CI, and for teams that keep Spellwarden's signed statements with a pipeline's files. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. No existing output or exit code changes for a run that uses none of the new options, with these exceptions, each described below: a scan of a folder that a repository laid out like a git repository now reads its files, a scan names archives it does not open in the new notice `archive_not_read`, `spellwarden verify` on a skill's own folder answers `changed` where it answered `missing`, the statement of a scanned folder that is itself a local plugin names the digest of that plugin's files, a run that writes no statement removes an earlier file at its output path, `--staged` and the read of a base revision refuse a folder that is laid out like a git repository, and `--s` is no longer short for `--staged`. Update if you scan a folder below the top of a repository: the first entry under Fixed closes a way to hide files from such a scan.
 

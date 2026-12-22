@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 from attestation_support import schema_problems
@@ -190,7 +191,7 @@ def test_a_job_whose_checkout_is_not_at_the_commit_of_the_pipeline_writes_no_sta
     assert "attestation_other_commit" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("change", ["added", "changed", "removed", "GIT_DIR"])
+@pytest.mark.parametrize("change", ["added", "changed", "removed", "GIT_DIR", "link to a report", "hidden from the index"])
 def test_a_checkout_with_a_file_that_is_not_the_commits_writes_no_statement(change, tmp_path, monkeypatch, make_repo, capsys):
     """An artifact of an earlier job is unpacked over the checkout."""
     repo = make_repo(tmp_path / "project", {"skills/deploy/SKILL.md": SKILL, "skills/other/SKILL.md": SKILL, ".gitignore": "built/\n"})
@@ -204,11 +205,17 @@ def test_a_checkout_with_a_file_that_is_not_the_commits_writes_no_statement(chan
     if change == "removed":
         skill.unlink()
     elif change == "GIT_DIR":
-        env["GIT_DIR"] = str(repo / ".git")
+        monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    elif change == "link to a report":
+        skill.unlink()
+        _planted(skill, "link", repo / "spellwarden.json")
+    elif change == "hidden from the index":  # an artifact can bring a `.git` of its own
+        subprocess.run(["git", "-C", str(repo), "update-index", "--assume-unchanged", "skills/deploy/SKILL.md"], check=True)
+        skill.write_text(SKILL + "more\n", encoding="utf-8")
     else:
         (skill if change == "changed" else skill.with_name("new.md")).write_text(SKILL + "more\n", encoding="utf-8")
     capsys.readouterr()
-    assert ci.run_gitlab(env) == 0 and not (repo / NAME).exists()
+    assert ci.run_gitlab(env) in (0, 2) and not (repo / NAME).exists()  # 2: a link out of the scanned folder is an error
     assert "attestation_other_commit" in capsys.readouterr().err
 
 

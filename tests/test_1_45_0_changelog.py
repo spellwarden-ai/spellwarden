@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-HEAD = "## 1.45.0 (2026-12-22)\n"
+HEAD = "## 1.45.0 (2026-12-23)\n"
 NEXT = "\n## 1.44.0 (2026-12-22)\n"
 
 

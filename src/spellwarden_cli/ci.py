@@ -52,9 +52,6 @@ CI_MARKERS = ("JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "BUILDKITE", "CIRCL
               "BITBUCKET_BUILD_NUMBER", "CODEBUILD_BUILD_ID", "DRONE", "TRAVIS", "CI_SYSTEM_NAME")
 # 1.45.0: the last one, the statement the component's signing job signs, is an output only with `SW_ATTEST` (`_gitlab_outputs`).
 GITLAB_ATTESTATION = "spellwarden-scan.intoto.json"
-# git reads these before it looks for the repository of the directory it starts in
-GIT_REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-                            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
 GITLAB_OUTPUTS = (("gitlab-codequality", "gl-code-quality-report.json"), ("sarif", "spellwarden.sarif"),
                   ("markdown", "spellwarden.md"), ("json", "spellwarden.json"), ("attestation", GITLAB_ATTESTATION))
 GITLAB_MARKDOWN = dict(GITLAB_OUTPUTS)["markdown"]
@@ -1089,22 +1086,11 @@ def _not_the_commits(root: str, env: Mapping[str, str]) -> str | None:
     that commit, and whoever starts the pipeline with variables can set it, or a variable that sends git to another repository;
     and an artifact of an earlier job, or the cache, can add files to the checkout. The reports' own names do not count: this
     job has just removed them, also where the commit holds them."""
-    if any(env.get(name) for name in GIT_REPOSITORY_VARIABLES):
-        return "a variable of the job sends git to another repository"
-    try:
-        repository = _Repository(root, None, env)
-        head = _object_id(repository._git("rev-parse", "HEAD").decode("ascii", "replace").strip())
-        listed = repository._git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
-                                 "--ignore-submodules=none", "--", ".")
-    except (RevisionUnavailable, OSError):
-        return "git could not tell which commit the checkout is at"
-    if head is None or head != _object_id(env.get("CI_COMMIT_SHA")):
-        return "the checkout is not at the commit CI_COMMIT_SHA names"
-    reports = {os.path.realpath(output) for _, output in GITLAB_OUTPUTS}
-    for entry in listed.split(b"\0"):  # each `XY path`, the path from the top of the work tree
-        if entry and os.path.realpath(os.path.join(repository.top, os.fsdecode(entry[3:]))) not in reports:
-            return "the scanned folder holds files that are not the commit's: changed, removed or untracked"
-    return None
+    from spellwarden_cli import attest_files
+
+    folder = os.path.realpath(os.curdir)
+    return attest_files.cause(root, env.get("CI_COMMIT_SHA", ""), env.get("CI_PROJECT_DIR", ""),
+                              frozenset(os.path.join(folder, output) for _, output in GITLAB_OUTPUTS))
 
 
 def run_gitlab(env: Mapping[str, str]) -> int:
