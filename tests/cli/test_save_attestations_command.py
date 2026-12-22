@@ -7,6 +7,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -272,6 +273,20 @@ def test_a_skill_the_scan_refuses_is_content_too(make_repo, run_cli, tmp_path, a
         code, report, _, _ = scan_json(run_cli, repo, env_of(), "--save-attestations", str(repo / folder / "out"))
         assert code == 2 and [(error["code"], error["path"]) for error in report["errors"]] == [
             ("attestations_inside_content", folder)]
+
+
+@pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, reason="needs a file its owner cannot read")
+def test_a_skill_with_a_member_that_cannot_be_read_is_content_too(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    repo = base_repo(make_repo, tmp_path, {"skills/deploy/notes.md": "x\n"})
+    (repo / "skills/deploy/notes.md").chmod(0)
+    script(fake)
+    _, plain, _, _ = scan_json(run_cli, repo, env_of())
+    assert "skills/deploy" not in [item["path"] for item in plain["items"]]  # the discovery left the skill out
+    script(fake)
+    code, report, _, _ = scan_json(run_cli, repo, env_of(), "--save-attestations", str(repo / "skills/deploy/out"))
+    assert code == 2 and ("attestations_inside_content", "skills/deploy") in [
+        (error["code"], error["path"]) for error in report["errors"]]
 
 
 def test_a_link_into_a_skill_is_inside_it(make_repo, run_cli, tmp_path, api_double):

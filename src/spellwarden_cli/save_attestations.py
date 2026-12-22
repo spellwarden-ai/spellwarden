@@ -175,6 +175,7 @@ class _Saved:
         self.missing: set[str] = set()  # the items it has no statement for
         self._left: dict[str, set[str]] = {}  # why items were left out, in the order met, to those items
         self._invalid = 0
+        self._no_scan = 0  # admissions saved without the scan statement they name, because the answer did not hold it
         self._same_name = 0
         self._first_same_name = ""
         self._taken = 0
@@ -187,8 +188,9 @@ class _Saved:
         """Write what an answer holds for `batch`. Raises `_Unwritable` when a file could not be written, with what the answer
         still held recorded as left out for that reason."""
         self.answered = True
-        held = [one for one in batch if (one.kind, one.identity) in entries]
-        self.missing.update(key for one in batch if (one.kind, one.identity) not in entries for key in one.items)
+        # an entry without an admission says what no entry says: there is no current statement
+        held = [one for one in batch if entries.get((one.kind, one.identity), {}).get("admission") is not None]
+        self.missing.update(key for one in batch if one not in held for key in one.items)
         for position, one in enumerate(held):
             try:
                 self._keep_one(one, entries[one.kind, one.identity])
@@ -206,6 +208,7 @@ class _Saved:
             return
         self._write(admission)
         if entry.get("scan") is None:
+            self._no_scan += scan_id is not None
             return
         try:
             scan = scan_file(entry["scan"], scan_id)
@@ -236,6 +239,9 @@ class _Saved:
         reasons = [reason + self._count(len(items)) for reason, items in self._left.items()]
         if self._invalid:
             reasons.append(f"{self._invalid} of the answered attestations {'was' if self._invalid == 1 else 'were'} not valid")
+        if self._no_scan:
+            reasons.append(f"{self._no_scan} scan attestation{'' if self._no_scan == 1 else 's'} named by a saved admission "
+                           f"{'was' if self._no_scan == 1 else 'were'} not in the answer")
         if self._same_name == 1:
             reasons.append(f"1 attestation was not written because another has its file name ({self._first_same_name})")
         elif self._same_name:
@@ -251,7 +257,8 @@ class _Saved:
         said = [not_available(item) for item in missing[:NOT_AVAILABLE_MAX]]
         rest = len(missing) - len(said)
         if rest:
-            said.append(not_available(f"{rest} more item{'' if rest == 1 else 's'}"))
+            # a report sorts its notices by their words, so this one can stand between the named items: it says what it counts
+            said.append(not_available(f"{rest} other item{', which is' if rest == 1 else 's, which are'} not named"))
         return [*map(not_saved, reasons), *said]
 
     def _count(self, left: int) -> str:

@@ -362,17 +362,37 @@ def test_an_item_without_an_answer_is_not_available_by_every_place_it_has(tmp_pa
     assert missing == [MISSING.format(key) for key in (".mcp.json#loose", "skills/alpha", "skills/mid", "skills/zeta")]
 
 
+@pytest.mark.parametrize("answered", [{"admission": None, "scan": None}, {}, {"admission": None, "scan": "{}"}])
+def test_an_entry_without_an_admission_is_an_item_without_a_statement(tmp_path, answered):
+    held, none = skill(SHA_A), skill(SHA_B, "skills/zeta")
+    bare = {"kind": none.kind, "identity": none.identity, **answered}
+    refused, missing, _lines = save(Service(in_turn(of(entry(held, admission(held)), bare))), [held, none], tmp_path / "out")
+    assert (refused, missing) == ([], [MISSING.format("skills/zeta")]) and len(files(tmp_path / "out")) == 1
+
+
+def test_a_scan_statement_an_admission_names_and_the_answer_lacks_is_counted(tmp_path):
+    one, two, plain = skill(SHA_A), skill(SHA_B), skill("c" * 64)
+    ident = statement_id("gone")
+    first = of(entry(one, admission(one, "one", ident)), entry(plain, admission(plain, "plain")))
+    refused, missing, _lines = save(Service(in_turn(first)), [one, plain], tmp_path / "a")
+    assert missing == [] and len(files(tmp_path / "a")) == 2  # an admission that names no scan statement lacks none
+    assert refused == [saving.not_saved("1 scan attestation named by a saved admission was not in the answer").message]
+    both = of(entry(one, admission(one, "one", ident)), entry(two, admission(two, "two", ident)))
+    refused, _missing, _lines = save(Service(in_turn(both)), [one, two], tmp_path / "b")
+    assert refused == [saving.not_saved("2 scan attestations named by a saved admission were not in the answer").message]
+
+
 def test_at_most_fifty_items_without_a_statement_are_named_and_the_rest_are_counted(tmp_path):
     def missing_of(count: int, unaskable=()) -> list[str]:
         return save(Service(in_turn()), skills(count), tmp_path / "out", unaskable)[1]
 
     names = [MISSING.format(f"skills/s{number:05d}") for number in range(50)]
     assert missing_of(50) == names
-    assert missing_of(51) == [*names, "Spellwarden has no current attestation for 1 more item."]
-    assert missing_of(262) == [*names, "Spellwarden has no current attestation for 212 more items."]
+    assert missing_of(51) == [*names, "Spellwarden has no current attestation for 1 other item, which is not named."]
+    assert missing_of(262) == [*names, "Spellwarden has no current attestation for 212 other items, which are not named."]
     # what could not be asked for is sorted and counted with the others
     assert missing_of(50, ["a/first"]) == [MISSING.format("a/first"), *names[:49],
-                                           "Spellwarden has no current attestation for 1 more item."]
+                                           "Spellwarden has no current attestation for 1 other item, which is not named."]
 
 
 # --- what was not saved is said ---------------------------------------------------------------------------------------------
@@ -425,7 +445,7 @@ def test_the_calls_end_at_sixty(tmp_path):
     refused, missing, _lines = save(service, skills(12_201), tmp_path / "out")
     assert len(service.calls) == 60
     assert refused == [SAVED.format("the limit of 60 calls in one run was reached; 201 items were left out")]
-    assert missing[-1] == MISSING.format("11950 more items")  # 12,000 were answered for, 50 are named
+    assert missing[-1] == MISSING.format("11950 other items, which are not named")  # 12,000 were answered for, 50 are named
 
 
 @pytest.mark.parametrize(("error", "reason"), [
@@ -455,7 +475,7 @@ def test_what_was_saved_before_a_failure_stays_and_the_rest_is_counted(tmp_path)
     assert refused == [SAVED.format("the Spellwarden service could not be reached (timeout); 251 items were left out")]
     assert len(files(tmp_path / "out")) == 1 and "1 file " in lines[0]
     # nobody said there is none for what was left out: only the 199 the first call had no entry for, and the one not asked for
-    assert missing[0] == MISSING.format("a/loose") and missing[-1] == MISSING.format("150 more items")
+    assert missing[0] == MISSING.format("a/loose") and missing[-1] == MISSING.format("150 other items, which are not named")
     assert not any(name in message for message in missing for name in ("skills/x", "skills/copy-of-x", "skills/s003"))
 
 
@@ -506,8 +526,8 @@ def test_a_bundle_that_is_not_valid_is_counted_and_not_written(tmp_path):
     refused, missing, lines = save(service, asked[:2], out)
     assert refused == [SAVED.format("1 of the answered attestations was not valid")] and missing == []
     assert sorted(files(out).values()) == sorted([good[0], scans[0], good[1]]) and "3 files" in lines[0]
-    # an admission of another item, or no text at all: nothing is written for the item, its scan statement included
-    service = Service(in_turn(of(entry(asked[2], good[3], scans[2]), entry(asked[3], None, scans[3]))))
+    # an admission of another item, or something that is no text: nothing is written for the item, its scan statement included
+    service = Service(in_turn(of(entry(asked[2], good[3], scans[2]), entry(asked[3], 7, scans[3]))))
     refused, missing, lines = save(service, asked[2:], tmp_path / "other")
     assert refused == [SAVED.format("2 of the answered attestations were not valid")]
     assert missing == [] and lines == [] and not (tmp_path / "other").exists()
@@ -523,7 +543,7 @@ def test_a_directory_that_cannot_be_written_is_a_notice(tmp_path):
     assert refused[0].startswith(f"Spellwarden's attestations could not be fetched: the directory {blocked} could not be written (")
     # the two that had a statement and the three of the call that was not made
     assert refused[0].endswith("); 5 items were left out. The scan result does not change.")
-    assert missing[-1] == MISSING.format("148 more items")  # the service said there is none for 198
+    assert missing[-1] == MISSING.format("148 other items, which are not named")  # the service said there is none for 198
     assert blocked.read_text(encoding="utf-8") == "here first"
 
 
@@ -599,7 +619,7 @@ def test_the_messages_have_no_dash_and_no_exclamation_mark(tmp_path):
     for words in ("does not offer them yet", "could not be reached", "was not understood", "200 items were left out", "2 MiB",
                   "60 calls", "attestations was not valid", "attestations were not valid", "another has its file name",
                   "others have their file names", "its file name is already taken", "their file names are already taken",
-                  "could not be written", "1 item was left out", "2 more items", "not connected"):
+                  "could not be written", "1 item was left out", "2 other items, which are not named", "not connected"):
         assert words in text, words
     assert not [mark for mark in ("\u2014", "\u2013", "!") if mark in text]
 
