@@ -9,9 +9,9 @@ less, and each file is read from the disk and hashed here. Replace refs, index f
 repository take no part, and no git command that could start one is run.
 
 Two forms of a file count as the commit's although its bytes differ: with Windows line endings, and a Git LFS file whose
-pointer the commit holds. The scanner lists the index and the untracked files git does not ignore; its own files in
-`.spellwarden`, and the key file the settings name, it reads whether git ignores them or not, so those must be the commit's
-too. Standard library only."""
+pointer the commit holds. The scanner lists the index and the untracked files git does not ignore. Its own files in
+`.spellwarden`, the key file the settings name, and compiled Python files beside the commit's, it reads whether git ignores
+them or not, so those must be the commit's too. Standard library only."""
 from __future__ import annotations
 
 import hashlib
@@ -25,7 +25,12 @@ UNREADABLE = "git cannot read a checkout of this repository at the input path"
 NESTED = "the input path lies in a git repository inside another one"
 CONFIG = b".spellwarden/config.yml"
 OWN_FILES = (CONFIG, b".spellwarden/baseline.yml", b".spellwarden/lock.json")
-KEY_FILE = re.compile(rb"""\bkeys["']?[ \t]*:[ \t]*["']?([^"'#,}\r\n]+)""")  # `a2a.keys` of the settings, one relative path
+# `a2a.keys` of the settings: where the word stands as a key, and the forms of its one relative path that are read here
+KEY = re.compile(rb"""(?<![\w-])keys(?=["']?\s*:)|(?<=\?)[ \t]+["']?keys""")
+KEY_FILE = re.compile(rb"""keys["']?[ \t]*:[ \t]*(?:'([^'\r\n]+)'|"([^"\\\r\n]+)"|"""
+                      rb"""([^\s"'#,{}\[\]>|&*!?][^"'#,}\r\n]*))[ \t]*(?=[,}#\r\n]|\Z)""")
+KEY_UNREAD = ("the settings name the key file of a2a.keys in a form this check does not read: write the path plainly, on the "
+              "line of `keys:`")
 TREE, SUBMODULE, LINK = b"40000", b"160000", b"120000"
 # safe.directory: the checkout of a container job can belong to another user. Nothing here trusts what the repository says.
 QUIET = ("--no-replace-objects", "-c", "safe.directory=*", "-c", "safe.bareRepository=explicit",
@@ -37,11 +42,42 @@ class Differs(Exception):
     """The files are not the commit's, or it cannot be told; the text is the cause the notice gives."""
 
 
-def not_the_commits(path: bytes, what: str) -> Differs:
+def not_the_commits(path: bytes, what: str, advice: str = "") -> Differs:
     """`path` is content: it goes into a workflow command, so only printable ASCII without `%` is kept."""
     shown = "".join(char if " " <= char <= "~" and char != "%" else "?" for char in path.decode("utf-8", "replace"))[:200]
-    return Differs(f"the input path holds files that are not the commit's: {shown} {what}. Sign in a job that changes none, or "
-                   "let git ignore the ones a build adds")
+    return Differs(f"the input path holds files that are not the commit's: {shown} {what}. Sign in a job that changes none"
+                   f"{advice}")
+
+
+def key_files(settings: bytes) -> list[bytes]:
+    """The paths the settings name under `keys`. The scanner reads any YAML, and this check only a path on the key's own line, so
+    every other form is refused rather than passed over."""
+    if re.search(rb"\\[xuU]", settings):  # an escape can spell the key itself
+        raise Differs(KEY_UNREAD)
+    found = []
+    for key in KEY.finditer(settings):
+        start = settings.rfind(b"\n", 0, key.start()) + 1
+        line, _, rest = settings[start:].partition(b"\n")
+        if line.lstrip().startswith(b"#"):
+            continue
+        value = KEY_FILE.match(settings, key.start())
+        after = next((other for other in rest.split(b"\n") if other.strip()), b"")
+        # a line further in than the key's goes on with its value
+        if value is None or (value[3] and len(after) - len(after.lstrip()) > len(line) - len(line.lstrip())):
+            raise Differs(KEY_UNREAD)
+        found.append((value[1] or value[2] or value[3]).strip())
+    return found
+
+
+def is_cache(name: bytes, folders: set[bytes]) -> bool:
+    """Whether the ignored file `name` is a compiled Python file the scanner reads: beside a file of the commit, or in the
+    `__pycache__` of a folder of the commit, which can be a link."""
+    folder, _, last = name.rpartition(b"/")
+    if last.lower() == b"__pycache__":
+        return folder in folders
+    if folder.rpartition(b"/")[2].lower() == b"__pycache__":
+        folder = folder.rpartition(b"/")[0]
+    return last.lower().endswith(b".pyc") and folder in folders
 
 
 def find_git() -> str:
@@ -173,12 +209,20 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
             raise not_the_commits(name, "is changed, added or removed in git's index")
     for name in repo.git("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", ".").split(b"\0"):
         if name:
-            raise not_the_commits(name, "is untracked")
+            raise not_the_commits(name, "is untracked", ", or let git ignore the ones a build adds")
+    folders = {prefix.rstrip(b"/")}
+    for name in files:
+        while name.rpartition(b"/")[0] not in folders:
+            name = name.rpartition(b"/")[0]
+            folders.add(name)
+    for name in repo.git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--full-name", "--", ".").split(b"\0"):
+        if name and is_cache(name, folders):
+            raise not_the_commits(name, "is not in the commit, and the scanner reads it")
     root = os.fsencode(top)
     # the settings as the commit holds them: a file on disk that differs is refused below
     mode, oid = files.get(prefix + CONFIG, (LINK, ""))
     settings = b"" if mode in (LINK, SUBMODULE) else repo.stored(oid, b"blob")
-    for own in (*OWN_FILES, *(os.path.normpath(found.strip()).replace(b"\\", b"/") for found in KEY_FILE.findall(settings))):
+    for own in (*OWN_FILES, *(os.path.normpath(found).replace(b"\\", b"/") for found in key_files(settings))):
         name = prefix + own
         if name not in files and os.path.lexists(os.path.join(root, name)):
             raise not_the_commits(name, "is not in the commit, and the scanner reads it")
@@ -200,7 +244,7 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
         except OSError:
             raise not_the_commits(name, "cannot be read") from None
         if not same:
-            raise not_the_commits(name, "is changed")
+            raise not_the_commits(name, "is changed", "; a file .gitattributes rewrites at checkout counts as changed")
 
 
 def cause(path: str, sha: str, workspace: str, removed: frozenset[str] = frozenset()) -> str | None:

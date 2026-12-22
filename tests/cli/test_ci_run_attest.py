@@ -14,6 +14,7 @@ from test_ci_run import FORK_MR, MR, PUSH, TODAYS_VALID_ARGV, VALID, _fake_scan,
 from spellwarden_scan import attestation as att
 
 from spellwarden_cli import ci, main
+from spellwarden_cli.attest_files import cause
 
 NAME = "spellwarden-scan.intoto.json"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -217,6 +218,21 @@ def test_a_checkout_with_a_file_that_is_not_the_commits_writes_no_statement(chan
     capsys.readouterr()
     assert ci.run_gitlab(env) in (0, 2) and not (repo / NAME).exists()  # 2: a link out of the scanned folder is an error
     assert "attestation_other_commit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("name", "settings", "why"), [
+    ("skills/report/__pycache__/run.cpython-312.pyc", None, "run.cpython-312.pyc is not in the commit, and the scanner reads it"),
+    ("ignored/keys.json", "a2a:\n  keys: ignored/keys.json\n", "ignored/keys.json is not in the commit, and the scanner reads it"),
+    ("ignored/keys.json", "a2a:\n  keys: >-\n    ignored/keys.json\n", "a form this check does not read"),
+    ("ignored/run.pyc", None, None)])
+def test_an_ignored_file_the_scanner_reads_is_the_commits_or_nothing_is_written(name, settings, why, tmp_path, make_repo):
+    files = {".gitignore": "ignored/\n*.pyc\n", "skills/report/SKILL.md": SKILL}
+    root = make_repo(tmp_path, {**files, **({".spellwarden/config.yml": settings} if settings else {})})
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_bytes(b"{}")
+    sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    said = cause(str(root), sha, str(root))
+    assert said is None if why is None else why in said
 
 
 def test_a_checkout_whose_commit_git_cannot_tell_writes_no_statement(tmp_path, monkeypatch):
