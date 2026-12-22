@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date
 
 from spellwarden_scan import checklist, toolhash
@@ -229,18 +229,34 @@ def _with_tool_changes(ordered: tuple, baseline: toolhash.Baseline, listing: too
     return tuple(dataclasses.replace(rule, detect=detect) if rule.id == TOOL_CHANGE_RULE else rule for rule in ordered)
 
 
+def _with_schema_count(ordered: tuple, count: Callable[[int], None]) -> tuple:
+    """`ordered` with SW-MCP-011's detector also telling `count` how many findings it left out in the schema of each tool; a rule
+    set without SW-MCP-011, or with another detector under its id, is unchanged."""
+    from spellwarden_scan.rules import mcp  # here: rules.mcp imports this module
+
+    def detect(probe: ProbeResult):
+        return mcp.tool_text_findings(probe, count)
+
+    return tuple(dataclasses.replace(rule, detect=detect)
+                 if rule.id == mcp.TOOL_TEXT_RULE and rule.detect is mcp._mcp_011 else rule for rule in ordered)
+
+
 def evaluate_probe(probe: ProbeResult, rules: RuleSet, *, max_findings: int = 500, max_per_rule: int = 100,
                    org_rule_budget: OrgRuleBudget | None = None, baseline: toolhash.Baseline | None = None,
                    listing: toolhash.ToolListing | None = None, pinned: bool = False) -> McpScanResult:
     """The classification, the findings and the checklist of one probe. With `baseline` (1.15.0, the hosted product's approved
     list) SW-MCP-012 compares `listing` with it, or `toolhash.listing_of(probe)` when no listing is given (the hosted
     product gives the listing with the kinds it carried from an earlier probe); `pinned` grades a changed item high. Without
-    `baseline` the result is the one 1.14.0 gave, and `listing` and `pinned` change nothing."""
+    `baseline` the result is the one 1.14.0 gave, and `listing` and `pinned` change nothing. Since 1.45.0
+    `schema_findings_left_out` is the number SW-MCP-011 left out in the input schemas; `run_rules` asks a rule for all it finds,
+    so the number is whole whatever the caps keep."""
     spec_version, transport, auth_mode, deprecated = classify(probe)
     meter = BudgetMeter(org_rule_budget)
     ordered = rules.ordered_for_scan("mcp")
     if baseline is not None:
         ordered = _with_tool_changes(ordered, baseline, listing if listing is not None else toolhash.listing_of(probe), pinned)
+    left_out: list[int] = []
+    ordered = _with_schema_count(ordered, left_out.append)
     findings, truncated = run_rules(ordered, probe, max_findings=max_findings, max_per_rule=max_per_rule, meter=meter)
     result = McpScanResult(
         findings=tuple(findings), truncated=truncated, spec_version=spec_version, transport=transport, auth_mode=auth_mode,
@@ -249,6 +265,6 @@ def evaluate_probe(probe: ProbeResult, rules: RuleSet, *, max_findings: int = 50
         list_meta_missing=list_meta_missing_of(probe), long_running_tools=long_running_tools_of(probe),
         tasks_supported=TASKS_CAPABILITY in (probe.capabilities or {}),
         issuer_problem=any(f.rule_id == "SW-MCP-010" for f in findings),
-        org_rules_incomplete=tuple(sorted(meter.incomplete)),
+        org_rules_incomplete=tuple(sorted(meter.incomplete)), schema_findings_left_out=sum(left_out),
     )
     return dataclasses.replace(result, checklist=checklist.migration_checklist(result))

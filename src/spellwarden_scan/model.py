@@ -284,7 +284,8 @@ class ToolInfo(_Model):
     description: str = ""
     annotations: dict = field(default_factory=dict)
     # Phase C spec 5.6: the tool's `inputSchema` as the prober recorded it (a JSON object of at most 16 KiB of
-    # canonical JSON), else None. Additive: a 1.0.0 dict without it loads; no rule reads it in 1.1.0.
+    # canonical JSON), else None. Additive: a 1.0.0 dict without it loads. SW-MCP-013 reads it, and since 1.45.0
+    # SW-MCP-011 reads every text in it.
     input_schema: dict | None = None
 
 
@@ -459,9 +460,15 @@ class McpScanResult(_Model):
     tasks_supported: bool = False
     issuer_problem: bool = False
     org_rules_incomplete: tuple[str, ...] = ()  # as on `SkillScanResult`
+    # Since 1.45.0: how many findings SW-MCP-011 left out because it reports at most three in the input schema of one tool. They
+    # are not in `truncated`, which counts what the caps of a scan left out. Left out of `to_dict` when 0.
+    schema_findings_left_out: int = 0
 
     def to_dict(self) -> dict:
-        return _without_empty_incomplete(_Model.to_dict(self))
+        data = _without_empty_incomplete(_Model.to_dict(self))
+        if not data["schema_findings_left_out"]:
+            del data["schema_findings_left_out"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)

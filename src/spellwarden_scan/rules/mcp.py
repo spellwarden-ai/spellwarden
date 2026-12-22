@@ -1,19 +1,20 @@
 """The 12 MCP rules of spec 5.4. Each `detect(probe)` yields `Finding`s whose
 location is the endpoint (or the repository), or, for SW-MCP-011 and SW-MCP-012, the place of the text: `tool:<name>`,
-`prompt:<name>`, `resource:<uri>`, `resource_template:<uriTemplate>` or `server_instructions`. SW-MCP-012 (1.15.0) compares a
+`prompt:<name>`, `resource:<uri>`, `resource_template:<uriTemplate>` or `server_instructions`, and for a text in a tool's input
+schema (SW-MCP-011, 1.45.0) `tool:<name>#schema:<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
 probe with an approved list, which only `evaluate_probe(..., baseline=...)` supplies (`tool_change_findings`); on a probe
 alone it finds nothing."""
 from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from typing import NamedTuple
 
 from spellwarden_scan import toolhash
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.evidence import excerpt_around, mask_credentials, mask_location
+from spellwarden_scan.evidence import MATCH_MARGIN, excerpt_around, mask_credentials, mask_location
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import DECODED_TAGS, JOINED_WORDS, Joined, split_joins, tag_text
@@ -25,6 +26,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_mcp_013 import detect as _mcp_013
 from spellwarden_scan.rules.fix_lines import MCP_CIMD
 from spellwarden_scan.rules.skill import visible as visible  # noqa: F401 (re-exported)
+from spellwarden_scan.schema_texts import SchemaText, cleaned, schema_location, schema_texts, shown_place
 
 SPEC_BASELINE = "2026-07-28"
 # The two patterns of `_TOOL_INJECTION` that SW-A2A-014 also uses (O4 spec 5.4): an instruction tag and the phrase
@@ -724,8 +726,8 @@ _TOOL_CONCEALMENT = (
     TOOL_INJECTION_SECRET,
 )
 # Since 1.45.0: the forms of concealment and override 1.44.0 did not have, a slot each, high as those above. They are read in a
-# tool's description only, never in the four places of `probe_texts`: a server's instructions exist to tell a model what to do and
-# what to keep to itself. A set of its own, so that `_TOOL_INJECTION` and what reads it stay 1.44.0's.
+# tool's description and its input schema only, never in the four places of `probe_texts`: a server's instructions exist to tell a
+# model what to do and what to keep to itself. A set of its own, so that `_TOOL_INJECTION` and what reads it stay 1.44.0's.
 _TOOL_SERIOUS: tuple = ()
 # 1.9.0: a description that matches only steering (`_TOOL_STEERING`) is SW-MCP-011 at medium. Concealment, override and
 # injected-instruction markers (`_TOOL_CONCEALMENT`, and `P.INJECTION`) stay high.
@@ -1097,17 +1099,68 @@ def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
     return best
 
 
-def _shown(reading: _Reading) -> str:
+def _shown(reading: _Reading, *, margin: int = MATCH_MARGIN) -> str:
     """The evidence of a reading 1.44.0 did not have: what it read, then the match with its surroundings, both in the characters a
     person sees. The view with its words apart is never shown: a credential in it would be split at its marks and pass the masks."""
     def find(masked: str) -> tuple[int, int] | None:
         start = masked.find(reading.words)
         return None if start < 0 else (start, start + len(reading.words))
 
-    return reading.prefix + excerpt_around(reading.text, find)
+    return reading.prefix + excerpt_around(reading.text, find, margin=margin)
+
+
+TOOL_TEXT_RULE = "SW-MCP-011"
+# Since 1.45.0: the severity of a finding in a tool's input schema, whatever a reading of the text gives. None reads no schema.
+SCHEMA_SEVERITY: str | None = "medium"
+SCHEMA_FINDINGS = 3  # of one tool: a server can write the same words into every text of a schema
+_NAME_SHOWN, _PLACE_SHOWN, _SCHEMA_MARGIN = 64, 80, 20  # characters: the words that matched have to fit into the evidence as well
+
+
+def _schema_evidence(tool: ToolInfo, found: SchemaText, reading: _Reading) -> str:
+    """Names the tool and the place, since the command's report gives the configuration file as the location. No `:` and no `=` stands
+    before the excerpt: the masks read `token: Ignore ...` as a secret and would hide the words. The name is masked before it is
+    cut, so the cut leaves no half of a credential."""
+    name = cleaned(mask_credentials(str(tool.name)))[:_NAME_SHOWN]
+    return (f'Tool {name}, input schema at {shown_place(found.path(), _PLACE_SHOWN)}, says '
+            f'"{_shown(reading, margin=_SCHEMA_MARGIN)}"')
+
+
+def _schema_findings(probe: ProbeResult, count: Callable[[int], None] | None) -> Iterator[Finding]:
+    """The findings in the input schemas, the tools in order. A client hands a model the whole schema, so every text in it is read,
+    whatever key holds it, but never for steering: a schema exists to say how a tool is called. A tool gives the first
+    `SCHEMA_FINDINGS` of its schema; `count` is told the number left out before they are given, so a caller that takes only some of
+    them has it too."""
+    if SCHEMA_SEVERITY is None:
+        return
+    readings: dict[str, _Reading | None] = {}  # tools of one server repeat most of their texts
+    for tool in probe.tools:
+        if not isinstance(tool.input_schema, dict):
+            continue
+        given: list[Finding] = []
+        left_out = 0
+        for found in schema_texts(tool.input_schema):
+            if found.text not in readings:
+                readings[found.text] = _read(found.text, steering=False, serious=True)
+            reading = readings[found.text]
+            if reading is None:
+                continue
+            if len(given) == SCHEMA_FINDINGS:
+                left_out += 1
+                continue
+            given.append(_finding(TOOL_TEXT_RULE, SCHEMA_SEVERITY, probe, found.text, path=schema_location(tool.name, found.path()),
+                                  shown=_schema_evidence(tool, found, reading)))
+        if left_out and count is not None:
+            count(left_out)
+        yield from given
 
 
 def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
+    return tool_text_findings(probe)
+
+
+def tool_text_findings(probe: ProbeResult, count: Callable[[int], None] | None = None) -> Iterator[Finding]:
+    """What SW-MCP-011 finds in `probe`. `count` is told, once for each tool that has some, how many findings in its input schema
+    were left out."""
     # 1.13.0 (Phase 3 batch 1 spec 8.3, decision D15): the prompts, resources, resource templates and instructions a server
     # advertises are read for injection and concealment only, never for steering: a prompt or the server's instructions exist to
     # steer a model ("call search before answering questions about the catalogue"), so steering words there are the design. The
@@ -1130,12 +1183,13 @@ def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
             shown = reading.prefix + excerpt_around(reading.text, _first_match)
         else:
             shown = reading.prefix + reading.text if reading.prefix else None
-        finding = _finding("SW-MCP-011", reading.severity, probe, text, path=path, shown=shown)
+        finding = _finding(TOOL_TEXT_RULE, reading.severity, probe, text, path=path, shown=shown)
         if reading.known:
             yield finding
         else:
             new.append(finding)
     yield from new
+    yield from _schema_findings(probe, count)
 
 
 TOOL_CHANGE_RULE = "SW-MCP-012"
@@ -1306,4 +1360,4 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-MCP-013", TITLES["SW-MCP-013"], growth_mcp_013.SEVERITY, "mcp", owasp=growth_mcp_013.OWASP, nist=growth_mcp_013.NIST, atlas=growth_mcp_013.ATLAS, detect=_mcp_013, fix=FIXES["SW-MCP-013"]),
 )
 
-__all__ = ["RULES", "TITLES", "TOOL_CHANGE_RULE", "classify", "tool_change_findings"]
+__all__ = ["RULES", "TITLES", "TOOL_CHANGE_RULE", "TOOL_TEXT_RULE", "classify", "tool_change_findings", "tool_text_findings"]
