@@ -46,7 +46,7 @@ PLAIN = json.dumps({"mcpServers": {"plain": {"url": "http://mcp.example.com/mcp"
 ])
 def test_the_statement_is_written_exactly_where_the_attest_job_runs(changes, written, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(ci, "git_head_of", lambda *_args, **_kwargs: COMMIT)
+    monkeypatch.setattr(ci, "_not_the_commits", lambda *_args: None)
     env = {name: value for name, value in {**ON, **MAIN, "CI_COMMIT_SHA": COMMIT, **changes}.items() if value is not None}
     assert ci.gitlab_attests(env) is written
     seen = _scans(monkeypatch)
@@ -187,6 +187,28 @@ def test_a_job_whose_checkout_is_not_at_the_commit_of_the_pipeline_writes_no_sta
     monkeypatch.chdir(repo)
     assert ci.run_gitlab(_in_pipeline(monkeypatch, {**ON, **MAIN, "CI_COMMIT_SHA": sha})) == 1
     assert not (repo / NAME).exists() and (repo / "spellwarden.json").is_file()
+    assert "attestation_other_commit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("change", ["added", "changed", "removed", "GIT_DIR"])
+def test_a_checkout_with_a_file_that_is_not_the_commits_writes_no_statement(change, tmp_path, monkeypatch, make_repo, capsys):
+    """An artifact of an earlier job is unpacked over the checkout."""
+    repo = make_repo(tmp_path / "project", {"skills/deploy/SKILL.md": SKILL, "skills/other/SKILL.md": SKILL, ".gitignore": "built/\n"})
+    monkeypatch.chdir(repo)
+    env = _in_pipeline(monkeypatch, {**ON, **MAIN, "SW_PATH": "skills"})
+    (repo / "outside.md").write_text("x", encoding="utf-8")
+    (repo / "skills" / "built").mkdir()
+    (repo / "skills" / "built" / "x.md").write_text("x", encoding="utf-8")
+    assert ci.run_gitlab(env) == 0 and (repo / NAME).is_file()  # neither is a file of the scan
+    skill = repo / "skills" / "deploy" / "SKILL.md"
+    if change == "removed":
+        skill.unlink()
+    elif change == "GIT_DIR":
+        env["GIT_DIR"] = str(repo / ".git")
+    else:
+        (skill if change == "changed" else skill.with_name("new.md")).write_text(SKILL + "more\n", encoding="utf-8")
+    capsys.readouterr()
+    assert ci.run_gitlab(env) == 0 and not (repo / NAME).exists()
     assert "attestation_other_commit" in capsys.readouterr().err
 
 
