@@ -12,3 +12,5 @@ fixtures/bytecode/** -text
 fixtures/skills/SW-SKL-041/** -text
 src/spellwarden_scan/data/** text eol=lf
 tests/vectors/** text eol=lf
+# 1.44.0: the embedded key list is pinned byte for byte (its digest equals the published copy at spellwarden.ai)
+src/spellwarden_cli/attestation-keys.json -text

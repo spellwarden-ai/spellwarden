@@ -1,6 +1,27 @@
 {
   "schema": 1,
   "issuer": "Spellwarden",
-  "updated_at": "2026-12-21T00:00:00Z",
-  "keys": []
+  "updated_at": "2026-12-22T00:00:00Z",
+  "keys": [
+    {
+      "keyid": "spellwarden-b16f8890ccc74652",
+      "algorithm": "ecdsa-p256-sha256",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzNRoFe8gzeMgx1wZj58MRmFPi40L\nkKI3ZIu8i42NYr+Ots55Kkmvzb2z+jgKn81wB7m109FX4WTgWdSDBw+WpA==\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "not_before": "2026-12-22T00:00:00Z",
+      "retired_at": null,
+      "revoked_at": null,
+      "reason": null
+    },
+    {
+      "keyid": "spellwarden-66d7a3d6a192c283",
+      "algorithm": "ecdsa-p256-sha256",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB144fxZ4EhKCRHSCXxFLIwh7O5Xc\nb2kRuCDmdMCAEl1/SJa21lfhXvTdkS6+PoOPuF0HsxIUdzfyki6c1x1ToQ==\n-----END PUBLIC KEY-----\n",
+      "status": "standby",
+      "not_before": "2026-12-22T00:00:00Z",
+      "retired_at": null,
+      "revoked_at": null,
+      "reason": null
+    }
+  ]
 }
