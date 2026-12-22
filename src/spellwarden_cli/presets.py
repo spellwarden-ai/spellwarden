@@ -91,8 +91,7 @@ ROWS: tuple[Row, ...] = (
     Row("SW-MCP-008", "medium", "off", "protocol migration; 715 hosts"),
     Row("SW-MCP-009", "high", "high", "high"),
     Row("SW-MCP-010", "high", "medium", "token audience and issuer checks: strict raises"),
-    Row("SW-MCP-011", "high", "high", "precision tuned on its own record (87 holdout false alarms in 1.12.0); a preset does not "
-        "override it"),
+    Row("SW-MCP-011", "high", "high", "precision measured on a record of its own; a preset does not override it"),
     Row("SW-MCP-012", "high", "high", "high"),
     Row("SW-MCP-013", "high", "medium", "a command primitive the user may intend (a shell server): strict raises"),
     Row("SW-REG-001", "high", "high", "the organisation's policy: no preset touches it"),

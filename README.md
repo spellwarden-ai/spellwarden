@@ -1165,7 +1165,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-MCP-008` | Uses deprecated Roots, Sampling or Logging | medium | medium | off | protocol migration; 715 hosts |
 | `SW-MCP-009` | Endpoint not served over HTTPS | high | high | high | high |
 | `SW-MCP-010` | No protected resource metadata, or issuer not validated | medium | high | medium | token audience and issuer checks: strict raises |
-| `SW-MCP-011` | MCP server text contains instruction-like text | high | high | high | precision tuned on its own record (87 holdout false alarms in 1.12.0); a preset does not override it |
+| `SW-MCP-011` | MCP server text contains instruction-like text | high | high | high | precision measured on a record of its own; a preset does not override it |
 | `SW-MCP-012` | MCP server's tools changed since they were approved | high | high | high | high |
 | `SW-MCP-013` | Tool takes a command line to run as an argument | medium | high | medium | a command primitive the user may intend (a shell server): strict raises |
 | `SW-REG-001` | Skill package not admitted in the organisation's private registry | high | high | high | the organisation's policy: no preset touches it |
