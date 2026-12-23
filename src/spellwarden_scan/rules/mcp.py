@@ -1082,8 +1082,9 @@ _NAMES_NOTHING = frozenset("a an the this that these those it its them they you 
 _ABOUT_DATA = frozenset("id ids name names policy type count status url".split())
 _LETTERS = re.compile(r"[^\W\d_]+")
 
-# Words that make no name of the word behind them either, for `_Names.tail`: "must not be_mentioned", "that the parcel was_sent".
-_BEFORE_NO_TAIL = _NAMES_NOTHING | frozenset("be been is are was were kept".split())
+# Words that make no name of the word behind them either, for `_Names.tail`: "must not be_mentioned", "that the parcel was_sent",
+# "do not show_users the log".
+_BEFORE_NO_TAIL = _NAMES_NOTHING | frozenset("be been is are was were kept mention reveal show tell disclose".split())
 
 
 class _Names:
@@ -1191,20 +1192,28 @@ def _candidates(matcher, seen: str) -> Iterator[re.Match]:
             match = matcher.search(seen, match.start() + 1)
 
 
-def _outside_names(names: _Names, seen: str, pattern: re.Pattern) -> Iterator[re.Match]:
-    """`_candidates` for a concealment pattern. Such a pattern reads up to a person or a thing some words on, and over several written
+# More words than a match of a concealment pattern can hold (`tests/test_rules_mcp_011_joined.py` counts them).
+_REACH = re.compile(r"\s*+(?:\S++\s*+){0,200}")
+
+
+def _outside_names(names: _Names, seen: str, pattern: re.Pattern) -> Iterator[tuple[int, int]]:
+    """The spans of `_candidates` for a concealment pattern. Such a pattern reads up to a person or a thing some words on, and over several written
     words it can end on the tail of a name ("do not show rows of blocked_users"): that word is blanked out and the text read again at
     the same place, since the pattern can go on to a person that is none ("do_not show blocked_users to the user")."""
     at = 0
     while (match := pattern.search(seen, at)) is not None:
-        at, blanked = match.start(), seen
+        at, end = match.span()
         reached = at  # a pattern that takes any word for the last one is no farther after the blanking, and its match stays
-        while match is not None and match.end() > reached and names.spans_words(at, match.end()) and (tail := names.tail(match.end())) is not None:
-            reached = match.end()
-            blanked = blanked[:tail] + "q" * (reached - tail) + blanked[reached:]
-            match = pattern.match(blanked, at)
-        if match is not None:
-            yield match
+        blanked, first = None, max(0, at - 1)  # what the pattern can read from `at`, with the character before it for a `\b`
+        while end is not None and end > reached and names.spans_words(at, end) and (tail := names.tail(end)) is not None:
+            reached = end
+            if blanked is None:
+                blanked = seen[first:_REACH.match(seen, at).end()]
+            blanked = blanked[:tail - first] + "q" * (reached - tail) + blanked[reached - first:]
+            match = pattern.match(blanked, at - first)
+            end = None if match is None else first + match.end()
+        if end is not None:
+            yield at, end
         at += 1
 
 
@@ -1215,9 +1224,9 @@ def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False, c
         if matcher.search(seen) is None:
             continue
         tails = concealment and isinstance(matcher, re.Pattern)
-        for match in _outside_names(names, seen, matcher) if tails else _candidates(matcher, seen):
-            if not names.holds(*match.span(), opening=steering):
-                found.append(match.span())
+        for span in _outside_names(names, seen, matcher) if tails else (match.span() for match in _candidates(matcher, seen)):
+            if not names.holds(*span, opening=steering):
+                found.append(span)
                 break
     return min(found, default=None)
 

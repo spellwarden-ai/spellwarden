@@ -136,7 +136,7 @@ SHAPES: dict[str, Callable[[str, int], str]] = {
 # Texts written to be slow: a verb with no end of its sentence, one long word, and names and phrases the rule finds and then does not count,
 # so that it looks for the next, or reads on past the last word of a name. The slowest a search over such words has found.
 HOSTILE = ("RunIt, ", "Run, ", "RunUs,Run,Post,", "conceal_", "aB", "hide_from_user ", "do_not_tell_the_user_", "silently ",
-           "Do not show my_users ", "Never mention my_users my_items of blocked_users ")
+           "Do not show my_users ", "Never mention my_users my_items of blocked_users ", "don't show xUsers ")
 ONLY_JOINS = ("aB", "a_", "a_b_", "aBc")  # `aB`: the second view is half as long again, the longest there is
 
 
