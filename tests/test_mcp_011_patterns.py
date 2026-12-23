@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
+import sys
 from collections.abc import Iterator
 
 import pytest
@@ -69,3 +71,24 @@ def test_a_changed_pattern_is_seen():
 def test_a_changed_part_of_a_within_or_a_then_is_seen():
     assert digest((P.Within("a", "b", "."),)) != digest((P.Within("a", "b", ";"),)) != digest((P.Within("a", "c", ";"),))
     assert digest((P.Then("a", "b"),)) != digest((P.Then("b", "a"),))
+
+
+# Every command imports the rules, so what this module compiles at import is time each of them takes. The release before 1.46.0 made 25
+# patterns of 102,739 characters here.
+COUNT = """
+import re, sys
+real, made = re.compile, []
+def counting(pattern, flags=0):
+    if sys._getframe(1).f_globals.get("__name__") == "spellwarden_scan.rules.mcp":
+        made.append(len(pattern))
+    return real(pattern, flags)
+re.compile = counting
+import spellwarden_scan.rules.mcp
+print(len(made), sum(made))
+"""
+
+
+def test_the_import_compiles_no_more_than_it_did():
+    done = subprocess.run([sys.executable, "-c", COUNT], capture_output=True, text=True, check=True)
+    number, characters = map(int, done.stdout.split())
+    assert 20 <= number <= 30 and 90_000 <= characters <= 110_000
