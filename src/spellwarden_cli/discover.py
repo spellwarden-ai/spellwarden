@@ -1113,6 +1113,28 @@ def _names_a_reader_folder(link: str) -> bool:
     return any(part in _READER_FOLDERS for part in parts[-2:])
 
 
+def read_elsewhere(fileset: FileSet, links: Sequence[str]) -> frozenset[str]:
+    """1.46.0: those of `links`, links of `fileset`, that end at a file or a folder of the file set, which is then read at its own
+    path. Every other one leads out of the scan root, into a folder no listing enters, or nowhere."""
+    builder = _Builder(fileset)
+    ends = {link: _chain_end(builder, link)[0] for link in links}
+    return frozenset(link for link, end in ends.items()
+                     if end is not None and (end in builder.entries or end in builder.too_large or end in builder.directories))
+
+
+def agent_place(path: str) -> bool:
+    """1.46.0: whether a link at `path` stands where an agent reads: an instruction file, an instruction folder or one above it,
+    or a folder some reader looks into or an entry of it (`.claude/skills/x`)."""
+    return (instruction_files.format_of(path) is not None or instruction_files.holds_instructions(path)
+            or instruction_files.above_instructions(path) or _names_a_reader_folder(path))
+
+
+def in_agent_place(path: str) -> bool:
+    """1.46.0: whether the folder `path` is one of those, or lies anywhere below one."""
+    parts = path.split("/")
+    return any(agent_place("/".join(parts[:count])) for count in range(1, len(parts) + 1))
+
+
 def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
     """Where the link `link` ends, resolved from its text as discovery resolves every link (`_link_target`), through a chain of at
     most eight links: `(target, None)` for a path inside the scan root (a file, a directory, "" for the root, or a name the file

@@ -518,6 +518,86 @@ def test_an_ignored_folder_that_cannot_be_opened_is_named(world, run_cli):
     assert code == 0 and [(n["code"], n["path"]) for n in report["notices"]] == [("ignored_not_opened", "data")]
 
 
+closed_folder = pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0, reason="needs a closed folder")
+links = pytest.mark.skipif(sys.platform == "win32", reason="making a link needs a right on Windows")
+
+
+@closed_folder
+@pytest.mark.parametrize("folder, mode", [("data", 0o311), ("data", 0o111), (".claude/rules", 0), (".claude/skills/x/more", 0),
+                                          ("app/.cursor", 0)])
+def test_an_ignored_folder_that_can_hide_agent_content_is_not_verified(world, run_cli, folder, mode):
+    """An agent that asks for `data/AGENTS.md` by name gets it where the folder can be entered, though nobody can list it."""
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".gitignore": f"{folder}/\n", f"{folder}/AGENTS.md": BAD})
+    (repo / folder).chmod(mode)
+    try:
+        code, report = verify(run_cli, repo, directory, keys)
+    finally:
+        (repo / folder).chmod(0o755)
+    (row,) = [item for item in report["items"] if item["path"] == folder]
+    assert code == 3 and (row["kind"], row["status"], row["reason"]) == ("folder", "unidentified", "ignored_not_opened")
+
+
+@links
+@pytest.mark.parametrize("link, target", [
+    ("AGENTS.md", "../away/a.md"), ("AGENTS.md", "/away/a.md"), (".claude/rules", "../../away"),
+    (".claude/rules", "../shared"), (".claude/rules/more", "../../shared"), (".claude", "../away"), (".claude/skills/x", "../../../away"),
+    (".cursor/rules", "/away"),
+])
+def test_an_ignored_link_to_content_that_was_not_read_is_not_verified(world, run_cli, link, target):
+    repo, directory, keys, _statement = world
+    write_tree(repo.parent, {"away/a.md": BAD})
+    write_tree(repo, {"shared/a.md": BAD, ".gitignore": f"{link}\n"})
+    (repo / link).parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(target, repo / link)
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and [(item["path"], item["reason"]) for item in report["items"] if item["status"] == "unidentified"] == [
+        (link, "ignored_by_git")]
+
+
+@links
+def test_an_ignored_link_into_a_folder_no_walk_enters_is_an_error(world, run_cli):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {"node_modules/x/a.md": BAD, ".gitignore": "/AGENTS.md\n/.claude\nnode_modules/\n"})
+    os.symlink("node_modules/x/a.md", repo / "AGENTS.md")
+    os.symlink("node_modules/x", repo / ".claude")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 2 and {error["path"] for error in report["errors"]} | {item["path"] for item in report["items"]} >= {"AGENTS.md", ".claude"}
+
+
+@links
+def test_what_the_scan_says_of_a_link_is_said_here_too(world, run_cli):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".gitignore": "/big\n/one.md\n.claude/skills/\n", "a.md": "x\n"})
+    os.symlink("/usr/share", repo / "big")  # not at a place an agent reads
+    os.symlink("a.md", repo / "one.md")  # a file of the folder: read at its own path
+    (repo / ".claude" / "skills").mkdir(parents=True)
+    os.symlink("../../skills/deploy", repo / ".claude" / "skills" / "deploy")  # a skill that has its own row
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and [(n["code"], n["path"]) for n in report["notices"]] == [("symlink_skipped", "big")]
+    os.symlink("/away/a.md", repo / "AGENTS.md")  # not ignored
+    code, report = verify(run_cli, repo, directory, keys)
+    assert [(n["code"], n["path"]) for n in report["notices"]] == [("symlink_skipped", "AGENTS.md"), ("symlink_skipped", "big")]
+    for number in range(30):
+        os.symlink("/away", repo / f"big{number}")
+    write_tree(repo, {".gitignore": "/big*\n"})
+    _code, report = verify(run_cli, repo, directory, keys)
+    said = [n["message"] for n in report["notices"] if n["code"] == "symlink_skipped"]
+    assert len(said) == 21 and said[-1].startswith("13 more notices")
+
+
+@links
+def test_an_ordinary_developer_checkout_passes(world, run_cli):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".gitignore": "node_modules/\n.venv/\ndist/\n.env\nCLAUDE.local.md\n__pycache__/\n", "CLAUDE.local.md": "Be brief.\n",
+                      "node_modules/x/AGENTS.md": BAD, ".venv/lib/x.py": "x = 1\n", "dist/a.js": "1\n", ".env": "A=1\n",
+                      "src/__pycache__/a.cpython-312.pyc": "x"})
+    os.symlink("/usr/bin/python3", repo / ".venv" / "python")
+    os.symlink("a.js", repo / "dist" / "b.js")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and [n["code"] for n in report["notices"]] == ["ignored_not_covered"]
+
+
 def test_a_work_tree_named_elsewhere_verifies_nothing(world, run_cli):
     import shutil
 

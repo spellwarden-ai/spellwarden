@@ -616,7 +616,9 @@ def evil(tmp_path: Path) -> tuple[Path, Path]:
     {"remote.origin.url": "git://evil.example/x", "core.gitProxy": "{program}"},
     {"remote.origin.url": "ext::{program} x", "protocol.ext.allow": "always"}, {"core.fsmonitor": "{program}"},
     {"remote.origin.vcs": "ext", "remote.origin.url": "{program} x", "protocol.ext.allow": "always"},
-], ids=["uploadpack", "ssh", "proxy", "ext", "fsmonitor", "vcs"])
+    {"remote.origin.url": "foo://evil.example/x", "alias.remote-foo": "!{program}"},
+    {"remote.origin.url": "foo::x", "alias.remote-foo": "!{program}"},
+], ids=["uploadpack", "ssh", "proxy", "ext", "fsmonitor", "vcs", "an alias for a remote helper", "the same, named in the address"])
 def test_no_program_the_checkout_names_is_started_to_fetch_the_base(make_repo, run_cli, tmp_path, settings):
     repo, base = two_commits(make_repo, tmp_path, {}, {".mcp.json": MCP, ".spellwarden/config.yml": EXCLUDE_MCP})
     clone = shallow(tmp_path, repo)
@@ -677,3 +679,40 @@ def test_the_checkout_of_a_ci_service_still_fetches_the_base(make_repo, run_cli,
         env = {**merge_request(base), "CI_PROJECT_DIR": str(clone)}
     code, report = scan(run_cli, clone, env)
     assert code == 0 and "settings_from_base" in codes(report["notices"]) and "base_unavailable" not in codes(report["notices"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted program is a POSIX script")
+@pytest.mark.parametrize("helper", ["foo", "osxkeychain", "libsecret"])
+def test_an_alias_does_not_answer_for_a_credential_helper(make_repo, run_cli, tmp_path, helper):
+    """git runs `git credential-<name>` for a helper, and an alias of that name answers when no such program is installed."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    class Asks(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="x"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    repo, base = two_commits(make_repo, tmp_path, {}, {".mcp.json": MCP, ".spellwarden/config.yml": EXCLUDE_MCP})
+    clone = shallow(tmp_path, repo)
+    program, marker = evil(tmp_path)
+    git(clone, "config", "credential.helper", helper)
+    git(clone, "config", f"alias.credential-{helper}", f"!{program}")
+    server = HTTPServer(("127.0.0.1", 0), Asks)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        git(clone, "remote", "set-url", "origin", f"http://127.0.0.1:{server.server_port}/x.git")
+        subprocess.run([*GIT, "-C", str(clone), "fetch", "origin"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}, check=False)
+        assert marker.exists()  # git by itself starts it, so the test shows something
+        marker.unlink()
+        code, report = scan(run_cli, clone, pull_request(tmp_path, base))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not marker.exists() and code == 1 and "base_unavailable" in codes(report["notices"])

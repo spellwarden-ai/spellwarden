@@ -66,8 +66,9 @@ class NotKnown(Unavailable):
 
 @dataclass(frozen=True)
 class Status:
-    """The answer of the status route for one statement: `current`, `superseded` or `revoked`, or `not_known`; with the reason of a
-    revocation (any text of at most 80 characters without control characters, known or not) and the id of the newer statement."""
+    """The answer of the status route for one statement: `current`, `superseded` or `revoked`, or `not_known`; with the reason of
+    a revocation (any text of at most 80 characters without control characters, known or not) and the id of the newer
+    statement."""
     statement_id: str
     status: str
     reason: str | None = None

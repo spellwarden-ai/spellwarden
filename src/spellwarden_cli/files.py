@@ -220,20 +220,22 @@ def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
 GIT_OPTIONS = tuple(part for option in (
     "safe.bareRepository=explicit", "core.fsmonitor=false", f"core.hooksPath={os.devnull}", "protocol.ext.allow=never",
     "protocol.fd.allow=never", "maintenance.auto=false") for part in ("-c", option))
-# What in a repository's own configuration names a program that a fetch starts, and the forms of it that a CI service writes
-# there or that name no program of the folder: a credential helper by its bare name, which git looks up among its own; the one of
-# GitLab's runner; the `ssh` of the system with the key and the known hosts of GitHub's checkout.
+# What in a repository's own configuration names a program that a fetch starts, and the values of it that name none of the
+# folder's: the credential helpers that come with git, the one of GitLab's runner, and the `ssh` of the system with a key, as
+# GitHub's checkout writes it. For a helper `x` git runs `git credential-x`, and for an address `x://` `git remote-x`, and either
+# may be an alias of the folder. The commands the scanner calls itself are git's own, which no alias replaces.
 _FETCH_PROGRAM = re.compile(r"core\.(sshcommand|gitproxy|askpass|alternaterefscommand)|credential\.(.*\.)?helper"
-                            r"|gc\.recentobjectshook|remote\..*\.(uploadpack|vcs)|hook\..*", re.S)
+                            r"|gc\.recentobjectshook|remote\..*\.(uploadpack|vcs)|hook\..*|alias\.(credential|remote)-.*", re.S)
 _PROMISOR = re.compile(r"extensions\.partialclone|remote\..*\.(promisor|partialclonefilter)", re.S)
 OTHER_WORK_TREE = "the repository's configuration names another folder as its work tree"
 IN_A_SUBMODULE = "the folder lies in a submodule of the repository around it, which lists none of its files"
 _HARMLESS = {
-    "helper": re.compile(r"[A-Za-z0-9-]*|" + re.escape(
+    "helper": re.compile("|cache|store|osxkeychain|wincred|manager|manager-core|libsecret|" + re.escape(
         """!f(){ if [ "$1" = "get" ] ; then echo "password=${CI_JOB_TOKEN}" ; fi ; } ; f""")),
     "sshcommand": re.compile(
         r'(ssh|"?/usr/(local/)?bin/ssh"?|(?i:"C:\\(Windows|Program Files)\\[\w \\-]*\\ssh\.exe"))'
-        r'( -i ("(\$RUNNER_TEMP)?[^"`$\\\n]*"|[\w./-]+)| -o (StrictHostKeyChecking|CheckHostIP)=(yes|no)'
+        r'( -i ("(\$RUNNER_TEMP)?[^"`$\\\n]*"|[\w./~-]+)| -F /dev/null'
+        r'| -o (StrictHostKeyChecking|CheckHostIP|IdentitiesOnly)=(yes|no)'
         r'| -o ("UserKnownHostsFile=(\$RUNNER_TEMP)?[^"`$\\\n]*"|UserKnownHostsFile=[\w./-]+))*'),
 }
 _OPEN_WARNING = b"could not open directory "

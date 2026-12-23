@@ -57,6 +57,9 @@ def words(row: Row, fail_on: str) -> str:
     if row.status == "unidentified":
         if row.reason == "ignored_by_git":
             return "Not verified: git ignores this path, so no attestation of the repository covers it"
+        if row.reason == "ignored_not_opened":
+            return ("Not verified: git ignores this folder and it cannot be listed, while an agent may read files in it. Let "
+                    "this user read it")
         if row.reason == "nested_repository":
             return ("Not verified: a submodule or a repository of its own that holds agent content or was not looked at whole, "
                     "and no attestation of this repository covers it. Verify it by itself")

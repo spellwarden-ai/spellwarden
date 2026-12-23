@@ -319,7 +319,7 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
     ignored = verify_ignored.look(root, data.found, settings, env)
-    result.rows.extend(Row(kind, path, "", "", "unidentified", "ignored_by_git") for kind, path in ignored.rows)
+    result.rows.extend(Row(kind, path, "", "", "unidentified", reason) for kind, path, reason in ignored.rows)
     result.errors.extend((error.code, error.path, error.message) for error in ignored.errors)
     _nested(report, data.found, result)
     named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}
