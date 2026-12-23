@@ -1130,20 +1130,24 @@ def read_elsewhere(fileset: FileSet, links: Sequence[str]) -> frozenset[str]:
 _AGENT_SKILLS = re.compile(r"(.*/)?\.[^/]+/skills(/.*)?", re.S)
 
 
-def agent_reads(path: str, named: Sequence[str] = ()) -> bool:
-    """1.46.0: whether an agent reads what is at `path`, a file, a folder or a link, whatever it turns out to be. It does when
-    `path` is one of the names the scan reads (`AGENTS.md`, `.mcp.json`), a folder that holds them (`.claude`, `hooks`), an entry
-    of a `skills` folder, or lies at any depth in an instruction folder, in the skills folder of an agent or in one of `named`:
-    the plugin sources and agent cards the repository names, which a folder above them counts for too."""
+def reads_any_name(path: str, named: Sequence[str] = ()) -> bool:
+    """1.46.0: whether an agent reads what is at `path` whatever it is called: an entry of a `skills` folder, or anything at any
+    depth in an instruction folder, in the skills folder of an agent or in one of `named`: the plugin sources and agent cards the
+    repository names, which a folder above them counts for too."""
     folded = _fold(path)
     parts = folded.split("/")
-    if (parts[-1] in _READER_FOLDERS or parts[-2:-1] == ["skills"] or _reader(path) is not None or _card_form(path) is not None
-            or _is_skill_file(path) or instruction_files.format_of(path) is not None or instruction_files.above_instructions(path)
-            or _AGENT_SKILLS.fullmatch(folded) is not None):
-        return True
-    if any(folded == name or _under(folded, name) or _under(name, folded) for name in map(_fold, named)):
-        return True
-    return any(instruction_files.holds_instructions("/".join(parts[:count])) for count in range(1, len(parts) + 1))
+    return (parts[-2:-1] == ["skills"] or _AGENT_SKILLS.fullmatch(folded) is not None
+            or any(folded == name or _under(folded, name) or _under(name, folded) for name in map(_fold, named))
+            or any(instruction_files.holds_instructions("/".join(parts[:count])) for count in range(1, len(parts) + 1)))
+
+
+def agent_reads(path: str, named: Sequence[str] = ()) -> bool:
+    """1.46.0: whether an agent reads what is at `path`, a file, a folder or a link, whatever it turns out to be: it does under
+    any name (`reads_any_name`), or `path` is one of the names the scan reads (`AGENTS.md`, `.mcp.json`), or a folder some reader
+    looks into (`.claude`, `hooks`, `.github`) or anything at any depth in one."""
+    return (reads_any_name(path, named) or not _READER_FOLDERS.isdisjoint(_fold(path).split("/")) or _reader(path) is not None
+            or _card_form(path) is not None or _is_skill_file(path) or instruction_files.format_of(path) is not None
+            or instruction_files.above_instructions(path))
 
 
 def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
@@ -1476,8 +1480,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                 builder.errors.append(hidden)
             else:
                 builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
-    code_before = frozenset() if before is None or before.fileset is None else frozenset(
-        path for path in before.fileset.paths() if framework_code.in_project(path, frozenset(before.framework_projects)))
+    code_before = frozenset() if before is None or before.fileset is None else frozenset(  # what it read, not what it listed
+        path for path in before.fileset.paths() if framework_code.in_project(path, frozenset(before.framework_projects))
+    ).difference(before.framework_unread)
     code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline, before=code_before)
     builder.notices.extend(code.notices)
     builder.errors.extend(code.errors)

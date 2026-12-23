@@ -60,6 +60,9 @@ def words(row: Row, fail_on: str) -> str:
         if row.reason == "ignored_not_opened":
             return (f"Not verified: git ignores this {row.kind} and it cannot be {'listed' if row.kind == 'folder' else 'read'}, "
                     "while an agent may read it. Let this user read it")
+        if row.reason == "framework_code_limit":
+            return ("Not verified: this source file names a framework, and was not read because the framework projects hold more "
+                    "than the scan reads. Check a clean copy")
         if row.reason == "nested_repository":
             return ("Not verified: a submodule or a repository of its own that holds agent content or was not looked at whole, "
                     "and no attestation of this repository covers it. Verify it by itself")

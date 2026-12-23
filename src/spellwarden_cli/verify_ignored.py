@@ -24,7 +24,7 @@ from spellwarden_cli.settings import Settings
 NAMED = 5  # files or folders a notice names
 NOT_COVERED = ("Git ignores {files} an agent reads as instructions, and no attestation covers {it} ({names}). The scan found "
                "nothing in {it}.")
-TOO_MUCH_CODE = ("Git ignores more source files of framework projects than the scan reads "
+TOO_MUCH_CODE = ("With what git ignores, framework projects hold more source files than the scan reads "
                  f"({framework_code.MAX_FILES:,} files or {framework_code.MAX_BYTES // 2**20} MiB). The other {{files}} only "
                  "searched for the name of a framework; none holds one, so none declares an MCP server.")
 ROWS = 20  # rows for source files past that limit
@@ -125,6 +125,7 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
 
     named = _named_places(scanned, settings)
     reads = functools.partial(discover.agent_reads, named=named)
+    reads_any = functools.partial(discover.reads_any_name, named=named)
     said = {error.path for error in scanned.errors} | {error.path for error in listed.errors}
     rows: list[tuple[str, str, str]] = []
     closed: list[str] = []
@@ -155,14 +156,17 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     known = {*listed.paths(), *listed.too_large, *(link.path for link in listed.links)}
     there = {*walked.paths(), *walked.too_large, *(link.path for link in walked.links)}
     # Folders no listing enters: `node_modules`, `.venv`, `venv`, `__pycache__`, and a `.git` that is no repository of its own.
-    # Packages and caches lie elsewhere in an ordinary checkout. The digest of an item leaves a `.git` at its top out.
+    # The one exception to the rule: a folder of packages or a cache counts only where an agent reads a folder of any name, since
+    # programs (`.claude/hooks`, `.github/actions/x`) have their own in an ordinary checkout. The digest of an item leaves out a
+    # `.git` at its top.
     held = known | {entry.path for entry in listed.caches} | {*listed.caches_too_large}
     for path in filter(ours, walked.skipped_dirs):
         above, _, name = path.rpartition("/")
         if not apart_from_items(path):
             looked, whole = name == ".git" and above in folders, True
         else:
-            looked, whole = reads(path), reads(f"{path}/x") or any(inside(place, path) for place in named)
+            counts = reads if name == ".git" or os.path.islink(os.path.join(root, *path.split("/"))) else reads_any
+            looked, whole = counts(path), counts(f"{path}/x") or any(inside(place, path) for place in named)
         if looked and _holds_more(root, path, held, skill_only=not whole):
             rows.append(("folder", path, "ignored_by_git"))
     if not any(ours(path) for path in there - known):
@@ -174,11 +178,12 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     rows += [(kind, path, "ignored_by_git") for kind, path in _pieces(found) - _pieces(scanned)
              if ours(path) and not (kind in ("skill", "plugin-dir") and path in folders)]
     errors = [error for error in found.errors if error.path not in said and apart_from_items(error.path)]
-    # The limit on source files is one for the ignored ones by themselves. Past it a file is searched for the name of a framework.
+    # The limit on source files is one for those the scan did not read, by themselves: ignored ones, and listed ones an ignored
+    # manifest makes a project of. Past it a file is searched for the name of a framework.
     errors = [error for error in errors if error.code != "framework_code_limit"]
-    if past := [path for path in found.framework_unread if path not in known and apart_from_items(path)]:
+    if past := [path for path in found.framework_unread if ours(path)]:
         naming = itertools.islice((path for path in past if _names_a_framework(walked, path)), ROWS)
-        unjudged = [("file", path, "ignored_by_git") for path in naming]
+        unjudged = [("file", path, "framework_code_limit") for path in naming]
         rows += unjudged
         if not unjudged:
             notices.append(Notice("framework_code_limit", "", TOO_MUCH_CODE.format(

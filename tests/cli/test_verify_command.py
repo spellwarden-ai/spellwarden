@@ -688,6 +688,27 @@ def test_an_ignored_link_no_agent_reads_is_a_notice(world, run_cli, link, target
     assert code == 0 and [(n["code"], n["path"]) for n in report["notices"]] == [("symlink_skipped", link)]
 
 
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "ignored"])
+@pytest.mark.parametrize("place", ["app", "app/.claude/hooks", "app/.github/actions/x"])
+def test_past_the_limit_no_source_file_that_names_a_framework_is_left_out(world, run_cli, monkeypatch, listed, place):
+    """The table's case "limit reached": an ignored `package.json` makes a project of files the scan had no reason to read."""
+    from spellwarden_cli import framework_code
+
+    repo, directory, keys, _statement = world
+    monkeypatch.setattr(framework_code, "MAX_FILES", 3)
+    write_tree(repo, {**{f"{place}/{n}.ts": "let a = 1;\n" for n in range(3)}, "app/.gitignore": "package.json\n",
+                      f"{place}/z.ts": 'import { MCPServerSSE } from "@openai/agents";\n'})
+    if not listed:
+        write_tree(repo, {"app/.gitignore": "*\n"})
+    before = verify(run_cli, repo, directory, keys)[0]
+    write_tree(repo, {"app/package.json": '{"name": "x", "dependencies": {"@openai/agents": "^0.3.0"}}\n'})
+    code, report = verify(run_cli, repo, directory, keys)
+    (row,) = [item for item in report["items"] if item["path"] == f"{place}/z.ts"]
+    assert before == 0 and code == 3 and (row["status"], row["reason"]) == ("unidentified", "framework_code_limit")
+    text = run_cli(["verify", str(repo), "--attestations", str(directory), "--keys", str(keys), "--as-of", AS_OF])[1]
+    assert "names a framework" in text and "No stable digest: framework" not in text
+
+
 def test_ignored_files_use_up_no_limit_of_the_files_git_lists(world, run_cli, monkeypatch):
     """Each has the limit for itself, so what passed keeps every file judged."""
     from spellwarden_cli import framework_code, instruction_files
@@ -798,7 +819,7 @@ def test_the_notice_of_what_could_not_be_opened_says_what_it_is_and_stays_short(
 
 PLACES = [".claude/rules", ".claude/rules/more", ".claude/skills", ".claude/skills/group", ".claude/commands", ".claude/commands/more",
           ".claude/agents", ".claude/agents/more", "app/.agents/skills", "app/.agents/skills/group", ".github/instructions", "web/plugin",
-          "web/plugin/commands"]
+          "web/plugin/commands", ".claude/hooks", ".claude/hooks/more", "web/hooks", ".github/actions", ".github/actions/x"]
 HIDDEN = ["file", "link to a file", "link to a file in node_modules", "link to a folder", "link to a folder in node_modules",
           "link to nothing", "closed folder", "closed folder that can be entered", *SKIPPED, ".git", "link named venv", "link named .git"]
 
@@ -813,16 +834,17 @@ def test_nothing_unjudged_passes_where_an_agent_reads(world, run_cli, place, kin
         pytest.skip("needs a closed folder")
     repo, directory, keys, _statement = world
     market = {"name": "m", "owner": {"name": "o"}, "plugins": [{"name": "p", "source": "./web/plugin"}]}
+    program = "hooks" in place or "actions" in place  # a folder of programs, which has packages and caches of its own
+    file = "SKILL.md" if "skills" in place else "pre.sh" if program else "a.instructions.md"
     text, away = EVIL_SKILL, repo.parent / "away"
-    write_tree(repo.parent, {"away/SKILL.md": text, "away/a.instructions.md": text})
-    write_tree(repo, {"node_modules/x/SKILL.md": text, "node_modules/x/a.instructions.md": text})
+    write_tree(repo.parent, {f"away/{file}": text})
+    write_tree(repo, {f"node_modules/x/{file}": text})
     if place.startswith("web/"):
         write_tree(repo, {".claude-plugin/marketplace.json": json.dumps(market)})
         git(repo, "add", ".claude-plugin")
     write_tree(repo, {".git/info/exclude": f"/node_modules/\n/{place}/\n"})
     folder = repo / place
     folder.mkdir(parents=True)
-    file = "SKILL.md" if "skills" in place else "a.instructions.md"
     name, target = {"file": (file, None), "link to a file": (file, away / file), "link to a folder": ("x", away),
                     "link to a file in node_modules": (file, repo / "node_modules" / "x" / file),
                     "link to a folder in node_modules": ("x", repo / "node_modules" / "x"), "link to nothing": (file, repo / "gone"),
@@ -843,16 +865,18 @@ def test_nothing_unjudged_passes_where_an_agent_reads(world, run_cli, place, kin
     open_rows = {item["path"] for item in report["items"] if item["status"] == "unidentified" and item["path"].startswith(place)}
     judged = {path for path in (n["message"] for n in report["notices"] if n["code"] == "findings_outside_items") if place in path}
     refused = {error["path"] for error in report["errors"] if error["path"].startswith(place)}
+    if program and kind in ("file", *SKIPPED):  # what a scan does not judge when it is tracked, and packages
+        assert code == 0
+        return
     assert code in (1, 2, 3) and (open_rows or judged or refused), report
     if "link" not in kind and kind != "file":
         assert open_rows  # exit 3, and named by its own path
 
 
 @pytest.mark.parametrize("path, read", [
-    (".mcp.json", True), ("app/.cursor", True), (".claude/hooks", True), (".agents", True), ("skills/x", True), ("AGENTS.md", True),
+    (".mcp.json", True), ("app/.cursor", True), (".claude/hooks", True), (".claude/hooks/a/b.sh", True), (".github/actions/x", True), (".agents", True), ("skills/x", True), ("AGENTS.md", True),
     (".claude/skills/group/x", True), (".claude/rules/more/x", True), ("cards/one.json", True), ("web/plugin/lib/x", True), ("web", True),
-    ("python", False), ("public/vendor", False), (".claude/hooks/node_modules", False), (".github/actions/x/node_modules", False),
-    ("packages/hooks/node_modules", False), ("web/other", False),
+    ("python", False), ("public/vendor", False), ("web/other", False),
 ])
 def test_which_places_an_agent_reads(path, read):
     from spellwarden_cli.discover import agent_reads
