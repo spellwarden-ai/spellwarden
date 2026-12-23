@@ -26,6 +26,23 @@ DEPS = "# from uv export\npyyaml==6.0.2 \\\n    --hash=sha256:" + "1" * 64 + "\n
 TEMPLATE = ('spec:\n  inputs:\n    stage:          {default: test}\n'
             '    image:          {default: "registry.gitlab.com/spellwarden-ai/scan/scanner-test:0.3.0"}\n---\n')
 
+ACTION_README = """      - uses: spellwarden-ai/scan@<sha>  # v0.9.1
+pipx run spellwarden==0.9.1 lock
+git -c gpg.ssh.allowedSignersFile=allowed_signers verify-tag v0.9.1
+"""
+GITLAB_README = """  - component: gitlab.com/spellwarden-ai/scan/scan@0.9.1
+`component: $CI_SERVER_FQDN/<your group>/scan/scan@0.9.1`. The ping
+pipx run spellwarden==0.9.1 baseline add
+Include the component by a full version (`@0.9.1`), not by `~latest`.
+git -c gpg.ssh.allowedSignersFile=allowed_signers verify-tag 0.9.1
+"""
+FACTS = """The input `attest` needs `v0.9.1` or later, and `preset` needs 0.9.1 or later (0.9.0 has neither).
+It loads `actions/attest` with the Action from `v0.9.1` on. Since 0.9.1 `spellwarden` 0.9.1 reads more.
+| `v0.9.1` | runs `spellwarden` 0.9.1 |
+| `0.9.0` | runs `spellwarden` 0.9.0 |
+      - uses: actions/checkout@<sha>  # v0.9.1
+"""
+
 
 class Fake:
     """Answers commands by their longest matching prefix and records every call."""
@@ -64,6 +81,8 @@ def _dirs(tmp_path):
     (action / "requirements.txt").write_text("old\n")
     (gitlab / "templates").mkdir(parents=True)
     (gitlab / "templates" / "scan.yml").write_text(TEMPLATE)
+    (action / "README.md").write_text(ACTION_README + FACTS)
+    (gitlab / "README.md").write_text(GITLAB_README + FACTS)
     return engine, action, gitlab
 
 
@@ -97,6 +116,23 @@ def test_set_component_image_replaces_the_one_default():
         rw.set_component_image(TEMPLATE + TEMPLATE, "x")
 
 
+def test_the_examples_of_a_readme_name_the_release_and_what_came_with_a_version_stays():
+    for readme in (ACTION_README, GITLAB_README):
+        assert rw.set_readme_examples(readme + FACTS, "1.46.0") == readme.replace("0.9.1", "1.46.0") + FACTS
+        assert rw.set_readme_examples(readme, "0.9.1") == readme
+    with pytest.raises(rw.ReleaseError, match="README"):
+        rw.set_readme_examples(FACTS, "1.46.0")
+
+
+def test_prepare_moves_the_readme_examples_and_commits_them(tmp_path):
+    runner = Fake(PREPARE_OK)
+    ctx = _ctx(tmp_path, runner, lambda _url: _pypi())
+    rw.prepare(ctx)
+    assert (ctx.action / "README.md").read_text() == ACTION_README.replace("0.9.1", V) + FACTS
+    assert (ctx.gitlab / "README.md").read_text() == GITLAB_README.replace("0.9.1", V) + FACTS
+    assert ["git", "add", "-A", "--", "requirements.txt", "README.md"] in runner.calls
+
+
 def test_prepare_writes_both_files_on_release_branches_and_pushes_nothing(tmp_path):
     runner = Fake(PREPARE_OK)
     ctx = _ctx(tmp_path, runner, lambda _url: _pypi())
@@ -120,7 +156,7 @@ def test_prepare_retires_the_test_image_and_recopies_the_fixtures(tmp_path):
     printed = rw.prepare(ctx)
     assert ["git", "rm", "-r", "-q", "ci/test-image"] in runner.calls
     assert (ctx.gitlab / "ci" / "fixture-pipeline.yml").read_text() == "include:\n  - component: x\n    inputs:\n      telemetry: false\n"
-    assert ["git", "add", "-A", "--", "templates/scan.yml", "ci/fixture-pipeline.yml", "fixtures"] in runner.calls
+    assert ["git", "add", "-A", "--", "templates/scan.yml", "README.md", "ci/fixture-pipeline.yml", "fixtures"] in runner.calls
     for copy in (ctx.gitlab / "fixtures", ctx.engine / "fixtures" / "repos"):
         assert (copy / "clean" / "expect.json").read_text() == '{"exit_code": 0}\n'
     assert any("fixtures/repos" in line and "commit" in line for line in printed)
@@ -133,7 +169,7 @@ def test_equal_fixtures_are_left_alone(tmp_path):
         (copy / "clean" / "expect.json").write_text('{"exit_code": 0}\n')
     runner = ctx.runner
     printed = rw.prepare(ctx)
-    assert ["git", "add", "-A", "--", "templates/scan.yml"] in runner.calls
+    assert ["git", "add", "-A", "--", "templates/scan.yml", "README.md"] in runner.calls
     assert not any(c[:2] == ["git", "rm"] for c in runner.calls)
     assert not any("fixtures/repos" in line for line in printed)
 

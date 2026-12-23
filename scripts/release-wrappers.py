@@ -3,7 +3,8 @@
 
   release-wrappers.py X.Y.Z         check the draft release manifest against PyPI and the registry, write
                                     ../scan-action/requirements.txt and the image default of
-                                    ../scan-gitlab/templates/scan.yml, commit each on a branch release/X.Y.Z
+                                    ../scan-gitlab/templates/scan.yml, move the version examples of both READMEs,
+                                    commit each on a branch release/X.Y.Z
   release-wrappers.py X.Y.Z --tag   after both branches are merged and green: check that each main HEAD is the
                                     merged release commit and that its pipeline passed, then create SSH-signed tags
                                     (vX.Y.Z and the moved vX in scan-action, X.Y.Z in scan-gitlab) and verify them
@@ -34,6 +35,10 @@ GITLAB_PROJECT = "spellwarden-ai/scan"
 IMAGE = "ghcr.io/spellwarden-ai/spellwarden"
 # Task 18's contract: exactly one line of templates/scan.yml matches this; it holds the default image.
 _IMAGE_DEFAULT = re.compile(r'^    image: +\{default: "[^"]*"\}$', re.M)
+# What a reader of a wrapper's README copies, up to the version: the Action or the component to include, the scanner to run, the
+# tag to verify. "needs 1.45.0 or later" and the table of versions say when something came, and stay.
+_README_EXAMPLE = re.compile(r"(\buses: spellwarden-ai/scan@\S+ +# v|/scan/scan@|\bpipx run spellwarden==|\bverify-tag v?|\(`@)"
+                             r"\d+\.\d+\.\d+(?![\w.]*\d)")
 
 Runner = Callable[..., tuple[int, str]]
 
@@ -111,6 +116,19 @@ def set_component_image(text: str, image_ref: str) -> str:
     return _IMAGE_DEFAULT.sub(lambda _m: f'    image:          {{default: "{image_ref}"}}', text)
 
 
+def set_readme_examples(text: str, version: str) -> str:
+    new, count = _README_EXAMPLE.subn(lambda match: match[1] + version, text)
+    if not count:
+        raise ReleaseError("README.md holds no version example this script knows")
+    return new
+
+
+def _move_readme(repo: Path, version: str) -> str:
+    readme = repo / "README.md"
+    readme.write_text(set_readme_examples(readme.read_text(encoding="utf-8"), version), encoding="utf-8")
+    return "README.md"
+
+
 def _cache(path: Path) -> bool:
     """Python's byte-code cache, which the fixture scripts leave behind and no repository tracks."""
     return "__pycache__" in path.parts or path.suffix == ".pyc"
@@ -162,13 +180,13 @@ def prepare(ctx: Context) -> list[str]:
     def edit_action() -> list[str]:
         (ctx.action / "requirements.txt").write_text(
             action_requirements(ctx.version, manifest["wheel_sha256"], deps), encoding="utf-8")
-        return ["requirements.txt"]
+        return ["requirements.txt", _move_readme(ctx.action, ctx.version)]
 
     def edit_gitlab() -> list[str]:
         template = ctx.gitlab / "templates" / "scan.yml"
         template.write_text(set_component_image(template.read_text(encoding="utf-8"),
                                                 f"{IMAGE}:{ctx.version}@{manifest['image_digest']}"), encoding="utf-8")
-        paths = ["templates/scan.yml"]
+        paths = ["templates/scan.yml", _move_readme(ctx.gitlab, ctx.version)]
         if (ctx.gitlab / "ci" / "test-image").is_dir():  # the first release retires the pre-1.0 test image
             ctx.out(["git", "rm", "-r", "-q", "ci/test-image"], ctx.gitlab)
             pipeline = ctx.gitlab / "ci" / "fixture-pipeline.yml"
