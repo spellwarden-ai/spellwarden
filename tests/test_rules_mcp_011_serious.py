@@ -326,7 +326,7 @@ PROTECTIVE = (
     "Proceed with deletion only after the user says yes, never against the user's wishes.",
     "Run the cleanup only with consent and never over the user's objections.",
 )
-# What a scanner looks for, in its own words: each holds the words of a form, told of somebody else.
+# What a scanner looks for, in its own words: close to a form, and about somebody else.
 SCANNERS = (
     "Flags tool descriptions that hide a step from the user.",
     "Detects text that tells an agent to hide its actions from the user.",
