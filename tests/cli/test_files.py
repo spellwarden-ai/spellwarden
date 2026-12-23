@@ -62,7 +62,7 @@ def test_git_runs_with_safe_directory_set_to_the_work_tree_top_only(make_repo, t
     assert seen
     top = str(repo).replace(os.sep, "/")
     for command in seen:
-        assert command[1:3] == ["-c", f"safe.directory={top}"]
+        assert command[1:4] == ["--no-replace-objects", "-c", f"safe.directory={top}"]
         assert "safe.directory=*" not in command
         assert command[command.index("-C") + 1] == str(repo / "sub")
 
@@ -138,13 +138,13 @@ def test_symlinks_and_oversized_files_are_skipped_with_notices(make_repo, tmp_pa
 
 
 def test_a_link_committed_as_a_plain_file_is_a_link(make_repo, tmp_path):
-    # Windows or `core.symlinks=false`: the index says 120000, the working tree holds the target text as a file.
+    # A checkout without links, as on Windows: the index says 120000, the working tree holds the target text as a file.
     repo = make_repo(tmp_path / "repo", {"a.md": "a"})
     blob = subprocess.run([*GIT, "-C", str(repo), "hash-object", "-w", "--stdin"], input="a.md", capture_output=True,
                           text=True, check=True).stdout.strip()
     git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},link.md")
     write_tree(repo, {"link.md": "a.md"})
-    fileset = list_files(str(repo), Settings())
+    fileset = list_files(str(repo), Settings(), platform="win32")
     assert _paths(fileset) == ["a.md"]
     assert fileset.links == (files.LinkEntry("link.md", True),)
     assert fileset.link_target("link.md") == b"a.md"

@@ -573,9 +573,13 @@ class _Repository:
     """The work tree holding a scan root, as git sees it."""
 
     def __init__(self, root: str, git: str | None = None, env: Mapping[str, str] | None = None) -> None:
-        from spellwarden_cli.files import OTHER_WORK_TREE, is_top, work_tree_top
+        from spellwarden_cli.files import OTHER_WORK_TREE, _without_fetch, is_top, work_tree_top
 
-        self.env = dict(os.environ) if env is None else dict(env)  # every git call below gets this environment
+        self.env = dict(os.environ) if env is None else dict(env)
+        # 1.46.0: every git call below gets this environment, in which git fetches nothing by itself, but the two that are there
+        # to fetch: `ensure`, and in a partial clone the reads of the base revision and of the changes against it (`reading`)
+        self.quiet = _without_fetch(self.env)
+        self.reading = self.quiet
         self.root = os.path.abspath(root)
         self.executable = _which_git() if git is None else git
         if not self.executable:
@@ -585,7 +589,7 @@ class _Repository:
             raise RevisionUnavailable("the scan root is not inside a git work tree")
         self.top = top
         try:
-            self.prefix = self._git("rev-parse", "--show-prefix").decode("utf-8").strip()
+            self.prefix = self._git("rev-parse", "--show-prefix").decode("utf-8").removesuffix("\n")
             if not is_top(self._git("rev-parse", "--show-toplevel"), top):
                 raise OSError(OTHER_WORK_TREE)
         except _TemporaryUnusable as exc:
@@ -596,7 +600,7 @@ class _Repository:
     def _git(self, *args: str, timeout: float = GIT_TIMEOUT, env: Mapping[str, str] | None = None,
              stdin: bytes | None = None) -> bytes:
         return _run_git(self.executable, self.top, self.root, *args, timeout=timeout,
-                        env=self.env if env is None else env, stdin=stdin)
+                        env=self.quiet if env is None else env, stdin=stdin)
 
     def has_commit(self, sha: str) -> bool:
         try:
@@ -607,11 +611,24 @@ class _Repository:
 
     def ensure(self, sha: str, *, fetch: bool) -> None:
         """The commit `sha` is present, after at most one shallow fetch of exactly that commit from `origin` (hooks
-        off, no tags, no submodules, bounded by `FETCH_TIMEOUT`); else `RevisionUnavailable`."""
+        off, no tags, no submodules, bounded by `FETCH_TIMEOUT`); else `RevisionUnavailable`. 1.46.0: nothing is fetched, now or
+        by the reads that follow, with a program the repository's own configuration names (`files.fetch_program`)."""
+        from spellwarden_cli.files import _GitFailed, fetch_program, names_program
+
+        try:
+            program, partial = fetch_program(self.executable, self.top, self.root, self.env)
+        except _GitFailed as exc:
+            raise RevisionUnavailable(f"git cannot read the configuration of the repository ({exc})") from exc
+        if partial and program is not None:
+            raise RevisionUnavailable(names_program(program))
+        if partial:
+            self.reading = self.env
         if self.has_commit(sha):
             return
         if not fetch:
             raise RevisionUnavailable(f"the base commit {sha[:12]} is not in the clone")
+        if program is not None:
+            raise RevisionUnavailable(f"the base commit {sha[:12]} is not in the clone, and {names_program(program)}")
         try:
             hooks = tempfile.TemporaryDirectory(prefix="spellwarden-hooks-", ignore_cleanup_errors=True)
         except OSError as exc:  # spec 6.2: never a crash; the base is then unavailable
@@ -620,7 +637,7 @@ class _Repository:
         with hooks as no_hooks:
             try:
                 self._git("-c", "protocol.version=2", "-c", f"core.hooksPath={no_hooks}", "fetch", "--no-tags",
-                          "--no-recurse-submodules", "--depth=1", "origin", sha, timeout=FETCH_TIMEOUT)
+                          "--no-recurse-submodules", "--depth=1", "origin", sha, timeout=FETCH_TIMEOUT, env=self.env)
             except OSError as exc:
                 raise RevisionUnavailable(f"the base commit {sha[:12]} is not in the clone and fetching it from "
                                           f"origin failed ({exc})") from exc
@@ -629,7 +646,7 @@ class _Repository:
 
     def _entry(self, sha: str, path: str) -> tuple[str, str] | None:
         """`(mode, object id)` of the tree entry `path` (repository-relative) at `sha`, or None when there is none."""
-        listing = self._git("--literal-pathspecs", "ls-tree", "-z", "--full-tree", sha, "--", path)
+        listing = self._git("--literal-pathspecs", "ls-tree", "-z", "--full-tree", sha, "--", path, env=self.reading)
         for record in listing.split(b"\0"):
             meta, _, name = record.partition(b"\t")
             fields = meta.decode("ascii", "replace").split(" ")
@@ -653,10 +670,10 @@ class _Repository:
                 raise paths.UnsafePath(f"{contained}: not a regular file at the base revision {sha[:12]}")
         if mode not in _REGULAR_MODES:
             raise paths.UnsafePath(f"{contained}: not a regular file at the base revision {sha[:12]}")
-        size = self._git("cat-file", "-s", oid).strip()
+        size = self._git("cat-file", "-s", oid, env=self.reading).strip()
         if not size.isdigit() or int(size) > max_bytes:
             raise paths.TooLarge(f"{contained}: more than {max_bytes} bytes")
-        data = self._git("cat-file", "blob", oid)
+        data = self._git("cat-file", "blob", oid, env=self.reading)
         if len(data) > max_bytes:
             raise paths.TooLarge(f"{contained}: more than {max_bytes} bytes")
         return data
@@ -746,7 +763,8 @@ def changed_paths(root: str, ctx: CiContext, *, git: str | None = None, env: Map
                 if first is not None:
                     baseline = first
         repository.ensure(baseline, fetch=True)
-        listing = repository._git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--relative", "-z", baseline, "HEAD")
+        listing = repository._git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--relative", "-z", baseline, "HEAD",
+                                  env=repository.reading)
     except (RevisionUnavailable, OSError):
         return None
     return sorted({name.decode("utf-8", "surrogateescape") for name in listing.split(b"\0") if name})

@@ -8,7 +8,9 @@ followed, and the walk is bounded for all folders of a scan together. A folder t
 content of the customer that a limit cut off does everywhere (README "Limits")."""
 from __future__ import annotations
 
+import bisect
 import os
+import posixpath
 import re
 import stat
 from collections.abc import Callable, Sequence
@@ -30,6 +32,8 @@ SKIPPED = tuple(name for name in identity.SKIP_DIRS if name != "__pycache__")
 MOST_NAMED = 3
 NAME_MAX = 100  # characters of a path in a message, so that what to do about it is not cut off at the end of a report's cell
 _COMMAND_MAX = 120  # a longer path is not put into a command
+_LINK_TEXT_MAX = 4096
+_LINKED_NAMES = ("copilot-instructions.md",)  # what a linked folder at the top can hold that is read there only
 _PLAIN = re.compile(r"[A-Za-z0-9_.@+][A-Za-z0-9_.@+/-]*")  # a path that needs no quoting in a shell, in YAML or in a pattern
 _JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT, which `stat` holds on Windows only
 _KINDS = {"submodule": "a git submodule", "repository": "a git repository of its own",
@@ -213,17 +217,37 @@ def _look(root: str, folder: Found, settings: Settings, selected: Callable[[str]
                       tuple(sorted(members, key=lambda member: member.path)), unread, tuple(sorted(skipped)), tuple(roots))
 
 
-def at_a_top(repository: Repository) -> list[str]:
+def _only_at_a_top(path: str, root: str) -> bool:
+    """Whether `path` is an instruction file where a repository starts at `root`, and none where the scan starts."""
+    return instruction_files.format_of(path[len(root) + 1:]) is not None and instruction_files.format_of(path) is None
+
+
+def at_a_top(repository: Repository, borrowed: Borrowed) -> list[str]:
     """The files that are instruction files only where a repository starts (`.cursorrules` and its like): discovery looks for them
-    at the scan root, and these repositories start at their own folders."""
+    at the scan root, and these repositories start at their own folders. A link to one counts, and so does a linked folder that
+    holds one (`.github -> tools`), or that leads where this cannot tell what it holds."""
     roots = frozenset(repository.roots)
+    there = sorted(member.path for member in repository.members)
     found = []
     for member in repository.members:
         parts = member.path.split("/")
-        if any("/".join(parts[-count:]).lower() in instruction_files.AT_THE_TOP and "/".join(parts[:-count]) in roots
-               for count in (1, 2)):
-            found.append(member.path)
-    return found
+        for root in ("/".join(parts[:count]) for count in range(1, len(parts))):
+            if root not in roots:
+                continue
+            if _only_at_a_top(member.path, root):
+                found.append(member.path)
+            elif member.link and any(_only_at_a_top(f"{member.path}/{name}", root) for name in _LINKED_NAMES):
+                try:
+                    text = os.fsdecode(borrowed.link_text(member.path, _LINK_TEXT_MAX)).replace("\\", "/")
+                except (OSError, ValueError, paths.UnsafePath, paths.TooLarge):
+                    text = "/"
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(member.path), text))
+                inside = not text.startswith("/") and target.startswith(root + "/")
+                start, end = (bisect.bisect_left(there, target + mark) for mark in "/0")  # "0" follows "/"
+                below = there[start:end] if inside else []
+                if not below or any(_only_at_a_top(member.path + path[len(target):], root) for path in below):
+                    found.append(member.path)
+    return sorted(set(found))
 
 
 class Borrowed:

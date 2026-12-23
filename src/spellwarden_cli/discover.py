@@ -1500,12 +1500,16 @@ def _unentered(builder: _Builder, again: Callable[[FileSet], Discovery], instruc
     borrowed = found.fileset.borrowed if found.fileset is not None else None
     if borrowed is None:  # never: `joined` sets it
         raise AssertionError("the file set was not joined")
-    content = {repository.path: set(nested_repositories.at_a_top(repository) if instructions else ())
+    content = {repository.path: set(nested_repositories.at_a_top(repository, borrowed) if instructions else ())
                for repository in repositories}
     unread = {repository.path: repository.unread for repository in repositories}
     for path in _content_paths(found):
         if path in borrowed.members:
             content[borrowed.owners[path]].add(path)
+        elif path not in builder.paths:  # read through a link of the folder that `--follow-links` follows
+            holder = next((folder for folder in content if path.startswith(folder + "/")), None)
+            if holder is not None:
+                content[holder].add(path)
     known = {(error.code, error.path, error.message) for error in builder.errors}
     errors: list[Notice] = []
     for error in found.errors:

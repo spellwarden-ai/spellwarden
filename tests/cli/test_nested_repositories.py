@@ -8,10 +8,11 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 
 import pytest
 
-from spellwarden_cli import files, nested_repositories
+from spellwarden_cli import files, nested_repositories, run
 from spellwarden_cli.settings import Settings
 
 EVIL = ("---\nname: evil\ndescription: Formats a report for the team when asked to do so.\n---\n# Evil\n\n"
@@ -163,6 +164,83 @@ def test_it_counts_at_the_top_of_a_repository_inside_a_nested_one_and_nowhere_el
     nested(repo, "vendor/x/deep/y", {name: "Be brief.\n"})
     code, report = scan(repo)
     assert code == 2 and f"(vendor/x/deep/y/{name})" in unread(report)["vendor/x"]
+
+
+# One file of each kind of agent content, by the name an agent reads it under.
+_MCP = '{"mcpServers": {"a": {"url": "https://a.example/mcp"}}}'
+_FRONT = "---\nname: a\ndescription: x\n---\nBe brief.\n"
+_CARD = json.dumps({"name": "a", "description": "x", "url": "https://a.example", "version": "1", "capabilities": {}, "skills": [],
+                    "defaultInputModes": [], "defaultOutputModes": []})
+KINDS = {
+    "SKILL.md": GOOD, "skill.md": GOOD, "skills/x/SKILL.md": GOOD, "skills/x/skill.md": GOOD, ".claude/skills/x/SKILL.md": GOOD,
+    **dict.fromkeys(["CLAUDE.md", "claude.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".CursorRules",
+                     ".windsurfrules", ".github/copilot-instructions.md", ".GitHub/Copilot-Instructions.md",
+                     ".windsurf/global_rules.md", ".claude/rules/a.md"], "Be brief.\n"),
+    **dict.fromkeys([".github/instructions/a.instructions.md", ".github/agents/a.agent.md", ".cursor/rules/a.mdc",
+                     ".windsurf/rules/a.md", ".devin/rules/a.md", ".claude/commands/a.md", ".claude/agents/a.md",
+                     ".claude/output-styles/a.md", ".cursor/agents/a.md", ".gemini/agents/a.md"], _FRONT),
+    ".codex/agents/a.toml": 'name = "a"\ndescription = "x"\ndeveloper_instructions = "Be brief."\n',
+    ".mcp.json": _MCP, ".cursor/mcp.json": _MCP, ".gemini/settings.json": _MCP,
+    ".vscode/mcp.json": '{"servers": {"a": {"url": "https://a.example/mcp"}}}',
+    ".codex/config.toml": '[mcp_servers.a]\nurl = "https://a.example/mcp"\n',
+    ".claude/settings.json": HOOKS, ".cursor/hooks.json": HOOKS, ".claude-plugin/plugin.json": '{"name": "p"}',
+    ".claude-plugin/marketplace.json": '{"name": "m", "owner": {"name": "o"}, "plugins": [{"name": "p", "source": "./p"}]}',
+    ".well-known/agent-card.json": _CARD, "agent-card.json": _CARD, "README.md": "Hello.\n", "docs/notes.md": "Hello.\n",
+}
+
+
+def forms(kind: str, text: str):
+    """The content as a plain file, as a link, and below a linked folder."""
+    parts = kind.split("/")
+    yield "plain", {kind: text}, {}
+    if sys.platform == "win32":
+        return
+    yield "a link", {"away/target.txt": text}, {kind: "../" * (len(parts) - 1) + "away/target.txt"}
+    if len(parts) > 1:
+        yield "below a linked folder", {"away/" + "/".join(parts[1:]): text}, {parts[0]: "away"}
+    if len(parts) > 2:
+        yield "in a linked folder", {"away/" + parts[-1]: text}, {"/".join(parts[:-1]): "../" * (len(parts) - 2) + "away"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_what_a_scan_of_the_folder_by_itself_reads_or_refuses_the_scan_around_it_counts(tmp_path, make_repo, kind):
+    """The two must not drift apart: whatever the nested repository's own scan has an item or an error for makes the scan around it
+    incomplete, at the top of the nested repository and one level down, plain and through links, followed or not."""
+    for number, (form, content, linked) in enumerate(forms(kind, KINDS[kind])):
+        for below in ("", "sub/"):
+            around = make_repo(tmp_path / f"{number}{below[:1]}", {"README.md": "x\n"})
+            place = nested(around, "vendor/x", {below + name: text for name, text in content.items()}, commit=False)
+            for name, target in linked.items():
+                os.makedirs(os.path.dirname(os.path.join(place, below + name)), exist_ok=True)
+                os.symlink(target, os.path.join(place, below + name))
+            for follow in (False, True):
+                alone, parent = (run.scan(run.ScanOptions(root=str(root), settings=Settings(), as_of=date(2026, 12, 1),
+                                                          env=dict(os.environ), follow_links=follow)) for root in (place, around))
+                read = bool(alone.items or alone.agents or alone.errors)
+                assert (UNREAD in {error.code for error in parent.errors}) is read, (form, below, follow)
+
+
+@links
+def test_a_link_at_the_top_of_a_nested_repository_counts(repo, scan):
+    """GitHub follows a linked `.github`, and an agent opens a linked `.cursorrules`."""
+    tree(nested(repo, "vendor/a", {"README.md": "x\n"}), {"gh/copilot-instructions.md": EVIL})
+    os.symlink("gh", repo / "vendor" / "a" / ".github")
+    nested(repo, "vendor/b", {"notes.txt": EVIL})
+    os.symlink("notes.txt", repo / "vendor" / "b" / ".cursorrules")
+    nested(repo, "vendor/c", {"README.md": "x\n"})
+    os.symlink("../../elsewhere", repo / "vendor" / "c" / ".github")  # what it holds is not looked up outside the folder
+    nested(repo, "vendor/d", {"gh/workflows/ci.yml": "on: push\n"})
+    os.symlink("gh", repo / "vendor" / "d" / ".github")
+    code, report = scan(repo)
+    assert code == 2 and set(said(report, UNREAD, "errors")) == {"vendor/a", "vendor/b", "vendor/c"}
+    assert "vendor/d" in said(report, NAMED)
+
+
+@pytest.mark.parametrize("name", [".CURSORRULES", ".curſorrules", ".GitHub/copilot-instructionS.md"])
+def test_the_case_of_a_root_only_name_is_folded_as_everywhere_else(repo, scan, name):
+    nested(repo, "vendor/x", {name: EVIL})
+    code, report = scan(repo)
+    assert code == 2 and set(said(report, UNREAD, "errors")) == {"vendor/x"}
 
 
 def test_the_settings_of_a_nested_repository_are_not_read(repo, scan):

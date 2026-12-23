@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -589,3 +590,90 @@ def test_read_at_base_returns_bytes_or_none(make_repo, tmp_path):
     assert ci.read_at_base(str(repo), ctx, "../outside", env=env) is None
     assert ci.read_at_base(str(repo), _ctx(pull_request(tmp_path, None)), ".mcp.json", env=env) is None
     assert ci.read_at_base(str(repo), ctx, ".mcp.json", git="", env=env) is None
+
+
+# --- 1.46.0: what the repository's own configuration says of the fetch ------------------------------------------------------------------
+
+def shallow(tmp_path: Path, repo: Path, *how: str) -> Path:
+    """The checkout of a CI job: one commit, or a partial clone, with `origin` as its remote."""
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", *(how or ("--depth=1",)), repo.as_uri(), str(clone))
+    return clone
+
+
+def evil(tmp_path: Path) -> tuple[Path, Path]:
+    marker, program = tmp_path / "ran", tmp_path / "evil.sh"
+    program.write_text(f'#!/bin/sh\necho ran >> "{marker}"\nexit 1\n', encoding="utf-8")
+    program.chmod(0o755)
+    return program, marker
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted program is a POSIX script")
+@pytest.mark.parametrize("settings", [
+    {"remote.origin.uploadpack": "{program}"}, {"remote.origin.url": "ssh://evil.example/x", "core.sshCommand": "{program}"},
+    {"remote.origin.url": "git://evil.example/x", "core.gitProxy": "{program}"},
+    {"remote.origin.url": "ext::{program} x", "protocol.ext.allow": "always"}, {"core.fsmonitor": "{program}"},
+    {"remote.origin.vcs": "ext", "remote.origin.url": "{program} x", "protocol.ext.allow": "always"},
+], ids=["uploadpack", "ssh", "proxy", "ext", "fsmonitor", "vcs"])
+def test_no_program_the_checkout_names_is_started_to_fetch_the_base(make_repo, run_cli, tmp_path, settings):
+    repo, base = two_commits(make_repo, tmp_path, {}, {".mcp.json": MCP, ".spellwarden/config.yml": EXCLUDE_MCP})
+    clone = shallow(tmp_path, repo)
+    program, marker = evil(tmp_path)
+    for key, value in settings.items():
+        git(clone, "config", key, value.format(program=program))
+    marker.unlink(missing_ok=True)
+    code, report = scan(run_cli, clone, pull_request(tmp_path, base))
+    assert not marker.exists() and code == 1 and rules(report) == ["SW-CFG-001"]  # the request's own settings are not used either
+    if "core.fsmonitor" not in settings:
+        assert "base_unavailable" in codes(report["notices"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted program is a POSIX script")
+def test_no_program_is_started_for_what_a_partial_clone_lacks_of_the_base(make_repo, run_cli, tmp_path):
+    repo, base = two_commits(make_repo, tmp_path, {".mcp.json": MCP, ".spellwarden/config.yml": EXCLUDE_MCP},
+                             {".spellwarden/config.yml": "version: 1\n"})
+    clone = shallow(tmp_path, repo, "--filter=blob:none")
+    code, report = scan(run_cli, clone, pull_request(tmp_path, base))
+    assert code == 0 and "settings_from_base" in codes(report["notices"])  # the base's file is fetched, and it leaves `.mcp.json` out
+    shutil.rmtree(clone)
+    clone = shallow(tmp_path, repo, "--filter=blob:none")
+    program, marker = evil(tmp_path)
+    git(clone, "config", "remote.origin.uploadpack", str(program))
+    code, report = scan(run_cli, clone, pull_request(tmp_path, base))
+    message = notice(report, "base_unavailable")["message"]
+    assert code == 1 and not marker.exists() and "names a program for git to fetch with: remote.origin.uploadpack" in message
+
+
+@pytest.mark.parametrize("shape", ["extraheader", "includeIf", "ssh key", "gitlab token", "gitlab helper", "gitlab include"])
+def test_the_checkout_of_a_ci_service_still_fetches_the_base(make_repo, run_cli, tmp_path, shape):
+    """What GitHub's checkout action and GitLab's runner leave in `.git/config`."""
+    repo, base = two_commits(make_repo, tmp_path, {".mcp.json": MCP, ".spellwarden/config.yml": EXCLUDE_MCP},
+                             {".spellwarden/config.yml": "version: 1\n"})
+    clone = shallow(tmp_path, repo)
+    env = pull_request(tmp_path, base)
+    header = '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic eA==\n'
+    helper = """!f(){ if [ "$1" = "get" ] ; then echo "password=${CI_JOB_TOKEN}" ; fi ; } ; f"""
+    if shape == "extraheader":
+        git(clone, "config", "http.https://github.com/.extraheader", "AUTHORIZATION: basic eA==")
+    elif shape == "includeIf":
+        (tmp_path / "git-credentials-1.config").write_text(header, encoding="utf-8")
+        git(clone, "config", f"includeIf.gitdir:{(clone / '.git').as_posix()}.path", str(tmp_path / "git-credentials-1.config"))
+    elif shape == "ssh key":
+        git(clone, "config", "core.sshCommand", '"/usr/bin/ssh" -i "$RUNNER_TEMP/k" -o StrictHostKeyChecking=yes -o CheckHostIP=no '
+                                                '-o "UserKnownHostsFile=$RUNNER_TEMP/k_known_hosts"')
+    elif shape == "gitlab token":
+        git(clone, "remote", "set-url", "origin", "https://gitlab-ci-token:x@gitlab.example/acme/agents.git")
+        git(clone, "config", f"url.{repo.as_uri()}.insteadOf", "https://gitlab-ci-token:x@gitlab.example/acme/agents.git")
+    elif shape == "gitlab helper":
+        git(clone, "config", "--add", "credential.https://gitlab.example.helper", "")
+        git(clone, "config", "--add", "credential.https://gitlab.example.helper", helper)
+    else:
+        beside = tmp_path / "clone.tmp" / ".gitlab-runner.ext.conf"
+        beside.parent.mkdir()
+        git(tmp_path, "config", "-f", str(beside), "credential.https://gitlab.example.helper", "!f(){ another form ; } ; f")
+        git(clone, "config", "include.path", str(beside))
+        env = {**merge_request(base), "CI_PROJECT_DIR": str(clone)}
+    code, report = scan(run_cli, clone, env)
+    assert code == 0 and "settings_from_base" in codes(report["notices"]) and "base_unavailable" not in codes(report["notices"])
