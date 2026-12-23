@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from spellwarden_scan.version import RULES_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -22,7 +21,7 @@ def test_the_changelog_s_1_41_0_entry_says_what_sw_skl_009_reads_newly():
                    '`npm "install" left-pad`', "`npx a@1 && npx left-pad`",
                    "`npm install left-pad@>log`", "a name after a redirection",
                    "every finding 1.40.0 gives keeps its rule, severity, place and fingerprint", "never push an old finding out",
-                   f"The rules version moves to {RULES_VERSION}"):
+                   "The rules version moves to 2026.12.20"):
         assert needle in flat(entry), needle
     assert not re.search("[\u2013\u2014!]", entry)
 
