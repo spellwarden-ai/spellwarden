@@ -49,7 +49,9 @@ ERROR_CODES = (*DOCUMENT_ERRORS, "unsafe_path", "case_collision", "unreadable", 
                "signature_check_unavailable", "parser_unavailable",
                # 1.45.0: `scan --save-attestations` named a directory inside a skill or plugin folder of the scan, where the
                # saved files would change that item's digest
-               "attestations_inside_content")
+               "attestations_inside_content",
+               # 1.46.0: a submodule or a nested repository that holds agent content the scan did not read
+               "nested_repository_unread")
 # The error codes whose message says what to fix (O3 spec 6.9); the Markdown report prints them whole.
 CONNECTED_ERRORS = ERROR_CODES[ERROR_CODES.index("connected_config"):ERROR_CODES.index("registry_check_too_large") + 1]
 NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "symlink_skipped", "file_too_large",
@@ -108,7 +110,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "registry_server_unreachable",
                 # 1.45.0: an archive of a format the scanner does not open (shown, not judged); Spellwarden has no current
                 # attestation for an item; the attestations could not be fetched, which changes no result
-                "archive_not_read", "attestation_not_available", "attestations_not_saved")
+                "archive_not_read", "attestation_not_available", "attestations_not_saved",
+                # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
+                "nested_repository")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",

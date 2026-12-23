@@ -42,6 +42,7 @@ REASON_WORDS = {
     "invalid_predicate": "the statement does not follow its published schema",
     "subject_mismatch": "the statement names content it does not describe",
     "signer_mismatch": "the statement claims another signer",
+    "not_known": "Spellwarden has no record of it",  # 1.46.0, only with `--online`
 }
 
 

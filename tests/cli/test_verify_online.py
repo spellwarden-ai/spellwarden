@@ -141,7 +141,7 @@ def test_a_slow_scan_does_not_use_up_the_time_the_status_calls_have(world, run_c
     assert "status_unavailable" not in notice_codes(report)
 
 
-@pytest.mark.parametrize("answer", [{"status": 404, "body": {"error": "not_found"}}, {"status": 500, "body": "x"},
+@pytest.mark.parametrize("answer", [{"status": 500, "body": "x"}, {"status": 503, "body": "x"},
                                     {"status": 200, "body": "not json"}, {"status": 200, "body": status_body("paused")},
                                     {"status": 200, "body": status_body(statement_id="att_" + "c" * 26)}])
 def test_a_status_that_cannot_be_used_changes_nothing_but_a_notice(world, run_cli, server, tmp_path, answer):
@@ -149,8 +149,29 @@ def test_a_status_that_cannot_be_used_changes_nothing_but_a_notice(world, run_cl
     code, report = online(run_cli, world, tmp_path)
     assert code == 0 and set(statuses(report).values()) == {"verified"}
     (said,) = [notice for notice in report["notices"] if notice["code"] == "status_unavailable"]
-    assert said["message"].startswith("The status of 1 attestations could not be checked online: ")
-    assert said["message"].endswith("Their offline result stands.")
+    assert said["message"].startswith("The status of 1 attestation could not be checked online: ")
+    assert said["message"].endswith("Its offline result stands.")
+
+
+def test_a_statement_spellwarden_has_no_record_of_is_not_verified(world, run_cli, server, tmp_path):
+    """1.46.0: Spellwarden records every statement it signs, so a 404 is an answer and not one that did not come."""
+    server.add("GET", STATUS, status=404, body={"error": "not_found"})
+    code, report = online(run_cli, world, tmp_path)
+    assert code == 2 and set(statuses(report).values()) == {"invalid"} and {item["reason"] for item in report["items"]} == {"not_known"}
+    assert "status_unavailable" not in notice_codes(report)
+    code, out, _err = run_cli(["verify", str(world[0]), "--attestations", str(world[1]), "--keys", str(world[2]), "--as-of",
+                               "2026-12-21", "--online"], env={"XDG_CACHE_HOME": str(tmp_path / "cache"), "HOME": str(tmp_path)})
+    assert code == 2 and "Attestation not valid: Spellwarden has no record of it" in out
+
+
+def test_several_statements_that_could_not_be_checked_are_counted_in_words(world, run_cli, server, tmp_path, key):
+    repo, directory, keys = admitted_world(world, key)
+    for statement_id in (HOSTED_ID, ADMISSION_ID):
+        server.add("GET", attestations_live.STATUS_URL + statement_id, status=500, body="x")
+    cache = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "LOCALAPPDATA": str(tmp_path / "cache"), "HOME": str(tmp_path / "home")}
+    _code, report = verify(run_cli, repo, directory, keys, "--require", "both", "--org", "acme", "--online", env=cache)
+    (said,) = [notice["message"] for notice in report["notices"] if notice["code"] == "status_unavailable"]
+    assert said == ("The status of 2 attestations could not be checked online: Spellwarden answered 500. Their offline result stands.")
 
 
 @pytest.mark.usefixtures("server")

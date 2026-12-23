@@ -2,7 +2,14 @@
 
 ## 1.46.0 (2026-12-24)
 
-1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read two things it passed over: words that are joined to each other, and the input schemas of the tools. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads; a scan without `--probe` gives the same as before.
+1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read two things it passed over: words that are joined to each other, and the input schemas of the tools. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads.
+
+1.46.0 also closes four ways in which a check could pass over content it had not judged. **A scan that passed can now end with exit 2, and a `spellwarden verify` that passed can now end with exit 1, 2 or 3.** This is what changes and what to do:
+
+- **Submodules and nested repositories.** Git does not list the files of a submodule or of a repository that was cloned into yours, so a scan passed over them without a word. Now each is named (`nested_repository`), and one that holds a skill, an instruction file, agent or MCP configuration or hooks ends the scan with `nested_repository_unread` and exit 2. Scan that folder by itself (`spellwarden scan vendor/x`), and leave it out of this scan with `exclude: ["vendor/x/**"]` in `.spellwarden/config.yml`. On a pull or merge request the exclusion applies once it is merged. A submodule that is not checked out, a folder without agent content and a linked worktree of the same repository are notices and change no exit code. `spellwarden lock` ends with exit 2 in the same case and writes no lock file.
+- **`spellwarden verify` and findings no statement covers.** Its own scan could find a high finding in a hook or an instruction file, say so and exit 0. An open finding at or above `--fail-on` (default `high`) now makes it exit 1, as in `scan`. Fix it, accept it in the baseline, or run with `--fail-on never` to see it only.
+- **`spellwarden verify` and nested repositories.** One with agent content is `unidentified` and exit 3, like content git ignores. Verify that folder by itself, or check a copy without it. This holds for a linked worktree too, since the repository that lists it is the one being checked.
+- **`spellwarden verify --online` and a statement Spellwarden does not know.** The answer that there is no such statement makes the item `invalid` (`not_known`) and exit 2. A server error or no answer stays a notice.
 
 ### Added
 
@@ -12,6 +19,9 @@
 - The name of a tool or a property in such a finding is masked when it looks like a credential or a long random token, and shown when it is made of words, also with a number in it (`shipping_address_line_2`).
 - The notice `probe_list_incomplete` says how many tools have an input schema the probe did not read, because it is over 16 KiB or cannot be read, and names the first five. Until now such a schema was left out without a word.
 - The notice `findings_truncated` says how many findings of a server a cap left out ("12 more findings were not kept"). The caps are the same as before: 100 findings of one rule on a server and 500 of all rules.
+- A scan names each submodule, nested repository and linked worktree it does not enter, and says why (`nested_repository`). The README says under "What a scan reads" how such a folder is looked at and where that ends.
+- `spellwarden verify` prints what a statement says a remote party did not give: `attested_tools_incomplete` for a tool list the server sent only in part and `attested_remote_not_read` for a lookup or a probe that did not run to the end. No status changes.
+- The planner of the AWS AgentCore Policy export says in `--help` what each option of `fetch`, `plan` and `check` does, and marks the three that lift denials.
 - For users of the library, `ProbeResult` has two new fields, `schemas_dropped` and `schemas_unreadable`, with the names of those tools. Each is left out of the JSON form when it is empty.
 
 ### Changed
@@ -22,7 +32,13 @@
 - New findings come after the ones 1.45.1 gave for the same rule, and those in schemas last, so under the cap of 100 a rule they take the place of none of them. Under the cap of 500 for all rules together a new finding can take the place of a finding of another rule, on a server with that many; the notice `findings_truncated` then says how many were not kept.
 - Reading a server takes longer. On a laptop, a server with 200 tools and 16 KiB of ordinary schema each takes about 5 seconds. A server that fills every list to its cap with texts written to be slow takes about 105 seconds, and several such servers in one run take as long as all of them one after the other. The time counts towards the 120 seconds the probe phase has for all servers; a server it no longer reaches is reported as not probed.
 
-What the rule still misses, such as words with two marks between them, words in capitals with nothing between them, and a tool's `name`, `title`, annotations and `outputSchema`, is listed in the README under Limits.
+### Fixed
+
+- When a server's answer came whole as an event stream and was not valid JSON, the notice said that it did not arrive within the size and time limits. It now says that the probe does not read its form, and `tools_partial` is `unreadable`.
+- `spellwarden verify` writes "1 attestation", "1 file", "1 part" and "1 finding" for a count of one.
+- In a repository whose index names a submodule where the disk holds a link or a file, that link or file is read like any other.
+
+What SW-MCP-011 still misses, such as words with two marks between them, words in capitals with nothing between them, and a tool's `name`, `title`, annotations and `outputSchema`, is listed in the README under Limits.
 
 Rule benchmark: no rate got worse than in 1.45.1.
 Rule benchmark: normalisation adds no finding on harmless skills.

@@ -33,11 +33,12 @@ class Result:
     rows: list[Row] = field(default_factory=list)
     notices: list[tuple[str, str, str]] = field(default_factory=list)
     errors: list[tuple[str, str, str]] = field(default_factory=list)
+    outside_fails: bool = False  # 1.46.0: a finding outside every item is at or above `fail_on`
 
     def exit_code(self) -> int:
         from spellwarden_cli.verify_judge import EXIT
 
-        codes = {EXIT[row.status] for row in self.rows} | ({2} if self.errors else set())
+        codes = {EXIT[row.status] for row in self.rows} | ({2} if self.errors else set()) | ({1} if self.outside_fails else set())
         for code in (2, 1, 3):
             if code in codes:
                 return code
@@ -56,6 +57,9 @@ def words(row: Row, fail_on: str) -> str:
     if row.status == "unidentified":
         if row.reason == "ignored_by_git":
             return "Not verified: git ignores this path, so no attestation of the repository covers it"
+        if row.reason == "nested_repository":
+            return ("Not verified: a submodule or a repository of its own that holds agent content or was not looked at whole, "
+                    "and no attestation of this repository covers it. Verify it by itself")
         return f"No stable digest: {row.reason}"
     return STATUS_WORDS[row.status]
 

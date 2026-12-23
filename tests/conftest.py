@@ -625,7 +625,8 @@ def as_of_1_45_0(path: str, text: str) -> str:
 
 
 # Engine 1.46.0: a probed server's report gains two lists that no report serialises (the tools whose input schema the probe did not
-# keep), and a place in a schema is no file in a test folder; nothing else of 1.45.0's `report.py` moved. `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
+# keep), a place in a schema is no file in a test folder, and one error code and one notice code are appended at the end of their lists;
+# nothing else of 1.45.0's `report.py` moved. `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
 # 1.38.1 still fail on any other difference.
 ENGINE_1_46_0_CHANGES = {
     "src/spellwarden_cli/report.py": (
@@ -639,6 +640,14 @@ ENGINE_1_46_0_CHANGES = {
         ("(it holds `://` or starts with `tool:`) is never marked,\n    and an item's own directory name is never the reason (`_in_tests`).",
          "(it holds `://` or starts with `tool:` or, since 1.46.0, with\n    `tool_schema:`) is never marked, and an item's own directory name "
          "is never the reason (`_in_tests`)."),
+        ('               "attestations_inside_content")\n',
+         '               "attestations_inside_content",\n'
+         '               # 1.46.0: a submodule or a nested repository that holds agent content the scan did not read\n'
+         '               "nested_repository_unread")\n'),
+        ('                "archive_not_read", "attestation_not_available", "attestations_not_saved")\n',
+         '                "archive_not_read", "attestation_not_available", "attestations_not_saved",\n'
+         '                # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter\n'
+         '                "nested_repository")\n'),
     ),
 }
 

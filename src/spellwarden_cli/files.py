@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 
 from spellwarden_scan import bytecode, containers, identity
 
-from spellwarden_cli import clients, paths
+from spellwarden_cli import clients, nested_repositories, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
@@ -87,21 +87,47 @@ class FileSet:
     installed: tuple[str, ...] = ()
     # 1.34.0 (spec 9): the paths of the entries with `document` set, read at `containers.DOCUMENT_FILE_MAX`
     documents: frozenset[str] = field(default_factory=frozenset, compare=False)
+    # 1.46.0: submodules, nested repositories and linked worktrees git does not list the files of (`nested_repositories`); and,
+    # only in the file set `joined` makes, the files of those folders. Every one of them has a notice in `notices`
+    repositories: tuple[nested_repositories.Repository, ...] = ()
+    borrowed: nested_repositories.Borrowed | None = field(default=None, compare=False, repr=False)
 
     def paths(self) -> frozenset[str]:
         return frozenset(entry.path for entry in self.entries)
 
     def read(self, path: str) -> bytes:
         limit = containers.DOCUMENT_FILE_MAX if path in self.documents else FILE_MAX
+        if self.borrowed is not None:
+            if path in self.borrowed.members:
+                return self.borrowed.read(path, limit)
+            if path in self.borrowed.contents:
+                return self.borrowed.contents[path]
         if self.index is not None:
             return self.index.blob(path, limit)
         return paths.read_contained(self.root, path, max_bytes=limit)[0]
 
     def link_target(self, path: str) -> bytes:
         """The target text of the listed link `path`, at most `LINK_MAX` bytes (`paths.read_link`, or the staged blob)."""
+        if self.borrowed is not None and path in self.borrowed.members:
+            return self.borrowed.link_text(path, LINK_MAX)
         if self.index is not None:
             return self.index.link_text(path, LINK_MAX)
         return paths.read_link(self.root, path, max_bytes=LINK_MAX)
+
+    def joined(self, contents: dict[str, bytes]) -> FileSet:
+        """1.46.0: this file set with the files of `repositories` in their places, for discovery to say which of them are agent
+        content. `contents` are the files it has read already. A path the repository lists itself stays the repository's."""
+        borrowed = nested_repositories.Borrowed(self.root, self.repositories, contents)
+        for path in {*self.paths(), *self.too_large, *(link.path for link in self.links)}:
+            borrowed.members.pop(path, None)
+        members = borrowed.members.values()
+        entries = [FileEntry(m.path, m.size, m.executable, True) for m in members if not m.link and m.size <= FILE_MAX]
+        skipped = [path for repository in self.repositories for path in repository.skipped]
+        return replace(
+            self, entries=tuple(sorted((*self.entries, *entries), key=lambda entry: entry.path)),
+            links=tuple(sorted((*self.links, *(LinkEntry(m.path, True) for m in members if m.link)), key=lambda link: link.path)),
+            too_large=tuple(sorted((*self.too_large, *(m.path for m in members if not m.link and m.size > FILE_MAX)))),
+            skipped_dirs=tuple(sorted((*self.skipped_dirs, *skipped))), repositories=(), borrowed=borrowed)
 
 
 class _GitFailed(Exception):
@@ -186,9 +212,10 @@ def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
 
 
 def list_files(root: str, settings: Settings, *, git: str | None = None, platform: str = sys.platform,
-               env: Mapping[str, str] | None = None) -> FileSet:
+               env: Mapping[str, str] | None = None, worktrees: bool = True) -> FileSet:
     """`git=None` looks git up on `PATH`; `git=""` disables it (the walk). Entries are sorted by path. Git runs with
-    the explicit environment `env` (else a copy of ours; O3 invariant 2)."""
+    the explicit environment `env` (else a copy of ours; O3 invariant 2). 1.46.0: `worktrees=False` does not take the repository's
+    word for which folders are its linked worktrees: each is then a nested repository like any other."""
     root = os.path.abspath(root)
     notices: list[Notice] = []
     errors: list[Notice] = []
@@ -198,11 +225,13 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     prefix: str | None = None
     listed_by_git = False
     skipped: list[str] = []
+    nested: list[nested_repositories.Found] = []
     if top is not None and executable:
         try:
-            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env), skipped)
+            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env), skipped, nested)
             listed_by_git = True
         except _GitFailed as exc:
+            nested.clear()  # the walk enters every folder
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
     if listed is None:
         listed = _walk(root, notices, skipped)
@@ -215,15 +244,69 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
                                                              "Code Quality uploads need a scan inside a repository"))
     git_listed = listed_by_git
     entries, links, large = _entries(root, listed, platform, notices, errors)
+    repositories: tuple[nested_repositories.Repository, ...] = ()
+    if nested:
+        linked = _LinkedWorktrees(executable or "", top or root, root, _without_fetch(env)) if worktrees else None
+        repositories = nested_repositories.look(root, nested, settings, lambda path: _selected(path, settings),
+                                                linked if linked is not None else lambda _place: False)
+        notices.extend(nested_repositories.notice(repository) for repository in repositories)
     found = _narrowed(root, prefix, entries, links, large, notices, errors, settings, platform=platform, skipped=skipped)
     walked = [path for path in skipped if path.rpartition("/")[2] == "__pycache__"]  # verification r6 Z5
     listing = cache_listing(root, found.entries, git=git_listed, links=found.links, pycache=walked)
     refused = tuple(notice for notice in listing.refused if _selected(notice.path, settings))
     return replace(found, caches=tuple(entry for entry in listing.entries if _selected(entry.path, settings)),
-                   git_listed=git_listed, errors=found.errors + refused,
+                   git_listed=git_listed, repositories=repositories, errors=found.errors + refused,
                    caches_too_large=tuple(path for path in listing.too_large if _selected(path, settings)),
                    cache_targets={path: target for path, target in listing.targets.items() if _selected(path, settings)},
                    installed=() if git_listed else installed_directories(root, os.environ if env is None else env, platform))
+
+
+class _LinkedWorktrees:
+    """1.46.0: whether a folder is a linked worktree of the scanned repository, or its main one. The repository says so, in
+    `git worktree list`, asked once and only when there is a folder to ask about; what the folder's own `.git` says can only take
+    that away (a clone put where a removed worktree was is still listed there). Never true when git cannot say."""
+
+    def __init__(self, executable: str, top: str, root: str, env: Mapping[str, str]) -> None:
+        self._asked = (executable, top, root, env)
+        self._known: tuple[frozenset[str], str] | None = None
+
+    def _listed(self) -> tuple[frozenset[str], str]:
+        executable, top, root, env = self._asked
+        try:
+            common = os.fsdecode(_git(executable, top, root, "rev-parse", "--git-common-dir", env=env)).rstrip("\r\n")
+            try:
+                raw, end = _git(executable, top, root, "worktree", "list", "--porcelain", "-z", env=env), b"\0"
+            except _GitFailed:  # git before 2.36 knows no -z
+                raw, end = _git(executable, top, root, "worktree", "list", "--porcelain", env=env), b"\n"
+        except _GitFailed:
+            return frozenset(), ""
+        found = [os.fsdecode(line.removeprefix(b"worktree ")) for line in raw.split(end) if line.startswith(b"worktree ")]
+        return frozenset(_real(path) for path in found), _real(os.path.join(root, common))
+
+    def __call__(self, place: str) -> bool:
+        if self._known is None:
+            self._known = self._listed()
+        listed, common = self._known
+        if _real(place) not in listed:
+            return False
+        marker = os.path.join(place, ".git")
+        if os.path.islink(marker):
+            return False
+        if os.path.isdir(marker):
+            return _real(marker) == common
+        try:
+            with open(marker, "rb") as handle:
+                text = handle.read(LINK_MAX)
+        except OSError:
+            return False
+        if not text.startswith(b"gitdir: "):
+            return False
+        own = _real(os.path.join(place, os.fsdecode(text[len(b"gitdir: "):].rstrip(b"\r\n"))))
+        return os.path.dirname(own) == os.path.join(common, "worktrees")
+
+
+def _real(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
 
 
 def _same_file(one: str, other: str) -> bool:
@@ -499,12 +582,32 @@ def _spelled_as_on_disk(top: str, inside: str) -> bool:
     return True
 
 
+def _in_place(root: str, relative: bytes) -> str | None:
+    """1.46.0: what stands on the disk where the index names a submodule: `link` or `file`, which an agent reads, else None."""
+    try:
+        mode = os.lstat(os.path.join(root, *os.fsdecode(relative).split("/"))).st_mode
+    except (OSError, ValueError):
+        return None
+    return "link" if stat.S_ISLNK(mode) else "file" if stat.S_ISREG(mode) else None
+
+
+def _found(raw: bytes, prefix: str, kind: str) -> nested_repositories.Found | None:
+    """1.46.0: the folder git names as `raw` (from the top of the work tree), None when it lies outside the scan root. A name that
+    is not UTF-8 is kept: the folder is looked at all the same."""
+    real = os.fsdecode(raw)
+    if not real.startswith(prefix) or real == prefix:
+        return None
+    real = real[len(prefix):]
+    return nested_repositories.Found(nested_repositories.shown(real), real, kind)
+
+
 def _git_listing(executable: str, top: str, root: str, notices: list[Notice], env: Mapping[str, str] | None,
-                 skipped: list[str]) -> tuple[str, list[tuple[str, str | None]]]:
+                 skipped: list[str], nested: list[nested_repositories.Found]) -> tuple[str, list[tuple[str, str | None]]]:
     """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
     index whatever happens to the untracked ones: git needs a tracked `.gitignore` to list those, and one of a partial clone it
     may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them. In a folder
-    that git would take for a repository (`git_layout`) git is started at `top` instead, and asked for this folder only."""
+    that git would take for a repository (`git_layout`) git is started at `top` instead, and asked for this folder only. `nested`
+    receives the submodules and nested repositories, whose files git does not list (1.46.0)."""
     only: tuple[str, ...] = ()
     start = root
     if git_layout(root):
@@ -524,23 +627,37 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
                                                      "for them, files that git ignores included"))
         others = None
     listed: dict[str, str | None] = {}
+    submodules: dict[bytes, nested_repositories.Found] = {}
     for record in staged.split(b"\0"):
         if not record:
             continue
         meta, _, raw = record.partition(b"\t")
         mode = meta.split(b" ", 1)[0].decode("ascii", "replace")
+        if mode == _GITLINK_MODE:  # a submodule is not entered
+            folder = _found(raw, prefix, "submodule")
+            if folder is not None and _in_place(top, raw) is None:
+                submodules[raw] = folder
+                continue
+            mode = None  # a link or a file in its place is read like any other
         path = _decode(raw, notices)
         if path is None or not path.startswith(prefix):
             continue
-        relative = path[len(prefix):]
-        if mode == "160000":  # a submodule is not entered
-            continue
-        listed.setdefault(relative, mode)
+        listed.setdefault(path[len(prefix):], mode)
     if others is None:
-        for path, _mode in _walk(root, notices, skipped):
+        walked = [path for path, _mode in _walk(root, notices, skipped)]
+        for path in walked:
             listed.setdefault(path, None)
+        # the walk entered the folders that hold something; one it found nothing in is still named
+        nested.extend(folder for folder in submodules.values() if not any(path.startswith(folder.path + "/") for path in walked))
+    else:
+        nested.extend(submodules.values())
     for raw in (others or b"").split(b"\0"):
-        if not raw or raw.endswith(b"/"):  # an untracked nested repository is listed as a directory
+        if not raw:
+            continue
+        if raw.endswith(b"/"):  # an untracked nested repository or a linked worktree is listed as a directory
+            folder = _found(raw.rstrip(b"/"), prefix, "repository")
+            if folder is not None:
+                nested.append(folder)
             continue
         path = _decode(raw, notices)
         if path is not None and path.startswith(prefix):
@@ -695,6 +812,7 @@ class StagedIndex:
         self.top = top
         self.executable = executable
         self.notices: list[Notice] = []
+        self.submodules: list[nested_repositories.Repository] = []  # 1.46.0: named in a notice; the index holds no file of them
         try:
             self.prefix = self._git("rev-parse", "--show-prefix").decode("utf-8", "replace").strip()
             listed, self.conflicted = self._listing(self._git("ls-files", "-z", "--stage", "--full-name"))
@@ -728,7 +846,7 @@ class StagedIndex:
 
     def _listing(self, raw: bytes) -> tuple[dict[str, tuple[str, str]], tuple[str, ...]]:
         """The stage-0 paths under the scan root, scan-root-relative, with `(mode, object id)`; and the paths that have conflict
-        stages only (an unresolved merge). A submodule (`160000`) is not entered, as in a working-tree scan."""
+        stages only (an unresolved merge). A submodule (`160000`) is not entered: the index holds only the commit it is at."""
         staged: dict[str, tuple[str, str]] = {}
         unmerged: set[str] = set()
         for record in raw.split(b"\0"):
@@ -745,7 +863,9 @@ class StagedIndex:
             relative = path[len(self.prefix):]
             if stage != "0":
                 unmerged.add(relative)
-            elif mode != _GITLINK_MODE:
+            elif mode == _GITLINK_MODE:
+                self.submodules.append(nested_repositories.Repository(relative, "submodule", "index"))
+            else:
                 staged[relative] = (mode, oid)
         return staged, tuple(sorted(unmerged - staged.keys()))
 
@@ -852,7 +972,7 @@ class StagedIndex:
         """The file set of a staged scan: every regular file and link of the index under the scan root, the executable bit
         the index mode's, narrowed by `include` and `exclude`; a file over `FILE_MAX` is in `too_large` as in a working-tree
         scan, and a path with an unresolved merge conflict is the error `unreadable`."""
-        notices = list(self.notices)
+        notices = [*self.notices, *(nested_repositories.notice(submodule) for submodule in self.submodules)]
         errors = [Notice("unreadable", path, CONFLICT_MESSAGE) for path in self.conflicted]
         colliding = _colliding(list(self.entries), errors)
         entries: list[FileEntry] = []

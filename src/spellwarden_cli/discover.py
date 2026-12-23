@@ -32,7 +32,7 @@ from spellwarden_scan.identity import is_skill_file as _is_skill_file
 from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_variant
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import framework_code, instruction_files, manifest_files, paths, userdocs
+from spellwarden_cli import framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
@@ -1460,10 +1460,14 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
+    unentered = _unentered(builder, functools.partial(
+        discover, listed_cards=listed_cards, agents_configured=agents_configured, instructions=instructions,
+        follow_links=follow_links, deadline=deadline))
+    builder.errors.extend(unentered)
     # a look-alike file that is not a card is no agent content (r0:F3)
     # framework code that imports a framework, or was not read, is agent content even when it gave no server (r1:F6)
     if (not items and not any(is_card(card) for card in cards) and not agents_configured and not unread
-            and not code.agent_content):
+            and not code.agent_content and not unentered):
         builder.notices.append(Notice("no_agent_content", "", "No agent content found"))
     return Discovery(tuple(items), tuple(skills), tuple(builder.documents[p] for p in sorted(builder.documents)),
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
@@ -1473,6 +1477,53 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                      manifests_other_ecosystems=manifests.other_ecosystems,
                      instructions_unread=_instructions_unread(builder, skill_directories, plugin_dirs, instruction_list)
                      if instructions else ())
+
+
+def _content_paths(found: Discovery) -> list[str]:
+    """1.46.0: the files `found` holds as agent content, by path: what the rules, the probe or the lock would read."""
+    content = [path for skill in found.skills for path in (*skill.files, *skill.caches)]
+    content += [document.path for document in (*found.documents, *found.code_documents)]
+    content += [file.path for file in found.instruction_files]
+    content += [card.path for card in found.agent_cards if is_card(card)]
+    return content + [path for plugin in found.plugin_dirs for path in plugin.files]
+
+
+def _unentered(builder: _Builder, again: Callable[[FileSet], Discovery]) -> list[Notice]:
+    """1.46.0: the errors for the submodules and nested repositories of the file set (`FileSet.repositories`) that hold agent
+    content, or were not looked at whole. Discovery itself says what agent content is: `again` runs it on the same file set with
+    the files of those folders in their places, so that a file counts for the reasons it would count in a plain folder: its name,
+    a skill or a plugin around it, a marketplace or a manifest that names it, a link that leads to it."""
+    repositories = [repository for repository in builder.fileset.repositories if repository.state == "listed"]
+    if not repositories:
+        return []
+    found = again(builder.fileset.joined(builder.contents))
+    borrowed = found.fileset.borrowed if found.fileset is not None else None
+    if borrowed is None:  # never: `joined` sets it
+        raise AssertionError("the file set was not joined")
+    content: dict[str, set[str]] = {repository.path: set() for repository in repositories}
+    unread = {repository.path: repository.unread for repository in repositories}
+    for path in _content_paths(found):
+        if path in borrowed.members:
+            content[borrowed.owners[path]].add(path)
+    known = {(error.code, error.path, error.message) for error in builder.errors}
+    errors: list[Notice] = []
+    for error in found.errors:
+        if (error.code, error.path, error.message) in known:
+            continue
+        below = [folder for folder in content if error.path == "." or folder.startswith(error.path + "/")] if error.path else []
+        if error.path in borrowed.members:
+            content[borrowed.owners[error.path]].add(error.path)
+        elif holder := next((folder for folder in content if error.path == folder or error.path.startswith(folder + "/")), None):
+            content[holder].add(error.path)  # a skill or a plugin in the folder that is not read whole
+        elif error.code == "time_limit":
+            unread = {folder: why or "the scan's time limit was reached before" for folder, why in unread.items()}
+        elif below:  # a skill or a plugin around the folder that is not read whole with it
+            for folder in below:
+                unread[folder] = unread[folder] or f"{nested_repositories.named(error.path)}: {error.message}"
+        else:  # a link into the folder, or a limit its files pass: the error a plain folder would give
+            errors.append(error)
+    return [*errors, *(nested_repositories.error(repository, sorted(content[repository.path]), unread[repository.path])
+                       for repository in repositories if content[repository.path] or unread[repository.path])]
 
 
 def _instructions_unread(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: Mapping[str, str],

@@ -41,6 +41,7 @@ LIMIT_WORDS = {
     "case_collision": "two files of the item differ only in letter case",
     "a2a_cards_limit": "more agent cards than the scanner reads",
     "instructions_limit": "more instruction files than the scanner reads",
+    "nested_repository_unread": "a git submodule or a repository of its own inside the item was not read",
 }
 UNREAD = "the item was not read in full"
 REMOTE_ERRORS = ("probe", "a2a_fetch", "osv", "advisories")
@@ -116,6 +117,14 @@ def _targets(items: list[_Item], row: ReportFinding) -> list[_Item]:
         return keyed
     where = (row.finding.location.path, row.finding.location.line)
     return [item for item in items if where in item.row.entries]
+
+
+def outside_items(report: Report, data: AttestationInput) -> list[tuple[ReportFinding, bool]]:
+    """1.46.0: the open findings of `report` that belong to no item of the statement (`outside_open` counts them), each with
+    whether it counts for the exit code of a scan: one of a remote agent may not (`Report.exit_code`)."""
+    items = [_Item(row) for row in data.identities.items]
+    exempt = {agent.item for agent in report.agents if not agent.counts_toward_exit}
+    return [(row, row.item not in exempt) for row in data.findings if _state(row) == "open" and not _targets(items, row)]
 
 
 def _error_class(code: str) -> str:

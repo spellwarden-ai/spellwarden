@@ -29,7 +29,8 @@ _ID = re.compile(r"att_[a-z2-7]{26}")
 KEYS_UNAVAILABLE = "The published key list could not be fetched: {reason}. The embedded list stands."
 KEY_IGNORED = ("The published key list names {keyid}, which this scanner does not trust yet. Install a newer release of the "
                "scanner to trust it.")
-STATUS_UNAVAILABLE = ("The status of {count} attestations could not be checked online: {reason}. Their offline result stands.")
+STATUS_UNAVAILABLE = "The status of {count} attestations could not be checked online: {reason}. Their offline result stands."
+ONE_STATUS_UNAVAILABLE = "The status of 1 attestation could not be checked online: {reason}. Its offline result stands."
 STATUS_NOT_CHECKED = "Only the first 200 attestations were checked online."
 
 
@@ -46,10 +47,16 @@ class Unavailable(Exception):
     """One answer that could not be used; the message is the reason, in this module's own words (never what the server sent)."""
 
 
+class NotKnown(Unavailable):
+    """1.46.0: Spellwarden answered that it has nothing of that name (404). It has a record of every statement it signed, so for a
+    statement this is an answer (`Status`), not one that did not come."""
+
+
 @dataclass(frozen=True)
 class Status:
-    """The answer of the status route for one statement: `current`, `superseded` or `revoked`, with the reason of a revocation
-    (any text of at most 80 characters without control characters, known or not) and the id of the newer statement."""
+    """The answer of the status route for one statement: `current`, `superseded` or `revoked`, or `not_known` for a 404; with the
+    reason of a revocation (any text of at most 80 characters without control characters, known or not) and the id of the newer
+    statement."""
     statement_id: str
     status: str
     reason: str | None = None
@@ -75,7 +82,7 @@ class Session:
             raise Unavailable("the answer was longer than the scanner reads" if error.code == "too_large"
                               else f"Spellwarden could not be reached ({error.code})") from None
         if response.status == 404:
-            raise Unavailable("Spellwarden does not know it")
+            raise NotKnown("Spellwarden does not know it")
         if response.status != 200:
             raise Unavailable(f"Spellwarden answered {int(response.status)}")
         return response.body
@@ -132,11 +139,14 @@ def statuses(ids: Sequence[str], session: Session) -> tuple[dict[str, Status], l
     for statement_id in ids[:STATUS_CALLS]:
         try:
             answers[statement_id] = session.status(statement_id)
+        except NotKnown:
+            answers[statement_id] = Status(statement_id, "not_known")
         except Unavailable as unavailable:
             failed.append(str(unavailable))
     notices: list[tuple[str, str]] = []
     if failed:
-        notices.append(("status_unavailable", STATUS_UNAVAILABLE.format(count=len(failed), reason=failed[0])))
+        text = ONE_STATUS_UNAVAILABLE if len(failed) == 1 else STATUS_UNAVAILABLE
+        notices.append(("status_unavailable", text.format(count=len(failed), reason=failed[0])))
     if len(ids) > STATUS_CALLS:
         notices.append(("status_not_checked", STATUS_NOT_CHECKED))
     return answers, notices

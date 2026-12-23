@@ -22,6 +22,7 @@ GATES = ("stdio", "plugins")
 ALWAYS = ("skill", "mcp-server")  # what `--require admission` covers without a gate option
 GATED = {"stdio": "mcp-command", "plugins": "plugin"}  # `plugins` also adds marketplaces, see `covered`
 MOST_NAMED = 20
+NAMED_OUTSIDE = 5  # files with findings outside every item, in the notice
 _CLASH = re.compile(r"@[0-9a-f]{12}\Z")  # what `identities` adds to one name of several digests
 # worst first: the exit code's precedence is 2 over 1 over 3
 ORDER = ("invalid", "incomplete", "failed", "revoked", "missing", "unidentified", "changed", "stale", "expired", "verified",
@@ -34,14 +35,17 @@ MESSAGES = {
     "line_endings_differ": ("{path} matches the attestation only with LF line endings. Check out the files without changing "
                             "line endings."),
     "tools_not_compared": "The tools of {path} could not be read in full, so they were not compared with the attestation.",
-    "reviewed_not_known": ("The attestation for {path} accepts {n} findings as reviewed lines that this scanner does not list "
-                           "({ids}). They are counted."),
-    "findings_outside_items": ("The scan also found {n} open findings in content this attestation does not cover by digest, "
-                               "such as instruction files."),
-    "files_outside_digest": "{path} holds {n} files the attestation does not cover ({names}). Verify a clean copy.",
+    "reviewed_not_known": ("The attestation for {path} accepts {findings} on reviewed lines that this scanner does not list "
+                           "({ids}). {are} counted."),
+    "findings_outside_items": ("The scan also found {findings} in content no attestation covers by digest, such as instruction "
+                               "files and hooks ({names}).{fails}"),
+    "files_outside_digest": "{path} holds {files} the attestation does not cover ({names}). Verify a clean copy.",
     "advisory_lists_content": ("A published Spellwarden advisory lists {path} ({id}). It counts as a critical finding, whatever "
                                "the attestation says."),
-    "content_not_judged": "The attestation says the scan did not judge {n} parts of {path} ({codes}).",
+    "content_not_judged": "The attestation says the scan did not judge {parts} of {path} ({codes}).",
+    # 1.46.0: what a remote party did not give at the scan, which is no error of it and still less than the whole
+    "attested_remote_not_read": "The attestation says {checks} of {path} did not run to the end ({codes}).",
+    "attested_tools_incomplete": "The attestation covers lists the server of {path} sent only in part ({kinds}).",
     "admitted_by_allow_entry": ("{path} is admitted by an allow entry, an exception a person added. Nothing scanned it for the "
                                 "admission."),
     "attestation_superseded": ("Spellwarden has signed a newer attestation for the target of {path}. This one is still a true "
@@ -90,6 +94,28 @@ class Row:
 
 def message(code: str, **values: object) -> tuple[str, str]:
     return code, MESSAGES[code].format(**values)
+
+
+def counted(number: int, what: str) -> str:
+    return f"{number:,} {what}" if number == 1 else f"{number:,} {what}s"
+
+
+def outside_message(findings: Sequence[tuple[str, str, bool]], fail_on: str) -> tuple[str, bool]:
+    """1.46.0: the text of the notice `findings_outside_items` for the open findings outside every item, each as its file, the
+    severity thresholds judge it by and whether it counts for the exit code; and whether they fail the run: they do at `fail_on`
+    or worse, as in a scan. Before, they were only shown."""
+    names = sorted({path for path, _severity, _counts in findings})
+    more = f" and {len(names) - NAMED_OUTSIDE} more" if len(names) > NAMED_OUTSIDE else ""
+    levels = () if fail_on == "never" else att.SEVERITIES[:att.SEVERITIES.index(fail_on) + 1]
+    failing = sum(counts and severity in levels for _path, severity, counts in findings)
+    if not failing:
+        fails = ""
+    elif len(findings) == 1:
+        fails = f" It is at or above {fail_on}, so the run fails."
+    else:
+        fails = f" {failing:,} of them {'is' if failing == 1 else 'are'} at or above {fail_on}, so the run fails."
+    return message("findings_outside_items", findings=counted(len(findings), "open finding"),
+                   names=", ".join(names[:NAMED_OUTSIDE]) + more, fails=fails)[1], failing > 0
 
 
 def path_of(item: Identified) -> str:
@@ -191,7 +217,8 @@ def _scan_verdict(statement: Statement, entry: dict, row: Row, options: Options,
     counts = dict(entry["open_counts"])
     unknown, ids = _unknown_reviewed(entry)
     if ids or any(unknown.values()):
-        row.notices.append(message("reviewed_not_known", path=row.path, n=sum(unknown.values()),
+        row.notices.append(message("reviewed_not_known", path=row.path, findings=counted(sum(unknown.values()), "finding"),
+                                   are="It is" if sum(unknown.values()) == 1 else "They are",
                                    ids=", ".join(ids) or "left out"))
     for severity in att.SEVERITIES:
         counts[severity] += unknown[severity] + (0 if options.trust_accepted else entry["accepted_counts"][severity])
@@ -206,11 +233,21 @@ def _scan_verdict(statement: Statement, entry: dict, row: Row, options: Options,
 
 
 def _context(statement: Statement, entry: dict | None, row: Row, head: str | None) -> None:
-    """The notices a matched statement brings: what it did not judge, its allow entry, the commit it was made at."""
+    """The notices a matched statement brings: what it did not judge, what a remote party did not give, its allow entry, the
+    commit it was made at."""
     if entry is not None:
         codes = sorted({notice["code"] for notice in entry.get("notices", []) if notice["class"] == "content"})
         if codes:
-            row.notices.append(message("content_not_judged", n=len(codes), path=row.path, codes=", ".join(codes)))
+            row.notices.append(message("content_not_judged", parts=counted(len(codes), "part"), path=row.path,
+                                       codes=", ".join(codes)))
+        remote = sorted({notice["code"] for notice in entry.get("notices", []) if notice["class"] == "remote"})
+        if remote:
+            row.notices.append(message("attested_remote_not_read", checks=counted(len(remote), "remote check"), path=row.path,
+                                       codes=", ".join(remote)))
+        complete = (entry.get("tools") or {}).get("complete") or {}
+        in_part = sorted(kind.replace("_", " ") for kind, whole in complete.items() if not whole)
+        if in_part:
+            row.notices.append(message("attested_tools_incomplete", path=row.path, kinds=", ".join(in_part)))
     if statement.kind == "admission" and statement.predicate["basis"] == "allow_entry":
         row.notices.append(message("admitted_by_allow_entry", path=row.path))
     run = statement.predicate.get("run") if statement.kind == "scan" else None
@@ -281,7 +318,7 @@ def judge(item: Identified, statements: Sequence[Statement], problems: Sequence[
     if outside and row.status != "incomplete":
         names = ", ".join(outside[:MOST_NAMED]) + (f" and {len(outside) - MOST_NAMED} more" if len(outside) > MOST_NAMED else "")
         row.status, row.files_outside = "changed", outside
-        row.notices.append(message("files_outside_digest", path=row.path, n=len(outside), names=names))
+        row.notices.append(message("files_outside_digest", path=row.path, files=counted(len(outside), "file"), names=names))
     return row
 
 

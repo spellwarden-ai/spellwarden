@@ -135,7 +135,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.40.0: the registry does not admit a server because the latest scan could not reach it
         "registry_server_unreachable",
         # 1.45.0: an archive the scanner does not open; no current attestation for an item; attestations that could not be saved
-        "archive_not_read", "attestation_not_available", "attestations_not_saved")
+        "archive_not_read", "attestation_not_available", "attestations_not_saved",
+        # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
+        "nested_repository")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -159,7 +161,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.34.0 (spec 11): a signature that could not be checked, a source file whose parser could not be loaded
         "signature_check_unavailable", "parser_unavailable",
         # 1.45.0: --save-attestations named a directory inside a skill or plugin folder of the scan
-        "attestations_inside_content")
+        "attestations_inside_content",
+        # 1.46.0: a submodule or a nested repository with agent content the scan did not read
+        "nested_repository_unread")
     assert len(set(NOTICE_CODES)) == len(NOTICE_CODES) and len(set(ERROR_CODES)) == len(ERROR_CODES)
 
 

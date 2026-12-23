@@ -111,7 +111,8 @@ def test_reviewed_findings_the_scanner_does_not_list_are_counted_and_listed_ones
     row = judge(identified(), [statement])
     assert row.status == "failed"
     assert [code for code, _text in row.notices] == ["reviewed_not_known"]
-    assert "RL-0001" in row.notices[0][1] and "1 findings" in row.notices[0][1]
+    assert row.notices[0][1] == ("The attestation for skills/deploy accepts 1 finding on reviewed lines that this scanner does not "
+                                 "list (RL-0001). It is counted.")
 
 
 def test_an_incomplete_item_is_incomplete_whatever_else(key):
@@ -161,7 +162,46 @@ def test_a_probed_server_whose_tools_changed_is_changed_and_one_with_another_ide
 
 def test_content_the_scan_did_not_judge_is_noticed(key):
     statement = scan(key, item(notices=[("front_matter_limit", "content"), ("probe_skipped", "remote")]))
-    assert [code for code, _text in judge(identified(), [statement]).notices] == ["content_not_judged"]
+    assert judge(identified(), [statement]).notices == [
+        ("content_not_judged", "The attestation says the scan did not judge 1 part of skills/deploy (front_matter_limit)."),
+        ("attested_remote_not_read", "The attestation says 1 remote check of skills/deploy did not run to the end (probe_skipped).")]
+
+
+def test_a_tool_list_the_server_sent_only_in_part_is_noticed_and_changes_no_status(key):
+    """1.46.0: the statement says so (`tools.complete`), and `verify` printed `verified` without a word."""
+    tools = {"read": ["prompts", "tools"], "complete": {"prompts": True, "tools": False}, "kind_hashes": {"prompts": SHA_B, "tools": SHA_C}}
+    entry = item("mcp-server:" + SHA_A, SHA_C, kind="mcp-server", name="tools", digest_form="spellwarden-tools-v1", identity=SHA_A,
+                 tools=tools, notices=[("probe_list_incomplete", "remote"), ("osv_not_looked_up", "remote")])
+    server = identified("mcp-server", "mcp-server:" + SHA_A, SHA_C, "tools", "spellwarden-tools-v1", identity=SHA_A, tools=tools)
+    row = judge(server, [scan(key, entry)])
+    assert row.status == "verified" and row.notices == [
+        ("attested_remote_not_read", f"The attestation says 2 remote checks of {row.path} did not run to the end (osv_not_looked_up, "
+                                     "probe_list_incomplete)."),
+        ("attested_tools_incomplete", f"The attestation covers lists the server of {row.path} sent only in part (tools).")]
+
+
+@pytest.mark.parametrize("number, text", [(1, "holds 1 file the"), (2, "holds 2 files the")])
+def test_files_beside_the_digest_are_counted_in_words(key, number, text):
+    outside = tuple(f"x{i}.pyc" for i in range(number))
+    row = verify_judge.judge(identified(), [scan(key, item())], [], verify_judge.Options(now=NOW), kind="scan", advisory=None,
+                             outside=outside, head=None)
+    assert row.status == "changed" and text in dict(row.notices)["files_outside_digest"]
+
+
+@pytest.mark.parametrize("found, level, text, fails", [
+    ([("A.md", "high", True)], "high", "1 open finding in content no attestation covers by digest, such as instruction files and hooks "
+                                       "(A.md). It is at or above high, so the run fails.", True),
+    ([("A.md", "high", True), ("A.md", "low", True)], "high", "2 open findings in content no attestation covers by digest, such as "
+     "instruction files and hooks (A.md). 1 of them is at or above high, so the run fails.", True),
+    ([("A.md", "high", True), ("B.md", "critical", True)], "high", "(A.md, B.md). 2 of them are at or above high, so the run fails.", True),
+    ([("A.md", "medium", True)], "high", "hooks (A.md).", False),
+    ([("A.md", "critical", True)], "never", "hooks (A.md).", False),
+    ([("agent", "critical", False)], "low", "hooks (agent).", False),
+    ([(f"{i}.md", "low", True) for i in range(7)], "high", "(0.md, 1.md, 2.md, 3.md, 4.md and 2 more).", False),
+])
+def test_findings_outside_every_item(found, level, text, fails):
+    said, failing = verify_judge.outside_message(found, level)
+    assert said.startswith("The scan also found ") and said.endswith(text) and failing is fails
 
 
 def test_a_statement_checked_outside_spellwarden_made_at_another_commit_is_still_accepted():
