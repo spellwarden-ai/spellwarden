@@ -38,7 +38,7 @@ MESSAGES = {
     "reviewed_not_known": ("The attestation for {path} accepts {findings} on reviewed lines that this scanner does not list "
                            "({ids}). {are} counted."),
     "findings_outside_items": ("The scan also found {findings} in content no attestation covers by digest, such as instruction "
-                               "files and hooks ({names}).{fails}"),
+                               "files and hooks ({names}).{fails}{accepted}"),
     "files_outside_digest": "{path} holds {files} the attestation does not cover ({names}). Verify a clean copy.",
     "advisory_lists_content": ("A published Spellwarden advisory lists {path} ({id}). It counts as a critical finding, whatever "
                                "the attestation says."),
@@ -100,10 +100,10 @@ def counted(number: int, what: str) -> str:
     return f"{number:,} {what}" if number == 1 else f"{number:,} {what}s"
 
 
-def outside_message(findings: Sequence[tuple[str, str, bool]], fail_on: str) -> tuple[str, bool]:
-    """1.46.0: the text of the notice `findings_outside_items` for the open findings outside every item, each as its file, the
+def outside_message(findings: Sequence[tuple[str, str, bool]], fail_on: str, accepted: int = 0) -> tuple[str, bool]:
+    """1.46.0: the text of the notice `findings_outside_items` for the findings outside every item, each as its file, the
     severity thresholds judge it by and whether it counts for the exit code; and whether they fail the run: they do at `fail_on`
-    or worse, as in a scan. Before, they were only shown."""
+    or worse, as in a scan. Before, they were only shown. `accepted` of them are in the folder's own baseline."""
     names = sorted({path for path, _severity, _counts in findings})
     more = f" and {len(names) - NAMED_OUTSIDE} more" if len(names) > NAMED_OUTSIDE else ""
     levels = () if fail_on == "never" else att.SEVERITIES[:att.SEVERITIES.index(fail_on) + 1]
@@ -114,8 +114,11 @@ def outside_message(findings: Sequence[tuple[str, str, bool]], fail_on: str) -> 
         fails = f" It is at or above {fail_on}, so the run fails."
     else:
         fails = f" {failing:,} of them {'is' if failing == 1 else 'are'} at or above {fail_on}, so the run fails."
-    return message("findings_outside_items", findings=counted(len(findings), "open finding"),
-                   names=", ".join(names[:NAMED_OUTSIDE]) + more, fails=fails)[1], failing > 0
+    who = "" if not accepted else " It is" if len(findings) == 1 else f" {accepted:,} of them {'is' if accepted == 1 else 'are'}"
+    return message("findings_outside_items", findings=counted(len(findings), "finding" if accepted else "open finding"),
+                   names=", ".join(names[:NAMED_OUTSIDE]) + more, fails=fails,
+                   accepted=who and f"{who} accepted in the folder's own baseline, which counts only with --trust-accepted."
+                   )[1], failing > 0
 
 
 def path_of(item: Identified) -> str:

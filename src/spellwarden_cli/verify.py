@@ -10,18 +10,20 @@ import argparse
 import dataclasses
 import os
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, time
 
 from spellwarden_scan import attestation as att
 from spellwarden_scan.sigbundle import BUNDLE_MAX_BYTES
 
 from spellwarden_cli import (
-    ci, commands, discover, files, folder_files, keylist, run, verify_judge, verify_output, verify_statements,
+    ci, commands, discover, folder_files, keylist, nested_repositories, run, verify_ignored, verify_judge, verify_output,
+    verify_statements,
 )
 from spellwarden_cli.attestation_files import INSIDE
 from spellwarden_cli.attestation_files import lies_inside as _inside
 from spellwarden_cli.identities import AttestationInput, Identified
-from spellwarden_cli.settings import Connected
+from spellwarden_cli.settings import CONFIG_PATH, A2a, Flags, Settings, SettingsError, load_settings
 from spellwarden_cli.output import attestation as attestation_output
 from spellwarden_cli.output import write_stdout
 from spellwarden_cli.report import Report
@@ -160,11 +162,12 @@ def _collect(args: argparse.Namespace, keys: keylist.KeyList, moment: datetime, 
     return loaded
 
 
-def _advisories(data: AttestationInput) -> dict[str, str]:
-    """The published advisory each item's finding of `SW-ADV-001` names, by the item's subject."""
+def _advisories(data: AttestationInput, trust_accepted: bool) -> dict[str, str]:
+    """The published advisory each item's finding of `SW-ADV-001` names, by the item's subject. The folder's own baseline accepts
+    none without `--trust-accepted`."""
     found: dict[str, str] = {}
     for row in data.findings:
-        if row.finding.rule_id == verify_judge.ADVISORY_RULE and not row.suppressed:
+        if row.finding.rule_id == verify_judge.ADVISORY_RULE and (not row.suppressed or not trust_accepted):
             for item in data.identities.items:
                 if row.item in item.keys:
                     found[item.subject] = row.finding.title.rpartition(" ")[2]
@@ -233,6 +236,26 @@ def _status(rows: list[Row], result: Result) -> None:
             row.notices.append(verify_judge.message("attestation_superseded", path=row.path))
 
 
+def settings_of(root: str, env: Mapping[str, str], *, probe: bool, online: bool) -> Settings:
+    """1.46.0: the settings `verify` scans with: the command's options and the environment. Whoever hands over the folder wrote
+    its settings file, so nothing in it makes the check weaker: not `include` and `exclude`, `instructions`, `package_sources`,
+    the keys of `a2a`, the preset, `fail-on` or `connected`. What only adds to the check is taken from it: the agent cards and
+    agents it lists, and `reviewed: false`. A file that is not valid still ends the run."""
+    own = commands.settings_for(root, env)
+
+    def absent(_relative: str, _max_bytes: int) -> bytes:
+        raise FileNotFoundError(CONFIG_PATH)
+
+    try:
+        given = load_settings(root, config=None, flags=Flags(), env=env, read=absent)
+    except SettingsError as error:
+        raise commands.CommandError(str(error)) from error
+    # No connected mode, no preset and no lookup: verify sends nothing, fetches no policy and judges by the rules' own severities.
+    return dataclasses.replace(given, a2a=A2a(cards=own.a2a.cards, agents=own.a2a.agents),
+                               reviewed=given.reviewed and own.reviewed, probe=probe, preset=None, preset_source=None,
+                               preset_origin=None, osv=False, osv_db=None, advisories_live=online)
+
+
 def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     """The result of the command; usage problems are raised as `commands.CommandError`."""
     problem = _usage(args)
@@ -259,20 +282,15 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
         from spellwarden_cli import attestations_live  # here: only an online run imports it
 
         keys = attestations_live.merged_keys(keys, attestations_live.Session(), result.notices)
-    # The directory's own `include` and `exclude` are ignored: whoever hands over the folder wrote that file, and a skill it
-    # leaves out would be unread content that exits 0.
-    # Connected mode is off too: verify sends nothing and fetches no policy, so `connected.required` must not stop it.
-    settings = dataclasses.replace(commands.settings_for(root, env), include=(), exclude=(), connected=Connected(),
-                                   probe=args.probe, preset=None,
-                                   preset_source=None, preset_origin=None, osv=False, osv_db=None, advisories_live=args.online)
+    settings = settings_of(root, env, probe=args.probe, online=args.online)
     report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True,
-                                      worktrees=False))
+                                      worktrees=False, given=args.path))
     result.scanner_version = report.scanner_version
     result.errors.extend((error.code, error.path, error.message) for error in report.errors
                          if error.code != NESTED_UNREAD)
     data = report.attestation
-    if not isinstance(data, AttestationInput):
-        _nested(report, result)
+    if not isinstance(data, AttestationInput) or data.found is None:
+        _nested(report, None, result)
         return result
     loaded = _collect(args, keys, now, result, root, data.identities.items)
     if loaded is None:
@@ -286,15 +304,17 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     options = Options(args.require, args.org, gate, args.signer, args.fail_on, args.trust_accepted, args.max_age,
                       att.rules_version_key(args.min_rules_version) if args.min_rules_version else None, now, args.probe)
     head = ci.git_head_of(root, env=env)
-    judged = _judged(data.identities.items, loaded.statements, loaded.problems, options, _advisories(data), root, head)
+    judged = _judged(data.identities.items, loaded.statements, loaded.problems, options,
+                     _advisories(data, args.trust_accepted), root, head)
     if args.online:  # before the rows of an item are merged, so a revoked admission is seen next to a current scan
         _status([row for group in judged for row in group], result)
     result.rows = [_merged(group) for group in judged]
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
-    for kind, path in _ignored_content(root, settings, dict(env)):
-        result.rows.append(Row(kind, path, "", "", "unidentified", "ignored_by_git"))
-    _nested(report, result)
+    ignored = verify_ignored.look(root, data.found, settings, env)
+    result.rows.extend(Row(kind, path, "", "", "unidentified", "ignored_by_git") for kind, path in ignored.rows)
+    result.errors.extend((error.code, error.path, error.message) for error in ignored.errors)
+    _nested(report, data.found, result)
     named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}
     for problem in loaded.problems:
         if not (problem.digests & named):
@@ -302,50 +322,28 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
                 file=problem.file, reason=verify_statements.REASON_WORDS[problem.reason])))
     if not result.rows and not result.errors:
         result.errors.append(("verify_no_items", "", NO_ITEMS.format(path=args.path or ".")))
-    outside = [(row.finding.location.path, row.finding.fail_severity(), counts)
-               for row, counts in attestation_output.outside_items(report, data)]
+    outside = attestation_output.outside_items(report, data, trust_accepted=args.trust_accepted)
+    outside += [(row, True) for row in ignored.findings]
     if outside:
-        text, result.outside_fails = verify_judge.outside_message(outside, args.fail_on)
+        text, result.outside_fails = verify_judge.outside_message(
+            [(row.finding.location.path, row.finding.fail_severity(), counts) for row, counts in outside], args.fail_on,
+            sum(row.suppressed for row, _counts in outside))
         result.notices.append(("findings_outside_items", "", text))
+    result.notices.extend((notice.code, notice.path, notice.message) for notice in ignored.notices)
     return result
 
 
-def _nested(report: Report, result: Result) -> None:
+def _nested(report: Report, found: discover.Discovery | None, result: Result) -> None:
     """1.46.0: a submodule, a nested repository or a linked worktree with agent content (or one not looked at whole) is a row
     that is not verified, like content git ignores: an agent loads it from the disk and no statement of this repository covers
     it. Which folders are linked worktrees is said by the `.git` of the folder that was handed over, so it is never trusted.
     One without agent content is a notice."""
     unread = sorted({error.path for error in report.errors if error.code == NESTED_UNREAD})
     result.rows.extend(Row("nested-repository", path, "", "", "unidentified", "nested_repository") for path in unread)
-    result.notices.extend((notice.code, notice.path, f"{notice.path}: {notice.message}") for notice in report.notices
-                          if notice.code == "nested_repository" and notice.path not in unread)
-
-
-def _ignored_content(root: str, settings, env: dict[str, str]) -> list[tuple[str, str]]:
-    """The skills, plugin folders, agent cards and configuration files that lie in a path git ignores: `(kind, path)`.
-
-    The scan lists files the way git does, so content in an ignored folder is no item of it; an agent still loads it from
-    disk. The folder is walked without git and each such piece of content becomes a row that is not verified. Ignore rules
-    come from the folder that was handed over, so they are never trusted to leave content out."""
-    top = files.work_tree_top(root)
-    if top is None:
-        return []
-    ignored = [path.removeprefix("./") for path in files.ignored_paths(top, root, env)
-               if not path.rstrip("/").endswith("__pycache__")]
-    if not ignored:
-        return []
-
-    def hidden(path: str) -> bool:
-        return any(path == entry.rstrip("/") or (entry.endswith("/") and path.startswith(entry)) for entry in ignored)
-
-    walked = files.list_files(root, settings, git="", env=env)
-    found = discover.discover(walked, listed_cards=settings.a2a.cards, agents_configured=bool(settings.a2a.agents),
-                              instructions=False)
-    pieces = [("skill", skill.path) for skill in found.skills]
-    pieces += [("plugin-dir", plugin.path) for plugin in found.plugin_dirs]
-    pieces += [("agent-card", card.path) for card in found.agent_cards]
-    pieces += [("config", document.path) for document in found.documents]
-    return sorted({(kind, path) for kind, path in pieces if hidden(path)})
+    for repository in found.fileset.repositories if found is not None and found.fileset is not None else ():
+        if repository.path not in unread:
+            notice = nested_repositories.notice(repository, "verify")
+            result.notices.append((notice.code, notice.path, f"{notice.path}: {notice.message}"))
 
 
 def cmd_verify(args: argparse.Namespace) -> int:

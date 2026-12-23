@@ -204,6 +204,19 @@ def test_findings_outside_every_item(found, level, text, fails):
     assert said.startswith("The scan also found ") and said.endswith(text) and failing is fails
 
 
+@pytest.mark.parametrize("found, accepted, text, fails", [
+    ([("A.md", "high", True)], 1, "1 finding in content no attestation covers by digest, such as instruction files and hooks (A.md). It "
+     "is at or above high, so the run fails. It is accepted in the folder's own baseline, which counts only with --trust-accepted.", True),
+    ([("A.md", "low", True), ("B.md", "low", True)], 1, "(A.md, B.md). 1 of them is accepted in the folder's own baseline, which counts "
+     "only with --trust-accepted.", False),
+    ([("A.md", "low", True), ("B.md", "low", True)], 2, "(A.md, B.md). 2 of them are accepted in the folder's own baseline, which counts "
+     "only with --trust-accepted.", False),
+])
+def test_what_the_folders_own_baseline_accepts_is_said(found, accepted, text, fails):
+    said, failing = verify_judge.outside_message(found, "high", accepted)
+    assert said.startswith("The scan also found ") and said.endswith(text) and failing is fails
+
+
 def test_a_statement_checked_outside_spellwarden_made_at_another_commit_is_still_accepted():
     run = {"where": "github", "repository": "github.com/acme/app", "commit": "a" * 40}
     loaded = verify_statements.Loaded()

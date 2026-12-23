@@ -136,7 +136,7 @@ def _stopped(options: ScanOptions, notices: list[Notice], problem: Notice) -> Re
                   notices=tuple(notices), errors=(problem,), repo_prefix=None, rules=RuleSet.baseline()).sorted()
 
 
-def _content_folders(found: Discovery) -> list[str]:
+def content_folders(found: Discovery) -> list[str]:
     """The folder of every skill and local plugin of the scan, sorted: also of one that was found and not read (over the limits,
     a member that cannot be read, the time limit), which `found.skills` and `found.plugin_dirs` leave out."""
     folders = {skill.path for skill in found.skills} | {plugin.path for plugin in found.plugin_dirs}
@@ -152,7 +152,7 @@ def _inside_content(options: ScanOptions, found: Discovery) -> Notice | None:
     from spellwarden_cli.attestation_files import INSIDE, lies_inside
 
     given = options.save_attestations or ""
-    folder = next((folder for folder in _content_folders(found) if lies_inside(given, folder, options.root)), None)
+    folder = next((folder for folder in content_folders(found) if lies_inside(given, folder, options.root)), None)
     if folder is None:
         return None
     return Notice("attestations_inside_content", folder, INSIDE.format(file=given, path=folder))
