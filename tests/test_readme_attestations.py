@@ -61,7 +61,8 @@ def test_the_addresses_limits_and_codes_are_the_codes():
                  "files_outside_digest", "line_endings_differ", "attested_at_other_commit", "tools_not_compared",
                  "online_key_ignored", "attestation_superseded", "status_unavailable", "admitted_by_allow_entry",
                  "attestation_too_many_subjects", "attestation_no_subjects", "verify_no_items", "ignored_by_git",
-                 "nested_repository", "not_known", "attested_tools_incomplete", "attested_remote_not_read"):
+                 "nested_repository", "not_known", "attested_tools_incomplete", "attested_remote_not_read", "ignored_not_opened",
+                 "ignored_not_covered", "attestation_record_ended", "attestation_key_not_published"):
         assert f"`{code}`" in text, code
 
 
