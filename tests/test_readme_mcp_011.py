@@ -60,7 +60,7 @@ def test_the_readme_says_what_the_rule_reads():
                    "a digit between them", "the Braille blank U+2800", "a tool's `name`, `title`, annotations and `outputSchema`",
                    "only steers the model or only asks for data", "`--fail-on high` does not stop on it", f"a schema over {caps}", f"more than {net.KEPT_DEPTH} levels deep",
                    f"up to {('four', 'five', 'six')[mcp.LONGEST_NAME - 4]} words", f"{TOOLS} tools with {caps} of schema each",
-                   "about 5 seconds on a laptop when its texts are ordinary", "about 50 seconds when every one is written to be slow", "about 80 seconds", "took 155 seconds", f"the {probing.BUDGET_SECONDS:.0f} seconds the probe phase has",
+                   "about 5 seconds on a laptop when its texts are ordinary", "about 55 seconds when every one is written to be slow", "about 105 seconds", "took 230 seconds", f"the {probing.BUDGET_SECONDS:.0f} seconds the probe phase has",
                    "skipped and reported as not probed"),
     }
     assert [(place, needle) for place, needles in says.items() for needle in needles if needle not in text[place]] == []
