@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import os
+import re
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime, time
@@ -242,6 +243,17 @@ def _status(rows: list[Row], result: Result, own: frozenset[str]) -> None:
             row.notices.append(verify_judge.message("attestation_superseded", path=row.path))
 
 
+_LEAVE_OUT = re.compile(r"(?:(?:follow|read) [^,:;]*`--follow-links`, )?(or )?leave ([^\"\n:;,]*?) out with `exclude`"
+                        r"(?: in \.spellwarden/config\.yml)?")
+_LEFT_OUT = {"directories": "those files", "files": "those files", "a file": "that file", "them": "them"}
+
+
+def way_out(message: str) -> str:
+    """1.46.0: a message of the scan as `verify` gives it. `verify` ignores `exclude` and follows no link, so what helps in
+    their place is a copy without the file."""
+    return _LEAVE_OUT.sub(lambda match: f"{match[1] or ''}check a copy without {_LEFT_OUT.get(match[2], match[2])}", message)
+
+
 def settings_of(root: str, env: Mapping[str, str], *, probe: bool, online: bool) -> Settings:
     """1.46.0: the settings `verify` scans with: the command's options and the environment. Whoever hands over the folder wrote
     its settings file, so nothing in it makes the check weaker: not `include` and `exclude`, `instructions`, `package_sources`,
@@ -293,7 +305,7 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True,
                                       worktrees=False, given=args.path))
     result.scanner_version = report.scanner_version
-    result.errors.extend((error.code, error.path, error.message) for error in report.errors
+    result.errors.extend((error.code, error.path, way_out(error.message)) for error in report.errors
                          if error.code != NESTED_UNREAD)
     data = report.attestation
     if not isinstance(data, AttestationInput) or data.found is None:
@@ -320,7 +332,7 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
     ignored = verify_ignored.look(root, data.found, settings, env)
     result.rows.extend(Row(kind, path, "", "", "unidentified", reason) for kind, path, reason in ignored.rows)
-    result.errors.extend((error.code, error.path, error.message) for error in ignored.errors)
+    result.errors.extend((error.code, error.path, way_out(error.message)) for error in ignored.errors)
     _nested(report, data.found, result)
     named = {digest for row in result.rows for digest in ([row.digest] if row.digest else [])}
     for problem in loaded.problems:

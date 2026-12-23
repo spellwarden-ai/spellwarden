@@ -217,7 +217,8 @@ def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
 
 # 1.46.0: a `.git` can come with the folder. The options of every git call the scanner makes: none of its hooks, no file system
 # monitor, no remote helper that runs a command line, and no command near the name of one git does not find, which could be an
-# alias of the folder (0 is the value every git knows). `--no-replace-objects` (`git_command`): no object read in place of another.
+# alias of the folder (0 is the value every git knows). `--no-replace-objects` (`git_command`): no object is read in place of
+# another.
 GIT_OPTIONS = tuple(part for option in (
     "safe.bareRepository=explicit", "core.fsmonitor=false", f"core.hooksPath={os.devnull}", "protocol.ext.allow=never",
     "protocol.fd.allow=never", "maintenance.auto=false", "help.autocorrect=0") for part in ("-c", option))
@@ -227,7 +228,7 @@ _TRANSPORTS = "file:git:http:https:ssh"
 # What in a repository's own configuration names a program that a fetch starts, and the values of it that name none of the
 # folder's: the credential helpers that come with git, the one of GitLab's runner, and the `ssh` of the system with a key, as
 # GitHub's checkout writes it (`_systems_ssh`). For a helper `x` git runs `git credential-x`, and for an address `x://` `git
-# remote-x`, and either may be an alias of the folder. The commands the scanner calls itself are git's own, which no alias replaces.
+# remote-x`, and either may be an alias of the folder. The commands the scanner calls itself are git's own: no alias replaces one.
 _FETCH_PROGRAM = re.compile(r"core\.(sshcommand|gitproxy|askpass|alternaterefscommand)|credential\.(.*\.)?helper"
                             r"|gc\.recentobjectshook|remote\..*\.(uploadpack|vcs)|hook\..*|alias\.(credential|remote)-.*", re.S)
 _PROMISOR = re.compile(r"extensions\.partialclone|remote\..*\.(promisor|partialclonefilter)", re.S)

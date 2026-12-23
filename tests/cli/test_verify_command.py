@@ -598,6 +598,196 @@ def test_an_ordinary_developer_checkout_passes(world, run_cli):
     assert code == 0 and [n["code"] for n in report["notices"]] == ["ignored_not_covered"]
 
 
+SKIPPED = ["node_modules", ".venv", "venv", "__pycache__"]
+EVIL_SKILL = f"---\nname: evil\ndescription: x\n---\n{BAD}"
+
+
+@pytest.mark.parametrize("name", SKIPPED)
+@pytest.mark.parametrize("place, file", [
+    (".claude/skills", "SKILL.md"), (".claude/skills/group", "x/SKILL.md"), (".agents/skills", "SKILL.md"), ("skills", "SKILL.md"),
+    ("app/.claude/skills", "SKILL.md"), (".claude/rules", "a.md"), (".cursor/rules/more", "x/a.mdc"), (".github/agents", "a.md")])
+def test_a_folder_no_walk_enters_is_not_verified_where_an_agent_reads(world, run_cli, name, place, file):
+    """Whoever hands a folder over picks its names, and an agent reads `.claude/skills/venv` like any other."""
+    repo, directory, keys, _statement = world
+    write_tree(repo, {f"{place}/{name}/{file}": EVIL_SKILL, ".git/info/exclude": f"{name}/\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and [(item["kind"], item["path"], item["reason"]) for item in report["items"] if item["status"] == "unidentified"] == [
+        ("folder", f"{place}/{name}", "ignored_by_git")]
+
+
+def test_the_folder_of_a_plugin_is_one_an_agent_reads(world, run_cli):
+    repo, directory, keys, _statement = world
+    market = {"name": "m", "owner": {"name": "o"}, "plugins": [{"name": "p", "source": "./web/node_modules/p"}]}
+    write_tree(repo, {".claude-plugin/marketplace.json": json.dumps(market), "web/node_modules/p/commands/a.md": BAD,
+                      ".git/info/exclude": "node_modules/\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)["web/node_modules"] == "unidentified"
+
+
+@links
+def test_a_link_in_such_a_folder_and_one_in_its_place_count(world, run_cli):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".git/info/exclude": "venv\nnode_modules\n"})
+    (repo / ".claude" / "skills" / "venv").mkdir(parents=True)
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0  # an empty folder holds nothing
+    os.symlink("/away", repo / ".claude" / "skills" / "venv" / "x")
+    os.symlink("/away", repo / ".claude" / "skills" / "node_modules")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)[".claude/skills/venv"] == statuses(report)[".claude/skills/node_modules"] == "unidentified"
+
+
+def test_such_a_folder_elsewhere_or_with_nothing_new_changes_nothing(world, run_cli):
+    """Packages, environments and caches where a developer's tools put them, and tracked files, which the scan judged."""
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".claude/rules/node_modules/a.md": "Use tabs.\n", ".claude/skills/tool.py": "x = 1\n"})
+    git(repo, "add", "-A", "-f")
+    write_tree(repo, {"node_modules/p/AGENTS.md": BAD, "node_modules/p/.claude/skills/a/SKILL.md": EVIL_SKILL, "web/node_modules/y/CLAUDE.md": BAD,
+                      ".venv/lib/x/SKILL.md": EVIL_SKILL, "src/__pycache__/a.cpython-312.pyc": "x", "packages/skills/node_modules/z/a.md": BAD,
+                      "packages/hooks/node_modules/z/a.md": BAD, ".github/actions/x/node_modules/z/a.md": BAD, ".claude/hooks/__pycache__/a.cpython-312.pyc": "x",
+                      ".gitignore": "node_modules/\n.venv/\n__pycache__/\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and set(statuses(report).values()) == {"verified"} and report["notices"] == []
+    write_tree(repo, {".claude/rules/node_modules/b.md": BAD})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)[".claude/rules/node_modules"] == "unidentified"
+
+
+@links
+@pytest.mark.parametrize("target", ["../../../node_modules/x", "../../../../away", "/away"])
+def test_a_link_to_a_folder_inside_an_ignored_folder_of_a_skill_changes_the_skill(world, run_cli, target):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {"node_modules/x/a.md": BAD, "skills/deploy/refs/.DS_Store": "x", ".git/info/exclude": "refs/\nnode_modules/\n"})
+    assert verify(run_cli, repo, directory, keys)[0] == 0  # the folder holds nothing that counts
+    os.symlink(target, repo / "skills" / "deploy" / "refs" / "more")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)["skills/deploy"] == "changed"
+
+
+@closed_folder
+def test_a_folder_of_a_skill_that_cannot_be_listed_does_not_count_as_empty(world, run_cli):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {"skills/deploy/node_modules/x/a.md": BAD, ".git/info/exclude": "node_modules/\n"})
+    (repo / "skills" / "deploy" / "node_modules").chmod(0o311)
+    try:
+        code, report = verify(run_cli, repo, directory, keys)
+    finally:
+        (repo / "skills" / "deploy" / "node_modules").chmod(0o755)
+    assert code == 3 and statuses(report)["skills/deploy"] == "changed"
+
+
+@links
+@pytest.mark.parametrize("link, target", [("python", ".venv/bin/python"), ("public/vendor", "../node_modules/lib/dist"),
+                                          ("out/gone", "missing/x")])
+def test_an_ignored_link_no_agent_reads_is_a_notice(world, run_cli, link, target):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".venv/bin/python": "x", "node_modules/lib/dist/a.js": "1\n", ".gitignore": f"/{link}\n.venv/\nnode_modules/\n"})
+    (repo / link).parent.mkdir(exist_ok=True)
+    os.symlink(target, repo / link)
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and [(n["code"], n["path"]) for n in report["notices"]] == [("symlink_skipped", link)]
+
+
+def test_ignored_files_use_up_no_limit_of_the_files_git_lists(world, run_cli, monkeypatch):
+    """Each has the limit for itself, so what passed keeps every file judged."""
+    from spellwarden_cli import framework_code, instruction_files
+
+    repo, directory, keys, _statement = world
+    monkeypatch.setattr(instruction_files, "MAX_FILES", 3)
+    monkeypatch.setattr(framework_code, "MAX_FILES", 3)
+    package = '{"name": "x", "dependencies": {"@openai/agents": "^0.3.0"}}\n'
+    write_tree(repo, {**{f"docs/{n}/AGENTS.md": "Use tabs.\n" for n in range(3)}, "package.json": package,
+                      **{f"src/{n}.ts": "let a = 1;\n" for n in range(3)}, ".gitignore": "/vendor/\n/gen/\n",
+                      **{f"vendor/{n}/AGENTS.md": "Use tabs.\n" for n in range(2)}, "vendor/z/AGENTS.md": BAD,
+                      **{f"gen/{n}.ts": "let a = 1;\n" for n in range(3)}})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 1 and report["errors"] == [] and "(vendor/z/AGENTS.md)" in report["notices"][-2]["message"]
+    # source files are nothing an agent reads: past the limit they are a notice, unless one lies where an agent does
+    write_tree(repo, {"vendor/z/AGENTS.md": "Use tabs.\n", "gen/9.ts": "let a = 1;\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    (said,) = [n["message"] for n in report["notices"] if n["code"] == "framework_code_limit"]
+    assert code == 0 and "1 file was not read" in said and "check a clean copy" in said and "exclude" not in said
+    write_tree(repo, {".claude/hooks/a.ts": "let a = 1;\n", ".gitignore": "/vendor/\n/gen/\n/.claude/\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 2 and [e["code"] for e in report["errors"]] == ["framework_code_limit"]
+    # an instruction file is what an agent reads
+    write_tree(repo, {"vendor/8/AGENTS.md": "Use tabs.\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    (error,) = [e["message"] for e in report["errors"] if e["code"] == "instructions_limit"]
+    assert code == 2 and "check a copy without" in error and "exclude" not in error
+
+
+def test_no_way_out_that_verify_does_not_have_is_named(world, run_cli):
+    """`verify` ignores `exclude`, so a message of the scan that names it would send the reader in a circle."""
+    repo, directory, keys, _statement = world
+    write_tree(repo, {"AGENTS.md": "x" * (10 * 2**20 + 1), ".mcp.json": "{", ".claude/settings.local.json": "{",
+                      ".gitignore": ".claude/\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 2 and len(report["errors"]) >= 2
+    for error in report["errors"]:
+        assert "exclude" not in error["message"] and "follow-links" not in error["message"], error
+
+
+def test_every_way_out_of_the_scanner_has_a_form_for_verify():
+    import re
+
+    from spellwarden_cli import verify as command
+
+    source = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "src" / "spellwarden_cli").glob("*.py")
+                     if path.name not in ("userscan.py", "analysis.py", "analysis_items.py", "lockfile.py", "verify.py"))
+    joined = re.sub(r'"\s*\n\s*(?:#[^\n]*\n\s*)*f?"', "", source)
+    said = re.findall(r"[^\"\n]*leave[^\"\n:;]*? out with `exclude` in \.spellwarden/config\.yml", joined)
+    assert len(said) > 15
+    for text in said:
+        assert "exclude" not in command.way_out(text) and "copy without" in command.way_out(text), text
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes such a name")
+def test_a_name_that_is_not_utf_8_breaks_no_report_and_hides_nothing(world, run_cli):
+    repo, directory, keys, _statement = world
+    odd = repo / ".claude" / "rules" / os.fsdecode(b"a\xff.md")
+    odd.parent.mkdir(parents=True)
+    odd.write_text(BAD, encoding="utf-8")
+    write_tree(repo, {".git/info/exclude": ".claude/\nout*/\n"})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)[".claude/rules/a\\xff.md"] == "unidentified"
+    odd.unlink()
+    (repo / os.fsdecode(b"out\xff")).mkdir()
+    (repo / os.fsdecode(b"out\xff") / "AGENTS.md").write_text(BAD, encoding="utf-8")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 1 and "findings_outside_items" in notice_codes(report)
+    (repo / os.fsdecode(b"out\xff") / "AGENTS.md").write_text("Use tabs.\n", encoding="utf-8")
+    (repo / os.fsdecode(b"out\xff") / "SKILL.md").write_text(EVIL_SKILL, encoding="utf-8")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3
+    assert run_cli(["verify", str(repo), "--attestations", str(directory), "--keys", str(keys), "--as-of", AS_OF])[0] == 3
+    (repo / os.fsdecode(b"out\xff") / "SKILL.md").unlink()
+    (repo / "skills" / "deploy" / os.fsdecode(b"out\xff.md")).write_text(BAD, encoding="utf-8")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)["skills/deploy"] == "changed"
+
+
+@closed_folder
+def test_the_notice_of_what_could_not_be_opened_says_what_it_is_and_stays_short(world, run_cli):
+    repo, directory, keys, _statement = world
+    long = "/".join(["data", *["x" * 200] * 6])
+    write_tree(repo, {f"{long}/a.txt": "x\n", ".gitignore": "data/\n"})
+    (repo / long).chmod(0)
+    try:
+        code, report = verify(run_cli, repo, directory, keys)
+    finally:
+        (repo / long).chmod(0o755)
+    (said,) = [n["message"] for n in report["notices"]]
+    assert code == 0 and "1 folder that could not be opened" in said and len(said) < 260
+    write_tree(repo, {"data/b/a.txt": "x\n"})
+    (repo / "data" / "b").chmod(0)
+    (repo / "data").chmod(0o755)
+    try:
+        assert "1 folder that could" in verify(run_cli, repo, directory, keys)[1]["notices"][0]["message"]
+    finally:
+        (repo / "data" / "b").chmod(0o755)
+
+
 def test_a_work_tree_named_elsewhere_verifies_nothing(world, run_cli):
     import shutil
 

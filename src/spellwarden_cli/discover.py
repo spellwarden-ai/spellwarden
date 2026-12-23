@@ -9,6 +9,7 @@ import functools
 import ntpath
 import os
 import posixpath
+import re
 import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -228,6 +229,7 @@ class Discovery:
     # Read by the config rules, the probe, the lock's `mcp-server` items, the items and the details only; never a `document` lock
     # item, an `mcp-config` item or a candidate of the connected registry gate.
     code_documents: tuple[ConfigDocument, ...] = ()
+    framework_projects: tuple[str, ...] = ()  # 1.46.0: the directories whose source files were read for them
     # 1.31.0 (engine 1.31.0 spec 5.2, 5.12): the dependency manifests of the file set and the `package.json` files with no npm
     # lock beside them, read only by `discover(..., dependencies=True)` (a scan with `--osv` or `--osv-db`); empty otherwise
     manifests: tuple[manifest_files.ManifestFile, ...] = ()
@@ -421,6 +423,7 @@ class _Builder:
         self.twins: set[str] = set()  # document paths already reported as naming a listed path in another spelling
         self.real_root: list[str] | None = None  # `_root_parts`: computed once, from the operator's scan root only
         self.documents: dict[str, ConfigDocument] = {}
+        self.read_before: frozenset[str] = frozenset()  # 1.46.0: instruction files another discovery of the folder judged
         self.owners: dict[str, str] = {}  # document path -> plugin name
         self.roles: dict[str, set[str]] = {}  # document path -> every kind it was parsed as
         self.notices: list[Notice] = []
@@ -1135,6 +1138,16 @@ def in_agent_place(path: str) -> bool:
     return any(agent_place("/".join(parts[:count])) for count in range(1, len(parts) + 1))
 
 
+# 1.46.0: the skills folder of an agent, and anything below it
+_AGENT_SKILLS = re.compile(r"(.*/)?\.[^/]+/skills(/.*)?", re.S)
+
+
+def read_by_an_agent(folder: str) -> bool:
+    """1.46.0: whether an agent reads what lies in `folder`, whatever its name: it is an instruction folder, or below the skills
+    folder of an agent (`.claude/skills/venv`)."""
+    return instruction_files.holds_instructions(folder) or _AGENT_SKILLS.fullmatch(_fold(folder)) is not None
+
+
 def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
     """Where the link `link` ends, resolved from its text as discovery resolves every link (`_link_target`), through a chain of at
     most eight links: `(target, None)` for a path inside the scan root (a file, a directory, "" for the root, or a name the file
@@ -1342,7 +1355,8 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
              instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
-             dependencies: bool = False, lookup_chosen_by_server: bool = False) -> Discovery:
+             dependencies: bool = False, lookup_chosen_by_server: bool = False,
+             before: Discovery | None = None) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
@@ -1352,7 +1366,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     scan's `--time-limit`, read before each framework source file. `dependencies` (1.31.0, a scan with `--osv` or `--osv-db`)
     reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`).
     `lookup_chosen_by_server` (1.34.0, spec 24, D83 extended): the lookup is the hosted default no option of the user's chose, so
-    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error."""
+    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error.
+    `before` (1.46.0): another discovery of the same folder; the instruction files and the framework code it read are neither
+    given again nor counted toward a limit."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1424,6 +1440,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     cards = _agent_cards(builder, listed_cards)
     # Before the loop below: a link followed here is no `symlink_skipped`.
     skill_directories = frozenset(skill.path for skill in skills)
+    if before is not None:
+        builder.read_before = frozenset(file.path for file in before.instruction_files)
     linked = (_linked_files(builder, _linked_directories(builder, skill_directories, plugin_dirs))
               if instructions and follow_links else {})
     instruction_list = (_instruction_files(builder, skill_directories, plugin_dirs, linked, follow_links=follow_links)
@@ -1460,7 +1478,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                 builder.errors.append(hidden)
             else:
                 builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
-    code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline)
+    code_before = frozenset() if before is None or before.fileset is None else frozenset(
+        path for path in before.fileset.paths() if framework_code.in_project(path, frozenset(before.framework_projects)))
+    code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline, before=code_before)
     builder.notices.extend(code.notices)
     builder.errors.extend(code.errors)
     manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large, deadline=deadline,
@@ -1494,6 +1514,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     return Discovery(tuple(items), tuple(skills), tuple(builder.documents[p] for p in sorted(builder.documents)),
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
+                     framework_projects=code.projects,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
                      manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared,
                      manifests_other_ecosystems=manifests.other_ecosystems,
@@ -1658,7 +1679,8 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
         format = instruction_files.format_of(path)
         if format is not None:  # `_linked_files` offers only such paths
             candidates[path] = (format, None, source)
-    chosen = sorted(candidates, key=lambda path: (not instruction_files.loaded_first(path), path.count("/"), path))
+    chosen = sorted(candidates.keys() - builder.read_before,
+                    key=lambda path: (not instruction_files.loaded_first(path), path.count("/"), path))
     limit = instruction_files.MAX_FILES
     if len(chosen) > limit:
         builder.errors.append(Notice("instructions_limit", "", f"{len(chosen) - limit} more instruction files were not read: the "
@@ -1668,7 +1690,7 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
     # 1.30.1 (final review r0:F1, the Fable review): the instruction files this scan judges at their own path, regular files and
     # links alike; a chain whose next link is one of them, or that ends at a regular one, leaves nothing unread
     # (that file is judged, or is its own error), so `_instruction_chain` keeps the notice of 1.19.0 for it instead of the error
-    judged = frozenset(path for path in chosen[:limit] if candidates[path][2] == path)
+    judged = frozenset(path for path in chosen[:limit] if candidates[path][2] == path) | builder.read_before
     scanned = frozenset(path for path in judged if path in builder.entries)
     for path in sorted(chosen[:limit]):
         format, plugin, source = candidates[path]

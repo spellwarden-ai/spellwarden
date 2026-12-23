@@ -134,15 +134,16 @@ def computed_notices(path: str, computed: Sequence[ComputedDeclaration]) -> list
 
 
 def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None], *,
-                        deadline: Deadline | None = None) -> FrameworkCode:
+                        deadline: Deadline | None = None, before: frozenset[str] = frozenset()) -> FrameworkCode:
     """Every candidate source file of every framework project, in path order, under the caps of spec section 7. `read` is
-    discovery's reader (`_Builder.read`: cached, and it reports a file it cannot read as an error itself)."""
+    discovery's reader (`_Builder.read`: cached, and it reports a file it cannot read as an error itself). `before`: the files
+    another reading judged, which are not read again and use up no limit."""
     listed = sorted(paths)
     projects = framework_projects(listed, read)
     if not projects:
         return FrameworkCode()
     wanted = frozenset(projects)
-    candidates = [path for path in listed if codeservers.is_candidate(path) and in_project(path, wanted)]
+    candidates = [path for path in listed if codeservers.is_candidate(path) and in_project(path, wanted) and path not in before]
     documents: list[ConfigDocument] = []
     notices: list[Notice] = []
     errors: list[Notice] = []

@@ -360,9 +360,11 @@ def _not_counted(relative: str, nested: tuple[str, ...]) -> bool:
 
 
 def _only_not_counted(directory: str, relative: str, nested: tuple[str, ...]) -> bool:
-    """Whether every file under `directory` is one no digest counts (a directory that holds none is such too)."""
+    """Whether every file under `directory` is one no digest counts (a directory that holds none is such too). 1.46.0: not when
+    it holds a link to a directory, which `os.walk` does not enter, or a directory that cannot be listed."""
     seen = 0
-    for place, directories, names in os.walk(directory):
+    unread: list[OSError] = []
+    for place, directories, names in os.walk(directory, onerror=unread.append):
         below = os.path.relpath(place, directory).replace(os.sep, "/")
         prefix = relative + ("" if below == "." else "/" + below)
         for name in names:
@@ -370,7 +372,9 @@ def _only_not_counted(directory: str, relative: str, nested: tuple[str, ...]) ->
             if seen > SCAN_LIMIT or not _not_counted(f"{prefix}/{name}", nested):
                 return False
         directories[:] = [name for name in directories if not _not_counted(f"{prefix}/{name}", nested)]
-    return True
+        if any(os.path.islink(os.path.join(place, name)) for name in directories):
+            return False
+    return not unread
 
 
 def outside_digest(listed: Sequence[str], item: Identified, folder: str) -> tuple[str, ...]:
