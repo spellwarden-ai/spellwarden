@@ -182,16 +182,17 @@ def git_layout(root: str, *, whole: bool = False) -> bool:
     return False
 
 
-def find_git(platform: str = sys.platform, top: str | None = None) -> str | None:
+def find_git(platform: str = sys.platform, top: str | tuple[str, ...] | None = None) -> str | None:
     """The `git` of `PATH`, from its absolute directories only (1.36.0). `shutil.which` on Windows looks in the current directory
     first, and so does starting a bare `git`: a scan started inside a repository would run a `git.exe` the repository holds. An
     empty or relative entry of `PATH` names the current directory too, on every system, and is passed over. 1.46.0: so is an entry
-    inside `top`, the work tree that is read (`npm run` puts `node_modules/.bin` first)."""
+    inside `top`, the work tree that is read (`npm run` puts `node_modules/.bin` first), or inside one of several."""
+    tops = (top,) if isinstance(top, str) else top or ()
     names = [f"git{extension}" for extension in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if extension
              ] if platform == "win32" else ["git"]
     for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
         directory = directory.strip('"') if platform == "win32" else directory
-        if not os.path.isabs(directory) or (top is not None and not _outside(directory, top)):
+        if not os.path.isabs(directory) or not all(_outside(directory, one) for one in tops):
             continue
         for name in names:
             candidate = os.path.join(directory, name)

@@ -422,6 +422,11 @@ def test_the_git_of_the_repository_around_a_nested_one_is_not_used(repo, tmp_pat
         if workspace != str(repo.parent):
             assert attest_files.find_git(str(nested), workspace) == real
         assert attest_files.cause(str(nested), sha, workspace) == attest_files.NESTED
+    outside = tmp_path / "outside"
+    write_tree(outside, {"README.md": "Text.\n"})
+    os.symlink(outside, repo / "linked")
+    for workspace in ("", str(repo)):                                               # a link that leads out of the checkout
+        assert attest_files.find_git(str(repo / "linked"), workspace) == real
     assert not marker.exists()
 
 

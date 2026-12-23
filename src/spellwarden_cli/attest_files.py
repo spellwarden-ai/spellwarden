@@ -80,21 +80,23 @@ def caches(root: bytes, folder: bytes) -> list[bytes]:
 
 
 def find_git(path: str, workspace: str = "") -> str:
-    """The git of PATH, from its absolute directories outside the checkout that holds `path` only: a folder of the checkout can be
-    on PATH too (`npm run` puts `node_modules/.bin` first), and Windows looks for a bare `git` in the workspace first. The
-    checkout is the whole `workspace` that holds `path`, else the outermost work tree: a `git` of the outer repository could deny
-    that `path` lies in a nested one."""
+    """The git of PATH, from its absolute directories outside the checkout only: a folder of the checkout can be on PATH too
+    (`npm run` puts `node_modules/.bin` first), and Windows looks for a bare `git` in the workspace first. The checkout is the
+    whole `workspace`, also when `path` is a link that leads out of it, and the outermost work tree around `path`, as written and
+    resolved, when that lies elsewhere: a `git` of an outer repository could deny that `path` lies in a nested one."""
     from spellwarden_cli import files
 
-    top, job = os.path.realpath(path), os.path.realpath(workspace) if workspace else ""
-    if job and os.path.normcase(top + os.sep).startswith(os.path.normcase(job.rstrip(os.sep) + os.sep)):
-        top = job
-    else:
+    job = os.path.realpath(workspace) if workspace else ""
+    tops = [job] if job else []
+    for top in (os.path.abspath(path), os.path.realpath(path)):
+        if job and os.path.normcase(top + os.sep).startswith(os.path.normcase(job.rstrip(os.sep) + os.sep)):
+            continue
         above = files.work_tree_top(top)
         while above is not None:
             top, parent = above, os.path.dirname(above)
             above = None if parent == above else files.work_tree_top(parent)
-    found = files.find_git(top=top)
+        tops.append(top)
+    found = files.find_git(top=tuple(tops))
     if found is None:
         raise Differs("git was not found on the runner")
     return found
