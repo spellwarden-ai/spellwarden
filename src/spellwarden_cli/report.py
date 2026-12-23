@@ -208,7 +208,7 @@ def _in_tests(row: ReportFinding) -> bool:
     (`.claude/skills/test/`) stays in the main table, while a fixture skill under `tests/` and a skill's own `tests/` are
     marked."""
     path = row.finding.location.path
-    if "://" in path or path.startswith("tool:"):
+    if "://" in path or path.startswith(("tool:", "tool_schema:")):
         return False
     item = row.item.strip("/")
     if item and item != "." and path.startswith(item + "/"):
@@ -219,7 +219,8 @@ def _in_tests(row: ReportFinding) -> bool:
 
 def mark_in_tests(findings: Iterable[ReportFinding]) -> tuple[ReportFinding, ...]:
     """1.28.0 (spec 5.1): each finding marked by the engine's `in_tests_or_fixtures` on its location path, which is relative
-    to the scan root; a location that is not a file of the scan root (it holds `://` or starts with `tool:`) is never marked,
+    to the scan root; a location that is not a file of the scan root (it holds `://` or starts with `tool:` or `tool_schema:`) is
+    never marked,
     and an item's own directory name is never the reason (`_in_tests`)."""
     return tuple(replace(row, in_tests=True) if _in_tests(row) else row for row in findings)
 
@@ -259,10 +260,10 @@ class ProbeReport:
     # and the lists with a text cut (`lists_cut`); not part of the probe entry
     lists_doubtful: tuple[str, ...] = field(default=(), compare=False)
     lists_cut: tuple[str, ...] = field(default=(), compare=False)
-    # 1.46.0: how many tools have an input schema the probe did not keep, for its size or because it could not be read
+    # 1.46.0: the names of the tools with an input schema the probe did not keep, for its size or because it could not be read
     # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry
-    schemas_dropped: int = field(default=0, compare=False)
-    schemas_unreadable: int = field(default=0, compare=False)
+    schemas_dropped: tuple[str, ...] = field(default=(), compare=False)
+    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}

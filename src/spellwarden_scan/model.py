@@ -461,15 +461,9 @@ class McpScanResult(_Model):
     tasks_supported: bool = False
     issuer_problem: bool = False
     org_rules_incomplete: tuple[str, ...] = ()  # as on `SkillScanResult`
-    # Since 1.46.0: how many findings SW-MCP-011 left out because it reports at most three in the input schema of one tool. They
-    # are not in `truncated`, which counts what the caps of a scan left out. Left out of `to_dict` when 0.
-    schema_findings_left_out: int = 0
 
     def to_dict(self) -> dict:
-        data = _without_empty_incomplete(_Model.to_dict(self))
-        if not data["schema_findings_left_out"]:
-            del data["schema_findings_left_out"]
-        return data
+        return _without_empty_incomplete(_Model.to_dict(self))
 
 
 @dataclass(frozen=True, slots=True)

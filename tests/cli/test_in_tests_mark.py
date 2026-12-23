@@ -68,9 +68,9 @@ def test_b1_the_exit_code_counts_the_marked_findings_alone(tmp_path, make_repo, 
 
 def test_b5_mark_in_tests_never_marks_a_url_or_a_tool_location_and_changes_nothing_else():
     rows = [row("https://host/tests/mcp"), row("tool:tests/x"), row("skills/a/install.sh"), row("tests/skills/b/install.sh"),
-            row("pkg/test_helper.py")]
+            row("pkg/test_helper.py"), row("tool_schema:run#/properties/tests/description"), row("tool_schema:tests/x#/title")]
     marked = mark_in_tests(rows)
-    assert [r.in_tests for r in marked] == [False, False, False, True, True]
+    assert [r.in_tests for r in marked] == [False, False, False, True, True, False, False]
     for before, after in zip(rows, marked, strict=True):
         assert after.finding is before.finding and finding_order(after) == finding_order(before)
         assert (after.item, after.suppressed, after.baseline, after.preset_from) == (before.item, before.suppressed, before.baseline,

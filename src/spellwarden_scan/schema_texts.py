@@ -7,16 +7,16 @@ server, each with its path; `schema_location` writes a path into the location of
 A server chose the schema. 16 KiB can nest 8,000 levels, so nothing here calls itself, and a `SchemaText` builds its path only
 when asked: a path for every text would cost the depth once for each of them. A member name can hold a credential or a control
 character, so a place is masked and cleaned before anybody sees it. The location is part of a finding's fingerprint: a change to
-how it is written moves the fingerprints that baselines hold."""
+how it is written, to `evidence.mask_member` or to `normalise.SHOWS_NOTHING` moves the fingerprints that baselines hold."""
 from __future__ import annotations
 
 import hashlib
-import unicodedata
-from collections.abc import Callable, Iterator
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
-from spellwarden_scan.evidence import mask_credentials, mask_location
-from spellwarden_scan.normalise import visible
+from spellwarden_scan.evidence import mask_member
+from spellwarden_scan.normalise import SHOWS_NOTHING
 
 LOCATION_MAX = 1000  # characters of a location
 HASH_DIGITS = 12
@@ -26,7 +26,8 @@ Path = tuple[str | int, ...]  # a member's name as text, the number of an array'
 _CUT = "..."
 _BETWEEN = " > "  # between two names of a shown place
 _REPLACED = "\ufffd"
-_REPLACED_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})
+_NOT_SHOWN = re.compile(f"{SHOWS_NOTHING.pattern}|[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff]")
+_HASHED = re.compile(re.escape(_CUT) + f"[0-9a-f]{{{HASH_DIGITS}}}")
 
 
 class _Place:
@@ -54,6 +55,25 @@ class SchemaText:
             steps.append(place.step)
             place = place.parent
         return tuple(reversed(steps))
+
+    def is_choice(self) -> bool:
+        """Whether the text is a value of an `enum`, or a `const`, which is an `enum` of one value. It builds no path."""
+        place = self._place
+        if self.name or place is None:
+            return False
+        return place.step == "const" or self._item_of("enum")
+
+    def can_repeat(self) -> bool:
+        """Whether the text stands where a schema names one of its members or choices again: in `required`, as a `default` or in
+        `examples`. It builds no path."""
+        place = self._place
+        if self.name or place is None:
+            return False
+        return place.step == "default" or self._item_of("required") or self._item_of("examples")
+
+    def _item_of(self, key: str) -> bool:
+        place = self._place
+        return place is not None and isinstance(place.step, int) and place.parent is not None and place.parent.step == key
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, SchemaText):
@@ -106,21 +126,21 @@ def pointer(path: Path) -> str:
 
 
 def cleaned(text: str) -> str:
-    """`text` with U+FFFD for every character `visible` removes, every control character, every line or paragraph separator and
-    every surrogate, so that it can neither hide a character, start a line nor turn the text around it."""
-    replaced = {ord(char): _REPLACED for char in set(text)
-                if not visible(char) or unicodedata.category(char) in _REPLACED_CATEGORIES}
-    return text.translate(replaced) if replaced else text
+    """`text` with U+FFFD for every character that shows nothing, every control character, every line or paragraph separator and
+    every surrogate, so that it can neither hide a character, start a line nor turn the text around it. Every Python gives
+    the same."""
+    return _NOT_SHOWN.sub(_REPLACED, text)
 
 
-def shown_name(name: str, mask: Callable[[str], str]) -> str:
-    """`name` as a report may show it: masked, then cleaned. A character that shows nothing can break a credential up, and then a
-    mask finds only a part of it. So the name is masked without such characters too, and the form that shows less is given."""
-    shown = cleaned(mask(name))
+def shown_name(name: str) -> str:
+    """The name of a tool or a member as a report may show it: masked (`evidence.mask_member`), then cleaned. A character that
+    shows nothing can break a credential up, and then a mask finds only a part of it. So the name is masked without such
+    characters too, and the form that shows less is given."""
+    shown = cleaned(mask_member(name))
     whole = cleaned(name).replace(_REPLACED, "")
     if whole == name:
         return shown
-    joined = mask(whole)
+    joined = mask_member(whole)
     return joined if _letters_shown(joined) < _letters_shown(shown) else shown
 
 
@@ -128,29 +148,36 @@ def _letters_shown(text: str) -> int:
     return len(text) - text.count(_REPLACED) - text.count("*")
 
 
-def _shown_step(step: str | int, mask: Callable[[str], str]) -> str:
+def _shown_step(step: str | int) -> str:
     """Each name of a place is masked by itself: the mask for a run of letters and digits would take a whole pointer for one
     credential."""
-    return str(step) if isinstance(step, int) else shown_name(step, mask)
+    return str(step) if isinstance(step, int) else shown_name(step)
+
+
+def _tool_part(name: str) -> str:
+    """`tool_schema:<name>#`. A `#` in the name is written `%23` and a `%` `%25`, so the first `#` of a location ends the name."""
+    return f"tool_schema:{name.replace('%', '%25').replace('#', '%23')}#"
 
 
 def schema_location(tool: str, path: Path) -> str:
-    """`tool:<tool>#schema:<pointer>`, the location of a finding: the tool's name as `tool:<name>` writes it, the names of the
-    path masked, cleaned and then escaped. One over `LOCATION_MAX` is cut to it. One that was cut, or that shows a name
-    otherwise than the server wrote it, ends with `...` and a hash of the location as written, so two places stay two."""
-    start = f"tool:{tool}#schema:"
-    parts, length, as_written = [start], len(start), True
+    """`tool_schema:<tool>#<pointer>`, the location of a finding, a form no other place has: the tool's name and the names of the
+    path masked and cleaned, then escaped. One over `LOCATION_MAX` is cut to it. One that was cut, or that shows a name otherwise
+    than the server wrote it, ends with `...` and a hash of the location as written, and so does one that ends that way as
+    written. So two places differ, unless what both show and the digits of both hashes are the same."""
+    shown_tool = shown_name(tool)
+    parts, as_written = [_tool_part(shown_tool)], shown_tool == tool
+    length = len(parts[0])
     for step in path:
-        shown = _shown_step(step, mask_location)
+        if length > LOCATION_MAX:  # it will be cut before this name: masking it would change nothing
+            break
+        shown = _shown_step(step)
         as_written = as_written and shown == str(step)
         parts.append(f"/{_escaped(shown)}")
         length += len(parts[-1])
-        if length > LOCATION_MAX:  # it will be cut before the next name: masking that one would change nothing
-            break
     location = "".join(parts)
-    if length <= LOCATION_MAX and as_written:
+    if length <= LOCATION_MAX and as_written and _HASHED.fullmatch(location, max(0, length - len(_CUT) - HASH_DIGITS)) is None:
         return location
-    digits = hashlib.sha256((start + pointer(path)).encode("utf-8", "surrogatepass")).hexdigest()[:HASH_DIGITS]
+    digits = hashlib.sha256((_tool_part(tool) + pointer(path)).encode("utf-8", "surrogatepass")).hexdigest()[:HASH_DIGITS]
     return location[:LOCATION_MAX - len(_CUT) - HASH_DIGITS] + _CUT + digits
 
 
@@ -160,7 +187,7 @@ def shown_place(path: Path, limit: int) -> str:
     names: list[str] = []
     length = -len(_BETWEEN)
     for step in reversed(path):
-        names.append(_shown_step(step, mask_credentials))
+        names.append(_shown_step(step))
         length += len(_BETWEEN) + len(names[-1])
         if length > limit:  # the names before this one are cut off
             break

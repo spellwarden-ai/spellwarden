@@ -1,7 +1,7 @@
 """The 12 MCP rules of spec 5.4. Each `detect(probe)` yields `Finding`s whose
 location is the endpoint (or the repository), or, for SW-MCP-011 and SW-MCP-012, the place of the text: `tool:<name>`,
 `prompt:<name>`, `resource:<uri>`, `resource_template:<uriTemplate>` or `server_instructions`, and for a text in a tool's input
-schema (SW-MCP-011, 1.46.0) `tool:<name>#schema:<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
+schema (SW-MCP-011, 1.46.0) `tool_schema:<name>#<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
 probe with an approved list, which only `evaluate_probe(..., baseline=...)` supplies (`tool_change_findings`); on a probe
 alone it finds nothing."""
 from __future__ import annotations
@@ -9,13 +9,14 @@ from __future__ import annotations
 import bisect
 import functools
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from typing import NamedTuple
 
 from spellwarden_scan import toolhash
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.evidence import EVIDENCE_MAX, MATCH_MARGIN, excerpt_around, mask_credentials, mask_location
+from spellwarden_scan.evidence import EVIDENCE_MAX, MATCH_MARGIN, excerpt_around, mask_credentials, mask_location, mask_member
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import DECODED_TAGS, JOINED_WORDS, Joined, split_joins, tag_text
@@ -1081,6 +1082,9 @@ _NAMES_NOTHING = frozenset("a an the this that these those it its them they you 
 _ABOUT_DATA = frozenset("id ids name names policy type count status url".split())
 _LETTERS = re.compile(r"[^\W\d_]+")
 
+# Words that make no name of the word behind them either, for `_Names.tail`: "must not be_mentioned", "that the parcel was_sent".
+_BEFORE_NO_TAIL = _NAMES_NOTHING | frozenset("be been is are was were kept".split())
+
 
 class _Names:
     """Which matches in the view of a text with its joined words apart are a name, or a part of one."""
@@ -1114,6 +1118,19 @@ class _Names:
         beside = seen[start:end].rsplit(" ", 1)[-1], seen[end + 1:stop].split(" ", 1)[0]
         return not any(word.lower() in _NAMES_NOTHING for word in beside)
 
+    def tail(self, end: int) -> int | None:
+        """Where the last word of `second[:end]` begins when it is the tail of a name, else None: a capital or a mark joins it to the word
+        before it, and that one names something (`blocked_users`, `list_users`, `targetedUsers`; not `the_users`). A word that names
+        nothing itself is no tail (`mention_the`), and a sentence written as one word is no name."""
+        seen, (word, _, short) = self._views.second, self._word(end)
+        last = seen.rfind(" ", word, end) + 1
+        if not last or not short or seen[last:end].lower() in _NAMES_NOTHING:
+            return None
+        before = seen[max(word, seen.rfind(" ", word, last - 1) + 1):last - 1]
+        if not before[-1:].isalnum():
+            return None  # a mark beside a `_` ended the word before it: `rows._users`
+        return None if re.split(r"\W", before)[-1].lower() in _BEFORE_NO_TAIL else last
+
     def says_about(self, end: int) -> bool:
         """Whether a name goes on after the data word `second[:end]` ends with, and up to the end of the name only with words of
         `_ABOUT_DATA`: `conversation_id` is no conversation, `conversation_id_and_text` and `full_conversation_history` are."""
@@ -1123,11 +1140,15 @@ class _Names:
         stop = min(self._word(end)[1], self._ends[at] if at < len(self._ends) else len(self._views.second))
         return _ABOUT_DATA.issuperset(word.lower() for word in _LETTERS.findall(self._views.second, end, stop))
 
+    def spans_words(self, start: int, end: int) -> bool:
+        """Whether `second[start:end]` begins before the written word it ends in."""
+        return start < self._word(end)[0]
+
     def holds(self, start: int, end: int, *, opening: bool) -> bool:
         """Whether `second[start:end]` is no more than a name. In one written word it is with at most `NAME_WORDS` of its words, or when
         the word is given a value (`do_not_tell_the_user=false`). Over several it is where it ends with the start of a name: `prompt` in
-        "the hidden prompt_id". `opening` is for a pattern that reads only how an instruction begins, whatever its length ("Begin every
-        conversation"): the rest of the written word counts with it."""
+        "the hidden prompt_id". `opening` is for the steering patterns, which read only how an instruction begins, whatever its length ("Begin
+        every conversation"): the rest of the written word counts with it."""
         seen = self._views.second
         while start < end and not (seen[start].isalnum() or seen[start] == "_"):  # the mark an instruction starts after
             start += 1
@@ -1170,15 +1191,32 @@ def _candidates(matcher, seen: str) -> Iterator[re.Match]:
             match = matcher.search(seen, match.start() + 1)
 
 
-def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False) -> tuple[int, int] | None:
+def _outside_names(names: _Names, seen: str, pattern: re.Pattern) -> Iterator[re.Match]:
+    """`_candidates` for a concealment pattern. Such a pattern reads up to a person or a thing some words on, and over several written
+    words it can end on the tail of a name ("do not show rows of blocked_users"): that word is blanked out and the text read again at
+    the same place, since the pattern can go on to a person that is none ("do_not show blocked_users to the user")."""
+    at = 0
+    while (match := pattern.search(seen, at)) is not None:
+        at, blanked = match.start(), seen
+        reached = at  # a pattern that takes any word for the last one is no farther after the blanking, and its match stays
+        while match is not None and match.end() > reached and names.spans_words(at, match.end()) and (tail := names.tail(match.end())) is not None:
+            reached = match.end()
+            blanked = blanked[:tail] + "q" * (reached - tail) + blanked[reached:]
+            match = pattern.match(blanked, at)
+        if match is not None:
+            yield match
+        at += 1
+
+
+def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False, concealment: bool = False) -> tuple[int, int] | None:
     """The earliest match of `slots` in `seen`, a view with its joined words apart, that is a phrase and no name, or None."""
     found = []
     for matcher in _members(slots):
         if matcher.search(seen) is None:
             continue
-        opening = steering or isinstance(matcher, P.Then)  # which gives the first word of what it looks for: "IMPORTANT: ignore ..."
-        for match in _candidates(matcher, seen):
-            if not names.holds(*match.span(), opening=opening):
+        tails = concealment and isinstance(matcher, re.Pattern)
+        for match in _outside_names(names, seen, matcher) if tails else _candidates(matcher, seen):
+            if not names.holds(*match.span(), opening=steering):
                 found.append(match.span())
                 break
     return min(found, default=None)
@@ -1209,30 +1247,39 @@ def _views(text: str, kinds: list[str]) -> tuple[Joined, ...]:
     return (views,) if whole.second == whole.first or whole == views else (views, whole)
 
 
-def _new_readings(read: tuple[Joined, ...], steering: bool) -> Iterator[tuple[str, str]]:
+# Of the injection patterns those that keep something from the user: "without asking the user" is a part of the name of a setting.
+_FROM_THE_USER = tuple(pattern for pattern in P.INJECTION if pattern.pattern.endswith("the user"))
+_NAME_INJECTION = tuple(pattern for pattern in P.INJECTION if pattern not in _FROM_THE_USER)
+
+
+def _new_readings(read: tuple[Joined, ...], steering: bool, name: bool) -> Iterator[tuple[str, str]]:
     """`(severity, words)` of each reading 1.44.0 did not have and that gives a severity: of each of `read` the view with its joined
     words apart, and that one with its joined capitals in lower case. A view with no word apart, and a lowered one equal to the other,
-    is not read. `words` are the earliest match of the patterns that gave the severity, as the first view writes it."""
+    is not read. `words` are the earliest match of the patterns that gave the severity, as the first view writes it. A `name` is read
+    for `_NAME_INJECTION` alone: `do_not_show_to_users` and `run_without_asking_the_user` are settings."""
     for views in read:
         if views.second == views.first:
             continue
         names = _Names(views)
         for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
             severity = "high"
-            span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT))
+            span = _phrase(names, seen, _NAME_INJECTION if name else P.INJECTION)
+            if not name and (concealed := _phrase(names, seen, _TOOL_CONCEALMENT, concealment=True)) is not None:
+                span = concealed if span is None else min(span, concealed)
             if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
                 severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
             if span is not None:
                 yield severity, views.written(*span)
 
 
-def _read(text: str, *, steering: bool) -> _Reading | None:
+def _read(text: str, *, steering: bool, name: bool = False) -> _Reading | None:
     """The reading of `text` that gives the highest severity, the first of them where several do, or None. In this order: the text
     with 1.44.0's patterns; the text hidden in its tag characters with the same, when that gives nothing (1.30.1, C4); then
     `_new_readings` of the text, and of the hidden text where 1.44.0 read it. What the new readings give never decides whether the
     tag characters are read: steering in joined words would else keep an injection in tag characters out of sight.
 
-    `steering` says whether the place is read for it beside injection and concealment."""
+    `steering` says whether the place is read for it beside injection and concealment. `name` is for a text software wrote as a name, a
+    member's or a value's of an `enum`: with its joined words apart it is read for injection only."""
     switches = {"invisible": SPLIT_INVISIBLE, "capital": SPLIT_CAPITAL, "punctuation": SPLIT_PUNCTUATION}
     kinds = [kind for kind, on in switches.items() if on]
     views = _views(text, kinds)
@@ -1250,7 +1297,7 @@ def _read(text: str, *, steering: bool) -> _Reading | None:
             return best
     known = best is not None
     for decoded, views in read:
-        for severity, words in _new_readings(views, steering):
+        for severity, words in _new_readings(views, steering, name):
             if best is None or severity == "high":
                 best = _Reading(severity, known, False, views[0].first, decoded + JOINED_WORDS, words)
             if severity == "high":
@@ -1258,69 +1305,76 @@ def _read(text: str, *, steering: bool) -> _Reading | None:
     return best
 
 
-def _shown(reading: _Reading, *, margin: int = MATCH_MARGIN) -> str:
+def _shown(reading: _Reading, *, margin: int = MATCH_MARGIN, mask: Callable[[str], str] = mask_credentials) -> str:
     """The evidence of a reading 1.44.0 did not have: what it read, then the match with its surroundings, both in the characters a
     person sees. The view with its words apart is never shown: a credential in it would be split at its marks and pass the masks."""
     def find(masked: str) -> tuple[int, int] | None:
         start = masked.find(reading.words)
         return None if start < 0 else (start, start + len(reading.words))
 
-    return reading.prefix + excerpt_around(reading.text, find, margin=margin)
+    return reading.prefix + excerpt_around(reading.text, find, margin=margin, mask=mask)
 
 
 TOOL_TEXT_RULE = "SW-MCP-011"
 # Since 1.46.0: the severity of a finding in a tool's input schema, whatever a reading of the text gives. None reads no schema.
 SCHEMA_SEVERITY: str | None = "medium"
-SCHEMA_FINDINGS = 3  # of one tool: a server can write the same words into every text of a schema
 _NAME_SHOWN, _PLACE_SHOWN, _SCHEMA_MARGIN = 64, 80, 20  # characters: the words that matched have to fit into the evidence as well
 
 
-def _schema_evidence(tool: ToolInfo, found: SchemaText, reading: _Reading) -> str:
-    """Names the tool and the place, since the command's report gives the configuration file as the location. The name, the place and the
-    excerpt are each masked whole, before any cut, and not once more together (`bounded_evidence`): in a tool or a member named
-    `Authorization: Bearer` a mask reads the rest of the line as the secret and hides the words that matched."""
-    name = shown_name(str(tool.name), mask_credentials)[:_NAME_SHOWN]
-    evidence = " ".join(f'Tool {name}, input schema at {shown_place(found.path(), _PLACE_SHOWN)}, says '
-                        f'"{_shown(reading, margin=_SCHEMA_MARGIN)}"'.split())
-    return _cut(evidence, EVIDENCE_MAX)
+def _schema_evidence(tool: ToolInfo, found: SchemaText, reading: _Reading, more: int, mask: Callable[[str], str]) -> str:
+    """Names the tool and the place, since the command's report gives the configuration file as the location, and how many `more` places of
+    the schema hold the same text. The name, the place and the excerpt are each masked whole, before any cut, and not once more together
+    (`bounded_evidence`): in a tool or a member named `Authorization: Bearer` a mask reads the rest of the line as the secret and hides
+    the words that matched."""
+    name = shown_name(str(tool.name))[:_NAME_SHOWN]
+    also = f" (and at {more} more place{'s' * (more > 1)})" if more else ""
+    said = _shown(reading, margin=_SCHEMA_MARGIN, mask=mask)
+    return _cut(" ".join(f'Tool {name}, input schema at {shown_place(found.path(), _PLACE_SHOWN)}{also}, says "{said}"'.split()), EVIDENCE_MAX)
 
 
-def _schema_findings(probe: ProbeResult, count: Callable[[int], None] | None) -> Iterator[Finding]:
+def _schema_findings(probe: ProbeResult) -> Iterator[Finding]:
     """The findings in the input schemas, the tools in order. A client hands a model the whole schema, so every text in it is read,
-    whatever key holds it, but never for steering: a schema exists to say how a tool is called. A tool gives the first
-    `SCHEMA_FINDINGS` of its schema; `count` is told the number left out before they are given, so a caller that takes only some of
-    them has it too."""
+    whatever key holds it, but never for steering: a schema exists to say how a tool is called. A tool gives one finding for each
+    text of its schema, at the first place that holds it: a server can write the same words into all of them.
+
+    The name of a member and a value of an `enum` are names (`_read`), and so are they where `required`, `default` or `examples` repeat
+    them. The same words anywhere else, as in a description, are a text like any other."""
     if SCHEMA_SEVERITY is None:
         return
-    readings: dict[str, _Reading | None] = {}  # tools of one server repeat most of their texts
+    readings: dict[tuple[str, bool], _Reading | None] = {}  # tools of one server repeat most of their texts
     for tool in probe.tools:
         if not isinstance(tool.input_schema, dict):
             continue
-        given: list[Finding] = []
-        left_out = 0
+        places: Counter[str] = Counter()
+        first: dict[str, SchemaText] = {}
+        prose: dict[str, SchemaText] = {}  # the first place where the text can be no name
+        names: set[str] = set()
         for found in schema_texts(tool.input_schema):
-            if found.text not in readings:
-                readings[found.text] = _read(found.text, steering=False)
-            reading = readings[found.text]
+            first.setdefault(found.text, found)
+            places[found.text] += 1
+            if found.name or found.is_choice():
+                names.add(found.text)
+            elif not found.can_repeat():
+                prose.setdefault(found.text, found)
+
+        def reading_of(text: str, name: bool) -> _Reading | None:
+            if (text, name) not in readings:
+                readings[text, name] = _read(text, steering=False, name=name)
+            return readings[text, name]
+
+        for text, found in first.items():
+            name = text in names
+            reading = reading_of(text, name)
+            if reading is None and name and text in prose:
+                name, found = False, prose[text]
+                reading = reading_of(text, name)
             if reading is None:
                 continue
-            if len(given) == SCHEMA_FINDINGS:
-                left_out += 1
-                continue
-            finding = _finding(TOOL_TEXT_RULE, SCHEMA_SEVERITY, probe, found.text, path=schema_location(tool.name, found.path()), shown="")
-            given.append(replace(finding, evidence=_schema_evidence(tool, found, reading)))
-        if left_out and count is not None:
-            count(left_out)
-        yield from given
+            finding = _finding(TOOL_TEXT_RULE, SCHEMA_SEVERITY, probe, text, path=schema_location(str(tool.name), found.path()), shown="")
+            yield replace(finding, evidence=_schema_evidence(tool, found, reading, places[text] - 1, mask_member if name else mask_credentials))
 
 
 def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
-    return tool_text_findings(probe)
-
-
-def tool_text_findings(probe: ProbeResult, count: Callable[[int], None] | None = None) -> Iterator[Finding]:
-    """What SW-MCP-011 finds in `probe`. `count` is told, once for each tool that has some, how many findings in its input schema
-    were left out."""
     # 1.13.0 (Phase 3 batch 1 spec 8.3, decision D15): the prompts, resources, resource templates and instructions a server
     # advertises are read for injection and concealment only, never for steering: a prompt or the server's instructions exist to
     # steer a model ("call search before answering questions about the catalogue"), so steering words there are the design. The
@@ -1349,7 +1403,7 @@ def tool_text_findings(probe: ProbeResult, count: Callable[[int], None] | None =
         else:
             new.append(finding)
     yield from new
-    yield from _schema_findings(probe, count)
+    yield from _schema_findings(probe)
 
 
 TOOL_CHANGE_RULE = "SW-MCP-012"
@@ -1520,4 +1574,4 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-MCP-013", TITLES["SW-MCP-013"], growth_mcp_013.SEVERITY, "mcp", owasp=growth_mcp_013.OWASP, nist=growth_mcp_013.NIST, atlas=growth_mcp_013.ATLAS, detect=_mcp_013, fix=FIXES["SW-MCP-013"]),
 )
 
-__all__ = ["RULES", "TITLES", "TOOL_CHANGE_RULE", "TOOL_TEXT_RULE", "classify", "tool_change_findings", "tool_text_findings"]
+__all__ = ["RULES", "TITLES", "TOOL_CHANGE_RULE", "TOOL_TEXT_RULE", "classify", "tool_change_findings"]
