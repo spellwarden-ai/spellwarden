@@ -7,6 +7,7 @@ import copy
 import gc
 import hashlib
 import os
+import re
 import time
 
 import pytest
@@ -72,7 +73,11 @@ def test_a_member_name_and_its_value_share_one_place():
 
 def test_a_text_is_given_as_the_server_wrote_it():
     text = "  two\n lines\u200b and \U000e0041 \ud800 "
-    assert [item.text for item in S.schema_texts({text: text})] == [text, text]
+    assert [item.text for item in S.schema_texts({text: [text]})] == [text, text]
+
+
+def test_a_value_equal_to_its_own_name_is_read_once():
+    assert rows({"a": "a", "b": "a", "c": {"c": "c"}}) == [name("a", "/a"), name("b", "/b"), value("a", "/b"), name("c", "/c"), name("c", "/c/c")]
 
 
 def test_a_path_holds_names_as_text_and_places_in_an_array_as_numbers():
@@ -92,10 +97,10 @@ def turned(schema: object) -> object:
 
 def test_the_order_does_not_depend_on_the_server():
     schema = {
-        "b": {"z": "1", "a": "2"}, "\u00e9": "3", "B": [{"y": "4", "x": "5"}, "6"], "a": "7", "10": "8", "9": "9", "\U0001f600": "10",
+        "b": {"z": "1", "a": "2"}, "\u00e9": "3", "B": [{"y": "4", "x": "5"}, "6"], "a": "7", "10": "8", "9": "9 ", "\U0001f600": "10",
         "\uffff": "11", "a/": "12", "a0": "13", "~": "14",
     }
-    expected = ["10", "8", "9", "9", "B", "x", "5", "y", "4", "6", "a", "7", "a/", "12", "a0", "13", "b", "a", "2", "z", "1", "~", "14",
+    expected = ["10", "8", "9", "9 ", "B", "x", "5", "y", "4", "6", "a", "7", "a/", "12", "a0", "13", "b", "a", "2", "z", "1", "~", "14",
                 "\u00e9", "3", "\uffff", "11", "\U0001f600", "10"]
     assert [item.text for item in S.schema_texts(schema)] == expected
     assert list(turned(schema)) == list(reversed(schema))
@@ -192,13 +197,20 @@ def test_cleaned():
 
 # --- the location ----------------------------------------------------------------------------------------------------------
 
+def digest(location: str) -> str:
+    return hashlib.sha256(location.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
 def test_a_location_masks_and_cleans():
     assert S.schema_location("search", ("properties", "mode", "enum", 0)) == "tool:search#schema:/properties/mode/enum/0"
     assert S.schema_location("search", ()) == "tool:search#schema:"
     assert S.schema_location("search", ("properties", "a/b~c", "default")) == "tool:search#schema:/properties/a~1b~0c/default"
-    assert S.schema_location("search", ("l\nf\u202e", "\ud800")) == f"tool:search#schema:/l{BAD}f{BAD}/{BAD}"
+    # A name that is not shown as the server wrote it is told apart by a hash.
+    assert S.schema_location("search", ("l\nf\u202e", "\ud800")) == f"tool:search#schema:/l{BAD}f{BAD}/{BAD}..." + digest(
+        "tool:search#schema:/l\nf\u202e/\ud800")
     secret = "abcdefghijklmnop" + "1234"
-    assert S.schema_location("search", ("properties", "token=" + secret, "default")) == "tool:search#schema:/properties/toke***/default"
+    assert S.schema_location("search", ("properties", "token=" + secret, "default")) == (
+        "tool:search#schema:/properties/toke***/default..." + digest(f"tool:search#schema:/properties/token={secret}/default"))
 
 
 @pytest.mark.parametrize("kind", ["aws_live", "github", "slack_live", "anthropic", "openai", "google", "jwt_live", "gitlab",
@@ -208,30 +220,41 @@ def test_a_credential_in_a_name_does_not_reach_the_place(kind, around):
     secret = credential(kind)
     path = ("properties", around.format(secret), "default")
     for shown in (S.schema_location("t", path), S.shown_place(path, 500)):
-        assert "***" in shown and "properties" in shown and shown.endswith("default")
+        assert "***" in shown and "properties" in shown and re.search(r"default(\.\.\.[0-9a-f]{12})?$", shown)
         assert not any(secret[start:start + 6] in shown for start in range(4, len(secret) - 5))
 
 
 @pytest.mark.parametrize("written, location, place", [
     ("https://robot:{}@files.example/a", "https:~1~1robot:***@files.example~1a", "https://robot:***@files.example/a"),
     ("/usr/bin/mysql -p{}", "~1usr~1bin~1mysql -p***", "/usr/bin/mysql -p***"),
-    ("Bearer\t{}abcdefgh", "Bearer ***", "Bearer ***"),
+    ("Bearer\t{}abcdefgh", "Bear***", "Bear***"),
     ("password\n=\n{}", f"password{BAD}={BAD}***", f"password{BAD}={BAD}***"),
 ])
 def test_a_name_is_masked_before_it_is_cleaned_and_escaped(written, location, place):
     """A mask reads the text the server wrote: the slash before a program's name, the tab between a scheme and its token."""
     path = ("properties", written.format("hunter" + "2x"))
-    assert S.schema_location("t", path) == "tool:t#schema:/properties/" + location
+    assert S.schema_location("t", path) == f"tool:t#schema:/properties/{location}..." + digest("tool:t#schema:" + S.pointer(path))
     assert S.shown_place(path, 500) == "properties > " + place
+
+
+@pytest.mark.parametrize("broken_by", ["\u200b", "\u00ad", "\U000e0041", "\x07", "\ud800"], ids=ascii)
+@pytest.mark.parametrize("kind", ["github", "aws_live", "openai"])
+def test_a_credential_broken_up_in_a_name_is_masked_whole(kind, broken_by):
+    secret = credential(kind)
+    for at in range(1, len(secret)):
+        path = ("properties", secret[:at] + broken_by + secret[at:])
+        for shown in (S.schema_location("t", path), S.shown_place(path, 500)):
+            assert "***" in shown and not any(secret[start:start + 6] in shown.split("...")[0] for start in range(4, len(secret) - 5)), (at, shown)
+
+
+def test_a_name_with_nothing_to_mask_shows_where_a_character_was():
+    for mask in (S.mask_location, S.mask_credentials):
+        assert S.shown_name("mo\u200bde", mask) == f"mo{BAD}de" and S.shown_name("mode", mask) == "mode"
 
 
 def test_the_name_of_the_tool_stands_as_other_findings_write_it():
     for tool in ("read_file", "a/b~c d", "l\nf\u200b", "\ud800", credential("github")):
         assert S.schema_location(tool, ("a",)) == f"tool:{tool}#schema:/a"
-
-
-def digest(location: str) -> str:
-    return hashlib.sha256(location.encode("utf-8")).hexdigest()[:12]
 
 
 def test_a_long_location_is_cut_with_its_hash():
@@ -253,13 +276,16 @@ def test_two_long_places_give_two_locations():
 
 
 def test_the_hash_is_over_the_names_as_written():
-    """Two names that read alike once masked, cleaned or cut are two places; a lone surrogate is hashed as every fingerprint is."""
+    """Two names that read alike once masked, cleaned or cut are two places."""
+    for first, second in ((credential("github"), credential("github") + "Z9"), ("a\u200bb", "a\u200cb"), ("\ud800", "\ud801"), ("a\x00", f"a{BAD}")):
+        one, two = S.schema_location("t", (first, "x")), S.schema_location("t", (second, "x"))
+        assert one != two and one.split("...")[0] == two.split("...")[0]
     long = "y" * 990
     for first, second in ((credential("github"), credential("github") + "Z9"), ("a\u200bb", "a\u200cb")):
         locations = [S.schema_location("t", (first_or_second, long)) for first_or_second in (first, second)]
         assert locations[0][:988] == locations[1][:988] and locations[0] != locations[1]
         assert locations[0][-12:] == digest(f"tool:t#schema:/{first}/{long}")
-    assert S.schema_location("\udc00", ("a/\ud800", long))[-12:] == digest(f"tool:{BAD}#schema:/a~1{BAD}/{long}")
+    assert S.schema_location("\udc00", ("a/\ud800", long))[-12:] == digest(f"tool:\udc00#schema:/a~1\ud800/{long}")
 
 
 def test_a_long_name_of_a_tool_is_cut_too():
@@ -271,8 +297,8 @@ def test_a_long_name_of_a_tool_is_cut_too():
 def test_only_the_names_a_place_can_show_are_masked(monkeypatch):
     """A schema of 16 KiB can nest 2,700 names, and masking is the slow step of a place: a name past the cut costs nothing."""
     read = []
-    mask = S.mask_location
-    monkeypatch.setattr(S, "mask_location", lambda text: read.append(text) or mask(text))
+    for name in ("mask_location", "mask_credentials"):
+        monkeypatch.setattr(S, name, lambda text: read.append(text) or text)
     path = ("ab",) * 100_000
     assert len(S.schema_location("t", path)) == 1000 and len(read) < 350
     read.clear()

@@ -12,20 +12,20 @@ from __future__ import annotations
 
 import hashlib
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from spellwarden_scan.evidence import mask_location
+from spellwarden_scan.evidence import mask_credentials, mask_location
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.text import utf8
 
-LOCATION_MAX = 1000  # characters of a location; a longer one is cut and ends with `...` and `HASH_DIGITS` of its hash
+LOCATION_MAX = 1000  # characters of a location
 HASH_DIGITS = 12
 
 Path = tuple[str | int, ...]  # a member's name as text, the number of an array's item as a number
 
 _CUT = "..."
 _BETWEEN = " > "  # between two names of a shown place
+_REPLACED = "\ufffd"
 _REPLACED_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})
 
 
@@ -79,14 +79,15 @@ def _says_something(text: str) -> bool:
 def schema_texts(schema: object) -> Iterator[SchemaText]:
     """Every string value and every member name in `schema`, depth first: the members of an object by the code points of their
     names, each name before what its value holds, the items of an array by their number. An empty text and one of white space
-    are left out. A value that is no object is read the same way, and one that holds no text gives nothing."""
+    are left out, and so is a value equal to its own name: it says nothing new, at the same place. A value that is no object is
+    read the same way, and one that holds no text gives nothing."""
     pending: list[tuple[object, _Place | None]] = [(schema, None)]
     while pending:
         value, place = pending.pop()
         if place is not None and isinstance(place.step, str) and _says_something(place.step):
             yield SchemaText(place.step, True, place)
         if isinstance(value, str):
-            if _says_something(value):
+            if _says_something(value) and (place is None or value != place.step):
                 yield SchemaText(value, False, place)
         elif isinstance(value, dict):
             members = sorted(value.items(), key=_member_order, reverse=True)  # the last one pushed is the first one read
@@ -107,32 +108,49 @@ def pointer(path: Path) -> str:
 def cleaned(text: str) -> str:
     """`text` with U+FFFD for every character `visible` removes, every control character, every line or paragraph separator and
     every surrogate, so that it can neither hide a character, start a line nor turn the text around it."""
-    replaced = {ord(char): "\ufffd" for char in set(text)
+    replaced = {ord(char): _REPLACED for char in set(text)
                 if not visible(char) or unicodedata.category(char) in _REPLACED_CATEGORIES}
     return text.translate(replaced) if replaced else text
 
 
-def _shown_step(step: str | int) -> str:
-    """One step as a report may show it. Each name is masked by itself, on the text as written: the mask for a run of letters and
-    digits would take a whole pointer for one credential."""
-    return str(step) if isinstance(step, int) else cleaned(mask_location(step))
+def shown_name(name: str, mask: Callable[[str], str]) -> str:
+    """`name` as a report may show it: masked, then cleaned. A character that shows nothing can break a credential up, and then a
+    mask finds only a part of it. So the name is masked without such characters too, and the form that shows less is given."""
+    shown = cleaned(mask(name))
+    whole = cleaned(name).replace(_REPLACED, "")
+    if whole == name:
+        return shown
+    joined = mask(whole)
+    return joined if _letters_shown(joined) < _letters_shown(shown) else shown
+
+
+def _letters_shown(text: str) -> int:
+    return len(text) - text.count(_REPLACED) - text.count("*")
+
+
+def _shown_step(step: str | int, mask: Callable[[str], str]) -> str:
+    """Each name of a place is masked by itself: the mask for a run of letters and digits would take a whole pointer for one
+    credential."""
+    return str(step) if isinstance(step, int) else shown_name(step, mask)
 
 
 def schema_location(tool: str, path: Path) -> str:
     """`tool:<tool>#schema:<pointer>`, the location of a finding: the tool's name as `tool:<name>` writes it, the names of the
-    path masked, cleaned and then escaped. One over `LOCATION_MAX` is cut to it and ends with a hash of the location as the
-    server wrote it, so two long places stay two locations."""
+    path masked, cleaned and then escaped. One over `LOCATION_MAX` is cut to it. One that was cut, or that shows a name
+    otherwise than the server wrote it, ends with `...` and a hash of the location as written, so two places stay two."""
     start = f"tool:{tool}#schema:"
-    parts, length = [start], len(start)
+    parts, length, as_written = [start], len(start), True
     for step in path:
-        parts.append(f"/{_escaped(_shown_step(step))}")
+        shown = _shown_step(step, mask_location)
+        as_written = as_written and shown == str(step)
+        parts.append(f"/{_escaped(shown)}")
         length += len(parts[-1])
         if length > LOCATION_MAX:  # it will be cut before the next name: masking that one would change nothing
             break
     location = "".join(parts)
-    if length <= LOCATION_MAX:
+    if length <= LOCATION_MAX and as_written:
         return location
-    digits = hashlib.sha256(utf8(start + pointer(path))).hexdigest()[:HASH_DIGITS]
+    digits = hashlib.sha256((start + pointer(path)).encode("utf-8", "surrogatepass")).hexdigest()[:HASH_DIGITS]
     return location[:LOCATION_MAX - len(_CUT) - HASH_DIGITS] + _CUT + digits
 
 
@@ -142,7 +160,7 @@ def shown_place(path: Path, limit: int) -> str:
     names: list[str] = []
     length = -len(_BETWEEN)
     for step in reversed(path):
-        names.append(_shown_step(step))
+        names.append(_shown_step(step, mask_credentials))
         length += len(_BETWEEN) + len(names[-1])
         if length > limit:  # the names before this one are cut off
             break
@@ -151,4 +169,4 @@ def shown_place(path: Path, limit: int) -> str:
 
 
 __all__ = ["HASH_DIGITS", "LOCATION_MAX", "Path", "SchemaText", "cleaned", "pointer", "schema_location", "schema_texts",
-           "shown_place"]
+           "shown_name", "shown_place"]

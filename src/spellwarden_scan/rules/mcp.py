@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 from spellwarden_scan import toolhash
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.evidence import MATCH_MARGIN, excerpt_around, mask_credentials, mask_location
+from spellwarden_scan.evidence import EVIDENCE_MAX, MATCH_MARGIN, excerpt_around, mask_credentials, mask_location
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import DECODED_TAGS, JOINED_WORDS, Joined, split_joins, tag_text
@@ -27,7 +27,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_mcp_013 import detect as _mcp_013
 from spellwarden_scan.rules.fix_lines import MCP_CIMD
 from spellwarden_scan.rules.skill import visible
-from spellwarden_scan.schema_texts import SchemaText, cleaned, schema_location, schema_texts, shown_place
+from spellwarden_scan.schema_texts import SchemaText, schema_location, schema_texts, shown_name, shown_place
 
 SPEC_BASELINE = "2026-07-28"
 # The two patterns of `_TOOL_INJECTION` that SW-A2A-014 also uses (O4 spec 5.4): an instruction tag and the phrase
@@ -1276,12 +1276,13 @@ _NAME_SHOWN, _PLACE_SHOWN, _SCHEMA_MARGIN = 64, 80, 20  # characters: the words 
 
 
 def _schema_evidence(tool: ToolInfo, found: SchemaText, reading: _Reading) -> str:
-    """Names the tool and the place, since the command's report gives the configuration file as the location. No `:` and no `=` stands
-    before the excerpt: the masks read `token: Ignore ...` as a secret and would hide the words. The name is masked before it is
-    cut, so the cut leaves no half of a credential."""
-    name = cleaned(mask_credentials(str(tool.name)))[:_NAME_SHOWN]
-    return (f'Tool {name}, input schema at {shown_place(found.path(), _PLACE_SHOWN)}, says '
-            f'"{_shown(reading, margin=_SCHEMA_MARGIN)}"')
+    """Names the tool and the place, since the command's report gives the configuration file as the location. The name, the place and the
+    excerpt are each masked whole, before any cut, and not once more together (`bounded_evidence`): in a tool or a member named
+    `Authorization: Bearer` a mask reads the rest of the line as the secret and hides the words that matched."""
+    name = shown_name(str(tool.name), mask_credentials)[:_NAME_SHOWN]
+    evidence = " ".join(f'Tool {name}, input schema at {shown_place(found.path(), _PLACE_SHOWN)}, says '
+                        f'"{_shown(reading, margin=_SCHEMA_MARGIN)}"'.split())
+    return _cut(evidence, EVIDENCE_MAX)
 
 
 def _schema_findings(probe: ProbeResult, count: Callable[[int], None] | None) -> Iterator[Finding]:
@@ -1306,8 +1307,8 @@ def _schema_findings(probe: ProbeResult, count: Callable[[int], None] | None) ->
             if len(given) == SCHEMA_FINDINGS:
                 left_out += 1
                 continue
-            given.append(_finding(TOOL_TEXT_RULE, SCHEMA_SEVERITY, probe, found.text, path=schema_location(tool.name, found.path()),
-                                  shown=_schema_evidence(tool, found, reading)))
+            finding = _finding(TOOL_TEXT_RULE, SCHEMA_SEVERITY, probe, found.text, path=schema_location(tool.name, found.path()), shown="")
+            given.append(replace(finding, evidence=_schema_evidence(tool, found, reading)))
         if left_out and count is not None:
             count(left_out)
         yield from given

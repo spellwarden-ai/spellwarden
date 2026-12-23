@@ -10,7 +10,7 @@ from spellwarden_cli import probe as prober
 from spellwarden_scan import RuleSet
 from spellwarden_scan.normalise import JOINED_WORDS
 from spellwarden_scan.rules import mcp
-from spellwarden_scan.schema_texts import LOCATION_MAX
+from spellwarden_scan.schema_texts import HASH_DIGITS, LOCATION_MAX
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 REASON = "precision measured on a record of its own; a preset does not override it"
@@ -42,7 +42,7 @@ def test_the_readme_says_what_the_rule_reads():
     caps = f"{prober.MAX_SCHEMA_BYTES // 1024} KiB"
     says = {
         "record": (f"over {caps} (`schemas_dropped`)", "(`schemas_unreadable`)", "`tool:<name>#schema:<JSON pointer>`",
-                   f"at most {LOCATION_MAX:,} characters", "`tool_description_matches` does not read schemas"),
+                   f"at most {LOCATION_MAX:,} characters", f"ends with `...` and {HASH_DIGITS} digits of a hash", "`tool_description_matches` does not read schemas"),
         "severity": (f"`{JOINED_WORDS}`", "An invisible character inside a word is also read as if it were not there",
                      "one `_`, `-`, `.`, `/` or `+` stands between two letters",
                      "one `_` stands between a letter and another mark (`rows._Ignore_all`)", "keeps its fingerprint",

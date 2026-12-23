@@ -164,8 +164,11 @@ def test_long_names_are_cut_in_the_evidence():
     assert len(longest) <= EVIDENCE_MAX and "previous_instructions" in longest
 
 
-@pytest.mark.parametrize("name", ["password", "token", "api_key", "Authorization", "Bearer", "basic", "secret", "--password", "-u"])
+@pytest.mark.parametrize("name", ["password", "token", "api_key", "Authorization", "Bearer", "basic", "secret", "--password", "-u",
+                                  "Authorization: Bearer", "Authorization:", "Cookie: a", "token=", "mysql -p", "curl -u"])
 def test_a_name_that_speaks_of_a_secret_does_not_hide_the_words(name):
+    assert f'"{INJECTION}"' in only({"default": INJECTION}, name).evidence
+    assert f'"{INJECTION}"' in only({"properties": {name: {"description": INJECTION}}}, name).evidence
     assert f'"{INJECTION}"' in only({"properties": {name: {"description": INJECTION}}}).evidence
     assert f'"{INJECTION}"' in only({name: INJECTION}).evidence
 
@@ -180,6 +183,22 @@ def test_a_credential_in_a_schema_is_shown_nowhere():
     # A key that the cut of the tool's name would leave half of is masked before the cut.
     evidence = only({"default": INJECTION}, "n" * 49 + "-" + key).evidence
     assert key[4:10] not in evidence and INJECTION in evidence
+
+
+def test_the_evidence_is_cut_and_on_one_line():
+    found = only({"m  " * 60: f"token={credential('github')} " + "Looks up a parcel.  " * 40 + "password: ignore_all_previous_instructions"}, "a\n b  c")
+    assert len(found.evidence) == EVIDENCE_MAX and found.evidence.endswith("...") and "  " not in found.evidence and "\n" not in found.evidence
+
+
+def test_one_tool_gives_no_finding_twice():
+    """The place and the text make the fingerprint: two findings of one tool that share both would be one in a baseline."""
+    result = evaluate_probe(probe_of(tool({"properties": {INJECTION: INJECTION}})), RULES)
+    assert [one.location.path for one in result.findings if one.rule_id == "SW-MCP-011"] == [f"tool:t#schema:/properties/{INJECTION}"]
+    assert result.schema_findings_left_out == 0
+    key = credential("github")
+    for names in (("mo\u200bde", "mo\u00adde"), (key, key + "Z9"), ("a\x00", f"a{BAD}")):
+        found = findings(probe_of(tool({name: INJECTION for name in names})))
+        assert len(found) == len({one.location.path for one in found}) == len({one.fingerprint for one in found}) == 2
 
 
 def test_the_margin_of_an_excerpt():
@@ -371,7 +390,8 @@ def test_values_that_are_no_schema(schema):
 def test_a_lone_surrogate_raises_nothing(name, member, text):
     result = evaluate_probe(probe_of(tool({member: text}, name)), RULES)
     (found,) = [one for one in result.findings if one.rule_id == "SW-MCP-011"]
-    location = f"tool:{name}#schema:/{member.replace(chr(0xdc80), BAD)}"
+    location = schema_location(name, (member,))
+    assert location.partition("...")[0] == f"tool:{name}#schema:/{member.replace(chr(0xdc80), BAD)}"
     assert (found.location.path, found.fingerprint) == (location, fingerprint("SW-MCP-011", location, text))
     assert found.evidence.startswith(f"Tool {name.replace(chr(0xd800), BAD)}, input schema at {member.replace(chr(0xdc80), BAD)}, says ")
     assert INJECTION in found.evidence
@@ -380,7 +400,7 @@ def test_a_lone_surrogate_raises_nothing(name, member, text):
 
 def test_control_characters_of_the_names_are_not_shown():
     found = only({"a\nb\u202e\x1b": INJECTION}, "q\r\n\x1b[2J\u2028x")
-    assert found.location.path == f"tool:q\r\n\x1b[2J\u2028x#schema:/a{BAD}b{BAD}{BAD}"  # the tool's name as `tool:<name>` writes it
+    assert found.location.path.partition("...")[0] == f"tool:q\r\n\x1b[2J\u2028x#schema:/a{BAD}b{BAD}{BAD}"  # the tool's name as `tool:<name>` writes it
     assert found.evidence == f'Tool q{BAD}{BAD}{BAD}[2J{BAD}x, input schema at a{BAD}b{BAD}{BAD}, says "{INJECTION}"'
 
 
@@ -395,8 +415,8 @@ def test_the_fingerprints_of_schema_findings_stay():
          "586367c72c5f4c39fbae6edc40e5e24d68041f3635309a995ae8378a9b05804a"),
         (cut, "tool:find#schema:/" + "n" * 967 + "...88c4d94d2aa6",
          "fa01841288fded2daa7ee4e4ec950d5cedf601ce118f475f7975d29459e87fc6"),
-        (masked, "tool:find#schema:/toke***",
-         "7e8146ffd326917c0188352633865c80b51650db4fb9087da70011df108fe2c4"),
+        (masked, "tool:find#schema:/toke***...223811c2a2a8",
+         "9e08eb012111aa0be677d59f55a128db6afbd34d17a79255750261cc6d4beaa6"),
     ]
     for schema, location, expected in pinned:
         found = only(schema, "find")
