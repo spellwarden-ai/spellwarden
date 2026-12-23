@@ -209,7 +209,7 @@ def test_an_unknown_base_sha_uses_the_defaults(make_repo, run_cli, tmp_path):
     code, report = scan(run_cli, repo, pull_request(tmp_path, "ab" * 20))
     assert code == 1 and rules(report) == ["SW-CFG-001"]
     message = notice(report, "base_unavailable")["message"]
-    assert "abababababab" in message and "fetch-depth: 0" in message
+    assert "abababababab" in message and "fetch-depth: 0" in message and "`git config --global`" in message
 
 
 def test_without_git_the_request_uses_the_defaults(make_repo, run_cli, tmp_path, monkeypatch):
@@ -618,7 +618,9 @@ def evil(tmp_path: Path) -> tuple[Path, Path]:
     {"remote.origin.vcs": "ext", "remote.origin.url": "{program} x", "protocol.ext.allow": "always"},
     {"remote.origin.url": "foo://evil.example/x", "alias.remote-foo": "!{program}"},
     {"remote.origin.url": "foo::x", "alias.remote-foo": "!{program}"},
-], ids=["uploadpack", "ssh", "proxy", "ext", "fsmonitor", "vcs", "an alias for a remote helper", "the same, named in the address"])
+    {"remote.origin.url": "foo::bar", "help.autocorrect": "immediate", "alias.xremote-foo": "!{program}"},
+], ids=["uploadpack", "ssh", "proxy", "ext", "fsmonitor", "vcs", "an alias for a remote helper", "the same, named in the address",
+        "a name git corrects"])
 def test_no_program_the_checkout_names_is_started_to_fetch_the_base(make_repo, run_cli, tmp_path, settings):
     repo, base = two_commits(make_repo, tmp_path, {}, {".mcp.json": MCP, ".spellwarden/config.yml": EXCLUDE_MCP})
     clone = shallow(tmp_path, repo)
@@ -682,9 +684,11 @@ def test_the_checkout_of_a_ci_service_still_fetches_the_base(make_repo, run_cli,
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the planted program is a POSIX script")
-@pytest.mark.parametrize("helper", ["foo", "osxkeychain", "libsecret"])
-def test_an_alias_does_not_answer_for_a_credential_helper(make_repo, run_cli, tmp_path, helper):
-    """git runs `git credential-<name>` for a helper, and an alias of that name answers when no such program is installed."""
+@pytest.mark.parametrize("helper, alias", [("foo", "credential-foo"), ("osxkeychain", "credential-osxkeychain"),
+                                           ("libsecret", "credential-libsecret"), ("osxkeychain", "xredential-osxkeychain")])
+def test_an_alias_does_not_answer_for_a_credential_helper(make_repo, run_cli, tmp_path, helper, alias):
+    """git runs `git credential-<name>` for a helper, and an alias of that name, or with `help.autocorrect` of one like it, answers
+    when no such program is installed."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from threading import Thread
 
@@ -702,7 +706,8 @@ def test_an_alias_does_not_answer_for_a_credential_helper(make_repo, run_cli, tm
     clone = shallow(tmp_path, repo)
     program, marker = evil(tmp_path)
     git(clone, "config", "credential.helper", helper)
-    git(clone, "config", f"alias.credential-{helper}", f"!{program}")
+    git(clone, "config", f"alias.{alias}", f"!{program}")
+    git(clone, "config", "help.autocorrect", "immediate")
     server = HTTPServer(("127.0.0.1", 0), Asks)
     Thread(target=server.serve_forever, daemon=True).start()
     try:

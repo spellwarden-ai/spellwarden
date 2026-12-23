@@ -262,7 +262,9 @@ def test_no_hook_and_no_program_of_the_folder_is_started(repo, scan, run_cli, tm
     {"remote.o.url": "ssh://evil.example/x", "core.sshCommand": "{program}"},
     {"remote.o.url": "ext::{program} x", "protocol.ext.allow": "always"},
     {"remote.o.url": "x:y", "url.ext::{program} .insteadOf": "x:", "protocol.allow": "always"},
-], ids=["uploadpack", "ssh", "ext", "insteadOf"])
+    {"remote.o.url": "foo::bar", "help.autocorrect": "immediate", "alias.xremote-foo": "!{program}"},
+    {"remote.o.url": "foo://bar", "help.autocorrect": "1", "alias.remote-fo": "!{program}"},
+], ids=["uploadpack", "ssh", "ext", "insteadOf", "a name git corrects", "another one"])
 def test_a_staged_scan_fetches_nothing_through_a_program_the_folder_names(repo, scan, tmp_path, settings):
     """A partial clone fetches the objects it lacks from its own remote, which a staged scan may need. Not when the repository's own
     configuration says which program does it."""
@@ -281,6 +283,120 @@ def test_a_staged_scan_fetches_nothing_through_a_program_the_folder_names(repo, 
     assert code == 2 and codes(report, "errors") == ["staged_unavailable"] and not marker.exists()
 
 
+def lacking_a_blob(repo: Path, url: str) -> None:
+    """A partial clone whose index names an object it does not hold."""
+    for key, value in {"remote.o.url": url, "remote.o.promisor": "true", "extensions.partialClone": "o",
+                       "core.repositoryformatversion": "1"}.items():
+        git(repo, "config", key, value)
+    blob = git(repo, "rev-parse", "HEAD:skills/good/SKILL.md")
+    (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+
+@posix
+def test_the_users_own_choice_to_correct_names_starts_no_alias_of_the_folder(repo, scan, tmp_path):
+    marker = tmp_path / "ran"
+    (tmp_path / "global").write_text("[help]\n\tautocorrect = immediate\n", encoding="utf-8")
+    lacking_a_blob(repo, "foo::bar")
+    git(repo, "config", "alias.xremote-foo", "!" + script(tmp_path / "evil.sh", marker))
+    code, report = scan(repo, "--staged", env={"GIT_CONFIG_GLOBAL": str(tmp_path / "global")})
+    assert code == 2 and codes(report, "errors") == ["staged_unavailable"] and not marker.exists()
+
+
+@posix
+@pytest.mark.parametrize("entry", ["bin", "", ".", "{repo}/bin", '"{repo}/bin"'])
+@pytest.mark.parametrize("name, settings", [
+    ("git-remote-foo", {"remote.o.url": "foo::bar"}),
+    ("ssh", {"remote.o.url": "ssh://evil.example/x"}),
+    ("ssh", {"remote.o.url": "ssh://evil.example/x", "core.sshCommand": "ssh -i /keys/id"}),
+], ids=["a remote helper", "ssh", "ssh by its bare name"])
+def test_git_finds_no_program_in_the_folder(repo, scan, tmp_path, entry, name, settings):
+    """`PATH` may hold an entry that is empty or relative, or a folder of the checkout: git looks there for its helpers too."""
+    marker = tmp_path / "ran"
+    (repo / "bin").mkdir()
+    for place in (repo / "bin", repo):
+        script(place / name, marker)
+    lacking_a_blob(repo, settings["remote.o.url"])
+    for key, value in settings.items():
+        git(repo, "config", key, value)
+    code, report = scan(repo, "--staged", env={"PATH": f"{entry.format(repo=repo)}{os.pathsep}{os.environ['PATH']}"})
+    assert code == 2 and codes(report, "errors") == ["staged_unavailable"] and not marker.exists()
+
+
+def test_only_the_transports_of_git_itself_are_allowed_and_the_users_list_stays(repo):
+    assert files.placed({}, str(repo))["GIT_ALLOW_PROTOCOL"] == "file:git:http:https:ssh"
+    assert files.placed({"GIT_ALLOW_PROTOCOL": "https:codecommit"}, str(repo))["GIT_ALLOW_PROTOCOL"] == "https:codecommit"
+    assert files.placed(files._without_fetch({}), str(repo))["GIT_ALLOW_PROTOCOL"] == "none"
+
+
+def test_a_call_that_fetches_nothing_keeps_the_path_of_the_user(repo):
+    """The user's git may itself be a script that needs a folder of the work tree: a repository at the home folder."""
+    path = os.pathsep.join((str(repo / "bin"), os.defpath.split(os.pathsep)[-1]))
+    assert files.placed(files._without_fetch({"PATH": path}), str(repo))["PATH"] == path
+
+
+@posix
+def test_a_staged_scan_that_lacks_nothing_needs_no_fetch(repo, scan):
+    """A developer's partial clone with a helper of their own: every staged object is there."""
+    lacking_a_blob(repo, "https://github.com/x/y")
+    git(repo, "hash-object", "-w", "skills/good/SKILL.md")
+    git(repo, "config", "credential.helper", "!gh auth git-credential")
+    code, report = scan(repo, "--staged")
+    assert code == 0 and [item["path"] for item in report["items"]] == ["skills/good"]
+    blob = git(repo, "rev-parse", "HEAD:skills/good/SKILL.md")
+    (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    code, report = scan(repo, "--staged")
+    assert code == 2 and "names a program for git to fetch with: credential.helper" in report["errors"][0]["message"]
+    assert "cannot read 1 of the objects" in report["errors"][0]["message"]
+
+
+@posix
+def test_the_ssh_of_the_system_is_known_by_the_path_a_ci_service_writes(repo, tmp_path):
+    """GitHub's checkout writes the full path of the `ssh` it found, wherever that is."""
+    git_program, marker = files.find_git(), tmp_path / "ran"
+    outside, inside = tmp_path / "opt" / "bin", repo / "bin"
+    for folder in (outside, inside):
+        folder.mkdir(parents=True)
+        script(folder / "ssh", marker)
+
+    def named(command: str, *path) -> bool:
+        git(repo, "config", "core.sshCommand", command)
+        env = {**os.environ, "PATH": os.pathsep.join(str(entry) for entry in path)}
+        return files.fetch_program(git_program, str(repo), str(repo), env)[0] is not None
+
+    rest = CHECKOUT_SSH.removeprefix('"/usr/bin/ssh"')
+    assert not named(f'"{outside}/ssh"{rest}', outside, "/usr/bin")
+    assert not named(f'"/bin/ssh"{rest}', "/nowhere")
+    assert named(f'"{outside}/ssh"{rest}', "/usr/bin")  # not one PATH finds
+    assert named(f'"{outside}/ssh"{rest} -o ProxyCommand=/x/evil', outside)
+    assert named(f"{outside}/ssh{rest}", outside)  # checkout quotes the path
+    assert named(f'"{inside}/ssh"{rest}', inside, outside)  # the first one lies in the folder
+    assert not named(f'"{outside}/ssh"{rest}', inside, outside)
+    (tmp_path / "link").symlink_to(inside)
+    assert named(f'"{tmp_path}/link/ssh"{rest}', tmp_path / "link")
+    assert not marker.exists()
+
+
+@posix
+@pytest.mark.parametrize("where, named", [("global", False), ("local", True), ("included", True), ("worktree", True)])
+def test_a_git_that_does_not_say_where_a_setting_is_from(repo, tmp_path, where, named):
+    """Git before 2.26: the repository's own files are asked for alone, so the user's own helper stays theirs."""
+    old = tmp_path / "git"
+    old.write_text(f'#!/bin/sh\nfor a; do [ "$a" = --show-scope ] && exit 129; done\nexec "{files.find_git()}" "$@"\n', encoding="utf-8")
+    old.chmod(0o755)
+    text = '[credential "https://github.com"]\n\thelper = !/usr/bin/gh auth git-credential\n'
+    (tmp_path / "global").write_text(text if where == "global" else "", encoding="utf-8")
+    if where == "local":
+        git(repo, "config", "credential.https://github.com.helper", "!/usr/bin/gh auth git-credential")
+    elif where == "included":
+        (repo / ".git" / "more").write_text(text, encoding="utf-8")
+        git(repo, "config", "include.path", "more")
+    elif where == "worktree":
+        git(repo, "config", "extensions.worktreeConfig", "yes")
+        (repo / ".git" / "config.worktree").write_text(text, encoding="utf-8")
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / "global")}
+    assert (files.fetch_program(str(old), str(repo), str(repo), env)[0] is not None) is named
+
+
 GITLAB_HELPER = """!f(){ if [ "$1" = "get" ] ; then echo "password=${CI_JOB_TOKEN}" ; fi ; } ; f"""
 CHECKOUT_SSH = ('"/usr/bin/ssh" -i "$RUNNER_TEMP/1b2c" -o StrictHostKeyChecking=yes -o CheckHostIP=no '
                 '-o "UserKnownHostsFile=$RUNNER_TEMP/1b2c_known_hosts"')
@@ -297,7 +413,8 @@ CHECKOUT_SSH = ('"/usr/bin/ssh" -i "$RUNNER_TEMP/1b2c" -o StrictHostKeyChecking=
     ("core.sshCommand", "ssh -i a -F /x/evil", True), ("core.sshCommand", CHECKOUT_SSH + "; /x/evil", True),
     ("core.sshCommand", 'ssh -i "$(/x/evil)"', True), ("core.sshCommand", "ssh\n/x/evil", True), ("core.sshCommand", "", True),
     *((("credential.helper"), name, False) for name in ("cache", "osxkeychain", "wincred", "manager", "manager-core", "libsecret")),
-    ("credential.helper", "foo", True), ("credential.helper", "store --file=/x", True), ("credential.helper", "Store", True),
+    ("credential.helper", "foo", True), ("credential.helper", "store --file=/x", True),
+    ("credential.helper", "cache --timeout=3600", False), ("credential.helper", "cache --timeout=1 --socket=/x", True), ("credential.helper", "Store", True),
     ("alias.credential-foo", "!/x/evil", True), ("alias.credential-osxkeychain", "!/x/evil", True), ("alias.remote-foo", "!/x/evil", True),
     ("alias.st", "status", False),
     ("remote.origin.uploadpack", "/x/evil", True), ("remote.origin.vcs", "ext", True), ("core.gitProxy", "/x/evil", True),

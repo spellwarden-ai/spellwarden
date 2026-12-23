@@ -843,7 +843,8 @@ def _base_hint(ctx: CiContext) -> str:
         return "Run the scan in a merge request pipeline, which names the base commit."
     if ctx.provider == "github":
         return ("Check out with actions/checkout `fetch-depth: 0`, or keep its default `persist-credentials: true` so "
-                "the scanner can fetch the base commit.")
+                "the scanner can fetch the base commit; a credential helper of your own is used when a step sets it with "
+                "`git config --global`.")
     return ("Set `GIT_DEPTH: 0` (or a depth that reaches the merge base) in the job's variables so the clone holds "
             "the base commit.")
 

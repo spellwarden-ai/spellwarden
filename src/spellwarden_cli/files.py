@@ -216,24 +216,28 @@ def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
 
 
 # 1.46.0: a `.git` can come with the folder. The options of every git call the scanner makes: none of its hooks, no file system
-# monitor, no remote helper that runs a command line. `--no-replace-objects` (`git_command`): no object read in place of another.
+# monitor, no remote helper that runs a command line, and no command near the name of one git does not find, which could be an
+# alias of the folder (0 is the value every git knows). `--no-replace-objects` (`git_command`): no object read in place of another.
 GIT_OPTIONS = tuple(part for option in (
     "safe.bareRepository=explicit", "core.fsmonitor=false", f"core.hooksPath={os.devnull}", "protocol.ext.allow=never",
-    "protocol.fd.allow=never", "maintenance.auto=false") for part in ("-c", option))
+    "protocol.fd.allow=never", "maintenance.auto=false", "help.autocorrect=0") for part in ("-c", option))
+# The transports a fetch may use: git's own. For any other address `x://` or `x::` git runs a program `git-remote-x`, which the
+# folder's configuration would choose. A list the user set is the user's.
+_TRANSPORTS = "file:git:http:https:ssh"
 # What in a repository's own configuration names a program that a fetch starts, and the values of it that name none of the
 # folder's: the credential helpers that come with git, the one of GitLab's runner, and the `ssh` of the system with a key, as
-# GitHub's checkout writes it. For a helper `x` git runs `git credential-x`, and for an address `x://` `git remote-x`, and either
-# may be an alias of the folder. The commands the scanner calls itself are git's own, which no alias replaces.
+# GitHub's checkout writes it (`_systems_ssh`). For a helper `x` git runs `git credential-x`, and for an address `x://` `git
+# remote-x`, and either may be an alias of the folder. The commands the scanner calls itself are git's own, which no alias replaces.
 _FETCH_PROGRAM = re.compile(r"core\.(sshcommand|gitproxy|askpass|alternaterefscommand)|credential\.(.*\.)?helper"
                             r"|gc\.recentobjectshook|remote\..*\.(uploadpack|vcs)|hook\..*|alias\.(credential|remote)-.*", re.S)
 _PROMISOR = re.compile(r"extensions\.partialclone|remote\..*\.(promisor|partialclonefilter)", re.S)
 OTHER_WORK_TREE = "the repository's configuration names another folder as its work tree"
 IN_A_SUBMODULE = "the folder lies in a submodule of the repository around it, which lists none of its files"
 _HARMLESS = {
-    "helper": re.compile("|cache|store|osxkeychain|wincred|manager|manager-core|libsecret|" + re.escape(
+    "helper": re.compile(r"|cache( --timeout=\d+)?|store|osxkeychain|wincred|manager|manager-core|libsecret|" + re.escape(
         """!f(){ if [ "$1" = "get" ] ; then echo "password=${CI_JOB_TOKEN}" ; fi ; } ; f""")),
     "sshcommand": re.compile(
-        r'(ssh|"?/usr/(local/)?bin/ssh"?|(?i:"C:\\(Windows|Program Files)\\[\w \\-]*\\ssh\.exe"))'
+        r'(ssh|"?(/usr(/local)?)?/bin/ssh"?|(?i:"C:\\(Windows|Program Files)\\[\w \\-]*\\ssh\.exe"))'
         r'( -i ("(\$RUNNER_TEMP)?[^"`$\\\n]*"|[\w./~-]+)| -F /dev/null'
         r'| -o (StrictHostKeyChecking|CheckHostIP|IdentitiesOnly)=(yes|no)'
         r'| -o ("UserKnownHostsFile=(\$RUNNER_TEMP)?[^"`$\\\n]*"|UserKnownHostsFile=[\w./-]+))*'),
@@ -244,11 +248,37 @@ _UNOPENED = re.compile(rb"warning: could not open directory '(.*?)/?': ([^\n']*)
 
 def placed(env: Mapping[str, str] | None, top: str) -> dict[str, str]:
     """1.46.0: the environment of a git call on the work tree at `top`. Git gives the hooks of a linked worktree `GIT_DIR` alone,
-    and then takes the folder it is started in for the top of the work tree."""
+    and then takes the folder it is started in for the top of the work tree. A call that may fetch looks for `ssh` and git's
+    helpers on `PATH`, so an entry that names the folder, relative or in full, is left out there."""
     found = dict(os.environ if env is None else env)
     if found.get("GIT_DIR") and not found.get("GIT_WORK_TREE"):
         found["GIT_WORK_TREE"] = top
+    if found.setdefault("GIT_ALLOW_PROTOCOL", _TRANSPORTS) != _NO_FETCH["GIT_ALLOW_PROTOCOL"] and "PATH" in found:
+        found["PATH"] = os.pathsep.join(_outside(found["PATH"], top))
     return found
+
+
+def _outside(path: str, top: str) -> list[str]:
+    """The entries of `path`, a `PATH`, that are absolute and lie outside the work tree at `top`."""
+    inside = _real(top)
+    return [entry for entry in path.split(os.pathsep) if os.path.isabs(entry.strip('"'))
+            and not (_real(entry.strip('"')) + os.sep).startswith(inside.rstrip(os.sep) + os.sep)]
+
+
+def _systems_ssh(command: str, env: Mapping[str, str], top: str) -> str:
+    """`command`, a `core.sshCommand`, with the quoted full path of the `ssh` that `PATH` finds outside the work tree written as
+    `ssh`: GitHub's checkout writes the path its runner found, wherever that is."""
+    match = re.match(r'"([^"`$\n]+)"(.*)', command, re.S)
+    if match is None or not os.path.isabs(match[1]):
+        return command
+    names = ("ssh.exe", "ssh") if sys.platform == "win32" else ("ssh",)
+    for entry in _outside(env.get("PATH", os.defpath), top):
+        for name in names:
+            candidate = os.path.join(entry.strip('"'), name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                same = os.path.normcase(candidate) == os.path.normcase(os.path.normpath(match[1]))
+                return "ssh" + match[2] if same else command
+    return command
 
 
 def fetch_program(executable: str, top: str, root: str, env: Mapping[str, str] | None) -> tuple[str | None, bool]:
@@ -263,8 +293,13 @@ def fetch_program(executable: str, top: str, root: str, env: Mapping[str, str] |
         fields = _git(executable, top, root, "config", "--list", "--show-scope", "--show-origin", "-z", env=env).split(b"\0")
         found = [(origin, item) for scope, origin, item in zip(fields[::3], fields[1::3], fields[2::3], strict=False)
                  if scope in (b"local", b"worktree")]
-    except _GitFailed:  # git before 2.26 does not say where a setting is from
-        found = [(b"", item) for item in _git(executable, top, root, "config", "--list", "-z", env=env).split(b"\0")]
+    except _GitFailed:  # git before 2.26 does not say where a setting is from: the repository's own files are asked for alone
+        found = [(b"", item) for item in _git(executable, top, root, "config", "--local", "--includes", "--list", "-z",
+                                              env=env).split(b"\0")]
+        extension = [item.lower() for _origin, item in found if item.lower().partition(b"\n")[0] == b"extensions.worktreeconfig"]
+        if extension and extension[-1].partition(b"\n")[2] not in (b"false", b"no", b"off", b"0"):
+            found += [(b"", item) for item in _git(executable, top, root, "config", "--worktree", "--includes", "--list", "-z",
+                                                   env=env).split(b"\0")]
     program, partial = None, False
     for origin, item in found:
         key, _, value = item.decode("utf-8", "surrogateescape").partition("\n")
@@ -275,6 +310,8 @@ def fetch_program(executable: str, top: str, root: str, env: Mapping[str, str] |
         place = os.fsdecode(origin.removeprefix(b"file:"))
         if os.path.isabs(place) and _real(place) in beside:
             continue
+        if folded == "core.sshcommand":
+            value = _systems_ssh(value, env, top)
         harmless = _HARMLESS.get(folded.rpartition(".")[2])
         if harmless is None or harmless.fullmatch(value) is None:
             program = key
@@ -993,9 +1030,7 @@ class StagedIndex:
         self.submodules: list[nested_repositories.Repository] = []  # 1.46.0: named in a notice; the index holds no file of them
         try:
             program, partial = fetch_program(executable, top, self.root, self.env)
-            if partial and program is not None:
-                raise _GitFailed(names_program(program))
-            if not partial:  # nothing to fetch
+            if not partial or program is not None:  # nothing to fetch, or nothing may be fetched with that program
                 self.env = _without_fetch(self.env)
             self._prefix = self._git("rev-parse", "--show-prefix").removesuffix(b"\n")
             self.prefix = nested_repositories.shown(os.fsdecode(self._prefix))
@@ -1005,7 +1040,12 @@ class StagedIndex:
             if elsewhere is not None:
                 raise _GitFailed(elsewhere)
             listed, self.conflicted = self._listing(raw)
-            sizes = self._sizes(sorted({oid for _, oid in listed.values()}))
+            try:
+                sizes = self._sizes(sorted({oid for _, oid in listed.values()}))
+            except _GitFailed as exc:
+                if not partial or program is None:
+                    raise
+                raise _GitFailed(f"{exc}, and {names_program(program)}") from exc
         except _GitFailed as exc:
             raise StagedUnavailable(f"--staged could not read the git index ({exc}).") from exc
         self.entries: dict[str, IndexEntry] = {path: IndexEntry(mode, oid, sizes[oid])
