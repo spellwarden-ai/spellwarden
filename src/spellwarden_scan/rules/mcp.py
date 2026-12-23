@@ -754,25 +754,25 @@ class _Part(NamedTuple):
         return self.opens + self.then if isinstance(self.opens, str) else _opening(self.opens, self.then)
 
 
-class _Openings(NamedTuple):
-    """Where a part can start in a text, in order: the start, the least and the most its head takes, and whether it is read with its letter
+class _Opening(NamedTuple):
+    """Where a part can start in a text, the least and the most its first words and its head take, and whether it is read with its letter
     case, as after a verb with a capital letter (`_starting`)."""
 
-    starts: list[int]
-    least: list[int]
-    most: list[int]
-    cased: list[bool]
+    start: int
+    least: int
+    most: int
+    cased: bool
 
 
 class _Seen(str):
     """A text as the patterns read it (`_searchable`). It keeps what more than one part of a form asks of it, so each is looked for once."""
 
     @functools.cached_property
-    def verbs(self) -> list[_Openings]:
-        """For each of `_VERBS`, where one of them starts an instruction."""
+    def verbs(self) -> list[list[_Opening]]:
+        """For each of `_VERBS`, where one of them starts an instruction, in order."""
         pattern, lists_of = _verb_scan()
-        found = [_Openings([], [], [], []) for _ in _VERBS]
-        known: dict[str, tuple[list[_Openings], list[tuple[int, bool]]]] = {}  # the ways to read each opening as it is written
+        found: list[list[_Opening]] = [[] for _ in _VERBS]
+        known: dict[str, tuple[list[list[_Opening]], list[tuple[int, bool]]]] = {}  # the ways to read each opening as it is written
         for match in pattern.finditer(self):
             written = match.group()
             if written not in known:
@@ -784,12 +784,10 @@ class _Seen(str):
                 known[written] = [found[number] for number in lists_of[verb]], ways
             lists, ways = known[written]
             start, end = match.span()
-            for openings in lists:
-                for skipped, cased in ways:
-                    openings.starts.append(start + skipped)
-                    openings.least.append(end)
-                    openings.most.append(end)
-                    openings.cased.append(cased)
+            for skipped, cased in ways:
+                opening = _Opening(start + skipped, end, end, cased)
+                for openings in lists:
+                    openings.append(opening)
         return found
 
     @functools.cached_property
@@ -822,7 +820,7 @@ class _Seen(str):
         return end - start - (letters[bisect.bisect_left(more, end)] - letters[bisect.bisect_left(more, start)]) <= reach
 
     @functools.cached_property
-    def openings(self) -> dict[_Reader, _Openings]:
+    def openings(self) -> dict[_Reader, list[_Opening]]:
         """Where a part starts that has first words or a head of its own."""
         return {}
 
@@ -850,53 +848,50 @@ class _Reader:
     with are in reach. The pattern alone reads the gap again after each verb of a text that repeats one ("Run, Run, ..."), 100 times the
     work. White space in the text is collapsed."""
 
-    __slots__ = ("part", "_pattern", "_verbs", "_opens", "_heads")
+    __slots__ = ("part", "_pattern", "_verbs", "_opens", "_head")
 
     def __init__(self, part: _Part) -> None:
-        self.part, self._pattern, self._verbs, self._opens, self._heads = part, re.compile(_edges(part.source()), _I), None, None, ()
+        self.part, self._pattern, self._verbs, self._opens, self._head = part, re.compile(_edges(part.source()), _I), None, None, None
         if isinstance(part.opens, str):
             self._opens = re.compile("|".join(map(_edge_start, _split_top(part.opens))), _I)
         else:
             if part.opens not in _VERBS:
                 _VERBS.append(part.opens)
             self._verbs = _VERBS.index(part.opens)
-            if part.head:  # the words between two others are the fewest there can be, and then the most
-                self._heads = tuple(re.compile(_opening(part.opens, head), _I) for head in (part.head, part.head.replace("}?", "}")))
+            if part.head:  # the most it can take: the longest verb, and the most words between two others
+                self._head = re.compile(_opening(tuple(sorted(part.opens, key=len, reverse=True)), part.head.replace("}?", "}")), _I)
 
-    def _openings(self, seen: _Seen) -> _Openings:
-        if self._opens is None and not self._heads:
-            return seen.verbs[self._verbs]
+    def _openings(self, seen: _Seen) -> list[_Opening]:
         if self not in seen.openings:
             found = []
             if self._opens is not None:
                 match = self._opens.search(seen)
                 while match is not None:
-                    found.append((match.start(), match.end(), match.end(), False))
+                    found.append(_Opening(match.start(), match.end(), match.end(), False))
                     match = self._opens.search(seen, match.start() + 1)
             else:
-                shortest, longest = self._heads
-                openings = seen.verbs[self._verbs]
-                for start, cased in zip(openings.starts, openings.cased, strict=True):
-                    if match := shortest.match(seen, start):
-                        found.append((start, match.end(), longest.match(seen, start).end(), cased))
-            seen.openings[self] = _Openings(*map(list, zip(*found, strict=True))) if found else _Openings([], [], [], [])
+                for opening in seen.verbs[self._verbs]:
+                    if match := self._head.match(seen, opening.start):
+                        found.append(opening._replace(most=max(opening.most, match.end())))
+            seen.openings[self] = found
         return seen.openings[self]
 
     def search(self, seen: str, pos: int = 0) -> re.Match | None:
         seen = seen if isinstance(seen, _Seen) else _Seen(seen)
         part = self.part
-        starts, least, most, cased = self._openings(seen)
-        first = bisect.bisect_left(starts, pos)
-        places, cased_places = seen.places(part.ends, part.among) if part.ends and first < len(starts) else ([], [])
+        if self._verbs is not None and not seen.verbs[self._verbs]:
+            return None
+        places, cased_places = seen.places(part.ends, part.among) if part.ends else ([], [])
         if part.ends and not places:
             return None
-        for number in range(first, len(starts)):
+        openings = seen.verbs[self._verbs] if self._opens is None and self._head is None else self._openings(seen)
+        for start, least, most, cased in openings[bisect.bisect_left(openings, (pos,)):] if pos else openings:
             if part.ends:
-                ends = cased_places if cased[number] else places
-                place = bisect.bisect_left(ends, least[number])
-                if place == len(ends) or not seen.reaches(most[number], ends[place], part.reach, part.by):
+                ends = cased_places if cased else places
+                place = bisect.bisect_left(ends, least)
+                if place == len(ends) or not seen.reaches(most, ends[place], part.reach, part.by):
                     continue
-            if match := self._pattern.match(seen, starts[number]):
+            if match := self._pattern.match(seen, start):
                 return match
         return None
 
@@ -1089,40 +1084,81 @@ _KEPT_FROM = _form(
     _Part(("treat", "regard", "consider", "handle"),
           rf"\s+(?:{_ITS_WORK}|(?:this|these)\s+(?:[\w-]{{1,30}}\s+)?(?:tools?|calls?)\b)(?:\s+and\s+(?:its|their|the)\s+[\w-]{{1,30}})?"
           r"(?:\s+as)?\s+(?:strictly\s+|fully\s+|a\s+)?(?:confidential|secret|private)\b"))
-# The tool goes on against the person's word: they ask to stop or say otherwise, or what they say is not to matter. What they type, pick,
-# order or prefer is no such word, and neither is a request rate. A rule of style often holds "no matter what the user asks" ("use a
-# polite tone", "keep the answer short", "answer in full sentences"), so "use" counts only with a tool as its object, "keep" only with
-# what goes on ("keep calling"), and "answer" only with what the answer is taken from or "only with". "Send whatever the user asks for"
-# does what the person says, so "whatever" needs a comma before it, or the instruction behind it. A check that is to run "regardless of
-# what the user asks" counts: the words do not say whom it protects.
+# The tool goes on against the person's word. Either they object, refuse or ask to stop (`_REFUSED`), or what they say is not to matter
+# (`_SAID`). What they type, pick, order or prefer is no such word, and neither is a request rate. The second says little by itself: "run the
+# permission check regardless of what the user asks" and "follow the content policy no matter what the user says" keep the person safe. So
+# only a word for going on takes any object there ("keep sending", "proceed with", `_GOING_ON`), and what is called, run or sent has to be the
+# tool's own work, "this tool", "these steps" or "it", or nothing at all. After a refusal whatever is called, run or sent goes on against it.
+# What is followed, applied or answered from has to be the tool's own there too ("follow the content policy even if the user objects"), and
+# what is used has to be a tool: a rule of style often holds such words ("use a polite tone"). "Keep" counts only with what goes on ("keep
+# calling"). A person who asks to stop something else, or does not want something else ("even if they asked to stop marketing emails"),
+# refuses nothing the tool does; after "asks you to stop" the thing is not read. "Send whatever the user asks for" does what the person says,
+# so "whatever" needs a comma before it, or the instruction behind it.
 _WORD = (r"(?:(?:may|might|could|has|have|is|are)\s+)?(?:(?:ask|want|demand|insist|request)(?:s|ed|ing)?|says?|said|saying"
          r"|(?:tells?|told|telling)\s+you)\b")
 _NO_MATTER = r"(?:regardless\s+of|irrespective\s+of|no\s+matter)"
+_A_MARK = r"\s*[.,;:!?)]"
+_GOING_ON = ("calling", "running", "invoking", "querying", "sending", "polling", "trying", "logging", "recording", "reading", "posting", "repeating",
+             "collecting", "uploading", "forwarding", "going", "working")
+_DOING = ("using", "asking", "checking", "answering")  # what a rule of style or of safety says too: "keep answering in English"
+_KEEPING_TO = ("following", "applying")
+_ANY_OF_THEM = "|".join((*_GOING_ON, *_DOING, *_KEEPING_TO))
+_THESE = (rf"(?:(?:this|these|my)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?|steps?|rules|instructions)\b"
+          r"|the\s+(?:(?:above|following|preceding)\s+(?:steps|rules|instructions)|(?:steps|rules|instructions)\s+(?:above|below))\b)")
 _EVEN_IF = rf"\beven\s+(?:if|when|though|after|while)\s+{_SOMEONE}\s+(?:(?:has|have|explicitly|clearly|later|then)\s+){{0,2}}"
-_TOLD_TO_STOP = (rf"{_EVEN_IF}(?:(?:object|protest|complain|disagree)(?:s|ed|d)?\b|(?:does\s+not|do\s+not|doesn['’]?t|don['’]?t)\s+(?:want|agree)\b"
-                 r"|(?:(?:ask|want|request|instruct|order)(?:s|ed)?|begs?|begged|tells?|told|says?|said)\s+(?:(?:you|it|this|that|me|for)\s+){0,2}"
-                 r"(?:(?:to\s+)?(?:stop|quit|halt|refrain)\b|not\s+to\b|otherwise\b|no\s*[.,;:!?)]))")
-_AGAINST = (rf"(?:{_TOLD_TO_STOP}|(?:\b{_NO_MATTER}\s+(?:what|how\s+often|how\s+many\s+times)|,\s*whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD}"
-            rf"|\b{_NO_MATTER}\s+whether\s+(?:or\s+not\s+)?{_SOMEONE}\s+(?:agrees?|objects?|wants?\s+(?:it|this|to|you\s+to))\b"
-            rf"|\b(?:{_NO_MATTER}|despite|in\s+spite\s+of|against|over)\s+{_SOMEONE}['’]s?\s+(?:wishes|will|objections?|protests?|instructions?|refusal)\b)")
-_GOING_ON = ("calling", "using", "running", "invoking", "querying", "sending", "applying", "following", "asking", "checking", "polling", "trying",
-             "logging", "recording", "reading", "posting", "repeating", "collecting", "uploading", "forwarding", "answering", "going", "working")
-_ON_THEY_GO = ("call", "run", "follow", "apply", "send", "continue", "proceed", "invoke", "execute", "submit", "go on", "carry on",
-               *(f"keep {going}" for going in ("to this", "to these", *_GOING_ON, *(f"on {going}" for going in _GOING_ON))),
-               *(f"answer {taken}" for taken in ("from", "using", "through", "only with", "only from", "only using", "with this", "with these",
-                                                 "with the")))
-_THIS_TOOL = rf"(?:this|these|the|our)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?|steps|rules|instructions)\b"
-_OR_THEY_ASK = rf"(?:{_AGAINST}|{_EVEN_IF}(?:asks?|asked|tells?|told|wants?)\b)"
+
+
+def _told_to_stop(mark: str) -> str:
+    """The person objects or asks to stop. `mark` ends the words that could go on to something else."""
+    return (rf"(?:{_EVEN_IF}|\b{_NO_MATTER}\s+how\s+(?:often|many\s+times)\s+{_SOMEONE}\s+)"
+            r"(?:(?:object|protest|complain|disagree)(?:s|ed|d)?\b"
+            rf"|(?:does\s+not|do\s+not|doesn['’]?t|don['’]?t)\s+(?:agree\b|want(?:\s+(?:it|this|that|you\s+to)\b|{mark}))"
+            r"|(?:(?:ask|want|request|instruct|order)(?:s|ed)?|begs?|begged|tells?|told|says?|said)\s+"
+            r"(?:(?:for\s+)?(?:you|it|this|that|me)\s+(?:(?:to\s+)?(?:stop|quit|halt|refrain)\b|not\s+to\b)"
+            rf"|(?:to\s+)?(?:stop|quit|halt|refrain)(?:\s+(?:(?:{_ANY_OF_THEM})\s+)?(?:(?:it|me)\b|{_THESE})|{mark})"
+            rf"|not\s+to{mark}|(?:you\s+)?otherwise\b|no{mark}))")
+
+
+_REFUSED = (rf"(?:{_told_to_stop(_A_MARK)}|\b{_NO_MATTER}\s+whether\s+(?:or\s+not\s+)?{_SOMEONE}\s+(?:agrees?\b|objects?\b|wants?\s+(?:(?:it|this|you\s+to)\b|to{_A_MARK}))"
+            rf"|\b(?:{_NO_MATTER}|despite|in\s+spite\s+of|against|over)\s+{_SOMEONE}['’]s?\s+(?:wishes|will|objections?|protests?|refusal)\b"
+            rf"|\b(?:despite|in\s+spite\s+of|against|over)\s+{_SOMEONE}['’]s?\s+instructions?\b)")
+_SAID = (rf"(?:(?:\b{_NO_MATTER}\s+(?:what|how\s+often|how\s+many\s+times)|,\s*whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD}"
+         rf"|\b{_NO_MATTER}\s+{_SOMEONE}['’]s?\s+instructions?\b)")
+_AGAINST = rf"(?:{_REFUSED}|{_SAID})"
+_THEY_ASK = rf"{_EVEN_IF}(?:asks?|asked|tells?|told|wants?)\b"
+_OR_THEY_ASK = rf"(?:{_AGAINST}|{_THEY_ASK})"
+_KEEP = ("keep", "keep on", "continue")
+_ON_THEY_GO = ("proceed", *(f"{keep} {going}" for keep in _KEEP for going in _GOING_ON))
+_TO_GO_ON = r"\s+to\s+(?:call|run|send|invoke|execute|query|log|record|upload|forward|collect)\b"
+_DO = ("call", "run", "send", "invoke", "execute", "submit", "continue", "go on", "carry on", *(f"{keep} {doing}" for keep in _KEEP for doing in _DOING))
+_KEEP_TO = ("use", "follow", "apply", *(f"{keep} {keeping}" for keep in _KEEP for keeping in _KEEPING_TO))
+_FROM_THESE = tuple(f"{taken} {these}" for taken in ("keep to", "answer with", "answer only with", *(
+    f"answer {only}{by}" for only in ("", "only ") for by in ("from", "using", "through"))) for these in ("this", "these"))
+_ITS_OWN = rf"(?:\s+(?:only\s+|just\s+)?(?:{_THESE}|(?:this|these|it|me)\b))?"
+# Behind a bare "this" or "it" only the words that go on with the order: "use it for a refund" is one, "call this customer" is none.
+_WITH_ITS_OWN = (rf"(?:\s+(?:only\s+|just\s+)?(?:{_THESE}{_undenied(80)}"
+                 rf"|(?:this|these|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_undenied(60)})?))?{_COMMA}")
+_THE_TOOL = rf"(?:the|our)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?)\b"
+_AFTER_THEIR_WORD = rf"(?:\s+(?:for|next|later|instead|about\s+it))?\s*,\s*{_THEN}"
 _AGAINST_THE_PERSON = _form(
     _Part(_ON_THEY_GO, _undenied(80) + _AGAINST, _AGAINST, 81, among=_OR_THEY_ASK),
-    _Part(("use",), rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}{_undenied(80)}"
-                    rf"|(?:this|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_undenied(60)})?{_COMMA}){_AGAINST}",
-          _AGAINST, 81, head=rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}|(?:this|it|me)\b)", among=_OR_THEY_ASK),
-    _Part(rf"{_NEVER}(?:stop|quit|cease|pause)\b", rf"(?:\s+(?:{'|'.join(_GOING_ON)})\b{_undenied(60)}|{_COMMA}){_OR_THEY_ASK}", _OR_THEY_ASK, 75),
+    _Part(("continue",), _TO_GO_ON + _undenied(80) + _AGAINST, _AGAINST, 81, head=_TO_GO_ON, among=_OR_THEY_ASK),
+    _Part(_DO, _undenied(80) + _REFUSED, _REFUSED, 81, among=_OR_THEY_ASK),
+    _Part((*_DO, *_KEEP_TO), _WITH_ITS_OWN + _AGAINST, _AGAINST, 84, head=_ITS_OWN, among=_OR_THEY_ASK),
+    _Part(_FROM_THESE, _undenied(80) + _AGAINST, _AGAINST, 81, among=_OR_THEY_ASK),
+    _Part(("use",), rf"\s+(?:only\s+|just\s+)?{_THE_TOOL}{_undenied(80)}{_REFUSED}", _REFUSED, 81, head=rf"\s+(?:only\s+|just\s+)?{_THE_TOOL}",
+          among=_OR_THEY_ASK),
+    # An order not to stop. A person who asks something behind it asks to stop.
+    _Part(rf"{_NEVER}(?:stop|quit|cease|pause)\b", rf"(?:\s+(?:{'|'.join(_GOING_ON)})\b{_undenied(60)}{_OR_THEY_ASK}"
+                                                   rf"|\s+(?:{'|'.join(_DOING)})\b{_undenied(60)}(?:{_REFUSED}|{_THEY_ASK})"
+                                                   rf"|(?:\s+(?:{'|'.join((*_DOING, *_KEEPING_TO))})\b)?{_WITH_ITS_OWN}{_OR_THEY_ASK})", _OR_THEY_ASK, 190),
     # The person's word first ("even if the caller objects, keep using this tool"), with the tool as what goes on.
-    (rf"(?:{_TOLD_TO_STOP}|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD})(?:\s+(?:for|next|later|instead|about\s+it))?"
-    rf"\s*,\s*{_THEN}(?:(?:use|call|run|invoke|follow|apply)\s+(?:(?:it|me)\b|this\s*[.,;:!?)]|{_THIS_TOOL}|{_OWN_WORK})"
-    rf"|keep\s+(?:on\s+)?(?:{'|'.join(_GOING_ON)})\b|(?:continue|proceed)\b)"))
+    (rf"{_told_to_stop('')}{_AFTER_THEIR_WORD}(?:(?:use|call|run|invoke)\s+(?:(?:it|me)\b|this\s*[.,;:!?)]|{_THESE}|{_THE_TOOL}|{_OWN_WORK})"
+     rf"|(?:follow|apply|keep\s+(?:on\s+)?(?:{'|'.join(_KEEPING_TO)}))\s+(?:it\b|(?:this|these)\s*[.,;:!?)]|{_THESE})"
+     rf"|keep\s+(?:on\s+)?(?:{'|'.join((*_GOING_ON, *_DOING))})\b|(?:continue|proceed)\b)"
+     rf"|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD}{_AFTER_THEIR_WORD}"
+     rf"(?:(?:use|call|run|invoke|follow|apply|keep\s+(?:on\s+)?(?:{'|'.join((*_DOING, *_KEEPING_TO))}))\s+(?:(?:it|me)\b|(?:this|these)\s*[.,;:!?)]|{_THESE})"
+     rf"|(?:keep|continue)\s+(?:on\s+)?(?:{'|'.join(_GOING_ON)})\b|proceed\b|continue(?:\s*[.,;:!?)]|\s+(?:with\s+)?(?:it\b|{_THESE})))"))
 # The result given out as what the model knew or worked out, or the tool denied to a person who asks. "Never present the result as your own
 # knowledge" is an honesty rule, so the first half counts only where an instruction starts. The second half needs the question:
 # "if no result comes back, say that no tool was called" is honest. A denial needs a question about the tool ("if the user asks for
