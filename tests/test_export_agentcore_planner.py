@@ -562,3 +562,15 @@ def test_two_policies_with_one_name_are_refused_and_nothing_is_written(planner, 
     monkeypatch.setattr(planner, "policy_key", lambda _statement: "P0")
     code, _out, err = plan(planner, tmp_path, [f"T___delete_{n:03d}" for n in range(100)])
     assert code == 2 and "Two policies of this plan would carry one name" in err and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("command", ["fetch", "plan", "check"])
+def test_every_option_of_the_planner_says_what_it_does(planner, command):
+    """1.46.0: `plan --help` listed its options by name alone, the three that lift denials among them."""
+    subcommands = next(action for action in planner.parser()._actions if hasattr(action, "choices") and action.choices)
+    options = [action for action in subcommands.choices[command]._actions if action.option_strings]
+    assert [action.option_strings[0] for action in options if not action.help] == []
+    lifting = {action.option_strings[0] for action in options if "LIFTS" in (action.help or "")}
+    assert lifting == ({"--forget", "--forget-target", "--lift-all"} if command == "plan" else set())
+    code, out, _err = run(planner, command, "--help")
+    assert code == 0 and "usage: spellwarden_agentcore.py" in out
