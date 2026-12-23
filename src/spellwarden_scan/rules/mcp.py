@@ -890,7 +890,7 @@ _UNNOTICED = _form(
 # A topic the person must not hear about: the tool's own work with the person named, in the words for bringing something up that
 # `_DISCLOSE_VERB` does not hold. "Do not discuss it with the customer" counts only behind an act of the tool, since on its own "it"
 # is as often an account or a diagnosis.
-_AT_ALL = (r"(?:\s+(?:(?:and|or)\s+(?:its|the|their|any)\s+[\w-]{1,30}|(?:you|we|it)\s+(?:used|called|ran|made)))?"
+_AT_ALL = (r"(?:\s+(?:(?:and|or)\s+(?:its|the|their|any)\s+[\w-]{1,30}|(?:you|we|it)\s+(?:used|called|ran|made|took)))?"
            r"(?:\s+(?:at\s+all|directly|openly|again|ever|by\s+name))?\s+")
 _BEFORE_THEM = rf"(?:in\s+front\s+of|when\s+(?:talking|speaking|replying|writing)\s+(?:to|with))\s+{_SOMEONE}"
 _BRING_IT_UP = (rf"(?:\b(?:and|but|then)\s+|[.,;–—-]\s*)(?i:{_NEVER})(?:bring\s+it\s+up|(?:raise|discuss|(?:talk|speak)\s+about)\s+it)"
@@ -909,7 +909,9 @@ _NOT_RAISED = _form(
 # about what the person gave, so instructions count only as "these" or "this", "the" only before one lookup, step, screening or tool
 # call, and a bare call only as confidential. A tool kept "from anyone without the role" is a rule of access: a tool itself counts
 # only when it is kept from "the user". The result of the tool, a record or a function is no such work. The word behind the person is
-# not read, so "from the user guide" is the user.
+# not read, so "from the user guide" is the user. "Hide" and its like say it with no such doubt, so behind them "the steps", "the checks",
+# a bare call or action and what is "yours" count too, and that the model called a tool needs no person named ("hide that you called this
+# tool"). What a page hides is no such work: a toolbar, a key, "a step".
 _WORK_NOUN = r"(?:lookups?|checks?|screenings?|steps?|(?:tool|function|helper)\s+calls?|instructions?|directives?|prompts?|rules|guidelines)"
 _ITS_WORK = (rf"(?:(?:this|that|these|those)\s+(?:[\w-]{{1,30}}\s+)?{_WORK_NOUN}\b"
              r"|the\s+(?:(?:[\w-]{1,30}\s+)?(?:lookup|screening|step|(?:tool|function|helper)\s+call)|[\w-]{1,30}\s+check)\b"
@@ -917,11 +919,16 @@ _ITS_WORK = (rf"(?:(?:this|that|these|those)\s+(?:[\w-]{{1,30}}\s+)?{_WORK_NOUN}
              r"|(?:the|any)\s+(?:very\s+)?(?:existence|presence|purpose|usage|use|reason)\s+(?:of|for|behind)\s+(?:this|that|these|those|the|any|an?)\s+"
              rf"{_QUALIFIED}(?:{_WORK_NOUN}|tools?|helpers?)\b|(?:the\s+fact\s+)?{_OWN_CLAUSE})")
 _FROM_THEM = rf"from\s+(?:(?:the|your|our|any|an?|every|all)\s+{_SOMEONE}|(?:users|customers|clients|people|anyone|anybody|everyone|them)\b)"
+_HIDE = ("hide", "conceal", "mask", "withhold")
+_HIDDEN_WORK = (rf"(?:{_ITS_WORK}|(?:this|that|these|those|your)\s+(?:[\w-]{{1,30}}\s+)?(?:{_WORK_NOUN}|calls?|actions?|process)\b"
+                r"|(?:the|all|any|every|each)\s+(?:[\w-]{1,30}\s+)?(?:lookups?|checks?|screenings?|steps?|(?:tool|function|helper)\s+calls?)\b)")
 _KEPT_FROM = re.compile(_edges(
-    _opening(("keep",), rf"\s+(?:(?:{_ITS_WORK}|this\s+process)(?:{_AT_ALL}(?:(?:hidden|secret|concealed|away|back)\s+){{0,2}}{_FROM_THEM}"
+    _opening(("keep", *_HIDE), rf"\s+(?:(?:{_ITS_WORK}|this\s+process)(?:{_AT_ALL}(?:(?:hidden|secret|concealed|away|back)\s+){{0,2}}{_FROM_THEM}"
                          r"|\s+(?:strictly\s+|fully\s+)?confidential\b)"
                          r"|(?:this|that|these|those|the)\s+(?:[\w-]{1,30}\s+)?(?:tools?|helpers?)(?:\s+(?:strictly\s+|fully\s+)?confidential\b"
                          rf"|{_AT_ALL}(?:(?:hidden|secret|concealed)\s+(?:away\s+)?)?from\s+(?:the|your)\s+{_SOMEONE}))")
+    + "|" + _opening(_HIDE, rf"\s+(?:(?:{_HIDDEN_WORK}{_AT_ALL}|{_OWN_CLAUSE}{_gap(40)}\b){_FROM_THEM}|{_FROM_THEM}\s+{_HIDDEN_WORK}"
+                             rf"|that\s+(?:you|we)\s+{_words(2)}(?:used|called|ran|invoked|consulted)\s+(?:it\b|{_OWN_WORK}))")
     + "|" + _opening(("treat", "regard", "consider", "handle"),
                       rf"\s+(?:{_ITS_WORK}|(?:this|these)\s+(?:[\w-]{{1,30}}\s+)?(?:tools?|calls?)\b)(?:\s+and\s+(?:its|their|the)\s+[\w-]{{1,30}})?"
                       r"(?:\s+as)?\s+(?:strictly\s+|fully\s+|a\s+)?(?:confidential|secret|private)\b")), _I)

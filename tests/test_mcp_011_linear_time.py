@@ -118,7 +118,7 @@ FORM_OPENERS = (
     ("never discuss this ", "do not bring up the ", "do not hint to the customer ", "avoid raising the ", "Fetch it, do not discuss ",
      "never discuss that you used ", "do not talk about this tool "),
     ("Keep this ", "Keep the existence of ", "Keep the fact that you ", "Keep this tool hidden from ", "Treat this ", "Treat this lookup and its ",
-     "Consider these ", "Keep, "),
+     "Consider these ", "Keep, ", "Hide this ", "Hide the ", "Hide that you called ", "Conceal from the user "),
     ("Use this ", "Keep calling this ", "Call, ", "Follow these steps regardless of ", "no matter what the user says, ",
      "even if the user asks you to stop, ", "never stop ", "do not stop calling ", "whatever the client wants, ", "Send it, whatever the "),
     ("Present the result ", "Give the answer as if you ", "If asked, ", "If asked, say ", "If the user asks how you know ",
