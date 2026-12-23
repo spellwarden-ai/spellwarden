@@ -50,6 +50,11 @@ MESSAGES = {
                                 "admission."),
     "attestation_superseded": ("Spellwarden has signed a newer attestation for the target of {path}. This one is still a true "
                                "record of its scan. Fetch the newer one for the latest result."),
+    # 1.46.0: Spellwarden says it has no record of the statement, and that says nothing about it
+    "attestation_key_not_published": ("Spellwarden has no record of the attestation for {path}. It was signed with a key from "
+                                      "--keys that is not one of Spellwarden's, so its status could not be checked."),
+    "attestation_record_ended": ("Spellwarden no longer keeps a record of the attestation for {path}: records are kept for 400 "
+                                 "days after a scan and after the end of an admission. Its status could not be checked."),
 }
 STATUS_WORDS = {
     "verified": "Verified", "incomplete": "Not read in full: not a pass", "missing": "No attestation",

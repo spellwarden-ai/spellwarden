@@ -87,8 +87,8 @@ def add_parser(subcommands) -> None:
     parser.add_argument("--keys", metavar="FILE", help="a key list to trust in place of the one this scanner ships")
     parser.add_argument("--online", action="store_true",
                         help="also ask Spellwarden for the published key list, the status of each statement and the advisory "
-                             "feed; what it says can only take trust away. A statement Spellwarden has no record of is "
-                             "not valid")
+                             "feed; what it says can only take trust away. A statement Spellwarden should have a record "
+                             "of and has not is not valid")
     parser.add_argument("--probe", action="store_true", help="probe remote servers and compare their tool lists")
     parser.add_argument("--as-of", metavar="YYYY-MM-DD", default=None, help="judge freshness as of this day (default: today)")
     parser.add_argument("--format", action=_Format, metavar="FMT", dest="format", help="text (default) or json; repeatable")
@@ -213,10 +213,11 @@ def _merged(judged: list[Row]) -> Row:
     return row
 
 
-def _status(rows: list[Row], result: Result) -> None:
+def _status(rows: list[Row], result: Result, own: frozenset[str]) -> None:
     """Asks the status route about each statement the rows were judged by, and takes trust away where it says so: a revoked
-    statement makes its item `revoked`, one Spellwarden has no record of makes it `invalid`, a superseded one is noticed, and one
-    that cannot be checked changes nothing.
+    statement makes its item `revoked`, a superseded one is noticed, and one that cannot be checked changes nothing. One
+    Spellwarden has no record of makes the item `invalid`, unless there need be none: the key is not one of `own`, Spellwarden's,
+    or the statement is older than its records.
     Its session is new: the limit of the online reads counts from here, not from before the scan, which may take longer."""
     from spellwarden_cli import attestations_live
 
@@ -230,6 +231,11 @@ def _status(rows: list[Row], result: Result) -> None:
             continue
         if answer.status == "revoked":
             row.status, row.reason = "revoked", answer.reason or "revoked"
+        elif answer.status == "not_known" and row.statement.keyid not in own:
+            row.notices.append(verify_judge.message("attestation_key_not_published", path=row.path))
+        elif answer.status == "not_known" and not attestations_live.record_kept(row.statement.kind, row.statement.predicate,
+                                                                                row.statement.when):
+            row.notices.append(verify_judge.message("attestation_record_ended", path=row.path))
         elif answer.status == "not_known":
             row.status, row.reason = "invalid", "not_known"
         elif answer.status == "superseded":
@@ -278,10 +284,11 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     except keylist.KeyListError as error:
         result.errors.append(("verify_keys_unreadable", "", KEYS_UNREADABLE.format(file=args.keys or "embedded", reason=error)))
         return result
+    own: frozenset[str] = frozenset()
     if args.online:
         from spellwarden_cli import attestations_live  # here: only an online run imports it
 
-        keys = attestations_live.merged_keys(keys, attestations_live.Session(), result.notices)
+        keys, own = attestations_live.merged_keys(keys, attestations_live.Session(), result.notices)
     settings = settings_of(root, env, probe=args.probe, online=args.online)
     report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True,
                                       worktrees=False, given=args.path))
@@ -307,7 +314,7 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
     judged = _judged(data.identities.items, loaded.statements, loaded.problems, options,
                      _advisories(data, args.trust_accepted), root, head)
     if args.online:  # before the rows of an item are merged, so a revoked admission is seen next to a current scan
-        _status([row for group in judged for row in group], result)
+        _status([row for group in judged for row in group], result, own)
     result.rows = [_merged(group) for group in judged]
     for kind, path, reason in data.identities.unidentified:
         result.rows.append(Row(kind, path, "", "", "unidentified", reason))
