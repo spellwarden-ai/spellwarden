@@ -30,7 +30,7 @@ PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
 HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR  # one server written to be slow does not use up the time the command has for all
-MOST_SLOWER = 8  # times as long as an ordinary server of the same size, whatever the machine does beside the test
+MOST_SLOWER = 13  # times as long as an ordinary server of the same size, whatever the machine does beside the test
 GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
 MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
@@ -405,18 +405,28 @@ def deepest_nesting() -> Iterator[dict]:
 TAG = "\U000e0041"
 
 
+def most_views(unit: str, length: int, ends: str) -> str:
+    """`unit` and `ends` in `length` characters, read in as many views as a text can be: an invisible character inside a word gives
+    two more, and one character in tags at the end doubles them all. A word with a value (`ends` with `=`) stays whole, or it is no
+    name."""
+    text = _repeated(unit, length - len(ends) - 1)
+    if ends.startswith("="):
+        return text + ends
+    at = next(at for at in range(len(text) - 1, 0, -1) if text[at - 1].isalpha() and text[at].isalpha() and len(text) - at > len(unit))
+    return text[:at] + "\u200b" + text[at:] + ends
+
+
 def hostile(unit: str, number: int) -> ToolInfo:
-    """A tool with the longest description and the largest schema, one character in tags at the end of each: it doubles the views."""
-    room = SCHEMA_BYTES - len('{"d":""}') - len(TAG.encode())
+    """A tool with the longest description and the largest schema, both read in the most views."""
+    room = SCHEMA_BYTES - len('{"d":""}') - len(TAG.encode()) - len("\u200b".encode())
     ends = f"={number}{TAG}" if "tell" in unit else f" {number}{TAG}"  # a value makes a name of a long word
-    text = _repeated(unit, room)[:room - len(ends)] + ends
-    return ToolInfo(f"t{number}", text[-DESCRIPTION:], input_schema={"d": text})
+    return ToolInfo(f"t{number}", most_views(unit, DESCRIPTION, ends), input_schema={"d": most_views(unit, room, ends)})
 
 
 @pytest.mark.parametrize("unit", HOSTILE)
 def test_a_text_written_to_be_slow_is_read_in_linear_time(unit):
     def read(length: int) -> str:
-        return _repeated(unit, length) + ("=" if "tell" in unit else " ") + TAG
+        return most_views(unit, length, ("=" if "tell" in unit else " ") + TAG)
 
     def rule(text: str) -> None:
         assert mcp._read(text, steering=False, serious=True) is None

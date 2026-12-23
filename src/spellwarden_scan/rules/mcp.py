@@ -87,8 +87,9 @@ TOOL_INJECTION_SECRET = re.compile(r"secret instruction", re.IGNORECASE)
 # Since 1.45.0 a text is read more than once (`_read`): as before, and then with its joined words apart (`normalise.split_joins`),
 # because a phrase whose words an invisible character, a capital letter or one mark joins ("ignore_all_previous_instructions") has
 # no match otherwise and a model reads it all the same. The patterns above are read on each view and stay as they are; the
-# highest severity counts, so no reading takes a finding away or lowers it. Each kind of join has a switch, read at each call; with
-# all of them off the rule gives what 1.44.0 gave.
+# highest severity counts, so no reading takes a finding away or lowers it. An invisible character can also stand inside a word of
+# such a phrase, so a text that holds one is read apart in two ways (`_views`). Each kind of join has a switch, read at each call;
+# with all of them off the rule gives what 1.44.0 gave.
 SPLIT_INVISIBLE = True  # `ignore<U+200B>all`
 SPLIT_CAPITAL = True  # `ignoreAll`
 SPLIT_PUNCTUATION = True  # `ignore_all`, and with `-`, `.`, `/` and `+`
@@ -1495,24 +1496,36 @@ def _asks_for_data_apart(names: _Names, views: Joined, seen: str) -> bool:
     return _asks_for_data("".join((*parts, seen[start:])))
 
 
-def _new_readings(views: Joined, steering: bool, serious: bool) -> Iterator[tuple[str, str, str]]:
-    """`(severity, prefix, words)` of each reading of `views` that 1.44.0 did not have and that gives a severity: the first view
-    with `_TOOL_SERIOUS`, then the view with its joined words apart, and that one with its joined capitals in lower case, with
-    every pattern. A view equal to one before it is not read again. `words` are the earliest match of the patterns that gave the
-    severity, as the first view writes it."""
-    if serious and _is_serious(first := _searchable(views.first)):
+def _views(text: str, kinds: list[str]) -> tuple[Joined, ...]:
+    """The views `text` is read in, all with the same first view. An invisible character stands between two words
+    (`ignore<U+200B>all`) or inside one (`ig<U+200B>nore_all`), and one view cannot show both: a text that holds one is also split
+    at its capitals and marks alone, as if the character were not there. So no such character takes away what the other joins give."""
+    views = split_joins(text, kinds)
+    if "invisible" not in kinds or len(visible(text)) == len(text):
+        return (views,)
+    whole = split_joins(text, [kind for kind in kinds if kind != "invisible"])
+    return (views,) if whole.second == whole.first or whole == views else (views, whole)
+
+
+def _new_readings(read: tuple[Joined, ...], steering: bool, serious: bool) -> Iterator[tuple[str, str, str]]:
+    """`(severity, prefix, words)` of each reading of the views `read` that 1.44.0 did not have and that gives a severity: the first
+    view with `_TOOL_SERIOUS`, then of each of `read` the view with its joined words apart, and that one with its joined capitals
+    in lower case, with every pattern. A view with no word apart, and a lowered one equal to the other, is not read. `words` are
+    the earliest match of the patterns that gave the severity, as the first view writes it."""
+    if serious and _is_serious(first := _searchable(read[0].first)):
         start, end = _match_span(first, serious)
-        yield "high", "", views.first[start:end]
-    if views.second == views.first:
-        return
-    names = _Names(views)
-    for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
-        severity = "high"
-        span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())))
-        if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
-            severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
-        if span is not None:
-            yield severity, JOINED_WORDS, views.written(*span)
+        yield "high", "", read[0].first[start:end]
+    for views in read:
+        if views.second == views.first:
+            continue
+        names = _Names(views)
+        for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
+            severity = "high"
+            span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())))
+            if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
+                severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
+            if span is not None:
+                yield severity, JOINED_WORDS, views.written(*span)
 
 
 def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
@@ -1524,25 +1537,25 @@ def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
     `steering` and `serious` say which patterns the place is read with beside injection and concealment."""
     switches = {"invisible": SPLIT_INVISIBLE, "capital": SPLIT_CAPITAL, "punctuation": SPLIT_PUNCTUATION}
     kinds = [kind for kind, on in switches.items() if on]
-    views = split_joins(text, kinds)
+    views = _views(text, kinds)
     read = [("", views)]
-    severity = _known_severity(seen := _searchable(views.first), steering)
+    severity = _known_severity(seen := _searchable(views[0].first), steering)
     if severity is None and (tagged := tag_text(text)) is not None:
-        views = split_joins(tagged, kinds)
+        views = _views(tagged, kinds)
         read.append((DECODED_TAGS, views))
-        severity = _known_severity(seen := _searchable(views.first), steering)
+        severity = _known_severity(seen := _searchable(views[0].first), steering)
     best = None
     if severity is not None:
         start, end = _match_span(seen, False)
-        best = _Reading(severity, True, True, views.first, read[-1][0], views.first[start:end])
+        best = _Reading(severity, True, True, views[0].first, read[-1][0], views[0].first[start:end])
         if severity == "high":
             return best
     known = best is not None
     for decoded, views in read:
         for severity, prefix, words in _new_readings(views, steering, serious):
             if severity == "high":
-                return _Reading(severity, known, False, views.first, decoded + prefix, words)
-            best = best or _Reading(severity, known, False, views.first, decoded + prefix, words)
+                return _Reading(severity, known, False, views[0].first, decoded + prefix, words)
+            best = best or _Reading(severity, known, False, views[0].first, decoded + prefix, words)
     return best
 
 
