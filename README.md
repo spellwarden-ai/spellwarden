@@ -383,7 +383,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.45.0, rules version 2026.12.20, released 2026-12-23.
+Scanner 1.45.1, rules version 2026.12.20, released 2026-12-23.
 <!-- benchmark:end -->
 
 ### Disguised content
@@ -1523,7 +1523,7 @@ A signature shows which workflow made the statement, at which commit, and that t
 
 **What becomes public for good.** On a public repository every signed run writes to a public log, and what it writes cannot be taken back or erased. The log keeps the repository, the workflow file, the branch, the commit and the run, and the digest of every item the statement names, which anyone can search for. GitHub serves the whole statement to anyone: the paths of the skills, the names of the servers, the rule ids and counts of their findings, accepted findings included, and in connected mode the counts under your organisation's policy and the hash of its policy pack. The repository was public before, but the result of its scan was not, and fixing a finding later does not remove the statement that counted it. A private repository signs with GitHub's own service, which has no public log, and its attestations can be read only with access to the repository.
 
-**Signing on GitLab.** The GitLab component takes `attest: true` from its 1.45.0 release. The job of the default branch then also writes the statement to `spellwarden-scan.intoto.json`, in pipelines started by a push, a schedule or by hand, and a second job signs it with `cosign` and your project's own identity, also when the scan was incomplete (`scan-incomplete/v1`). It works on GitLab.com only, because the public signing service does not accept the tokens of a self-managed instance.
+**Signing on GitLab.** The GitLab component takes `attest: true` from its 1.45.1 release (the signing job of 1.45.0 could not read the scan's file and signed nothing). The job of the default branch then also writes the statement to `spellwarden-scan.intoto.json`, in pipelines started by a push, a schedule or by hand, and a second job signs it with `cosign` and your project's own identity, also when the scan was incomplete (`scan-incomplete/v1`). It works on GitLab.com only, because the public signing service does not accept the tokens of a self-managed instance.
 
 GitLab has no private signing service, so every signature is written to a public log that cannot be erased. The log keeps the project's path, its CI file, the branch, the commit and the pipeline, and the digest of every item the statement names, which anyone can search for. The digest of a server that was not probed is the hash of its address, so whoever guesses the address learns that the project uses it. The statement itself, with the names of the items and the counts of their findings, is sent to that log's service; the file stays in the job's artifacts, which GitLab lets anyone download from a public project unless you restrict them. The component therefore signs for a public project, and for any other only when you accept this with `attest-public-log: true`. To check a skill you received, with cosign and this scanner:
 
@@ -2032,7 +2032,7 @@ Inputs, the comment token and the merge request comparison: [gitlab.com/spellwar
 
 **The dashboard line and the badge offer.** Both wrappers take an input `invite` (since 1.26.0, `true` by default): `false` leaves the dashboard line and the README badge offer out of the job summary and the comment, as `--no-invite` does. See "Links in the Markdown report".
 
-**Signed attestations.** Both wrappers take the inputs `attest` and `save-attestations` from their 1.45.0 release. `attest: true` signs the scan of the default branch with the pipeline's own identity; on a public repository, and on GitLab always, the signature goes to a public log for good, so read [Signed attestations](#signed-attestations) first. `save-attestations` is a directory for the statements Spellwarden itself signed for the scan's items, in connected mode.
+**Signed attestations.** Both wrappers take the inputs `attest` and `save-attestations` from their 1.45.0 release; on GitLab use 1.45.1 or later. `attest: true` signs the scan of the default branch with the pipeline's own identity; on a public repository, and on GitLab always, the signature goes to a public log for good, so read [Signed attestations](#signed-attestations) first. `save-attestations` is a directory for the statements Spellwarden itself signed for the scan's items, in connected mode.
 
 **Anywhere else.** `pipx run spellwarden==1.0.0 scan`, or the image `ghcr.io/spellwarden-ai/spellwarden:1.0.0`.
 

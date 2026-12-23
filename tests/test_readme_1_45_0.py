@@ -133,7 +133,7 @@ def test_the_two_ci_flows_are_the_specs_commands():
         "with a complete checkout at the commit of the event", "`scan-incomplete/v1`",
         "`--source-ref` with the default branch is what refuses a statement made over a pull request's content",
         "checks the signature and the type and nothing in the statement", "at most 30 attestations", "`--limit`")
-    has(GITLAB, "`attest: true`", "from its 1.45.0 release", f"`{ci.GITLAB_ATTESTATION}`", "a second job", "`cosign`",
+    has(GITLAB, "`attest: true`", "from its 1.45.1 release", f"`{ci.GITLAB_ATTESTATION}`", "a second job", "`cosign`",
         "GitLab.com only", "`attest-public-log: true`", "`scan-incomplete/v1`",
         "cosign, like `gh`, checks the signature, the digest and the type; `spellwarden verify` judges what the statement says")
 
