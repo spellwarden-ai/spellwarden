@@ -182,15 +182,16 @@ def git_layout(root: str, *, whole: bool = False) -> bool:
     return False
 
 
-def find_git(platform: str = sys.platform) -> str | None:
+def find_git(platform: str = sys.platform, top: str | None = None) -> str | None:
     """The `git` of `PATH`, from its absolute directories only (1.36.0). `shutil.which` on Windows looks in the current directory
     first, and so does starting a bare `git`: a scan started inside a repository would run a `git.exe` the repository holds. An
-    empty or relative entry of `PATH` names the current directory too, on every system, and is passed over."""
+    empty or relative entry of `PATH` names the current directory too, on every system, and is passed over. 1.46.0: so is an entry
+    inside `top`, the work tree that is read (`npm run` puts `node_modules/.bin` first)."""
     names = [f"git{extension}" for extension in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if extension
              ] if platform == "win32" else ["git"]
     for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
         directory = directory.strip('"') if platform == "win32" else directory
-        if not os.path.isabs(directory):
+        if not os.path.isabs(directory) or (top is not None and not _outside(directory, top)):
             continue
         for name in names:
             candidate = os.path.join(directory, name)
@@ -277,7 +278,8 @@ def _systems_ssh(command: str, env: Mapping[str, str], top: str) -> str:
         for name in names:
             candidate = os.path.join(entry.strip('"'), name)
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                same = os.path.normcase(candidate) == os.path.normcase(os.path.normpath(match[1]))
+                # as written: a `..` behind a link of the folder leads elsewhere for the shell than it does on paper
+                same = os.path.normcase(candidate) == os.path.normcase(match[1])
                 return "ssh" + match[2] if same else command
     return command
 
@@ -350,7 +352,7 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     notices: list[Notice] = []
     errors: list[Notice] = []
     top = work_tree_top(root)
-    executable = find_git() if git is None else git
+    executable = find_git(top=top or root) if git is None else git
     listed: list[tuple[str, str | None]] | None = None  # (path, index mode or None when untracked)
     prefix: str | None = None
     listed_by_git = False
@@ -452,7 +454,7 @@ def _same_file(one: str, other: str) -> bool:
 def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | None = None) -> frozenset[str] | None:
     """1.33.0 (skill recall spec 7.8, the `scan --user` row): the absolute paths git tracks in the work tree at `top`, or None
     when git is missing or cannot list them."""
-    executable = find_git() if git is None else git
+    executable = find_git(top=top) if git is None else git
     if not executable:
         return None
     try:
@@ -468,7 +470,7 @@ def ignored_paths(top: str, directory: str, env: Mapping[str, str] | None = None
     """1.37.0: what git ignores below `directory`, which lies in the work tree at `top`: paths relative to it with `/`, an ignored
     directory as one path that ends with `/`. Nothing when git is missing or cannot say: the directory is then read without git,
     as a listing is."""
-    executable = find_git() if git is None else git
+    executable = find_git(top=top) if git is None else git
     if not executable:
         return ()
     try:
@@ -1024,7 +1026,7 @@ class StagedIndex:
         top = work_tree_top(self.root)
         if top is None:
             raise StagedUnavailable("--staged needs a git repository.")
-        executable = find_git() if git is None else git
+        executable = find_git(top=top) if git is None else git
         if not executable:
             raise StagedUnavailable("--staged needs git, and git was not found on PATH.")
         self.top = top

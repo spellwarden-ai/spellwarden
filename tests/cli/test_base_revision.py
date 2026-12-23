@@ -214,7 +214,7 @@ def test_an_unknown_base_sha_uses_the_defaults(make_repo, run_cli, tmp_path):
 
 def test_without_git_the_request_uses_the_defaults(make_repo, run_cli, tmp_path, monkeypatch):
     repo, base = _guarded(make_repo, tmp_path)
-    monkeypatch.setattr(ci, "_which_git", lambda: None)
+    monkeypatch.setattr(ci, "_which_git", lambda _top=None: None)
     code, report = scan(run_cli, repo, pull_request(tmp_path, base))
     assert code == 1 and "git is not available" in notice(report, "base_unavailable")["message"]
 

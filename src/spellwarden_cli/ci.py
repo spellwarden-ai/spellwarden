@@ -135,7 +135,7 @@ def git_remote_of(root: str, *, env: Mapping[str, str] | None = None) -> str | N
     from spellwarden_cli.files import work_tree_top
 
     top = work_tree_top(root)
-    executable = _which_git()
+    executable = _which_git(top) if top is not None else None
     if top is None or executable is None:
         return None
     try:
@@ -481,10 +481,10 @@ class RevisionSource:
 WORKING_TREE = RevisionSource()
 
 
-def _which_git() -> str | None:
+def _which_git(top: str | None = None) -> str | None:
     from spellwarden_cli.files import find_git
 
-    return find_git()
+    return find_git(top=top)
 
 
 class _TemporaryUnusable(OSError):
@@ -581,10 +581,10 @@ class _Repository:
         self.quiet = _without_fetch(self.env)
         self.reading = self.quiet
         self.root = os.path.abspath(root)
-        self.executable = _which_git() if git is None else git
+        top = work_tree_top(self.root)
+        self.executable = _which_git(top or self.root) if git is None else git
         if not self.executable:
             raise RevisionUnavailable("git is not available")
-        top = work_tree_top(self.root)
         if top is None:
             raise RevisionUnavailable("the scan root is not inside a git work tree")
         self.top = top

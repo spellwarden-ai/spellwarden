@@ -377,6 +377,32 @@ def test_the_ssh_of_the_system_is_known_by_the_path_a_ci_service_writes(repo, tm
 
 
 @posix
+def test_a_path_of_ssh_that_leads_through_a_link_of_the_folder_is_not_the_systems(repo, tmp_path):
+    """The shell follows the link before the `..`, so the path on paper is not the file that would run."""
+    system = tmp_path / "system" / "ssh"
+    write_tree(tmp_path, {"system/ssh": "#!/bin/sh\n"})
+    system.chmod(0o755)
+    (repo / "a" / "b").mkdir(parents=True)
+    os.symlink("a/b", repo / "l")
+    env = {**os.environ, "PATH": f"{system.parent}{os.pathsep}{os.environ['PATH']}"}
+    roundabout = f"{repo}/l/../../system/ssh"
+    assert os.path.normpath(roundabout) == str(system)
+    for value, named in ((f'"{system}" -i key', None), (f'"{roundabout}" -i key', "core.sshcommand")):
+        git(repo, "config", "core.sshCommand", value)
+        assert files.fetch_program(files.find_git(), str(repo), str(repo), env)[0] == named
+
+
+@posix
+def test_the_git_of_a_folder_is_not_used(repo, tmp_path, monkeypatch):
+    marker = tmp_path / "ran"
+    write_tree(repo, {"node_modules/.bin/git": f"#!/bin/sh\necho ran >> '{marker}'\n"})
+    (repo / "node_modules" / ".bin" / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{repo / 'node_modules' / '.bin'}{os.pathsep}{os.environ['PATH']}")
+    assert files.list_files(str(repo), Settings()).git_listed and not marker.exists()
+    assert ci._which_git(str(repo)) == files.find_git(top=str(repo)) != str(repo / "node_modules" / ".bin" / "git")
+
+
+@posix
 @pytest.mark.parametrize("where, named", [("global", False), ("local", True), ("included", True), ("worktree", True)])
 def test_a_git_that_does_not_say_where_a_setting_is_from(repo, tmp_path, where, named):
     """Git before 2.26: the repository's own files are asked for alone, so the user's own helper stays theirs."""
