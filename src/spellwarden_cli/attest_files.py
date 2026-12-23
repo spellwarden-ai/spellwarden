@@ -79,20 +79,30 @@ def caches(root: bytes, folder: bytes) -> list[bytes]:
     return sorted(found)
 
 
-def find_git(path: str) -> str:
+def find_git(path: str, workspace: str = "") -> str:
     """The git of PATH, from its absolute directories outside the checkout that holds `path` only: a folder of the checkout can be
-    on PATH too (`npm run` puts `node_modules/.bin` first), and Windows looks for a bare `git` in the workspace first."""
+    on PATH too (`npm run` puts `node_modules/.bin` first), and Windows looks for a bare `git` in the workspace first. The
+    checkout is the whole `workspace` that holds `path`, else the outermost work tree: a `git` of the outer repository could deny
+    that `path` lies in a nested one."""
     from spellwarden_cli import files
 
-    found = files.find_git(top=files.work_tree_top(path) or path)
+    top, job = os.path.realpath(path), os.path.realpath(workspace) if workspace else ""
+    if job and os.path.normcase(top + os.sep).startswith(os.path.normcase(job.rstrip(os.sep) + os.sep)):
+        top = job
+    else:
+        above = files.work_tree_top(top)
+        while above is not None:
+            top, parent = above, os.path.dirname(above)
+            above = None if parent == above else files.work_tree_top(parent)
+    found = files.find_git(top=top)
     if found is None:
         raise Differs("git was not found on the runner")
     return found
 
 
 class Repository:
-    def __init__(self, path: str, sha: str) -> None:
-        self.command = [find_git(path), *QUIET]
+    def __init__(self, path: str, sha: str, workspace: str = "") -> None:
+        self.command = [find_git(path, workspace), *QUIET]
         self.path, self.new = path, hashlib.sha1 if len(sha) == 40 else hashlib.sha256
         # a job that names another repository, index or work tree in the environment is not judged; git's settings there stay, as
         # the scanner's own git reads them too, and those above win over them
@@ -266,7 +276,7 @@ def cause(path: str, sha: str, workspace: str, removed: frozenset[str] = frozens
             raise Differs(ANOTHER)
         if not os.path.isdir(path):
             raise Differs(UNREADABLE)
-        repo = Repository(path, sha)
+        repo = Repository(path, sha, workspace)
         check(repo, path, sha, workspace, removed)
     except Differs as differs:
         return str(differs)

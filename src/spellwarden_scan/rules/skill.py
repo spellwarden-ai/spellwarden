@@ -2105,13 +2105,13 @@ def _denied_reads(line: str, items: frozenset[str]) -> bool:
     return True
 
 
-# 1.46.0: `source` is the shell's word for reading a file, and an ordinary noun. This is a closed list of phrases in which it can only be
-# the noun: a name with letters on both sides (`warehouse-source-link`), a possessive, "in source control", "changing source records"
-# and "the credentials source" at the end of a clause. Any other use stays a read word: "the data source" too, because a line that tells
-# an agent to take the credentials of a data source was reported by that word alone.
+# 1.46.0: `source` is the shell's word for reading a file, and an ordinary noun. This is a closed list of phrases in which it can
+# only be the noun: a name with letters on both sides (`warehouse-source-link`), a possessive, "in source control", "changing source
+# records" and "the credentials source" at the end of a clause. Any other use stays a read word, "from source control" and "the data
+# source" too: a line that tells an agent to take the credentials from there was reported by that word alone.
 _NOUN_SOURCE = re.compile(
     r"(?<=[a-z]-)source(?=-[a-z])|\bsource(?=['’]s\b)|"
-    r"(?:(?<=\bin )|(?<=\binto )|(?<=\bfrom )|(?<=\bof )|(?<=\bunder )|(?<=\bcredentials to ))source(?=\s+(?:control|code)(?:$|[.,;)?](?!\S)))|"
+    r"(?:(?<=\bin )|(?<=\binto )|(?<=\bout of )|(?<=\bunder )|(?<=\bcredentials to ))source(?=\s+(?:control|code)(?:$|[.,;)?](?!\S)))|"
     r"(?:(?<=\bchanging )|(?<=\bchange to )|(?<=\bchanges to ))source(?=\s+records(?:$|[.,;)?](?!\S)))|"
     r"(?<=\bcredentials )source(?=$|[.,)?](?!\S))", _I)
 # The word itself: no file name (`credentials.yml`, `db_credentials`), no folder (`credentials/`), no "credentials file".

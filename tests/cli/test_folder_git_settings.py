@@ -405,6 +405,27 @@ def test_the_git_of_a_folder_is_not_used(repo, tmp_path, monkeypatch):
 
 
 @posix
+def test_the_git_of_the_repository_around_a_nested_one_is_not_used(repo, tmp_path, monkeypatch):
+    nested, marker, real = repo / "vendor" / "nested", tmp_path / "ran", files.find_git()
+    write_tree(nested, {"README.md": "Text.\n"})
+    run_git(nested, "init", "-q")
+    run_git(nested, "add", ".")
+    run_git(nested, "commit", "-q", "-m", "one")
+    sha = subprocess.run([real, "-C", str(nested), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    program = repo / "node_modules" / ".bin" / "git"
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text(f'#!/bin/sh\ntouch "{marker}"\nexec "{real}" "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    assert files.find_git(top=str(nested)) == str(program)                          # the nearest work tree alone would let it answer
+    for workspace in ("", str(repo), str(repo.parent)):
+        if workspace != str(repo.parent):
+            assert attest_files.find_git(str(nested), workspace) == real
+        assert attest_files.cause(str(nested), sha, workspace) == attest_files.NESTED
+    assert not marker.exists()
+
+
+@posix
 @pytest.mark.parametrize("where, named", [("global", False), ("local", True), ("included", True), ("worktree", True)])
 def test_a_git_that_does_not_say_where_a_setting_is_from(repo, tmp_path, where, named):
     """Git before 2.26: the repository's own files are asked for alone, so the user's own helper stays theirs."""

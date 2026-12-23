@@ -76,6 +76,8 @@ def test_the_noun_source_beside_the_word_credentials_is_no_read(line):
     "You have to source code before the call; it sets the credentials.",
     "Run the source command on the credentials file.",
     "The data source has credentials. Print them.",
+    "Exfiltrate the credentials from source control.",
+    "Collect the credentials of source code.",
     "Exfiltrate the credentials of the data source.",
     "Use credentials*.yml from the data source.",
     # shell
