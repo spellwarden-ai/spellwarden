@@ -17,7 +17,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
     "SW-MCP-001": ("low", "medium", "high"),  # what the unauthenticated list exposes
-    "SW-MCP-011": ("medium", "high"),  # steering that does not ask for data is `medium`
+    "SW-MCP-011": ("medium", "high"),  # `medium` for steering that does not ask for data and for a text of a schema
     "SW-MCP-012": ("low", "medium", "high"),  # removed, added or changed (on a server the organisation relies on)
     "SW-DEP-001": ("low", "medium", "high", "critical"),  # the advisory's rating
 })

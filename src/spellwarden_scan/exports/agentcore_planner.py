@@ -745,24 +745,29 @@ def parser():
         ascii(PACK).replace("%(", "% ("), ascii(VERSION).replace("%(", "% (")))
     commands = top.add_subparsers(dest="command", required=True)
     fetch = commands.add_parser("fetch", help="read a gateway's tool list over MCP")
-    fetch.add_argument("--url", required=True)
-    fetch.add_argument("--token-env", required=True)
-    fetch.add_argument("--out", required=True)
+    fetch.add_argument("--url", required=True, help="the MCP URL of the gateway")
+    fetch.add_argument("--token-env", required=True, help="the name of the environment variable that holds a token for the gateway")
+    fetch.add_argument("--out", required=True, help="the file to write the tool list to")
     plan = commands.add_parser("plan", help="write the policies and the template that deny the destructive tools")
-    plan.add_argument("--gateway-arn", required=True)
-    plan.add_argument("--tools", required=True)
-    plan.add_argument("--previous")
-    plan.add_argument("--first-plan", action="store_true")
-    plan.add_argument("--out", default="spellwarden-agentcore-out")
-    plan.add_argument("--allow-empty", action="store_true")
-    plan.add_argument("--accept-removed", action="store_true")
-    plan.add_argument("--forget", action="append")
-    plan.add_argument("--forget-target", action="append")
-    plan.add_argument("--lift-all", action="store_true")
+    plan.add_argument("--gateway-arn", required=True, help="the ARN of the gateway the policies are for")
+    plan.add_argument("--tools", required=True, help="the tool list `fetch` wrote, or the tools/list answers your own client saved")
+    plan.add_argument("--previous", help="the last plan.json of this gateway: its denials are kept. Needed from the second plan on")
+    plan.add_argument("--first-plan", action="store_true", help="there is no earlier plan. Deploying this one over an earlier one "
+                      "lifts every denial it does not hold")
+    plan.add_argument("--out", default="spellwarden-agentcore-out", help="the folder to write to (default: %(default)s)")
+    plan.add_argument("--allow-empty", action="store_true", help="accept a tool list that is empty")
+    plan.add_argument("--accept-removed", action="store_true", help="accept that tools of the last plan are gone from the list. "
+                      "The denials of the last plan stay")
+    plan.add_argument("--forget", action="append", metavar="ACTION", help="LIFTS A DENIAL: leave out the denial of this tool, unless "
+                      "the list still holds it and the verb rule matches it. Repeatable")
+    plan.add_argument("--forget-target", action="append", metavar="TARGET", help="LIFTS DENIALS: the same for every tool of this "
+                      "target. Repeatable")
+    plan.add_argument("--lift-all", action="store_true", help="LIFTS EVERY DENIAL of the last plan, and works only with a pack in "
+                      "which SW-GW-006 is off")
     check = commands.add_parser("check", help="compare a plan with a tool list")
-    check.add_argument("--plan", required=True)
-    check.add_argument("--tools", required=True)
-    check.add_argument("--enforced", action="store_true")
+    check.add_argument("--plan", required=True, help="the plan.json to compare")
+    check.add_argument("--tools", required=True, help="a tool list read now")
+    check.add_argument("--enforced", action="store_true", help="also fail when a tool the plan denies is in the list")
     return top
 
 

@@ -9,6 +9,7 @@ import functools
 import ntpath
 import os
 import posixpath
+import re
 import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -32,7 +33,7 @@ from spellwarden_scan.identity import is_skill_file as _is_skill_file
 from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_variant
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import framework_code, instruction_files, manifest_files, paths, userdocs
+from spellwarden_cli import framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
@@ -228,6 +229,8 @@ class Discovery:
     # Read by the config rules, the probe, the lock's `mcp-server` items, the items and the details only; never a `document` lock
     # item, an `mcp-config` item or a candidate of the connected registry gate.
     code_documents: tuple[ConfigDocument, ...] = ()
+    framework_projects: tuple[str, ...] = ()  # 1.46.0: the directories whose source files were read for them
+    framework_unread: tuple[str, ...] = ()  # and the files a limit left unread
     # 1.31.0 (engine 1.31.0 spec 5.2, 5.12): the dependency manifests of the file set and the `package.json` files with no npm
     # lock beside them, read only by `discover(..., dependencies=True)` (a scan with `--osv` or `--osv-db`); empty otherwise
     manifests: tuple[manifest_files.ManifestFile, ...] = ()
@@ -421,6 +424,7 @@ class _Builder:
         self.twins: set[str] = set()  # document paths already reported as naming a listed path in another spelling
         self.real_root: list[str] | None = None  # `_root_parts`: computed once, from the operator's scan root only
         self.documents: dict[str, ConfigDocument] = {}
+        self.read_before: frozenset[str] = frozenset()  # 1.46.0: instruction files another discovery of the folder judged
         self.owners: dict[str, str] = {}  # document path -> plugin name
         self.roles: dict[str, set[str]] = {}  # document path -> every kind it was parsed as
         self.notices: list[Notice] = []
@@ -1113,6 +1117,39 @@ def _names_a_reader_folder(link: str) -> bool:
     return any(part in _READER_FOLDERS for part in parts[-2:])
 
 
+def read_elsewhere(fileset: FileSet, links: Sequence[str]) -> frozenset[str]:
+    """1.46.0: those of `links`, links of `fileset`, that end at a file or a folder of the file set, which is then read at its own
+    path. Every other one leads out of the scan root, into a folder no listing enters, or nowhere."""
+    builder = _Builder(fileset)
+    ends = {link: _chain_end(builder, link)[0] for link in links}
+    return frozenset(link for link, end in ends.items()
+                     if end is not None and (end in builder.entries or end in builder.too_large or end in builder.directories))
+
+
+# 1.46.0: the skills folder of an agent, and anything below it
+_AGENT_SKILLS = re.compile(r"(.*/)?\.[^/]+/skills(/.*)?", re.S)
+
+
+def reads_any_name(path: str, named: Sequence[str] = ()) -> bool:
+    """1.46.0: whether an agent reads what is at `path` whatever it is called: an entry of a `skills` folder, or anything at any
+    depth in an instruction folder, in the skills folder of an agent or in one of `named`: the plugin sources and agent cards the
+    repository names, which a folder above them counts for too."""
+    folded = _fold(path)
+    parts = folded.split("/")
+    return (parts[-2:-1] == ["skills"] or _AGENT_SKILLS.fullmatch(folded) is not None
+            or any(folded == name or _under(folded, name) or _under(name, folded) for name in map(_fold, named))
+            or any(instruction_files.holds_instructions("/".join(parts[:count])) for count in range(1, len(parts) + 1)))
+
+
+def agent_reads(path: str, named: Sequence[str] = ()) -> bool:
+    """1.46.0: whether an agent reads what is at `path`, a file, a folder or a link, whatever it turns out to be: it does under
+    any name (`reads_any_name`), or `path` is one of the names the scan reads (`AGENTS.md`, `.mcp.json`), or a folder some reader
+    looks into (`.claude`, `hooks`, `.github`) or anything at any depth in one."""
+    return (reads_any_name(path, named) or not _READER_FOLDERS.isdisjoint(_fold(path).split("/")) or _reader(path) is not None
+            or _card_form(path) is not None or _is_skill_file(path) or instruction_files.format_of(path) is not None
+            or instruction_files.above_instructions(path))
+
+
 def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
     """Where the link `link` ends, resolved from its text as discovery resolves every link (`_link_target`), through a chain of at
     most eight links: `(target, None)` for a path inside the scan root (a file, a directory, "" for the root, or a name the file
@@ -1320,7 +1357,8 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
              instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
-             dependencies: bool = False, lookup_chosen_by_server: bool = False) -> Discovery:
+             dependencies: bool = False, lookup_chosen_by_server: bool = False,
+             before: Discovery | None = None) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
@@ -1330,7 +1368,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     scan's `--time-limit`, read before each framework source file. `dependencies` (1.31.0, a scan with `--osv` or `--osv-db`)
     reads the dependency manifests too (`manifest_files.collect`); one over the file cap is then agent content (`unreadable`).
     `lookup_chosen_by_server` (1.34.0, spec 24, D83 extended): the lookup is the hosted default no option of the user's chose, so
-    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error."""
+    a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error.
+    `before` (1.46.0): another discovery of the same folder; the instruction files and the framework code it read are neither
+    given again nor counted toward a limit."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1402,6 +1442,8 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     cards = _agent_cards(builder, listed_cards)
     # Before the loop below: a link followed here is no `symlink_skipped`.
     skill_directories = frozenset(skill.path for skill in skills)
+    if before is not None:
+        builder.read_before = frozenset(file.path for file in before.instruction_files)
     linked = (_linked_files(builder, _linked_directories(builder, skill_directories, plugin_dirs))
               if instructions and follow_links else {})
     instruction_list = (_instruction_files(builder, skill_directories, plugin_dirs, linked, follow_links=follow_links)
@@ -1438,7 +1480,10 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                 builder.errors.append(hidden)
             else:
                 builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
-    code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline)
+    code_before = frozenset() if before is None or before.fileset is None else frozenset(  # what it read, not what it listed
+        path for path in before.fileset.paths() if framework_code.in_project(path, frozenset(before.framework_projects))
+    ).difference(before.framework_unread)
+    code = framework_code.read_framework_code(builder.paths, builder.read, deadline=deadline, before=code_before)
     builder.notices.extend(code.notices)
     builder.errors.extend(code.errors)
     manifests = (manifest_files.collect(builder.paths, builder.read, builder.too_large, deadline=deadline,
@@ -1460,19 +1505,76 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
+    unentered = _unentered(builder, functools.partial(
+        discover, listed_cards=listed_cards, agents_configured=agents_configured, instructions=instructions,
+        follow_links=follow_links, deadline=deadline), instructions)
+    builder.errors.extend(unentered)
     # a look-alike file that is not a card is no agent content (r0:F3)
     # framework code that imports a framework, or was not read, is agent content even when it gave no server (r1:F6)
     if (not items and not any(is_card(card) for card in cards) and not agents_configured and not unread
-            and not code.agent_content):
+            and not code.agent_content and not unentered):
         builder.notices.append(Notice("no_agent_content", "", "No agent content found"))
     return Discovery(tuple(items), tuple(skills), tuple(builder.documents[p] for p in sorted(builder.documents)),
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
+                     framework_projects=code.projects, framework_unread=code.unread,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
                      manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared,
                      manifests_other_ecosystems=manifests.other_ecosystems,
                      instructions_unread=_instructions_unread(builder, skill_directories, plugin_dirs, instruction_list)
                      if instructions else ())
+
+
+def _content_paths(found: Discovery) -> list[str]:
+    """1.46.0: the files `found` holds as agent content, by path: what the rules, the probe or the lock would read."""
+    content = [path for skill in found.skills for path in (*skill.files, *skill.caches)]
+    content += [document.path for document in (*found.documents, *found.code_documents)]
+    content += [file.path for file in found.instruction_files]
+    content += [card.path for card in found.agent_cards if is_card(card)]
+    return content + [path for plugin in found.plugin_dirs for path in plugin.files]
+
+
+def _unentered(builder: _Builder, again: Callable[[FileSet], Discovery], instructions: bool) -> list[Notice]:
+    """1.46.0: the errors for the submodules and nested repositories of the file set (`FileSet.repositories`) that hold agent
+    content, or were not looked at whole. Discovery itself says what agent content is: `again` runs it on the same file set with
+    the files of those folders in their places, so that a file counts for the reasons it would count in a plain folder: its name,
+    a skill or a plugin around it, a marketplace or a manifest that names it, a link that leads to it."""
+    repositories = [repository for repository in builder.fileset.repositories if repository.state == "listed"]
+    if not repositories:
+        return []
+    found = again(builder.fileset.joined(builder.contents))
+    borrowed = found.fileset.borrowed if found.fileset is not None else None
+    if borrowed is None:  # never: `joined` sets it
+        raise AssertionError("the file set was not joined")
+    content = {repository.path: set(nested_repositories.at_a_top(repository, borrowed) if instructions else ())
+               for repository in repositories}
+    unread = {repository.path: repository.unread for repository in repositories}
+    for path in _content_paths(found):
+        if path in borrowed.members:
+            content[borrowed.owners[path]].add(path)
+        elif path not in builder.paths:  # read through a link of the folder that `--follow-links` follows
+            holder = next((folder for folder in content if path.startswith(folder + "/")), None)
+            if holder is not None:
+                content[holder].add(path)
+    known = {(error.code, error.path, error.message) for error in builder.errors}
+    errors: list[Notice] = []
+    for error in found.errors:
+        if (error.code, error.path, error.message) in known:
+            continue
+        below = [folder for folder in content if error.path == "." or folder.startswith(error.path + "/")] if error.path else []
+        if error.path in borrowed.members:
+            content[borrowed.owners[error.path]].add(error.path)
+        elif holder := next((folder for folder in content if error.path == folder or error.path.startswith(folder + "/")), None):
+            content[holder].add(error.path)  # a skill or a plugin in the folder that is not read whole
+        elif error.code == "time_limit":
+            unread = {folder: why or "the scan's time limit was reached before" for folder, why in unread.items()}
+        elif below:  # a skill or a plugin around the folder that is not read whole with it
+            for folder in below:
+                unread[folder] = unread[folder] or f"{nested_repositories.named(error.path)}: {error.message}"
+        else:  # a link into the folder, or a limit its files pass: the error a plain folder would give
+            errors.append(error)
+    return [*errors, *(nested_repositories.error(repository, sorted(content[repository.path]), unread[repository.path])
+                       for repository in repositories if content[repository.path] or unread[repository.path])]
 
 
 def _instructions_unread(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: Mapping[str, str],
@@ -1580,7 +1682,8 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
         format = instruction_files.format_of(path)
         if format is not None:  # `_linked_files` offers only such paths
             candidates[path] = (format, None, source)
-    chosen = sorted(candidates, key=lambda path: (not instruction_files.loaded_first(path), path.count("/"), path))
+    chosen = sorted(candidates.keys() - builder.read_before,
+                    key=lambda path: (not instruction_files.loaded_first(path), path.count("/"), path))
     limit = instruction_files.MAX_FILES
     if len(chosen) > limit:
         builder.errors.append(Notice("instructions_limit", "", f"{len(chosen) - limit} more instruction files were not read: the "
@@ -1590,7 +1693,7 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
     # 1.30.1 (final review r0:F1, the Fable review): the instruction files this scan judges at their own path, regular files and
     # links alike; a chain whose next link is one of them, or that ends at a regular one, leaves nothing unread
     # (that file is judged, or is its own error), so `_instruction_chain` keeps the notice of 1.19.0 for it instead of the error
-    judged = frozenset(path for path in chosen[:limit] if candidates[path][2] == path)
+    judged = frozenset(path for path in chosen[:limit] if candidates[path][2] == path) | builder.read_before
     scanned = frozenset(path for path in judged if path in builder.entries)
     for path in sorted(chosen[:limit]):
         format, plugin, source = candidates[path]

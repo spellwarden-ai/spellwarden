@@ -79,19 +79,32 @@ def caches(root: bytes, folder: bytes) -> list[bytes]:
     return sorted(found)
 
 
-def find_git() -> str:
-    """The git of PATH, from its absolute directories only: on Windows a bare `git` would first be looked for in the workspace."""
-    name = "git.exe" if os.name == "nt" else "git"
-    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
-        candidate = os.path.join(directory.strip('"'), name)
-        if os.path.isabs(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    raise Differs("git was not found on the runner")
+def find_git(path: str, workspace: str = "") -> str:
+    """The git of PATH, from its absolute directories outside the checkout only: a folder of the checkout can be on PATH too
+    (`npm run` puts `node_modules/.bin` first), and Windows looks for a bare `git` in the workspace first. The checkout is the
+    whole `workspace`, also when `path` is a link that leads out of it, and the outermost work tree around `path`, as written and
+    resolved, when that lies elsewhere: a `git` of an outer repository could deny that `path` lies in a nested one."""
+    from spellwarden_cli import files
+
+    job = os.path.realpath(workspace) if workspace else ""
+    tops = [job] if job else []
+    for top in (os.path.abspath(path), os.path.realpath(path)):
+        if job and os.path.normcase(top + os.sep).startswith(os.path.normcase(job.rstrip(os.sep) + os.sep)):
+            continue
+        above = files.work_tree_top(top)
+        while above is not None:
+            top, parent = above, os.path.dirname(above)
+            above = None if parent == above else files.work_tree_top(parent)
+        tops.append(top)
+    found = files.find_git(top=tuple(tops))
+    if found is None:
+        raise Differs("git was not found on the runner")
+    return found
 
 
 class Repository:
-    def __init__(self, path: str, sha: str) -> None:
-        self.command = [find_git(), *QUIET]
+    def __init__(self, path: str, sha: str, workspace: str = "") -> None:
+        self.command = [find_git(path, workspace), *QUIET]
         self.path, self.new = path, hashlib.sha1 if len(sha) == 40 else hashlib.sha256
         # a job that names another repository, index or work tree in the environment is not judged; git's settings there stay, as
         # the scanner's own git reads them too, and those above win over them
@@ -265,7 +278,7 @@ def cause(path: str, sha: str, workspace: str, removed: frozenset[str] = frozens
             raise Differs(ANOTHER)
         if not os.path.isdir(path):
             raise Differs(UNREADABLE)
-        repo = Repository(path, sha)
+        repo = Repository(path, sha, workspace)
         check(repo, path, sha, workspace, removed)
     except Differs as differs:
         return str(differs)

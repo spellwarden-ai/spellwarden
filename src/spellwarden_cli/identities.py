@@ -333,6 +333,7 @@ class AttestationInput:
     findings: tuple[ReportFinding, ...]
     run: Mapping[str, object]
     settings: Mapping[str, object]
+    found: Discovery | None = field(default=None, compare=False, repr=False)  # 1.46.0: for `verify`, never in a statement
 
 
 def _lf(files: Mapping[str, bytes]) -> dict[str, bytes] | None:
@@ -519,4 +520,4 @@ def attestation_input(found: Discovery, options: ScanOptions, report, context) -
     """The `AttestationInput` of a finished run, made before `presets.apply`, so `report.findings` are still the rules' own."""
     probes = {probe.item: probe for probe in report.probes}
     return AttestationInput(statement_identities(found, options, probes, report.agents), report.findings, run_block(context),
-                            settings_block(options, report))
+                            settings_block(options, report), found)

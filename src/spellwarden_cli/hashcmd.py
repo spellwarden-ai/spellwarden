@@ -81,7 +81,8 @@ def _read(path: str, git: str | None) -> tuple[Hashed, bool]:
     if fileset.git_listed and (os.path.isfile(os.path.join(path, SKILL_FILE)) and SKILL_FILE not in fileset.paths()
                                or not fileset.paths()):
         fileset = list_files(path, Settings(), git="", env=os.environ)  # git ignores the folder itself: it is read without git
-    found = discover.discover(fileset)
+    # 1.46.0: a nested repository is no part of the hash, and `beside` lists its folder as left out
+    found = discover.discover(dataclasses.replace(fileset, repositories=()))
     skill = next((skill for skill in found.skills if skill.path == "."), None)
     error = advisories.unread_of(fileset, found, skill)
     if error is not None:

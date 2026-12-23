@@ -21,15 +21,18 @@ ERROR = Notice("time_limit", "skills/setup", MESSAGE)
 
 def test_time_limit_follows_staged_unavailable_and_is_in_the_schema_of_the_report():
     # 1.31.0 appended `framework_code_limit`, `dependencies_limit` and `osv_db_unusable` after it (engine 1.31.0 spec 8.3), and
-    # 1.34.0 `signature_check_unavailable` and `parser_unavailable` (engine 1.34.0 spec 11), and 1.45.0 `attestations_inside_content`
+    # 1.34.0 `signature_check_unavailable` and `parser_unavailable` (engine 1.34.0 spec 11), and 1.45.0 `attestations_inside_content`,
+    # and 1.46.0 `nested_repository_unread`
     index = ERROR_CODES.index("time_limit")
     assert ERROR_CODES.count("time_limit") == 1 and ERROR_CODES[index - 1] == "staged_unavailable"
     assert ERROR_CODES[index + 1:] == ("framework_code_limit", "dependencies_limit", "osv_db_unusable",
-                                       "signature_check_unavailable", "parser_unavailable", "attestations_inside_content")
+                                       "signature_check_unavailable", "parser_unavailable", "attestations_inside_content",
+                                       "nested_repository_unread")
     schema = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
     codes = schema["$defs"]["error"]["properties"]["code"]["enum"]
-    assert codes[-8:] == ["staged_unavailable", "time_limit", "framework_code_limit", "dependencies_limit", "osv_db_unusable",
-                          "signature_check_unavailable", "parser_unavailable", "attestations_inside_content"]
+    assert codes[-9:] == ["staged_unavailable", "time_limit", "framework_code_limit", "dependencies_limit", "osv_db_unusable",
+                          "signature_check_unavailable", "parser_unavailable", "attestations_inside_content",
+                          "nested_repository_unread"]
     assert len(codes) == len(set(codes))
     assert set(ERROR_CODES) <= set(codes)
 
@@ -47,8 +50,8 @@ def test_the_json_report_carries_the_error_as_written():
 
 
 def test_sarif_names_it_in_the_invocation_as_a_tool_execution_notification():
-    """`sarif.INVOCATION_ERRORS` are the codes whose errors SARIF names: the two upload ones and, since 1.24.0, `time_limit`. A SARIF
-    file of any other report is as it was, and so is one without errors."""
+    """`sarif.INVOCATION_ERRORS` are the codes whose errors SARIF names: the two upload ones, since 1.24.0 `time_limit` and since 1.46.0
+    `nested_repository_unread`. A SARIF file of any other report is as it was, and so is one without errors."""
     document = json.loads(FORMATS["sarif"](make_report(errors=[ERROR])))
     sarif_validator().validate(document)  # the full SARIF 2.1.0 schema
     run = document["runs"][0]

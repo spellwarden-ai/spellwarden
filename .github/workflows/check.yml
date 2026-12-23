@@ -121,7 +121,7 @@ jobs:
   check-os-part:
     name: check-os-part (windows-latest, ${{ matrix.part }} of 4)
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:

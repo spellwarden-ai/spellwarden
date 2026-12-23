@@ -47,8 +47,9 @@ MAX_CHARS = 60_000
 MAX_ROWS = 25
 CELL_MAX = 200
 ERROR_FIX_MAX = 1000  # a connected error says what to fix: it is not cut at a table cell's length
-# 1.24.0: nor is the error of a scan that reached `--time-limit`, whose message ends with the way out
-WHOLE_ERRORS = (*CONNECTED_ERRORS, "time_limit")
+# 1.24.0: nor is the error of a scan that reached `--time-limit`, whose message ends with the way out; 1.46.0: nor that of a
+# submodule or a nested repository, whose message does too
+WHOLE_ERRORS = (*CONNECTED_ERRORS, "time_limit", "nested_repository_unread")
 README_URL = "https://github.com/spellwarden-ai/spellwarden"
 # O3 spec 6.10: where the README explains why an item cannot be judged. Its connected-mode section has one heading per
 # reason, "Gate reason: <reason>", whose GitHub anchor is this (tests/test_readme_connected.py reads them back).

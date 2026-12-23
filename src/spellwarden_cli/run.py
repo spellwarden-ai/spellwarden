@@ -86,6 +86,10 @@ class ScanOptions:
     attestation: bool = False
     # 1.45.0: `--save-attestations DIR` as given (relative to the current directory); None: the option was not given
     save_attestations: str | None = None
+    # 1.46.0: the scanned repository says which folders are its linked worktrees (`files.list_files`); `verify` does not ask it
+    worktrees: bool = True
+    # 1.46.0: `root` as the command line has it, for the commands the messages name; None: not said
+    given: str | None = None
 
 
 # 1.45.0: `--save-attestations` in a run that has no credential and is no request of a fork or by Dependabot
@@ -132,7 +136,7 @@ def _stopped(options: ScanOptions, notices: list[Notice], problem: Notice) -> Re
                   notices=tuple(notices), errors=(problem,), repo_prefix=None, rules=RuleSet.baseline()).sorted()
 
 
-def _content_folders(found: Discovery) -> list[str]:
+def content_folders(found: Discovery) -> list[str]:
     """The folder of every skill and local plugin of the scan, sorted: also of one that was found and not read (over the limits,
     a member that cannot be read, the time limit), which `found.skills` and `found.plugin_dirs` leave out."""
     folders = {skill.path for skill in found.skills} | {plugin.path for plugin in found.plugin_dirs}
@@ -148,7 +152,7 @@ def _inside_content(options: ScanOptions, found: Discovery) -> Notice | None:
     from spellwarden_cli.attestation_files import INSIDE, lies_inside
 
     given = options.save_attestations or ""
-    folder = next((folder for folder in _content_folders(found) if lies_inside(given, folder, options.root)), None)
+    folder = next((folder for folder in content_folders(found) if lies_inside(given, folder, options.root)), None)
     if folder is None:
         return None
     return Notice("attestations_inside_content", folder, INSIDE.format(file=given, path=folder))
@@ -218,7 +222,8 @@ def scan(options: ScanOptions) -> Report:
     # is the record source unless an explicit choice (`dependencies.choice`) says otherwise
     hosted_lookup = state is not None and state.ci_policy["revision"].hosted_lookup
     fileset = (options.staged.fileset(options.settings) if options.staged is not None
-               else files.list_files(options.root, options.settings, env=options.env))
+               else files.list_files(options.root, options.settings, env=options.env, worktrees=options.worktrees,
+                                     given=options.given))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,

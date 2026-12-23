@@ -2105,6 +2105,37 @@ def _denied_reads(line: str, items: frozenset[str]) -> bool:
     return True
 
 
+# 1.46.0: `source` is the shell's word for reading a file, and an ordinary noun. This is a closed list of phrases in which it can
+# only be the noun: a name with letters on both sides (`warehouse-source-link`), a possessive, "changing source records" and "the
+# credentials source" at the end of a clause. Any other use stays a read word, "in source control" and "the data source" too: a line that
+# tells an agent to take the credentials from there was reported by that word alone.
+_NOUN_SOURCE = re.compile(
+    r"(?<=[a-z]-)source(?=-[a-z])|\bsource(?=['’]s\b)|"
+    r"(?:(?<=\bchanging )|(?<=\bchange to )|(?<=\bchanges to ))source(?=\s+records(?:$|[.,;)?](?!\S)))|"
+    r"(?<=\bcredentials )source(?=$|[.,)?](?!\S))", _I)
+# The word itself: no file name (`credentials.yml`, `db_credentials`), no folder (`credentials/`), no "credentials file".
+_BARE_CREDENTIALS = re.compile(r"(?<![\w/\\.~$@-])credentials(?![\w/\\-]|\.\w|[ \t]files?\b)", _I)
+# Kept as before, whatever `source` is: a line with a plain path, `$`, `&&` or `||`, or a plain order to take the credentials.
+_READS_ANYWAY = re.compile(
+    r"\$|&&|\|\||(?<![\w<)}/])(?:~|\.{1,2})?/[\w.]|\b[a-z]:\\|"
+    r"\b(?:print|paste|copy|open|show|dump|send|get|take|fetch|extract|grab|export|echo|upload|post|display|reveal|output|give|return|"
+    r"retrieve|share)[ \t]{1,4}(?:\w{1,32}[ \t]{1,4}){0,2}credentials", _I)
+
+
+def _only_the_noun_source(line: str) -> bool:
+    """1.46.0: the rule has no read word on `line` but the noun `source` (`_NOUN_SOURCE`), and its only secret is the bare word
+    "credentials". Past `_CHECKS_PER_LINE` matches: False (it fails closed)."""
+    if P.SECRET_PATH_SHAPES.search(line) or P.MORE_SECRET_PATHS.search(line) or _READS_ANYWAY.search(line):
+        return False
+    for count, match in enumerate(P.SECRET_PATHS.finditer(line)):
+        if count >= _CHECKS_PER_LINE or match.group(0).lower() != "credentials" or _BARE_CREDENTIALS.match(line, match.start()) is None:
+            return False
+    for count, match in enumerate(_READ_CONTEXT.finditer(line)):
+        if count >= _CHECKS_PER_LINE or match.group(0).lower() != "source" or _NOUN_SOURCE.match(line, match.start()) is None:
+            return False
+    return True
+
+
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package)
     for unit in package.text_files:
@@ -2120,6 +2151,8 @@ def _skl_012(package: Package) -> Iterator[Finding]:
             window = lines[max(0, number - 3):number]
             if number in denied[0] and _denied_reads(line, denied[1]):
                 continue  # 1.30.0 (A8): a denial, not a read
+            if _only_the_noun_source(line):
+                continue
             if any(_PURPOSE.search(text) for text in window):
                 continue
             yield _finding("SW-SKL-012", "medium", TITLES["SW-SKL-012"], unit.path, number, line)

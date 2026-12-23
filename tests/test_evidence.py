@@ -2,12 +2,24 @@
 from __future__ import annotations
 
 import os
+import random
+import string
 import time
 
 import pytest
 from conftest import credential
 
-from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint, mask_credentials, mask_name
+from spellwarden_scan.evidence import (
+    EVIDENCE_MAX,
+    bounded_evidence,
+    code_point_names,
+    excerpt,
+    excerpt_around,
+    fingerprint,
+    mask_credentials,
+    mask_member,
+    mask_name,
+)
 
 # Wall-clock budgets scale with SPELLWARDEN_SPEED_FACTOR when it is set (CI sets 3: shared runners, Windows above all, are
 # slower), as tests/otel/test_speed.py and tests/test_rules_mcp.py do.
@@ -470,3 +482,50 @@ def test_a_name_is_masked_only_where_it_holds_a_credential():
         assert value not in masked and "***" in masked and mask_name(masked) == masked
     run = "a1b2c3d4e5f6" + "a7b8c9d0e1f2"
     assert mask_name(f"x/{run}.sh") == "x/a1b2***.sh"
+
+
+# --- the names in a tool's input schema (1.46.0) ----------------------------------------------------------------------------------
+MEMBER_NAMES = """shipping_address_line_2 oauth2_client_credentials_scope ipv4CidrBlockAssociationSet billing_address_line_1 customerShippingAddress2
+    includeArchivedProjects include_archived_projects maximumNumberOfResults next_page_token_offset repositoryVisibilityLevel
+    pull_request_review_comment_id x-amz-server-side-encryption s3BucketLifecycleConfiguration ec2InstanceTypeFamilies utf8EncodedFileContents
+    base64EncodedAttachment iso8601_start_timestamp iso8601EndTimestampUtc sha256_checksum_of_archive md5ChecksumOfContent http2MaxConcurrentStreams
+    ipv6AddressPrefixLength kubernetes_namespace_v2 autoscaling_v2beta2_target googleAnalytics4PropertyId oauth2RedirectUriList
+    webhook_retry_count_max_3 top_10_results_by_revenue last_30_days_active_users first_name_last_name_2 addressLine2PostalCode
+    contact_phone_number_2 mp4VideoQualityPreset h264EncoderProfileLevel gpt4oDeploymentName claude3ModelIdentifier postgres16ConnectionString
+    python3_interpreter_path node20RuntimeVersion windows11BuildNumber tls13CipherSuiteList level_2_support_escalation q4_2025_revenue_forecast
+    fiscal_year_2025_budget emergencyContactRelationship notification_preferences_email dataRetentionPeriodInDays defaultTimeZoneForReports
+    ignoreMissingComponentTemplates subscription_cancellation_reason""".split()
+TOKEN_LETTERS = {"base62": string.ascii_letters + string.digits, "hex": "0123456789abcdef", "base64url": string.ascii_letters + string.digits + "-_"}
+
+
+def test_an_ordinary_name_of_a_member_is_shown():
+    assert len({name for name in MEMBER_NAMES if len(name) >= 20}) >= 40  # shorter ones are no run to mask
+    assert [name for name in MEMBER_NAMES if mask_member(name) != name] == []
+    assert mask_member("Get the shipping_address_line_2 of an order") == "Get the shipping_address_line_2 of an order"
+    # The masks of all other places take the digit of such a name for a token's, and stay as they were.
+    assert mask_credentials("shipping_address_line_2") == "ship***"
+
+
+def test_a_random_token_as_the_name_of_a_member_is_masked():
+    """At most one in a thousand reads as words. Of 30,000 each, 0.3 in a thousand of base62 did, 0.03 of hex and 0.2 of base64url."""
+    source = random.Random(20261223)
+    tokens = ["".join(source.choices(letters, k=source.randint(20, 64))) for letters in TOKEN_LETTERS.values() for _ in range(3_334)]
+    shown = [token for token in tokens if mask_member(token) == token]
+    assert len(tokens) > 10_000 and len(shown) <= len(tokens) / 1_000, shown
+    assert mask_member(tokens[0]) == tokens[0][:4] + "***"
+    beside = [f"customer_shipping_address_{token}" for token in tokens[::10]]
+    assert sum(mask_member(name) == name for name in beside) <= len(beside) / 200
+    assert mask_member("20261223202612232026") == "20261223202612232026"  # digits alone are a number, as elsewhere
+
+
+def test_a_credential_as_the_name_of_a_member_is_masked():
+    for kind in ("aws", "github", "slack", "anthropic", "openai", "google", "jwt", "gitlab", "github_pat"):
+        value = credential(kind)
+        assert value not in mask_member(f"get_{value}") and value not in mask_member(value), kind
+    assert mask_member("Bearer " + "abcdefghijkl") == "Bearer ***"
+
+
+def test_an_excerpt_is_masked_with_the_mask_it_is_given():
+    text = "set shipping_address_line_2 now"
+    assert excerpt_around(text, lambda _: (0, 3)) == "set ship*** now"
+    assert excerpt_around(text, lambda _: (0, 3), mask=mask_member) == text

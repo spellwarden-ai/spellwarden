@@ -285,7 +285,7 @@ class ToolInfo(_Model):
     description: str = ""
     annotations: dict = field(default_factory=dict)
     # Phase C spec 5.6: the tool's `inputSchema` as the prober recorded it (a JSON object of at most 16 KiB of
-    # canonical JSON), else None. Additive: a 1.0.0 dict without it loads; no rule reads it in 1.1.0.
+    # canonical JSON), else None. Additive: a 1.0.0 dict without it loads. SW-MCP-013 reads it.
     input_schema: dict | None = None
 
 
@@ -360,10 +360,10 @@ class ProbeResult(_Model):
     # 1.40.0: why the probe holds no (or only part of the) tool list although the server answered with status 200:
     # `too_large` (a plain JSON answer over the size limit), `not_received` (the answer did not arrive whole: a stream that
     # ended, reached the limit or the deadline before the answering event, or a body cut by the deadline or a lost
-    # connection), `unreadable` (a form the probe does not read: JSON nested too deep, a number too long, a batch, a compression),
-    # `ambiguous` (an answer clients may read in more than one way, or a stream that did not end: `tools` holds what every reading
-    # gave), `other_status` (a 2xx other than 200) or `redirected` (a redirect, which the probe does not follow). Left out of
-    # `to_dict` when None, so a probe of a server that answered whole serialises as before.
+    # connection), `unreadable` (a form the probe does not read: no valid JSON, JSON nested too deep, a number too long, a batch,
+    # a compression), `ambiguous` (an answer clients may read in more than one way, or a stream that did not end: `tools` holds
+    # what every reading gave), `other_status` (a 2xx other than 200) or `redirected` (a redirect, which the probe does not
+    # follow). Left out of `to_dict` when None, so a probe of a server that answered whole serialises as before.
     tools_partial: str | None = None
     list_result_meta: dict | None = None
     capabilities: dict = field(default_factory=dict)
@@ -405,6 +405,12 @@ class ProbeResult(_Model):
     # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
     # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
     capabilities_unread: str | None = None
+    # Since 1.46.0: the names of the tools whose input schema the prober did not keep, in the order of the list, one entry for
+    # each tool: `schemas_dropped` when it is larger than MAX_SCHEMA_BYTES, `schemas_unreadable` when it is no JSON object or
+    # cannot be written as JSON. No rule judged such a schema; the tool's description is judged. Each is left out of `to_dict`
+    # when empty.
+    schemas_dropped: tuple[str, ...] = ()
+    schemas_unreadable: tuple[str, ...] = ()
     # 1.37.0 (P6-7): what an entry of a list, or the server's instructions, held that no field above keeps, as
     # `mcp_entries.unread_members` names it (`tools.title`). Read by the model-assisted analyzer, which says what its model did
     # not see; never serialised and never compared, so every stored probe stays as it was.
@@ -425,7 +431,7 @@ _LISTING_DEFAULTS: dict[str, Any] = {
     "resources": [],
     "resources_complete": False, "resource_templates": [], "resource_templates_complete": False, "lists_read": [],
     "lists_cut": [], "lists_doubtful": [], "entries_unsettled": [], "lists_apart": [], "tools_partial": None,
-    "capabilities_unread": None,
+    "capabilities_unread": None, "schemas_dropped": [], "schemas_unreadable": [],
 }
 
 
@@ -744,6 +750,6 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
 _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_features", "long_running_tools", "args",
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
                            "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
-                           "other_instructions", "aliases",
+                           "other_instructions", "schemas_dropped", "schemas_unreadable", "aliases",
                            "includes", "not_read",
                            "names", "unread"})  # review osv M5, m7

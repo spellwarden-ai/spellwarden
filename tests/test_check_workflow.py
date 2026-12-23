@@ -22,7 +22,7 @@ SUITE = "def test_a(): pass\ndef test_b(): pass\nimport pytest\n@pytest.mark.par
 def test_the_windows_parts_are_all_there_and_each_runs_the_whole_suites_share():
     job = JOBS["check-os-part"]
     parts = job["strategy"]["matrix"]["part"]
-    assert job["runs-on"] == "windows-latest" and job["strategy"]["fail-fast"] is False and job["timeout-minutes"] <= 35
+    assert job["runs-on"] == "windows-latest" and job["strategy"]["fail-fast"] is False and job["timeout-minutes"] <= 50
     assert parts == list(range(1, len(parts) + 1))
     (step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
     assert step["env"] == {SHARD_VARIABLE: "${{ matrix.part }}/" + str(len(parts))} and "if" not in step

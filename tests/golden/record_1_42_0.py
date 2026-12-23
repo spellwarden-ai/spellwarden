@@ -24,6 +24,7 @@ EXTRA_ROOTS = ("tests/golden/1.13.0/repo", "fixtures/presets", "fixtures/html-es
 # The JSON, SARIF, Markdown, HTML and CycloneDX reports print the scanner's version and the rules version: both are set to
 # placeholders before hashing, as `record_1_39_0.py` does, so the record still holds when the release moves the version on.
 PLACEHOLDER_VERSION, PLACEHOLDER_RULES = "0.0.0", "0000.00.0"
+RECORDED_RULES_VERSION = "2026.12.20"
 if str(ROOT / "tests" / "golden") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests" / "golden"))
 
@@ -43,6 +44,8 @@ def normalised(fmt: str, data: bytes) -> bytes:
     text = fixture_reports.as_version(fmt, data, __version__, PLACEHOLDER_VERSION).decode("utf-8")
     for template in fixture_reports.RULES_TEMPLATES:
         text = text.replace(template.format(RULES_VERSION), template.format(PLACEHOLDER_RULES))
+    if fmt == "cyclonedx":  # no template covers its property, so the record holds the rules version 1.42.0 printed there
+        text = text.replace(f'"value": "{RULES_VERSION}"', f'"value": "{RECORDED_RULES_VERSION}"')
     return text.encode("utf-8")
 
 

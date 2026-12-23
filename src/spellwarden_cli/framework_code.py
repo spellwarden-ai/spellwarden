@@ -41,6 +41,7 @@ class FrameworkCode:
     notices: tuple[Notice, ...] = ()
     errors: tuple[Notice, ...] = ()
     agent_content: bool = False
+    unread: tuple[str, ...] = ()  # 1.46.0: the files a limit left unread
 
 
 def framework_projects(paths: Iterable[str], read: Callable[[str], bytes | None]) -> tuple[str, ...]:
@@ -134,26 +135,29 @@ def computed_notices(path: str, computed: Sequence[ComputedDeclaration]) -> list
 
 
 def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None], *,
-                        deadline: Deadline | None = None) -> FrameworkCode:
+                        deadline: Deadline | None = None, before: frozenset[str] = frozenset()) -> FrameworkCode:
     """Every candidate source file of every framework project, in path order, under the caps of spec section 7. `read` is
-    discovery's reader (`_Builder.read`: cached, and it reports a file it cannot read as an error itself)."""
+    discovery's reader (`_Builder.read`: cached, and it reports a file it cannot read as an error itself). `before`: the files
+    another reading judged, which are not read again and use up no limit."""
     listed = sorted(paths)
     projects = framework_projects(listed, read)
     if not projects:
         return FrameworkCode()
     wanted = frozenset(projects)
-    candidates = [path for path in listed if codeservers.is_candidate(path) and in_project(path, wanted)]
+    candidates = [path for path in listed if codeservers.is_candidate(path) and in_project(path, wanted) and path not in before]
     documents: list[ConfigDocument] = []
     notices: list[Notice] = []
     errors: list[Notice] = []
     size = 0
     importing = False
+    unread: list[str] = []
     for index, path in enumerate(candidates):
         left = len(candidates) - index - 1
         if deadline is not None and deadline.expired():
             errors.append(Notice("time_limit", path, _TIME.format(left=_this_and(left))))
             break
         if index >= MAX_FILES:
+            unread = candidates[index:]
             errors.append(Notice("framework_code_limit", "", _LIMIT.format(left=_files(left + 1))))
             break
         content = read(path)
@@ -161,6 +165,7 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
             continue
         size += len(content)
         if size > MAX_BYTES:
+            unread = candidates[index:]
             errors.append(Notice("framework_code_limit", "", _LIMIT.format(left=_files(left + 1))))
             break
         module = codeservers.framework_module_named(path, content)
@@ -180,7 +185,7 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
                 errors.append(Notice("truncated", path, _TRUNCATED))
         notices.extend(computed_notices(path, result.computed))
     return FrameworkCode(projects, tuple(documents), tuple(notices), tuple(errors),
-                         agent_content=importing or bool(documents or notices or errors))
+                         agent_content=importing or bool(documents or notices or errors), unread=tuple(unread))
 
 
 __all__ = ["MAX_BYTES", "MAX_COMPUTED_NOTICES", "MAX_FILES", "FrameworkCode", "computed_notices", "framework_projects",

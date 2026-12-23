@@ -32,6 +32,7 @@ from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
 from spellwarden_scan import Location, OrgRuleBudget, ProbeResult, RuleSet, evaluate_probe, toolhash
+from spellwarden_scan.schema_texts import shown_name
 from spellwarden_scan.version import __version__
 
 from spellwarden_cli import escape
@@ -149,7 +150,9 @@ def bounded_result(result: ProbeResult) -> ProbeResult:
         instructions=None if result.instructions is None else result.instructions[:prober.MAX_INSTRUCTIONS],
         other_instructions=tuple(text[:prober.MAX_INSTRUCTIONS] for text in result.other_instructions),
         prompts=result.prompts[:most("prompts")], resources=result.resources[:most("resources")],
-        resource_templates=result.resource_templates[:most("resource_templates")])
+        resource_templates=result.resource_templates[:most("resource_templates")],
+        schemas_dropped=tuple(name[:MAX_TEXT] for name in result.schemas_dropped[:most("tools")]),
+        schemas_unreadable=tuple(name[:MAX_TEXT] for name in result.schemas_unreadable[:most("tools")]))
 
 
 def event_logger(log: Callable[[str], None]) -> Callable[[str, dict], None]:
@@ -203,7 +206,8 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
     tools = tuple(tool.name for tool in result.tools)[:MAX_TOOL_NAMES]
     return ProbeReport(target.item, "probed", None, evaluated, incomplete, tools, toolhash.listing_of(bounded),
                        _not_read(result), result.tools_partial, result.capabilities_unread, result.lists_doubtful,
-                       result.lists_cut), findings, None
+                       result.lists_cut, schemas_dropped=bounded.schemas_dropped,
+                       schemas_unreadable=bounded.schemas_unreadable), findings, None
 
 
 def _not_read(result: ProbeResult) -> tuple[str, ...]:
@@ -255,8 +259,8 @@ DOUBTFUL = "the answer can be read in more than one way or did not end, so a cli
 UNREAD_REASONS = {
     "too_large": "its answer was larger than the probe reads (1 MiB)",
     "not_received": "its answer did not arrive whole within the probe's size and time limits",
-    "unreadable": ("its answer is in a form the probe does not read (JSON nested too deep, a number too long, a batch, a "
-                   "compression, or another content type)"),
+    "unreadable": ("its answer is in a form the probe does not read (text that is not valid JSON, JSON nested too deep, a number "
+                   "too long, a batch, a compression, or another content type)"),
     "other_status": "its answer came under a success status other than 200, which the probe does not read",
     "redirected": "the server redirects the request, and the probe does not follow it",
     "ambiguous": "its answer can be read in more than one way or did not end, so a client may be shown other tools",
@@ -294,6 +298,36 @@ def unread_notices(report: ProbeReport) -> list[Notice]:
         found.append(Notice("probe_list_incomplete", report.item,
                             CAPABILITIES_AMBIGUOUS if report.capabilities_unread == "ambiguous"
                             else CAPABILITIES_UNREAD.format(reason=UNREAD_REASONS[report.capabilities_unread])))
+    return found
+
+
+SCHEMAS_NAMED = 5  # tools a notice names; the rest are a number, or a server could fill a report with its names
+_TOOL_NAME_SHOWN = 64  # characters of each
+
+
+def _named(tools: tuple[str, ...]) -> str:
+    """The names of `tools` as a notice shows them, each masked and cleaned before it is cut."""
+    shown = ", ".join(shown_name(name)[:_TOOL_NAME_SHOWN] for name in tools[:SCHEMAS_NAMED])
+    return shown + (f" and {len(tools) - SCHEMAS_NAMED} more" if len(tools) > SCHEMAS_NAMED else "")
+
+
+def schema_notices(report: ProbeReport) -> list[Notice]:
+    """1.46.0: the notices of a probed server whose tools have an input schema the probe did not keep, with the names of the tools
+    last, and of one with more findings than a scan keeps. Like every limit on what a server sends, each is said and none is an
+    error (README "Limits")."""
+    found: list[Notice] = []
+    if tools := report.schemas_dropped:
+        size = f"larger than the probe keeps ({prober.MAX_SCHEMA_BYTES // 1024} KiB)"
+        said = (f"the input schema of 1 tool was {size} and was not read; its description was checked" if len(tools) == 1
+                else f"the input schemas of {len(tools)} tools were {size} and were not read; their descriptions were checked")
+        found.append(Notice("probe_list_incomplete", report.item, f"{said}: {_named(tools)}"))
+    if tools := report.schemas_unreadable:
+        why = "could not be read (not a JSON object, a value JSON does not allow, or nested too deep)"
+        said = (f"the input schema of 1 tool {why}; its description was checked" if len(tools) == 1
+                else f"the input schemas of {len(tools)} tools {why}; their descriptions were checked")
+        found.append(Notice("probe_list_incomplete", report.item, f"{said}: {_named(tools)}"))
+    if report.result is not None and report.result.truncated:
+        found.append(Notice("findings_truncated", report.item, f"{report.result.truncated} more findings were not kept"))
     return found
 
 
@@ -343,6 +377,7 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
                                       f"{prober.MAX_LISTED} entries over at most {prober.MAX_PAGES} pages, and stops at a page "
                                       "it cannot read, a repeated cursor or page, or its time limit); only those read were "
                                       "checked"))
+            notices.extend(schema_notices(report))
     reports.sort(key=lambda report: report.item)
     agent_outcomes = outcomes[len(chosen):len(chosen) + len(agents)] + [task.skipped() for task in agents_over]
     keyset_outcomes = outcomes[len(chosen) + len(agents):] + [task.skipped() for task in keysets_over]

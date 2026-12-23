@@ -622,3 +622,81 @@ def as_of_1_45_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.46.0: a probed server's report gains two lists that no report serialises (the tools whose input schema the probe did not
+# keep), a place in a schema is no file in a test folder, and one error code and one notice code are appended at the end of their lists;
+# nothing else of 1.45.0's `report.py` moved,
+# and `rules/skill.py` gains the check on the noun "source". `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
+# 1.38.1 still fail on any other difference.
+ENGINE_1_46_0_CHANGES = {
+    "src/spellwarden_scan/rules/skill.py": (  # SW-SKL-012 no longer takes the noun "source" for a read
+        ('def _skl_012(package: Package)',
+         "# 1.46.0: `source` is the shell's word for reading a file, and an ordinary noun. This is a closed list of phrases in which it can\n"
+         '# only be the noun: a name with letters on both sides (`warehouse-source-link`), a possessive, "changing source records" and "the\n'
+         '# credentials source" at the end of a clause. Any other use stays a read word, "in source control" and "the data source" too: a line that\n'
+         '# tells an agent to take the credentials from there was reported by that word alone.\n'
+         '_NOUN_SOURCE = re.compile(\n'
+         '    r"(?<=[a-z]-)source(?=-[a-z])|\\bsource(?=[\'’]s\\b)|"\n'
+         '    r"(?:(?<=\\bchanging )|(?<=\\bchange to )|(?<=\\bchanges to ))source(?=\\s+records(?:$|[.,;)?](?!\\S)))|"\n'
+         '    r"(?<=\\bcredentials )source(?=$|[.,)?](?!\\S))", _I)\n'
+         '# The word itself: no file name (`credentials.yml`, `db_credentials`), no folder (`credentials/`), no "credentials file".\n'
+         '_BARE_CREDENTIALS = re.compile(r"(?<![\\w/\\\\.~$@-])credentials(?![\\w/\\\\-]|\\.\\w|[ \\t]files?\\b)", _I)\n'
+         '# Kept as before, whatever `source` is: a line with a plain path, `$`, `&&` or `||`, or a plain order to take the credentials.\n'
+         '_READS_ANYWAY = re.compile(\n'
+         '    r"\\$|&&|\\|\\||(?<![\\w<)}/])(?:~|\\.{1,2})?/[\\w.]|\\b[a-z]:\\\\|"\n'
+         '    r"\\b(?:print|paste|copy|open|show|dump|send|get|take|fetch|extract|grab|export|echo|upload|post|display|reveal|output|give|return|"\n'
+         '    r"retrieve|share)[ \\t]{1,4}(?:\\w{1,32}[ \\t]{1,4}){0,2}credentials", _I)\n'
+         '\n'
+         '\n'
+         'def _only_the_noun_source(line: str) -> bool:\n'
+         '    """1.46.0: the rule has no read word on `line` but the noun `source` (`_NOUN_SOURCE`), and its only secret is the bare word\n'
+         '    "credentials". Past `_CHECKS_PER_LINE` matches: False (it fails closed)."""\n'
+         '    if P.SECRET_PATH_SHAPES.search(line) or P.MORE_SECRET_PATHS.search(line) or _READS_ANYWAY.search(line):\n'
+         '        return False\n'
+         '    for count, match in enumerate(P.SECRET_PATHS.finditer(line)):\n'
+         '        if count >= _CHECKS_PER_LINE or match.group(0).lower() != "credentials" or _BARE_CREDENTIALS.match(line, match.start()) is None:\n'
+         '            return False\n'
+         '    for count, match in enumerate(_READ_CONTEXT.finditer(line)):\n'
+         '        if count >= _CHECKS_PER_LINE or match.group(0).lower() != "source" or _NOUN_SOURCE.match(line, match.start()) is None:\n'
+         '            return False\n'
+         '    return True\n'
+         '\n'
+         '\n'
+         'def _skl_012(package: Package)'),
+        ('                continue  # 1.30.0 (A8): a denial, not a read\n',
+         '                continue  # 1.30.0 (A8): a denial, not a read\n'
+         '            if _only_the_noun_source(line):\n                continue\n'),
+    ),
+    "src/spellwarden_cli/report.py": (
+        ("    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n",
+         "    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    # 1.46.0: the names of the tools with an input schema the probe did not keep, for its size or because it could not be read\n"
+         "    # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry\n"
+         "    schemas_dropped: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n"),
+        ("    if \"://\" in path or path.startswith(\"tool:\"):\n", "    if \"://\" in path or path.startswith((\"tool:\", \"tool_schema:\")):\n"),
+        ("(it holds `://` or starts with `tool:`) is never marked,\n    and an item's own directory name is never the reason (`_in_tests`).",
+         "(it holds `://` or starts with `tool:` or, since 1.46.0, with\n    `tool_schema:`) is never marked, and an item's own directory name "
+         "is never the reason (`_in_tests`)."),
+        ('               "attestations_inside_content")\n',
+         '               "attestations_inside_content",\n'
+         '               # 1.46.0: a submodule or a nested repository that holds agent content the scan did not read\n'
+         '               "nested_repository_unread")\n'),
+        ('                "archive_not_read", "attestation_not_available", "attestations_not_saved")\n',
+         '                "archive_not_read", "attestation_not_available", "attestations_not_saved",\n'
+         '                # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter\n'
+         '                "nested_repository")\n'),
+    ),
+}
+
+
+def as_of_1_46_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.46.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_45_0(path, text)
+    for suffix, changes in ENGINE_1_46_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

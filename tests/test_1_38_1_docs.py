@@ -16,7 +16,7 @@ def flat(text: str) -> str:
 
 
 def test_the_changelog_has_the_1_38_1_section_first():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.45.1 (2026-12-23)\n")  # 1.45.1, 1.45.0, 1.44.0, 1.43.1, 1.43.0, 1.42.0, 1.41.0, 1.40.0 and 1.39.0 sit above it
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.46.0 (2026-12-23)\n")  # 1.46.0, 1.45.1, 1.45.0, 1.44.0, 1.43.1, 1.43.0, 1.42.0, 1.41.0, 1.40.0 and 1.39.0 sit above it
     assert CHANGELOG.index("## 1.39.0 (2026-12-18)") < CHANGELOG.index("## 1.38.1 (2026-12-18)")
     entry = flat(CHANGELOG[CHANGELOG.index("## 1.38.1 (2026-12-18)"):CHANGELOG.index("## 1.38.0 (2026-12-18)")])
     for needle in ("withdraws the precision pass of 1.38.0", "Every rule reads as in 1.37.0 again",

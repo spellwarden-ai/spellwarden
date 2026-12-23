@@ -517,7 +517,8 @@ def test_a_link_that_climbs_out_or_through_a_link_is_unsafe(target, make_repo, t
 
 
 def _plain_file_link(repo, path: str, target: str) -> None:
-    """A link as a checkout without symlink support holds it: index mode 120000, the target text as a file."""
+    """A link as a checkout without links holds it, which is the usual one on Windows (`platform="win32"`): index mode 120000,
+    the target text as a file."""
     blob = subprocess.run([*GIT, "-C", str(repo), "hash-object", "-w", "--stdin"], input=target, capture_output=True,
                           text=True, check=True).stdout.strip()
     git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{path}")
@@ -527,14 +528,14 @@ def _plain_file_link(repo, path: str, target: str) -> None:
 def test_a_link_held_as_a_plain_file_is_followed(make_repo, tmp_path):
     repo = make_repo(tmp_path / "repo", {"config/servers.json": SERVERS})
     _plain_file_link(repo, ".mcp.json", "config/servers.json")
-    found = _discover(repo)
+    found = _discover(repo, platform="win32")
     assert [(d.path, [s.name for s in d.servers]) for d in found.documents] == [(".mcp.json", ["jira"])]
 
 
 def test_a_plain_file_link_target_over_4096_bytes_is_unsafe(make_repo, tmp_path):
     repo = make_repo(tmp_path / "repo", {"config/servers.json": SERVERS})
     _plain_file_link(repo, ".mcp.json", "a/" * 2100 + "x.json")
-    found = _discover(repo)
+    found = _discover(repo, platform="win32")
     assert [(e.code, e.path) for e in found.errors] == [("unsafe_path", ".mcp.json")] and found.documents == ()
 
 
@@ -842,7 +843,7 @@ def test_a_plain_file_link_with_a_backslash_target_stays_unsafe_on_windows(make_
     repo = make_repo(tmp_path / "repo", {"config/servers.json": SERVERS})
     _plain_file_link(repo, ".mcp.json", "config\\servers.json")
     monkeypatch.setattr(paths_module, "_WINDOWS", True)
-    found = _discover(repo)
+    found = _discover(repo, platform="win32")
     assert [(e.code, e.path) for e in found.errors] == [("unsafe_path", ".mcp.json")]
 
 
@@ -977,7 +978,7 @@ def test_a_target_absolute_in_any_os_sense_is_unsafe_for_every_link(text, where,
     repo = make_repo(tmp_path / "repo", {"skills/x/SKILL.md": SKILL, "payload.sh": EVIL_SCRIPT})
     path = "skills/x/run.sh" if where == "member" else ".mcp.json"
     _plain_file_link(repo, path, text)
-    found = _discover(repo)
+    found = _discover(repo, platform="win32")
     errors = [(e.code, e.path, e.message) for e in found.errors if e.path == path]
     assert [(code, p) for code, p, _ in errors] == [("unsafe_path", path)]
     assert "absolute target" in errors[0][2] and "use a relative link or a real file" in errors[0][2]

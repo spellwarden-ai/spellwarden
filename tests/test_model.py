@@ -58,6 +58,18 @@ def test_tool_info_input_schema_is_optional_and_round_trips():
     assert model.ToolInfo.from_dict(as_json) == with_schema
 
 
+def test_the_unread_schemas_round_trip():
+    for name in ("schemas_dropped", "schemas_unreadable"):
+        probe = model.ProbeResult(endpoint="https://mcp.example/mcp", **{name: ("search", "export", "search")})
+        data = probe.to_dict()
+        assert data[name] == ["search", "export", "search"]
+        assert {"schemas_dropped", "schemas_unreadable"} & set(data) == {name}  # the empty one is left out
+        assert model.ProbeResult.from_dict(json.loads(json.dumps(data))) == probe
+    older = model.ProbeResult.from_dict({"endpoint": "https://mcp.example/mcp", "lists_cut": ["tools"]})
+    assert older.schemas_dropped == () and older.schemas_unreadable == ()
+    assert not {"schemas_dropped", "schemas_unreadable"} & set(older.to_dict())
+
+
 def test_every_1_0_0_probe_fixture_still_loads_and_round_trips():
     from conftest import PROBE_FIXTURES
 

@@ -132,7 +132,8 @@ def test_a_partial_clone_that_cannot_list_its_untracked_files_keeps_its_tracked_
 @posix
 def test_the_attributes_of_a_connected_run_are_asked_without_a_fetch(tmp_path):
     log = tmp_path / "log"
-    real = program(tmp_path / "tools" / "git", f'#!/bin/sh\necho "$GIT_NO_LAZY_FETCH $GIT_ALLOW_PROTOCOL $*" >> "{log}"\n')
+    real = program(tmp_path / "tools" / "git", f'#!/bin/sh\necho "$GIT_NO_LAZY_FETCH $GIT_ALLOW_PROTOCOL $*" >> "{log}"\n'
+                                               f'case "$*" in *--show-toplevel) echo "{tmp_path / "repo"}";; esac\n')
     (tmp_path / "repo" / ".git").mkdir(parents=True)
     ci.export_attribute_paths(str(tmp_path / "repo"), ["SKILL.md"], git=str(real), env={"PATH": "/usr/bin:/bin"})
     (call,) = [line for line in log.read_text(encoding="utf-8").splitlines() if "check-attr" in line]

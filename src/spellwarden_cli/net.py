@@ -76,7 +76,8 @@ class Response:
     body: bytes
     url: str
     # 1.40.0: the data of the event that answered a JSON-RPC request sent as an event stream, as text (None: no stream, or no
-    # answering event); and why a status-200 answer was not read whole, `too_large` or `not_received` (None: it was read)
+    # answering event); and why a status-200 answer was not read whole: `too_large`, `not_received`, or (1.46.0)
+    # `unreadable`, a stream that ended by itself after an event that is no JSON the probe reads (None: it was read)
     # `ambiguous`: the stream can be read in more than one way, or was cut before the answer came; `readings` holds the data of
     # every event a client may take for the answer (`StreamAnswer`); `late`: 1.39.0 read no result in the stream
     message: str | None = None
@@ -448,13 +449,15 @@ class StreamReading(NamedTuple):
     it; None when there is neither. `ambiguous`: clients may read another answer than `message`, or the stream was cut before the
     answer came; `readings` then holds the data of every event that may be taken for the answer, what 1.39.0 read first. `late`:
     1.39.0 read no result in the stream. `silent`: it ended by itself with nothing a client could take for a response, and named
-    no event id a client could ask the rest with."""
+    no event id a client could ask the rest with. `unreadable` (1.46.0): it ended by itself without a message, after an event that
+    looks like JSON and is none the probe reads, so the answer came and was not cut."""
     message: str | None
     data: bytes
     readings: tuple[str, ...] = ()
     ambiguous: bool = False
     late: bool = False
     silent: bool = False
+    unreadable: bool = False
 
 
 class StreamAnswer:
@@ -497,6 +500,7 @@ class StreamAnswer:
         self._ended = False
         self._responses = 0  # events with a `result` or an `error`
         self._whole = False  # the answer came in the one plain form
+        self._no_json = False  # an event that looks like JSON was none this Python reads
         self.message: str | None = None
 
     @property
@@ -541,7 +545,7 @@ class StreamAnswer:
             certain = certain and not self._resumable and all(text in (self._before, self._last) for text in found)
         ambiguous = message is not None and not certain
         return StreamReading(message, data, tuple(found) if ambiguous else (), ambiguous, late,
-                             silent=message is None and certain)
+                             silent=message is None and certain, unreadable=message is None and self._ended and self._no_json)
 
     def _settle_legacy(self) -> None:
         self._legacy_open = False
@@ -604,10 +608,10 @@ class StreamAnswer:
             value, plain = _read_json(text)
         except json.JSONDecodeError:
             if "{" in text or "[" in text:  # no JSON here, and a lenient parser may differ
-                self._plain = False
+                self._plain, self._no_json = False, True
             return
         except (ValueError, RecursionError):  # JSON this Python does not read (a number of 5,000 digits, a deep nesting)
-            self._plain = False
+            self._plain, self._no_json = False, True
             return
         if not plain or isinstance(value, list) or names_in_another_case(value):  # a list: a batch of an older protocol version
             self._plain = False
@@ -674,9 +678,11 @@ def settle_stream(chunks: Iterable[bytes], request_id: int | str, *, limit: int 
 
 
 def streamed_response(status: int, headers: dict[str, str], url: str, reading: StreamReading) -> Response:
-    """1.40.0: the response of a request answered with an event stream; with no answer in it, `unread` is `not_received`."""
+    """1.40.0: the response of a request answered with an event stream; with no answer in it, `unread` says why.
+    1.46.0: `unreadable` when the stream ended by itself after an event the probe cannot read, which was called `not_received`."""
+    missing = "unreadable" if reading.unreadable else "not_received"
     return Response(status, headers, reading.data, url, message=reading.message,
-                    unread="not_received" if reading.message is None else None, readings=reading.readings,
+                    unread=missing if reading.message is None else None, readings=reading.readings,
                     ambiguous=reading.ambiguous, late=reading.late, silent=reading.silent)
 
 

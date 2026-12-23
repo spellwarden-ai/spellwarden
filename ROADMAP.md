@@ -22,6 +22,14 @@ Since 1.22.0 the skill rules also read a normalised copy of the text, so that co
 
 Since 1.24.0 a scan can be given a time limit: `spellwarden scan --time-limit SECONDS` ends a scan that reaches it incomplete, naming every skill and instruction file it did not read and judging none of them in part, and the normalised scan is faster ([Limits](README.md#limits)).
 
+Since 1.31.0 a scan reads the MCP servers that a project declares in the code of an agent framework, `spellwarden scan --osv` and `--osv-db` look the dependencies of skills and servers up in a database of known vulnerabilities (off unless you ask, because the online lookup sends package names and versions to OSV.dev), and `spellwarden guard` compares a server's tools with the pinned ones at the moment the server starts.
+
+Since 1.37.0 every scan compares what it reads with the [published advisories](https://spellwarden.ai/advisories?utm_source=github&utm_medium=readme&utm_campaign=roadmap) on skills and MCP servers, a feed that other tools can read too.
+
+Since 1.41.0 policy packs export to AWS AgentCore Policy and to the egress proxy of a Cloudflare container sandbox as well. No target named in the code is left to build.
+
+Since 1.43.0 a scan can write a signed statement of what it scanned, and `spellwarden verify` checks a folder against such statements; since 1.45.0 `scan --save-attestations` fetches the ones Spellwarden signed for the skills and servers of an organisation ([Signed attestations](README.md#signed-attestations)).
+
 Anyone can report a miss, a false alarm or a new pattern with an issue form, and a working bypass goes to private reporting ([CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern)). Each accepted sample is a test in [`fixtures/community/`](fixtures/community/README.md) and a row of the rule benchmark's own marked set, which is never mixed into its fixed sets, and a thread per release in GitHub Discussions lists the rules that changed.
 
 ## Being built now
@@ -51,17 +59,11 @@ In no fixed order.
 - **Published rates for what the analyzer reads beyond skills.** Its rates are measured on skills. Instruction files, hooks and the texts of MCP servers have none yet, and every report says so beside each result.
 - **Rules for the OWASP entries that have none.** Where a check before install can honestly detect part of an entry, a measured rule; where it cannot, a plain statement of what answers it.
 - **Repositories the scan cannot read whole, in the hosted product.** The scanner's part shipped in 1.23.0. Next the hosted scan reads a repository's archive up to 50 MiB zipped and lists a marketplace without unpacking it, and the first catalog round is measured again. The rule does not change: content left unread never looks like a pass.
-- **More export targets for policy packs.** AWS AgentCore Policy and Cloudflare's sandbox egress proxy are named in the code as planned targets.
-- **Signed attestations** for skills and servers that were scanned and admitted.
 
 ## Being considered
 
 Not decided. Each of these changes what the scanner sends or where it runs, so it is weighed before it is promised.
 
-- A check of the dependencies a skill or a server brings against a database of known vulnerabilities. It would be off by default, because it sends package names and versions to a third party.
-- A public advisory feed of skills and MCP servers confirmed to be malicious, in a format existing tools read.
-- Reading MCP servers that are declared in the code of an agent framework, not only in configuration files.
-- A guard that compares a server's tools with the pinned ones at the moment the server starts.
 - An editor extension that shows findings when agent content is saved, and a GitHub App that checks pull requests without a workflow file.
 - A2A beyond agent cards: rules for which agent may call which, and A2A agents in the private registry of the hosted product.
 
