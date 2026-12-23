@@ -361,10 +361,10 @@ class ProbeResult(_Model):
     # 1.40.0: why the probe holds no (or only part of the) tool list although the server answered with status 200:
     # `too_large` (a plain JSON answer over the size limit), `not_received` (the answer did not arrive whole: a stream that
     # ended, reached the limit or the deadline before the answering event, or a body cut by the deadline or a lost
-    # connection), `unreadable` (a form the probe does not read: JSON nested too deep, a number too long, a batch, a compression),
-    # `ambiguous` (an answer clients may read in more than one way, or a stream that did not end: `tools` holds what every reading
-    # gave), `other_status` (a 2xx other than 200) or `redirected` (a redirect, which the probe does not follow). Left out of
-    # `to_dict` when None, so a probe of a server that answered whole serialises as before.
+    # connection), `unreadable` (a form the probe does not read: no valid JSON, JSON nested too deep, a number too long, a batch,
+    # a compression), `ambiguous` (an answer clients may read in more than one way, or a stream that did not end: `tools` holds
+    # what every reading gave), `other_status` (a 2xx other than 200) or `redirected` (a redirect, which the probe does not
+    # follow). Left out of `to_dict` when None, so a probe of a server that answered whole serialises as before.
     tools_partial: str | None = None
     list_result_meta: dict | None = None
     capabilities: dict = field(default_factory=dict)

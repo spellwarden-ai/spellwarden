@@ -259,8 +259,8 @@ DOUBTFUL = "the answer can be read in more than one way or did not end, so a cli
 UNREAD_REASONS = {
     "too_large": "its answer was larger than the probe reads (1 MiB)",
     "not_received": "its answer did not arrive whole within the probe's size and time limits",
-    "unreadable": ("its answer is in a form the probe does not read (JSON nested too deep, a number too long, a batch, a "
-                   "compression, or another content type)"),
+    "unreadable": ("its answer is in a form the probe does not read (text that is not valid JSON, JSON nested too deep, a number "
+                   "too long, a batch, a compression, or another content type)"),
     "other_status": "its answer came under a success status other than 200, which the probe does not read",
     "redirected": "the server redirects the request, and the probe does not follow it",
     "ambiguous": "its answer can be read in more than one way or did not end, so a client may be shown other tools",
