@@ -133,7 +133,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         "advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees", "advisories_not_compared",
         "advisory_withdrawn", "advisory_findings_truncated", "advisory_findings_not_uploaded", "advisories_ignored_files",
         # 1.40.0: the registry does not admit a server because the latest scan could not reach it
-        "registry_server_unreachable")
+        "registry_server_unreachable",
+        # 1.45.0: an archive the scanner does not open; no current attestation for an item; attestations that could not be saved
+        "archive_not_read", "attestation_not_available", "attestations_not_saved")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -155,8 +157,19 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.31.0: more dependency manifests, entries or packages than a lookup reads; an unusable --osv-db directory
         "dependencies_limit", "osv_db_unusable",
         # 1.34.0 (spec 11): a signature that could not be checked, a source file whose parser could not be loaded
-        "signature_check_unavailable", "parser_unavailable")
+        "signature_check_unavailable", "parser_unavailable",
+        # 1.45.0: --save-attestations named a directory inside a skill or plugin folder of the scan
+        "attestations_inside_content")
     assert len(set(NOTICE_CODES)) == len(NOTICE_CODES) and len(set(ERROR_CODES)) == len(ERROR_CODES)
+
+
+def test_the_1_45_0_codes_change_no_group_of_codes():
+    from spellwarden_cli.output.attestation import OUTPUT_NOTICES, REMOTE_NOTICES
+    from spellwarden_cli.report import ADVISORY_NOTICES, CONNECTED_ERRORS
+
+    assert CONNECTED_ERRORS[-1] == "registry_check_too_large" and "attestations_inside_content" not in CONNECTED_ERRORS
+    added = {"archive_not_read", "attestation_not_available", "attestations_not_saved", "attestations_inside_content"}
+    assert not added & (set(ADVISORY_NOTICES) | REMOTE_NOTICES | OUTPUT_NOTICES)
 
 
 def test_report_connected_is_absent_unless_set():

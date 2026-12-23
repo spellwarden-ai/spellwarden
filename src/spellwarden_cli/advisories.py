@@ -335,12 +335,12 @@ def in_checkout(directory: str, root: str, env: Mapping[str, str]) -> bool:
         for path, place in ((written, os.path.abspath(top)), (resolved, os.path.realpath(top))):
             if clients.relative_to(path, place) is not None:
                 return True
-        if _holds(os.path.realpath(top), resolved):
+        if holds(os.path.realpath(top), resolved):
             return True
     return False
 
 
-def _holds(top: str, path: str) -> bool:
+def holds(top: str, path: str) -> bool:
     """Whether `top` is `path` or a directory above it by the file system's own identity: a name in another case, a short name."""
     while True:
         try:

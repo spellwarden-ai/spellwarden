@@ -14,6 +14,10 @@ FORMATS = {
     "cyclonedx": cyclonedx.render,  # phase 3 batch 2a spec 11.5
     "html": html.render,  # 1.18.0: one self-contained file, inert when opened
     "attestation": attestation.render,  # 1.43.0: the in-toto statement a CI job signs; the one output that holds a time
+    # 1.45.0: the parts of that statement a CI signer reads, each from the same statement when one run writes several
+    "attestation-predicate": attestation.render_predicate,
+    "attestation-type": attestation.render_type,
+    "attestation-subjects": attestation.render_subjects,
 }
 
 

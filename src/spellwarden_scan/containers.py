@@ -15,8 +15,8 @@ import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
-from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_directory, read_heads, read_named, unpack_zip,
-                                      zip_prefix)
+from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_directory, read_heads, read_named, read_starts,
+                                      unpack_zip, zip_prefix)
 
 # Spec 12 (provisional values set by the census of spec 11.5).
 CONTAINER_MAX = 10 * 2**20
@@ -93,6 +93,8 @@ def document_candidate(path: str, data: bytes) -> bool:
 # Spec 8.1: other archives by magic number, never opened. `(name, offset, magic)`.
 _OTHER_MAGIC = (("tar", 257, b"ustar"), ("gzip", 0, b"\x1f\x8b"), ("bzip2", 0, b"BZh"), ("xz", 0, b"\xfd7zXZ\x00"),
                 ("zstd", 0, b"\x28\xb5\x2f\xfd"), ("7z", 0, b"7z\xbc\xaf\x27\x1c"), ("rar", 0, b"Rar!\x1a\x07"))
+# 1.45.0: names that show an archive among the members of a ZIP that is not unpacked; any other member is told by its first bytes
+_ARCHIVE_NAMES = (".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".tbz", ".xz", ".txz", ".zst", ".tzst", ".7z", ".rar", ".zip")
 _TEXT_EXTENSIONS = (".txt", ".md", ".markdown", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".xml", ".html", ".htm",
                     ".ini", ".cfg", ".conf", ".log", ".rst", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico")
 # equal to `package.SCRIPT_EXTENSIONS` (a test holds them equal; the reader imports no package module)
@@ -147,7 +149,8 @@ class Container:
     `reasons` the reasons of spec 8.2 in order (a, b, c1, c2; c3 never alone); `facts` the evidence lines; `members` the
     members read in full (every member of a disguised or hidden ZIP, the c members of a document); `texts` a document's text
     parts; `nested` the containers among `members`, read to `DEPTH_MAX`; `script_members` the count of members whose names
-    show scripts or Markdown in an honestly named plain archive (the notice of spec 8.3a); `empty` an archive with no member;
+    show scripts or Markdown in an honestly named plain archive (the notice of spec 8.3a), `archive_members` the count of those
+    whose names or first bytes show an archive (1.45.0, `archive_not_read`); `empty` an archive with no member;
     `text_not_read` why a document's text is the stated limit of D41 (a binary workbook), "" otherwise."""
     path: str
     kind: str
@@ -161,6 +164,7 @@ class Container:
     empty: bool = False
     sha256: str = ""  # of the container's bytes: SW-SKL-042's fingerprint input (spec 8.7)
     text_not_read: str = ""  # D41: why a document's text is a stated limit (`binary workbook`), "" when it was read
+    archive_members: int = 0
 
 
 def _base(path: str) -> str:
@@ -673,7 +677,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
     members: list[Member] = []
     texts: tuple[TextPart, ...] = ()
     text_not_read = ""
-    script_members = 0
+    script_members = archive_members = 0
     if kind == "document":
         try:
             heads = read_heads(data, limits, tick=tick)
@@ -704,6 +708,9 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
             members.extend(Member(name, content, name in modes) for name, content in sorted(files.items()))
     else:
         script_members = sum(1 for entry in entries if _shows_script(entry))
+        named = {entry.name for entry in entries if entry.name.lower().endswith(_ARCHIVE_NAMES)}
+        archive_members = sum(1 for entry in entries if entry.name in named) + sum(
+            1 for head in read_starts(data, limits, skip=named, tick=tick) if other_archive(head) is not None)
     # verification r5 Y25 (pending owner: a new line of spec 12): each line of a member or a text part also costs `LINE_COST`
     # bytes of the expanded budget, about what one more line costs in memory once it is split, so a small archive of millions
     # of empty lines is refused (`container_expanded`) instead of costing gigabytes
@@ -730,7 +737,7 @@ def read_container(path: str, data: bytes, *, depth: int = 1, budget: list[int] 
         if inner is not None:
             nested.append(inner)
     return Container(path, kind, format_name, tuple(dict.fromkeys(reasons)), tuple(facts), tuple(members), texts,
-                     tuple(nested), script_members, empty, hashlib.sha256(data).hexdigest(), text_not_read)
+                     tuple(nested), script_members, empty, hashlib.sha256(data).hexdigest(), text_not_read, archive_members)
 
 
 def _line_ends(data: bytes) -> int:

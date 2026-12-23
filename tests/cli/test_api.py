@@ -170,6 +170,30 @@ def test_body_cap_2_mib():
     assert unavailable(client.get, "/v1/orgs").code == "connected_unavailable"
 
 
+def test_an_error_names_why_no_answer_came():
+    """`ApiError.reason` is the wire's own word for a request that got no answer, so a caller tells an answer over the cap from an
+    outage without reading a message; an answered error has none. Codes, messages and `str()` are what they were."""
+    fake, _, client, _ = build()
+    fake.script("GET", ORGS, 200, b'{"pad":"' + b"a" * api.RESPONSE_MAX + b'"}')
+    error = unavailable(client.get, "/v1/orgs")
+    assert (error.reason, error.code, error.status) == ("too_large", "connected_unavailable", None)
+    assert error.message == "the Spellwarden service could not be reached (too_large)"
+    assert str(error) == "connected_unavailable: the Spellwarden service could not be reached (too_large)"
+    fake, _, client, _ = build()
+    fake.script("GET", ORGS, 0, None, times=2)
+    error = unavailable(client.get, "/v1/orgs")
+    assert error.reason == "ConnectionRefusedError"
+    assert error.message == "the Spellwarden service could not be reached (ConnectionRefusedError)"
+    fake, _, client, _ = build()
+    fake.script("GET", ORGS, 200, {}, delay=30.0)
+    assert unavailable(client.get, "/v1/orgs").reason == "timeout"
+    fake, _, client, _ = build()
+    fake.script("GET", ORGS, 403, {"error": "permission_denied", "message": "no"})
+    error = unavailable(client.get, "/v1/orgs")
+    assert (error.reason, error.code, error.message, error.status) == (None, "connected_forbidden", "no", 403)
+    assert api.ApiError("connected_auth", "x").reason is None
+
+
 def test_retry_matrix():
     # a 429 is retried once after Retry-After
     fake, clock, client, _ = build()

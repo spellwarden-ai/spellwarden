@@ -532,6 +532,17 @@ def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: st
                 candidate.request_url = link
 
 
+def registry_candidates(found: Discovery, options: ScanOptions, gate: dict,
+                        notices: list[Notice]) -> tuple[list[_Candidate], dict[str, tuple[str, ...]]]:
+    """What the registry check judges in a run of the whole repository, by the organisation's gate settings (`stdio` and `plugins`
+    decide whether commands, plugins and marketplaces are in), and the resolver files of each launcher family. 1.45.0: the same
+    list for `run_gate` and for `--save-attestations`, so the option asks about nothing the check would not send."""
+    fileset = found.fileset
+    read = _reader(fileset) if fileset is not None else None
+    resolvers = ident.resolver_files(fileset.paths(), read) if fileset is not None and read is not None else {}
+    return [*_skill_candidates(found, options, read), *_config_candidates(found, gate, resolvers, notices)], resolvers
+
+
 def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],  # noqa: ARG001 -- the registry's signature
              ctx: CiContext, options: ScanOptions, notices: list[Notice]) -> tuple[list[ReportFinding], dict | None]:
     """O3 spec 6.6: `(the SW-REG findings, the report's registry block)`, the block None when the gate did not run (no
@@ -544,10 +555,7 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
         notices.append(Notice("registry_gate_off", "", "The organisation turned the registry gate off for CI runs: nothing "
                               "was checked against the private registry."))
         return [], None
-    fileset = found.fileset
-    read = _reader(fileset) if fileset is not None else None
-    resolvers = ident.resolver_files(fileset.paths(), read) if fileset is not None and read is not None else {}
-    candidates = [*_skill_candidates(found, options, read), *_config_candidates(found, gate, resolvers, notices)]
+    candidates, resolvers = registry_candidates(found, options, gate, notices)
     applied = "all"
     if gate["scope"] == "changed" and ctx.run_kind() == "request":
         changed = ci.changed_paths(options.root, ctx, env=options.env)
@@ -1104,4 +1112,4 @@ def org_rules_incomplete_error(ids: tuple[str, ...], path: str) -> Notice:
 
 __all__ = ["PINS_MAX", "REVIEWED_DECLINED_MAX", "ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
            "dependabot_candidates_in_scope", "establish", "lock_pins", "make_client", "org_rule_budget", "reduce_report",
-           "report_block", "reviewed_body", "run_gate", "state_notices", "upload", "upload_notice"]
+           "registry_candidates", "report_block", "reviewed_body", "run_gate", "state_notices", "upload", "upload_notice"]

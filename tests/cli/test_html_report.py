@@ -20,6 +20,7 @@ from spellwarden_scan.evidence import fingerprint
 
 from spellwarden_cli import escape, presets
 from spellwarden_cli.output import FORMATS, json_out
+from spellwarden_cli.output.attestation import STATEMENT_FORMATS
 from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding
 
@@ -165,7 +166,7 @@ def test_a_report_holding_lone_surrogates_is_written_in_every_format(tmp_path):
     base = report_of([finding], notices=[Notice("probe_skipped", "m" + lone, "not probed (" + lone + ")", "d" + lone)],
                      errors=[Notice("unreadable", "e" + lone, "cannot read " + lone)])
     report = Report(**{**base.__dict__, "items": (Item("skill", "skills/x" + lone, "x" + lone),)})
-    for fmt in sorted(set(FORMATS) - {"attestation"}):  # a statement needs the identities of a run, which a hand-made report lacks
+    for fmt in sorted(set(FORMATS) - set(STATEMENT_FORMATS)):  # a statement needs the identities of a run
         FORMATS[fmt](report).encode("utf-8")
     text = FORMATS["html"](report)
     assert "skills/x\\u{DC80}/run.sh" in text and "\U0001F600" in text and lone not in text

@@ -17,8 +17,8 @@ from spellwarden_scan import RULES_VERSION, RuleSet, TooManySubjects, __version_
 
 import dataclasses
 
-from spellwarden_cli import api, files, run
-from spellwarden_cli.output import FORMATS, markdown, write_stdout
+from spellwarden_cli import api, escape, files, paths, run
+from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials, Secret, read_credentials, take_secret
@@ -82,8 +82,8 @@ def _add_scan(commands) -> None:
     scan.add_argument("--device-label", metavar="TEXT",
                       help="with --user --upload: the name your organisation sees for this device (kept for later runs)")
     scan.add_argument("--format", action=_FormatAction, metavar="FMT", dest="format",
-                      help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html or attestation; "
-                           "repeatable")
+                      help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html, attestation, "
+                           "attestation-predicate, attestation-type or attestation-subjects; repeatable")
     scan.add_argument("--output", action=_OutputAction, metavar="FILE", help="the file the preceding --format writes")
     scan.add_argument("--fail-on", choices=FAIL_ON, default=None, help="fail at this severity or worse (default: high)")
     # 1.18.0: the severities of named rules (`presets.ROWS`); no preset, or balanced, is the scanner's behaviour without presets
@@ -147,6 +147,11 @@ def _add_scan(commands) -> None:
                         help="in connected mode, upload the results in CI (default: on); with --user, upload the "
                              "workstation inventory (default: off)")
     upload.add_argument("--no-upload", dest="upload", action="store_false")
+    # 1.45.0: what Spellwarden signed about the items of this run, kept with the pipeline's files
+    scan.add_argument("--save-attestations", metavar="DIR", default=None,
+                      help="in connected mode, save Spellwarden's signed statements about the scanned items as files in DIR, a "
+                           "directory outside every skill and plugin folder; what cannot be saved is a notice and never changes "
+                           "the exit code")
     # 1.19.0: the file set, the settings, the baseline and the lock from the git index; nothing sent to Spellwarden (the hook)
     scan.add_argument("--staged", action="store_true",
                       help="scan what is staged in the git index only, never untracked files or unstaged changes; sends "
@@ -325,7 +330,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),
-                              attestation=any(pair[0] == "attestation" for pair in (args.outputs or ())))
+                              attestation=any(pair[0] in attestation.STATEMENT_FORMATS for pair in (args.outputs or ())),
+                              save_attestations=getattr(args, "save_attestations", None))
     started = time.monotonic()
     try:
         report = run.scan(options)
@@ -374,11 +380,9 @@ def _render(fmt: str, report: Report, links: markdown.MarkdownLinks) -> str:
     return FORMATS[fmt](report)
 
 
-def _attestation_built(report: Report, *, quiet: bool):
-    """The statement of `report` (`output.attestation.Built`); None, after the error `attestation_too_many_subjects` or
-    `attestation_no_subjects`, when there is nothing to write. The exit code of the run is not touched either way."""
-    from spellwarden_cli.output import attestation
-
+def _attestation_built(report: Report, *, quiet: bool) -> attestation.Built | None:
+    """The statement of `report`; None, after the error `attestation_too_many_subjects` or `attestation_no_subjects`, when there
+    is nothing to write. The exit code of the run is not touched either way."""
     try:
         return attestation.build(report)
     except TooManySubjects as exc:
@@ -391,25 +395,59 @@ def _attestation_built(report: Report, *, quiet: bool):
     return None
 
 
+class _OutputError(Exception):
+    """A file a scan cannot put right; ends the run with exit 2 and the message, as no internal error."""
+
+
+def _remove_earlier(path: str | None, written: list[tuple[str, str | None]]) -> None:
+    """1.45.0: a run that writes no statement leaves no file of an earlier one at the output path, where the next step would sign
+    it as this run's. A path that is no file (a directory, a device) is left alone, and so is a report this
+    run just wrote to the same path."""
+    if path is None or any(other is not None and os.path.abspath(other) == os.path.abspath(path) for _, other in written):
+        return
+    if os.path.isfile(path) or os.path.islink(path):
+        try:
+            os.unlink(path)
+        except OSError as exc:
+            raise _OutputError(f"cannot remove {path}: {type(exc).__name__}. This run wrote no attestation, and the file there "
+                               "could be signed in its place") from exc
+        _stderr(f"attestation_file_removed: {escape.terminal(path)} was removed: this run wrote no attestation, and the file "
+                "that was there could be signed in its place")
+
+
 def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdout: TextIO,
                   links: markdown.MarkdownLinks | None = None, quiet: bool = False) -> list[tuple[str, str | None]]:
     """Each format to its file (written to a temporary file in the same directory, then renamed) or to stdout. The Markdown
     report receives `links` (scan links back spec 5.9), since 1.30.1 the text and HTML reports its `report` switch and since
     1.42.0 the HTML report its `invite` switch (the dashboard paragraph); without it, it is a local run's with no invitation and
     no report line. 1.43.0: the format `attestation` says on stderr what it wrote and what it could not cover (`quiet` leaves the
-    notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is.
+    notices out); more identified items than one statement carries, or none, write no file and say so, whatever `quiet` is, and
+    since 1.45.0 remove the file that was at the path.
+    1.45.0: the formats of `attestation.STATEMENT_FORMATS` are written from one statement, built at the first of them, and what it
+    could not cover is said once; a run that asks for `attestation` alone, more than once, says it for each file, as before.
     Returns the outputs that were written."""
+    alone = {fmt for fmt, _path in outputs if fmt in attestation.STATEMENT_FORMATS} == {"attestation"}
     written: list[tuple[str, str | None]] = []
+    built: attestation.Built | None = None
+    texts: dict[str, str] | None = None  # of the statement formats asked for; None until the first of them, empty: none to write
     for fmt, path in outputs:
         said: list[tuple[str, str]] = []
-        if fmt == "attestation":
-            built = _attestation_built(report, quiet=quiet)
+        if fmt in attestation.STATEMENT_FORMATS:
+            whole = path if fmt == "attestation" else None  # only the file of the whole statement gets a line of its own
+            if texts is None or alone:
+                built = _attestation_built(report, quiet=quiet)
+                # every text before the first file: a text that is refused leaves no part of the statement for a signer to sign
+                texts = {} if built is None else {name: attestation.text_of(built, name) for name, _ in outputs
+                                                  if name in attestation.STATEMENT_FORMATS}
+                said = [] if built is None else attestation.notices(built, whole)
+            elif built is not None and whole is not None:
+                said = [attestation.written_notice(built, whole)]
             if built is None:
+                _remove_earlier(path, written)
                 continue
-            from spellwarden_cli.output import attestation
-
-            text = built.text
-            said = [] if quiet else attestation.notices(built, path)
+            if quiet:
+                said = []
+            text = texts[fmt]
         else:
             text = _render(fmt, report, links or markdown.LOCAL_LINKS)
         if path is None:
@@ -423,6 +461,7 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
                     handle.write(text.encode("utf-8"))
                     handle.flush()
                     os.fsync(handle.fileno())
+                paths.readable_by_others(handle.name)
                 os.replace(handle.name, path)
             except BaseException:
                 if os.path.exists(handle.name):
@@ -488,16 +527,21 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     problem = _advisories_problem(args)
     if problem is not None:
         return problem
-    if any(fmt == "attestation" for fmt, _ in outputs):  # 1.43.0: a statement is about the files of a commit
+    statement = next((fmt for fmt, _ in outputs if fmt in attestation.STATEMENT_FORMATS), None)
+    if statement is not None:  # 1.43.0: a statement is about the files of a commit
         if args.user:
-            return "--format attestation scans a repository and cannot be used with --user"
+            return f"--format {statement} scans a repository and cannot be used with --user"
         if getattr(args, "staged", False):
-            return "--format attestation describes the files of a commit and cannot be used with --staged"
+            return f"--format {statement} describes the files of a commit and cannot be used with --staged"
+    saved = getattr(args, "save_attestations", None)
+    if saved is not None and not saved.strip():  # 1.45.0
+        return "--save-attestations needs a directory"
     if getattr(args, "staged", False):  # 1.19.0
         if args.user:
             return "--user scans the home directory and cannot be used with --staged"
-        if args.upload:
-            return "--staged sends nothing to Spellwarden and cannot be used with --upload"
+        for flag, given in (("--upload", args.upload), ("--save-attestations", saved is not None)):
+            if given:
+                return f"--staged sends nothing to Spellwarden and cannot be used with {flag}"
     if not args.user:
         for flag, given in (("--inventory", args.inventory), ("--device-label", args.device_label is not None)):
             if given:
@@ -511,7 +555,8 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
                         ("--osv-db", getattr(args, "osv_db", None) is not None),
                         ("--osv-cache", getattr(args, "osv_cache", None) is not None),
                         ("--advisories-live", getattr(args, "advisories_live", None) is True),
-                        ("--repo", getattr(args, "repo", None) is not None)):
+                        ("--repo", getattr(args, "repo", None) is not None),
+                        ("--save-attestations", saved is not None)):
         if given:
             return f"--user scans the home directory and cannot be used with {flag}"
     if args.inventory and args.probe:
@@ -579,6 +624,9 @@ def main(argv: list[str] | None = None, *, notices: tuple[Notice, ...] = ()) -> 
     try:
         return int(args.handler(args))
     except KeyboardInterrupt:
+        return 2
+    except _OutputError as exc:
+        _stderr(str(exc))
         return 2
     except Exception as exc:  # never a traceback and never exit 1 for an internal error (spec 6.2)
         _stderr(f"internal error: {type(exc).__name__}: {exc}")

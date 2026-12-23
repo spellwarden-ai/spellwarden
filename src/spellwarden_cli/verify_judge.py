@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -21,6 +22,7 @@ GATES = ("stdio", "plugins")
 ALWAYS = ("skill", "mcp-server")  # what `--require admission` covers without a gate option
 GATED = {"stdio": "mcp-command", "plugins": "plugin"}  # `plugins` also adds marketplaces, see `covered`
 MOST_NAMED = 20
+_CLASH = re.compile(r"@[0-9a-f]{12}\Z")  # what `identities` adds to one name of several digests
 # worst first: the exit code's precedence is 2 over 1 over 3
 ORDER = ("invalid", "incomplete", "failed", "revoked", "missing", "unidentified", "changed", "stale", "expired", "verified",
          "not_gated")
@@ -110,6 +112,18 @@ def covered(item: Identified, options: Options) -> bool:
 
 def _strip(subject: str) -> str:
     return subject.partition("@")[0]
+
+
+def _names_alias(statement: Statement, item: Identified) -> bool:
+    """Whether a scan statement is about an item of `item`'s kind and second name: by a subject of that name, or, as for the
+    item's own name, by an entry of that name when Spellwarden signed it. Only the suffix of a clash is taken off a subject, so
+    the name `deploy@team` is not `deploy`."""
+    if item.alias is None:
+        return False
+    if any(_CLASH.sub("", subject["name"]) == f"{item.kind}:{item.alias}" for subject in statement.document["subject"]):
+        return True
+    return statement.signer == "spellwarden" and any(
+        entry["kind"] == item.kind and entry["name"] == item.alias for entry in statement.predicate["items"])
 
 
 def _entry(statement: Statement, item: Identified, digest: str | None = None) -> dict | None:
@@ -209,13 +223,16 @@ def judge(item: Identified, statements: Sequence[Statement], problems: Sequence[
     """The row of `item` judged against statements of `kind` (`scan` or `admission`). `advisory` is the id of a published
     advisory that lists it, `outside` the files its folder holds beside its digest, `head` the commit the directory is at
     (None: not a git checkout)."""
+    # An item that is the checked folder itself has a second name (`Identified.alias`), the one it has when the folder above is
+    # given. It only fills `other`, so it can turn `missing` into `changed` and nothing else: what matches is the digest's alone.
     row = Row(item.kind, path_of(item), item.name, item.digest, "missing", subject=item.subject)
     usable = [statement for statement in statements if _allowed(statement, options)]
     if kind == "admission":
         same = [statement for statement in usable if statement.kind == "admission" and _admits(statement, item, options)]
         matches = [statement for statement in same if item.digest in statement.digests]
         other = [statement for statement in same if item.digest not in statement.digests
-                 and statement.document["subject"][0]["name"] == f"{item.kind}:{item.name}"]
+                 and statement.document["subject"][0]["name"] in {f"{item.kind}:{name}" for name in (item.name, item.alias)
+                                                                  if name is not None}]
         entry = None
     else:
         scans = [statement for statement in usable if statement.kind == "scan"]
@@ -227,7 +244,8 @@ def judge(item: Identified, statements: Sequence[Statement], problems: Sequence[
             or (statement.signer == "spellwarden" and any(
                 entry["kind"] == item.kind and entry["name"] == item.name
                 and (item.kind != "mcp-server" or entry.get("identity") == item.identity)
-                for entry in statement.predicate["items"])))]
+                for entry in statement.predicate["items"]))
+            or _names_alias(statement, item))]
         by_identity = []
         if item.kind == "mcp-server" and item.identity is not None and item.tools is None:
             by_identity = [statement for statement in scans if _by_identity(statement, item) is not None]

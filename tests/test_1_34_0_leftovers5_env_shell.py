@@ -3,6 +3,7 @@ Direction: shadowing is broad and asks for no position, a resolution only adds r
 what the reader is unsure of is reported, never passed."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -121,7 +122,10 @@ def test_A4_a_group_of_many_forms_in_one_pipeline_is_read_in_linear_time():
     assert found == [(line, "E1", "send") for line in range(2, 402)]
     large, found = _timed(3200)
     assert len(found) == 3200 and all(reason == "E1" and sink == "send" for _line, reason, sink in found)
-    assert large < max(small, 0.05) * 8 * 3, (small, large)   # eight times the forms: about eight times the time, not sixty-four
+    # eight times the forms: about eight times the time, not sixty-four; the floor grows with a slow runner's factor
+    floor = 0.05 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+    small, large = min(small, _timed(400)[0], _timed(400)[0]), min(large, _timed(3200)[0], _timed(3200)[0])
+    assert large < max(small, floor) * 8 * 3, (small, large)
 
 
 # --- A5: a function and the redirects of its definition or its calls --------------------------------------------------------------
