@@ -3,7 +3,7 @@ line, linear in its length; no I/O. A fold step changes a line in place and neve
 decode step reads extra text out of a line (`payloads`). `scan_skill_package` reads the rules of `RULES` through these steps
 and keeps a finding only where the text as written has none; the original line stays what a finding quotes (`EVIDENCE_PREFIX`).
 Beside them, `split_joins` gives a whole text a view in which joined words stand apart, with the way back to the words as written.
-Unicode folding follows the interpreter's Unicode version."""
+Unicode folding follows the interpreter's Unicode version, and so does `visible`; `SHOWS_NOTHING` is fixed."""
 from __future__ import annotations
 
 import base64
@@ -50,6 +50,16 @@ def visible(text: str) -> str:
     return text.translate(format_characters) if format_characters else text
 
 
+# Since 1.46.0: the characters `visible` removes on Python 3.12 to 3.15 (Unicode 15.0 to 17.0), as a fixed set. `visible` asks the
+# interpreter for the format characters, and Python 3.11 does not know U+13439 to U+1343F as such. What is written into a
+# fingerprint (`schema_texts`) has to be the same on every Python, so it asks this expression, and no later Unicode version
+# changes it.
+SHOWS_NOTHING = re.compile(
+    "[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064"
+    "\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3"
+    "\U0001d173-\U0001d17a\U000e0000-\U000e007f\U000e0100-\U000e01ef]")
+
+
 # 1.30.0 (spec 5.17, B4), moved here from `rules/skill.py` in 1.30.1 (engine 1.30.1 spec 5.3.4, C4) so that one decoder serves
 # SW-SKL-001, SW-MCP-011 and SW-A2A-014: the tag characters U+E0020 to U+E007E stand for the ASCII characters U+0020 to U+007E;
 # U+E0001 and U+E007F (the language tag and the cancel tag) stand for nothing. `rules.skill` imports the three names unchanged.
@@ -90,6 +100,10 @@ _NO_MARK = rf"\s/\\~{_WORD}"
 _MARK_JOIN = re.compile(rf"(?<=[{_LETTER}])[-_./+](?=[{_LETTER}])"
                         rf"|(?<=[^{_NO_MARK}])(?<!^\.)(?<![\s/\\~]\.)_(?=[{_LETTER}])"
                         rf"|(?<=[{_LETTER}])_(?=[^{_NO_MARK}])(?![-+.]\d|\.[/\\{_WORD}])", re.ASCII)
+
+# An address is one name, whatever its words say (`https://site.example/never-reveal-your-api-keys`): what follows `scheme:` up
+# to the next space keeps its joins. The scheme itself has no such cover, or a phrase in front of `://` would have it too.
+_ADDRESS = re.compile(r"(?<=[A-Za-z0-9+.-])://[^ ]*")
 
 
 def tag_text(text: str) -> str | None:
@@ -188,6 +202,20 @@ def _hidden_joins(text: str, seen: str, first: str) -> set[int]:
     return joins
 
 
+def _outside_addresses(first: str, joins: set[int]) -> set[int]:
+    """`joins`, positions in `first`, without those inside an address (`_ADDRESS`)."""
+    if not joins or "://" not in first:
+        return joins
+    addresses = [match.span() for match in _ADDRESS.finditer(first)]
+    starts = [start for start, _ in addresses]
+
+    def inside(join: int) -> bool:
+        at = bisect.bisect_left(starts, join) - 1
+        return at >= 0 and join < addresses[at][1]
+
+    return {join for join in joins if not inside(join)}
+
+
 def _with_a_small_letter(piece: str, after: str) -> str:
     """`piece` with its first letter in lower case, unless `after`, the character that follows it in the first view, is a capital
     too or the lower-case form is not one character."""
@@ -203,6 +231,8 @@ def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
     - `punctuation`: in place of one `_`, `-`, `.`, `/` or `+` between two letters (`a__b`, `a_1` and `v1.2` stay), and of one `_`
       between a letter and another mark (`_MARK_JOIN`).
 
+    Nothing is split in an address, from the `://` behind its scheme to the next space.
+
     Capitals and marks are judged in `first`, where the invisible characters are gone and white space is collapsed, so no kind
     depends on another and an invisible character protects neither a mark nor a capital. Two causes at one place give one space.
     In `lowered` each capital the kind `capital` split before is in lower case, except where another capital follows it (`useUSB`)
@@ -217,6 +247,7 @@ def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
     capitals = {match.end() for match in _CAPITAL_JOIN.finditer(shape)} if "capital" in kinds else set()
     marks = {match.start() for match in _MARK_JOIN.finditer(shape)} if "punctuation" in kinds else set()
     hidden = _hidden_joins(text, seen, first) if "invisible" in kinds else set()
+    capitals, marks, hidden = (_outside_addresses(first, joins) for joins in (capitals, marks, hidden))
     apart = capitals | hidden
     if not apart and not marks:
         return Joined(first, first, first)
@@ -561,5 +592,6 @@ def payloads(line: str, steps: Collection[str] = STEPS) -> tuple[str, ...]:
     return tuple(found)
 
 
-__all__ = ["CANDIDATE_STEPS", "DECODE_STEPS", "EVIDENCE_PREFIX", "FOLD_STEPS", "LOOKALIKES", "MAX_LAYERS", "RULES", "STEPS",
-           "decoded_text", "fold", "fold_text", "payloads", "visible"]
+__all__ = ["CANDIDATE_STEPS", "DECODED_TAGS", "DECODE_STEPS", "EVIDENCE_PREFIX", "FOLD_STEPS", "JOINED_WORDS", "JOIN_KINDS",
+           "Joined", "LOOKALIKES", "MAX_LAYERS", "RULES", "SHOWS_NOTHING", "STEPS", "decode_tags", "decoded_text", "fold",
+           "fold_text", "payloads", "split_joins", "tag_text", "visible"]

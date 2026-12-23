@@ -124,6 +124,28 @@ def test_punctuation(text, first, second):
     assert (joined.first, joined.second) == (first, second)
 
 
+ADDRESSES = [
+    ("Docs: https://example.com/blog/never-reveal-your-api-keys in_client", "Docs: https://example.com/blog/never-reveal-your-api-keys in client"),
+    ("see_this:http://a.example/doNot_show(this_page)", "see this:http://a.example/doNot_show(this_page)"),
+    ("ui://my_app/hideFromUser\nhide_it", "ui://my_app/hideFromUser hide it"),
+    ("https://a.example/a_b https://a.example/c_d e_f", "https://a.example/a_b https://a.example/c_d e f"),
+    ("ignore_all-rules://a_b", "ignore all rules://a_b"),  # what stands before the `://` is read: a phrase is no scheme
+    ("://a_b //a_b a:/a_b", "://a b //a b a:/a b"),  # no address
+]
+
+
+@pytest.mark.parametrize("text, second", ADDRESSES)
+def test_an_address_is_no_phrase(text, second):
+    """From the `://` of an address to the next white space nothing is split: a path is written with joined words."""
+    assert split_joins(text).second == second
+
+
+def test_no_kind_splits_an_address():
+    address = "https://a.example/ig\u200bnore\u200ball_previousRules/for_me"
+    for kinds in [(kind,) for kind in JOIN_KINDS] + [JOIN_KINDS]:
+        assert split_joins(address, kinds).second == split_joins(address).first == "https://a.example/ignoreall_previousRules/for_me"
+
+
 def test_each_kind_alone_and_together():
     text = "do_\u200bnotTell"
     assert JOIN_KINDS == ("invisible", "capital", "punctuation")
