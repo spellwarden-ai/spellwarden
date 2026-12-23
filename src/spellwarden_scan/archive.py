@@ -10,7 +10,7 @@ import stat
 import unicodedata
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -618,6 +618,30 @@ def read_heads(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, size: int = 
             raise ArchiveError("bad_zip", info.filename, member=info.filename) from exc
         heads.append(Head(info.filename, head, info.file_size, _is_executable(info), False))
     return tuple(heads)
+
+
+START_SIZE = 512  # 1.45.0: what tells an archive of another format; a tar header is the longest
+
+
+def read_starts(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS, size: int = START_SIZE, *, skip: Collection[str] = (),
+                tick: Callable[[int, str], None] | None = None) -> Iterator[bytes]:
+    """1.45.0: the first `size` bytes of every regular entry of a zip held in memory, without the names in `skip`. For a notice
+    about an archive that is not unpacked, so an entry that is encrypted or cannot be read is passed over and is never an error.
+    So is one that is neither stored nor deflated: `zipfile` bounds what a read of the other methods expands to by the compressed
+    bytes alone, and a few KiB of LZMA hold tens of MiB.
+    Raises `ArchiveError` as `_open` does, which also bounds the number of entries. `tick` is called `tick(size, name)` before
+    each entry is opened."""
+    archive, infos = _open(data, limits)
+    for info in _regular(infos):
+        if info.filename in skip or info.flag_bits & 0x1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            continue
+        if tick is not None:
+            tick(size, info.filename)
+        try:
+            with archive.open(info) as handle:
+                yield handle.read(size)
+        except _STREAM_ERRORS:
+            continue
 
 
 def read_named(data: bytes, names: tuple[str, ...], limits: ArchiveLimits = DEFAULT_LIMITS, *,

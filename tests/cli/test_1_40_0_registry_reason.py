@@ -39,7 +39,7 @@ def run(make_repo, run_cli, tmp_path, fake, servers: dict, answer: dict):
 
 
 def test_the_code_is_a_notice_code_and_the_text_is_plain():
-    assert NOTICE_CODES[-1] == "registry_server_unreachable"
+    assert NOTICE_CODES[NOTICE_CODES.index("registry_server_unreachable") + 1] == "archive_not_read"
     for names in (["docs"], ["a", "b"]):
         text = connected.unreachable_notice([_server(name) for name in names]).message
         assert not any(mark in text for mark in "!\u2013\u2014") and text.startswith("The private registry does not admit ")

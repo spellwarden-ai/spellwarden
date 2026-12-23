@@ -4,7 +4,10 @@ findings as they were before `presets.apply`). The one output that holds a time 
 
 What a statement holds: per identified item, counts and rule ids, never evidence, a finding's path, its line or its fingerprint.
 Findings that belong to no item are only counted (`outside_items`). An item is `incomplete` when an error of the run names a path
-inside it. The bytes are the RFC 8785 form of the statement, with no line end, because that is the payload a signature covers."""
+inside it. The bytes are the RFC 8785 form of the statement, with no line end, because that is the payload a signature covers.
+
+1.45.0: three more formats hold the parts of that statement a CI signer asks for by themselves: the predicate, the predicate type
+and the subjects. `text_of` makes all four from one `Built`, so the files of one run always agree. Nothing here signs anything."""
 from __future__ import annotations
 
 from collections import Counter
@@ -13,10 +16,13 @@ from datetime import UTC, datetime
 
 from spellwarden_scan import attestation as att
 from spellwarden_scan.attestation import ItemFacts, ScanFacts, no_counts
+from spellwarden_scan.jcs import jcs_canonicalize
 
 from spellwarden_cli.identities import AttestationInput, Identified, Identities, clean
 from spellwarden_cli.report import Notice, Report, ReportFinding
 
+# every format that is a statement or a part of one: the list a caller asks, so that all four are treated alike
+STATEMENT_FORMATS = ("attestation", "attestation-predicate", "attestation-type", "attestation-subjects")
 ORGANISATION_RULE = "organisation-policy"  # every SW-ORG and SW-REG finding of a statement that may be public
 ORGANISATION_PREFIXES = ("SW-ORG-", "SW-REG-")
 PATH_MAX = 200
@@ -203,6 +209,53 @@ def render(report: Report, *, scanned_at: str | None = None) -> str:
     return build(report, scanned_at=scanned_at).text
 
 
+def _predicate_text(built: Built) -> str:
+    """The predicate alone, in the RFC 8785 form it has inside the statement, with no line end."""
+    return jcs_canonicalize(built.statement["predicate"]).decode("utf-8")
+
+
+def _type_text(built: Built) -> str:
+    """The predicate type the statement has, on one line: the type for incomplete scans whenever the statement carries it."""
+    return built.statement["predicateType"] + "\n"
+
+
+def _subjects_text(built: Built) -> str:
+    """One line a subject, in the statement's order, as `sha256sum` prints them: the digest, two spaces, the name. Raises
+    `ValueError` for a name with a line break, which would read as one more subject (`identities.clean` leaves none)."""
+    lines = []
+    for subject in built.statement["subject"]:
+        if "\n" in subject["name"] or "\r" in subject["name"]:
+            raise ValueError("a subject name of the attestation holds a line break")
+        lines.append(f"{subject['digest']['sha256']}  {subject['name']}\n")
+    return "".join(lines)
+
+
+_TEXTS = {
+    "attestation": lambda built: built.text,
+    "attestation-predicate": _predicate_text,
+    "attestation-type": _type_text,
+    "attestation-subjects": _subjects_text,
+}
+
+
+def text_of(built: Built, fmt: str) -> str:
+    """The text of one of the four `STATEMENT_FORMATS`, from a statement already built; `KeyError` for another name. A caller
+    that writes more than one passes the same `built`, so the time and every count are the same in all of them."""
+    return _TEXTS[fmt](built)
+
+
+def render_predicate(report: Report, *, scanned_at: str | None = None) -> str:
+    return text_of(build(report, scanned_at=scanned_at), "attestation-predicate")
+
+
+def render_type(report: Report, *, scanned_at: str | None = None) -> str:
+    return text_of(build(report, scanned_at=scanned_at), "attestation-type")
+
+
+def render_subjects(report: Report, *, scanned_at: str | None = None) -> str:
+    return text_of(build(report, scanned_at=scanned_at), "attestation-subjects")
+
+
 # --- the words the command says about the file it wrote (stderr only; no other output changes) -----------------------------
 
 WRITTEN = "Wrote the scan attestation to {file}: {n} items, {m} not identified."
@@ -214,12 +267,17 @@ TOO_MANY = ("This scan found {n} items with a digest; one attestation covers at 
             "narrower paths, each with its own attestation.")
 
 
+def written_notice(built: Built, file: str) -> tuple[str, str]:
+    """Where the whole statement was written and how many items it covers."""
+    return "attestation_written", WRITTEN.format(file=file, n=built.items, m=len(built.unidentified))
+
+
 def notices(built: Built, file: str | None) -> list[tuple[str, str]]:
     """`(code, message)` of what to say after the statement was written: where (only for a file), that the type is the one for
     incomplete scans, and each item without a digest (at most the 200 the statement lists)."""
     said: list[tuple[str, str]] = []
     if file is not None:
-        said.append(("attestation_written", WRITTEN.format(file=file, n=built.items, m=len(built.unidentified))))
+        said.append(written_notice(built, file))
     if built.incomplete:
         said.append(("attestation_incomplete_type", INCOMPLETE_TYPE.format(type=att.SCAN_INCOMPLETE_PREDICATE_TYPE)))
     return said + unidentified_notices(built.unidentified)

@@ -307,6 +307,7 @@ _RUNNER_VARIABLES = (
     # O3 spec 6.2, 6.8: what connected mode reads (Task 7 adds any other name it reads)
     "SPELLWARDEN_ORG", "SPELLWARDEN_API_KEY", "SPELLWARDEN_ID_TOKEN", "SPELLWARDEN_API_URL", "SPELLWARDEN_UPLOAD",
     "SPELLWARDEN_DEFAULT_BRANCH", "SPELLWARDEN_RUN_ID", "SW_ORG", "SW_UPLOAD", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "SW_ATTEST", "SW_SAVE_ATTESTATIONS", "CI_COMMIT_BRANCH",
     "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "GITHUB_HEAD_REF", "GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_SHA",
     "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB", "CI_DEFAULT_BRANCH", "CI_COMMIT_SHA", "CI_COMMIT_REF_NAME",
     "CI_JOB_URL", "CI_JOB_NAME", "CI_PROJECT_URL", "CI_PROJECT_PATH", "CI_PROJECT_VISIBILITY", "CI_SERVER_URL",
@@ -586,6 +587,36 @@ def as_of_1_43_0(path: str, text: str) -> str:
     """The v1.37.0 text of `path` with the 1.39.0 to 1.43.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
     text = as_of_1_41_0(path, text)
     for suffix, changes in ENGINE_1_43_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text
+
+
+# Engine 1.45.0: `report.py` gains codes only, one error code and three notice codes, each appended at the end of its list; nothing
+# else of 1.37.0's `report.py` moved. `as_of_1_45_0` applies this after the 1.43.0 changes, so the parity tests of 1.38.1 still fail
+# on any other difference.
+ENGINE_1_45_0_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ('               "signature_check_unavailable", "parser_unavailable")\n',
+         '               "signature_check_unavailable", "parser_unavailable",\n'
+         '               # 1.45.0: `scan --save-attestations` named a directory inside a skill or plugin folder of the scan, where the\n'
+         "               # saved files would change that item's digest\n"
+         '               "attestations_inside_content")\n'),
+        ('                "registry_server_unreachable")\n',
+         '                "registry_server_unreachable",\n'
+         '                # 1.45.0: an archive of a format the scanner does not open (shown, not judged); Spellwarden has no current\n'
+         '                # attestation for an item; the attestations could not be fetched, which changes no result\n'
+         '                "archive_not_read", "attestation_not_available", "attestations_not_saved")\n'),
+    ),
+}
+
+
+def as_of_1_45_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.45.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_43_0(path, text)
+    for suffix, changes in ENGINE_1_45_0_CHANGES.items():
         if path.endswith(suffix):
             for old, new in changes:
                 assert text.count(old) == 1

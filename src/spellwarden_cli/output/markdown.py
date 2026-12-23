@@ -1,8 +1,9 @@
 """The Markdown report (spec 6.9): what a person reads in the job summary and the pull or merge request comment.
 It starts with the comment marker, states the verdict and the counts, lists at most 25 open findings outside tests and fixtures,
-then the instruction files and the errors, then (1.28.0) at most 25 open findings in tests and fixtures in a collapsed block, the
-lock changes, the probe summary and the accepted findings, and never exceeds 60,000 characters (a cut inside the collapsed block
-closes it before the cut notice). Every value from the scanned revision or a probed server is escaped (spec 6.13)."""
+then the instruction files, the errors and (1.45.0) the archives the scanner does not open, then (1.28.0) at most 25 open findings
+in tests and fixtures in a collapsed block, the lock changes, the probe summary and the accepted findings, and never exceeds
+60,000 characters (a cut inside the collapsed block closes it before the cut notice). Every value from the scanned revision or a
+probed server is escaped (spec 6.13)."""
 from __future__ import annotations
 
 import re
@@ -308,6 +309,28 @@ def _errors(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _named(message: str) -> str:
+    """The words of a notice that ends in a list of names (its count stands before them), cut between two names."""
+    if len(message) <= CELL_MAX:
+        return message
+    rest = ", and more in the JSON report"
+    head, comma, _name = message[:CELL_MAX - len(rest) + 2].rpartition(", ")
+    return head + rest if comma and ": " in head else _short(message)  # one name longer than the line is cut as any text is
+
+
+def _not_judged(report: Report) -> list[str]:
+    """1.45.0: the skills and instruction files that hold an archive the scanner does not open, at most `MAX_ROWS` with the line
+    that counts the rest; nothing when there are none. No other notice is listed here: the JSON report holds them all."""
+    rows = [notice for notice in report.notices if notice.code == "archive_not_read"]
+    if not rows:
+        return []
+    lines = ["**Not judged:**", "", *(f"- {row.code} {_code(row.path)}: {escape.markdown(_named(row.message))}"
+                                            for row in rows[:MAX_ROWS])]
+    if len(rows) > MAX_ROWS:
+        lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
+    return lines + [""]
+
+
 def _lock(report: Report) -> list[str]:
     state = report.lock
     if state.status == "absent":
@@ -483,7 +506,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
         lines += [escape.markdown(dependency_line), ""]
-    for notice in report.notices:  # 1.37.0: this report has no list of notices, and what was not looked up must not look clean
+    for notice in report.notices:  # 1.37.0: this report lists no such notice, and what was not looked up must not look clean
         if notice.code in ADVISORY_NOTICES:
             lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]
     section = connected_section(report)
@@ -492,7 +515,8 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     if report.clients is not None:  # `scan --user` (phase 3 batch 2a spec 11.3)
         lines += ["**Clients:**", "", *(f"- {_text(line)}" for line in client_lines(report)), ""]
     lines += _findings(report, outside, inside, medium) + _instruction_files(report)
-    lines += _errors(report) + _in_tests(report, inside, medium)  # 1.28.0 (spec 5.3): errors stay above the collapsed block
+    # 1.28.0 (spec 5.3): errors, and since 1.45.0 what was not judged, stay above the collapsed block
+    lines += _errors(report) + _not_judged(report) + _in_tests(report, inside, medium)
     lines += _lock(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
     reviewed_rows = reviewed_view.rows(report)

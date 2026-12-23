@@ -9,6 +9,7 @@ import pytest
 
 from spellwarden_cli import ci
 
+REPORTS = ci.GITLAB_OUTPUTS[:4]  # what every job writes; the fifth output, the statement, is test_ci_run_attest.py's
 VALID = {"SW_PATH": ".", "SW_FAIL_ON": "high", "SW_LOCKED": "auto", "SW_PROBE": "false", "SW_PROBE_PRIVATE": "false",
          "SW_COMMENT": "false", "SW_TELEMETRY": "true"}
 
@@ -20,7 +21,7 @@ def test_valid_inputs_become_explicit_flags(tmp_path, monkeypatch):
     assert argv[:4] == ["scan", ".", "--fail-on", "high"]
     assert "--no-probe" in argv and "--no-probe-private" in argv and "--locked" not in argv and "--no-telemetry" not in argv
     pairs = [(argv[i + 1], argv[i + 3]) for i, token in enumerate(argv[:-3]) if token == "--format" and argv[i + 2] == "--output"]
-    assert pairs == list(ci.GITLAB_OUTPUTS) and argv[-2:] == ["--format", "text"]
+    assert pairs == list(REPORTS) and argv[-2:] == ["--format", "text"]
     flipped, _, comment, _ = ci.gitlab_argv({**VALID, "SW_PROBE": "true", "SW_PROBE_PRIVATE": "true", "SW_TELEMETRY": "false",
                                           "SW_LOCKED": "true", "SW_COMMENT": "true"})
     assert {"--probe", "--probe-private", "--no-telemetry", "--locked"} <= set(flipped) and comment is True
@@ -58,8 +59,9 @@ def test_the_job_scans_writes_the_four_reports_and_exits_with_the_scan_code(tmp_
     monkeypatch.chdir(repo)
     code = ci.run_gitlab({**VALID, "SW_TELEMETRY": "false"})
     assert code == 1  # SW-CFG-001 is high, the default threshold
-    for _, output in ci.GITLAB_OUTPUTS:
+    for _, output in REPORTS:
         assert (repo / output).is_file(), output
+    assert not (repo / ci.GITLAB_ATTESTATION).exists()
     quality = json.loads((repo / "gl-code-quality-report.json").read_text(encoding="utf-8"))
     assert [issue["check_name"] for issue in quality] == ["SW-CFG-001"]
     assert json.loads((repo / "spellwarden.json").read_text(encoding="utf-8"))["exit_code"] == 1
@@ -126,7 +128,7 @@ def test_a_planted_report_is_removed_before_a_scan_that_writes_nothing(tmp_path,
         _fake_scan(monkeypatch, code)
         assert ci.run_gitlab(COMMENTING) == code
         assert posted == [] and "comment_failed" in capsys.readouterr().err
-        assert [output for _, output in ci.GITLAB_OUTPUTS if (tmp_path / output).exists()] == []
+        assert [output for _, output in ci.GITLAB_OUTPUTS if (tmp_path / output).exists()] == [ci.GITLAB_ATTESTATION]
 
 
 def test_a_planted_symlink_is_never_read(tmp_path, monkeypatch, posted, capsys):
