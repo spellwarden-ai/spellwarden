@@ -41,6 +41,8 @@ It loads `actions/attest` with the Action from `v0.9.1` on. Since 0.9.1 `spellwa
 | `v0.9.1` | runs `spellwarden` 0.9.1 |
 | `0.9.0` | runs `spellwarden` 0.9.0 |
       - uses: actions/checkout@<sha>  # v0.9.1
+      - uses: spellwarden-ai/scan@0123456789012345678901234567890123456789  # v0.9.1
+Include it by a full version (`@0.9.1` or later).
 """
 
 
@@ -122,6 +124,22 @@ def test_the_examples_of_a_readme_name_the_release_and_what_came_with_a_version_
         assert rw.set_readme_examples(readme, "0.9.1") == readme
     with pytest.raises(rw.ReleaseError, match="README"):
         rw.set_readme_examples(FACTS, "1.46.0")
+
+
+def test_an_example_never_moves_to_a_lower_version():
+    """A fix of an older line, released after a newer one."""
+    for readme in (ACTION_README, GITLAB_README):
+        newer = readme.replace("0.9.1", "0.10.0")
+        assert rw.set_readme_examples(newer, "0.9.2") == newer
+
+
+def test_a_readme_without_an_example_stops_the_run_before_any_file_is_written(tmp_path):
+    for name, untouched, content in (("action", "requirements.txt", "old\n"), ("gitlab", "templates/scan.yml", TEMPLATE)):
+        ctx = _ctx(tmp_path / name, Fake(PREPARE_OK), lambda _url: _pypi())
+        (getattr(ctx, name) / "README.md").write_text(FACTS)
+        with pytest.raises(rw.ReleaseError, match="README"):
+            rw.prepare(ctx)
+        assert (getattr(ctx, name) / untouched).read_text() == content
 
 
 def test_prepare_moves_the_readme_examples_and_commits_them(tmp_path):
