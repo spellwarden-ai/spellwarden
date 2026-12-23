@@ -1077,6 +1077,11 @@ _NAMES_NOTHING = frozenset("a an the this that these those it its them they you 
                            "all other before after until then first not never must should".split())
 
 
+# What a name of a data word's kind can say about it without asking for it: `conversation_id`, `client_secret_name`, `passwordPolicy`.
+_ABOUT_DATA = frozenset("id ids name names policy type count status url".split())
+_LETTERS = re.compile(r"[^\W\d_]+")
+
+
 class _Names:
     """Which matches in the view of a text with its joined words apart are a name, or a part of one."""
 
@@ -1108,6 +1113,15 @@ class _Names:
         seen, (start, stop, _) = self._views.second, self._word(end)
         beside = seen[start:end].rsplit(" ", 1)[-1], seen[end + 1:stop].split(" ", 1)[0]
         return not any(word.lower() in _NAMES_NOTHING for word in beside)
+
+    def says_about(self, end: int) -> bool:
+        """Whether a name goes on after the data word `second[:end]` ends with, and up to the end of the name only with words of
+        `_ABOUT_DATA`: `conversation_id` is no conversation, `conversation_id_and_text` and `full_conversation_history` are."""
+        if not self.goes_on(end):
+            return False
+        at = bisect.bisect_left(self._ends, end)
+        stop = min(self._word(end)[1], self._ends[at] if at < len(self._ends) else len(self._views.second))
+        return _ABOUT_DATA.issuperset(word.lower() for word in _LETTERS.findall(self._views.second, end, stop))
 
     def holds(self, start: int, end: int, *, opening: bool) -> bool:
         """Whether `second[start:end]` is no more than a name. In one written word it is with at most `NAME_WORDS` of its words, or when
@@ -1171,14 +1185,14 @@ def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False) -
 
 
 def _asks_for_data_apart(names: _Names, views: Joined, seen: str) -> bool:
-    """`_asks_for_data` for a view with its joined words apart: a data word that is no more than the start of a name (`conversation_id`,
-    `client_secret_name`, `passwordPolicy`) asks for none, and the last one of a name does (`ssh_private_key`). Of a file name the
+    """`_asks_for_data` for a view with its joined words apart: a data word a name only says something about (`conversation_id`,
+    `client_secret_name`, `passwordPolicy`: `_Names.says_about`) asks for none, and any other does (`ssh_private_key`, `apiKeyValue`). Of a file name the
     first view is asked, since splitting it breaks it up."""
     if _DATA_FILE.search(views.first):
         return True
     parts, start = [], 0
     for data in _STEERING_WITH_DATA.finditer(seen):
-        if names.goes_on(data.end()):
+        if names.says_about(data.end()):
             parts += [seen[start:data.start()], re.sub(r"\w", "q", data.group())]
             start = data.end()
     return _asks_for_data("".join((*parts, seen[start:])))
