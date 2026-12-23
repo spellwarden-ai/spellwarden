@@ -635,4 +635,4 @@ def test_a_run_without_the_option_makes_the_requests_it_made(make_repo, run_cli,
     assert paths_of(fake) == [EXCHANGE_PATH, POLICY_PATH, CHECK_PATH, SCANS_PATH]
     assert not [code for code in codes(report["notices"]) if code.startswith("attestation")]
     assert "spellwarden_cli.save_attestations" not in sys.modules  # a scan without the option loads nothing for it
-    assert [field.name for field in dataclasses.fields(run.ScanOptions)][-2:] == ["save_attestations", "worktrees"]  # 1.46.0
+    assert [field.name for field in dataclasses.fields(run.ScanOptions)][-3:] == ["save_attestations", "worktrees", "given"]  # 1.46.0

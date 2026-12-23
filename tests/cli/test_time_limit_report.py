@@ -50,8 +50,8 @@ def test_the_json_report_carries_the_error_as_written():
 
 
 def test_sarif_names_it_in_the_invocation_as_a_tool_execution_notification():
-    """`sarif.INVOCATION_ERRORS` are the codes whose errors SARIF names: the two upload ones and, since 1.24.0, `time_limit`. A SARIF
-    file of any other report is as it was, and so is one without errors."""
+    """`sarif.INVOCATION_ERRORS` are the codes whose errors SARIF names: the two upload ones, since 1.24.0 `time_limit` and since 1.46.0
+    `nested_repository_unread`. A SARIF file of any other report is as it was, and so is one without errors."""
     document = json.loads(FORMATS["sarif"](make_report(errors=[ERROR])))
     sarif_validator().validate(document)  # the full SARIF 2.1.0 schema
     run = document["runs"][0]

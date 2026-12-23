@@ -77,6 +77,11 @@ ALWAYS = "Applied: always"
 ASKED = "Applied when asked for"
 
 
+# read at the top of a repository only (folded): anywhere else no agent takes them as instructions
+AT_THE_TOP = {".github/copilot-instructions.md": "copilot-instructions", ".cursorrules": "cursorrules",
+              ".windsurfrules": "windsurf-rules"}
+
+
 def format_of(path: str) -> str | None:
     """The `format` of the instruction file at the scan-root path `path`, or None when it is not one (the order of the module's
     docstring, Engine 1.20.0: scan selection, 7.4)."""
@@ -87,12 +92,8 @@ def format_of(path: str) -> str | None:
         return "devin-agent"
     if name in _NAMED:
         return _NAMED[name]
-    if folded == ".github/copilot-instructions.md":
-        return "copilot-instructions"
-    if folded == ".cursorrules":
-        return "cursorrules"
-    if folded == ".windsurfrules":
-        return "windsurf-rules"
+    if folded in AT_THE_TOP:
+        return AT_THE_TOP[folded]
     pairs = set(zip(directories, directories[1:], strict=False))
     last = tuple(directories[-2:])
     if name.endswith(".mdc") and (".cursor", "rules") in pairs:

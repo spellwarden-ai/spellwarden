@@ -12,12 +12,12 @@ import os
 import re
 import stat
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from spellwarden_scan import identity
 from spellwarden_scan.glob import glob_match
 
-from spellwarden_cli import paths
+from spellwarden_cli import instruction_files, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings
 
@@ -28,6 +28,8 @@ MAX_READ = 128 * 2**20  # bytes of their files discovery reads, in all of them t
 # compiled files in it, and this listing takes the place of that reading
 SKIPPED = tuple(name for name in identity.SKIP_DIRS if name != "__pycache__")
 MOST_NAMED = 3
+NAME_MAX = 100  # characters of a path in a message, so that what to do about it is not cut off at the end of a report's cell
+_COMMAND_MAX = 120  # a longer path is not put into a command
 _PLAIN = re.compile(r"[A-Za-z0-9_.@+][A-Za-z0-9_.@+/-]*")  # a path that needs no quoting in a shell, in YAML or in a pattern
 _JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT, which `stat` holds on Windows only
 _KINDS = {"submodule": "a git submodule", "repository": "a git repository of its own",
@@ -59,13 +61,33 @@ class Member:
 class Repository:
     """What `look` found. `state` is `listed` (the files are in `members`), `empty`, `absent` (no folder on the disk), `left_out`
     (the settings leave all of it out), `index` (`--staged`, which reads no folder) or `linked` (a linked worktree). `unread` says
-    why the listing is not whole; `skipped` are the folders below it that no walk of the scanner enters."""
+    why the listing is not whole; `skipped` are the folders below it that no walk of the scanner enters; `roots` are the folders
+    in which a repository starts, itself and those inside it; `base` is what a command puts before `path` (`base_of`)."""
     path: str
     kind: str
     state: str
     members: tuple[Member, ...] = field(default=(), repr=False)
     unread: str | None = None
     skipped: tuple[str, ...] = ()
+    roots: tuple[str, ...] = ()
+    base: str | None = ""
+
+
+def base_of(given: str | None) -> str | None:
+    """What stands before a path of the scan in a command that works where the scan was started: `given`, the scan's own argument,
+    with a `/` after it. An absolute one is written from the working directory when it lies in it, else None: no report holds an
+    absolute path, so the message then says where to run the command."""
+    if given is None:
+        return None
+    if os.path.isabs(given):
+        try:
+            given = os.path.relpath(given)
+        except ValueError:  # another drive on Windows
+            return None
+        if given.split(os.sep)[0] == os.pardir:
+            return None
+    base = os.path.normpath(given).replace(os.sep, "/")
+    return "" if base == "." else base + "/"
 
 
 def shown(name: str) -> str:
@@ -106,13 +128,13 @@ class _Budget:
 
 
 def look(root: str, found: Sequence[Found], settings: Settings, selected: Callable[[str], bool],
-         linked: Callable[[str], bool]) -> tuple[Repository, ...]:
+         linked: Callable[[str], bool], base: str | None = "") -> tuple[Repository, ...]:
     """What each folder of `found` holds. `selected` is the `include` and `exclude` rule for one file; `linked` says whether a
-    folder (its path on the disk) is a linked worktree of the scanned repository, which is never entered."""
+    folder (its path on the disk) is a linked worktree of the scanned repository, which is never entered; `base` is `base_of`."""
     budget = _Budget()
     more: list[Repository] = []
     looked = [_look(root, folder, settings, selected, linked, budget, more) for folder in sorted(found, key=lambda f: f.path)]
-    return tuple(sorted([*looked, *more], key=lambda repository: repository.path))
+    return tuple(replace(one, base=base) for one in sorted([*looked, *more], key=lambda repository: repository.path))
 
 
 def _directory(root: str, real: str) -> str | None:
@@ -145,6 +167,7 @@ def _look(root: str, folder: Found, settings: Settings, selected: Callable[[str]
         return Repository(folder.path, folder.kind, "left_out")
     members: list[Member] = []
     skipped: list[str] = []
+    roots = [folder.path]
     unread: str | None = None
     empty = True
     left = [(folder.path, folder.real, 0)]
@@ -154,9 +177,11 @@ def _look(root: str, folder: Found, settings: Settings, selected: Callable[[str]
             unread = unread or _TOO_DEEP
             continue
         place = os.path.join(root, *real.split("/"))
-        if depth and os.path.lexists(os.path.join(place, ".git")) and linked(place):
-            more.append(Repository(path, "worktree", "linked"))
-            continue
+        if depth and os.path.lexists(os.path.join(place, ".git")):
+            if linked(place):
+                more.append(Repository(path, "worktree", "linked"))
+                continue
+            roots.append(path)
         try:
             with os.scandir(place) as listing:
                 for entry in listing:
@@ -165,7 +190,8 @@ def _look(root: str, folder: Found, settings: Settings, selected: Callable[[str]
                     empty = False
                     budget.left -= 1
                     if budget.left < 0:
-                        return Repository(folder.path, folder.kind, "listed", tuple(members), _TOO_MANY, tuple(skipped))
+                        return Repository(folder.path, folder.kind, "listed", tuple(members), _TOO_MANY, tuple(skipped),
+                                          tuple(roots))
                     below = Member(f"{path}/{shown(entry.name)}", f"{real}/{entry.name}", 0)
                     info = entry.stat(follow_symlinks=False)
                     if _is_link(info):
@@ -184,7 +210,20 @@ def _look(root: str, folder: Found, settings: Settings, selected: Callable[[str]
             reason = getattr(error, "strerror", None) or type(error).__name__
             unread = unread or f"{named(path)} cannot be listed: {reason}"
     return Repository(folder.path, folder.kind, "empty" if empty and unread is None else "listed",
-                      tuple(sorted(members, key=lambda member: member.path)), unread, tuple(sorted(skipped)))
+                      tuple(sorted(members, key=lambda member: member.path)), unread, tuple(sorted(skipped)), tuple(roots))
+
+
+def at_a_top(repository: Repository) -> list[str]:
+    """The files that are instruction files only where a repository starts (`.cursorrules` and its like): discovery looks for them
+    at the scan root, and these repositories start at their own folders."""
+    roots = frozenset(repository.roots)
+    found = []
+    for member in repository.members:
+        parts = member.path.split("/")
+        if any("/".join(parts[-count:]).lower() in instruction_files.AT_THE_TOP and "/".join(parts[:-count]) in roots
+               for count in (1, 2)):
+            found.append(member.path)
+    return found
 
 
 class Borrowed:
@@ -213,20 +252,29 @@ class Borrowed:
 def named(path: str) -> str:
     """A path in a message: as it is when it is plain, else quoted, so that a line break or a quote in it cannot be misread."""
     text = path if _PLAIN.fullmatch(path) else repr(path)
-    return text if len(text) <= 200 else text[:200] + "..."
+    return text if len(text) <= NAME_MAX else text[:NAME_MAX] + "..."
 
 
-def _command(path: str) -> str:
+def _in_command(path: str) -> bool:
+    return len(path) <= _COMMAND_MAX and _PLAIN.fullmatch(path) is not None
+
+
+def _command(repository: Repository, verb: str = "scan") -> str:
     """What scans the folder by itself. A name a shell would read as more than a name is never put into a command."""
-    return f"`spellwarden scan {path}`" if _PLAIN.fullmatch(path) else "`spellwarden scan FOLDER`"
+    path = (repository.base or "") + repository.path
+    if not _in_command(path):
+        return f"`spellwarden {verb} FOLDER`"
+    return f"`spellwarden {verb} {path}`" + (" (run in the scanned folder)" if repository.base is None else "")
 
 
 def _exclude(path: str) -> str:
-    return f'`exclude: ["{path}/**"]`' if _PLAIN.fullmatch(path) else "`exclude`"
+    return f'`exclude: ["{path}/**"]`' if _in_command(path) else "`exclude`"
 
 
-def notice(repository: Repository) -> Notice:
-    """The notice every such folder gets, whatever it holds."""
+def notice(repository: Repository, verb: str = "scan") -> Notice:
+    """The notice every such folder gets, whatever it holds. `verb` is the command that said so, `scan` or `verify`."""
+    checked = {"scan": "scanned", "verify": "verified"}[verb]
+    itself = f"{verb.capitalize()} it by itself with {_command(repository, verb)}"
     kind = _KINDS[repository.kind]
     if repository.state == "empty" and repository.kind == "submodule":
         text = f"{kind} that is not checked out: its folder is empty, so there was nothing to scan"
@@ -235,10 +283,9 @@ def notice(repository: Repository) -> Notice:
     elif repository.state == "left_out":
         text = f"{kind}; not scanned, as `include` or `exclude` in the settings leaves it out"
     elif repository.state == "index":
-        text = (f"{kind}; not scanned, as --staged reads the git index, which holds none of its files. Scan it by itself with "
-                f"{_command(repository.path)}")
+        text = f"{kind}; not scanned, as --staged reads the git index, which holds none of its files. {itself}"
     else:
-        text = f"{kind}; not scanned as part of this repository. Scan it by itself with {_command(repository.path)}"
+        text = f"{kind}; not {checked} as part of this repository. {itself}"
     if repository.skipped:
         text += f". Not looked into: {_some(repository.skipped, 'folder')}"
     return Notice("nested_repository", repository.path, text)
@@ -255,9 +302,10 @@ def error(repository: Repository, content: Sequence[str], unread: str | None) ->
     why = (f"it holds agent content this scan did not read ({_some(content, 'file')})" if content
            else f"this scan did not look at all of it ({unread})")
     return Notice("nested_repository_unread", repository.path, (
-        f"{_KINDS[repository.kind]}, and {why}, so the scan is incomplete: scan it by itself with {_command(repository.path)}, "
-        f"and leave it out here with {_exclude(repository.path)} in .spellwarden/config.yml"))
+        f"{_KINDS[repository.kind]}, and {why}, so the scan is incomplete: scan it by itself with {_command(repository)}, "
+        f"and leave it out here with {_exclude(repository.path)} in .spellwarden/config.yml (a new file also needs `version: 1`)."
+        " On a pull or merge request the settings of the base branch decide, so the request that adds the line fails too"))
 
 
-__all__ = ["MAX_DEPTH", "MAX_ENTRIES", "MAX_READ", "Borrowed", "Found", "Member", "Repository", "error", "left_out", "look",
-           "named", "notice", "shown"]
+__all__ = ["MAX_DEPTH", "MAX_ENTRIES", "MAX_READ", "Borrowed", "Found", "Member", "Repository", "at_a_top", "base_of", "error",
+           "left_out", "look", "named", "notice", "shown"]

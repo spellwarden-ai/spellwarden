@@ -493,7 +493,8 @@ class _TemporaryUnusable(OSError):
 
 def _run_git(executable: str, top: str, root: str, *args: str, timeout: float = GIT_TIMEOUT,
              env: Mapping[str, str] | None = None, stdin: bytes | None = None) -> bytes:
-    """`files.git_command` (spec 6.4), with a timeout per call and no prompt; raises `OSError` naming the failure. `stdin` is the bytes git reads (through a temporary file, like its output), else nothing."""
+    """`files.git_command` (spec 6.4), with a timeout per call and no prompt; raises `OSError` naming the failure.
+    `stdin` is the bytes git reads (through a temporary file, like its output), else nothing."""
     from spellwarden_cli.files import GIT_LAYOUT, git_command, git_layout, placed
 
     if git_layout(root, whole=True):

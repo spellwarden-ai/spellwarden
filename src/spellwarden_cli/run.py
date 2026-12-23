@@ -88,6 +88,8 @@ class ScanOptions:
     save_attestations: str | None = None
     # 1.46.0: the scanned repository says which folders are its linked worktrees (`files.list_files`); `verify` does not ask it
     worktrees: bool = True
+    # 1.46.0: `root` as the command line has it, for the commands the messages name; None: not said
+    given: str | None = None
 
 
 # 1.45.0: `--save-attestations` in a run that has no credential and is no request of a fork or by Dependabot
@@ -220,7 +222,8 @@ def scan(options: ScanOptions) -> Report:
     # is the record source unless an explicit choice (`dependencies.choice`) says otherwise
     hosted_lookup = state is not None and state.ci_policy["revision"].hosted_lookup
     fileset = (options.staged.fileset(options.settings) if options.staged is not None
-               else files.list_files(options.root, options.settings, env=options.env, worktrees=options.worktrees))
+               else files.list_files(options.root, options.settings, env=options.env, worktrees=options.worktrees,
+                                     given=options.given))
     a2a = options.settings.a2a
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,

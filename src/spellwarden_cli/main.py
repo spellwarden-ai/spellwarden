@@ -279,7 +279,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     connected_source = None
     if getattr(args, "staged", False):
         try:
-            staged = files.StagedIndex(root, env=os.environ)
+            staged = files.StagedIndex(root, env=os.environ, given=args.path)
         except files.StagedUnavailable as exc:  # outside a git repository, no git, or an index git cannot read: exit 2
             return _error_report(fail_on, as_of, "staged_unavailable", "", str(exc), caller), False
         except Exception as exc:  # a crash before the settings are read still writes every output (spec 6.2); no ping
@@ -331,7 +331,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),
                               attestation=any(pair[0] in attestation.STATEMENT_FORMATS for pair in (args.outputs or ())),
-                              save_attestations=getattr(args, "save_attestations", None))
+                              save_attestations=getattr(args, "save_attestations", None), given=args.path)
     started = time.monotonic()
     try:
         report = run.scan(options)

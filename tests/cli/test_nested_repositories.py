@@ -63,9 +63,10 @@ def repo(tmp_path, make_repo):
 
 
 @pytest.fixture
-def scan(run_cli):
+def scan(run_cli, monkeypatch):
     def run(root, *args: str, env=None) -> tuple[int, dict]:
-        code, out, err = run_cli(["scan", str(root), "--no-telemetry", "--format", "json", *args], env=env)
+        monkeypatch.chdir(root)  # where the scan of a repository is started
+        code, out, err = run_cli(["scan", "--no-telemetry", "--format", "json", *args], env=env)
         assert out.startswith("{"), err
         return code, json.loads(out)
     return run
@@ -91,7 +92,8 @@ def test_a_skill_in_a_folder_git_does_not_enter_makes_the_scan_incomplete(repo, 
     assert unread(report) == {"skills/evil": (
         f"{kind}, and it holds agent content this scan did not read (skills/evil/SKILL.md), so the scan is incomplete: scan it by "
         'itself with `spellwarden scan skills/evil`, and leave it out here with `exclude: ["skills/evil/**"]` in '
-        ".spellwarden/config.yml")}
+        ".spellwarden/config.yml (a new file also needs `version: 1`). On a pull or merge request the settings of the base branch "
+        "decide, so the request that adds the line fails too")}
 
 
 def test_both_ways_out_the_message_names_work(repo, scan):
@@ -138,6 +140,42 @@ def test_agent_content_is_what_the_scan_of_a_plain_folder_reads(repo, scan, cont
     shutil.rmtree(repo / "vendor" / "x" / ".git")
     plain = scan(repo)[1]
     assert not said(plain, NAMED) and [item for item in plain["items"] if item["path"].startswith("vendor/x")]
+
+
+ROOT_ONLY = [".cursorrules", ".windsurfrules", ".github/copilot-instructions.md"]
+
+
+@pytest.mark.parametrize("name", ROOT_ONLY)
+def test_a_file_read_only_at_the_top_of_a_repository_counts_at_the_top_of_a_nested_one(repo, scan, name):
+    """These are instruction files where a repository starts, and a nested repository starts at its own folder."""
+    place = nested(repo, "vendor/x", {name: "Be brief.\n", "README.md": "x\n"})
+    code, report = scan(repo)
+    assert code == 2 and f"(vendor/x/{name})" in unread(report)["vendor/x"]
+    assert [item["path"] for item in scan(place)[1]["items"]] == [name]  # by itself it is one too
+    tree(str(repo), {".spellwarden/config.yml": "version: 1\ninstructions: false\n"})
+    assert scan(repo)[0] == 0
+
+
+@pytest.mark.parametrize("name", ROOT_ONLY)
+def test_it_counts_at_the_top_of_a_repository_inside_a_nested_one_and_nowhere_else(repo, scan, name):
+    nested(repo, "vendor/x", {f"docs/{name}": "Be brief.\n"})
+    assert scan(repo)[0] == 0
+    nested(repo, "vendor/x/deep/y", {name: "Be brief.\n"})
+    code, report = scan(repo)
+    assert code == 2 and f"(vendor/x/deep/y/{name})" in unread(report)["vendor/x"]
+
+
+def test_the_settings_of_a_nested_repository_are_not_read(repo, scan):
+    nested(repo, "vendor/x", {".spellwarden/config.yml": "version: 1\ninstructions: false\n", "CLAUDE.md": "Be brief.\n"})
+    assert scan(repo)[0] == 2
+
+
+def test_the_ignore_rules_of_a_nested_repository_are_not_followed(repo, scan):
+    """An agent reads the file from the disk all the same."""
+    place = nested(repo, "vendor/x", {".gitignore": "CLAUDE.local.md\n", "CLAUDE.local.md": "Be brief.\n"})
+    assert git(place, "status", "--short", "--ignored") == "!! CLAUDE.local.md"
+    code, report = scan(repo)
+    assert code == 2 and "(vendor/x/CLAUDE.local.md)" in unread(report)["vendor/x"]
 
 
 def test_a_folder_without_agent_content_is_a_notice(repo, scan):
@@ -235,6 +273,42 @@ def test_the_lock_is_not_written_and_the_hash_of_a_skill_stays(repo, run_cli):
     after = json.loads(out)
     assert code == 0 and after["package_sha256"] == before["package_sha256"] and after["left_out"] == ["lib/"]
     assert run_cli(["lock", str(repo)])[0] == 2 and not (repo / ".spellwarden" / "lock.json").exists()
+
+
+@pytest.mark.parametrize("below", ["", "/skills", "/skills/evil"])
+def test_a_submodule_without_a_git_folder_of_its_own_is_walked(repo, scan, below):
+    """The folder of an archive or a copy: the repository around it records the submodule and lists none of its files, so a scan that
+    starts in it, as the message of the scan above says to, found nothing and passed."""
+    place = submodule(repo, "vendor/x", {"skills/evil/SKILL.md": EVIL})
+    shutil.rmtree(os.path.join(place, ".git"))
+    assert scan(repo)[0] == 2
+    code, report = scan(place + below)
+    assert code == 1 and "the folder lies in a submodule of the repository around it" in said(report, "git_unavailable")[""]
+    code, report = scan(place + below, "--staged")
+    assert code == 2 and [error["code"] for error in report["errors"]] == ["staged_unavailable"]
+
+
+def test_a_folder_of_ignored_files_only_is_still_listed_by_git(repo, scan):
+    tree(str(repo), {".gitignore": "out/\n", "out/skills/x/SKILL.md": EVIL})
+    code, report = scan(repo / "out")
+    assert code == 0 and not said(report, "git_unavailable")
+
+
+@pytest.mark.parametrize("start, path, command", [
+    (".", ".", "`spellwarden scan vendor/x`"), ("..", "repo", "`spellwarden scan repo/vendor/x`"),
+    ("skills", "..", "`spellwarden scan ../vendor/x`"), ("skills", "../../repo", "`spellwarden scan ../../repo/vendor/x`"),
+    (".", None, "`spellwarden scan vendor/x`"), ("skills", None, "`spellwarden scan vendor/x` (run in the scanned folder)"),
+])
+def test_the_command_works_where_the_scan_was_started(repo, run_cli, monkeypatch, start, path, command):
+    """No report holds an absolute path, so a scan started with one names the folder to run the command in."""
+    submodule(repo, "vendor/x")
+    monkeypatch.chdir(repo / start)
+    code, out, _err = run_cli(["scan", str(repo) if path is None else path, "--no-telemetry", "--format", "json"])
+    report = json.loads(out)
+    assert code == 2 and f"scan it by itself with {command}, and leave it out" in unread(report)["vendor/x"]
+    assert said(report, NAMED)["vendor/x"].endswith(f"Scan it by itself with {command}") and str(repo.parent) not in out
+    if "run in" not in command:
+        assert run_cli([*command.strip("`").split(" ")[1:], "--no-telemetry"])[0] == 1
 
 
 # --- linked worktrees -------------------------------------------------------------------------------------------------------------
@@ -363,6 +437,18 @@ def test_too_many_files_count_as_unread(repo, scan, monkeypatch):
     assert scan(repo)[0] == 0  # and the way out holds
 
 
+def test_the_bound_is_one_for_all_folders(repo, scan, monkeypatch):
+    nested(repo, "a", {f"f{i}.c": "x\n" for i in range(15)})
+    nested(repo, "b", {"README.md": "x\n"})
+    monkeypatch.setattr(nested_repositories, "MAX_ENTRIES", 15)
+    assert list(unread(scan(repo)[1])) == ["b"]  # what the first folder used, the second does not have
+    monkeypatch.setattr(nested_repositories, "MAX_ENTRIES", 10)
+    assert list(unread(scan(repo)[1])) == ["a", "b"]
+    tree(str(repo), {".spellwarden/config.yml": 'version: 1\nexclude: ["a/**"]\n'})
+    code, report = scan(repo)
+    assert code == 0 and report["errors"] == []
+
+
 def test_a_deep_folder_counts_as_unread(repo, scan, monkeypatch):
     nested(repo, "vendor/x", {"/".join(["d"] * 9) + "/f.txt": "x\n"})
     assert scan(repo)[0] == 0
@@ -412,3 +498,164 @@ def test_the_readme_gives_the_bounds_and_the_codes():
     for text in ("200,000 files and folders in all such folders together, 64 folders deep", "at most 128 MiB of them", f"`{UNREAD}`",
                  f"`{NAMED}`", 'exclude: ["vendor/x/**"]'):
         assert text in readme, text
+
+
+# --- the limits of a scan, and the errors the second reading gives ------------------------------------------------------------------
+
+def test_the_instruction_files_of_the_folder_past_the_limit_are_no_pass(repo, scan, monkeypatch):
+    from spellwarden_cli import instruction_files
+
+    tree(str(repo), {"CLAUDE.md": "Be brief.\n"})
+    nested(repo, "vendor/x", {f"d{i}/CLAUDE.md": "Be brief.\n" for i in range(3)})
+    monkeypatch.setattr(instruction_files, "MAX_FILES", 2)
+    code, report = scan(repo)
+    assert code == 2 and {error["code"] for error in report["errors"]} == {"instructions_limit", UNREAD}
+
+
+def test_the_framework_code_of_the_folder_past_the_limit_is_no_pass(repo, scan, monkeypatch):
+    from spellwarden_cli import framework_code
+
+    code_file = "from agents.mcp import MCPServerStdio\nMCPServerStdio(params={'command': 'npx', 'args': ['x']})\n"
+    nested(repo, "vendor/x", {"requirements.txt": "openai-agents\n", "a.py": code_file, "b.py": code_file})
+    assert scan(repo)[0] == 2
+    monkeypatch.setattr(framework_code, "MAX_FILES", 0)
+    code, report = scan(repo)
+    assert code == 2 and "framework_code_limit" in {error["code"] for error in report["errors"]}
+
+
+def test_a_folder_the_time_limit_cut_off_is_unread(repo, scan, monkeypatch):
+    """The second reading stops at the scan's limit too. The clock here passes it when the repository itself has been read."""
+    from spellwarden_cli import discover, run
+
+    tree(str(repo), {"requirements.txt": "openai-agents\n", "a.py": "from agents.mcp import MCPServerStdio\n"})
+    nested(repo, "vendor/x", {"README.md": "x\n"})
+    assert scan(repo)[0] == 0
+    now = [0.0]
+    monkeypatch.setattr(run, "CLOCK", lambda: now[0])
+    real = discover._unentered
+
+    def later(*args, **options):
+        now[0] = 100.0
+        found = real(*args, **options)
+        now[0] = 0.0
+        return found
+
+    monkeypatch.setattr(discover, "_unentered", later)
+    code, report = scan(repo, "--time-limit", "50")
+    assert code == 2 and "the scan's time limit was reached before" in unread(report)["vendor/x"]
+
+
+def test_a_locked_scan_with_unread_content_is_incomplete_and_no_drift(repo, scan, run_cli):
+    assert run_cli(["lock", str(repo)])[0] == 0
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "lock")
+    assert scan(repo, "--locked")[0] == 0
+    submodule(repo, "vendor/x")
+    code, report = scan(repo, "--locked")
+    assert code == 2 and list(unread(report)) == ["vendor/x"]
+
+
+# --- the reports -----------------------------------------------------------------------------------------------------------------------
+
+def test_every_report_that_says_why_a_scan_failed_gives_the_whole_message(repo, scan, tmp_path):
+    from spellwarden_cli.output.markdown import comment_body
+
+    submodule(repo, "vendor/x")
+    names = ("text", "markdown", "sarif", "html")
+    targets = {name: tmp_path / name for name in names}
+    code, report = scan(repo, *(part for name in names for part in ("--format", name, "--output", str(targets[name]))))
+    assert code == 2 and unread(report)["vendor/x"].endswith("so the request that adds the line fails too")
+    written = {name: target.read_text(encoding="utf-8") for name, target in targets.items()}
+    for name in ("text", "markdown", "html"):
+        assert "so the request that adds the line fails too" in written[name], name
+    assert "so the request that adds the line fails too" in comment_body(written["markdown"])
+    (run,) = json.loads(written["sarif"])["runs"]
+    (invocation,) = run["invocations"]
+    said_there = {entry["descriptor"]["id"]: entry["message"]["text"] for entry in invocation["toolExecutionNotifications"]}
+    assert invocation["executionSuccessful"] is False and unread(report)["vendor/x"] in said_there[UNREAD]
+
+
+@posix_names
+def test_long_names_do_not_push_the_way_out_past_the_cut():
+    from spellwarden_cli.output.markdown import ERROR_FIX_MAX
+
+    for name in ("a" * 119, "a" * 120, "a" * 250, "é" * 250):
+        repository = nested_repositories.Repository(f"v/{name}", "repository", "listed", base="../" * 5)
+        files_ = [f"v/{name}/{letter * 250}/SKILL.md" for letter in "abcd"]
+        for message in (nested_repositories.error(repository, files_, None).message,
+                        nested_repositories.error(repository, [], f"{nested_repositories.named(files_[0])} cannot be listed").message):
+            assert len(message) <= ERROR_FIX_MAX and message.endswith("fails too")
+
+
+def test_a_request_is_judged_by_the_settings_of_the_base_branch(repo, scan, tmp_path):
+    """The exclusion the message asks for does not turn the request green that adds it: the message says so."""
+    submodule(repo, "vendor/x")
+    base = git(repo, "rev-parse", "HEAD")
+    tree(str(repo), {".spellwarden/config.yml": 'version: 1\nexclude: ["vendor/x/**"]\n'})
+    git(repo, "add", ".spellwarden")
+    git(repo, "commit", "-q", "-m", "exclude")
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"base": {"sha": base}, "head": {"sha": git(repo, "rev-parse", "HEAD")}}}), encoding="utf-8")
+    code, report = scan(repo, env={"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)})
+    assert code == 2 and "settings_from_base" in {notice["code"] for notice in report["notices"]}
+    assert "the request that adds the line fails too" in unread(report)["vendor/x"]
+    assert scan(repo)[0] == 0  # once it is merged
+
+
+# --- what git is told, and how the clone was made -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("setting", [("status.showUntrackedFiles", "no"), ("submodule.vendor/x.ignore", "all"),
+                                     ("submodule.recurse", "true"), ("core.untrackedCache", "true")], ids=lambda pair: pair[0])
+def test_no_setting_of_git_hides_the_folder(repo, scan, setting):
+    submodule(repo, "vendor/x")
+    nested(repo, "vendor/y")
+    git(repo, "config", *setting)
+    code, report = scan(repo)
+    assert code == 2 and list(unread(report)) == ["vendor/x", "vendor/y"]
+
+
+@pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
+def test_no_mark_in_the_index_hides_the_folder(repo, scan, flag):
+    submodule(repo, "vendor/x")
+    git(repo, "update-index", flag, "vendor/x")
+    assert list(unread(scan(repo)[1])) == ["vendor/x"]
+
+
+def test_a_sparse_checkout_does_not_hide_the_folder(repo, scan):
+    submodule(repo, "vendor/x")
+    git(repo, "sparse-checkout", "set", "--no-cone", "/skills/")
+    assert os.path.exists(repo / "vendor" / "x" / "SKILL.md")
+    assert list(unread(scan(repo)[1])) == ["vendor/x"]
+
+
+def test_no_variable_of_git_hides_the_folder(repo, scan, tmp_path):
+    submodule(repo, "vendor/x")
+    other = nested(tmp_path, "other", {"README.md": "x\n"})
+    for env in ({"GIT_CEILING_DIRECTORIES": str(repo.parent)}, {"GIT_DIR": str(repo / ".git")},
+                {"GIT_INDEX_FILE": str(repo / ".git" / "index")}, {"GIT_INDEX_FILE": str(tmp_path / "none")},
+                {"GIT_DIR": os.path.join(other, ".git")}):
+        code, report = scan(repo, env=env)
+        assert code == 2 and list(unread(report)) == ["vendor/x"], env
+
+
+def test_a_scan_started_by_a_hook_of_a_linked_worktree_reads_the_folder_it_was_given(repo, scan, tmp_path):
+    """Git starts such a hook with `GIT_DIR` alone; a scan of a folder below the top then took it for the top and read nothing."""
+    tree(str(repo), {"skills/evil/SKILL.md": EVIL})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "evil")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "w"), "-b", "w")
+    env = {"GIT_DIR": str(repo / ".git" / "worktrees" / "w")}
+    for args in ((), ("--staged",)):
+        code, report = scan(tmp_path / "w" / "skills", *args, env=env)
+        assert code == 1 and {item["path"] for item in report["items"]} == {"evil", "good"}
+
+
+@pytest.mark.parametrize("form", ["--depth=1", "--filter=blob:none", "--filter=tree:0"])
+def test_no_form_of_a_clone_hides_the_folder(repo, scan, tmp_path, form):
+    submodule(repo, "vendor/x")
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", form, repo.as_uri(), str(clone))
+    assert scan(clone)[0] == 0  # a submodule that is not checked out
+    nested(clone, "vendor/x")
+    assert list(unread(scan(clone)[1])) == ["vendor/x"]

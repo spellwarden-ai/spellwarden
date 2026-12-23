@@ -1462,7 +1462,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                               for f in instruction_list)], key=lambda item: (item.kind, item.path))
     unentered = _unentered(builder, functools.partial(
         discover, listed_cards=listed_cards, agents_configured=agents_configured, instructions=instructions,
-        follow_links=follow_links, deadline=deadline))
+        follow_links=follow_links, deadline=deadline), instructions)
     builder.errors.extend(unentered)
     # a look-alike file that is not a card is no agent content (r0:F3)
     # framework code that imports a framework, or was not read, is agent content even when it gave no server (r1:F6)
@@ -1488,7 +1488,7 @@ def _content_paths(found: Discovery) -> list[str]:
     return content + [path for plugin in found.plugin_dirs for path in plugin.files]
 
 
-def _unentered(builder: _Builder, again: Callable[[FileSet], Discovery]) -> list[Notice]:
+def _unentered(builder: _Builder, again: Callable[[FileSet], Discovery], instructions: bool) -> list[Notice]:
     """1.46.0: the errors for the submodules and nested repositories of the file set (`FileSet.repositories`) that hold agent
     content, or were not looked at whole. Discovery itself says what agent content is: `again` runs it on the same file set with
     the files of those folders in their places, so that a file counts for the reasons it would count in a plain folder: its name,
@@ -1500,7 +1500,8 @@ def _unentered(builder: _Builder, again: Callable[[FileSet], Discovery]) -> list
     borrowed = found.fileset.borrowed if found.fileset is not None else None
     if borrowed is None:  # never: `joined` sets it
         raise AssertionError("the file set was not joined")
-    content: dict[str, set[str]] = {repository.path: set() for repository in repositories}
+    content = {repository.path: set(nested_repositories.at_a_top(repository) if instructions else ())
+               for repository in repositories}
     unread = {repository.path: repository.unread for repository in repositories}
     for path in _content_paths(found):
         if path in borrowed.members:
