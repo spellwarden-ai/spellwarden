@@ -18,7 +18,7 @@ import pytest
 from test_rules_mcp import _recall_matchers
 
 from spellwarden_cli import probing
-from spellwarden_scan.model import ProbeResult, ToolInfo
+from spellwarden_scan.model import ProbeResult, PromptArgument, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo
 from spellwarden_scan.normalise import split_joins
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import RuleSet, mcp
@@ -440,6 +440,29 @@ def test_a_hostile_server_at_both_caps(record_property):
     """Each tool of the slowest text there is: the figure the README gives."""
     probe = ProbeResult(tools=tuple(hostile(SLOWEST, number) for number in range(TOOLS)))
     took = seconds(scan, probe)
+    record_property("seconds", round(took, 2))
+    assert took < HOSTILE_SECONDS
+
+
+def full_lists(text: Callable[[int, int], str]) -> ProbeResult:
+    """A server that fills every list to the probe's caps, and its instructions: `text(number, length)` writes each text, no two alike."""
+    numbers = itertools.count(1)
+    named = [(text(next(numbers), 256), text(next(numbers), DESCRIPTION)) for _ in range(3 * TOOLS)]
+    return ProbeResult(
+        tools=tuple(ToolInfo(f"t{number}", text(next(numbers), DESCRIPTION)) for number in range(TOOLS)),
+        prompts=tuple(PromptInfo(f"p{number}", title, said, tuple(PromptArgument(f"a{place}", text(next(numbers), 500)) for place in range(20)))
+                      for number, (title, said) in enumerate(named[:TOOLS])),
+        resources=tuple(ResourceInfo(f"r://{number}", "", title, said) for number, (title, said) in enumerate(named[TOOLS:2 * TOOLS])),
+        resource_templates=tuple(ResourceTemplateInfo(f"r://{number}/{{x}}", "", title, said) for number, (title, said) in enumerate(named[2 * TOOLS:])),
+        instructions=text(next(numbers), INSTRUCTIONS))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("text", [ordinary, lambda number, length: most_views(SLOWEST, length, f" {number}{TAG}")], ids=["ordinary", "slowest"])
+def test_a_server_that_fills_every_list(monkeypatch, record_property, text):
+    """The figures the README gives: what the release reads, so without the schemas it ships unread."""
+    monkeypatch.setattr(mcp, "SCHEMA_SEVERITY", None)
+    took = seconds(scan, full_lists(text))
     record_property("seconds", round(took, 2))
     assert took < HOSTILE_SECONDS
 

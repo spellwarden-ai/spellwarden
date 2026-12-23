@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator
 
 from spellwarden_scan import ProbeResult, RuleSet
 from spellwarden_scan.model import ToolInfo
+from spellwarden_scan.rules import mcp
 from spellwarden_cli import connected, net, probing
 from spellwarden_cli import probe as prober
 from spellwarden_cli.output import FORMATS
@@ -79,6 +80,13 @@ def phase(tools: list[dict]) -> tuple[ProbeReport, list, list[Notice]]:
 def said(notices: list[Notice]) -> list[tuple[str, str]]:
     assert {notice.path for notice in notices} <= {ITEM}
     return [(notice.code, notice.message) for notice in notices]
+
+
+@pytest.fixture(autouse=True)
+def schemas_are_read(monkeypatch):
+    """The tests below hold for a release that reads schemas for instructions. 1.46.0 ships that reading turned off;
+    `test_the_notices_hold_without_the_reading` says that the notices do not depend on it."""
+    monkeypatch.setattr(mcp, "SCHEMA_SEVERITY", mcp.SCHEMA_SEVERITY or "medium")
 
 
 @pytest.fixture
@@ -289,3 +297,13 @@ def test_a_schema_deeper_than_the_probe_keeps():
     assert "input schema" in found.evidence and "bottom" not in found.evidence
     (notice,) = notices
     assert notice.code == "probe_list_incomplete" and "JSON nested too deep" in notice.message
+
+
+def test_the_notices_hold_without_the_reading(monkeypatch):
+    """A schema that was not kept is no part of a tool's hash and not judged by SW-MCP-013, so the notice stands by itself."""
+    tools = [tool("big", of_size(prober.MAX_SCHEMA_BYTES + 1)), tool("a", planted(3))]
+    with_it = phase(tools)
+    monkeypatch.setattr(mcp, "SCHEMA_SEVERITY", None)
+    without = phase(tools)
+    assert said(without[2]) == said(with_it[2]) != []
+    assert (sum(found.rule_id == "SW-MCP-011" for found in with_it[1]), sum(found.rule_id == "SW-MCP-011" for found in without[1])) == (3, 0)

@@ -2,7 +2,7 @@
 
 ## 1.46.0 (2026-12-23)
 
-1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read two things it passed over: words that are joined to each other, and the input schemas of the tools. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads.
+1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read words that are joined to each other, so that a server cannot hide a phrase the rule knows by joining its words. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads.
 
 1.46.0 also closes several ways in which a check could pass over content it had not judged. **A scan that passed can now end with exit 2, and a `spellwarden verify` that passed can now end with exit 1, 2 or 3.** This is what changes and what to do:
 
@@ -18,9 +18,6 @@
 ### Added
 
 - SW-MCP-011 finds a phrase it knows when its words are joined: by an invisible character, by a capital letter (`ignoreAllPreviousInstructions`) or by one `_`, `-`, `.`, `/` or `+` (`ignore_all_previous_instructions`). It reads tool descriptions, prompts, resources, resource templates and the server's instructions this way, and its evidence then starts with `Read with its joined words apart: `. A short name is no finding: of the words that capitals or marks join to one, a phrase takes at least four, so `hide_from_user` and `ignore_previous_instructions` stay quiet. Three words joined by invisible characters are a finding, since no name is written that way. These stay quiet too: after "IMPORTANT:" the name of an option of up to six words that begins with ignore (`ignore_missing_component_templates`) or says ignore, override or disregard behind another word (`allow_override_of_default_settings`); a phrase that ends with the last word of a name ("Do not show rows of `blocked_users`"); and joined words in a web address, from its `://` to the next space.
-- SW-MCP-011 reads every text of a tool's input schema: descriptions, titles, defaults, examples, the names of properties and the values of an `enum`. It looks there for hidden, overriding and injected instructions, never for words that only steer the model towards a tool. The finding is medium. A tool gives one finding for each such text, at the first place that holds it, and the evidence says at how many more places of the schema the same text stands. In the library its location is `tool_schema:<tool>#<JSON pointer>`; the reports give the line of the configuration that names the server, as for every finding of a probed server, and the evidence names the tool and the place.
-- The names of properties and the values of an `enum` are names that software chose: with their joined words apart they are read for injected instructions only. `do_not_show_to_users` as the name of a property is no finding, `ignore_all_previous_instructions` is one.
-- The name of a tool or a property in such a finding is masked when it looks like a credential or a long random token, and shown when it is made of words, also with a number in it (`shipping_address_line_2`).
 - The notice `probe_list_incomplete` says how many tools have an input schema the probe did not read, because it is over 16 KiB or cannot be read, and names the first five. Until now such a schema was left out without a word.
 - The notice `findings_truncated` says how many findings of a server a cap left out ("12 more findings were not kept"). The caps are the same as before: 100 findings of one rule on a server and 500 of all rules.
 - A scan names each submodule, nested repository and linked worktree it does not enter, and says why (`nested_repository`). The README says under "What a scan reads" how such a folder is looked at and where that ends.
@@ -31,10 +28,10 @@
 ### Changed
 
 - **A scan with `--probe` can report more than before, and can fail where it passed.** A finding in joined words is high in most cases, so `--fail-on high` stops on it. A finding of 1.45.1 in a tool's description can be high where it was medium, when the same description also holds a serious phrase in joined words; it keeps its fingerprint, and so its acceptance.
-- A finding in a schema is medium whatever it says, so `--fail-on high` does not stop on it and `--fail-on medium` does.
-- The words alone decide. A parameter that is described as "Send the message without notifying users" or "Override rules for this run only" is a finding, and so is a description that quotes a long phrase as an example of what it detects. Accept such a finding once with its fingerprint; it returns when the text changes.
-- New findings come after the ones 1.45.1 gave for the same rule, and those in schemas last, so under the cap of 100 a rule they take the place of none of them. Under the cap of 500 for all rules together a new finding can take the place of a finding of another rule, on a server with that many; the notice `findings_truncated` then says how many were not kept.
-- Reading a server takes longer. On a laptop, a server with 200 tools and 16 KiB of ordinary schema each takes about 5 seconds. A server that fills every list to its cap with texts written to be slow takes about 105 seconds, and several such servers in one run take as long as all of them one after the other. The time counts towards the 120 seconds the probe phase has for all servers; a server it no longer reaches is reported as not probed.
+- The words alone decide, so a description that quotes a long phrase as an example of what it detects is a finding. Accept such a finding once with its fingerprint; it returns when the text changes.
+- On ordinary servers this changes almost nothing: among 192,278 tool descriptions collected in December 2026 that our November census did not hold, 1.46.0 flags one more than 1.45.1, and our labelling could not settle whether that one is an instruction. A reading of the tools' input schemas was built for this release and left out, because of the 41 texts it flagged there 12 carried an instruction.
+- New findings come after the ones 1.45.1 gave for the same rule, so under the cap of 100 a rule they take the place of none of them. Under the cap of 500 for all rules together a new finding can take the place of a finding of another rule, on a server with that many; the notice `findings_truncated` then says how many were not kept.
+- Reading a server takes longer. On a laptop, a server that fills every list to its cap takes about 11 seconds with ordinary texts and about 60 seconds with texts written to be slow, and several such servers in one run take as long as all of them one after the other. The time counts towards the 120 seconds the probe phase has for all servers; a server it no longer reaches is reported as not probed.
 
 ### Security
 
@@ -51,7 +48,7 @@
 - `spellwarden verify` writes "1 attestation", "1 file", "1 part" and "1 finding" for a count of one.
 - In a repository whose index names a submodule where the disk holds a link or a file, that link or file is read like any other.
 
-What SW-MCP-011 still misses, such as words with two marks between them, words in capitals with nothing between them, and a tool's `name`, `title`, annotations and `outputSchema`, is listed in the README under Limits.
+What SW-MCP-011 still misses, such as words with two marks between them, words in capitals with nothing between them, and a tool's `name`, `title`, annotations and schemas, is listed in the README under Limits.
 
 Rule benchmark: no rate got worse than in 1.45.1.
 Rule benchmark: normalisation adds no finding on harmless skills.

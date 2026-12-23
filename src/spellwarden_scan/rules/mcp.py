@@ -1,7 +1,7 @@
 """The 12 MCP rules of spec 5.4. Each `detect(probe)` yields `Finding`s whose
 location is the endpoint (or the repository), or, for SW-MCP-011 and SW-MCP-012, the place of the text: `tool:<name>`,
 `prompt:<name>`, `resource:<uri>`, `resource_template:<uriTemplate>` or `server_instructions`, and for a text in a tool's input
-schema (SW-MCP-011, 1.46.0) `tool_schema:<name>#<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
+schema (SW-MCP-011, a reading 1.46.0 ships turned off, see `SCHEMA_SEVERITY`) `tool_schema:<name>#<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
 probe with an approved list, which only `evaluate_probe(..., baseline=...)` supplies (`tool_change_findings`); on a probe
 alone it finds nothing."""
 from __future__ import annotations
@@ -1325,8 +1325,9 @@ def _shown(reading: _Reading, *, margin: int = MATCH_MARGIN, mask: Callable[[str
 
 
 TOOL_TEXT_RULE = "SW-MCP-011"
-# Since 1.46.0: the severity of a finding in a tool's input schema, whatever a reading of the text gives. None reads no schema.
-SCHEMA_SEVERITY: str | None = "medium"
+# The severity of a finding in a tool's input schema, whatever a reading of the text gives. None reads no schema, and 1.46.0 ships None:
+# on tool lists collected in December 2026, 12 of the 41 texts this reading flags carried an instruction, too few to report.
+SCHEMA_SEVERITY: str | None = None
 _NAME_SHOWN, _PLACE_SHOWN, _SCHEMA_MARGIN = 64, 80, 20  # characters: the words that matched have to fit into the evidence as well
 
 
