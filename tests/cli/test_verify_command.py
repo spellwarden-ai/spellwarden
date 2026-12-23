@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -862,6 +863,15 @@ def test_nothing_unjudged_passes_where_an_agent_reads(world, run_cli, place, kin
     finally:
         if kind.startswith("closed"):
             (folder / name).chmod(0o755)
+    if not kind.startswith("closed"):  # the same folder as an unpacked archive, without a `.git`
+        shutil.move(repo / ".git", repo.parent / "moved.git")
+        bare = verify(run_cli, repo, directory, keys)
+        shutil.move(repo.parent / "moved.git", repo / ".git")
+        if kind in ("link to a file", "link to a folder", "link to nothing"):  # it leads out of the folder: named, as in a scan
+            named = {error["path"] for error in bare[1]["errors"]} | {n["path"] for n in bare[1]["notices"]}
+            assert bare[0] or f"{place}/{name}" in named, bare[1]
+        else:
+            assert bare[0] in (1, 2, 3) or (program and kind in ("file", *SKIPPED)), bare[1]
     open_rows = {item["path"] for item in report["items"] if item["status"] == "unidentified" and item["path"].startswith(place)}
     judged = {path for path in (n["message"] for n in report["notices"] if n["code"] == "findings_outside_items") if place in path}
     refused = {error["path"] for error in report["errors"] if error["path"].startswith(place)}
@@ -882,6 +892,38 @@ def test_which_places_an_agent_reads(path, read):
     from spellwarden_cli.discover import agent_reads
 
     assert agent_reads(path, ("web/plugin", "cards/one.json")) is read
+
+
+@pytest.mark.parametrize("broken", ["no .git", "an index that is no index", "another work tree"])
+def test_a_skipped_folder_of_an_agent_counts_when_git_lists_nothing(world, run_cli, broken):
+    repo, directory, keys, _statement = world
+    clean = verify(run_cli, repo, directory, keys)[0]
+    write_tree(repo, {".claude/skills/venv/SKILL.md": EVIL_SKILL})
+    if broken == "no .git":
+        shutil.rmtree(repo / ".git")
+    elif broken == "another work tree":
+        git(repo, "config", "core.worktree", str(repo.parent))
+    else:
+        (repo / ".git" / "index").write_bytes(b"no index")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert (clean, code) == (0, 3) and statuses(report)[".claude/skills/venv"] == "unidentified"
+    assert {item["reason"] for item in report["items"] if item["path"] == ".claude/skills/venv"} == {"not_looked_into"}
+    shutil.rmtree(repo / ".claude")
+    assert verify(run_cli, repo, directory, keys)[0] == 0
+
+
+@links
+@pytest.mark.parametrize("target", ["node_modules/x", "../away"])
+def test_an_ignored_link_named_like_an_agents_folder_counts_when_it_holds_skills(world, run_cli, target):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {".git/info/exclude": "/.opencode\n/.cache\n/node_modules/\n"})
+    write_tree((repo / target).resolve(), {"skills/e/SKILL.md": EVIL_SKILL})
+    os.symlink(target, repo / ".opencode")
+    assert verify(run_cli, repo, directory, keys)[0] in (2, 3)
+    (repo / ".opencode").unlink()
+    write_tree(repo.parent, {"cache/a.txt": "x\n"})
+    os.symlink("../cache", repo / ".cache")
+    assert verify(run_cli, repo, directory, keys)[0] == 0
 
 
 def test_a_repository_that_is_a_plugin_itself_keeps_its_packages(world, run_cli):

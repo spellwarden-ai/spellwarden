@@ -110,8 +110,11 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     """What is on the disk below `root` and not in `scanned`, the discovery of the scan. A nested repository the scan names is
     left to its own row, and what lies in the folder of a skill or a plugin of the scan to the comparison with its digest."""
     listed = scanned.fileset
-    if listed is None or not listed.git_listed:
-        return Ignored()  # the scan walked the folder itself
+    if listed is None:
+        return Ignored()
+    # The scan walked the folder itself when git did not list it (no `.git`, or one that is not believed). It then saw every file
+    # but the ones in folders it skips by name, and nothing is ignored.
+    unlisted = "ignored_by_git" if listed.git_listed else "not_looked_into"
     walked = files.list_files(root, settings, git="", env=env, twins=True)
     apart = [repository.path for repository in listed.repositories]
 
@@ -125,6 +128,12 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
 
     named = _named_places(scanned, settings)
     reads = functools.partial(discover.agent_reads, named=named)
+
+    def reads_link(path: str) -> bool:
+        """`reads`, or a link named like an agent's folder (`.opencode`) to a folder that holds `skills`."""
+        place = os.path.join(root, *path.split("/"))
+        return reads(path) or (os.path.basename(place).startswith(".") and os.path.lexists(os.path.join(place, "skills")))
+
     reads_any = functools.partial(discover.reads_any_name, named=named)
     said = {error.path for error in scanned.errors} | {error.path for error in listed.errors}
     rows: list[tuple[str, str, str]] = []
@@ -150,7 +159,7 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     odd = {notice for notice in walked.notices if notice.code == "non_utf8_path"} - {*listed.notices}
     for notice in filter(lambda notice: apart_from_items(notice.path), odd):
         if reads(notice.path):
-            rows.append(("file", notice.path, "ignored_by_git"))
+            rows.append(("file", notice.path, unlisted))
         else:
             unread.append(notice)
     known = {*listed.paths(), *listed.too_large, *(link.path for link in listed.links)}
@@ -168,14 +177,14 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
             counts = reads if name == ".git" or os.path.islink(os.path.join(root, *path.split("/"))) else reads_any
             looked, whole = counts(path), counts(f"{path}/x") or any(inside(place, path) for place in named)
         if looked and _holds_more(root, path, held, skill_only=not whole):
-            rows.append(("folder", path, "ignored_by_git"))
+            rows.append(("folder", path, unlisted))
     if not any(ours(path) for path in there - known):
         return Ignored(tuple(rows), notices=(*notices, *_limited(unread)))
 
     find = functools.partial(discover.discover, walked, listed_cards=settings.a2a.cards,
                              agents_configured=bool(settings.a2a.agents), before=scanned)
     found = find()
-    rows += [(kind, path, "ignored_by_git") for kind, path in _pieces(found) - _pieces(scanned)
+    rows += [(kind, path, unlisted) for kind, path in _pieces(found) - _pieces(scanned)
              if ours(path) and not (kind in ("skill", "plugin-dir") and path in folders)]
     errors = [error for error in found.errors if error.path not in said and apart_from_items(error.path)]
     # The limit on source files is one for those the scan did not read, by themselves: ignored ones, and listed ones an ignored
@@ -191,7 +200,7 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     # a link that stands where no agent reads and cannot be followed is said, like one that leads out of the folder
     links = {link.path for link in walked.links} - known
     for error in [error for error in errors if error.code == "unsafe_path" and error.path in links]:
-        if not reads(error.path):
+        if not reads_link(error.path):
             errors.remove(error)
             unread.append(Notice("symlink_skipped", error.path, "symbolic link that cannot be followed; skipped"))
 
@@ -200,14 +209,14 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     skipped = {notice.path for notice in found.notices if notice.code == "symlink_skipped" and notice.path not in known
                and apart_from_items(notice.path)}
     ends = discover.read_elsewhere(walked, sorted(skipped))
-    places = {path for path in skipped if reads(path)}
+    places = {path for path in skipped if reads_link(path)}
     hidden = places - ends
     if places & ends:
         followed = find(follow_links=True)
         own = {file.path for file in found.instruction_files}
         reached = {file.path for file in followed.instruction_files if file.path not in own} | {e.path for e in followed.errors}
         hidden |= {path for path in places & ends if any(inside(one, path) for one in reached)}
-    rows += [("link", path, "ignored_by_git") for path in hidden]
+    rows += [("link", path, unlisted) for path in hidden]
 
     seen = {file.path for file in scanned.instruction_files} | {document.path for document in scanned.code_documents}
     instructions = tuple(file for file in found.instruction_files if ours(file.path) and file.path not in seen)

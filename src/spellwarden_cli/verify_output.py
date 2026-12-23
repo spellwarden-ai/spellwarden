@@ -57,6 +57,8 @@ def words(row: Row, fail_on: str) -> str:
     if row.status == "unidentified":
         if row.reason == "ignored_by_git":
             return "Not verified: git ignores this path, so no attestation of the repository covers it"
+        if row.reason == "not_looked_into":
+            return "Not verified: an agent reads this folder, and a scan does not look into a folder of this name"
         if row.reason == "ignored_not_opened":
             return (f"Not verified: git ignores this {row.kind} and it cannot be {'listed' if row.kind == 'folder' else 'read'}, "
                     "while an agent may read it. Let this user read it")
