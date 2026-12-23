@@ -702,14 +702,22 @@ def test_ignored_files_use_up_no_limit_of_the_files_git_lists(world, run_cli, mo
                       **{f"gen/{n}.ts": "let a = 1;\n" for n in range(3)}})
     code, report = verify(run_cli, repo, directory, keys)
     assert code == 1 and report["errors"] == [] and "(vendor/z/AGENTS.md)" in report["notices"][-2]["message"]
-    # source files are nothing an agent reads: past the limit they are a notice, unless one lies where an agent does
-    write_tree(repo, {"vendor/z/AGENTS.md": "Use tabs.\n", "gen/9.ts": "let a = 1;\n"})
+    # past the limit a source file is only searched for the name of a framework: without one it declares no server
+    write_tree(repo, {"vendor/z/AGENTS.md": "Use tabs.\n", "gen/8.ts": "let a = 1;\n", "gen/9.ts": "let a = 1;\n"})
     code, report = verify(run_cli, repo, directory, keys)
     (said,) = [n["message"] for n in report["notices"] if n["code"] == "framework_code_limit"]
-    assert code == 0 and "1 file was not read" in said and "check a clean copy" in said and "exclude" not in said
-    write_tree(repo, {".claude/hooks/a.ts": "let a = 1;\n", ".gitignore": "/vendor/\n/gen/\n/.claude/\n"})
+    assert code == 0 and "2 files" in said and "exclude" not in said
+    write_tree(repo, {"gen/9.ts": 'import { MCPServerSSE } from "@openai/agents";\n'})
     code, report = verify(run_cli, repo, directory, keys)
-    assert code == 2 and [e["code"] for e in report["errors"]] == ["framework_code_limit"]
+    assert code == 3 and statuses(report)["gen/9.ts"] == "unidentified" and "gen/8.ts" not in statuses(report)
+    # a repository of its own is left to its row, also when its files are the ones past the limit
+    for name in ("gen/8", "gen/9", "src/0"):
+        (repo / f"{name}.ts").unlink()
+    write_tree(repo, {"zz/package.json": package, "zz/1.ts": "let a = 1;\n"})
+    git(repo, "init", "-q", "zz")
+    git(repo / "zz", "commit", "-q", "--allow-empty", "-m", "x")
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and report["errors"] == [] and "framework_code_limit" not in {n["code"] for n in report["notices"]}
     # an instruction file is what an agent reads
     write_tree(repo, {"vendor/8/AGENTS.md": "Use tabs.\n"})
     code, report = verify(run_cli, repo, directory, keys)
@@ -786,6 +794,91 @@ def test_the_notice_of_what_could_not_be_opened_says_what_it_is_and_stays_short(
         assert "1 folder that could" in verify(run_cli, repo, directory, keys)[1]["notices"][0]["message"]
     finally:
         (repo / "data" / "b").chmod(0o755)
+
+
+PLACES = [".claude/rules", ".claude/rules/more", ".claude/skills", ".claude/skills/group", ".claude/commands", ".claude/commands/more",
+          ".claude/agents", ".claude/agents/more", "app/.agents/skills", "app/.agents/skills/group", ".github/instructions", "web/plugin",
+          "web/plugin/commands"]
+HIDDEN = ["file", "link to a file", "link to a file in node_modules", "link to a folder", "link to a folder in node_modules",
+          "link to nothing", "closed folder", "closed folder that can be entered", *SKIPPED, ".git", "link named venv", "link named .git"]
+
+
+@links
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("kind", HIDDEN)
+def test_nothing_unjudged_passes_where_an_agent_reads(world, run_cli, place, kind):
+    """The one rule for what git ignores: at a place an agent reads, what is there and was not judged is not verified, whether it is
+    ignored, skipped by its name, closed, or behind a link."""
+    if kind.startswith("closed") and getattr(os, "geteuid", lambda: 1)() == 0:
+        pytest.skip("needs a closed folder")
+    repo, directory, keys, _statement = world
+    market = {"name": "m", "owner": {"name": "o"}, "plugins": [{"name": "p", "source": "./web/plugin"}]}
+    text, away = EVIL_SKILL, repo.parent / "away"
+    write_tree(repo.parent, {"away/SKILL.md": text, "away/a.instructions.md": text})
+    write_tree(repo, {"node_modules/x/SKILL.md": text, "node_modules/x/a.instructions.md": text})
+    if place.startswith("web/"):
+        write_tree(repo, {".claude-plugin/marketplace.json": json.dumps(market)})
+        git(repo, "add", ".claude-plugin")
+    write_tree(repo, {".git/info/exclude": f"/node_modules/\n/{place}/\n"})
+    folder = repo / place
+    folder.mkdir(parents=True)
+    file = "SKILL.md" if "skills" in place else "a.instructions.md"
+    name, target = {"file": (file, None), "link to a file": (file, away / file), "link to a folder": ("x", away),
+                    "link to a file in node_modules": (file, repo / "node_modules" / "x" / file),
+                    "link to a folder in node_modules": ("x", repo / "node_modules" / "x"), "link to nothing": (file, repo / "gone"),
+                    "link named venv": ("venv", away), "link named .git": (".git", away)}.get(kind, (kind if kind in (*SKIPPED, ".git") else "x", None))
+    if target is not None:
+        os.symlink(os.path.relpath(target, folder), folder / name)
+    elif kind == "file":
+        (folder / name).write_text(text, encoding="utf-8")
+    else:
+        write_tree(folder, {f"{name}/{file}": text})
+        if kind.startswith("closed"):
+            (folder / name).chmod(0o311 if "entered" in kind else 0)
+    try:
+        code, report = verify(run_cli, repo, directory, keys)
+    finally:
+        if kind.startswith("closed"):
+            (folder / name).chmod(0o755)
+    open_rows = {item["path"] for item in report["items"] if item["status"] == "unidentified" and item["path"].startswith(place)}
+    judged = {path for path in (n["message"] for n in report["notices"] if n["code"] == "findings_outside_items") if place in path}
+    refused = {error["path"] for error in report["errors"] if error["path"].startswith(place)}
+    assert code in (1, 2, 3) and (open_rows or judged or refused), report
+    if "link" not in kind and kind != "file":
+        assert open_rows  # exit 3, and named by its own path
+
+
+@pytest.mark.parametrize("path, read", [
+    (".mcp.json", True), ("app/.cursor", True), (".claude/hooks", True), (".agents", True), ("skills/x", True), ("AGENTS.md", True),
+    (".claude/skills/group/x", True), (".claude/rules/more/x", True), ("cards/one.json", True), ("web/plugin/lib/x", True), ("web", True),
+    ("python", False), ("public/vendor", False), (".claude/hooks/node_modules", False), (".github/actions/x/node_modules", False),
+    ("packages/hooks/node_modules", False), ("web/other", False),
+])
+def test_which_places_an_agent_reads(path, read):
+    from spellwarden_cli.discover import agent_reads
+
+    assert agent_reads(path, ("web/plugin", "cards/one.json")) is read
+
+
+def test_a_repository_that_is_a_plugin_itself_keeps_its_packages(world, run_cli):
+    repo, directory, keys, _statement = world
+    market = {"name": "m", "owner": {"name": "o"}, "plugins": [{"name": "p", "source": "./"}]}
+    write_tree(repo, {".claude-plugin/marketplace.json": json.dumps(market)})
+    git(repo, "add", "-A")
+    before = verify(run_cli, repo, directory, keys)
+    write_tree(repo, {"node_modules/p/AGENTS.md": BAD, ".venv/x/a.md": BAD, "src/__pycache__/a.pyc": "x",
+                      ".git/info/exclude": "node_modules/\n.venv/\n__pycache__/\n"})
+    assert verify(run_cli, repo, directory, keys) == before
+
+
+def test_a_git_folder_below_the_top_is_looked_into_and_the_repositorys_own_is_not(world, run_cli):
+    repo, directory, keys, _statement = world
+    write_tree(repo, {"docs/.git/a.md": BAD, ".git/AGENTS.md": BAD, ".git/x/SKILL.md": EVIL_SKILL})
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 0 and report["notices"] == []
+    write_tree(repo, {"skills/deploy/.git/refs.md": BAD})  # inside an item, whose digest leaves `.git` out
+    code, report = verify(run_cli, repo, directory, keys)
+    assert code == 3 and statuses(report)["skills/deploy/.git"] == "unidentified"
 
 
 def test_a_work_tree_named_elsewhere_verifies_nothing(world, run_cli):

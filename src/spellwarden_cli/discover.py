@@ -230,6 +230,7 @@ class Discovery:
     # item, an `mcp-config` item or a candidate of the connected registry gate.
     code_documents: tuple[ConfigDocument, ...] = ()
     framework_projects: tuple[str, ...] = ()  # 1.46.0: the directories whose source files were read for them
+    framework_unread: tuple[str, ...] = ()  # and the files a limit left unread
     # 1.31.0 (engine 1.31.0 spec 5.2, 5.12): the dependency manifests of the file set and the `package.json` files with no npm
     # lock beside them, read only by `discover(..., dependencies=True)` (a scan with `--osv` or `--osv-db`); empty otherwise
     manifests: tuple[manifest_files.ManifestFile, ...] = ()
@@ -1125,27 +1126,24 @@ def read_elsewhere(fileset: FileSet, links: Sequence[str]) -> frozenset[str]:
                      if end is not None and (end in builder.entries or end in builder.too_large or end in builder.directories))
 
 
-def agent_place(path: str) -> bool:
-    """1.46.0: whether a link at `path` stands where an agent reads: an instruction file, an instruction folder or one above it,
-    or a folder some reader looks into or an entry of it (`.claude/skills/x`)."""
-    return (instruction_files.format_of(path) is not None or instruction_files.holds_instructions(path)
-            or instruction_files.above_instructions(path) or _names_a_reader_folder(path))
-
-
-def in_agent_place(path: str) -> bool:
-    """1.46.0: whether the folder `path` is one of those, or lies anywhere below one."""
-    parts = path.split("/")
-    return any(agent_place("/".join(parts[:count])) for count in range(1, len(parts) + 1))
-
-
 # 1.46.0: the skills folder of an agent, and anything below it
 _AGENT_SKILLS = re.compile(r"(.*/)?\.[^/]+/skills(/.*)?", re.S)
 
 
-def read_by_an_agent(folder: str) -> bool:
-    """1.46.0: whether an agent reads what lies in `folder`, whatever its name: it is an instruction folder, or below the skills
-    folder of an agent (`.claude/skills/venv`)."""
-    return instruction_files.holds_instructions(folder) or _AGENT_SKILLS.fullmatch(_fold(folder)) is not None
+def agent_reads(path: str, named: Sequence[str] = ()) -> bool:
+    """1.46.0: whether an agent reads what is at `path`, a file, a folder or a link, whatever it turns out to be. It does when
+    `path` is one of the names the scan reads (`AGENTS.md`, `.mcp.json`), a folder that holds them (`.claude`, `hooks`), an entry
+    of a `skills` folder, or lies at any depth in an instruction folder, in the skills folder of an agent or in one of `named`:
+    the plugin sources and agent cards the repository names, which a folder above them counts for too."""
+    folded = _fold(path)
+    parts = folded.split("/")
+    if (parts[-1] in _READER_FOLDERS or parts[-2:-1] == ["skills"] or _reader(path) is not None or _card_form(path) is not None
+            or _is_skill_file(path) or instruction_files.format_of(path) is not None or instruction_files.above_instructions(path)
+            or _AGENT_SKILLS.fullmatch(folded) is not None):
+        return True
+    if any(folded == name or _under(folded, name) or _under(name, folded) for name in map(_fold, named)):
+        return True
+    return any(instruction_files.holds_instructions("/".join(parts[:count])) for count in range(1, len(parts) + 1))
 
 
 def _chain_end(builder: _Builder, link: str) -> tuple[str | None, Notice | None]:
@@ -1514,7 +1512,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     return Discovery(tuple(items), tuple(skills), tuple(builder.documents[p] for p in sorted(builder.documents)),
                      tuple(dirs), tuple(builder.notices), tuple(builder.errors), fileset, tuple(cards),
                      instruction_files=tuple(instruction_list), facts=_facts(builder), code_documents=code.documents,
-                     framework_projects=code.projects,
+                     framework_projects=code.projects, framework_unread=code.unread,
                      manifests=manifests.files, package_json_without_lock=manifests.lockless,
                      manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared,
                      manifests_other_ecosystems=manifests.other_ecosystems,

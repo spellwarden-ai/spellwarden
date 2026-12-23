@@ -345,7 +345,7 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     the explicit environment `env` (else a copy of ours; O3 invariant 2). 1.46.0: `worktrees=False` does not take the repository's
     word for which folders are its linked worktrees: each is then a nested repository like any other. `given` is `root` as the
     command line has it, for the commands the messages name. `twins` keeps two files whose names differ only in case, each by its
-    own name, where a scan refuses both."""
+    own name, where a scan refuses both, and names a skipped `.git` below the top (`verify`)."""
     root = os.path.abspath(root)
     notices: list[Notice] = []
     errors: list[Notice] = []
@@ -364,7 +364,7 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
             nested.clear()  # the walk enters every folder
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
     if listed is None:
-        listed = _walk(root, notices, skipped, errors)
+        listed = _walk(root, notices, skipped, errors, metadata=twins)
         if top is not None:
             relative = os.path.relpath(root, top).replace(os.sep, "/")
             prefix = "" if relative == "." else relative + "/"
@@ -855,7 +855,9 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], er
     return nested_repositories.shown(os.fsdecode(prefix)), sorted(listed.items())
 
 
-def _walk(root: str, notices: list[Notice], skipped: list[str], errors: list[Notice]) -> list[tuple[str, str | None]]:
+def _walk(root: str, notices: list[Notice], skipped: list[str], errors: list[Notice], *,
+          metadata: bool = False) -> list[tuple[str, str | None]]:
+    """`metadata`: a folder `.git` below the top is named in `skipped` too."""
     found: list[tuple[str, str | None]] = []
 
     def unopened(error: OSError) -> None:
@@ -868,7 +870,7 @@ def _walk(root: str, notices: list[Notice], skipped: list[str], errors: list[Not
         kept = []
         for name in sorted(dirnames):
             if name in SKIP_DIRS:
-                if name != ".git":  # a repository's own metadata is no package content
+                if name != ".git" or (metadata and base):  # a repository's own metadata is no package content
                     skipped.append(base + name)
                 continue
             if os.path.islink(os.path.join(directory, name)):

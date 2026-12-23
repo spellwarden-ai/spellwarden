@@ -1,11 +1,16 @@
 """`spellwarden verify`, what the scan did not list (1.46.0). A scan lists files the way git does, so what git ignores is no item
 of it and no finding; an agent loads it from the disk all the same. The ignore rules, `.git/info/exclude` and `core.excludesFile`
 among them, came with the folder that was handed over, so they are never trusted to leave content out without a word: the folder
-is walked without git, and what the walk finds beyond the scan is said here."""
+is walked without git, and what the walk finds beyond the scan is said here.
+
+The one rule: what lies at a place an agent reads (`discover.agent_reads`), is not in the scan's listing (ignored, in a folder
+skipped by its name, closed, or behind a link) and was not judged here, is a row, and the exit code 3. What was judged gives its
+findings, and what lies elsewhere is a notice at most. An item of the scan is left to the comparison with its digest."""
 from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
 import os
 from collections.abc import Mapping, Sequence
 
@@ -20,8 +25,9 @@ NAMED = 5  # files or folders a notice names
 NOT_COVERED = ("Git ignores {files} an agent reads as instructions, and no attestation covers {it} ({names}). The scan found "
                "nothing in {it}.")
 TOO_MUCH_CODE = ("Git ignores more source files of framework projects than the scan reads "
-                 f"({framework_code.MAX_FILES:,} files or {framework_code.MAX_BYTES // 2**20} MiB), so no MCP server declared in "
-                 "the rest was judged: {left} not read; check a clean copy to have every file read")
+                 f"({framework_code.MAX_FILES:,} files or {framework_code.MAX_BYTES // 2**20} MiB). The other {{files}} only "
+                 "searched for the name of a framework; none holds one, so none declares an MCP server.")
+ROWS = 20  # rows for source files past that limit
 NOT_OPENED = "Git ignores {folders} that could not be opened, so nothing is known about what {it} ({names})."
 SAID = 20  # notices of the scanner about links and names; past it one more gives the number of the others
 # what the walk says of the whole listing, or of a large file that is no agent content
@@ -50,10 +56,17 @@ def _pieces(found: discover.Discovery) -> set[tuple[str, str]]:
             *(("config", document.path) for document in found.documents)}
 
 
-def _plugin_sources(scanned: discover.Discovery) -> list[str]:
-    """The folders the marketplaces of the scan name as the source of a plugin."""
-    return [plugin.source.local_path for document in scanned.documents for plugin in document.plugins
-            if plugin.source.kind == "local" and plugin.source.local_path]
+def _named_places(scanned: discover.Discovery, settings: Settings) -> list[str]:
+    """What the repository itself names for an agent to read: the plugin sources of its marketplaces and its agent cards."""
+    return [*settings.a2a.cards, *(plugin.source.local_path for document in scanned.documents for plugin in document.plugins
+                                   if plugin.source.kind == "local" and plugin.source.local_path)]
+
+
+def _names_a_framework(walked: files.FileSet, path: str) -> bool:
+    try:
+        return codeservers.framework_module_named(path, walked.read(path)) is not None
+    except (OSError, ValueError):
+        return True  # not read, so it cannot be told
 
 
 def _holds_more(root: str, folder: str, listed: set[str], *, skill_only: bool) -> bool:
@@ -110,6 +123,8 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     def apart_from_items(path: str) -> bool:
         return ours(path) and not any(inside(path, folder) for folder in folders)
 
+    named = _named_places(scanned, settings)
+    reads = functools.partial(discover.agent_reads, named=named)
     said = {error.path for error in scanned.errors} | {error.path for error in listed.errors}
     rows: list[tuple[str, str, str]] = []
     closed: list[str] = []
@@ -117,7 +132,7 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     for path in sorted(error.path for error in walked.errors if ours(error.path) and error.path not in said):
         place = os.path.join(root, *path.split("/"))
         kind = "folder" if os.path.isdir(place) else "file"
-        if discover.in_agent_place(path) or _can_be_entered(place):
+        if reads(path) or _can_be_entered(place):
             rows.append((kind, path, "ignored_not_opened"))
         else:
             closed.append(path)
@@ -128,25 +143,27 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
             folders=f"1 {min(kinds)}" if len(closed) == 1 else f"{len(closed):,} {'s and '.join(sorted(kinds))}s",
             it="it holds" if len(closed) == 1 else "they hold", names=_names(closed))))
     # what the scan itself did not read, at a place where an agent does: no change of the exit code, as in `scan`
-    unread = [notice for notice in scanned.notices if notice.code == "symlink_skipped" and discover.agent_place(notice.path)]
+    unread = [notice for notice in scanned.notices if notice.code == "symlink_skipped" and reads(notice.path)]
     unread += [notice for notice in listed.notices if notice.code == "non_utf8_path"]
     # a name that is not UTF-8, which only the walk saw
     odd = {notice for notice in walked.notices if notice.code == "non_utf8_path"} - {*listed.notices}
     for notice in filter(lambda notice: apart_from_items(notice.path), odd):
-        if discover.in_agent_place(notice.path):
+        if reads(notice.path):
             rows.append(("file", notice.path, "ignored_by_git"))
         else:
             unread.append(notice)
     known = {*listed.paths(), *listed.too_large, *(link.path for link in listed.links)}
     there = {*walked.paths(), *walked.too_large, *(link.path for link in walked.links)}
-    # Folders no listing enters (`node_modules`, `.venv`, `venv`, `__pycache__`), where an agent reads them by any name. An item
-    # of the scan has its digest compared, and packages and caches lie elsewhere in an ordinary checkout.
-    caches = {*(entry.path for entry in listed.caches), *listed.caches_too_large}
-    sources = _plugin_sources(scanned)
-    for path in filter(apart_from_items, walked.skipped_dirs):
-        reads = discover.read_by_an_agent(path) or any(inside(path, source) or inside(source, path) for source in sources)
-        if ((reads or path.lower().split("/")[-2:-1] == ["skills"])
-                and _holds_more(root, path, known | caches, skill_only=not reads)):
+    # Folders no listing enters: `node_modules`, `.venv`, `venv`, `__pycache__`, and a `.git` that is no repository of its own.
+    # Packages and caches lie elsewhere in an ordinary checkout. The digest of an item leaves a `.git` at its top out.
+    held = known | {entry.path for entry in listed.caches} | {*listed.caches_too_large}
+    for path in filter(ours, walked.skipped_dirs):
+        above, _, name = path.rpartition("/")
+        if not apart_from_items(path):
+            looked, whole = name == ".git" and above in folders, True
+        else:
+            looked, whole = reads(path), reads(f"{path}/x") or any(inside(place, path) for place in named)
+        if looked and _holds_more(root, path, held, skill_only=not whole):
             rows.append(("folder", path, "ignored_by_git"))
     if not any(ours(path) for path in there - known):
         return Ignored(tuple(rows), notices=(*notices, *_limited(unread)))
@@ -157,16 +174,19 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     rows += [(kind, path, "ignored_by_git") for kind, path in _pieces(found) - _pieces(scanned)
              if ours(path) and not (kind in ("skill", "plugin-dir") and path in folders)]
     errors = [error for error in found.errors if error.path not in said and apart_from_items(error.path)]
-    # A limit is one for the ignored files by themselves. Source files are nothing an agent reads, unless they lie where it does.
-    for error in [error for error in errors if error.code == "framework_code_limit"]:
-        if not any(codeservers.is_candidate(path) and discover.in_agent_place(path) for path in there - known):
-            errors.remove(error)
-            left = error.message.partition("; ")[2].partition(" not read")[0]
-            notices.append(Notice(error.code, "", TOO_MUCH_CODE.format(left=left)))
+    # The limit on source files is one for the ignored ones by themselves. Past it a file is searched for the name of a framework.
+    errors = [error for error in errors if error.code != "framework_code_limit"]
+    if past := [path for path in found.framework_unread if path not in known and apart_from_items(path)]:
+        naming = itertools.islice((path for path in past if _names_a_framework(walked, path)), ROWS)
+        unjudged = [("file", path, "ignored_by_git") for path in naming]
+        rows += unjudged
+        if not unjudged:
+            notices.append(Notice("framework_code_limit", "", TOO_MUCH_CODE.format(
+                files="file was" if len(past) == 1 else f"{len(past):,} files were")))
     # a link that stands where no agent reads and cannot be followed is said, like one that leads out of the folder
     links = {link.path for link in walked.links} - known
     for error in [error for error in errors if error.code == "unsafe_path" and error.path in links]:
-        if not discover.agent_place(error.path):
+        if not reads(error.path):
             errors.remove(error)
             unread.append(Notice("symlink_skipped", error.path, "symbolic link that cannot be followed; skipped"))
 
@@ -175,7 +195,7 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     skipped = {notice.path for notice in found.notices if notice.code == "symlink_skipped" and notice.path not in known
                and apart_from_items(notice.path)}
     ends = discover.read_elsewhere(walked, sorted(skipped))
-    places = {path for path in skipped if discover.agent_place(path)}
+    places = {path for path in skipped if reads(path)}
     hidden = places - ends
     if places & ends:
         followed = find(follow_links=True)

@@ -41,6 +41,7 @@ class FrameworkCode:
     notices: tuple[Notice, ...] = ()
     errors: tuple[Notice, ...] = ()
     agent_content: bool = False
+    unread: tuple[str, ...] = ()  # 1.46.0: the files a limit left unread
 
 
 def framework_projects(paths: Iterable[str], read: Callable[[str], bytes | None]) -> tuple[str, ...]:
@@ -149,12 +150,14 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
     errors: list[Notice] = []
     size = 0
     importing = False
+    unread: list[str] = []
     for index, path in enumerate(candidates):
         left = len(candidates) - index - 1
         if deadline is not None and deadline.expired():
             errors.append(Notice("time_limit", path, _TIME.format(left=_this_and(left))))
             break
         if index >= MAX_FILES:
+            unread = candidates[index:]
             errors.append(Notice("framework_code_limit", "", _LIMIT.format(left=_files(left + 1))))
             break
         content = read(path)
@@ -162,6 +165,7 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
             continue
         size += len(content)
         if size > MAX_BYTES:
+            unread = candidates[index:]
             errors.append(Notice("framework_code_limit", "", _LIMIT.format(left=_files(left + 1))))
             break
         module = codeservers.framework_module_named(path, content)
@@ -181,7 +185,7 @@ def read_framework_code(paths: Iterable[str], read: Callable[[str], bytes | None
                 errors.append(Notice("truncated", path, _TRUNCATED))
         notices.extend(computed_notices(path, result.computed))
     return FrameworkCode(projects, tuple(documents), tuple(notices), tuple(errors),
-                         agent_content=importing or bool(documents or notices or errors))
+                         agent_content=importing or bool(documents or notices or errors), unread=tuple(unread))
 
 
 __all__ = ["MAX_BYTES", "MAX_COMPUTED_NOTICES", "MAX_FILES", "FrameworkCode", "computed_notices", "framework_projects",
