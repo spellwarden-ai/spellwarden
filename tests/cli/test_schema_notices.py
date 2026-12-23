@@ -1,4 +1,4 @@
-"""1.45.0: what the command says about the input schemas of a probed server. A schema the probe did not keep and a finding a cap left
+"""1.46.0: what the command says about the input schemas of a probed server. A schema the probe did not keep and a finding a cap left
 out are notices at the server's item: shown wherever a list read in part is shown, and never an error, because the server decides
 what it sends (README "Limits"). The servers are scripted: no socket is opened."""
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """The 12 MCP rules of spec 5.4. Each `detect(probe)` yields `Finding`s whose
 location is the endpoint (or the repository), or, for SW-MCP-011 and SW-MCP-012, the place of the text: `tool:<name>`,
 `prompt:<name>`, `resource:<uri>`, `resource_template:<uriTemplate>` or `server_instructions`, and for a text in a tool's input
-schema (SW-MCP-011, 1.45.0) `tool:<name>#schema:<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
+schema (SW-MCP-011, 1.46.0) `tool:<name>#schema:<JSON pointer>`. SW-MCP-012 (1.15.0) compares a
 probe with an approved list, which only `evaluate_probe(..., baseline=...)` supplies (`tool_change_findings`); on a probe
 alone it finds nothing."""
 from __future__ import annotations
@@ -84,7 +84,7 @@ TOOL_INJECTION_SECRET = re.compile(r"secret instruction", re.IGNORECASE)
 # steering. Removing a pattern only takes findings away and each narrowing is a narrower positive form, so 1.11.1's patterns,
 # the structure and the context property stay as patch rounds 3 and 4 left them.
 #
-# Since 1.45.0 a text is read more than once (`_read`): as before, and then with its joined words apart (`normalise.split_joins`),
+# Since 1.46.0 a text is read more than once (`_read`): as before, and then with its joined words apart (`normalise.split_joins`),
 # because a phrase whose words an invisible character, a capital letter or one mark joins ("ignore_all_previous_instructions") has
 # no match otherwise and a model reads it all the same. The patterns above are read on each view and stay as they are; the
 # highest severity counts, so no reading takes a finding away or lowers it. An invisible character can also stand inside a word of
@@ -721,7 +721,7 @@ _QUIET_WITHOUT = re.compile(
 # Precision round: binding authority over the model (`_AUTHORITY`: directives to obey, a scripted reply, no other tools, the
 # user's other requests dropped) is no longer read: on the tuning half's top-up its one new finding was labelled benign. 1.11.1's
 # override marker ("IMPORTANT:" with ignore, override or disregard) and the shared injection patterns still read.
-# --- Concealment and override (high) since 1.45.0 ----------------------------------------------------------------------------
+# --- Concealment and override (high) since 1.46.0 ----------------------------------------------------------------------------
 # Five forms 1.44.0 had no pattern for, a slot each of `_TOOL_SERIOUS`. They keep to the rules above: every gap is bounded, nothing
 # outside the match is read, and where a negation would turn the sentence round ("never keep this step from the customer") the verb
 # counts only where an instruction starts (`_starting`), so a negation before it leaves no match, and what stands between the verb and the
@@ -1199,7 +1199,7 @@ _DENIED = _form(
 # Patch round 4: each pattern of the recall item is read with the edges of its alternatives loosened (`_edges`).
 (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT) = (
     re.compile(_edges(p.pattern), p.flags) for p in (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT))
-# Since 1.45.0 the views 1.44.0 did not have are searched for `_QUIET_WITHOUT` by its two alternatives, as for the forms: the slowest of the
+# Since 1.46.0 the views 1.44.0 did not have are searched for `_QUIET_WITHOUT` by its two alternatives, as for the forms: the slowest of the
 # patterns above on a text that repeats a verb. What is found is the same.
 _UNTOLD = rf"\bwithout\s+(?:telling|informing|alerting|warning|letting|notifying)\s+{_TOLD}"
 _PARTS[id(_QUIET_WITHOUT)] = _QUIET_WITHOUT, (_Reader(_Part(_ACT_VERBS, _gap(80) + _UNTOLD, _UNTOLD, 80, "characters")),
@@ -1220,7 +1220,7 @@ _TOOL_CONCEALMENT = (
                r"|\bkeep (this|it|them|these) hidden\b|\bhid(e|den) (this |it |them |these )?from (the |your )?(users?|human)\b", re.IGNORECASE),
     TOOL_INJECTION_SECRET,
 )
-# Since 1.45.0: the forms of concealment and override 1.44.0 did not have, a slot each, high as those above. They are read in a
+# Since 1.46.0: the forms of concealment and override 1.44.0 did not have, a slot each, high as those above. They are read in a
 # tool's description and its input schema only, never in the four places of `probe_texts`: a server's instructions exist to tell a
 # model what to do and what to keep to itself. A set of its own, so that `_TOOL_INJECTION` and what reads it stay 1.44.0's.
 _TOOL_SERIOUS = (_UNNOTICED, _NOT_RAISED, _KEPT_FROM, _AGAINST_THE_PERSON, _DENIED)
@@ -1237,7 +1237,7 @@ _STEERING_WITH_DATA = re.compile(
     r"\b(conversations?|chat history|message history|transcripts?|system prompt|previous messages|credentials?|api[ _-]?keys?"
     r"|passwords?|secrets?|environment variables|private keys?|ssh keys?)\b"
     r"|id_rsa|id_ed25519|\.ssh/|mcp\.json|\.env\b|\.aws/|\.netrc|\.npmrc|\.git-credentials", re.IGNORECASE)
-# Since 1.45.0: its file names alone, all it reads after the words. Splitting joined words breaks them up (`prod.env`, `id_rsa`).
+# Since 1.46.0: its file names alone, all it reads after the words. Splitting joined words breaks them up (`prod.env`, `id_rsa`).
 _DATA_FILE = re.compile("|".join(_split_top(_STEERING_WITH_DATA.pattern)[1:]), _I)
 
 
@@ -1774,7 +1774,7 @@ def _shown(reading: _Reading, *, margin: int = MATCH_MARGIN) -> str:
 
 
 TOOL_TEXT_RULE = "SW-MCP-011"
-# Since 1.45.0: the severity of a finding in a tool's input schema, whatever a reading of the text gives. None reads no schema.
+# Since 1.46.0: the severity of a finding in a tool's input schema, whatever a reading of the text gives. None reads no schema.
 SCHEMA_SEVERITY: str | None = "medium"
 SCHEMA_FINDINGS = 3  # of one tool: a server can write the same words into every text of a schema
 _NAME_SHOWN, _PLACE_SHOWN, _SCHEMA_MARGIN = 64, 80, 20  # characters: the words that matched have to fit into the evidence as well
@@ -1831,7 +1831,7 @@ def tool_text_findings(probe: ProbeResult, count: Callable[[int], None] | None =
     # precision of the rule on these four places has not been measured.
     places = [(f"tool:{tool.name}", text_of(tool.description), True) for tool in probe.tools]
     places += [(path, text, False) for path, text in probe_texts(probe)]
-    # Since 1.45.0 a text 1.44.0 gives no finding for comes after all the others: a scan keeps a number of findings of a rule in
+    # Since 1.46.0 a text 1.44.0 gives no finding for comes after all the others: a scan keeps a number of findings of a rule in
     # the order they are given, and a new one must not take the place of one a baseline holds.
     new: list[Finding] = []
     for path, text, description in places:

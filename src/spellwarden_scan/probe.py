@@ -247,7 +247,7 @@ def evaluate_probe(probe: ProbeResult, rules: RuleSet, *, max_findings: int = 50
     """The classification, the findings and the checklist of one probe. With `baseline` (1.15.0, the hosted product's approved
     list) SW-MCP-012 compares `listing` with it, or `toolhash.listing_of(probe)` when no listing is given (the hosted
     product gives the listing with the kinds it carried from an earlier probe); `pinned` grades a changed item high. Without
-    `baseline` the result is the one 1.14.0 gave, and `listing` and `pinned` change nothing. Since 1.45.0
+    `baseline` the result is the one 1.14.0 gave, and `listing` and `pinned` change nothing. Since 1.46.0
     `schema_findings_left_out` is the number SW-MCP-011 left out in the input schemas; `run_rules` asks a rule for all it finds,
     so the number is whole whatever the caps keep."""
     spec_version, transport, auth_mode, deprecated = classify(probe)

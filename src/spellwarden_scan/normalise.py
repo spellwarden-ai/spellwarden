@@ -68,7 +68,7 @@ def decode_tags(text: str) -> str | None:
 
 # --- joined words ----------------------------------------------------------------------------------------------------------
 
-# Since 1.45.0 (SW-MCP-011): a phrase whose words are joined by an invisible character (`ignore\u200ball`), by a capital letter
+# Since 1.46.0 (SW-MCP-011): a phrase whose words are joined by an invisible character (`ignore\u200ball`), by a capital letter
 # (`ignoreAll`) or by one mark (`ignore_all`) is as easy for a model to read as with spaces, and no pattern built on words finds
 # it. `split_joins` gives the text a second view in which those words stand apart, one name of `JOIN_KINDS` for each way to join.
 JOIN_KINDS: tuple[str, ...] = ("invisible", "capital", "punctuation")

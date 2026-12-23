@@ -1,4 +1,4 @@
-"""SW-MCP-011 since 1.45.0: an instruction anywhere in a tool's input schema is a finding that names its place. A tool gives at most
+"""SW-MCP-011 since 1.46.0: an instruction anywhere in a tool's input schema is a finding that names its place. A tool gives at most
 three of them, the rest are counted, and nothing the rule finds in the other texts of a server moves. Customers hold the locations
 and the fingerprints of these findings in baselines, so the ones pinned here stay."""
 from __future__ import annotations

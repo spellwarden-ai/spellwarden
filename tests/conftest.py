@@ -593,14 +593,14 @@ def as_of_1_43_0(path: str, text: str) -> str:
     return text
 
 
-# Engine 1.45.0: a probed server's report gains two counts that no report serialises (the tools whose input schema the probe did not
-# keep); nothing else of 1.43.0's `report.py` moved. `as_of_1_45_0` applies this after the 1.43.0 changes, so the parity tests of
+# Engine 1.46.0: a probed server's report gains two counts that no report serialises (the tools whose input schema the probe did not
+# keep); nothing else of 1.43.0's `report.py` moved. `as_of_1_46_0` applies this after the 1.43.0 changes, so the parity tests of
 # 1.38.1 still fail on any other difference.
-ENGINE_1_45_0_CHANGES = {
+ENGINE_1_46_0_CHANGES = {
     "src/spellwarden_cli/report.py": (
         ("    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n",
          "    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n"
-         "    # 1.45.0: how many tools have an input schema the probe did not keep, for its size or because it could not be read\n"
+         "    # 1.46.0: how many tools have an input schema the probe did not keep, for its size or because it could not be read\n"
          "    # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry\n"
          "    schemas_dropped: int = field(default=0, compare=False)\n"
          "    schemas_unreadable: int = field(default=0, compare=False)\n"),
@@ -608,10 +608,10 @@ ENGINE_1_45_0_CHANGES = {
 }
 
 
-def as_of_1_45_0(path: str, text: str) -> str:
-    """The v1.37.0 text of `path` with the 1.39.0 to 1.45.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+def as_of_1_46_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.46.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
     text = as_of_1_43_0(path, text)
-    for suffix, changes in ENGINE_1_45_0_CHANGES.items():
+    for suffix, changes in ENGINE_1_46_0_CHANGES.items():
         if path.endswith(suffix):
             for old, new in changes:
                 assert text.count(old) == 1

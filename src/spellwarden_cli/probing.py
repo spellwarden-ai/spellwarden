@@ -302,7 +302,7 @@ def unread_notices(report: ProbeReport) -> list[Notice]:
 
 
 def schema_notices(report: ProbeReport) -> list[Notice]:
-    """1.45.0: the notices of a probed server whose tools have an input schema the probe did not keep, or whose findings a cap
+    """1.46.0: the notices of a probed server whose tools have an input schema the probe did not keep, or whose findings a cap
     left out. Like every limit on what a server sends, each is said and none is an error (README "Limits")."""
     found: list[Notice] = []
     if count := report.schemas_dropped:

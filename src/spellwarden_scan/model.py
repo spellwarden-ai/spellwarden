@@ -284,7 +284,7 @@ class ToolInfo(_Model):
     description: str = ""
     annotations: dict = field(default_factory=dict)
     # Phase C spec 5.6: the tool's `inputSchema` as the prober recorded it (a JSON object of at most 16 KiB of
-    # canonical JSON), else None. Additive: a 1.0.0 dict without it loads. SW-MCP-013 reads it, and since 1.45.0
+    # canonical JSON), else None. Additive: a 1.0.0 dict without it loads. SW-MCP-013 reads it, and since 1.46.0
     # SW-MCP-011 reads every text in it.
     input_schema: dict | None = None
 
@@ -405,7 +405,7 @@ class ProbeResult(_Model):
     # 1.40.0: why `capabilities` and the instructions may not be all a client is given: the answer to `server/discover` or to
     # `initialize` was not read whole, with the values of `tools_partial`. None otherwise, and then left out of `to_dict`.
     capabilities_unread: str | None = None
-    # Since 1.45.0: the names of the tools whose input schema the prober did not keep, in the order of the list, one entry for
+    # Since 1.46.0: the names of the tools whose input schema the prober did not keep, in the order of the list, one entry for
     # each tool: `schemas_dropped` when it is larger than MAX_SCHEMA_BYTES, `schemas_unreadable` when it is no JSON object or
     # cannot be written as JSON. No rule judged such a schema; the tool's description is judged. Each is left out of `to_dict`
     # when empty.
@@ -460,7 +460,7 @@ class McpScanResult(_Model):
     tasks_supported: bool = False
     issuer_problem: bool = False
     org_rules_incomplete: tuple[str, ...] = ()  # as on `SkillScanResult`
-    # Since 1.45.0: how many findings SW-MCP-011 left out because it reports at most three in the input schema of one tool. They
+    # Since 1.46.0: how many findings SW-MCP-011 left out because it reports at most three in the input schema of one tool. They
     # are not in `truncated`, which counts what the caps of a scan left out. Left out of `to_dict` when 0.
     schema_findings_left_out: int = 0
 

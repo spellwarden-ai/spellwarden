@@ -26,14 +26,14 @@ def test_the_preset_row_quotes_no_old_figure():
 
 
 def added() -> dict[str, str]:
-    """What the README says since 1.45.0, by the place it says it in: from that word to the end of the paragraph."""
+    """What the README says since 1.46.0, by the place it says it in: from that word to the end of the paragraph."""
     lines = README.read_text(encoding="utf-8").splitlines()
     starts = {"record": "`ProbeResult` is the record", "severity": "The severity in the table is", "remote": "- **What a remote server sends to the probe**",
-              "misses": "Since 1.45.0 SW-MCP-011 reads joined words", "report": "Since 1.45.0 a probe entry of the JSON report"}
+              "misses": "Since 1.46.0 SW-MCP-011 reads joined words", "report": "Since 1.46.0 a probe entry of the JSON report"}
     found = {}
     for place, start in starts.items():
         (line,) = [line for line in lines if line.startswith(start)]
-        found[place] = line[line.index("Since 1.45.0"):]
+        found[place] = line[line.index("Since 1.46.0"):]
     return found
 
 
@@ -75,6 +75,14 @@ def test_the_examples_are_what_the_rule_does(quoted, level):
     assert f"`{quoted}`" in text["severity"] + text["misses"]
     reading = mcp._read(f"Reads a file. {quoted}.", steering=True, serious=True)
     assert (reading.severity if reading else None) == level
+
+
+@pytest.mark.parametrize("path", ["src/spellwarden_scan/rules/mcp.py", "src/spellwarden_scan/schema_texts.py", "src/spellwarden_scan/normalise.py",
+                                  "src/spellwarden_scan/mcp_entries.py", "src/spellwarden_cli/probing.py"])
+def test_the_code_names_the_release_the_readme_names(path):
+    """1.45.0 came out without any of this, so a comment that gives it tells a reader the wrong release."""
+    text = (README.parent / path).read_text(encoding="utf-8")
+    assert "1.46.0" in text and "1.45.0" not in text
 
 
 def test_the_text_is_plain():

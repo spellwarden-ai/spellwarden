@@ -52,7 +52,7 @@ BAD_NUMBER = "a number JSON does not allow"
 TOO_DEEP = "too deep"
 CARRIAGE_RETURN = "a carriage return inside the message"  # 1.31.0 review M1
 
-# Since 1.45.0: why `schema_of` kept no schema of a tool that gives one (`schema_drop`).
+# Since 1.46.0: why `schema_of` kept no schema of a tool that gives one (`schema_drop`).
 SCHEMA_TOO_LARGE = "size"
 SCHEMA_UNREADABLE = "unreadable"
 
@@ -95,7 +95,7 @@ def schema_of(value: object, caps: Caps) -> dict | None:
 
 
 def schema_drop(entry: Mapping, caps: Caps) -> str | None:
-    """Since 1.45.0: why `schema_of` keeps no schema of the `tools/list` entry `entry`: `SCHEMA_TOO_LARGE` for an object over
+    """Since 1.46.0: why `schema_of` keeps no schema of the `tools/list` entry `entry`: `SCHEMA_TOO_LARGE` for an object over
     `caps.schema_bytes`, `SCHEMA_UNREADABLE` for a value that is no object or that cannot be written as JSON (`NaN`, nested too
     deep). None when the schema is kept, and when the entry gives none (absent or null)."""
     schema = entry.get("inputSchema")

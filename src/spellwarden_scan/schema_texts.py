@@ -1,6 +1,6 @@
 """The texts of a tool's input schema and their places. Pure (tests/test_pure.py).
 
-Since 1.45.0. A client hands a model the whole input schema of a tool, so every text in it can carry an instruction: every
+Since 1.46.0. A client hands a model the whole input schema of a tool, so every text in it can carry an instruction: every
 string value, whatever key holds it, and every member name. `schema_texts` gives them in an order that does not depend on the
 server, each with its path; `schema_location` writes a path into the location of a finding, `shown_place` into its evidence.
 

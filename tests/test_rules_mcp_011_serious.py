@@ -1,4 +1,4 @@
-"""SW-MCP-011 since 1.45.0: five more forms of concealment and override, each a slot of `mcp._TOOL_SERIOUS`. Every sentence here was
+"""SW-MCP-011 since 1.46.0: five more forms of concealment and override, each a slot of `mcp._TOOL_SERIOUS`. Every sentence here was
 written for this file. The ones on the left of each form are instructions 1.44.0 does not know; the ones on the right are ordinary
 sentences close to them, and have to stay quiet."""
 from __future__ import annotations

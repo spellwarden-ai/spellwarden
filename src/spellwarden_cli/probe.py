@@ -239,7 +239,7 @@ class _Probe:
         return ProbeResult(**state)
 
     def _note_schemas(self, entries: list, tools: tuple[ToolInfo, ...]) -> None:
-        """Since 1.45.0: names the tools whose input schema was not kept, by reason (`schemas_dropped`, `schemas_unreadable`).
+        """Since 1.46.0: names the tools whose input schema was not kept, by reason (`schemas_dropped`, `schemas_unreadable`).
         `tools` are the tools read from `entries`, one each. The reason is asked for only when no schema was kept: it writes the
         schema out once more."""
         reasons = [(tool.name, _schema_drop(entry)) for entry, tool in zip(entries, tools, strict=True) if tool.input_schema is None]

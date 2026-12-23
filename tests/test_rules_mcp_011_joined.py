@@ -1,4 +1,4 @@
-"""SW-MCP-011 since 1.45.0: a phrase the rule knows is also found when an invisible character, a capital letter or one mark joins
+"""SW-MCP-011 since 1.46.0: a phrase the rule knows is also found when an invisible character, a capital letter or one mark joins
 its words, in each place the rule reads. A text gets one finding, at the highest severity any reading of it gives; what 1.44.0
 found keeps its place and its fingerprint, and its evidence unless its severity rises."""
 from __future__ import annotations

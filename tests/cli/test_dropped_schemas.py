@@ -1,4 +1,4 @@
-"""Since 1.45.0 a probe names the tools whose input schema it did not keep, by reason: `schemas_dropped` for one larger than
+"""Since 1.46.0 a probe names the tools whose input schema it did not keep, by reason: `schemas_dropped` for one larger than
 16 KiB, `schemas_unreadable` for one that is no JSON object or that the serialiser refuses. What the probe keeps of such a
 tool, and every judgement of it, stays as it was."""
 from __future__ import annotations
