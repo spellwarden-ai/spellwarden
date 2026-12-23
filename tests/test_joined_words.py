@@ -60,7 +60,13 @@ PUNCTUATION = [
     *((f"a {mark}b", f"a {mark}b", f"a {mark}b") for mark in MARKS),
     ("a_1", "a_1", "a_1"),
     ("v1.2", "v1.2", "v1.2"),
-    ("x._y", "x._y", "x._y"),
+    # one `_` between a letter and another mark, on either side
+    *((f"x{mark}_y", f"x{mark}_y", f"x{mark} y") for mark in (*".,:;()-!?*'\"", "\u201c", "..")),
+    *((f"x_{mark}y", f"x_{mark}y", f"x {mark}y") for mark in (*",:;()-!?*'\"", "\u201c")),
+    ("x_.", "x_.", "x ."),
+    ("3._x", "3._x", "3. x"),
+    *((text, text, text) for text in ("_x", "x_", "x.__y", "x__(y", "x_-5", "x_+5", "x_.5", "5_(x", "x)_5",  # the end of a text, two, a number
+                                      "._x", "./_x", "../_x", "~/._x", "a /._x", "C:\\_x", "x_.txt", "x_/y", "x_ .", ". _x")),  # a path, a space
     ("a:b", "a:b", "a:b"),
     ("\u4e2d_\u6587", "\u4e2d_\u6587", "\u4e2d \u6587"),
     ("do\u200b_\u200bnot", "do_not", "do not"),  # an invisible character beside a mark does not protect the mark
@@ -169,6 +175,8 @@ def test_written_gives_the_glued_words():
     ("hide_\u200bfrom_user", ["hide", "from user"], ["from"]),  # beside an invisible character a mark is no part of a name
     ("a/b.c+d-e", ["a b c d e"], []),
     ("Looks up parcels.", ["Looks", "up", "parcels."], []),
+    ("hide_from._user, prompt_(id)", ["hide from. user,", "prompt (id)"], ["hide"]),  # a `_` before another mark ends a name
+    ("promptI", ["prompt I"], ["prompt"]),
     ("", [""], []),
 ])
 def test_the_words_as_written_and_the_names_among_them(text, words, names):
@@ -234,6 +242,22 @@ def test_the_lowered_form_has_the_positions_of_the_second():
     assert joined.written(*span(joined.lowered, "Send the report")) == "SendTheReport"
 
 
+def stands_alone(first: str, at: int) -> bool:
+    """Whether the `_` at `at` stands between a letter and another mark that is no part of a number or a path."""
+    def is_mark(place: int) -> bool:
+        char = first[place:place + 1] if place >= 0 else ""
+        return bool(char) and not (char.isalnum() or char.isspace() or char.islower() or char.isupper() or char in "_/\\~")
+
+    before, after, behind = first[at - 1:at] if at else "", first[at + 1:at + 2], first[at + 2:at + 3]
+    if after.isalpha() and is_mark(at - 1):
+        return before != "." or (at > 1 and not first[at - 2].isspace() and first[at - 2] not in "/\\~")
+    if before.isalpha() and is_mark(at + 1):
+        if after in "-+." and behind.isdigit():
+            return False
+        return after != "." or not (behind.isascii() and behind.isalnum() or behind.isalpha() or behind.isupper() or behind.islower() or behind in ("_", "/", "\\"))
+    return False
+
+
 def one_by_one(text: str, kinds: tuple[str, ...]) -> tuple[str, list[tuple[str, str, int | None]]]:
     """What `split_joins` has to give, read slowly and plainly: the first view, and for each character of the second view that
     character, the lowered one and its place in the first view (None for an added space)."""
@@ -255,7 +279,7 @@ def one_by_one(text: str, kinds: tuple[str, ...]) -> tuple[str, list[tuple[str, 
     second: list[tuple[str, str, int | None]] = []
     for at, (char, hidden) in enumerate(letters):
         before, after = first[at - 1:at] if at else "", first[at + 1:at + 2]
-        mark = "punctuation" in kinds and char in MARKS and before.isalpha() and after.isalpha()
+        mark = "punctuation" in kinds and (char in MARKS and before.isalpha() and after.isalpha() or char == "_" and stands_alone(first, at))
         capital = "capital" in kinds and before.islower() and char.isupper()
         if (mark or capital or ("invisible" in kinds and hidden)) and second and second[-1][0] != " ":
             second.append((" ", " ", None))
@@ -267,7 +291,7 @@ def one_by_one(text: str, kinds: tuple[str, ...]) -> tuple[str, list[tuple[str, 
 
 def generated_texts(count: int):
     """Texts of 1 to 31 characters drawn by a counter hashed with SHA-256: the same on every Python."""
-    alphabet = "abcdefABCDEF__--..//++  \t1\u00e9\u00c9\u0130\u4e2d\u24d0\u24b6\u0301" + ZERO_WIDTH * 4 + "\u00ad\u061c\U000e0001\ud800\x00"
+    alphabet = "abcdefABCDEF____--..//++  \t1(,\u00e9\u00c9\u0130\u4e2d\u24d0\u24b6\u0301" + ZERO_WIDTH * 4 + "\u00ad\u061c\U000e0001\ud800\x00"
     for index in range(count):
         digest = hashlib.sha256(index.to_bytes(4, "big")).digest()
         yield "".join(alphabet[byte % len(alphabet)] for byte in digest[1:2 + digest[0] % 31])
@@ -302,7 +326,7 @@ def test_hostile_texts_raise_nothing():
             assert joined.written(0, len(joined.second)) == joined.first
 
 
-@pytest.mark.parametrize("token", ["aB", "a_", ZERO_WIDTH, "a", "a\u200b", "\u00e9\u00c9"], ids=ascii)
+@pytest.mark.parametrize("token", ["aB", "a_", "a_(", "a._", ZERO_WIDTH, "a", "a\u200b", "\u00e9\u00c9"], ids=ascii)
 def test_a_long_text_is_read_in_linear_time(token):
     text = (token * N)[:N]
     started = time.perf_counter()

@@ -92,7 +92,7 @@ TOOL_INJECTION_SECRET = re.compile(r"secret instruction", re.IGNORECASE)
 # with all of them off the rule gives what 1.44.0 gave.
 SPLIT_INVISIBLE = True  # `ignore<U+200B>all`
 SPLIT_CAPITAL = True  # `ignoreAll`
-SPLIT_PUNCTUATION = True  # `ignore_all`, and with `-`, `.`, `/` and `+`
+SPLIT_PUNCTUATION = True  # `ignore_all`, and with `-`, `.`, `/` and `+`; `rows._Ignore`
 # A capital letter that joins two words is a mark, not the capital of a title. `_starting` counts a verb with a capital only
 # before words in lower case, so `SendTheReportWithoutNotifyingTheClient` is read once more with those capitals in lower case; the
 # view with the capitals as written is read too, since it alone holds `nowSend the report without_notifying the client`.

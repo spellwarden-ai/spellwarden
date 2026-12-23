@@ -78,11 +78,18 @@ JOINED_WORDS = "Read with its joined words apart: "
 _TAG_TEXT = {code: letter for code, letter in _TAG_DECODE.items() if letter is not None}
 
 # The joins are looked for in the shape of a text (`_shape`), where these stand for the characters outside ASCII: a letter without
-# case, a lower-case and an upper-case character that is no letter (U+24D0, U+24B6), and everything else.
+# case, a lower-case and an upper-case character that is no letter (U+24D0, U+24B6), and everything else but a digit.
 _CASELESS, _LOWER_SIGN, _UPPER_SIGN, _OTHER = "\x80", "\x81", "\x82", "\x83"
 _CAPITAL_JOIN = re.compile(f"[a-z{_LOWER_SIGN}](?=[A-Z{_UPPER_SIGN}])")
-# a look-behind, so that the marks of `a-b-c`, which share the letter between them, are all found
-_MARK_JOIN = re.compile(f"(?<=[A-Za-z{_CASELESS}])[-_./+](?=[A-Za-z{_CASELESS}])")
+# Look-behinds, so that the marks of `a-b-c`, which share the letter between them, are all found. `_` is a word character, so
+# one that stands between a letter and another mark (`numbers._Do_not`, `rows_(never`) hides where the word begins or ends, as
+# no other mark does. It stays where that mark is a part of a number (`a_-5`, `a_.5`) or of a path (`./_x`, `._x`, `a_.txt`).
+_LETTER = f"A-Za-z{_CASELESS}"
+_WORD = rf"\w{_CASELESS}{_LOWER_SIGN}{_UPPER_SIGN}"
+_NO_MARK = rf"\s/\\~{_WORD}"
+_MARK_JOIN = re.compile(rf"(?<=[{_LETTER}])[-_./+](?=[{_LETTER}])"
+                        rf"|(?<=[^{_NO_MARK}])(?<!^\.)(?<![\s/\\~]\.)_(?=[{_LETTER}])"
+                        rf"|(?<=[{_LETTER}])_(?=[^{_NO_MARK}])(?![-+.]\d|\.[/\\{_WORD}])", re.ASCII)
 
 
 def tag_text(text: str) -> str | None:
@@ -129,8 +136,12 @@ class Joined:
 
     def goes_on(self, end: int) -> bool:
         """Whether the word `second[:end]` ends with is not the last one of a name: a capital or a `_` joins another to it, as in
-        `prompt_id` and `promptId`. The other marks end a word in the text as written too (`prompt-id`)."""
-        return end in self._within and self.first[self._place(end)] not in "-./+"
+        `prompt_id` and `promptId`. The other marks end a word in the text as written too (`prompt-id`), and so does a `_` beside
+        one (`prompt_(`)."""
+        if end not in self._within:
+            return False
+        place, first = self._place(end), self.first
+        return first[place - 1].isalpha() and first[place + 1].isalpha() if first[place] == "_" else first[place] not in "-./+"
 
     def _place(self, position: int) -> int:
         return position - bisect.bisect_left(self._inserted, position)
@@ -154,7 +165,7 @@ def _shape(text: str) -> str:
         elif char.isupper():
             stand_in = "A" if letter else _UPPER_SIGN
         else:
-            stand_in = _CASELESS if letter else _OTHER
+            stand_in = _CASELESS if letter else "0" if char.isdigit() else _OTHER
         stand_ins[ord(char)] = stand_in
     return text.translate(stand_ins)
 
@@ -189,7 +200,8 @@ def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
 
     - `invisible`: where `visible` removed a character, or a run of them;
     - `capital`: between a lower-case letter and the upper-case letter that follows it;
-    - `punctuation`: in place of one `_`, `-`, `.`, `/` or `+` between two letters (`a__b`, `a_1` and `v1.2` stay).
+    - `punctuation`: in place of one `_`, `-`, `.`, `/` or `+` between two letters (`a__b`, `a_1` and `v1.2` stay), and of one `_`
+      between a letter and another mark (`_MARK_JOIN`).
 
     Capitals and marks are judged in `first`, where the invisible characters are gone and white space is collapsed, so no kind
     depends on another and an invisible character protects neither a mark nor a capital. Two causes at one place give one space.
