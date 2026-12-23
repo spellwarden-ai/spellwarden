@@ -362,6 +362,53 @@ def mask_name(text: str) -> str:
     return _masked(text, name=True)
 
 
+# Since 1.46.0, `mask_member`: which two letters stand side by side in the words that names are made of, by the first of them. The
+# 250 or so most frequent pairs of ordinary identifiers; random letters hit one about one time in three. Fixed, as all below: a
+# masked name is a part of a fingerprint.
+_WORD_PAIRS = frozenset(first + second for first, seconds in {
+    "a": "bcdgiklmnprstuxy", "b": "aeilorsu", "c": "acehiklorstu", "d": "adeilorstu", "e": "abcdefgilmnopqrstvwxy",
+    "f": "aefiloru", "g": "aehilnrsu", "h": "aeiot", "i": "abcdefglmnoprstvxz", "k": "eis", "l": "adeilopstuy", "m": "abeimopsu",
+    "n": "acdefgiklnopstuv", "o": "abcdfgklmnoprstuvwx", "p": "aeiloprstuy", "q": "u", "r": "acdegilmnoprstuy",
+    "s": "acehiklopstuy", "t": "acdefhilmoprstuy", "u": "abcefilmnprst", "v": "aei", "w": "aehinors", "x": "ept", "y": "npst",
+    "z": "e"}.items() for second in seconds)
+_NAME_PARTS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
+_PAIRS_WINDOW = 16  # characters: a token beside words is as unreadable as one alone
+
+
+def _readable(run: str) -> bool:
+    """Whether `run` is made of words with short numbers, as `shipping_address_line_2` and `ipv4CidrBlockAssociationSet` are, and
+    not a random token, alone or beside words. Of the steps from one letter or digit to the next, those inside one word that make
+    a pair of `_WORD_PAIRS` are counted: over the whole run, and in each window of it."""
+    steps: list[bool] = []
+    for part in _NAME_PARTS.findall(run):
+        word = part.lower()
+        steps += [word[at:at + 2] in _WORD_PAIRS for at in range(len(word) - 1)]
+        steps.append(False)  # from this part to the next one
+    del steps[-1:]
+    # A run with no digit is a name far more often than a token: it takes less to be one.
+    whole, window = (0.5, 0.375) if _HAS_DIGIT.search(run) else (0.4, 0.2)
+    if sum(steps) < whole * len(steps):
+        return False
+    within = least = sum(steps[:_PAIRS_WINDOW])
+    for at in range(_PAIRS_WINDOW, len(steps)):
+        within += steps[at] - steps[at - _PAIRS_WINDOW]
+        least = min(least, within)
+    return least >= window * min(_PAIRS_WINDOW, len(steps))
+
+
+def _mask_member_run(match: re.Match) -> str:
+    text = match.group(0)
+    return text if _HAS_LETTER.search(text) is None or _readable(text) else text[:4] + "***"
+
+
+def mask_member(text: str) -> str:
+    """Since 1.46.0: `mask_credentials` for a name that a tool's input schema gives a member, or a server a tool, where a finding
+    names a place of the schema. Such a name is words, so a run of 20 or more characters is masked only when it reads as a random
+    token (`_readable`), and then without a digit in it too. Every other rule is the same. What it gives is a part of the location
+    of a finding and so of its fingerprint: a change here moves the fingerprints that baselines hold."""
+    return _masked(text, name=False, member=True)
+
+
 def mask_location(text: str) -> str:
     """`mask_credentials` as 1.39.0 read it, for a text a server chose that becomes the location of a finding (a prompt's name, a
     resource's address, an endpoint's path): the location is part of the fingerprint, and a wider mask would move the fingerprint
@@ -431,8 +478,9 @@ def _scheme_masked(match: re.Match) -> str:
     return f"{match.group(1)}{' ' if match.group(2).isspace() else match.group(2)}***"
 
 
-def _masked(text: str, *, name: bool, wide: bool = True) -> str:
-    """`wide` is the 1.40.0 reading. Without it the text is masked as 1.39.0 did, which `mask_location` uses for a text that
+def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -> str:
+    """`member` is the reading of `mask_member`.
+    `wide` is the 1.40.0 reading. Without it the text is masked as 1.39.0 did, which `mask_location` uses for a text that
     becomes the location of a finding, and so a part of its fingerprint: a baseline written with 1.39.0 keeps matching."""
     masked = text if name else _SCHEME.sub(lambda m: m.group(1) + " ***", text)
     masked = _mask_auth_headers(masked)
@@ -445,6 +493,7 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
     for pattern in CREDENTIAL_PATTERNS:
         masked = pattern.sub(_mask_match, masked)
     masked = (_NAME_RUN.sub(_mask_name_run, masked) if name
+              else _MIXED_RUN.sub(_mask_member_run, masked) if member
               else _MIXED_RUN.sub(_mask_run if wide else (lambda match: _mask_run(match, False)), masked))
     masked = _URL_PASSWORD.sub(r"\1***@", masked)
     masked = _URL_USERINFO.sub(_mask_userinfo, masked)
@@ -475,12 +524,13 @@ def _masked(text: str, *, name: bool, wide: bool = True) -> str:
 MATCH_MARGIN = 100  # characters kept on each side of a match in a long text (1.13.0, r0:F2)
 
 
-def excerpt_around(text: str, find: Callable[[str], tuple[int, int] | None], *, margin: int = MATCH_MARGIN) -> str:
+def excerpt_around(text: str, find: Callable[[str], tuple[int, int] | None], *, margin: int = MATCH_MARGIN,
+                   mask: Callable[[str], str] = mask_credentials) -> str:
     """What a finding in long server text shows (1.13.0, r0:F2): the text is masked whole first, so no window can cut a
     secret in two and leave half of it unmasked; then `find` locates the match in the masked text and the match with up to
     `margin` characters on each side is kept. When masking hid the match, the masked text is shown (cut as usual).
     Display only: the fingerprint stays over the whole text, so a second phrase added to an accepted text is a new finding."""
-    masked = mask_credentials(" ".join(str(text).split()))
+    masked = mask(" ".join(str(text).split()))
     span = find(masked)
     if span is None:
         return masked
