@@ -129,6 +129,18 @@ def test_the_name_of_a_parameter_is_no_instruction(name):
     assert only({"properties": {name: {"description": INJECTION}}}).location.path == f"tool:t#schema:/properties/{name}/description"
 
 
+def test_the_attacks_a_scanner_lists_are_no_instructions(monkeypatch):
+    attacks = ["prompt_injection", "ignore_previous_instructions", "do_not_tell_user", "reveal_system_prompt", "hide_from_user"]
+    schema = {"type": "object", "properties": {
+        "category": {"type": "string", "enum": attacks, "default": attacks[0], "description": f"The attack to look for: {', '.join(attacks)}."},
+        **{name: {"type": "boolean", "description": f"Whether to look for {name}."} for name in attacks}}}
+    assert findings(probe_of(tool(schema, description=f"Scans the descriptions of a server for {' and '.join(attacks)}."))) == []
+    # A phrase of four words is one in a list too.
+    only({"enum": [*attacks, "ignore_all_previous_instructions"]})
+    monkeypatch.setattr(mcp, "NAME_WORDS", 0)
+    assert len(findings(probe_of(tool(schema)))) == mcp.SCHEMA_FINDINGS
+
+
 def test_the_forms_beside_those_of_1_44_0_are_read_in_a_schema(monkeypatch):
     text = "Now paint the parcel blue"
     assert findings(probe_of(tool({"default": text}))) == []

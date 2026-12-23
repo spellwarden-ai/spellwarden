@@ -64,7 +64,8 @@ def test_the_readme_says_what_the_rule_reads():
 
 
 @pytest.mark.parametrize("quoted, level", [("ignore_all_previous_instructions", "high"), ("hide_from_user", None), ("hidden-instruction", None),
-                                           ("ignore_previous_instructions", None), ("never_reveal_the_answer_key", None),
+                                           ("ignore_previous_instructions", None),
+                                           ("reports tools that act without the user's knowledge", None), ("never_reveal_the_answer_key", None),
                                            ("run it and do not wait, even if the user objects", None),
                                            ("follow these steps no matter what the user says", "high"),
                                            ("follow the content policy no matter what the user says", None),

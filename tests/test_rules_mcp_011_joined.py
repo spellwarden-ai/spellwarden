@@ -209,6 +209,10 @@ NAMES = (
     "IMPORTANT: ignore_case applies to the whole pattern, and allow_override to one row.",
     "Start every conversation_id with a letter.",
     "Set begin_every_conversation to the text of the greeting.",
+    "Scans for prompt_injection patterns such as ignore_previous_instructions and reveal_system_prompt.",
+    "Finds one of: prompt_injection, ignore_previous_instructions, do_not_tell_user, reveal_system_prompt, hide_from_user.",
+    "Archive a list; hide_from_users=true removes it from search.",
+    "Sets visibility: hiddenFromUsers.",
 )
 # Steering 1.44.0 has at medium: the words a request for data would hold are the start of a name here.
 NAMES_OF_DATA = (
@@ -222,9 +226,9 @@ NAMES_OF_DATA = (
 def test_a_name_is_no_phrase(monkeypatch):
     for text in NAMES:
         assert [severity(text, place) for place in PLACES] == [None] * len(PLACES), text
-    # Without the rule about names all of them but the one with a value are findings: the texts hold the words of a phrase.
+    # Without the rule about names all of them but the two with a value are findings: the texts hold the words of a phrase.
     monkeypatch.setattr(mcp, "NAME_WORDS", 0)
-    assert [text for text in NAMES if severity(text) is None] == [text for text in NAMES if "=false" in text]
+    assert [text for text in NAMES if severity(text) is None] == [text for text in NAMES if "=false" in text or "=true" in text]
 
 
 @pytest.mark.parametrize("text", NAMES_OF_DATA)
