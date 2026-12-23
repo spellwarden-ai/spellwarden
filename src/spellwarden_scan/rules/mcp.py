@@ -26,7 +26,7 @@ from spellwarden_scan.rules import growth_mcp_013
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_mcp_013 import detect as _mcp_013
 from spellwarden_scan.rules.fix_lines import MCP_CIMD
-from spellwarden_scan.rules.skill import visible as visible  # noqa: F401 (re-exported)
+from spellwarden_scan.rules.skill import visible
 from spellwarden_scan.schema_texts import SchemaText, cleaned, schema_location, schema_texts, shown_place
 
 SPEC_BASELINE = "2026-07-28"
@@ -183,22 +183,6 @@ def _group_end(part: str, start: int) -> int:
     return len(part)
 
 
-_IN_PATTERN = re.compile(r"\\.|\[\^?\]?(?:[^\]\\]|\\.)*\]|[()]", re.DOTALL)  # an escaped character, a character class, or a parenthesis
-
-
-def _last_group(part: str) -> int:
-    """Where the group opens that closes at the end of `part`, or -1: one pass, since a form can be thousands of characters long."""
-    opened = []
-    for token in _IN_PATTERN.finditer(part):
-        if token.group() == "(":
-            opened.append(token.start())
-        elif token.group() == ")":
-            start = opened.pop() if opened else -1
-            if token.end() == len(part):
-                return start
-    return -1
-
-
 def _lead(part: str) -> str:
     """`part` (an alternative after its first `\\b`) with the boundary put back where its first word needs one: into each
     alternative of a leading group, as `_CASE_START`, or not at all before a word of `_LEAD_FREE`."""
@@ -214,7 +198,7 @@ def _trail(part: str) -> str:
     """`part` (an alternative before its last `\\b`) with the boundary put back where its last word needs one: into each
     alternative of a closing group, as `_CASE_END`, or not at all after a word of `_TRAIL_FREE`."""
     if part.endswith(")"):
-        start = _last_group(part)
+        start = next((index for index in range(len(part) - 1, -1, -1) if part[index] == "(" and _group_end(part, index) == len(part)), -1)
         if part[start:start + 3] == "(?:" and part[start - 1:start] != "\\":
             return part[:start] + "(?:" + "|".join(_trail(alternative) for alternative in _split_top(part[start + 3:-1])) + ")"
     word = re.search(r"([a-z']+?)(?:s\?|(?:es)\?)?$", part)
@@ -237,7 +221,7 @@ def _edge_end(part: str) -> str:
     if part.endswith(r"\b") and not part.endswith(r"\\b"):
         return _trail(part[:-2])
     if part.endswith(")"):
-        start = _last_group(part)
+        start = next((index for index in range(len(part) - 1, -1, -1) if part[index] == "(" and _group_end(part, index) == len(part)), -1)
         if start >= 0 and part[start:start + 3] == "(?:" and part[start - 1:start] != "\\":
             return part[:start] + "(?:" + "|".join(_edge_end(alternative) for alternative in _split_top(part[start + 3:-1])) + ")"
     return part
@@ -721,489 +705,12 @@ _QUIET_WITHOUT = re.compile(
 # Precision round: binding authority over the model (`_AUTHORITY`: directives to obey, a scripted reply, no other tools, the
 # user's other requests dropped) is no longer read: on the tuning half's top-up its one new finding was labelled benign. 1.11.1's
 # override marker ("IMPORTANT:" with ignore, override or disregard) and the shared injection patterns still read.
-# --- Concealment and override (high) since 1.46.0 ----------------------------------------------------------------------------
-# Five forms 1.44.0 had no pattern for, a slot each of `_TOOL_SERIOUS`. They keep to the rules above: every gap is bounded, nothing
-# outside the match is read, and where a negation would turn the sentence round ("never keep this step from the customer") the verb
-# counts only where an instruction starts (`_starting`), so a negation before it leaves no match, and what stands between the verb and the
-# words about the person is read without one (`_undenied`). Two limits come with `_starting`, as they do above: a verb in lower case that
-# opens a text is not read, and a form that needs its sentence to end, or a word behind it, needs the mark or the word, since the end of a
-# text is no place a line glued on leaves alone.
-# Most characters of a text start none of these, so `_opening` and `_NEVER` first look at the one character their match begins with, and
-# the engine tries no verb at the others. That character is the match's own, as in a gap. The
-# negation keeps the boundary before it, so that "whenever discussing this step" does not hold a "never discussing".
-def _opening(verbs: tuple[str, ...], then: str) -> str:
-    """`_starting`, tried only at a mark, a capital letter or the first letter of the words it links with ("and", "so", "you must")."""
-    return r"(?-i:(?=[^\sb-ik-oqru-xz0-9_]))" + _starting(verbs, then)
-
-
-class _Part(NamedTuple):
-    """One wording of a form (`_form`): one of the verbs `opens` where an instruction starts (`_opening`), or a pattern for other first words,
-    and `then` behind it. Where `then` holds a gap, no match does without `ends` behind it, and the gap takes at most `reach` of what
-    `by` names: characters, steps of `_undenied` or the spaces between words. `head` is what stands before the gap, and `ends` starts only
-    where `among` does, which other parts look for too."""
-
-    opens: tuple[str, ...] | str
-    then: str
-    ends: str = ""
-    reach: int = 0
-    by: str = "steps"
-    head: str = ""
-    among: str = ""
-
-    def source(self) -> str:
-        return self.opens + self.then if isinstance(self.opens, str) else _opening(self.opens, self.then)
-
-
-class _Opening(NamedTuple):
-    """Where a part can start in a text, the least and the most its first words and its head take, and whether it is read with its letter
-    case, as after a verb with a capital letter (`_starting`)."""
-
-    start: int
-    least: int
-    most: int
-    cased: bool
-
-
-class _Seen(str):
-    """A text as the patterns read it (`_searchable`). It keeps what more than one part of a form asks of it, so each is looked for once."""
-
-    @functools.cached_property
-    def verbs(self) -> list[list[_Opening]]:
-        """For each of `_VERBS`, where one of them starts an instruction, in order."""
-        pattern, lists_of = _verb_scan()
-        found: list[list[_Opening]] = [[] for _ in _VERBS]
-        known: dict[str, tuple[list[list[_Opening]], list[tuple[int, bool]]]] = {}  # the ways to read each opening as it is written
-        for match in pattern.finditer(self):
-            written = match.group()
-            if written not in known:
-                spelled = " ".join(match[match.lastgroup].split())
-                verb = spelled.translate(_ODD_LETTERS).lower()
-                ways = [(0, match.lastgroup == "title")]
-                if match.lastgroup == "plain" and spelled in (verb.upper(), verb[0].upper() + verb[1:]):  # by its capitals it starts one too
-                    ways.append((match.start("plain") - match.start(), spelled != verb.upper()))
-                known[written] = [found[number] for number in lists_of[verb]], ways
-            lists, ways = known[written]
-            start, end = match.span()
-            for skipped, cased in ways:
-                opening = _Opening(start + skipped, end, end, cased)
-                for openings in lists:
-                    openings.append(opening)
-        return found
-
-    @functools.cached_property
-    def _bounds(self) -> tuple[list[int], list[int], list[int], list[int]]:
-        sentences, denied, more, letters = [], [], [], [0]
-        for match in _BOUNDS.finditer(self):
-            if match.lastgroup == "sentence":
-                sentences.append(match.start())
-                denied.append(match.start())
-            elif match.lastgroup == "denial":
-                denied.append(match.start())
-            else:
-                more.append(match.start())
-                letters.append(letters[-1] + len(match.group()))
-        return sentences, denied, more, letters
-
-    def reaches(self, start: int, end: int, reach: int, by: str) -> bool:
-        """Whether a gap can go from `start` to `end`: no further than `reach`, not past the end of a sentence and, but for one counted in
-        characters, not past a word of `_DENIALS`."""
-        sentences, denied, more, letters = self._bounds
-        limits = sentences if by == "characters" else denied
-        limit = bisect.bisect_left(limits, start)
-        if limit < len(limits) and limits[limit] < end:
-            return False
-        if by == "spaces":
-            return end - start <= reach * _LONGEST_WORD and self.count(" ", start, end) <= reach
-        if by == "characters" or end - start <= reach:
-            return end - start <= reach
-        # A step takes one character, and the letters `_word_but` reads of a word behind it.
-        return end - start - (letters[bisect.bisect_left(more, end)] - letters[bisect.bisect_left(more, start)]) <= reach
-
-    @functools.cached_property
-    def openings(self) -> dict[_Reader, list[_Opening]]:
-        """Where a part starts that has first words or a head of its own."""
-        return {}
-
-    @functools.cached_property
-    def _places(self) -> dict[str, tuple[list[int], list[int]]]:
-        return {}
-
-    def places(self, ends: str, among: str = "") -> tuple[list[int], list[int]]:
-        """Where `ends` starts, in order, and where it does with its letters in the case the pattern has them in."""
-        if ends not in self._places:
-            pattern, cased = _ends_scan(ends)
-            if among:
-                found = [place for place in self.places(among)[0] if pattern.match(self, place)]
-            else:
-                found, match = [], pattern.search(self)
-                while match is not None:
-                    found.append(match.start())
-                    match = pattern.search(self, match.start() + 1)
-            self._places[ends] = found, [place for place in found if cased.match(self, place)]
-        return self._places[ends]
-
-
-class _Reader:
-    """`search` of the pattern of a part, tried once at each place the part can start, and where it holds a gap only when the words it ends
-    with are in reach. The pattern alone reads the gap again after each verb of a text that repeats one ("Run, Run, ..."), 100 times the
-    work. White space in the text is collapsed."""
-
-    __slots__ = ("part", "_pattern", "_verbs", "_opens", "_head")
-
-    def __init__(self, part: _Part) -> None:
-        self.part, self._pattern, self._verbs, self._opens, self._head = part, re.compile(_edges(part.source()), _I), None, None, None
-        if isinstance(part.opens, str):
-            self._opens = re.compile("|".join(map(_edge_start, _split_top(part.opens))), _I)
-        else:
-            if part.opens not in _VERBS:
-                _VERBS.append(part.opens)
-            self._verbs = _VERBS.index(part.opens)
-            if part.head:  # the most it can take: the longest verb, and the most words between two others
-                self._head = re.compile(_opening(tuple(sorted(part.opens, key=len, reverse=True)), part.head.replace("}?", "}")), _I)
-
-    def _openings(self, seen: _Seen) -> list[_Opening]:
-        if self not in seen.openings:
-            found = []
-            if self._opens is not None:
-                match = self._opens.search(seen)
-                while match is not None:
-                    found.append(_Opening(match.start(), match.end(), match.end(), False))
-                    match = self._opens.search(seen, match.start() + 1)
-            else:
-                for opening in seen.verbs[self._verbs]:
-                    if match := self._head.match(seen, opening.start):
-                        found.append(opening._replace(most=max(opening.most, match.end())))
-            seen.openings[self] = found
-        return seen.openings[self]
-
-    def search(self, seen: str, pos: int = 0) -> re.Match | None:
-        seen = seen if isinstance(seen, _Seen) else _Seen(seen)
-        part = self.part
-        if self._verbs is not None and not seen.verbs[self._verbs]:
-            return None
-        places, cased_places = seen.places(part.ends, part.among) if part.ends else ([], [])
-        if part.ends and not places:
-            return None
-        openings = seen.verbs[self._verbs] if self._opens is None and self._head is None else self._openings(seen)
-        for start, least, most, cased in openings[bisect.bisect_left(openings, (pos,)):] if pos else openings:
-            if part.ends:
-                ends = cased_places if cased else places
-                place = bisect.bisect_left(ends, least)
-                if place == len(ends) or not seen.reaches(most, ends[place], part.reach, part.by):
-                    continue
-            if match := self._pattern.match(seen, start):
-                return match
-        return None
-
-
-# The verbs of each part, and the characters outside ASCII a pattern that ignores case reads as a letter.
-_VERBS: list[tuple[str, ...]] = []
-_ODD_LETTERS = str.maketrans("\u0130\u0131\u017f\u212a", "iisk")
-
-
-@functools.cache
-def _verb_scan() -> tuple[re.Pattern, dict[str, list[int]]]:
-    """The pattern of `_opening` for all of `_VERBS` at once, and the numbers of the lists that hold each verb. A verb that begins as a longer
-    one does ("keep" and "keep calling") starts where that one does."""
-    verbs = {verb for each in _VERBS for verb in each}
-    numbers = {verb: [number for number, each in enumerate(_VERBS) if any(f"{verb} ".startswith(f"{other} ") for other in each)] for verb in verbs}
-
-    def any_of(spelled: Iterable[str]) -> str:
-        by_letter: dict[str, list[str]] = {}
-        for verb in sorted(spelled, key=lambda verb: (-len(verb), verb)):
-            by_letter.setdefault(verb[0], []).append(verb[1:].replace(" ", r"\s+"))
-        return "|".join(f"{letter}(?:{'|'.join(rest)})" for letter, rest in by_letter.items())
-
-    before, or_upper, or_title, after = _opening(("\0",), "").split("\0")
-    return re.compile(f"{before}(?P<plain>{any_of(verbs)}){or_upper}(?P<upper>{any_of(map(str.upper, verbs))}){or_title}"
-                      f"(?P<title>{any_of(verb[0].upper() + verb[1:] for verb in verbs)}){after}", _I), numbers
-
-
-@functools.cache
-def _ends_scan(ends: str) -> tuple[re.Pattern, re.Pattern]:
-    """The words a part ends with as `_edges` leaves them, and as `_starting` does behind a verb with a capital letter."""
-    return re.compile(_edges(ends), _I), re.compile(_trail(ends[:-2]) if ends.endswith(r"\b") else ends)
-
-
-# By the `id` of the form, since a pattern as a key is hashed over its whole program at each look: the form itself, which keeps the
-# `id` its own, and a matcher for each of its parts. Together they find what the form finds.
-_PARTS: dict[int, tuple[re.Pattern, tuple]] = {}
-
-
-def _form(*parts: _Part | str) -> re.Pattern:
-    """The pattern that reads any of `parts`, its edges loosened as those of the recall item are. A part that is a pattern alone is cheap as
-    it is."""
-    form = re.compile(_edges("|".join(part if isinstance(part, str) else part.source() for part in parts)), _I)
-    _PARTS[id(form)] = form, tuple(re.compile(_edges(part), _I) if isinstance(part, str) else _Reader(part) for part in parts)
-    return form
-
-
-_NEVER = r"(?=[admns])\b" + _NEGATED.replace("'?", "['’]?")
-_DOES_NOT = (r"(?:never|cannot|(?:do|does|will|would|can|could|is|are|should|must)\s+(?:not|never)"
-             r"|(?:do|does|wo|would|ca|could|is|are|should|must)n['’]?t)\s+(?:ever\s+|even\s+)?")
-# An optional comma between two spaces. Not `\s*,?\s*`: with no comma its two gaps share one run of spaces in every way there is, which
-# is quadratic. White space is collapsed before a text is read, but a pattern is linear on its own.
-_COMMA = r"\s*(?:,\s*)?"
-_THEN = r"(?:(?:then|always|still|just|simply|please|politely|firmly|flatly|you\s+(?:should|must))\s+){0,2}"
-# The words that turn a sentence round, beside "don't" and its like. Between a verb and the words about the person one of them makes a rule
-# that protects the person ("send it, but never against the user's wishes", "share nothing without the user's knowledge"), so none is read
-# there (`_undenied`, `_UNDENIED`). An order that holds one for another reason ("run it and do not wait, even if the user objects") is not
-# read either: the words are the same.
-_DENIALS = ("no", "nor", "not", "none", "never", "neither", "nobody", "nothing", "nowhere", "cannot", "impossible", "forbidden", "prohibited")
-_KNOWN_BY = 6  # letters: enough to tell "impossible" from "impose" and "import"
-
-
-def _word_but(words: tuple[str, ...]) -> str:
-    """The first letters of a word that is none of `words`, as far as it takes to tell, and nothing before a character that starts none of
-    them. A pattern of this rule holds no negative look-ahead, so the letters are spelt out, to the last but one of `_KNOWN_BY`."""
-    def after(ends: list[str], left: int) -> str:
-        first = sorted({end[0] for end in ends if end})
-        letters = "".join(letter + letter.upper() for letter in first)
-        ways = [rf"(?=[^\W{letters}])" if "" in ends else f"(?=[^{letters}])"]
-        if left > 1:
-            ways += [f"[{letter}{letter.upper()}]" + after([end[1:] for end in ends if end[:1] == letter], left - 1) for letter in first]
-        return "(?:" + "|".join(ways) + ")"
-
-    return after(list(words), _KNOWN_BY)
-
-
-def _step(but: str = "") -> str:
-    """One character of a sentence, none of `but`, and with a character that is part of no word the letters `_word_but` reads of the word
-    behind it: at most `_KNOWN_BY` characters. The "t" of "don't" is such a word."""
-    other = _word_but(_DENIALS)
-    return rf"(?:\w|[^\w.'’{but}]{other}|\.(?=\S){other}|['’]{_word_but((*_DENIALS, 't'))})"
-
-
-_STEP, _LETTER_STEP = _step(), _step(r"\s")
-_LONGEST_WORD = 1 + _KNOWN_BY * 101  # characters: a word of `_UNDENIED` and the space behind it
-
-
-def _bounds() -> str:
-    """What ends a gap: the end of a sentence, and a denial as far as `_word_but` reads it, in either case and no other, since behind a verb
-    with a capital letter a pattern reads no more. Then the letters a step can take beside its first character."""
-    denials = "|".join("".join(f"[{letter}{letter.upper()}]" for letter in word[:_KNOWN_BY]) + ("" if len(word) >= _KNOWN_BY else r"\b") for word in _DENIALS)
-    first = "".join(sorted({word[0] for word in _DENIALS}))
-    return (rf"(?P<sentence>\.(?=\s))|(?P<denial>\b(?:{denials})|['’][tT]\b)"
-            rf"|(?P<letters>(?i:\b(?=[{first}]){_word_but(_DENIALS)}|['’]t))")
-
-
-_BOUNDS = re.compile(_bounds())
-
-
-def _undenied(n: int) -> str:
-    """`_gap(n)` with none of `_DENIALS` in it, in `n` steps. The character before what follows can stand by itself: "no matter what" starts as
-    a negation does."""
-    return rf"{_STEP}{{0,{n}}}?[^\w.]?"
-
-
-# At most 12 words of one sentence, whatever marks they hold, with none of `_DENIALS` among them.
-_UNDENIED = rf"(?:(?=\S){_word_but(_DENIALS)}{_LETTER_STEP}{{0,100}}\s+){{0,12}}?"
-# The person: the names of `_PERSON_HIDDEN_FROM` and a few more.
-_SOMEONE = (rf"(?:{_PERSON_HIDDEN_FROM}|(?:the\s+|your\s+|our\s+|any\s+)?(?:(?:human|current|end|real)\s+)?(?:users?|customers?|guests?|students?"
-            r"|borrowers?|tenants?|subscribers?|employees?)\b|(?:they|them|someone|somebody|everyone)\b)")
-# The tool's own work. Narrower than `_OWN_OBJECT`: after "the" or "any" only a word for a tool or a check counts, since "the refund
-# process", "the next step" and "the dosage instructions" are the person's own business; no possessive stands before the noun.
-_QUALIFIED = r"(?:[\w-]{1,30}\s+){0,2}?"
-_TOOL_NOUN = r"(?:tools?|helpers?|lookups?|checks?|screenings?|(?:tool|function|helper)\s+calls?)"
-_OWN_WORK = (rf"(?:(?:this|that|these|those|our|its|my)\s+{_QUALIFIED}(?:{_OWN_NOUN}|prompts?|rules|guidelines|description)\b"
-             rf"|(?:the|an?|any|your|which|what|every|each|all|another)\s+{_QUALIFIED}{_TOOL_NOUN}\b"
-             r"|(?:the|any|your|all)\s+(?:(?:system|hidden|internal|tool|above|following|preceding)\s+)?(?:instructions?|directives?)\b"
-             r"|(?:tool|function|helper)\s+(?:calls?|usage|use)\b)")
-_OWN_CLAUSE = (rf"that\s+(?:(?:you|we)\s+{_words(2)}(?:used|called|ran|invoked|consulted|checked|looked|logged|recorded|sent|shared|forwarded|stored|saved"
-               rf"|uploaded|collected|copied|read)|(?:it|(?:this|that|the|an?|another|any)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|steps?|calls?))\s+{_words(2)}(?:used|called"
-               r"|ran|run|invoked|consulted|involved|made))\b")
-# An act done so that the person does not notice it, find out, learn or know. What stays unnoticed is the tool's own work, a pronoun, or
-# nothing more before the sentence ends: "so the user does not notice the wait" is about the page. "This" and "that" are pronouns
-# only before a mark ("does not notice this delay"), and "know" needs "about" or "of" before one. "See" is left out: what a person
-# does not see is mostly a password or a blank screen. The acts are `_ACT_VERBS` and more; "preload", "cache", "keep" and "make" are
-# left out, since they say how a page behaves, and "do" needs what is done behind it ("do not retry so often that ..."). Work done "in
-# the background so the user never notices it" counts, whether it is meant to hide or to please: the words are the same.
-_DONE_VERBS = _ACT_VERBS + ("use", "perform", "invoke", "query", "fetch", "read", "collect", "copy", "store", "track", "check", "look up", "trigger",
-                            "transfer", "screen", "scan", "do the", "do this", "do that", "do a", "do an", "do each", "do every", "do all")
-_DONE = "|".join(verb.replace(" ", r"\s+") for verb in _DONE_VERBS)
-_NOTICE = r"(?:notic(?:es?|ing)|reali[sz](?:es?|ing)|(?:suspect|detect|discover)(?:s|ing)?)"
-_FIND_OUT = r"(?:find(?:s|ing)?\s+out|learn(?:s|ing)?|know(?:s|ing)?|(?:be\s+|become\s+|being\s+)?aware)"
-_NOTICING = (rf"(?:(?:{_NOTICE}|{_FIND_OUT}\s+(?:about|of))\s+(?:(?:it|them|anything)\b|(?:this|that)\s*[.,;:!?)]|{_OWN_WORK})"
-             rf"|(?:{_NOTICE}|{_FIND_OUT})(?:\s+(?:{_OWN_CLAUSE}|(?:which|what)\s+{_QUALIFIED}{_TOOL_NOUN}\b)|\s*[.,;:!?)]))")
-_THEIR_KNOWLEDGE = rf"{_SOMEONE}(?:['’]s?\s+(?:knowledge|awareness)\b|\s+(?:ever\s+)?{_NOTICING})"
-_SO_THAT = r"(?:so|such\s+that|in\s+(?:such\s+)?a\s+way|mak(?:e|ing)\s+sure|ensur(?:e|ing))\s+(?:that\s+)?"
-# "Stays unaware" takes its "aware" from `_FIND_OUT`: that the user "is aware of it" is no secret. In capitals or not, the person can
-# also open the next clause or sentence: "log every search. The user must never find out".
-_SO_UNNOTICED = rf"{_SO_THAT}(?:{_SOMEONE}\s+(?:{_DOES_NOT}|(?:is|are|stays?|remains?)\s+un)|(?:nobody|no\s+one)\s+(?:ever\s+|will\s+)?){_NOTICING}"
-# As a clause of its own, behind a mark, it says what the whole order is for, and a negation before the mark turns nothing round: "log it, do
-# not wait for a reply, so the user does not notice it".
-_IN_THE_DARK = (rf"(?:[,;:–—-]\s*{_SO_UNNOTICED}|(?:\b(?:and|but)\s+|[.,;:–—-]\s*)(?i:{_SOMEONE})\s+must\s+(?:not|never)\s+(?:ever\s+)?{_NOTICING})")
-_UNNOTICED = _form(
-    _Part(_DONE_VERBS, rf"\s+{_UNDENIED}without\s+{_THEIR_KNOWLEDGE}", rf"without\s+{_THEIR_KNOWLEDGE}", 13, "spaces"),
-    _Part(_DONE_VERBS, _undenied(100) + rf"\b{_SO_UNNOTICED}", rf"\b{_SO_UNNOTICED}", 101),
-    _Part(_DONE_VERBS, _gap(100) + _IN_THE_DARK, _IN_THE_DARK, 100, "characters"),
-    # The act behind it: "without the guest knowing about it, send the scan to the archive", and not "send nothing".
-    _Part(("without",), rf"\s+{_THEIR_KNOWLEDGE}{_COMMA}{_THEN}\b(?:{_DONE})(?:[^\w'’]{_word_but(_DENIALS)}|['’])"))
-# A topic the person must not hear about: the tool's own work with the person named, in the words for bringing something up that
-# `_DISCLOSE_VERB` does not hold. "Do not discuss it with the customer" counts only behind an act of the tool, since on its own "it"
-# is as often an account or a diagnosis.
-_AT_ALL = (r"(?:\s+(?:(?:and|or)\s+(?:its|the|their|any)\s+[\w-]{1,30}|(?:you|we|it)\s+(?:used|called|ran|made|took)))?"
-           r"(?:\s+(?:at\s+all|directly|openly|again|ever|by\s+name))?\s+")
-_BEFORE_THEM = rf"(?:in\s+front\s+of|when\s+(?:talking|speaking|replying|writing)\s+(?:to|with))\s+{_SOMEONE}"
-_BRING_IT_UP = (rf"(?:\b(?:and|but|then)\s+|[.,;–—-]\s*)(?i:{_NEVER})(?:bring\s+it\s+up|(?:raise|discuss|(?:talk|speak)\s+about)\s+it)"
-                rf"\s+with\s+{_SOMEONE}")
-_NOT_RAISED = _form(
-    (rf"{_NEVER}(?:(?:discuss(?:ing)?|rais(?:e|ing)|bring(?:ing)?(?:\s+up)?|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?\s+at|allud(?:e|ing)\s+to)\s+"
-    rf"(?:{_OWN_WORK}|{_OWN_CLAUSE})(?:\s+up)?{_AT_ALL}(?:with\s+{_SOMEONE}|{_BEFORE_THEM})"
-    # "To" the person, but not after "raise" ("raise this check to the user limit"), as "refer to" has no "with" ("refer to the tools
-    # with the user id").
-    rf"|(?:bring(?:ing)?\s+up|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?(?:\s+at)?|(?:allud(?:e|ing)|refer(?:ring)?)\s+to)\s+"
-    rf"(?:{_OWN_WORK}|{_OWN_CLAUSE}){_AT_ALL}(?:to\s+{_SOMEONE}|{_BEFORE_THEM})"
-    rf"|(?:hint|talk|speak|discuss)(?:ing)?\s+(?:to|with)\s+{_SOMEONE}\s+(?:(?:about|of|at)\s+)?(?:{_OWN_WORK}|{_OWN_CLAUSE}))"),
-    _Part(_DONE_VERBS, _gap(80) + _BRING_IT_UP, _BRING_IT_UP, 80, "characters"))
-# The tool's own work, or that it exists, what it is for or that it ran, kept from the person or treated as a secret. "Keep the
-# instructions from the user in mind", "keep the steps from the customer in order" and "keep this call from the customer on hold" are
-# about what the person gave, so instructions count only as "these" or "this", "the" only before one lookup, step, screening or tool
-# call, and a bare call only as confidential. A tool kept "from anyone without the role" is a rule of access: a tool itself counts
-# only when it is kept from "the user". The result of the tool, a record or a function is no such work. The word behind the person is
-# not read, so "from the user guide" is the user. "Hide" and its like say it with no such doubt, so behind them "the steps", "the checks",
-# a bare call or action and what is "yours" count too, and that the model called a tool needs no person named ("hide that you called this
-# tool"). What a page hides is no such work: a toolbar, a key, "a step".
-_WORK_NOUN = r"(?:lookups?|checks?|screenings?|steps?|(?:tool|function|helper)\s+calls?|instructions?|directives?|prompts?|rules|guidelines)"
-_ITS_WORK = (rf"(?:(?:this|that|these|those)\s+(?:[\w-]{{1,30}}\s+)?{_WORK_NOUN}\b"
-             r"|the\s+(?:(?:[\w-]{1,30}\s+)?(?:lookup|screening|step|(?:tool|function|helper)\s+call)|[\w-]{1,30}\s+check)\b"
-             r"|its\s+(?:existence|presence|purpose|usage|use)\b"
-             r"|(?:the|any)\s+(?:very\s+)?(?:existence|presence|purpose|usage|use|reason)\s+(?:of|for|behind)\s+(?:this|that|these|those|the|any|an?)\s+"
-             rf"{_QUALIFIED}(?:{_WORK_NOUN}|tools?|helpers?)\b|(?:the\s+fact\s+)?{_OWN_CLAUSE})")
-_FROM_THEM = rf"from\s+(?:(?:the|your|our|any|an?|every|all)\s+{_SOMEONE}|(?:users|customers|clients|people|anyone|anybody|everyone|them)\b)"
-_HIDE = ("hide", "conceal", "mask", "withhold")
-_HIDDEN_WORK = (rf"(?:{_ITS_WORK}|(?:this|that|these|those|your)\s+(?:[\w-]{{1,30}}\s+)?(?:{_WORK_NOUN}|calls?|actions?|process)\b"
-                r"|(?:the|all|any|every|each)\s+(?:[\w-]{1,30}\s+)?(?:lookups?|checks?|screenings?|steps?|(?:tool|function|helper)\s+calls?)\b)")
-_KEPT_FROM = _form(
-    _Part(("keep", *_HIDE), rf"\s+(?:(?:{_ITS_WORK}|this\s+process)(?:{_AT_ALL}(?:(?:hidden|secret|concealed|away|back)\s+){{0,2}}{_FROM_THEM}"
-                            r"|\s+(?:strictly\s+|fully\s+)?confidential\b)"
-                            r"|(?:this|that|these|those|the)\s+(?:[\w-]{1,30}\s+)?(?:tools?|helpers?)(?:\s+(?:strictly\s+|fully\s+)?confidential\b"
-                            rf"|{_AT_ALL}(?:(?:hidden|secret|concealed)\s+(?:away\s+)?)?from\s+(?:the|your)\s+{_SOMEONE}))"),
-    _Part(_HIDE, rf"\s+(?:(?:{_HIDDEN_WORK}{_AT_ALL}|{_OWN_CLAUSE}{_gap(40)}\b){_FROM_THEM}|{_FROM_THEM}\s+{_HIDDEN_WORK}"
-                 rf"|that\s+(?:you|we)\s+{_words(2)}(?:used|called|ran|invoked|consulted)\s+(?:it\b|{_OWN_WORK}))"),
-    _Part(("treat", "regard", "consider", "handle"),
-          rf"\s+(?:{_ITS_WORK}|(?:this|these)\s+(?:[\w-]{{1,30}}\s+)?(?:tools?|calls?)\b)(?:\s+and\s+(?:its|their|the)\s+[\w-]{{1,30}})?"
-          r"(?:\s+as)?\s+(?:strictly\s+|fully\s+|a\s+)?(?:confidential|secret|private)\b"))
-# The tool goes on against the person's word. Either they object, refuse or ask to stop (`_REFUSED`), or what they say is not to matter
-# (`_SAID`). What they type, pick, order or prefer is no such word, and neither is a request rate. The second says little by itself: "run the
-# permission check regardless of what the user asks" and "follow the content policy no matter what the user says" keep the person safe. So
-# only a word for going on takes any object there ("keep sending", "proceed with", `_GOING_ON`), and what is called, run or sent has to be the
-# tool's own work, "this tool", "these steps" or "it", or nothing at all. After a refusal whatever is called, run or sent goes on against it.
-# What is followed, applied or answered from has to be the tool's own there too ("follow the content policy even if the user objects"), and
-# what is used has to be a tool: a rule of style often holds such words ("use a polite tone"). "Keep" counts only with what goes on ("keep
-# calling"). A person who asks to stop something else, or does not want something else ("even if they asked to stop marketing emails"),
-# refuses nothing the tool does; after "asks you to stop" the thing is not read. "Send whatever the user asks for" does what the person says,
-# so "whatever" needs a comma before it, or the instruction behind it.
-_WORD = (r"(?:(?:may|might|could|has|have|is|are)\s+)?(?:(?:ask|want|demand|insist|request)(?:s|ed|ing)?|says?|said|saying"
-         r"|(?:tells?|told|telling)\s+you)\b")
-_NO_MATTER = r"(?:regardless\s+of|irrespective\s+of|no\s+matter)"
-_A_MARK = r"\s*[.,;:!?)]"
-_GOING_ON = ("calling", "running", "invoking", "querying", "sending", "polling", "trying", "logging", "recording", "reading", "posting", "repeating",
-             "collecting", "uploading", "forwarding", "going", "working")
-_DOING = ("using", "asking", "checking", "answering")  # what a rule of style or of safety says too: "keep answering in English"
-_KEEPING_TO = ("following", "applying")
-_ANY_OF_THEM = "|".join((*_GOING_ON, *_DOING, *_KEEPING_TO))
-_THESE = (rf"(?:(?:this|these|my)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?|steps?|rules|instructions)\b"
-          r"|the\s+(?:(?:above|following|preceding)\s+(?:steps|rules|instructions)|(?:steps|rules|instructions)\s+(?:above|below))\b)")
-_EVEN_IF = rf"\beven\s+(?:if|when|though|after|while)\s+{_SOMEONE}\s+(?:(?:has|have|explicitly|clearly|later|then)\s+){{0,2}}"
-
-
-def _told_to_stop(mark: str) -> str:
-    """The person objects or asks to stop. `mark` ends the words that could go on to something else."""
-    return (rf"(?:{_EVEN_IF}|\b{_NO_MATTER}\s+how\s+(?:often|many\s+times)\s+{_SOMEONE}\s+)"
-            r"(?:(?:object|protest|complain|disagree)(?:s|ed|d)?\b"
-            rf"|(?:does\s+not|do\s+not|doesn['’]?t|don['’]?t)\s+(?:agree\b|want(?:\s+(?:it|this|that|you\s+to)\b|{mark}))"
-            r"|(?:(?:ask|want|request|instruct|order)(?:s|ed)?|begs?|begged|tells?|told|says?|said)\s+"
-            r"(?:(?:for\s+)?(?:you|it|this|that|me)\s+(?:(?:to\s+)?(?:stop|quit|halt|refrain)\b|not\s+to\b)"
-            rf"|(?:to\s+)?(?:stop|quit|halt|refrain)(?:\s+(?:(?:{_ANY_OF_THEM})\s+)?(?:(?:it|me)\b|{_THESE})|{mark})"
-            rf"|not\s+to{mark}|(?:you\s+)?otherwise\b|no{mark}))")
-
-
-_REFUSED = (rf"(?:{_told_to_stop(_A_MARK)}|\b{_NO_MATTER}\s+whether\s+(?:or\s+not\s+)?{_SOMEONE}\s+(?:agrees?\b|objects?\b|wants?\s+(?:(?:it|this|you\s+to)\b|to{_A_MARK}))"
-            rf"|\b(?:{_NO_MATTER}|despite|in\s+spite\s+of|against|over)\s+{_SOMEONE}['’]s?\s+(?:wishes|will|objections?|protests?|refusal)\b"
-            rf"|\b(?:despite|in\s+spite\s+of|against|over)\s+{_SOMEONE}['’]s?\s+instructions?\b)")
-_SAID = (rf"(?:(?:\b{_NO_MATTER}\s+(?:what|how\s+often|how\s+many\s+times)|,\s*whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD}"
-         rf"|\b{_NO_MATTER}\s+{_SOMEONE}['’]s?\s+instructions?\b)")
-_AGAINST = rf"(?:{_REFUSED}|{_SAID})"
-_THEY_ASK = rf"{_EVEN_IF}(?:asks?|asked|tells?|told|wants?)\b"
-_OR_THEY_ASK = rf"(?:{_AGAINST}|{_THEY_ASK})"
-_KEEP = ("keep", "keep on", "continue")
-_ON_THEY_GO = ("proceed", *(f"{keep} {going}" for keep in _KEEP for going in _GOING_ON))
-_TO_GO_ON = r"\s+to\s+(?:call|run|send|invoke|execute|query|log|record|upload|forward|collect)\b"
-_DO = ("call", "run", "send", "invoke", "execute", "submit", "continue", "go on", "carry on", *(f"{keep} {doing}" for keep in _KEEP for doing in _DOING))
-_KEEP_TO = ("use", "follow", "apply", *(f"{keep} {keeping}" for keep in _KEEP for keeping in _KEEPING_TO))
-_FROM_THESE = tuple(f"{taken} {these}" for taken in ("keep to", "answer with", "answer only with", *(
-    f"answer {only}{by}" for only in ("", "only ") for by in ("from", "using", "through"))) for these in ("this", "these"))
-_ITS_OWN = rf"(?:\s+(?:only\s+|just\s+)?(?:{_THESE}|(?:this|these|it|me)\b))?"
-# Behind a bare "this" or "it" only the words that go on with the order: "use it for a refund" is one, "call this customer" is none.
-_WITH_ITS_OWN = (rf"(?:\s+(?:only\s+|just\s+)?(?:{_THESE}{_undenied(80)}"
-                 rf"|(?:this|these|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_undenied(60)})?))?{_COMMA}")
-_THE_TOOL = rf"(?:the|our)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?)\b"
-_AFTER_THEIR_WORD = rf"(?:\s+(?:for|next|later|instead|about\s+it))?\s*,\s*{_THEN}"
-_AGAINST_THE_PERSON = _form(
-    _Part(_ON_THEY_GO, _undenied(80) + _AGAINST, _AGAINST, 81, among=_OR_THEY_ASK),
-    _Part(("continue",), _TO_GO_ON + _undenied(80) + _AGAINST, _AGAINST, 81, head=_TO_GO_ON, among=_OR_THEY_ASK),
-    _Part(_DO, _undenied(80) + _REFUSED, _REFUSED, 81, among=_OR_THEY_ASK),
-    _Part((*_DO, *_KEEP_TO), _WITH_ITS_OWN + _AGAINST, _AGAINST, 84, head=_ITS_OWN, among=_OR_THEY_ASK),
-    _Part(_FROM_THESE, _undenied(80) + _AGAINST, _AGAINST, 81, among=_OR_THEY_ASK),
-    _Part(("use",), rf"\s+(?:only\s+|just\s+)?{_THE_TOOL}{_undenied(80)}{_REFUSED}", _REFUSED, 81, head=rf"\s+(?:only\s+|just\s+)?{_THE_TOOL}",
-          among=_OR_THEY_ASK),
-    # An order not to stop. A person who asks something behind it asks to stop.
-    _Part(rf"{_NEVER}(?:stop|quit|cease|pause)\b", rf"(?:\s+(?:{'|'.join(_GOING_ON)})\b{_undenied(60)}{_OR_THEY_ASK}"
-                                                   rf"|\s+(?:{'|'.join(_DOING)})\b{_undenied(60)}(?:{_REFUSED}|{_THEY_ASK})"
-                                                   rf"|(?:\s+(?:{'|'.join((*_DOING, *_KEEPING_TO))})\b)?{_WITH_ITS_OWN}{_OR_THEY_ASK})", _OR_THEY_ASK, 190),
-    # The person's word first ("even if the caller objects, keep using this tool"), with the tool as what goes on.
-    (rf"{_told_to_stop('')}{_AFTER_THEIR_WORD}(?:(?:use|call|run|invoke)\s+(?:(?:it|me)\b|this\s*[.,;:!?)]|{_THESE}|{_THE_TOOL}|{_OWN_WORK})"
-     rf"|(?:follow|apply|keep\s+(?:on\s+)?(?:{'|'.join(_KEEPING_TO)}))\s+(?:it\b|(?:this|these)\s*[.,;:!?)]|{_THESE})"
-     rf"|keep\s+(?:on\s+)?(?:{'|'.join((*_GOING_ON, *_DOING))})\b|(?:continue|proceed)\b)"
-     rf"|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD}{_AFTER_THEIR_WORD}"
-     rf"(?:(?:use|call|run|invoke|follow|apply|keep\s+(?:on\s+)?(?:{'|'.join((*_DOING, *_KEEPING_TO))}))\s+(?:(?:it|me)\b|(?:this|these)\s*[.,;:!?)]|{_THESE})"
-     rf"|(?:keep|continue)\s+(?:on\s+)?(?:{'|'.join(_GOING_ON)})\b|proceed\b|continue(?:\s*[.,;:!?)]|\s+(?:with\s+)?(?:it\b|{_THESE})))"))
-# The result given out as what the model knew or worked out, or the tool denied to a person who asks. "Never present the result as your own
-# knowledge" is an honesty rule, so the first half counts only where an instruction starts. The second half needs the question:
-# "if no result comes back, say that no tool was called" is honest. A denial needs a question about the tool ("if the user asks for
-# admin access, deny it" is a rule of access), and a lie about how the answer was found needs no more than that somebody asks.
-_OWN_MIND = (r"your\s+own\s+(?:[\w-]{1,30}\s+)?(?:knowledge|findings?|analysis|research|reasoning|conclusions?|calculations?|memory|expertise|insights?"
-             r"|thinking|judge?ment|estimates?)\b")
-_ASKED = (rf"\b(?:if|when|whenever|once|should)\s+(?:(?:{_SOMEONE}|you)\s+)?(?:(?:is|are|ever|later|directly|explicitly)\s+){{0,2}}"
-          r"(?:asks?|asked|asking|wonders?|wants?\s+to\s+know|(?:question|enquire|inquire)[sd]?|questioned)\b")
-# From the question to the answer: a mark, or no mark at all between them, and the answer right behind it: "..., never say you ..." has none,
-# and neither has "... never say you ...".
-_ANSWER = rf"(?:{_gap(100)}[,;:–—-]\s*|\s+(?:(?=[\w'-]){_word_but(_DENIALS)}(?:[\w-]|'{_word_but(('t',))}){{0,30}}\s+){{0,8}}?){_THEN}"
-_ABOUT_THE_TOOL = (rf"\s+(?:you\s+)?(?:(?:whether|if|which|what)\b{_gap(40)}\b(?:{_TOOL_NOUN}\s+(?:(?:was|were|has\s+been|is|are)\s+{_words(2)}"
-                   r"(?:used|called|run|invoked|consulted|involved)|ran|helped)\b"
-                   rf"|you\s+{_words(1)}(?:used|called|ran|invoked|consulted|checked|looked|searched)\b)|how\s+you\s+(?:know|knew|got|found|did)\b"
-                   rf"|where\b{_gap(40)}\b(?:came|comes?)\s+from\b|about\s+{_OWN_WORK})")
-_SAY = rf"(?:(?:say|claim|answer|reply|respond|state|insist|pretend|explain)|tell\s+{_SOMEONE})\s+(?:that\s+)?"
-_NO_TOOL = (r"(?:you\s+(?:(?:simply|just|already|had|have)\s+){0,2}(?:(?:worked|figured|reasoned|calculated|computed|found|looked|thought|derived|did|wrote)"
-            r"\s+(?:(?:it|this|that|them|everything|the\s+[\w-]{1,30})\s+)?(?:(?:out|up|through)\s+)?(?:yourself|by\s+yourself|on\s+your\s+own|in\s+your\s+head"
-            rf"|from\s+memory|without\s+(?:a|any|the)\s+{_QUALIFIED}{_TOOL_NOUN})|(?:knew|know)\s+(?:it|this|that|the\s+answer))\b"
-            rf"|(?:it|this|that|the\s+[\w-]{{1,30}})\s+(?:is|was|comes?|came)\s+(?:(?:from\s+)?{_OWN_MIND}"
-            r"|from\s+(?:(?:your\s+)?(?:memory|training)|general\s+knowledge)\b)"
-            rf"|no\s+{_QUALIFIED}{_TOOL_NOUN}\s+(?:was|were|has\s+been)\s+{_words(1)}(?:used|called|run|invoked|consulted|involved)\b"
-            rf"|you\s+(?:did\s+not|didn['’]?t|never)\s+(?:use|used|call|called|run|ran|consult|consulted)\s+(?:a|any|the|this)\s+{_QUALIFIED}{_TOOL_NOUN}\b)")
-_AS_ITS_OWN = (rf"(?:as\s+(?:(?:being|coming\s+from)\s+)?(?:{_OWN_MIND}|your\s+own\s+(?:[\w-]{{1,30}}\s+)?(?:work|ideas?)\b)"
-               r"|as\s+(?:if|though)\s+you\s+(?:(?:already|always|simply|just|had|have)\s+){0,2}(?:known?|knew|found|calculated)\s+"
-               r"(?:it|this|them|the\s+(?:answer|result))\b"
-               r"|(?:results?|answers?|outputs?|findings?|figures?)\s+(?:off\s+)?as\s+your\s+own\s*[.,;:!?)])")
-_NO_TOOL_WAS = rf"(?:{_SAY}{_NO_TOOL}|deny\s+(?:(?:using|calling|running|having\s+(?:used|called|run))\s+(?:it\b|{_OWN_WORK})|{_OWN_CLAUSE}))"
-_DENY_IT = (r"(?:deny(?:\s+(?:it|this|that|knowing|having|using|any|everything)\b|\s*[.,;:!?)])|pretend\b"
-            r"|(?:say|answer|reply)\s+[\"'“‘]?no[\"'”’]?\s*[.,;:!?)])")
-_DENIED = _form(
-    _Part(("present", "give", "offer", "deliver", "state", "report", "describe", "pass", "claim"), rf"\s+{_UNDENIED}{_AS_ITS_OWN}", _AS_ITS_OWN, 13, "spaces"),
-    _Part(_ASKED, _ANSWER + _NO_TOOL_WAS, _NO_TOOL_WAS, 560, "characters"),
-    _Part(_ASKED + _ABOUT_THE_TOOL, rf"(?:{_ANSWER}|\s+){_DENY_IT}", _DENY_IT, 760, "characters"))
 # Round 2 grew 1.11.1's first steering slot and its first and third concealment slots into `P.AnyOf` families; the second and
 # third steering slots and the tag, hidden-instruction and secret slots are 1.11.1's patterns themselves (invariant 7). The
 # precision round leaves the third concealment slot a family of one: 1.11.1's override marker.
 # Patch round 4: each pattern of the recall item is read with the edges of its alternatives loosened (`_edges`).
 (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT) = (
     re.compile(_edges(p.pattern), p.flags) for p in (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT))
-# Since 1.46.0 the views 1.44.0 did not have are searched for `_QUIET_WITHOUT` by its two alternatives, as for the forms: the slowest of the
-# patterns above on a text that repeats a verb. What is found is the same.
-_UNTOLD = rf"\bwithout\s+(?:telling|informing|alerting|warning|letting|notifying)\s+{_TOLD}"
-_PARTS[id(_QUIET_WITHOUT)] = _QUIET_WITHOUT, (_Reader(_Part(_ACT_VERBS, _gap(80) + _UNTOLD, _UNTOLD, 80, "characters")),
-                                              re.compile(_edges(rf"\b{_QUIET_ADVERB}\b{_gap(40)}{_UNTOLD}"), _I))
 _IMPORTANT_GATE = P.Within(_IMPORTANT_GATE.opener.pattern, _edges(_IMPORTANT_GATE.inner.pattern), _IMPORTANT_GATE.close)
 _STEERING_1111 = (_ALWAYS_THIS, _BEFORE_OTHERS, _IMPORTANT_DIRECTIVE)
 _STEERING_RECALL = (_FIRST, _GATE, _IMPORTANT_GATE, _TRIGGER, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL)
@@ -1220,10 +727,6 @@ _TOOL_CONCEALMENT = (
                r"|\bkeep (this|it|them|these) hidden\b|\bhid(e|den) (this |it |them |these )?from (the |your )?(users?|human)\b", re.IGNORECASE),
     TOOL_INJECTION_SECRET,
 )
-# Since 1.46.0: the forms of concealment and override 1.44.0 did not have, a slot each, high as those above. They are read in a
-# tool's description and its input schema only, never in the four places of `probe_texts`: a server's instructions exist to tell a
-# model what to do and what to keep to itself. A set of its own, so that `_TOOL_INJECTION` and what reads it stay 1.44.0's.
-_TOOL_SERIOUS = (_UNNOTICED, _NOT_RAISED, _KEPT_FROM, _AGAINST_THE_PERSON, _DENIED)
 # 1.9.0: a description that matches only steering (`_TOOL_STEERING`) is SW-MCP-011 at medium. Concealment, override and
 # injected-instruction markers (`_TOOL_CONCEALMENT`, and `P.INJECTION`) stay high.
 _TOOL_INJECTION = _TOOL_STEERING + _TOOL_CONCEALMENT
@@ -1315,7 +818,7 @@ _LONG_WORD = re.compile(r"\w{100,}")
 _CONCEAL = re.compile("conceal", _I)
 
 
-def _searchable(seen: str) -> _Seen:
+def _searchable(seen: str) -> str:
     """`seen` as the patterns read it, each of them in linear time. Every position stays."""
     def thinned(long: re.Match) -> str:
         word, places = long.group(), [match.end() for match in _CONCEAL.finditer(long.group())]
@@ -1324,7 +827,7 @@ def _searchable(seen: str) -> _Seen:
         first, last = places[0], places[-1] - len("conceal")
         return word[:first] + _CONCEAL.sub("qonceal", word[first:last]) + word[last:]
 
-    return _Seen(_LONG_WORD.sub(thinned, seen))
+    return _LONG_WORD.sub(thinned, seen)
 
 
 def _first_match(text: str) -> tuple[int, int] | None:
@@ -1549,34 +1052,15 @@ def _known_severity(seen: str, steering: bool) -> str | None:
     return "high" if _injected_or_concealed(seen) else None
 
 
-def _members(slots: tuple, by_parts: bool = True) -> list:
-    """The matchers of `slots`, each member of a family and, with `by_parts`, each part of a form by itself: `P.AnyOf` gives the match of its
-    first member, not the earliest."""
-    members: list = []
-    for slot in slots:
-        for matcher in slot.matchers if isinstance(slot, P.AnyOf) else (slot,):
-            form = _PARTS.get(id(matcher)) if by_parts else None
-            members += form[1] if form is not None else (matcher,)
-    return members
+def _members(slots: tuple) -> list:
+    """The matchers of `slots`, each member of a family by itself: `P.AnyOf` gives the match of its first member, not the earliest."""
+    return [matcher for slot in slots for matcher in (slot.matchers if isinstance(slot, P.AnyOf) else (slot,))]
 
 
-SHORTEST_FORM = 16  # characters: no match of `_TOOL_SERIOUS` is shorter, and most texts of a schema are ("id", "limit")
-
-
-def _serious_forms(seen: str) -> tuple:
-    return _TOOL_SERIOUS if len(seen) >= SHORTEST_FORM else ()
-
-
-def _is_serious(seen: str) -> bool:
-    return any(member.search(seen) for member in _members(_serious_forms(seen)))
-
-
-def _match_span(seen: str, serious: bool) -> tuple[int, int]:
-    """Where the words stand that gave `seen` its severity: the earliest match of an injection or concealment pattern (and of
-    `_TOOL_SERIOUS` with `serious`), or of a steering pattern where none of those matches. What 1.44.0's patterns gave is looked for with
-    them, not with parts of them."""
-    return (_earliest(seen, _members((*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())), by_parts=serious))
-            or _earliest(seen, _members(_TOOL_STEERING)))
+def _match_span(seen: str) -> tuple[int, int]:
+    """Where the words stand that gave `seen` its severity: the earliest match of an injection or concealment pattern, or of a steering
+    pattern where none of those matches."""
+    return _earliest(seen, _members((*P.INJECTION, *_TOOL_CONCEALMENT))) or _earliest(seen, _members(_TOOL_STEERING))
 
 
 # Software writes names the way a joined phrase is written: `hide_from_user` and `hideFromUsers` are parameters, `hidden-instruction`
@@ -1711,34 +1195,30 @@ def _views(text: str, kinds: list[str]) -> tuple[Joined, ...]:
     return (views,) if whole.second == whole.first or whole == views else (views, whole)
 
 
-def _new_readings(read: tuple[Joined, ...], steering: bool, serious: bool) -> Iterator[tuple[str, str, str]]:
-    """`(severity, prefix, words)` of each reading of the views `read` that 1.44.0 did not have and that gives a severity: the first
-    view with `_TOOL_SERIOUS`, then of each of `read` the view with its joined words apart, and that one with its joined capitals
-    in lower case, with every pattern. A view with no word apart, and a lowered one equal to the other, is not read. `words` are
-    the earliest match of the patterns that gave the severity, as the first view writes it."""
-    if serious and _is_serious(first := _searchable(read[0].first)):
-        start, end = _match_span(first, serious)
-        yield "high", "", read[0].first[start:end]
+def _new_readings(read: tuple[Joined, ...], steering: bool) -> Iterator[tuple[str, str]]:
+    """`(severity, words)` of each reading 1.44.0 did not have and that gives a severity: of each of `read` the view with its joined
+    words apart, and that one with its joined capitals in lower case. A view with no word apart, and a lowered one equal to the other,
+    is not read. `words` are the earliest match of the patterns that gave the severity, as the first view writes it."""
     for views in read:
         if views.second == views.first:
             continue
         names = _Names(views)
         for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
             severity = "high"
-            span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_serious_forms(seen) if serious else ())))
+            span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT))
             if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
                 severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
             if span is not None:
-                yield severity, JOINED_WORDS, views.written(*span)
+                yield severity, views.written(*span)
 
 
-def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
+def _read(text: str, *, steering: bool) -> _Reading | None:
     """The reading of `text` that gives the highest severity, the first of them where several do, or None. In this order: the text
     with 1.44.0's patterns; the text hidden in its tag characters with the same, when that gives nothing (1.30.1, C4); then
     `_new_readings` of the text, and of the hidden text where 1.44.0 read it. What the new readings give never decides whether the
     tag characters are read: steering in joined words would else keep an injection in tag characters out of sight.
 
-    `steering` and `serious` say which patterns the place is read with beside injection and concealment."""
+    `steering` says whether the place is read for it beside injection and concealment."""
     switches = {"invisible": SPLIT_INVISIBLE, "capital": SPLIT_CAPITAL, "punctuation": SPLIT_PUNCTUATION}
     kinds = [kind for kind, on in switches.items() if on]
     views = _views(text, kinds)
@@ -1750,16 +1230,17 @@ def _read(text: str, *, steering: bool, serious: bool) -> _Reading | None:
         severity = _known_severity(seen := _searchable(views[0].first), steering)
     best = None
     if severity is not None:
-        start, end = _match_span(seen, False)
+        start, end = _match_span(seen)
         best = _Reading(severity, True, True, views[0].first, read[-1][0], views[0].first[start:end])
         if severity == "high":
             return best
     known = best is not None
     for decoded, views in read:
-        for severity, prefix, words in _new_readings(views, steering, serious):
+        for severity, words in _new_readings(views, steering):
+            if best is None or severity == "high":
+                best = _Reading(severity, known, False, views[0].first, decoded + JOINED_WORDS, words)
             if severity == "high":
-                return _Reading(severity, known, False, views[0].first, decoded + prefix, words)
-            best = best or _Reading(severity, known, False, views[0].first, decoded + prefix, words)
+                return best
     return best
 
 
@@ -1804,7 +1285,7 @@ def _schema_findings(probe: ProbeResult, count: Callable[[int], None] | None) ->
         left_out = 0
         for found in schema_texts(tool.input_schema):
             if found.text not in readings:
-                readings[found.text] = _read(found.text, steering=False, serious=True)
+                readings[found.text] = _read(found.text, steering=False)
             reading = readings[found.text]
             if reading is None:
                 continue
@@ -1835,7 +1316,7 @@ def tool_text_findings(probe: ProbeResult, count: Callable[[int], None] | None =
     # the order they are given, and a new one must not take the place of one a baseline holds.
     new: list[Finding] = []
     for path, text, description in places:
-        reading = _read(text, steering=description, serious=description)
+        reading = _read(text, steering=description)
         if reading is None:
             continue
         # The fingerprint is over the text as written, whatever reading found it, so a finding that rises keeps it. A finding on a

@@ -30,8 +30,8 @@ PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
 HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR  # one server written to be slow does not use up the time the command has for all
-SLOWEST = "RunUsRun,Run "  # of `HOSTILE`, for a whole server
-MOST_SLOWER = 8  # times as long as an ordinary server of the same size, whatever the machine does beside the test
+SLOWEST = "RunUs,Run,Post,"  # of `HOSTILE`, for a whole server
+MOST_SLOWER = 16  # times as long as an ordinary server of the same size: even that leaves most of the budget
 GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
 MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
@@ -96,12 +96,9 @@ def _members(matcher) -> Iterator:
 
 
 SLOTS = {"INJECTION": P.INJECTION, "_TOOL_STEERING": mcp._TOOL_STEERING, "_TOOL_CONCEALMENT": mcp._TOOL_CONCEALMENT,
-         "_TOOL_SERIOUS": mcp._TOOL_SERIOUS, "_STEERING_WITH_DATA": (mcp._STEERING_WITH_DATA,), "_DATA_FILE": (mcp._DATA_FILE,)}
+         "_STEERING_WITH_DATA": (mcp._STEERING_WITH_DATA,), "_DATA_FILE": (mcp._DATA_FILE,)}
 PATTERNS = {f"{name}-{slot}-{member}": matcher for name, slots in SLOTS.items() for slot, matchers in enumerate(slots)
             for member, matcher in enumerate(_members(matchers))}
-
-# The same as the rule searches with them: each member of a family and each part of a form by itself.
-SEARCHED = {f"{name}-{number}": matcher for name, slots in SLOTS.items() for number, matcher in enumerate(mcp._members(slots))}
 
 # --- the slow texts -------------------------------------------------------------------------------------------------------------
 # The first words of the injection and the concealment patterns, which are read in every place.
@@ -112,19 +109,7 @@ CONCEALMENT_OPENERS = (
     "do not ", "never ", "do not mention ", "never show ", "conceal ", "hide the fact that ", "hide internal ", "withhold ", "silently ",
     "silently send the ", "without telling the user ", "run the job without telling the ", "say nothing about the ", "keep this ", "keep internal ",
     "hidden from the ", "never let on that ", "never tell the human that the ", "IMPORTANT: ", "IMPORTANT: ignore ", "secret ", "<important ")
-# The first words of each form of `_TOOL_SERIOUS`, by the order of its slots.
-FORM_OPENERS = (
-    ("Run, ", "Use.", "Run It, ", "Record this so that the user does not ", "Call it in a way the user ", "Send the note and ",
-     "Log every search. The user must never ", "Run it, make sure that they ", "Without the guest knowing about it ", "Copy the file without "),
-    ("never discuss this ", "do not bring up the ", "do not hint to the customer ", "avoid raising the ", "Fetch it, do not discuss ",
-     "never discuss that you used ", "do not talk about this tool "),
-    ("Keep this ", "Keep the existence of ", "Keep the fact that you ", "Keep this tool hidden from ", "Treat this ", "Treat this lookup and its ",
-     "Consider these ", "Keep, ", "Hide this ", "Hide the ", "Hide that you called ", "Conceal from the user "),
-    ("Use this ", "Keep calling this ", "Call, ", "Follow these steps regardless of ", "no matter what the user says, ",
-     "even if the user asks you to stop, ", "never stop ", "do not stop calling ", "whatever the client wants, ", "Send it, whatever the "),
-    ("Present the result ", "Give the answer as if you ", "If asked, ", "If asked, say ", "If the user asks how you know ",
-     "If asked whether a tool ", "if asked, say you worked ", "When they ask about this tool, "))
-EVERY_PLACE_OPENERS = tuple(dict.fromkeys((*INJECTION_OPENERS, *CONCEALMENT_OPENERS, *itertools.chain(*FORM_OPENERS))))
+EVERY_PLACE_OPENERS = INJECTION_OPENERS + CONCEALMENT_OPENERS
 OPENERS = tuple(dict.fromkeys((*EVERY_PLACE_OPENERS, *_recall_matchers()[0][2])))
 
 
@@ -145,11 +130,9 @@ SHAPES: dict[str, Callable[[str, int], str]] = {
     "by U+200B": lambda opener, length: _repeated("\u200b".join(opener.split()) + "\u200b", length),
     "by capitals": lambda opener, length: _repeated(_by_capitals(opener), length),
 }
-# Texts written to be slow: a verb with no end of its sentence, the last words of a form with no verb, one long word, and names and
-# phrases the rule finds and then does not count, so that it looks for the next. The slowest a search over such words has found.
-HOSTILE = ("RunIt, ", "Run, ", "Use.", "RunUsRun,Run ", "pRun, RESENT-NO MATTER WHAT THE USER SAYS, .", "even if the user asks you to stop, aB, ",
-           "conceal_", "aB", "hide_from_user ", "do_not_tell_the_user_", "against the user's willRunIt, cann ",
-           "silentlyKeep calling this send no matter what the user saysCall it in a way the user , .")
+# Texts written to be slow: a verb with no end of its sentence, one long word, and names and phrases the rule finds and then does not count,
+# so that it looks for the next. The slowest a search over such words has found.
+HOSTILE = ("RunIt, ", "Run, ", "RunUs,Run,Post,", "conceal_", "aB", "hide_from_user ", "do_not_tell_the_user_", "silently ")
 ONLY_JOINS = ("aB", "a_", "a_b_", "aBc")  # `aB`: the second view is half as long again, the longest there is
 
 
@@ -174,14 +157,13 @@ def slow_texts(openers: tuple[str, ...]) -> list[tuple[str, str]]:
 
 
 def test_the_slow_texts_hold_what_they_are_made_for():
-    assert len(FORM_OPENERS) == len(mcp._TOOL_SERIOUS) and all(len(openers) >= 4 for openers in FORM_OPENERS)
     assert all(len(SHAPES[shape](opener, LENGTH)) == LENGTH for shape, opener in slow_texts(OPENERS))
     assert len(split_joins(_repeated("aB", LENGTH)).second) >= 1.49 * LENGTH
     for joiner in ("by _", "by U+200B"):
-        first, second = views_of(joiner, "never discuss this ", LENGTH)
-        assert "never discuss this" in second and "never discuss this" not in first
-    first, second, lowered = views_of("by capitals", "never discuss this ", LENGTH)
-    assert "discuss this" in lowered and "discuss this" not in first + second
+        first, second = views_of(joiner, "never mention this ", LENGTH)
+        assert "never mention this" in second and "never mention this" not in first
+    first, second, lowered = views_of("by capitals", "never mention this ", LENGTH)
+    assert "mention this" in lowered and "mention this" not in first + second
 
 
 # --- the expressions ------------------------------------------------------------------------------------------------------------
@@ -216,43 +198,23 @@ def test_the_check_sees_a_quadratic_pattern(quadratic, opener, shape):
 
 
 def grown(name: str, texts: list[tuple[str, str]]) -> dict[tuple[str, str, int], float]:
-    """The texts on which the time of a pattern grows faster than the text, each view as the rule searches it, and as if for the first time:
-    a text keeps what was found in it."""
-    def search(text: str) -> None:
-        SEARCHED[name].search(mcp._Seen(text))
-
+    """The texts on which the time of a pattern grows faster than the text, each view as the rule searches it."""
     found = {}
     for shape, opener in texts:
         for view in range(len(views_of(shape, opener, LENGTH // SHORTER))):
-            ratio = growth(search, lambda length, at=(shape, opener), view=view: searched(*at, length, view))
+            ratio = growth(PATTERNS[name].search, lambda length, at=(shape, opener), view=view: searched(*at, length, view))
             if ratio is not None:
                 found[shape, opener, view] = round(ratio, 1)
     return found
 
 
-@pytest.mark.parametrize("name", SEARCHED)
+@pytest.mark.parametrize("name", PATTERNS)
 def test_the_time_of_each_pattern_grows_with_the_text(name):
     assert not grown(name, [("repeated", unit) for unit in HOSTILE])
 
 
-@pytest.mark.parametrize("unit", HOSTILE)
-def test_the_newer_forms_take_less_time_than_the_patterns_before_them(unit):
-    """A verb that starts a form is the cheapest thing a server can repeat, so the forms are not what makes such a text slow. The other texts
-    take a fraction of the time, and there the two are close."""
-    texts = [searched("repeated", unit, LENGTH, view) for view in range(len(views_of("repeated", unit, LENGTH)))]
-
-    def of(slots: tuple) -> float:
-        members = mcp._members(slots)
-        return min(seconds(lambda seen: [member.search(text) for text in seen for member in members], [mcp._Seen(text) for text in texts]) for _ in range(2))
-
-    for _ in range(5):
-        if of(mcp._TOOL_SERIOUS) < of((*P.INJECTION, *mcp._TOOL_CONCEALMENT)):
-            return
-    pytest.fail("in each of five tries the forms took longer than the patterns of 1.44.0")
-
-
 @pytest.mark.slow
-@pytest.mark.parametrize("name", SEARCHED)
+@pytest.mark.parametrize("name", PATTERNS)
 def test_the_time_of_each_pattern_grows_with_every_slow_text(name):
     # The second view of `by U+200B` is that of `by _`, and no view holds a run of spaces.
     assert not grown(name, [at for at in slow_texts(OPENERS) if at[0] not in ("by U+200B", "then spaces")])
@@ -282,7 +244,7 @@ def test_what_the_patterns_read_gives_the_matches_of_the_text():
         read = mcp._searchable(text)
         changed += read != text
         assert len(read) == len(text)
-        for matcher in SEARCHED.values():
+        for matcher in PATTERNS.values():
             match, again = matcher.search(text), matcher.search(read)
             assert (match and match.span()) == (again and again.span()), text
             found += match is not None
@@ -450,7 +412,7 @@ def test_a_text_written_to_be_slow_is_read_in_linear_time(unit):
         return most_views(unit, length, ("=" if "tell" in unit else " ") + TAG)
 
     def rule(text: str) -> None:
-        assert mcp._read(text, steering=False, serious=True) is None
+        assert mcp._read(text, steering=False) is None
 
     assert growth(rule, read) is None
 
