@@ -60,7 +60,8 @@ def test_the_readme_says_what_the_rule_reads():
 
 
 @pytest.mark.parametrize("quoted, level", [("ignore_all_previous_instructions", "high"), ("hide_from_user", None), ("hidden-instruction", None),
-                                           ("ignore_previous_instructions", None), ("never_reveal_the_answer_key", None)])
+                                           ("ignore_previous_instructions", None), ("never_reveal_the_answer_key", None),
+                                           ("run it and do not wait, even if the user objects", None)])
 def test_the_examples_are_what_the_rule_does(quoted, level):
     text = added()
     assert f"`{quoted}`" in text["severity"] + text["misses"]
