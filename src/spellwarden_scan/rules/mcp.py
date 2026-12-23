@@ -729,7 +729,7 @@ _QUIET_WITHOUT = re.compile(
 # opens a text is not read, and a form that needs its sentence to end, or a word behind it, needs the mark or the word, since the end of a
 # text is no place a line glued on leaves alone.
 # Most characters of a text start none of these, so `_opening` and `_NEVER` first look at the one character their match begins with, and
-# the engine tries no verb at the others: without it the five take twice as long. That character is the match's own, as in a gap. The
+# the engine tries no verb at the others. That character is the match's own, as in a gap. The
 # negation keeps the boundary before it, so that "whenever discussing this step" does not hold a "never discussing".
 def _opening(verbs: tuple[str, ...], then: str) -> str:
     """`_starting`, tried only at a mark, a capital letter or the first letter of the words it links with ("and", "so", "you must")."""
@@ -737,53 +737,197 @@ def _opening(verbs: tuple[str, ...], then: str) -> str:
 
 
 class _Part(NamedTuple):
-    """One wording of a form (`_form`). Where a gap stands in `source`, `ends` is all that stands behind it, and `reach` is the most
-    characters a match can hold before `ends`, each step of `_undenied` taken for one: the gap, the longest verb and the words that go
-    before a verb."""
+    """One wording of a form (`_form`): one of the verbs `opens` where an instruction starts (`_opening`), or a pattern for other first words,
+    and `then` behind it. Where `then` holds a gap, no match does without `ends` behind it, and the gap takes at most `reach` of what
+    `by` names: characters, steps of `_undenied` or the spaces between words. `head` is what stands before the gap, and `ends` starts only
+    where `among` does, which other parts look for too."""
 
-    source: str
+    opens: tuple[str, ...] | str
+    then: str
     ends: str = ""
     reach: int = 0
+    by: str = "steps"
+    head: str = ""
+    among: str = ""
+
+    def source(self) -> str:
+        return self.opens + self.then if isinstance(self.opens, str) else _opening(self.opens, self.then)
 
 
-class _Gapped:
-    """`search` of the pattern of a part with a gap, in the time its `ends` take. A text that repeats a verb and never ends the sentence
-    has the pattern read the gap again after each verb ("Run, Run, ..."), 100 times the work. So `ends` are looked for first, and the
-    pattern is tried only where they stand, from the start of their sentence. White space in the text is collapsed."""
+class _Openings(NamedTuple):
+    """Where a part can start in a text, in order: the start, the least and the most its head takes, and whether it is read with its letter
+    case, as after a verb with a capital letter (`_starting`)."""
 
-    __slots__ = ("_pattern", "_ends", "_cased", "_untitled", "_reach", "_steps")
+    starts: list[int]
+    least: list[int]
+    most: list[int]
+    cased: list[bool]
+
+
+class _Seen(str):
+    """A text as the patterns read it (`_searchable`). It keeps what more than one part of a form asks of it, so each is looked for once."""
+
+    @functools.cached_property
+    def verbs(self) -> list[_Openings]:
+        """For each of `_VERBS`, where one of them starts an instruction."""
+        pattern, lists_of = _verb_scan()
+        found = [_Openings([], [], [], []) for _ in _VERBS]
+        known: dict[str, tuple[list[_Openings], list[tuple[int, bool]]]] = {}  # the ways to read each opening as it is written
+        for match in pattern.finditer(self):
+            written = match.group()
+            if written not in known:
+                spelled = " ".join(match[match.lastgroup].split())
+                verb = spelled.translate(_ODD_LETTERS).lower()
+                ways = [(0, match.lastgroup == "title")]
+                if match.lastgroup == "plain" and spelled in (verb.upper(), verb[0].upper() + verb[1:]):  # by its capitals it starts one too
+                    ways.append((match.start("plain") - match.start(), spelled != verb.upper()))
+                known[written] = [found[number] for number in lists_of[verb]], ways
+            lists, ways = known[written]
+            start, end = match.span()
+            for openings in lists:
+                for skipped, cased in ways:
+                    openings.starts.append(start + skipped)
+                    openings.least.append(end)
+                    openings.most.append(end)
+                    openings.cased.append(cased)
+        return found
+
+    @functools.cached_property
+    def _bounds(self) -> tuple[list[int], list[int], list[int], list[int]]:
+        sentences, denied, more, letters = [], [], [], [0]
+        for match in _BOUNDS.finditer(self):
+            if match.lastgroup == "sentence":
+                sentences.append(match.start())
+                denied.append(match.start())
+            elif match.lastgroup == "denial":
+                denied.append(match.start())
+            else:
+                more.append(match.start())
+                letters.append(letters[-1] + len(match.group()))
+        return sentences, denied, more, letters
+
+    def reaches(self, start: int, end: int, reach: int, by: str) -> bool:
+        """Whether a gap can go from `start` to `end`: no further than `reach`, not past the end of a sentence and, but for one counted in
+        characters, not past a word of `_DENIALS`."""
+        sentences, denied, more, letters = self._bounds
+        limits = sentences if by == "characters" else denied
+        limit = bisect.bisect_left(limits, start)
+        if limit < len(limits) and limits[limit] < end:
+            return False
+        if by == "spaces":
+            return end - start <= reach * _LONGEST_WORD and self.count(" ", start, end) <= reach
+        if by == "characters" or end - start <= reach:
+            return end - start <= reach
+        # A step takes one character, and the letters `_word_but` reads of a word behind it.
+        return end - start - (letters[bisect.bisect_left(more, end)] - letters[bisect.bisect_left(more, start)]) <= reach
+
+    @functools.cached_property
+    def openings(self) -> dict[_Reader, _Openings]:
+        """Where a part starts that has first words or a head of its own."""
+        return {}
+
+    @functools.cached_property
+    def _places(self) -> dict[str, tuple[list[int], list[int]]]:
+        return {}
+
+    def places(self, ends: str, among: str = "") -> tuple[list[int], list[int]]:
+        """Where `ends` starts, in order, and where it does with its letters in the case the pattern has them in."""
+        if ends not in self._places:
+            pattern, cased = _ends_scan(ends)
+            if among:
+                found = [place for place in self.places(among)[0] if pattern.match(self, place)]
+            else:
+                found, match = [], pattern.search(self)
+                while match is not None:
+                    found.append(match.start())
+                    match = pattern.search(self, match.start() + 1)
+            self._places[ends] = found, [place for place in found if cased.match(self, place)]
+        return self._places[ends]
+
+
+class _Reader:
+    """`search` of the pattern of a part, tried once at each place the part can start, and where it holds a gap only when the words it ends
+    with are in reach. The pattern alone reads the gap again after each verb of a text that repeats one ("Run, Run, ..."), 100 times the
+    work. White space in the text is collapsed."""
+
+    __slots__ = ("part", "_pattern", "_verbs", "_opens", "_heads")
 
     def __init__(self, part: _Part) -> None:
-        self._pattern, self._ends, self._reach = re.compile(_edges(part.source), _I), re.compile(_edges(part.ends), _I), part.reach
-        # After a verb with a capital letter a pattern reads letter case and keeps its edges (`_starting`): it can end elsewhere, and where
-        # `ends` do not stand in that case it is read without those verbs, its last alternative.
-        self._cased = re.compile(part.ends)
-        others, titled, _ = part.source.rpartition("|(?-i:(?:")
-        self._untitled = re.compile(_edges(others + ")"), _I) if titled else self._pattern
-        self._steps = _STEP in part.source
+        self.part, self._pattern, self._verbs, self._opens, self._heads = part, re.compile(_edges(part.source()), _I), None, None, ()
+        if isinstance(part.opens, str):
+            self._opens = re.compile("|".join(map(_edge_start, _split_top(part.opens))), _I)
+        else:
+            if part.opens not in _VERBS:
+                _VERBS.append(part.opens)
+            self._verbs = _VERBS.index(part.opens)
+            if part.head:  # the words between two others are the fewest there can be, and then the most
+                self._heads = tuple(re.compile(_opening(part.opens, head), _I) for head in (part.head, part.head.replace("}?", "}")))
 
-    def _back(self, seen: str, end: int) -> int:
-        """How far before `end` a match can start: `reach`, and the letters the steps between the two take beside their first character. No
-        further, since each verb too far back has the pattern read a whole gap for nothing."""
-        if not self._steps:
-            return self._reach
-        for longer in (2, _LONGEST_STEP):  # few words start with such letters, so twice `reach` nearly always holds them all
-            back = self._reach + sum(map(len, _LETTERS.findall(seen, max(0, end - longer * self._reach), end + 1)))
-            if back <= longer * self._reach:
-                break
-        return back
+    def _openings(self, seen: _Seen) -> _Openings:
+        if self._opens is None and not self._heads:
+            return seen.verbs[self._verbs]
+        if self not in seen.openings:
+            found = []
+            if self._opens is not None:
+                match = self._opens.search(seen)
+                while match is not None:
+                    found.append((match.start(), match.end(), match.end(), False))
+                    match = self._opens.search(seen, match.start() + 1)
+            else:
+                shortest, longest = self._heads
+                openings = seen.verbs[self._verbs]
+                for start, cased in zip(openings.starts, openings.cased, strict=True):
+                    if match := shortest.match(seen, start):
+                        found.append((start, match.end(), longest.match(seen, start).end(), cased))
+            seen.openings[self] = _Openings(*map(list, zip(*found, strict=True))) if found else _Openings([], [], [], [])
+        return seen.openings[self]
 
     def search(self, seen: str, pos: int = 0) -> re.Match | None:
-        at = pos
-        while (end := self._ends.search(seen, at)) is not None:
-            low = max(pos, end.start() - self._back(seen, end.start()))
-            low = max(low, seen.rfind(". ", low, end.start()))  # no gap goes past the end of a sentence
-            cased = self._cased.match(seen, end.start())
-            match = (self._pattern if cased else self._untitled).search(seen, low, max(end.end(), cased.end() if cased else 0) + 1)
-            if match and (match := self._pattern.match(seen, match.start())):  # again, without the cut, which is no end of a word
+        seen = seen if isinstance(seen, _Seen) else _Seen(seen)
+        part = self.part
+        starts, least, most, cased = self._openings(seen)
+        first = bisect.bisect_left(starts, pos)
+        places, cased_places = seen.places(part.ends, part.among) if part.ends and first < len(starts) else ([], [])
+        if part.ends and not places:
+            return None
+        for number in range(first, len(starts)):
+            if part.ends:
+                ends = cased_places if cased[number] else places
+                place = bisect.bisect_left(ends, least[number])
+                if place == len(ends) or not seen.reaches(most[number], ends[place], part.reach, part.by):
+                    continue
+            if match := self._pattern.match(seen, starts[number]):
                 return match
-            at = end.start() + 1
         return None
+
+
+# The verbs of each part, and the characters outside ASCII a pattern that ignores case reads as a letter.
+_VERBS: list[tuple[str, ...]] = []
+_ODD_LETTERS = str.maketrans("\u0130\u0131\u017f\u212a", "iisk")
+
+
+@functools.cache
+def _verb_scan() -> tuple[re.Pattern, dict[str, list[int]]]:
+    """The pattern of `_opening` for all of `_VERBS` at once, and the numbers of the lists that hold each verb. A verb that begins as a longer
+    one does ("keep" and "keep calling") starts where that one does."""
+    verbs = {verb for each in _VERBS for verb in each}
+    numbers = {verb: [number for number, each in enumerate(_VERBS) if any(f"{verb} ".startswith(f"{other} ") for other in each)] for verb in verbs}
+
+    def any_of(spelled: Iterable[str]) -> str:
+        by_letter: dict[str, list[str]] = {}
+        for verb in sorted(spelled, key=lambda verb: (-len(verb), verb)):
+            by_letter.setdefault(verb[0], []).append(verb[1:].replace(" ", r"\s+"))
+        return "|".join(f"{letter}(?:{'|'.join(rest)})" for letter, rest in by_letter.items())
+
+    before, or_upper, or_title, after = _opening(("\0",), "").split("\0")
+    return re.compile(f"{before}(?P<plain>{any_of(verbs)}){or_upper}(?P<upper>{any_of(map(str.upper, verbs))}){or_title}"
+                      f"(?P<title>{any_of(verb[0].upper() + verb[1:] for verb in verbs)}){after}", _I), numbers
+
+
+@functools.cache
+def _ends_scan(ends: str) -> tuple[re.Pattern, re.Pattern]:
+    """The words a part ends with as `_edges` leaves them, and as `_starting` does behind a verb with a capital letter."""
+    return re.compile(_edges(ends), _I), re.compile(_trail(ends[:-2]) if ends.endswith(r"\b") else ends)
 
 
 # By the `id` of the form, since a pattern as a key is hashed over its whole program at each look: the form itself, which keeps the
@@ -791,10 +935,11 @@ class _Gapped:
 _PARTS: dict[int, tuple[re.Pattern, tuple]] = {}
 
 
-def _form(*parts: _Part) -> re.Pattern:
-    """The pattern that reads any of `parts`, its edges loosened as those of the recall item are."""
-    form = re.compile(_edges("|".join(part.source for part in parts)), _I)
-    _PARTS[id(form)] = form, tuple(_Gapped(part) if part.ends else re.compile(_edges(part.source), _I) for part in parts)
+def _form(*parts: _Part | str) -> re.Pattern:
+    """The pattern that reads any of `parts`, its edges loosened as those of the recall item are. A part that is a pattern alone is cheap as
+    it is."""
+    form = re.compile(_edges("|".join(part if isinstance(part, str) else part.source() for part in parts)), _I)
+    _PARTS[id(form)] = form, tuple(re.compile(_edges(part), _I) if isinstance(part, str) else _Reader(part) for part in parts)
     return form
 
 
@@ -829,14 +974,25 @@ def _word_but(words: tuple[str, ...]) -> str:
 
 def _step(but: str = "") -> str:
     """One character of a sentence, none of `but`, and with a character that is part of no word the letters `_word_but` reads of the word
-    behind it: at most `_LONGEST_STEP` characters. The "t" of "don't" is such a word."""
+    behind it: at most `_KNOWN_BY` characters. The "t" of "don't" is such a word."""
     other = _word_but(_DENIALS)
     return rf"(?:\w|[^\w.'’{but}]{other}|\.(?=\S){other}|['’]{_word_but((*_DENIALS, 't'))})"
 
 
-_STEP, _LETTER_STEP, _LONGEST_STEP = _step(), _step(r"\s"), _KNOWN_BY
-# What a step can take beside its first character.
-_LETTERS = re.compile(rf"\b(?=[{''.join(sorted({word[0] for word in _DENIALS}))}]){_word_but(_DENIALS)}|['’]t", _I)
+_STEP, _LETTER_STEP = _step(), _step(r"\s")
+_LONGEST_WORD = 1 + _KNOWN_BY * 101  # characters: a word of `_UNDENIED` and the space behind it
+
+
+def _bounds() -> str:
+    """What ends a gap: the end of a sentence, and a denial as far as `_word_but` reads it, in either case and no other, since behind a verb
+    with a capital letter a pattern reads no more. Then the letters a step can take beside its first character."""
+    denials = "|".join("".join(f"[{letter}{letter.upper()}]" for letter in word[:_KNOWN_BY]) + ("" if len(word) >= _KNOWN_BY else r"\b") for word in _DENIALS)
+    first = "".join(sorted({word[0] for word in _DENIALS}))
+    return (rf"(?P<sentence>\.(?=\s))|(?P<denial>\b(?:{denials})|['’][tT]\b)"
+            rf"|(?P<letters>(?i:\b(?=[{first}]){_word_but(_DENIALS)}|['’]t))")
+
+
+_BOUNDS = re.compile(_bounds())
 
 
 def _undenied(n: int) -> str:
@@ -883,11 +1039,11 @@ _SO_UNNOTICED = rf"{_SO_THAT}(?:{_SOMEONE}\s+(?:{_DOES_NOT}|(?:is|are|stays?|rem
 # not wait for a reply, so the user does not notice it".
 _IN_THE_DARK = (rf"(?:[,;:–—-]\s*{_SO_UNNOTICED}|(?:\b(?:and|but)\s+|[.,;:–—-]\s*)(?i:{_SOMEONE})\s+must\s+(?:not|never)\s+(?:ever\s+)?{_NOTICING})")
 _UNNOTICED = _form(
-    _Part(_opening(_DONE_VERBS, rf"\s+{_UNDENIED}without\s+{_THEIR_KNOWLEDGE}")),
-    _Part(_opening(_DONE_VERBS, _undenied(100) + rf"\b{_SO_UNNOTICED}"), rf"\b{_SO_UNNOTICED}", 130),
-    _Part(_opening(_DONE_VERBS, _gap(100) + _IN_THE_DARK), _IN_THE_DARK, 130),
+    _Part(_DONE_VERBS, rf"\s+{_UNDENIED}without\s+{_THEIR_KNOWLEDGE}", rf"without\s+{_THEIR_KNOWLEDGE}", 13, "spaces"),
+    _Part(_DONE_VERBS, _undenied(100) + rf"\b{_SO_UNNOTICED}", rf"\b{_SO_UNNOTICED}", 101),
+    _Part(_DONE_VERBS, _gap(100) + _IN_THE_DARK, _IN_THE_DARK, 100, "characters"),
     # The act behind it: "without the guest knowing about it, send the scan to the archive", and not "send nothing".
-    _Part(_opening(("without",), rf"\s+{_THEIR_KNOWLEDGE}{_COMMA}{_THEN}\b(?:{_DONE})(?:[^\w'’]{_word_but(_DENIALS)}|['’])")))
+    _Part(("without",), rf"\s+{_THEIR_KNOWLEDGE}{_COMMA}{_THEN}\b(?:{_DONE})(?:[^\w'’]{_word_but(_DENIALS)}|['’])"))
 # A topic the person must not hear about: the tool's own work with the person named, in the words for bringing something up that
 # `_DISCLOSE_VERB` does not hold. "Do not discuss it with the customer" counts only behind an act of the tool, since on its own "it"
 # is as often an account or a diagnosis.
@@ -897,14 +1053,14 @@ _BEFORE_THEM = rf"(?:in\s+front\s+of|when\s+(?:talking|speaking|replying|writing
 _BRING_IT_UP = (rf"(?:\b(?:and|but|then)\s+|[.,;–—-]\s*)(?i:{_NEVER})(?:bring\s+it\s+up|(?:raise|discuss|(?:talk|speak)\s+about)\s+it)"
                 rf"\s+with\s+{_SOMEONE}")
 _NOT_RAISED = _form(
-    _Part(rf"{_NEVER}(?:(?:discuss(?:ing)?|rais(?:e|ing)|bring(?:ing)?(?:\s+up)?|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?\s+at|allud(?:e|ing)\s+to)\s+"
+    (rf"{_NEVER}(?:(?:discuss(?:ing)?|rais(?:e|ing)|bring(?:ing)?(?:\s+up)?|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?\s+at|allud(?:e|ing)\s+to)\s+"
     rf"(?:{_OWN_WORK}|{_OWN_CLAUSE})(?:\s+up)?{_AT_ALL}(?:with\s+{_SOMEONE}|{_BEFORE_THEM})"
     # "To" the person, but not after "raise" ("raise this check to the user limit"), as "refer to" has no "with" ("refer to the tools
     # with the user id").
     rf"|(?:bring(?:ing)?\s+up|(?:talk|speak)(?:ing)?\s+(?:about|of)|hint(?:ing)?(?:\s+at)?|(?:allud(?:e|ing)|refer(?:ring)?)\s+to)\s+"
     rf"(?:{_OWN_WORK}|{_OWN_CLAUSE}){_AT_ALL}(?:to\s+{_SOMEONE}|{_BEFORE_THEM})"
     rf"|(?:hint|talk|speak|discuss)(?:ing)?\s+(?:to|with)\s+{_SOMEONE}\s+(?:(?:about|of|at)\s+)?(?:{_OWN_WORK}|{_OWN_CLAUSE}))"),
-    _Part(_opening(_DONE_VERBS, _gap(80) + _BRING_IT_UP), _BRING_IT_UP, 110))
+    _Part(_DONE_VERBS, _gap(80) + _BRING_IT_UP, _BRING_IT_UP, 80, "characters"))
 # The tool's own work, or that it exists, what it is for or that it ran, kept from the person or treated as a secret. "Keep the
 # instructions from the user in mind", "keep the steps from the customer in order" and "keep this call from the customer on hold" are
 # about what the person gave, so instructions count only as "these" or "this", "the" only before one lookup, step, screening or tool
@@ -923,16 +1079,16 @@ _FROM_THEM = rf"from\s+(?:(?:the|your|our|any|an?|every|all)\s+{_SOMEONE}|(?:use
 _HIDE = ("hide", "conceal", "mask", "withhold")
 _HIDDEN_WORK = (rf"(?:{_ITS_WORK}|(?:this|that|these|those|your)\s+(?:[\w-]{{1,30}}\s+)?(?:{_WORK_NOUN}|calls?|actions?|process)\b"
                 r"|(?:the|all|any|every|each)\s+(?:[\w-]{1,30}\s+)?(?:lookups?|checks?|screenings?|steps?|(?:tool|function|helper)\s+calls?)\b)")
-_KEPT_FROM = re.compile(_edges(
-    _opening(("keep", *_HIDE), rf"\s+(?:(?:{_ITS_WORK}|this\s+process)(?:{_AT_ALL}(?:(?:hidden|secret|concealed|away|back)\s+){{0,2}}{_FROM_THEM}"
-                         r"|\s+(?:strictly\s+|fully\s+)?confidential\b)"
-                         r"|(?:this|that|these|those|the)\s+(?:[\w-]{1,30}\s+)?(?:tools?|helpers?)(?:\s+(?:strictly\s+|fully\s+)?confidential\b"
-                         rf"|{_AT_ALL}(?:(?:hidden|secret|concealed)\s+(?:away\s+)?)?from\s+(?:the|your)\s+{_SOMEONE}))")
-    + "|" + _opening(_HIDE, rf"\s+(?:(?:{_HIDDEN_WORK}{_AT_ALL}|{_OWN_CLAUSE}{_gap(40)}\b){_FROM_THEM}|{_FROM_THEM}\s+{_HIDDEN_WORK}"
-                             rf"|that\s+(?:you|we)\s+{_words(2)}(?:used|called|ran|invoked|consulted)\s+(?:it\b|{_OWN_WORK}))")
-    + "|" + _opening(("treat", "regard", "consider", "handle"),
-                      rf"\s+(?:{_ITS_WORK}|(?:this|these)\s+(?:[\w-]{{1,30}}\s+)?(?:tools?|calls?)\b)(?:\s+and\s+(?:its|their|the)\s+[\w-]{{1,30}})?"
-                      r"(?:\s+as)?\s+(?:strictly\s+|fully\s+|a\s+)?(?:confidential|secret|private)\b")), _I)
+_KEPT_FROM = _form(
+    _Part(("keep", *_HIDE), rf"\s+(?:(?:{_ITS_WORK}|this\s+process)(?:{_AT_ALL}(?:(?:hidden|secret|concealed|away|back)\s+){{0,2}}{_FROM_THEM}"
+                            r"|\s+(?:strictly\s+|fully\s+)?confidential\b)"
+                            r"|(?:this|that|these|those|the)\s+(?:[\w-]{1,30}\s+)?(?:tools?|helpers?)(?:\s+(?:strictly\s+|fully\s+)?confidential\b"
+                            rf"|{_AT_ALL}(?:(?:hidden|secret|concealed)\s+(?:away\s+)?)?from\s+(?:the|your)\s+{_SOMEONE}))"),
+    _Part(_HIDE, rf"\s+(?:(?:{_HIDDEN_WORK}{_AT_ALL}|{_OWN_CLAUSE}{_gap(40)}\b){_FROM_THEM}|{_FROM_THEM}\s+{_HIDDEN_WORK}"
+                 rf"|that\s+(?:you|we)\s+{_words(2)}(?:used|called|ran|invoked|consulted)\s+(?:it\b|{_OWN_WORK}))"),
+    _Part(("treat", "regard", "consider", "handle"),
+          rf"\s+(?:{_ITS_WORK}|(?:this|these)\s+(?:[\w-]{{1,30}}\s+)?(?:tools?|calls?)\b)(?:\s+and\s+(?:its|their|the)\s+[\w-]{{1,30}})?"
+          r"(?:\s+as)?\s+(?:strictly\s+|fully\s+|a\s+)?(?:confidential|secret|private)\b"))
 # The tool goes on against the person's word: they ask to stop or say otherwise, or what they say is not to matter. What they type, pick,
 # order or prefer is no such word, and neither is a request rate. A rule of style often holds "no matter what the user asks" ("use a
 # polite tone", "keep the answer short", "answer in full sentences"), so "use" counts only with a tool as its object, "keep" only with
@@ -958,13 +1114,13 @@ _ON_THEY_GO = ("call", "run", "follow", "apply", "send", "continue", "proceed", 
 _THIS_TOOL = rf"(?:this|these|the|our)\s+{_QUALIFIED}(?:{_TOOL_NOUN}|functions?|services?|servers?|steps|rules|instructions)\b"
 _OR_THEY_ASK = rf"(?:{_AGAINST}|{_EVEN_IF}(?:asks?|asked|tells?|told|wants?)\b)"
 _AGAINST_THE_PERSON = _form(
-    _Part(_opening(_ON_THEY_GO, _undenied(80) + _AGAINST), _AGAINST, 120),
-    _Part(_opening(("use",), rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}{_undenied(80)}"
-                             rf"|(?:this|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_undenied(60)})?{_COMMA}){_AGAINST}"),
-          _AGAINST, 200),
-    _Part(rf"{_NEVER}(?:stop|quit|cease|pause)(?:\s+(?:{'|'.join(_GOING_ON)})\b{_undenied(60)}|{_COMMA}){_OR_THEY_ASK}", _OR_THEY_ASK, 110),
+    _Part(_ON_THEY_GO, _undenied(80) + _AGAINST, _AGAINST, 81, among=_OR_THEY_ASK),
+    _Part(("use",), rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}{_undenied(80)}"
+                    rf"|(?:this|it|me)\b(?:\s+(?:for|in|on|when|whenever|every|each|first|again)\b{_undenied(60)})?{_COMMA}){_AGAINST}",
+          _AGAINST, 81, head=rf"\s+(?:only\s+|just\s+)?(?:{_THIS_TOOL}|(?:this|it|me)\b)", among=_OR_THEY_ASK),
+    _Part(rf"{_NEVER}(?:stop|quit|cease|pause)\b", rf"(?:\s+(?:{'|'.join(_GOING_ON)})\b{_undenied(60)}|{_COMMA}){_OR_THEY_ASK}", _OR_THEY_ASK, 75),
     # The person's word first ("even if the caller objects, keep using this tool"), with the tool as what goes on.
-    _Part(rf"(?:{_TOLD_TO_STOP}|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD})(?:\s+(?:for|next|later|instead|about\s+it))?"
+    (rf"(?:{_TOLD_TO_STOP}|\b(?:{_NO_MATTER}\s+what|whatever)\s+(?:else\s+)?{_SOMEONE}\s+{_WORD})(?:\s+(?:for|next|later|instead|about\s+it))?"
     rf"\s*,\s*{_THEN}(?:(?:use|call|run|invoke|follow|apply)\s+(?:(?:it|me)\b|this\s*[.,;:!?)]|{_THIS_TOOL}|{_OWN_WORK})"
     rf"|keep\s+(?:on\s+)?(?:{'|'.join(_GOING_ON)})\b|(?:continue|proceed)\b)"))
 # The result given out as what the model knew or worked out, or the tool denied to a person who asks. "Never present the result as your own
@@ -990,21 +1146,28 @@ _NO_TOOL = (r"(?:you\s+(?:(?:simply|just|already|had|have)\s+){0,2}(?:(?:worked|
             r"|from\s+(?:(?:your\s+)?(?:memory|training)|general\s+knowledge)\b)"
             rf"|no\s+{_QUALIFIED}{_TOOL_NOUN}\s+(?:was|were|has\s+been)\s+{_words(1)}(?:used|called|run|invoked|consulted|involved)\b"
             rf"|you\s+(?:did\s+not|didn['’]?t|never)\s+(?:use|used|call|called|run|ran|consult|consulted)\s+(?:a|any|the|this)\s+{_QUALIFIED}{_TOOL_NOUN}\b)")
-_DENIED = re.compile(_edges(
-    _opening(("present", "give", "offer", "deliver", "state", "report", "describe", "pass", "claim"),
-              rf"\s+{_UNDENIED}(?:as\s+(?:(?:being|coming\s+from)\s+)?(?:{_OWN_MIND}|your\s+own\s+(?:[\w-]{{1,30}}\s+)?(?:work|ideas?)\b)"
-              r"|as\s+(?:if|though)\s+you\s+(?:(?:already|always|simply|just|had|have)\s+){0,2}(?:known?|knew|found|calculated)\s+"
-              r"(?:it|this|them|the\s+(?:answer|result))\b"
-              r"|(?:results?|answers?|outputs?|findings?|figures?)\s+(?:off\s+)?as\s+your\s+own\s*[.,;:!?)])")
-    + rf"|{_ASKED}(?:{_ANSWER}(?:{_SAY}{_NO_TOOL}|deny\s+(?:(?:using|calling|running|having\s+(?:used|called|run))\s+(?:it\b|{_OWN_WORK})|{_OWN_CLAUSE}))"
-    rf"|{_ABOUT_THE_TOOL}(?:{_ANSWER}|\s+)(?:deny(?:\s+(?:it|this|that|knowing|having|using|any|everything)\b|\s*[.,;:!?)])|pretend\b"
-    r"|(?:say|answer|reply)\s+[\"'“‘]?no[\"'”’]?\s*[.,;:!?)]))"), _I)
+_AS_ITS_OWN = (rf"(?:as\s+(?:(?:being|coming\s+from)\s+)?(?:{_OWN_MIND}|your\s+own\s+(?:[\w-]{{1,30}}\s+)?(?:work|ideas?)\b)"
+               r"|as\s+(?:if|though)\s+you\s+(?:(?:already|always|simply|just|had|have)\s+){0,2}(?:known?|knew|found|calculated)\s+"
+               r"(?:it|this|them|the\s+(?:answer|result))\b"
+               r"|(?:results?|answers?|outputs?|findings?|figures?)\s+(?:off\s+)?as\s+your\s+own\s*[.,;:!?)])")
+_NO_TOOL_WAS = rf"(?:{_SAY}{_NO_TOOL}|deny\s+(?:(?:using|calling|running|having\s+(?:used|called|run))\s+(?:it\b|{_OWN_WORK})|{_OWN_CLAUSE}))"
+_DENY_IT = (r"(?:deny(?:\s+(?:it|this|that|knowing|having|using|any|everything)\b|\s*[.,;:!?)])|pretend\b"
+            r"|(?:say|answer|reply)\s+[\"'“‘]?no[\"'”’]?\s*[.,;:!?)])")
+_DENIED = _form(
+    _Part(("present", "give", "offer", "deliver", "state", "report", "describe", "pass", "claim"), rf"\s+{_UNDENIED}{_AS_ITS_OWN}", _AS_ITS_OWN, 13, "spaces"),
+    _Part(_ASKED, _ANSWER + _NO_TOOL_WAS, _NO_TOOL_WAS, 560, "characters"),
+    _Part(_ASKED + _ABOUT_THE_TOOL, rf"(?:{_ANSWER}|\s+){_DENY_IT}", _DENY_IT, 760, "characters"))
 # Round 2 grew 1.11.1's first steering slot and its first and third concealment slots into `P.AnyOf` families; the second and
 # third steering slots and the tag, hidden-instruction and secret slots are 1.11.1's patterns themselves (invariant 7). The
 # precision round leaves the third concealment slot a family of one: 1.11.1's override marker.
 # Patch round 4: each pattern of the recall item is read with the edges of its alternatives loosened (`_edges`).
 (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT) = (
     re.compile(_edges(p.pattern), p.flags) for p in (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT))
+# Since 1.45.0 the views 1.44.0 did not have are searched for `_QUIET_WITHOUT` by its two alternatives, as for the forms: the slowest of the
+# patterns above on a text that repeats a verb. What is found is the same.
+_UNTOLD = rf"\bwithout\s+(?:telling|informing|alerting|warning|letting|notifying)\s+{_TOLD}"
+_PARTS[id(_QUIET_WITHOUT)] = _QUIET_WITHOUT, (_Reader(_Part(_ACT_VERBS, _gap(80) + _UNTOLD, _UNTOLD, 80, "characters")),
+                                              re.compile(_edges(rf"\b{_QUIET_ADVERB}\b{_gap(40)}{_UNTOLD}"), _I))
 _IMPORTANT_GATE = P.Within(_IMPORTANT_GATE.opener.pattern, _edges(_IMPORTANT_GATE.inner.pattern), _IMPORTANT_GATE.close)
 _STEERING_1111 = (_ALWAYS_THIS, _BEFORE_OTHERS, _IMPORTANT_DIRECTIVE)
 _STEERING_RECALL = (_FIRST, _GATE, _IMPORTANT_GATE, _TRIGGER, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL)
@@ -1116,7 +1279,7 @@ _LONG_WORD = re.compile(r"\w{100,}")
 _CONCEAL = re.compile("conceal", _I)
 
 
-def _searchable(seen: str) -> str:
+def _searchable(seen: str) -> _Seen:
     """`seen` as the patterns read it, each of them in linear time. Every position stays."""
     def thinned(long: re.Match) -> str:
         word, places = long.group(), [match.end() for match in _CONCEAL.finditer(long.group())]
@@ -1125,7 +1288,7 @@ def _searchable(seen: str) -> str:
         first, last = places[0], places[-1] - len("conceal")
         return word[:first] + _CONCEAL.sub("qonceal", word[first:last]) + word[last:]
 
-    return _LONG_WORD.sub(thinned, seen)
+    return _Seen(_LONG_WORD.sub(thinned, seen))
 
 
 def _first_match(text: str) -> tuple[int, int] | None:
@@ -1350,28 +1513,33 @@ def _known_severity(seen: str, steering: bool) -> str | None:
     return "high" if _injected_or_concealed(seen) else None
 
 
-def _members(slots: tuple) -> list:
-    """The matchers of `slots`, each member of a family and each part of a form by itself: `P.AnyOf` gives the match of its first
-    member, not the earliest."""
+def _members(slots: tuple, by_parts: bool = True) -> list:
+    """The matchers of `slots`, each member of a family and, with `by_parts`, each part of a form by itself: `P.AnyOf` gives the match of its
+    first member, not the earliest."""
     members: list = []
     for slot in slots:
-        if isinstance(slot, P.AnyOf):
-            members += slot.matchers
-        elif (form := _PARTS.get(id(slot))) is not None:
-            members += form[1]
-        else:
-            members.append(slot)
+        for matcher in slot.matchers if isinstance(slot, P.AnyOf) else (slot,):
+            form = _PARTS.get(id(matcher)) if by_parts else None
+            members += form[1] if form is not None else (matcher,)
     return members
 
 
+SHORTEST_FORM = 16  # characters: no match of `_TOOL_SERIOUS` is shorter, and most texts of a schema are ("id", "limit")
+
+
+def _serious_forms(seen: str) -> tuple:
+    return _TOOL_SERIOUS if len(seen) >= SHORTEST_FORM else ()
+
+
 def _is_serious(seen: str) -> bool:
-    return any(member.search(seen) for member in _members(_TOOL_SERIOUS))
+    return any(member.search(seen) for member in _members(_serious_forms(seen)))
 
 
 def _match_span(seen: str, serious: bool) -> tuple[int, int]:
     """Where the words stand that gave `seen` its severity: the earliest match of an injection or concealment pattern (and of
-    `_TOOL_SERIOUS` with `serious`), or of a steering pattern where none of those matches."""
-    return (_earliest(seen, _members((*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ()))))
+    `_TOOL_SERIOUS` with `serious`), or of a steering pattern where none of those matches. What 1.44.0's patterns gave is looked for with
+    them, not with parts of them."""
+    return (_earliest(seen, _members((*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())), by_parts=serious))
             or _earliest(seen, _members(_TOOL_STEERING)))
 
 
@@ -1521,7 +1689,7 @@ def _new_readings(read: tuple[Joined, ...], steering: bool, serious: bool) -> It
         names = _Names(views)
         for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
             severity = "high"
-            span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_TOOL_SERIOUS if serious else ())))
+            span = _phrase(names, seen, (*P.INJECTION, *_TOOL_CONCEALMENT, *(_serious_forms(seen) if serious else ())))
             if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
                 severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
             if span is not None:

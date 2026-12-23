@@ -30,7 +30,8 @@ PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
 HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR  # one server written to be slow does not use up the time the command has for all
-MOST_SLOWER = 13  # times as long as an ordinary server of the same size, whatever the machine does beside the test
+SLOWEST = "RunUsRun,Run "  # of `HOSTILE`, for a whole server
+MOST_SLOWER = 8  # times as long as an ordinary server of the same size, whatever the machine does beside the test
 GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
 MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
@@ -215,11 +216,15 @@ def test_the_check_sees_a_quadratic_pattern(quadratic, opener, shape):
 
 
 def grown(name: str, texts: list[tuple[str, str]]) -> dict[tuple[str, str, int], float]:
-    """The texts on which the time of a pattern grows faster than the text, each view as the rule searches it."""
+    """The texts on which the time of a pattern grows faster than the text, each view as the rule searches it, and as if for the first time:
+    a text keeps what was found in it."""
+    def search(text: str) -> None:
+        SEARCHED[name].search(mcp._Seen(text))
+
     found = {}
     for shape, opener in texts:
         for view in range(len(views_of(shape, opener, LENGTH // SHORTER))):
-            ratio = growth(SEARCHED[name].search, lambda length, at=(shape, opener), view=view: searched(*at, length, view))
+            ratio = growth(search, lambda length, at=(shape, opener), view=view: searched(*at, length, view))
             if ratio is not None:
                 found[shape, opener, view] = round(ratio, 1)
     return found
@@ -228,6 +233,21 @@ def grown(name: str, texts: list[tuple[str, str]]) -> dict[tuple[str, str, int],
 @pytest.mark.parametrize("name", SEARCHED)
 def test_the_time_of_each_pattern_grows_with_the_text(name):
     assert not grown(name, [("repeated", unit) for unit in HOSTILE])
+
+
+@pytest.mark.parametrize("unit", [*HOSTILE, *itertools.chain(*FORM_OPENERS)])
+def test_the_newer_forms_take_less_time_than_the_patterns_before_them(unit):
+    """A verb that starts a form is the cheapest thing a server can repeat, so the forms are not what makes such a text slow."""
+    texts = [searched("repeated", unit, LENGTH, view) for view in range(len(views_of("repeated", unit, LENGTH)))]
+
+    def of(slots: tuple) -> float:
+        members = mcp._members(slots)
+        return min(seconds(lambda seen: [member.search(text) for text in seen for member in members], [mcp._Seen(text) for text in texts]) for _ in range(2))
+
+    for _ in range(5):
+        if of(mcp._TOOL_SERIOUS) < of((*P.INJECTION, *mcp._TOOL_CONCEALMENT)):
+            return
+    pytest.fail("in each of five tries the forms took longer than the patterns of 1.44.0")
 
 
 @pytest.mark.slow
@@ -450,7 +470,8 @@ def test_a_server_written_to_be_slow_takes_a_few_times_as_long(unit):
 
 @pytest.mark.slow
 def test_a_hostile_server_at_both_caps(record_property):
-    probe = ProbeResult(tools=tuple(hostile(HOSTILE[number % len(HOSTILE)], number) for number in range(TOOLS)))
+    """Each tool of the slowest text there is: the figure the README gives."""
+    probe = ProbeResult(tools=tuple(hostile(SLOWEST, number) for number in range(TOOLS)))
     took = seconds(scan, probe)
     record_property("seconds", round(took, 2))
     assert took < HOSTILE_SECONDS

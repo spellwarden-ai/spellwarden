@@ -53,7 +53,7 @@ def test_the_readme_says_what_the_rule_reads():
         "misses": ("two lower-case words joined with no mark", "one invisible character inside a word and another between two words",
                    "a negation between its verb and the words about the person", "look-alike letters", f"a schema over {caps}", f"more than {net.KEPT_DEPTH} levels deep",
                    f"up to {('four', 'five', 'six')[mcp.LONGEST_NAME - 4]} words", f"{TOOLS} tools with {caps} of schema each",
-                   "about 100 seconds when every one is written to be slow", f"the {probing.BUDGET_SECONDS:.0f} seconds the probe phase has",
+                   "about 50 seconds when every one is written to be slow", f"the {probing.BUDGET_SECONDS:.0f} seconds the probe phase has",
                    "skipped and reported as not probed"),
         "report": ("`schema_findings_left_out`", "only when it is not 0", "No code and no exit code is new"),
     }
