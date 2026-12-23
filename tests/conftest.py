@@ -624,17 +624,21 @@ def as_of_1_45_0(path: str, text: str) -> str:
     return text
 
 
-# Engine 1.46.0: a probed server's report gains two counts that no report serialises (the tools whose input schema the probe did not
-# keep); nothing else of 1.45.0's `report.py` moved. `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
+# Engine 1.46.0: a probed server's report gains two lists that no report serialises (the tools whose input schema the probe did not
+# keep), and a place in a schema is no file in a test folder; nothing else of 1.45.0's `report.py` moved. `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
 # 1.38.1 still fail on any other difference.
 ENGINE_1_46_0_CHANGES = {
     "src/spellwarden_cli/report.py": (
         ("    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n",
          "    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n"
-         "    # 1.46.0: how many tools have an input schema the probe did not keep, for its size or because it could not be read\n"
+         "    # 1.46.0: the names of the tools with an input schema the probe did not keep, for its size or because it could not be read\n"
          "    # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry\n"
-         "    schemas_dropped: int = field(default=0, compare=False)\n"
-         "    schemas_unreadable: int = field(default=0, compare=False)\n"),
+         "    schemas_dropped: tuple[str, ...] = field(default=(), compare=False)\n"
+         "    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n"),
+        ("    if \"://\" in path or path.startswith(\"tool:\"):\n", "    if \"://\" in path or path.startswith((\"tool:\", \"tool_schema:\")):\n"),
+        ("(it holds `://` or starts with `tool:`) is never marked,\n    and an item's own directory name is never the reason (`_in_tests`).",
+         "(it holds `://` or starts with `tool:` or, since 1.46.0, with\n    `tool_schema:`) is never marked, and an item's own directory name "
+         "is never the reason (`_in_tests`)."),
     ),
 }
 

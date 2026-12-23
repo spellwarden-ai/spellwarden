@@ -219,9 +219,8 @@ def _in_tests(row: ReportFinding) -> bool:
 
 def mark_in_tests(findings: Iterable[ReportFinding]) -> tuple[ReportFinding, ...]:
     """1.28.0 (spec 5.1): each finding marked by the engine's `in_tests_or_fixtures` on its location path, which is relative
-    to the scan root; a location that is not a file of the scan root (it holds `://` or starts with `tool:` or `tool_schema:`) is
-    never marked,
-    and an item's own directory name is never the reason (`_in_tests`)."""
+    to the scan root; a location that is not a file of the scan root (it holds `://` or starts with `tool:` or, since 1.46.0, with
+    `tool_schema:`) is never marked, and an item's own directory name is never the reason (`_in_tests`)."""
     return tuple(replace(row, in_tests=True) if _in_tests(row) else row for row in findings)
 
 
