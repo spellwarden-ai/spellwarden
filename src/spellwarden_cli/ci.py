@@ -493,16 +493,13 @@ class _TemporaryUnusable(OSError):
 
 def _run_git(executable: str, top: str, root: str, *args: str, timeout: float = GIT_TIMEOUT,
              env: Mapping[str, str] | None = None, stdin: bytes | None = None) -> bytes:
-    """`git -c safe.directory=<top> -c safe.bareRepository=explicit -c core.fsmonitor=false -C <root> <args>`
-    (the form of `files._git`, spec 6.4), with a timeout per call and no prompt; raises `OSError` naming the
-    failure. `stdin` is the bytes git reads (through a temporary file, like its output), else nothing."""
-    from spellwarden_cli.files import GIT_LAYOUT, git_layout
+    """`files.git_command` (spec 6.4), with a timeout per call and no prompt; raises `OSError` naming the failure. `stdin` is the bytes git reads (through a temporary file, like its output), else nothing."""
+    from spellwarden_cli.files import GIT_LAYOUT, git_command, git_layout, placed
 
     if git_layout(root, whole=True):
         raise OSError(GIT_LAYOUT)
-    command = [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "safe.bareRepository=explicit",
-               "-c", "core.fsmonitor=false", "-C", root, *args]
-    environment = {**(env if env is not None else os.environ), "GIT_TERMINAL_PROMPT": "0"}
+    command = git_command(executable, top, root, *args)
+    environment = {**placed(env, top), "GIT_TERMINAL_PROMPT": "0"}
     # The timeout is hard on every OS: git's output goes to temporary files, so nothing waits on a pipe that a helper
     # such as `git-remote-https` still holds, and git runs in its own process group, which is killed whole.
     group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if _WINDOWS
@@ -575,7 +572,7 @@ class _Repository:
     """The work tree holding a scan root, as git sees it."""
 
     def __init__(self, root: str, git: str | None = None, env: Mapping[str, str] | None = None) -> None:
-        from spellwarden_cli.files import work_tree_top
+        from spellwarden_cli.files import OTHER_WORK_TREE, is_top, work_tree_top
 
         self.env = dict(os.environ) if env is None else dict(env)  # every git call below gets this environment
         self.root = os.path.abspath(root)
@@ -588,6 +585,8 @@ class _Repository:
         self.top = top
         try:
             self.prefix = self._git("rev-parse", "--show-prefix").decode("utf-8").strip()
+            if not is_top(self._git("rev-parse", "--show-toplevel"), top):
+                raise OSError(OTHER_WORK_TREE)
         except _TemporaryUnusable as exc:
             raise RevisionUnavailable(str(exc)) from exc
         except (OSError, UnicodeDecodeError) as exc:

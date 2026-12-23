@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 
 from spellwarden_scan import bytecode, containers, identity
 
-from spellwarden_cli import clients, nested_repositories, paths
+from spellwarden_cli import clients, instruction_files, nested_repositories, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
@@ -207,8 +207,50 @@ def find_git(platform: str = sys.platform) -> str | None:
 _NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"}
 
 
+# 1.46.0: git says in the user's language which folder it could not open (`_UNOPENED`), so it is asked in English
+_ENGLISH = {"LC_ALL": "C", "LANGUAGE": ""}
+
+
 def _without_fetch(env: Mapping[str, str] | None) -> dict[str, str]:
-    return {**(os.environ if env is None else env), **_NO_FETCH}
+    return {**(os.environ if env is None else env), **_NO_FETCH, **_ENGLISH}
+
+
+# 1.46.0: a `.git` can come with the folder. The options of every git call the scanner makes: none of its hooks, no file system
+# monitor, no remote helper that runs a command line.
+GIT_OPTIONS = tuple(part for option in (
+    "safe.bareRepository=explicit", "core.fsmonitor=false", f"core.hooksPath={os.devnull}", "protocol.ext.allow=never",
+    "protocol.fd.allow=never", "maintenance.auto=false") for part in ("-c", option))
+# what in a repository's own configuration names a program that a fetch starts
+_FETCH_PROGRAM = re.compile(r"core\.(sshcommand|gitproxy|askpass|alternaterefscommand)|credential\.(.*\.)?helper|gc\.recentobjectshook"
+                            r"|remote\..*\.(uploadpack|vcs)|hook\..*", re.S)
+_PROMISOR = re.compile(r"extensions\.partialclone|remote\..*\.(promisor|partialclonefilter)", re.S)
+OTHER_WORK_TREE = "the repository's configuration names another folder as its work tree"
+IN_A_SUBMODULE = "the folder lies in a submodule of the repository around it, which lists none of its files"
+_UNOPENED = re.compile(r"warning: could not open directory '(.*)': ([^']*)", re.S)
+
+
+def placed(env: Mapping[str, str] | None, top: str) -> dict[str, str]:
+    """1.46.0: the environment of a git call on the work tree at `top`. Git gives the hooks of a linked worktree `GIT_DIR` alone, and
+    then takes the folder it is started in for the top of the work tree."""
+    found = dict(os.environ if env is None else env)
+    if found.get("GIT_DIR") and not found.get("GIT_WORK_TREE"):
+        found["GIT_WORK_TREE"] = top
+    return found
+
+
+def is_top(answer: bytes, top: str) -> bool:
+    """1.46.0: whether `git rev-parse --show-toplevel` answered with `top`. `core.worktree` can name another folder: git then lists
+    that one, and what it says is not about the folder the scan was given."""
+    said = os.fsdecode(answer.removesuffix(b"\n").removesuffix(b"\r"))
+    return bool(said) and (_real(said) == _real(top) or _same_file(said, top))
+
+
+def _tells_case(top: str) -> bool:
+    """Whether the file system at `top` keeps names apart that differ in case only: `.GIT` is not there, or is there by that name."""
+    try:
+        return not os.path.lexists(os.path.join(top, ".GIT")) or ".GIT" in os.listdir(top)
+    except OSError:
+        return False
 
 
 def list_files(root: str, settings: Settings, *, git: str | None = None, platform: str = sys.platform,
@@ -228,13 +270,13 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     nested: list[nested_repositories.Found] = []
     if top is not None and executable:
         try:
-            prefix, listed = _git_listing(executable, top, root, notices, _without_fetch(env), skipped, nested)
+            prefix, listed = _git_listing(executable, top, root, notices, errors, _without_fetch(env), skipped, nested)
             listed_by_git = True
         except _GitFailed as exc:
             nested.clear()  # the walk enters every folder
             notices.append(Notice("git_unavailable", "", f"git could not list the files ({exc}); the directory was walked"))
     if listed is None:
-        listed = _walk(root, notices, skipped)
+        listed = _walk(root, notices, skipped, errors)
         if top is not None:
             relative = os.path.relpath(root, top).replace(os.sep, "/")
             prefix = "" if relative == "." else relative + "/"
@@ -243,6 +285,7 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
                                                              "paths are relative to the scan root, and code scanning or "
                                                              "Code Quality uploads need a scan inside a repository"))
     git_listed = listed_by_git
+    errors[:] = [error for error in errors if not nested_repositories.left_out(error.path, settings)]  # folders not opened
     entries, links, large = _entries(root, listed, platform, notices, errors)
     repositories: tuple[nested_repositories.Repository, ...] = ()
     if nested:
@@ -323,6 +366,7 @@ def tracked_paths(top: str, env: Mapping[str, str] | None = None, git: str | Non
     if not executable:
         return None
     try:
+        _checked(executable, top, top, _without_fetch(env))
         raw = _git(executable, top, top, "ls-files", "-z", "--full-name", env=_without_fetch(env))
     except _GitFailed:
         return None
@@ -338,6 +382,7 @@ def ignored_paths(top: str, directory: str, env: Mapping[str, str] | None = None
     if not executable:
         return ()
     try:
+        _checked(executable, top, directory, _without_fetch(env))
         raw = _git(executable, top, directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory",
                    env=_without_fetch(env))
     except _GitFailed:
@@ -536,27 +581,44 @@ def _selected(path: str, settings: Settings) -> bool:
     return not any(glob_match(path, pattern) for pattern in settings.exclude)
 
 
-def _git_command(executable: str, top: str, root: str, *args: str) -> list[str]:
+def git_command(executable: str, top: str, root: str, *args: str) -> list[str]:
     """`safe.bareRepository` (git 2.38 on; an older git ignores it) refuses a folder that `git_layout` passes over because of a
     `.git` in it that is none, such as an empty directory: git looks past that one."""
-    return [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", "-c", "safe.bareRepository=explicit",
-            "-c", "core.fsmonitor=false", "-C", root, *args]
+    return [executable, "-c", f"safe.directory={top.replace(os.sep, '/')}", *GIT_OPTIONS, "-C", root, *args]
+
+
+def _checked(executable: str, top: str, start: str, env: Mapping[str, str] | None) -> None:
+    """1.46.0: git, started in `start`, works on the work tree at `top` and on no other, else `_GitFailed`."""
+    if not is_top(_git(executable, top, start, "rev-parse", "--show-toplevel", env=env), top):
+        raise _GitFailed(OTHER_WORK_TREE)
+
+
+def _in_submodule(executable: str, top: str, prefix: str, env: Mapping[str, str] | None) -> bool:
+    """1.46.0: whether the index has a submodule at `prefix` (from the top, ending in `/`) or at a folder above it. Its files are on
+    the disk without a `.git` of their own, as in a copy or an archive, and git lists none of them."""
+    parts = prefix.rstrip("/").split("/")
+    raw = _git(executable, top, top, "--literal-pathspecs", "ls-files", "-z", "--stage", "--full-name", "--", parts[0], env=env)
+    above = {os.fsencode("/".join(parts[:count])) for count in range(1, len(parts) + 1)}
+    return any(record.startswith(_GITLINK_MODE.encode()) and record.partition(b"\t")[2] in above for record in raw.split(b"\0"))
 
 
 def _git(executable: str, top: str, root: str, *args: str, env: Mapping[str, str] | None = None,
-         stdin: bytes | None = None) -> bytes:
+         stdin: bytes | None = None, warnings: list[str] | None = None) -> bytes:
+    """What git writes; the lines it writes to stderr are added to `warnings`."""
     if git_layout(root, whole=True):
         raise _GitFailed(GIT_LAYOUT)
-    command = _git_command(executable, top, root, *args)
+    command = git_command(executable, top, root, *args)
     feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
         done = subprocess.run(command, capture_output=True, check=False, timeout=_GIT_TIMEOUT,
-                              env=dict(os.environ) if env is None else dict(env), **feed)
+                              env=placed(env, top), **feed)
     except (OSError, subprocess.SubprocessError) as exc:
         raise _GitFailed(type(exc).__name__) from exc
     if done.returncode != 0:
         first = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise _GitFailed(first[0] if first else f"exit {done.returncode}")
+    if warnings is not None:
+        warnings.extend(done.stderr.decode("utf-8", "backslashreplace").splitlines())
     return done.stdout
 
 
@@ -601,7 +663,13 @@ def _found(raw: bytes, prefix: str, kind: str) -> nested_repositories.Found | No
     return nested_repositories.Found(nested_repositories.shown(real), real, kind)
 
 
-def _git_listing(executable: str, top: str, root: str, notices: list[Notice], env: Mapping[str, str] | None,
+def _unlisted(path: str, reason: str) -> Notice:
+    """1.46.0: a folder of the scan that cannot be listed. What it holds is content the scan left unread."""
+    return Notice("unreadable", path, f"a folder that cannot be listed ({reason}), so the files in it were not read and the scan is "
+                                      "incomplete: let the scan read it, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
+def _git_listing(executable: str, top: str, root: str, notices: list[Notice], errors: list[Notice], env: Mapping[str, str] | None,
                  skipped: list[str], nested: list[nested_repositories.Found]) -> tuple[str, list[tuple[str, str | None]]]:
     """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
     index whatever happens to the untracked ones: git needs a tracked `.gitignore` to list those, and one of a partial clone it
@@ -617,15 +685,24 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
         prefix, only, start = inside + "/", ("--", inside), top
     else:
         prefix = _git(executable, top, root, "rev-parse", "--show-prefix", env=env).decode("utf-8", "replace").strip()
+    _checked(executable, top, start, env)
     literal = ("--literal-pathspecs",) if only else ()  # the folder's name is no pattern, whatever GIT_*_PATHSPECS says
     staged = _git(executable, top, start, *literal, "ls-files", "-z", "--stage", "--full-name", *only, env=env)
+    if prefix and not staged and _in_submodule(executable, top, prefix, env):
+        raise _GitFailed(IN_A_SUBMODULE)
+    # with `core.ignoreCase` git takes a file for a tracked one of the same letters in another case, and does not list it
+    case = ("-c", "core.ignoreCase=false") if _tells_case(top) else ()
+    said: list[str] = []
     try:
-        others = _git(executable, top, start, *literal, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", *only,
-                      env=env)
+        others = _git(executable, top, start, *case, *literal, "ls-files", "-z", "--others", "--exclude-standard", "--full-name",
+                      *only, env=env, warnings=said)
     except _GitFailed as exc:
         notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
                                                      "for them, files that git ignores included"))
         others = None
+    for match in filter(None, map(_UNOPENED.fullmatch, said)):
+        folder = match[1].rstrip("/")
+        errors.append(_unlisted(folder[len(prefix):] if folder.startswith(prefix) else folder, match[2]))
     listed: dict[str, str | None] = {}
     submodules: dict[bytes, nested_repositories.Found] = {}
     for record in staged.split(b"\0"):
@@ -644,7 +721,7 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
             continue
         listed.setdefault(path[len(prefix):], mode)
     if others is None:
-        walked = [path for path, _mode in _walk(root, notices, skipped)]
+        walked = [path for path, _mode in _walk(root, notices, skipped, errors)]
         for path in walked:
             listed.setdefault(path, None)
         # the walk entered the folders that hold something; one it found nothing in is still named
@@ -665,9 +742,14 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], en
     return prefix, sorted(listed.items())
 
 
-def _walk(root: str, notices: list[Notice], skipped: list[str]) -> list[tuple[str, str | None]]:
+def _walk(root: str, notices: list[Notice], skipped: list[str], errors: list[Notice]) -> list[tuple[str, str | None]]:
     found: list[tuple[str, str | None]] = []
-    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def unopened(error: OSError) -> None:
+        relative = os.path.relpath(error.filename or root, root).replace(os.sep, "/")
+        errors.append(_unlisted("" if relative == "." else nested_repositories.shown(relative), error.strerror or type(error).__name__))
+
+    for directory, dirnames, filenames in os.walk(root, onerror=unopened, followlinks=False):
         base = os.path.relpath(directory, root).replace(os.sep, "/")
         base = "" if base == "." else base + "/"
         kept = []
@@ -717,6 +799,18 @@ def _document_in_range(root: str, path: str, size: int) -> bool:
         return False
 
 
+def _is_text(root: str, path: str, info: os.stat_result, platform: str) -> bool:
+    """1.46.0: whether the plain file `path`, which the index calls a link, is an instruction file with a sentence in it. An agent
+    reads the sentence, and a file planted under that name would otherwise be judged in its place. Not on Windows, where checkouts
+    without links are common and a target may well have a space in its name."""
+    if platform == "win32" or not stat.S_ISREG(info.st_mode) or info.st_size > LINK_MAX or instruction_files.format_of(path) is None:
+        return False
+    try:
+        return re.search(rb"\s", paths.read_contained(root, path, max_bytes=LINK_MAX)[0].strip()) is not None
+    except (OSError, paths.UnsafePath, paths.TooLarge):
+        return False
+
+
 def _entries(root: str, listed: list[tuple[str, str | None]], platform: str, notices: list[Notice],
              errors: list[Notice]) -> tuple[list[FileEntry], list[LinkEntry], list[str]]:
     colliding = _colliding([path for path, _ in listed], errors)
@@ -735,7 +829,7 @@ def _entries(root: str, listed: list[tuple[str, str | None]], platform: str, not
             errors.append(Notice("unreadable", path, f"cannot be read ({exc.strerror})"))
             continue
         # The index decides a tracked link; a checkout without symlink support holds a plain file of the target text.
-        if mode == "120000" or stat.S_ISLNK(info.st_mode):
+        if stat.S_ISLNK(info.st_mode) or (mode == _LINK_MODE and not _is_text(root, path, info, platform)):
             links.append(LinkEntry(path, mode is not None))
             continue
         if not stat.S_ISREG(info.st_mode):
@@ -815,7 +909,12 @@ class StagedIndex:
         self.submodules: list[nested_repositories.Repository] = []  # 1.46.0: named in a notice; the index holds no file of them
         try:
             self.prefix = self._git("rev-parse", "--show-prefix").decode("utf-8", "replace").strip()
-            listed, self.conflicted = self._listing(self._git("ls-files", "-z", "--stage", "--full-name"))
+            _checked(executable, top, self.root, self.env)
+            self._no_program_fetches()
+            raw = self._git("ls-files", "-z", "--stage", "--full-name")
+            if self.prefix and not raw and _in_submodule(executable, top, self.prefix, self.env):
+                raise _GitFailed(IN_A_SUBMODULE)
+            listed, self.conflicted = self._listing(raw)
             sizes = self._sizes(sorted({oid for _, oid in listed.values()}))
         except _GitFailed as exc:
             raise StagedUnavailable(f"--staged could not read the git index ({exc}).") from exc
@@ -843,6 +942,22 @@ class StagedIndex:
 
     def _git(self, *args: str, stdin: bytes | None = None) -> bytes:
         return _git(self.executable, self.top, self.root, *args, env=self.env, stdin=stdin)
+
+    def _no_program_fetches(self) -> None:
+        """1.46.0: a partial clone fetches the objects it lacks while git reads the index, and the repository's own configuration can
+        say which program does that. A `.git` that came with the folder would so start one: such an index is not read. What
+        the user's own configuration names is the user's choice."""
+        env = _without_fetch(self.env)
+        try:
+            fields = _git(self.executable, self.top, self.root, "config", "--list", "--show-scope", "-z", env=env).split(b"\0")
+            found = [item for scope, item in zip(fields[::2], fields[1::2], strict=False) if scope in (b"local", b"worktree")]
+        except _GitFailed:  # git before 2.26 does not say where a setting is from
+            found = _git(self.executable, self.top, self.root, "config", "--list", "-z", env=env).split(b"\0")
+        keys = [item.partition(b"\n")[0].decode("utf-8", "replace") for item in found]
+        program = next((key for key in keys if _FETCH_PROGRAM.fullmatch(key.lower())), None)
+        if program is not None and any(_PROMISOR.fullmatch(key.lower()) for key in keys):
+            raise _GitFailed("this is a partial clone, and its own configuration names a program for git to fetch the missing files "
+                             f"with: {nested_repositories.named(program)}")
 
     def _listing(self, raw: bytes) -> tuple[dict[str, tuple[str, str]], tuple[str, ...]]:
         """The stage-0 paths under the scan root, scan-root-relative, with `(mode, object id)`; and the paths that have conflict
@@ -891,9 +1006,9 @@ class StagedIndex:
         with self._lock:
             if self._batch is None:
                 try:
-                    self._batch = subprocess.Popen(_git_command(self.executable, self.top, self.root, "cat-file", "--batch"),
+                    self._batch = subprocess.Popen(git_command(self.executable, self.top, self.root, "cat-file", "--batch"),
                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                                   env=self.env)
+                                                   env=placed(self.env, self.top))
                 except (OSError, subprocess.SubprocessError) as exc:
                     raise OSError(errno.EIO, f"git cannot read the staged {shown} ({type(exc).__name__})") from exc
                 self._batch_end = weakref.finalize(self, _stop_batch, self._batch)
