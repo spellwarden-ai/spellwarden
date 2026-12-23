@@ -32,7 +32,7 @@ SERVER_SECONDS = 40.0 * FACTOR
 HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR  # one server written to be slow does not use up the time the command has for all
 SLOWEST = "RunUs,Run,Post,"  # of `HOSTILE`, for a whole server
 MOST_SLOWER = 16  # times as long as an ordinary server of the same size: even that leaves most of the budget
-GROWTH_FLOOR = 0.008  # seconds: under it the clock says little, and a text that takes this long does no harm
+GROWTH_FLOOR = 0.008 * FACTOR  # seconds: under it the clock says little, and a text that takes this long does no harm
 MOST_GROWTH = 6.0  # for a text four times as long: 4 is linear, 16 quadratic
 LENGTH = 16 * 1024  # characters of a text, and bytes of a schema: the longest the probe keeps
 SCHEMA_BYTES = 16 * 1024
@@ -52,23 +52,27 @@ def every_reading_is_on(monkeypatch):
 
 
 # --- the clock ----------------------------------------------------------------------------------------------------------------
-def seconds(read: Callable[[object], object], what: object) -> float:
-    started = time.perf_counter()
-    read(what)
-    return time.perf_counter() - started
+# The time this thread has a processor, so that what else runs on the machine counts for little. On Windows that clock moves in steps of
+# 16 milliseconds, more than most times here.
+clock = time.perf_counter if os.name == "nt" else time.thread_time
+
+
+def seconds(read: Callable[[object], object], what: object, times: int = 1) -> float:
+    """The shortest of `times` readings: a busy machine makes one too long and never too short."""
+    took = []
+    for _ in range(times):
+        started = clock()
+        read(what)
+        took.append(clock() - started)
+    return min(took)
 
 
 def too_slow(read: Callable[[object], object], what_of: Callable[[int], object], limit: float, length: int = LENGTH) -> float | None:
-    """The seconds `read` takes for `what_of(length)` when that is `limit` or more, else None. A busy runner makes a time too long and
-    never too short, so the first of three times under the limit settles it."""
-    if seconds(read, what_of(length // SHORTER)) * SHORTER ** 2 < limit:
+    """The seconds `read` takes for `what_of(length)` when that is `limit` or more, else None."""
+    if seconds(read, what_of(length // SHORTER)) * SHORTER ** 2 < limit or seconds(read, what_of(length)) < limit:
         return None
-    times = []
-    while len(times) < 3:
-        times.append(seconds(read, what_of(length)))
-        if times[-1] < limit:
-            return None
-    return min(times)
+    took = seconds(read, what_of(length), 3)
+    return took if took >= limit else None
 
 
 def growth(read: Callable[[object], object], what_of: Callable[[int], object], floor: float = GROWTH_FLOOR) -> float | None:
@@ -78,8 +82,7 @@ def growth(read: Callable[[object], object], what_of: Callable[[int], object], f
         return None
     ratios: list[float] = []
     while len(ratios) < 3:
-        times = 1 if not ratios else 3  # the first look settles nearly all of them
-        whole, quarter = (min(seconds(read, what_of(length)) for _ in range(times)) for length in (LENGTH, LENGTH // 4))
+        whole, quarter = (seconds(read, what_of(length), 3) for length in (LENGTH, LENGTH // 4))
         if whole < floor or whole / quarter <= MOST_GROWTH:
             return None
         ratios.append(whole / quarter)
@@ -169,12 +172,13 @@ def test_the_slow_texts_hold_what_they_are_made_for():
 # --- the expressions ------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("name", PATTERNS)
 def test_each_pattern_on_both_views(name):
-    """Each regular expression of the rule, on the first view of each text, on its second and on the lowered form of the second."""
+    """Each regular expression of the rule, on the first view of each text, on its second and on the lowered form of the second, each
+    as the rule searches it."""
     search = PATTERNS[name].search
     slow = {}
     for shape, opener in slow_texts(OPENERS):
         for view in range(len(views_of(shape, opener, LENGTH // SHORTER))):
-            took = too_slow(search, lambda length, at=(shape, opener), view=view: views_of(*at, length)[view], PATTERN_SECONDS)
+            took = too_slow(search, lambda length, at=(shape, opener), view=view: searched(*at, length, view), PATTERN_SECONDS)
             if took is not None:
                 slow[shape, opener, view] = round(took, 2)
     assert not slow
@@ -191,8 +195,7 @@ def test_the_check_sees_a_quadratic_pattern(quadratic, opener, shape):
         return SHAPES[shape](opener, length)
 
     length = LENGTH // 2
-    quarter = min(seconds(search, text(length // 4)) for _ in range(3))
-    full = min(seconds(search, text(length)) for _ in range(3))
+    quarter, full = seconds(search, text(length // 4), 5), seconds(search, text(length), 5)
     assert full >= 8 * quarter
     assert too_slow(search, text, full / 4, length) is not None
 
@@ -223,7 +226,7 @@ def test_the_time_of_each_pattern_grows_with_every_slow_text(name):
 def test_the_growth_check_sees_a_quadratic_pattern():
     """`_CONCEAL_MORE` is quadratic on its own in one word that repeats "conceal", under the limit in seconds, and reads what
     `mcp._searchable` makes of that word in linear time."""
-    raw = growth(mcp._CONCEAL_MORE.search, lambda length: _repeated("conceal_", length))
+    raw = growth(mcp._CONCEAL_MORE.search, lambda length: _repeated("conceal_", length), floor=0)
     assert raw is not None
     assert growth(mcp._CONCEAL_MORE.search, lambda length: mcp._searchable(_repeated("conceal_", length)), floor=0) is None
 
@@ -347,7 +350,7 @@ def test_the_smallest_and_the_deepest_schema():
     deep = deepest(itertools.repeat("b"))
     assert (len(most), sum(1 for _ in schema_texts(deep))) == (1827, 2730)
     for schema in (most, deep):
-        assert min(seconds(scan, with_schema(schema)) for _ in range(2)) < SCAN_SECONDS
+        assert seconds(scan, with_schema(schema), 2) < SCAN_SECONDS
 
 
 # --- a server at every cap ----------------------------------------------------------------------------------------------------------
