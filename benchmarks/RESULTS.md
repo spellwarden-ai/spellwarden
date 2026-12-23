@@ -6,7 +6,7 @@ What the scanner's skill rules find on fixed public sets of malicious and harmle
 
 ## Scanner 1.46.0
 
-Rules version 2026.12.23, released 2026-12-24. Manifest `0cc14bb99e08e51e476de1f374e87c95b7ed1ac42e793056640dba6291d92ef8`.
+Rules version 2026.12.23, released 2026-12-23. Manifest `0cc14bb99e08e51e476de1f374e87c95b7ed1ac42e793056640dba6291d92ef8`.
 
 ### Held-out half of Spellwarden's labelled set (test)
 

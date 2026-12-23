@@ -142860,7 +142860,7 @@
    ],
    "manifest_sha256": "0cc14bb99e08e51e476de1f374e87c95b7ed1ac42e793056640dba6291d92ef8",
    "note": "",
-   "released": "2026-12-24",
+   "released": "2026-12-23",
    "reviewed_marks": 0,
    "rules_measured": {
     "SW-SKL-001": "high",
