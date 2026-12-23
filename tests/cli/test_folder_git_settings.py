@@ -169,7 +169,7 @@ def test_a_folder_that_cannot_be_opened_is_unread(repo, scan, own, by_git):
 
 @posix
 @pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="needs a folder that cannot be listed")
-@pytest.mark.parametrize("name", ["a\nb", "a': No\nwarning: could not open directory 'docs/b", "it's", "é", os.fsdecode(b"\xff")])
+@pytest.mark.parametrize("name", ["a\nb", "a': No\nwarning: could not open directory 'docs/b", "it's", "é", "\udcff"])
 def test_no_name_of_a_closed_folder_hides_it(repo, scan, name):
     if sys.platform == "darwin" and "\udcff" in name:
         pytest.skip("the file system does not take such a name")
@@ -192,7 +192,7 @@ def test_a_warning_that_is_not_understood_whole_is_an_error():
     assert files._unopened(b"warning: something else\n", b"") == []
 
 
-@pytest.mark.parametrize("name", [" lead", "trail ", "\tx", os.fsdecode(b"n\xff")])
+@pytest.mark.parametrize("name", [" lead", "trail ", "\tx", "n\udcff"])
 def test_a_scan_of_a_folder_with_an_unusual_name_reads_it(repo, scan, name):
     if sys.platform == "win32" or (sys.platform == "darwin" and "\udcff" in name):
         pytest.skip("the file system does not take such a name")

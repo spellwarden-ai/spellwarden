@@ -10,6 +10,8 @@ import importlib.util
 import io
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +50,15 @@ def _hermetic_git(monkeypatch):
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run([*GIT, "-C", str(repo), *args], capture_output=True, text=True, check=True)
     return done.stdout
+
+
+def remove_tree(place: str | Path) -> None:
+    """`shutil.rmtree` for a folder with a `.git` in it: git writes its objects read-only, and Windows deletes no read-only file."""
+    if os.name == "nt":
+        for folder, _folders, names in os.walk(place):
+            for name in names:
+                os.chmod(os.path.join(folder, name), stat.S_IWRITE)
+    shutil.rmtree(place)
 
 
 def write_tree(root: Path, files: dict[str, str | bytes]) -> Path:

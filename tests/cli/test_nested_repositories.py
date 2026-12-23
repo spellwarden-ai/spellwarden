@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from datetime import date
 
 import pytest
+from conftest import remove_tree
 
 from spellwarden_cli import files, nested_repositories, run
 from spellwarden_cli.settings import Settings
@@ -138,7 +138,7 @@ def test_agent_content_is_what_the_scan_of_a_plain_folder_reads(repo, scan, cont
     nested(repo, "vendor/x", content)
     code, report = scan(repo)
     assert code == 2 and list(unread(report)) == ["vendor/x"]
-    shutil.rmtree(repo / "vendor" / "x" / ".git")
+    remove_tree(repo / "vendor" / "x" / ".git")
     plain = scan(repo)[1]
     assert not said(plain, NAMED) and [item for item in plain["items"] if item["path"].startswith("vendor/x")]
 
@@ -264,7 +264,7 @@ def test_a_folder_without_agent_content_is_a_notice(repo, scan):
 
 def test_a_submodule_that_is_not_checked_out_is_a_notice(repo, scan):
     place = submodule(repo, "vendor/x")
-    shutil.rmtree(place)
+    remove_tree(place)
     for make, text in ((os.makedirs, "that is not checked out: its folder is empty, so there was nothing to scan"),
                        (os.rmdir, "with no folder of its own on the disk, so there was nothing to scan")):
         make(place)
@@ -288,7 +288,7 @@ def test_a_link_into_a_submodule_is_no_way_around(repo, scan):
 @links
 def test_a_link_in_the_place_of_a_submodule_is_read_like_any_link(repo, scan, tmp_path):
     place = submodule(repo, "skills/evil")
-    shutil.rmtree(place)
+    remove_tree(place)
     tree(str(tmp_path / "away"), {"SKILL.md": EVIL})
     os.symlink(str(tmp_path / "away"), place)
     code, report = scan(repo)
@@ -358,7 +358,7 @@ def test_a_submodule_without_a_git_folder_of_its_own_is_walked(repo, scan, below
     """The folder of an archive or a copy: the repository around it records the submodule and lists none of its files, so a scan that
     starts in it, as the message of the scan above says to, found nothing and passed."""
     place = submodule(repo, "vendor/x", {"skills/evil/SKILL.md": EVIL})
-    shutil.rmtree(os.path.join(place, ".git"))
+    remove_tree(os.path.join(place, ".git"))
     assert scan(repo)[0] == 2
     code, report = scan(place + below)
     assert code == 1 and "the folder lies in a submodule of the repository around it" in said(report, "git_unavailable")[""]
@@ -416,7 +416,7 @@ def test_a_git_file_that_claims_to_be_a_worktree_is_not_believed(repo, scan, tmp
 
 def test_a_clone_in_the_place_of_a_removed_worktree_is_not_that_worktree(repo, scan):
     git(repo, "worktree", "add", "-q", ".claude/worktrees/w", "-b", "w")
-    shutil.rmtree(repo / ".claude" / "worktrees" / "w")
+    remove_tree(repo / ".claude" / "worktrees" / "w")
     nested(repo, ".claude/worktrees/w", {"skills/evil/SKILL.md": EVIL})
     assert ".claude/worktrees/w" in git(repo, "worktree", "list", "--porcelain").replace("\\", "/")
     code, report = scan(repo)
@@ -488,7 +488,7 @@ def test_no_link_is_followed_out_of_the_folder(repo, scan, tmp_path):
     os.symlink(str(tmp_path / "away"), os.path.join(place, "out"))
     code, report = scan(repo)
     assert "secret" not in json.dumps(report["errors"]) and code in (0, 2)
-    shutil.rmtree(place)
+    remove_tree(place)
     os.symlink(str(tmp_path / "away"), place)  # the folder itself is a link
     assert scan(repo)[1]["items"][0]["path"] == "skills/good"
 

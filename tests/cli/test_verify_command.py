@@ -13,7 +13,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 from attestation_support import SHA_B, TestKey
-from conftest import git, write_tree
+from conftest import git, remove_tree, write_tree
 from reviewed_lines_helpers import LINE, NOTES, SKILL_PATH, use
 from verify_support import (
     AS_OF, HOSTED_ID, MADE, hosted, key_file, notice_codes, scan_statement, skill_files, statuses, verify, world_of, write_signed,
@@ -900,7 +900,7 @@ def test_a_skipped_folder_of_an_agent_counts_when_git_lists_nothing(world, run_c
     clean = verify(run_cli, repo, directory, keys)[0]
     write_tree(repo, {".claude/skills/venv/SKILL.md": EVIL_SKILL})
     if broken == "no .git":
-        shutil.rmtree(repo / ".git")
+        remove_tree(repo / ".git")
     elif broken == "another work tree":
         git(repo, "config", "core.worktree", str(repo.parent))
     else:
