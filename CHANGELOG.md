@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.45.1 (2026-12-23)
+
+1.45.1 makes signing work in the GitLab component. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. Apart from the version it names, the content of every output is 1.45.0's.
+
+### Fixed
+
+- The files a run writes can now be read by other users, as those of other tools can: the reports of `--output`, the statements of `--save-attestations` and the file of `spellwarden hash --write`. Until now only their owner could read them, whatever the umask said, so a later job of a pipeline that runs as another user could not. In a GitLab pipeline that stopped the signing job of `attest: true`, new in 1.45.0, with `attest_other_statement`: it signed nothing. Your umask still decides who may read a file (a umask of `077` keeps the earlier behaviour), and only its owner may write it. Files of a developer's own machine, such as the guard's log and its state, stay private to the user.
+
+Rule benchmark: no rate got worse than in 1.45.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
+Every rate and count of the benchmark is 1.45.0's.
+
 ## 1.45.0 (2026-12-23)
 
 1.45.0 is for teams that sign what a scan found in their own CI, and for teams that keep Spellwarden's signed statements with a pipeline's files. No rule changes: the rules version stays 2026.12.20 and Spellwarden still ships 70+ rules. No existing output or exit code changes for a run that uses none of the new options, with these exceptions, each described below: a scan of a folder that a repository laid out like a git repository now reads its files, a scan names archives it does not open in the new notice `archive_not_read`, `spellwarden verify` on a skill's own folder answers `changed` where it answered `missing`, the statement of a scanned folder that is itself a local plugin names the digest of that plugin's files, a run that writes no statement removes an earlier file at its output path, `--staged` and the read of a base revision refuse a folder that is laid out like a git repository, and `--s` is no longer short for `--staged`. Update if you scan a folder below the top of a repository: the first entry under Fixed closes a way to hide files from such a scan.

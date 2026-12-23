@@ -20,7 +20,7 @@ from spellwarden_scan.identity import (
     SKILL_FILE, LinkRefused, nested_skill_roots, package_files, package_hashes, package_preimage,
 )
 
-from spellwarden_cli import advisories, archive_links, discover, escape, skill_identity
+from spellwarden_cli import advisories, archive_links, discover, escape, paths, skill_identity
 from spellwarden_cli.files import list_files
 from spellwarden_cli.folder_files import beside
 from spellwarden_cli.output import write_stdout
@@ -164,6 +164,7 @@ def write_preimage(target: str, chunks: Iterator[bytes]) -> str:
                 handle.write(chunk)
             handle.flush()
             os.fsync(handle.fileno())
+        paths.readable_by_others(handle.name)
         os.replace(handle.name, target)
     except BaseException:
         if os.path.exists(handle.name):

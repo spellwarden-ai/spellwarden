@@ -25,7 +25,7 @@ def part(title: str) -> str:
 
 
 def test_the_changelog_has_the_1_45_0_section_first_and_says_what_changed():
-    assert CHANGELOG.startswith("# Changelog\n\n" + HEAD)
+    assert CHANGELOG.index("\n## 1.45.1 (2026-12-23)\n") < CHANGELOG.index(HEAD)  # 1.45.1 sits above it
     assert NEXT + "\nThe embedded key list trusts Spellwarden's signing key and its standby. No other change:" in CHANGELOG
     added = part("Added")
     for needle in ("`attestation-predicate`", "`attestation-type`", "`attestation-subjects`", "`predicate-path`", "`predicate-type`",

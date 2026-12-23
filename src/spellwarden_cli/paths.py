@@ -167,3 +167,11 @@ def _read(fd: int, max_bytes: int, relative: str) -> bytes:
 
 
 __all__ = ["TooLarge", "UnsafePath", "contain", "read_contained", "read_link", "read_prefix"]
+
+
+def readable_by_others(path: str) -> None:
+    """Give a new output file the permissions of an ordinary file. `tempfile` makes files that only their owner may read, and
+    a later job of a pipeline often runs as another user. The umask still decides, and others never get to write."""
+    mask = os.umask(0o077)  # the only way to read it is to set it
+    os.umask(mask)
+    os.chmod(path, 0o644 & ~mask)

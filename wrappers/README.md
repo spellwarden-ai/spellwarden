@@ -39,7 +39,7 @@ Both wrappers take an input `invite` from their 1.26.0 release:
 
 ## The `attest` input (1.45.0)
 
-Both wrappers take an input `attest` from their 1.45.0 release. The scanner writes the statement and signs nothing; the wrapper runs the code host's signing tool on it.
+Both wrappers take an input `attest` from their 1.45.0 release. The scanner writes the statement and signs nothing; the wrapper runs the code host's signing tool on it. On GitLab signing works from 1.45.1: the signing job runs as another user, and until then only their owner could read the files the scanner writes.
 
 | Wrapper | Input | Values | How the scanner receives it |
 |---|---|---|---|

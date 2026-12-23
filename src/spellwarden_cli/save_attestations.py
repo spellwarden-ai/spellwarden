@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import PurePath
 from typing import Protocol
 
-from spellwarden_cli import escape
+from spellwarden_cli import escape, paths
 from spellwarden_cli.advisories import in_checkout
 from spellwarden_cli.api import ApiError
 from spellwarden_cli.attestation_files import InvalidBundle, NamedFile, Wanted, admission_file, scan_file
@@ -136,6 +136,7 @@ def _create(directory: str, name: str, content: bytes) -> bool:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
+        paths.readable_by_others(handle.name)
         try:
             os.link(handle.name, target)  # unlike a rename, it fails when something has the name by now
             return True
@@ -151,7 +152,7 @@ def _create(directory: str, name: str, content: bytes) -> bool:
 def _create_exclusively(target: str, content: bytes) -> bool:
     """`_create` where no hard link can be made: the name is taken first, then the file is written, and removed if that fails."""
     try:
-        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
     except FileExistsError:
         return _holds(target, content)
     try:
