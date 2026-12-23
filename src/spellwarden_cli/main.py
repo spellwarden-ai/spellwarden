@@ -17,7 +17,7 @@ from spellwarden_scan import RULES_VERSION, RuleSet, TooManySubjects, __version_
 
 import dataclasses
 
-from spellwarden_cli import api, escape, files, run
+from spellwarden_cli import api, escape, files, paths, run
 from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
@@ -461,6 +461,7 @@ def write_outputs(report: Report, outputs: list[tuple[str, str | None]], *, stdo
                     handle.write(text.encode("utf-8"))
                     handle.flush()
                     os.fsync(handle.fileno())
+                paths.readable_by_others(handle.name)
                 os.replace(handle.name, path)
             except BaseException:
                 if os.path.exists(handle.name):
