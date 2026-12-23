@@ -64,7 +64,7 @@ def test_git_runs_with_safe_directory_set_to_the_work_tree_top_only(make_repo, t
     for command in seen:
         assert command[1:4] == ["--no-replace-objects", "-c", f"safe.directory={top}"]
         assert "safe.directory=*" not in command
-        assert command[command.index("-C") + 1] == str(repo / "sub")
+        assert command[command.index("-C") + 1] in (str(repo / "sub"), str(repo))      # on Windows one call reads the whole index
 
 
 def test_a_repository_owned_by_another_user_is_listed_through_git(make_repo, tmp_path, monkeypatch):

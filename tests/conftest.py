@@ -626,9 +626,49 @@ def as_of_1_45_0(path: str, text: str) -> str:
 
 # Engine 1.46.0: a probed server's report gains two lists that no report serialises (the tools whose input schema the probe did not
 # keep), a place in a schema is no file in a test folder, and one error code and one notice code are appended at the end of their lists;
-# nothing else of 1.45.0's `report.py` moved. `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
+# nothing else of 1.45.0's `report.py` moved,
+# and `rules/skill.py` gains the check on the noun "source". `as_of_1_46_0` applies this after the 1.45.0 changes, so the parity tests of
 # 1.38.1 still fail on any other difference.
 ENGINE_1_46_0_CHANGES = {
+    "src/spellwarden_scan/rules/skill.py": (  # SW-SKL-012 no longer takes the noun "source" for a read
+        ('def _skl_012(package: Package)',
+         "# 1.46.0: `source` is the shell's word for reading a file, and an ordinary noun. This is a closed list of phrases in which it can only be\n"
+         '# the noun: a name with letters on both sides (`warehouse-source-link`), a possessive, "in source control", "changing source records"\n'
+         '# and "the credentials source" at the end of a clause. Any other use stays a read word: "the data source" too, because a line that tells\n'
+         '# an agent to take the credentials of a data source was reported by that word alone.\n'
+         '_NOUN_SOURCE = re.compile(\n'
+         '    r"(?<=[a-z]-)source(?=-[a-z])|\\bsource(?=[\'’]s\\b)|"\n'
+         '    r"(?:(?<=\\bin )|(?<=\\binto )|(?<=\\bfrom )|(?<=\\bof )|(?<=\\bunder )|(?<=\\bcredentials to ))source(?=\\s+(?:control|code)(?:$|[.,;)?](?!\\S)))|"\n'
+         '    r"(?:(?<=\\bchanging )|(?<=\\bchange to )|(?<=\\bchanges to ))source(?=\\s+records(?:$|[.,;)?](?!\\S)))|"\n'
+         '    r"(?<=\\bcredentials )source(?=$|[.,)?](?!\\S))", _I)\n'
+         '# The word itself: no file name (`credentials.yml`, `db_credentials`), no folder (`credentials/`), no "credentials file".\n'
+         '_BARE_CREDENTIALS = re.compile(r"(?<![\\w/\\\\.~$@-])credentials(?![\\w/\\\\-]|\\.\\w|[ \\t]files?\\b)", _I)\n'
+         '# Kept as before, whatever `source` is: a line with a plain path, `$`, `&&` or `||`, or a plain order to take the credentials.\n'
+         '_READS_ANYWAY = re.compile(\n'
+         '    r"\\$|&&|\\|\\||(?<![\\w<)}/])(?:~|\\.{1,2})?/[\\w.]|\\b[a-z]:\\\\|"\n'
+         '    r"\\b(?:print|paste|copy|open|show|dump|send|get|take|fetch|extract|grab|export|echo|upload|post|display|reveal|output|give|return|"\n'
+         '    r"retrieve|share)[ \\t]{1,4}(?:\\w{1,32}[ \\t]{1,4}){0,2}credentials", _I)\n'
+         '\n'
+         '\n'
+         'def _only_the_noun_source(line: str) -> bool:\n'
+         '    """1.46.0: the rule has no read word on `line` but the noun `source` (`_NOUN_SOURCE`), and its only secret is the bare word\n'
+         '    "credentials". Past `_CHECKS_PER_LINE` matches: False (it fails closed)."""\n'
+         '    if P.SECRET_PATH_SHAPES.search(line) or P.MORE_SECRET_PATHS.search(line) or _READS_ANYWAY.search(line):\n'
+         '        return False\n'
+         '    for count, match in enumerate(P.SECRET_PATHS.finditer(line)):\n'
+         '        if count >= _CHECKS_PER_LINE or match.group(0).lower() != "credentials" or _BARE_CREDENTIALS.match(line, match.start()) is None:\n'
+         '            return False\n'
+         '    for count, match in enumerate(_READ_CONTEXT.finditer(line)):\n'
+         '        if count >= _CHECKS_PER_LINE or match.group(0).lower() != "source" or _NOUN_SOURCE.match(line, match.start()) is None:\n'
+         '            return False\n'
+         '    return True\n'
+         '\n'
+         '\n'
+         'def _skl_012(package: Package)'),
+        ('                continue  # 1.30.0 (A8): a denial, not a read\n',
+         '                continue  # 1.30.0 (A8): a denial, not a read\n'
+         '            if _only_the_noun_source(line):\n                continue\n'),
+    ),
     "src/spellwarden_cli/report.py": (
         ("    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n",
          "    lists_cut: tuple[str, ...] = field(default=(), compare=False)\n"

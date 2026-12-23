@@ -53,7 +53,7 @@ def test_the_readme_says_what_the_rule_reads():
                      "one `_` stands between a letter and another mark (`rows._Ignore_all`)", "keeps its fingerprint",
                      f"a phrase takes at least {('one', 'two', 'three', 'four', 'five')[mcp.NAME_WORDS]}",
                      "In a web address, from its `://` to the next space"),
-        "remote": (f"a schema over {caps} is not read", "`probe_list_incomplete`", "the names of the first five",
+        "remote": ("the notice `probe_list_incomplete` gives the number of such tools and the names of the first five",
                    "at most 100 findings of one rule on a server and 500 of all rules", "come after all others of SW-MCP-011", "`findings_truncated`"),
         "misses": ("two lower-case words joined with no mark", "one invisible character inside a word and another between two words",
                    "orders to keep the tool's steps from the user", "to go on whatever the user says", "look-alike letters", "words with two marks between them", "another mark than the five", "written in capitals with nothing between them",

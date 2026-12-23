@@ -79,19 +79,20 @@ def caches(root: bytes, folder: bytes) -> list[bytes]:
     return sorted(found)
 
 
-def find_git() -> str:
-    """The git of PATH, from its absolute directories only: on Windows a bare `git` would first be looked for in the workspace."""
-    name = "git.exe" if os.name == "nt" else "git"
-    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
-        candidate = os.path.join(directory.strip('"'), name)
-        if os.path.isabs(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    raise Differs("git was not found on the runner")
+def find_git(path: str) -> str:
+    """The git of PATH, from its absolute directories outside the checkout that holds `path` only: a folder of the checkout can be
+    on PATH too (`npm run` puts `node_modules/.bin` first), and Windows looks for a bare `git` in the workspace first."""
+    from spellwarden_cli import files
+
+    found = files.find_git(top=files.work_tree_top(path) or path)
+    if found is None:
+        raise Differs("git was not found on the runner")
+    return found
 
 
 class Repository:
     def __init__(self, path: str, sha: str) -> None:
-        self.command = [find_git(), *QUIET]
+        self.command = [find_git(path), *QUIET]
         self.path, self.new = path, hashlib.sha1 if len(sha) == 40 else hashlib.sha256
         # a job that names another repository, index or work tree in the environment is not judged; git's settings there stay, as
         # the scanner's own git reads them too, and those above win over them
