@@ -51,6 +51,34 @@ def test_the_section_says_what_the_spec_requires():
         assert rule_id in text, rule_id
 
 
+def test_the_remote_agents_paragraph_says_that_the_registry_gates_finding_counts():
+    text = section()
+    remote = text[text.index("**Remote agents.**"):].split("\n\n", 1)[0]
+    assert "Findings on a remote agent's card do not fail a pull or merge request" in remote
+    assert "`SW-REG-004` of connected mode is not such a finding" in remote and "it counts on a request too" in remote
+
+
+def test_the_section_gives_no_number_of_rules():
+    assert "The `SW-A2A` rules are in the table above" in section() and "nineteen" not in section()
+
+
+def test_the_package_section_says_how_a_card_is_compared_with_an_approved_one():
+    from spellwarden_scan import a2a_cardhash
+    from spellwarden_scan.a2a import CAPS
+
+    tools = README[README.index("### Tool lists and SW-MCP-012\n"):README.index("\n## Curation score")]
+    text = tools[tools.index("\n\nSince 1.47.0 `spellwarden_scan.a2a_cardhash`"):]
+    assert not re.search("[–—!]", text)
+    for name in ("card_parts", "card_diff", "CardParts"):
+        assert name in a2a_cardhash.__all__ and f"`{name}" in text, name
+    for part in a2a_cardhash.PART_KINDS:
+        assert f"`{part}`" in text or f"`{part}:<id>`" in text, part
+    for needle in ("`skills_rest`", f"the {CAPS['skills']}th", "are no change", "left out, neither changed nor unchanged", "without its `signatures`",
+                   "`spellwarden-card-v1`", "`evaluate_agent_card(..., baseline=parts, pinned=False)`", "SW-A2A-024",
+                   "never raises it"):
+        assert needle in text, needle
+
+
 def test_the_ping_section_says_six_fields_and_the_one_yes_or_no_fact():
     assert "carries exactly six fields" in README and "five fields" not in README
     assert "| `a2a` | `true` when the run checked at least one agent card" in README

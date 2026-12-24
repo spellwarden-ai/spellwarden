@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.47.0 (unreleased)
+
+Spellwarden still ships 70+ rules.
+
+### Added
+
+- **The registry gate of connected mode can judge A2A agents.** When the organisation's CI policy has the key `gate.agents`, the scan asks the private registry about the agents a repository lists in `a2a.agents`, and one the registry does not admit is the new finding SW-REG-004 (high), which fails the scan at the default `--fail-on`. The key is off until someone turns it on. On a pull or merge request the agents come from the request's own `.spellwarden/config.yml`, read for the addresses only, and SW-REG-004 counts there, although findings on a remote agent's card still do not. An `a2a` mapping in that file that is not valid ends such a run with `settings_invalid` and exit 2. For each agent Spellwarden gets the settings file's path, the address without user name, query and fragment, and the hash of the whole address. For a run without the key this changes nothing but the lists of rules, which have two new rows (`spellwarden rules`, the rule table of a SARIF report and the README): its requests, findings and exit codes stay as they were. A scanner older than 1.47.0 ignores the key and judges no agent. The README says more under "The gate".
+- **SW-A2A-024, "Agent card changed since it was approved"**, for users of the Python package: `evaluate_agent_card` has two new optional arguments, `baseline` (the parts of the approved card) and `pinned`. With a baseline each part of the card that was changed, added or removed is one finding, high when `pinned` is true and medium otherwise. It is never raised by `spellwarden scan`, which holds no approved card.
+- The module `spellwarden_scan.a2a_cardhash` hashes an agent card by parts (`card_parts`) and compares two cards (`card_diff`). A card that only changed the order of its members or the spelling of the same facts is no change, and a part that was not judged is left out. The README describes it under "Tool lists and SW-MCP-012".
+- `spellwarden_cli.a2a_probe.check_agent` fetches and judges the card of one agent by itself, for a program that brings its own fetcher, trusted keys and approved card. It changes nothing in what `spellwarden scan --probe` does with an agent.
+
 ## 1.46.0 (2026-12-23)
 
 1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read words that are joined to each other by an invisible character, a capital letter or one mark, so that joining the words of a phrase the rule knows in one of these ways no longer hides it. Other ways of joining still do; the README lists them under Limits. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives of that rule stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads. One other rule reports less: SW-SKL-012 no longer takes the noun "source" for a read in a few fixed phrases (see Fixed).
