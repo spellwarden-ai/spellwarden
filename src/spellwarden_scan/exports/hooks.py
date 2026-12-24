@@ -158,12 +158,12 @@ def _sha256sums(path: str, content: bytes) -> bytes:
 
 def _lists(doc: PackDocument) -> tuple[list[str], list[tuple[str, str]], list[str]]:
     """What this export enforces, which enabled rules it cannot enforce (with the reason), what is not included."""
-    enabled = doc.enabled()
+    by_id = {rule.id: rule for rule in ENFORCEMENT_RULES}
+    enabled = doc.enabled()  # the rules the document lists, never the whole table: a schema 1 pack has no other
     org = hook_org_rules(doc)
-    enforced = [rule.id for rule in ENFORCEMENT_RULES if rule.id in enabled and TARGET in rule.enforced_by]
+    enforced = [rule_id for rule_id in enabled if TARGET in by_id[rule_id].enforced_by]
     enforced += [spec["id"] for spec in org]
-    cannot = [(rule.id, CANNOT_ENFORCE[(rule.id, TARGET)]) for rule in ENFORCEMENT_RULES
-              if rule.id in enabled and TARGET not in rule.enforced_by]
+    cannot = [(rule_id, CANNOT_ENFORCE[(rule_id, TARGET)]) for rule_id in enabled if TARGET not in by_id[rule_id].enforced_by]
     not_included = [rule_id for rule_id, on in doc.rules if not on]
     not_included += [spec["id"] for spec in doc.org_rules if spec not in org]
     return enforced, cannot, not_included

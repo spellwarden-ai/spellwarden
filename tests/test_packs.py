@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from spellwarden_scan.packs import (
-    BASELINE_JSON, ENFORCEMENT_IDS, ENFORCEMENT_RULES, MAX_DOCUMENT_BYTES, PACK_ERROR_CODES, TARGET_IDS, PackDocument,
-    PackError, baseline_pack, canonical_json, make_pack_document, pack_sha256, validate_pack,
+    BASELINE_JSON, ENFORCEMENT_IDS, ENFORCEMENT_RULES, MAX_DOCUMENT_BYTES, PACK_ERROR_CODES, SCHEMA1_IDS, TARGET_IDS,
+    PackDocument, PackError, baseline_pack, canonical_json, make_pack_document, pack_sha256, validate_pack,
 )
 from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, ORG_ALLOWED_NIST, ORG_ALLOWED_OWASP
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKS = ROOT / "fixtures" / "packs"
 BASELINE_FILE = ROOT / "src" / "spellwarden_scan" / "packs" / "baseline.json"
 PID = "3b1e8c2a9d7f4e605a1b2c3d4e5f6071"
+# The enforcement rules of every pack document of schema 1, written out: a schema 1 document never holds another list.
+EIGHT = ("SW-HK-001", "SW-HK-002", "SW-GW-003", "SW-GW-004", "SW-EG-005", "SW-GW-006", "SW-RG-007", "SW-OB-008")
 # The OrgRuleError code each bad_org_rule fixture carries, where the spec fixes it (5.2.1).
 RULE_ERRORS = {"unknown-key": "unknown_key", "id-000": "bad_id", "baseline-id": "bad_id", "title-with-lf": "bad_title",
                "hooks-target-on-lines": "bad_target", "pattern-too-long": "pattern_too_long"}
@@ -49,12 +51,12 @@ def org_rule(number: int, **fields) -> dict:
 def document(org_rules=(), **pack) -> dict:
     return make_pack_document(pack_id=pack.get("pack_id", PID), name=pack.get("name", "Platform team"),
                               version=pack.get("version", "1.0"), description=pack.get("description", ""),
-                              rules={rule_id: True for rule_id in ENFORCEMENT_IDS}, org_rules=list(org_rules))
+                              rules={rule_id: True for rule_id in SCHEMA1_IDS}, org_rules=list(org_rules))
 
 
 # --- the enforcement rules (5.3) ---------------------------------------------------------------------------------
 
-def test_the_eight_enforcement_rules_of_the_spec_table():
+def test_the_thirteen_enforcement_rules_of_the_spec_table():
     table = {rule.id: (rule.severity, rule.owasp_agentic + rule.owasp_mcp, rule.nist, rule.targets, rule.enforced_by)
              for rule in ENFORCEMENT_RULES}
     assert table == {
@@ -69,11 +71,26 @@ def test_the_eight_enforcement_rules_of_the_spec_table():
                       ("agentcore-policy", "claude-code-hooks", "toolhive", "docker-mcp-gateway", "agentgateway")),
         "SW-RG-007": ("medium", ("ASI04",), ("SR-3",), ("registry",), ("registry",)),
         "SW-OB-008": ("low", ("MCP08",), ("AU-2",), ("claude-code-hooks", "kong", "zuplo", "agentcore-policy", "cloudflare-egress"), ()),
+        "SW-DG-009": ("high", ("ASI07", "ASI03"), ("AC-3",), ("kong",), ("kong",)),
+        "SW-DG-010": ("high", ("ASI03",), ("IA-5",), ("kong",), ()),
+        "SW-DG-011": ("medium", ("ASI03",), ("AC-6",), ("kong",), ()),
+        "SW-DG-012": ("medium", ("ASI08",), ("AC-6",), ("kong",), ()),
+        "SW-DG-013": ("low", ("ASI07",), ("AU-2",), ("kong",), ("kong",)),
     }
-    assert ENFORCEMENT_IDS == ("SW-HK-001", "SW-HK-002", "SW-GW-003", "SW-GW-004", "SW-EG-005", "SW-GW-006",
-                               "SW-RG-007", "SW-OB-008")
+    assert ENFORCEMENT_IDS == (*EIGHT, "SW-DG-009", "SW-DG-010", "SW-DG-011", "SW-DG-012", "SW-DG-013")
+    assert SCHEMA1_IDS == EIGHT
     assert TARGET_IDS == ("claude-code-hooks", "kong", "zuplo", "toolhive", "docker-mcp-gateway", "agentgateway",
                           "agentcore-policy", "cloudflare-egress", "registry")
+
+
+def test_the_titles_of_the_rules_on_agent_to_agent_calls():
+    assert {rule.id: rule.title for rule in ENFORCEMENT_RULES if rule.id not in EIGHT} == {
+        "SW-DG-009": "Only the callers the delegation policy names reach each agent",
+        "SW-DG-010": "Callers authenticate with an identity the delegation policy accepts",
+        "SW-DG-011": "Only the skills the delegation policy allows are delegated to each agent",
+        "SW-DG-012": "Delegation chains stay within the length the policy allows",
+        "SW-DG-013": "Record every delegated call",
+    }
 
 
 def test_enforcement_rules_use_only_allowed_mappings_and_serialise_like_rules():
@@ -104,7 +121,7 @@ def test_the_baseline_file_and_the_constant_are_byte_equal():
 def test_the_baseline_pack():
     pack = baseline_pack()
     assert (pack.pack_id, pack.name, pack.version) == ("baseline", "Spellwarden Baseline for Agents", "1.0")
-    assert pack.enabled() == ENFORCEMENT_IDS
+    assert pack.enabled() == SCHEMA1_IDS
     assert pack.org_rules == ()
     assert (pack.engine_version, pack.rules_version) == ("1.2.0", RULES_VERSION)
     assert pack.to_dict() == json.loads(BASELINE_JSON)
@@ -209,15 +226,47 @@ def test_a_published_document_keeps_full_copies_of_its_org_rules():
 
 def test_make_pack_document_fills_the_engine_block_orders_and_copies():
     doc = make_pack_document(pack_id=PID, name="Platform team", version="1.3", description="",
-                             rules={rule_id: rule_id != "SW-OB-008" for rule_id in reversed(ENFORCEMENT_IDS)},
+                             rules={rule_id: rule_id != "SW-OB-008" for rule_id in reversed(SCHEMA1_IDS)},
                              org_rules=[org_rule(7), org_rule(3)])
     assert doc["engine"] == {"version": __version__, "rules_version": RULES_VERSION}
-    assert [rule["id"] for rule in doc["rules"]] == list(ENFORCEMENT_IDS)
+    assert [rule["id"] for rule in doc["rules"]] == list(SCHEMA1_IDS)
     assert doc["rules"][-1] == {"id": "SW-OB-008", "enabled": False}
     assert [spec["id"] for spec in doc["org_rules"]] == ["SW-ORG-003", "SW-ORG-007"]
-    assert validate_pack(doc).enabled() == ENFORCEMENT_IDS[:-1]
+    assert validate_pack(doc).enabled() == SCHEMA1_IDS[:-1]
     with pytest.raises(ValueError):
         make_pack_document(pack_id=PID, name="x", version="1.0", description="", rules={"SW-XX-009": True}, org_rules=[])
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_schema_1_document_takes_the_first_eight_rules_only(enabled):
+    """1.47.0 added five rules for agent-to-agent calls. A schema 1 document does not take one of them, on or off: the validator
+    refuses it as it refuses any ninth rule, and the builder raises, so a caller that names one is never answered with a document
+    that leaves it out."""
+    doc = document()
+    assert [rule["id"] for rule in doc["rules"]] == list(EIGHT)
+    message = "The rules list holds each of the eight enforcement rules once, in id order, with a true or false enabled value."
+    for rules in ([*doc["rules"], {"id": "SW-DG-009", "enabled": enabled}],
+                  [*doc["rules"][:-1], {"id": "SW-DG-009", "enabled": enabled}],
+                  [{"id": rule_id, "enabled": enabled} for rule_id in ENFORCEMENT_IDS]):
+        with pytest.raises(PackError) as caught:
+            validate_pack({**doc, "rules": rules})
+        assert (caught.value.code, caught.value.message) == ("bad_rules", message)
+    for rule_id in ENFORCEMENT_IDS[8:]:
+        with pytest.raises(ValueError, match=rule_id):
+            make_pack_document(pack_id=PID, name="x", version="1.0", description="",
+                               rules={**dict.fromkeys(EIGHT, True), rule_id: enabled}, org_rules=[])
+
+
+def test_the_bytes_of_a_document_without_a_delegation_policy_are_those_of_1_46_0():
+    """The digest was taken with 1.46.0 for the same inputs; the engine block, which names the engine, is set to fixed values."""
+    doc = make_pack_document(pack_id=PID, name="Équipe plateforme", version="2.7", description="First line\nSecond line",
+                             rules={rule_id: rule_id not in ("SW-GW-003", "SW-OB-008") for rule_id in EIGHT},
+                             org_rules=[org_rule(7), org_rule(3, title="Asks for the \"system prompt\"", severity="critical",
+                                                              malicious=True)])
+    doc["engine"] = {"version": "1.46.0", "rules_version": "2026.12.23"}
+    assert pack_sha256(doc) == pack_sha256(validate_pack(doc)) == (
+        "5fbd9f2730f1df8ae9a496f5c5b53c98f2056e2b14de7112ec897df14be3b25e")
+    assert list(doc) == ["schema", "pack", "engine", "rules", "org_rules"] and doc["schema"] == 1
 
 
 def test_canonical_json_is_the_same_for_two_key_orders():

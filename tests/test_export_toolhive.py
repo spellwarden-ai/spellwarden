@@ -16,7 +16,7 @@ from spellwarden_scan import baseline_pack
 from spellwarden_scan.exports import CANNOT_ENFORCE, EXPORT_TARGETS, README_NAME, TARGET_NAMES, VENDOR_LINE, build, coverage
 from spellwarden_scan.exports import toolhive as T
 from spellwarden_scan.exports.hooks import MCP_VERBS
-from spellwarden_scan.packs import ENFORCEMENT_IDS
+from spellwarden_scan.packs import SCHEMA1_IDS
 
 BUILT = "2026-12-01T10:00:00Z"
 
@@ -114,7 +114,7 @@ def test_with_sw_gw_006_off_only_the_permit_remains():
 def test_coverage_of_the_baseline():
     enforced, cannot, not_included = coverage(baseline_pack(), "toolhive")
     assert enforced == ["SW-GW-006 (denied: the gateway cannot ask a person)"]
-    assert [rule_id for rule_id, _ in cannot] == [i for i in ENFORCEMENT_IDS if i != "SW-GW-006"]
+    assert [rule_id for rule_id, _ in cannot] == [i for i in SCHEMA1_IDS if i != "SW-GW-006"]
     assert not_included == []
     assert CANNOT_ENFORCE[("SW-GW-004", "toolhive")] == "the authorization file decides on requests, not on tool results"
 

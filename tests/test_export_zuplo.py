@@ -17,7 +17,7 @@ from spellwarden_scan.exports import zuplo as Z
 from spellwarden_scan.exports.zuplo_guard import CHECK_MJS, GUARD_TS
 from spellwarden_scan.orgrules import compile_pattern
 from spellwarden_scan.packs import (
-    ENFORCEMENT_IDS, ENFORCEMENT_RULES, baseline_pack, validate_pack,
+    ENFORCEMENT_RULES, SCHEMA1_IDS, baseline_pack, validate_pack,
 )
 from spellwarden_scan.rules.patterns import INJECTION
 from spellwarden_scan.version import RULES_VERSION
@@ -71,7 +71,7 @@ def test_e1_mode_makes_no_difference():
 def test_e2_coverage_of_the_baseline():
     enforced, cannot, not_included = coverage(baseline_pack(), "zuplo")
     assert enforced == ["SW-GW-004 (MCP server responses)"]
-    assert [rule_id for rule_id, _ in cannot] == [i for i in ENFORCEMENT_IDS if i != "SW-GW-004"]
+    assert [rule_id for rule_id, _ in cannot] == [i for i in SCHEMA1_IDS if i != "SW-GW-004"]
     assert dict(cannot) == {
         "SW-HK-001": "enforced by the Claude Code hooks export",
         "SW-HK-002": "enforced by the Claude Code hooks export",

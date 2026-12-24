@@ -14,7 +14,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from spellwarden_scan.orgrules import PROBE_PREDICATES, TARGETS
-from spellwarden_scan.packs import ENFORCEMENT_IDS, PackError, validate_pack
+from spellwarden_scan.packs import SCHEMA1_IDS, PackError, validate_pack
 from spellwarden_scan.rules import ORG_ALLOWED_NIST, ORG_ALLOWED_OWASP
 from spellwarden_scan.text import valid_block, valid_line
 
@@ -35,7 +35,7 @@ def test_the_schema_is_valid_draft_2020_12():
 
 def test_the_closed_lists_equal_the_engine():
     rules = SCHEMA["properties"]["rules"]["prefixItems"]
-    assert [item["properties"]["id"]["const"] for item in rules] == list(ENFORCEMENT_IDS)
+    assert [item["properties"]["id"]["const"] for item in rules] == list(SCHEMA1_IDS)
     org = SCHEMA["$defs"]["orgRule"]["properties"]
     # an organisation rule maps to the tags of 1.2.x only: the tags added since are baseline-only (`BASELINE_ONLY_TAGS`)
     assert org["owasp"]["items"]["enum"] == list(ORG_ALLOWED_OWASP)

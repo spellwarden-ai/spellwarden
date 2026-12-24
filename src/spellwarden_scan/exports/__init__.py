@@ -41,6 +41,19 @@ NO_REGISTRY = ("this organisation has no private registry, so no host is admitte
 _MCP_PLUGINS = "needs Kong's MCP plugins"
 _ZUPLO_SCRIPT = ("checked at deploy by the included script when your pipeline runs it; the gateway does not refuse "
                  "the route")
+# 1.47.0: why a target that is not Kong enforces none of the five rules on agent-to-agent calls.
+_DELEGATION_IDS = ("SW-DG-009", "SW-DG-010", "SW-DG-011", "SW-DG-012", "SW-DG-013")
+_NO_AGENT_CALLS = "this target does not carry agent-to-agent calls"
+_DELEGATION_REASONS = {
+    "claude-code-hooks": _NO_AGENT_CALLS,
+    "zuplo": _NO_AGENT_CALLS,
+    "toolhive": _NO_AGENT_CALLS,
+    "docker-mcp-gateway": _NO_AGENT_CALLS,
+    # agentgateway can route such calls, so the sentence above would be false for it
+    "agentgateway": "this export writes rules for MCP tools, not for agent-to-agent calls",
+    "agentcore-policy": "this export does not write policy for agent-to-agent calls",
+    "cloudflare-egress": "the egress proxy sees requests to hosts, not agent-to-agent calls",
+}
 # (enforcement rule id, export target) -> why an enabled rule is not enforced there (spec 5.5). Exactly the pairs
 # whose target is not in the rule's `enforced_by` (a test keeps it so).
 CANNOT_ENFORCE: dict[tuple[str, str], str] = {
@@ -106,6 +119,14 @@ CANNOT_ENFORCE: dict[tuple[str, str], str] = {
     ("SW-RG-007", "cloudflare-egress"): _REGISTRY,
     ("SW-OB-008", "cloudflare-egress"): "the proxy writes one log line per request to Workers Logs, which is not a protected "
                                         "audit trail",
+    # 1.47.0: the rules on agent-to-agent calls
+    **{(rule_id, target): reason for target, reason in _DELEGATION_REASONS.items() for rule_id in _DELEGATION_IDS},
+    ("SW-DG-010", "kong"): "Kong decides the identity kind through the authentication plugin you attach, with your issuer, keys "
+                           "or certificates; the README names the plugins that match the accepted identities",
+    ("SW-DG-011", "kong"): "A2A requests do not name a skill, and Kong's A2A plugin has no per-skill or per-method setting",
+    ("SW-DG-012", "kong"): "A2A requests carry no delegation chain, and this export does not read the actors a caller's token "
+                           "may name (Kong 3.17 and later can), so it cannot count hops; the pack's chain check and the CI rules "
+                           "bound the chains that scanned repositories declare",
 }
 # (rule id, target) -> the qualifier shown after the id of an enforced rule.
 _CANNOT_ASK = "denied: the gateway cannot ask a person"
@@ -117,7 +138,13 @@ ENFORCED_NOTES: dict[tuple[str, str], str] = {("SW-GW-004", "kong"): "prompts on
                                               ("SW-GW-006", "agentgateway"): _CANNOT_ASK,
                                               ("SW-GW-006", "agentcore-policy"): _CANNOT_ASK,
                                               ("SW-EG-005", "cloudflare-egress"): "hosts admitted when the export was built; "
-                                                                                  "HTTP and HTTPS only"}
+                                                                                  "HTTP and HTTPS only",
+                                              ("SW-DG-009", "kong"): "for calls that pass through the gateway, with the "
+                                                                     "authentication plugin you attach",
+                                              ("SW-DG-013", "kong"): "for calls that pass through the gateway: call statistics "
+                                                                     "in ai-a2a-proxy; your log or OpenTelemetry plugin sends "
+                                                                     "them"}
+_RULES = {rule.id: rule for rule in ENFORCEMENT_RULES}
 _PACK_ID = re.compile(r"baseline|[0-9a-f]{32}")
 _VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,4}")
 
@@ -126,7 +153,8 @@ _VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,4}")
 class Coverage:
     """What `target` does with each rule of a pack (`coverage_items`): `enforced` holds `(rule id, note or None)`, `not_enforced`
     `(rule id, reason)` for an enabled rule the target cannot enforce, `not_included` the ids of rules the pack turns off and
-    of org rules without this target. Enforcement rules first in id order, then org rules in id order."""
+    of org rules without this target. Enforcement rules first in id order, then org rules in id order. Only the rules the document
+    lists are named: a pack of schema 1 says nothing about the rules a later schema added."""
 
     enforced: tuple[tuple[str, str | None], ...]
     not_enforced: tuple[tuple[str, str], ...]
@@ -140,17 +168,16 @@ def coverage_items(doc: PackDocument, target: str, *, egress: EgressSnapshot | N
     enforced: list[tuple[str, str | None]] = []
     not_enforced: list[tuple[str, str]] = []
     not_included: list[str] = []
-    on = set(doc.enabled())
-    for rule in ENFORCEMENT_RULES:
-        if rule.id not in on:
-            not_included.append(rule.id)
-        elif target in rule.enforced_by:
-            if (rule.id, target) == ("SW-EG-005", "cloudflare-egress") and egress is None:
-                not_enforced.append((rule.id, NO_REGISTRY))
+    for rule_id, on in doc.rules:
+        if not on:
+            not_included.append(rule_id)
+        elif target in _RULES[rule_id].enforced_by:
+            if (rule_id, target) == ("SW-EG-005", "cloudflare-egress") and egress is None:
+                not_enforced.append((rule_id, NO_REGISTRY))
             else:
-                enforced.append((rule.id, ENFORCED_NOTES.get((rule.id, target))))
+                enforced.append((rule_id, ENFORCED_NOTES.get((rule_id, target))))
         else:
-            not_enforced.append((rule.id, CANNOT_ENFORCE[(rule.id, target)]))
+            not_enforced.append((rule_id, CANNOT_ENFORCE[(rule_id, target)]))
     for spec in doc.org_rules:
         if target in spec.get("targets", ()):
             enforced.append((spec["id"], None))

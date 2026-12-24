@@ -19,6 +19,9 @@ from spellwarden_scan.packs.enforcement import ENFORCEMENT_IDS, ENFORCEMENT_RULE
 from spellwarden_scan.text import utf8, valid_block, valid_line
 from spellwarden_scan.version import RULES_VERSION, __version__
 
+# 1.47.0: the enforcement rules a schema 1 document lists, all of them and no other. A document without a delegation policy is of
+# schema 1, and a published one is never read differently, so this list does not grow with `ENFORCEMENT_IDS`.
+SCHEMA1_IDS: tuple[str, ...] = ENFORCEMENT_IDS[:8]
 PACK_ERROR_CODES = ("bad_schema", "bad_pack", "bad_rules", "bad_org_rule", "too_many_org_rules")
 MAX_ORG_RULES = 200
 MAX_NAME = 80
@@ -179,10 +182,10 @@ def _pack_block(value: object) -> dict:
 
 def _rules(value: object) -> tuple[tuple[str, bool], ...]:
     message = "The rules list holds each of the eight enforcement rules once, in id order, with a true or false enabled value."
-    if not isinstance(value, list) or len(value) != len(ENFORCEMENT_IDS):
+    if not isinstance(value, list) or len(value) != len(SCHEMA1_IDS):
         raise PackError("bad_rules", message)
     rules = []
-    for expected, item in zip(ENFORCEMENT_IDS, value, strict=True):
+    for expected, item in zip(SCHEMA1_IDS, value, strict=True):
         if not isinstance(item, dict) or set(item) != _RULE_KEYS or item["id"] != expected or type(item["enabled"]) is not bool:
             raise PackError("bad_rules", message)
         rules.append((expected, item["enabled"]))
@@ -237,16 +240,17 @@ def validate_pack(doc: object) -> PackDocument:
 def make_pack_document(*, pack_id: str, name: str, version: str, description: str, rules: Mapping[str, bool],
                        org_rules: Sequence[dict]) -> dict:
     """The schema-1 dict for a pack the caller assembled (the hosted product's publish, spec 6.4.1): the engine block
-    names this engine, `rules` follows id order, `org_rules` is sorted by id and copied. It does not validate: pass
-    the result to `validate_pack`."""
-    unknown = set(rules) - set(ENFORCEMENT_IDS)
+    names this engine, `rules` follows id order, `org_rules` is sorted by id and copied. `rules` names the ids of
+    `SCHEMA1_IDS`; any other id raises ValueError, also one that is off, so that no rule is left out without a word. It does
+    not validate: pass the result to `validate_pack`."""
+    unknown = set(rules) - set(SCHEMA1_IDS)
     if unknown:
-        raise ValueError(f"unknown enforcement rule ids {sorted(unknown)}")
+        raise ValueError(f"a pack document of schema 1 does not hold the enforcement rule ids {sorted(unknown)}")
     return {
         "schema": 1,
         "pack": {"id": pack_id, "name": name, "version": version, "description": description},
         "engine": {"version": __version__, "rules_version": RULES_VERSION},
-        "rules": [{"id": rule_id, "enabled": rules[rule_id]} for rule_id in ENFORCEMENT_IDS],
+        "rules": [{"id": rule_id, "enabled": rules[rule_id]} for rule_id in SCHEMA1_IDS],
         "org_rules": sorted((_copy(spec) for spec in org_rules), key=lambda spec: spec["id"]),
     }
 
@@ -264,12 +268,12 @@ def pack_sha256(doc: PackDocument | dict) -> str:
 
 @lru_cache(maxsize=1)
 def baseline_pack() -> PackDocument:
-    """The Spellwarden baseline pack: id `baseline`, version 1.0, every enforcement rule on, no org rules (spec 5.3)."""
+    """The Spellwarden baseline pack: id `baseline`, version 1.0, the eight rules of `SCHEMA1_IDS` on, no org rules (spec 5.3)."""
     return validate_pack(json.loads(BASELINE_JSON))
 
 
 __all__ = [
     "BASELINE_JSON", "ENFORCEMENT_IDS", "ENFORCEMENT_RULES", "MAX_DOCUMENT_BYTES", "MAX_ORG_RULES", "PACK_ERROR_CODES",
-    "PREDICATE_SINCE", "TARGET_IDS", "TARGET_SINCE", "EnforcementRule", "PackDocument", "PackError", "baseline_pack",
-    "canonical_json", "make_pack_document", "org_rule_min_version", "pack_sha256", "validate_pack",
+    "PREDICATE_SINCE", "SCHEMA1_IDS", "TARGET_IDS", "TARGET_SINCE", "EnforcementRule", "PackDocument", "PackError",
+    "baseline_pack", "canonical_json", "make_pack_document", "org_rule_min_version", "pack_sha256", "validate_pack",
 ]

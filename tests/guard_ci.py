@@ -43,11 +43,11 @@ def load_vectors() -> dict:
 
 
 def vector_pack(enabled=None, org_rules=None, name: str = PACK_NAME):
-    """The pack of the vectors: every enforcement rule on (or only `enabled`) and the vectors' two org rules (or
+    """The pack of the vectors: every rule of a schema 1 pack on (or only `enabled`) and the vectors' two org rules (or
     `org_rules`)."""
-    from spellwarden_scan.packs import ENFORCEMENT_IDS, make_pack_document, validate_pack
+    from spellwarden_scan.packs import SCHEMA1_IDS, make_pack_document, validate_pack
 
-    rules = {rule_id: enabled is None or rule_id in enabled for rule_id in ENFORCEMENT_IDS}
+    rules = {rule_id: enabled is None or rule_id in enabled for rule_id in SCHEMA1_IDS}
     specs = load_vectors()["org_rules"] if org_rules is None else list(org_rules)
     return validate_pack(make_pack_document(pack_id=PACK_ID, name=name, version=PACK_VERSION, description="",
                                             rules=rules, org_rules=specs))
