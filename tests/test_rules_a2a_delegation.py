@@ -528,11 +528,12 @@ def test_a_card_without_any_authentication_is_left_to_the_rule_that_reports_it(c
     assert judged(listed(ADDRESS, card), policy_of(policy_agent())).findings == ()
 
 
-def test_an_alternative_that_names_a_scheme_beyond_those_read_is_not_judged():
-    schemes = {f"key-{n}": SCHEMES["key"] for n in range(CAPS["schemes"])} | {"late": SCHEMES["key"]}
-    verdict = judged(listed(ADDRESS, signing_in([way("key-0", "late"), way("late"), way("key-0")], schemes=schemes)),
+def test_an_alternative_that_names_a_scheme_beyond_those_the_other_rules_read_is_judged():
+    """A remote agent chooses how many schemes its card declares, so the 51st must not hide a way in."""
+    schemes = {f"key-{n}": SCHEMES["key"] for n in range(CAPS["schemes"])} | {"late": SCHEMES["key"], "good": SCHEMES["oauth"]}
+    verdict = judged(listed(ADDRESS, signing_in([way("late"), way("key-0", "good"), way("key-0")], schemes=schemes)),
                      policy_of(policy_agent()))
-    assert shown(verdict) == [f"{TOP}/2: accepts api_key only"]
+    assert shown(verdict) == [f"{TOP}/0: accepts api_key only", f"{TOP}/2: accepts api_key only"]
     assert verdict.delegation == "allowed_unchecked"
 
 

@@ -220,15 +220,24 @@ def _schemes(root: Obj) -> Iterator[tuple[str, str, Obj, str, int | None]]:
     if not isinstance(schemes, Obj):
         return
     for name in list(schemes)[:50]:
-        scheme = schemes[name]
-        if not isinstance(scheme, Obj):
-            continue
-        base = f"/securitySchemes/{pointer_of(name)[1:]}"
-        wrapper = next((key for key in _KIND_OF_WRAPPER if isinstance(scheme.get(key), Obj)), None)
-        if wrapper is not None:
-            yield name, _KIND_OF_WRAPPER[wrapper], scheme[wrapper], f"{base}/{wrapper}", scheme.lines.get(wrapper)
-        elif isinstance(scheme.get("type"), str) and scheme["type"] in _KIND_OF_TYPE:
-            yield name, _KIND_OF_TYPE[scheme["type"]], scheme, base, _line(schemes, name)
+        read = _scheme(schemes, name)
+        if read is not None:
+            yield name, *read
+
+
+def _scheme(schemes: Obj, name: str) -> tuple[str, Obj, str, int | None] | None:
+    """`(kind, body, body pointer, line)` of the scheme `name`, None when the card declares none of that name or one of a kind
+    the scanner does not know."""
+    scheme = schemes.get(name)
+    if not isinstance(scheme, Obj):
+        return None
+    base = f"/securitySchemes/{pointer_of(name)[1:]}"
+    wrapper = next((key for key in _KIND_OF_WRAPPER if isinstance(scheme.get(key), Obj)), None)
+    if wrapper is not None:
+        return _KIND_OF_WRAPPER[wrapper], scheme[wrapper], f"{base}/{wrapper}", scheme.lines.get(wrapper)
+    if isinstance(scheme.get("type"), str) and scheme["type"] in _KIND_OF_TYPE:
+        return _KIND_OF_TYPE[scheme["type"]], scheme, base, _line(schemes, name)
+    return None
 
 
 def _flows(body: Obj, pointer: str) -> Iterator[tuple[str, Obj, str]]:
@@ -894,25 +903,28 @@ def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
 def _refused_sign_ins(root: Obj, accepted: frozenset[str]) -> list[_SignIn]:
     """Each alternative of the card and of its skills in which no scheme is of an accepted kind, then each skill without an
     alternative on a card that has none itself: anyone can call it, and SW-A2A-007 is silent because another skill has one.
-    Nothing of a card that declares no authentication at all, which SW-A2A-007 reports, and no alternative that names a scheme
-    past the ones read, which may be of an accepted kind."""
+    Nothing of a card that declares no authentication at all, which SW-A2A-007 reports. A scheme an alternative names is looked up
+    wherever the card declares it, also past the ones the other rules read, so a long list hides no way in."""
     if _open_reason(root) is not None:
         return []
     declared = root["securitySchemes"]
-    unread = frozenset(list(declared)[CAPS["schemes"]:])
-    kinds = {name: _identity_kind(kind, body) for name, kind, body, _base, _where in _schemes(root)}
+    kinds: dict[str, str | None] = {}  # of each scheme named so far; None for one that is not declared or of an unknown kind
     refused = []
     asking = set()  # each skill that has an alternative, and None when the card has one, which holds for the skills without
     for skill, pointer, line, requirement in _ways_in(root):
         asking.add(skill)
         names = [name for name, _scopes in _required_scopes(requirement)]
-        found = {kinds[name] for name in names if name in kinds}
-        if found & accepted or not unread.isdisjoint(names):
+        for name in names:
+            if name not in kinds:
+                read = _scheme(declared, name)
+                kinds[name] = None if read is None else _identity_kind(*read[:2])
+        found = {kinds[name] for name in names}
+        if found & accepted:
             continue
         said = [kind for kind in IDENTITY_KIND_ORDER if kind in found]
         if any(name not in declared for name in names):
             said.append("an undeclared scheme")
-        if any(name in declared and name not in kinds for name in names):
+        if any(name in declared and kinds[name] is None for name in names):
             said.append("a scheme of an unknown kind")
         refused.append(_SignIn(skill, pointer, line, f"accepts {', '.join(said)} only" if said else _OPEN))
     if None not in asking:
