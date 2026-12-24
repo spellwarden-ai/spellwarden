@@ -170,6 +170,9 @@ def load_baseline(root: str, relative: str = BASELINE_PATH, *, required: bool = 
         document = safe_yaml.loads(data, max_bytes=safe_yaml.BASELINE_MAX, name=relative)
     except safe_yaml.YamlRefused as exc:
         raise BaselineError(str(exc)) from exc
+    except (ValueError, ArithmeticError) as exc:  # 1.47.0: a scalar the reader takes for a date or a number and cannot build
+        raise BaselineError(f"{relative}: refused (not_yaml): it holds a value that looks like a date or a number and is "
+                            "none") from exc
     return parse_baseline(document, name=relative)
 
 

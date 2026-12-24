@@ -152,6 +152,19 @@ def test_a_rule_that_is_not_a_rule_id_makes_the_file_unusable(rule, tmp_path, ma
     assert "\x1b" not in out + err and "evil" not in out
 
 
+def test_a_date_that_does_not_exist_is_an_invalid_baseline_and_not_an_internal_error(make_repo, run_cli, tmp_path):
+    accepted = ("version: 1\naccepted:\n  - rule: SW-SKL-007\n    path: skills/setup/scripts/setup.sh\n    reason: known\n"
+                "    added: 2026-13-45\n    expires: 2026-12-31\n")
+    repo = _repo(tmp_path, make_repo, **{baseline.BASELINE_PATH: accepted})
+    code, report = _scan(run_cli, repo)
+    [error] = report["errors"]
+    assert (code, error["code"], error["path"]) == (2, "baseline_invalid", baseline.BASELINE_PATH)
+    assert "looks like a date or a number and is none" in error["message"] and "2026-13-45" not in error["message"]
+    assert _finding(report, "SW-SKL-007")
+    code, _, err = run_cli(["baseline", "list", str(repo)])
+    assert code == 2 and "looks like a date" in err
+
+
 @pytest.mark.parametrize("rule", [None, '""'])
 def test_an_absent_or_empty_rule_is_still_accepted(rule, tmp_path, make_repo, run_cli):
     """`rule` is informative (6.7): leaving it out keeps the entry valid, as before."""
