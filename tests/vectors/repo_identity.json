@@ -1,0 +1,126 @@
+[
+  {
+    "identity": "github:github.com/example/billing-service",
+    "valid": true
+  },
+  {
+    "identity": "github:github.example.com/Example/Billing_Service.v2",
+    "valid": true
+  },
+  {
+    "identity": "gitlab:gitlab.com/example/platform/payments/billing",
+    "valid": true
+  },
+  {
+    "identity": "gitlab:gitlab.example.com:8443/example/platform/billing",
+    "valid": true
+  },
+  {
+    "identity": "gitlab:gitlab.example.com/forge/example/billing",
+    "valid": true
+  },
+  {
+    "identity": "other:git.example.com/billing.git",
+    "valid": true
+  },
+  {
+    "identity": "other:10.0.0.7:22/example/billing",
+    "valid": true
+  },
+  {
+    "identity": "other:git.example.com/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a",
+    "valid": true
+  },
+  {
+    "identity": "other:git.example.com/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a",
+    "valid": false
+  },
+  {
+    "identity": "github:GitHub.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "GitHub:github.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "bitbucket:bitbucket.org/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "repo:github:github.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "https://github.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/example/billing-service/",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com//billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com:1/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com:123456/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:user@github.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/example/billing service",
+    "valid": false
+  },
+  {
+    "identity": " github:github.com/example/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/example/billing-service\n",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/example\n/billing-service",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/example/bílling",
+    "valid": false
+  },
+  {
+    "identity": "github:github.com/example/billing-service?ref=main",
+    "valid": false
+  },
+  {
+    "identity": "*",
+    "valid": false
+  },
+  {
+    "identity": "",
+    "valid": false
+  }
+]

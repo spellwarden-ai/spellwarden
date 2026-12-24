@@ -1,0 +1,140 @@
+{
+  "schema": 2,
+  "pack": {
+    "id": "3b1e8c2a9d7f4e605a1b2c3d4e5f6071",
+    "name": "Platform team",
+    "version": "2.0",
+    "description": "Rules for the platform team, and who its agents may call."
+  },
+  "engine": {
+    "version": "1.47.0",
+    "rules_version": "2026.12.23"
+  },
+  "rules": [
+    {
+      "id": "SW-HK-001",
+      "enabled": true
+    },
+    {
+      "id": "SW-HK-002",
+      "enabled": true
+    },
+    {
+      "id": "SW-GW-003",
+      "enabled": true
+    },
+    {
+      "id": "SW-GW-004",
+      "enabled": true
+    },
+    {
+      "id": "SW-EG-005",
+      "enabled": true
+    },
+    {
+      "id": "SW-GW-006",
+      "enabled": true
+    },
+    {
+      "id": "SW-RG-007",
+      "enabled": true
+    },
+    {
+      "id": "SW-OB-008",
+      "enabled": true
+    },
+    {
+      "id": "SW-DG-009",
+      "enabled": true
+    },
+    {
+      "id": "SW-DG-010",
+      "enabled": true
+    },
+    {
+      "id": "SW-DG-011",
+      "enabled": true
+    },
+    {
+      "id": "SW-DG-012",
+      "enabled": true
+    },
+    {
+      "id": "SW-DG-013",
+      "enabled": true
+    }
+  ],
+  "org_rules": [],
+  "delegation": {
+    "max_chain": 3,
+    "accept_identities": [
+      "oauth2",
+      "openid_connect",
+      "mtls"
+    ],
+    "agents": [
+      {
+        "id": "archive",
+        "name": "The \"cold storage\" archive",
+        "card_url": "https://archive.example.com",
+        "endpoint": null,
+        "signing_key": null,
+        "callers": [
+          "agent:billing"
+        ],
+        "skills": [
+          "store-document"
+        ],
+        "runtime_service": null,
+        "repository": null
+      },
+      {
+        "id": "billing",
+        "name": "Billing agent",
+        "card_url": "https://billing.example.com/",
+        "endpoint": "https://billing.example.com/a2a/v1",
+        "signing_key": "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs",
+        "callers": [
+          "agent:orders",
+          "repo:github:github.com/example/storefront"
+        ],
+        "skills": [
+          "create-invoice",
+          "get-invoice"
+        ],
+        "runtime_service": "billing-agent"
+      },
+      {
+        "id": "orders",
+        "name": "Orders agent",
+        "card_url": "https://orders.example.com/agents/orders/",
+        "endpoint": "https://orders.example.com/agents/orders",
+        "signing_key": null,
+        "callers": [
+          "*"
+        ],
+        "skills": [
+          "*"
+        ],
+        "runtime_service": "orders-agent",
+        "repository": "github:github.com/example/orders-service"
+      },
+      {
+        "id": "reports",
+        "name": "Reports agent",
+        "card_url": "https://reports.example.com/cards/reports.json?format=1.0",
+        "endpoint": "https://reports.example.com/a2a",
+        "signing_key": null,
+        "callers": [
+          "agent:billing",
+          "agent:orders"
+        ],
+        "skills": [
+          "monthly-report"
+        ],
+        "runtime_service": null,
+        "repository": "gitlab:gitlab.example.com:8443/example/finance/reports"
+      }
+    ]
+  }
+}

@@ -17,13 +17,15 @@ BASE = {"id": "SW-ORG-001", "title": "Rule", "severity": "medium", "area": "skil
         "malicious": False, "detection": {"kind": "pattern", "files": "**", "in": "lines", "pattern": "abc", "case_sensitive": False}}
 
 
-def test_e10_the_rule_target_list_in_code_and_schema():
+# one document of each schema: the org rules of both take the same targets
+@pytest.mark.parametrize("pack", ["baseline", "with-delegation"])
+def test_e10_the_rule_target_list_in_code_and_schema(pack):
     schema = json.loads((ROOT / "schemas" / "pack.schema.json").read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema)
     for targets in (["claude-code-hooks", "kong", "zuplo"], ["zuplo"], ["kong", "zuplo"]):
         spec = {**BASE, "targets": targets, "detection": {**BASE["detection"], "in": "commands"}}
         validate_org_rule(spec)
-        document = json.loads((PACKS / "valid" / "baseline.json").read_text(encoding="utf-8"))
+        document = json.loads((PACKS / "valid" / f"{pack}.json").read_text(encoding="utf-8"))
         document["org_rules"] = [spec]
         validator.validate(document)
         validate_pack(document)
@@ -31,7 +33,7 @@ def test_e10_the_rule_target_list_in_code_and_schema():
         with pytest.raises(OrgRuleError) as caught:
             validate_org_rule({**BASE, "targets": targets})
         assert caught.value.code == "bad_target"
-        document = json.loads((PACKS / "valid" / "baseline.json").read_text(encoding="utf-8"))
+        document = json.loads((PACKS / "valid" / f"{pack}.json").read_text(encoding="utf-8"))
         document["org_rules"] = [{**BASE, "targets": targets}]
         assert not validator.is_valid(document)
         with pytest.raises(PackError):

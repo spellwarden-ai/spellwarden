@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from spellwarden_scan.packs import (
-    BASELINE_JSON, ENFORCEMENT_IDS, ENFORCEMENT_RULES, MAX_DOCUMENT_BYTES, PACK_ERROR_CODES, SCHEMA1_IDS, TARGET_IDS,
-    PackDocument, PackError, baseline_pack, canonical_json, make_pack_document, pack_sha256, validate_pack,
+    BASELINE_JSON, DELEGATION_SINCE, ENFORCEMENT_IDS, ENFORCEMENT_RULES, MAX_DOCUMENT_BYTES, PACK_ERROR_CODES, SCHEMA1_IDS,
+    TARGET_IDS, PackDocument, PackError, baseline_pack, canonical_json, make_pack_document, pack_sha256, validate_pack,
 )
 from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, ORG_ALLOWED_NIST, ORG_ALLOWED_OWASP
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -37,6 +37,16 @@ def valid_files() -> list[Path]:
 
 def invalid_files() -> list[tuple[str, Path]]:
     return [(path.parent.name, path) for path in sorted((PACKS / "invalid").glob("*/*.json"))]
+
+
+def with_delegation() -> dict:
+    return load(PACKS / "valid" / "with-delegation.json")
+
+
+def refused(doc: object) -> tuple[str, str]:
+    with pytest.raises(PackError) as caught:
+        validate_pack(doc)
+    return caught.value.code, caught.value.message
 
 
 def org_rule(number: int, **fields) -> dict:
@@ -156,10 +166,10 @@ def test_every_pack_error_code_has_a_fixture_directory():
 
 def test_the_fixture_set_is_the_one_the_generator_wrote():
     names = sorted(path.relative_to(PACKS).as_posix() for path in PACKS.rglob("*.json"))
-    assert len(names) == 40  # 1.6.0 added with-zuplo-rules
-    assert names[:5] == ["invalid/bad_org_rule/baseline-id.json", "invalid/bad_org_rule/hooks-target-on-lines.json",
-                         "invalid/bad_org_rule/id-000.json", "invalid/bad_org_rule/malicious-not-critical.json",
-                         "invalid/bad_org_rule/pattern-too-long.json"]
+    assert len(names) == 52  # 1.6.0 added with-zuplo-rules, 1.47.0 with-delegation and eleven documents it refuses
+    assert names[:5] == ["invalid/bad_delegation/agent-missing-key.json", "invalid/bad_delegation/callers-star-and-agent.json",
+                         "invalid/bad_delegation/card-url-http.json", "invalid/bad_delegation/endpoint-with-query.json",
+                         "invalid/bad_delegation/id-capital.json"]
 
 
 @pytest.mark.parametrize("name", ['Ops "prod" pack # main', "x: y", "- z", "Équipe sécurité",
@@ -205,6 +215,71 @@ def test_schema_and_enabled_must_be_exact_types():
     with pytest.raises(PackError) as caught:
         validate_pack(doc)
     assert caught.value.code == "bad_rules"
+
+
+# --- the two schemas: 1.47.0 reads a document of schema 2, which holds a delegation policy ------------------------
+
+@pytest.mark.parametrize("path", [path for path in valid_files() if path.stem != "with-delegation"], ids=lambda p: p.stem)
+def test_a_document_of_schema_1_is_read_as_before(path):
+    pack = validate_pack(load(path))
+    assert (pack.schema, pack.delegation) == (1, None)
+    assert [rule_id for rule_id, _ in pack.rules] == list(EIGHT)
+    assert list(pack.to_dict()) == ["schema", "pack", "engine", "rules", "org_rules"]
+
+
+def test_a_document_of_schema_2_holds_thirteen_rules_and_a_delegation_policy():
+    doc = with_delegation()
+    pack = validate_pack(doc)
+    assert pack.schema == 2 and pack.enabled() == ENFORCEMENT_IDS and len(pack.rules) == 13
+    assert [agent.id for agent in pack.delegation.agents] == ["archive", "billing", "orders", "reports"]
+    assert pack.to_dict() == doc and list(pack.to_dict()) == list(doc)
+    assert canonical_json(pack) == canonical_json(doc) and pack_sha256(pack) == pack_sha256(doc)
+    assert DELEGATION_SINCE == "1.47.0"
+
+
+def test_the_rules_of_schema_2_are_the_thirteen_in_order():
+    message = "The rules list holds each of the thirteen enforcement rules once, in id order, with a true or false enabled value."
+    rules = with_delegation()["rules"]
+    for wrong in (rules[:12], rules[:8], [*rules, {"id": "SW-DG-014", "enabled": True}], [*rules[:11], rules[12], rules[11]],
+                  [*rules[:12], rules[11]], [*rules[:12], {"id": "SW-DG-013", "enabled": 1}], "rules"):
+        assert refused({**with_delegation(), "rules": wrong}) == ("bad_rules", message)
+
+
+def test_a_document_says_which_schema_it_is_of():
+    """The refusals of the document itself, in the order they are given."""
+    keys = "A pack document is an object with exactly the keys schema, pack, engine, rules and org_rules."
+    for doc in (None, [], "x", {}, {key: value for key, value in document().items() if key != "schema"}):
+        assert refused(doc) == ("bad_schema", keys)
+    for number in (0, 3, 1.0, 2.0, "1", True, None):
+        for doc in (document(), with_delegation()):
+            assert refused({**doc, "schema": number}) == ("bad_schema", "This engine reads pack documents of schema 1 and 2.")
+    # a document of schema 1 has no delegation member, not even an empty one
+    assert refused({**document(), "delegation": None}) == ("bad_schema", keys)
+    assert refused({**with_delegation(), "schema": 1}) == ("bad_schema", keys)
+    assert refused({**document(), "schema": 2}) == ("bad_delegation", "A pack document of schema 2 has a delegation block.")
+    keys = "A pack document of schema 2 is an object with exactly the keys schema, pack, engine, rules, org_rules and delegation."
+    assert refused({**with_delegation(), "note": "x"}) == ("bad_schema", keys)
+    assert refused({key: value for key, value in with_delegation().items() if key != "org_rules"}) == ("bad_schema", keys)
+
+
+def test_the_delegation_policy_is_read_after_the_rest_of_the_document():
+    bad = {**with_delegation(), "delegation": {}}
+    assert refused(bad)[0] == "bad_delegation"
+    assert refused({**bad, "engine": None})[0] == "bad_schema"
+    assert refused({**bad, "pack": None})[0] == "bad_pack"
+    assert refused({**bad, "rules": []})[0] == "bad_rules"
+    assert refused({**bad, "org_rules": [None]})[0] == "bad_org_rule"
+
+
+def test_the_size_message_of_each_schema():
+    rules = [_largest_ascii_rule(n) for n in range(1, 201)]
+    for spec in rules:
+        spec["detection"]["pattern"] = "\u4e00" * 300
+    assert refused(document(org_rules=rules)) == (
+        "too_many_org_rules", "The pack is larger than 300 000 bytes. Include fewer org rules or shorten their text and host lists.")
+    assert refused({**with_delegation(), "org_rules": rules}) == (
+        "too_many_org_rules", "The pack is larger than 300 000 bytes. Include fewer org rules or agents, or shorten their text, caller and "
+                              "skill lists.")
 
 
 def test_text_that_is_not_valid_unicode_is_refused():
@@ -267,6 +342,34 @@ def test_the_bytes_of_a_document_without_a_delegation_policy_are_those_of_1_46_0
     assert pack_sha256(doc) == pack_sha256(validate_pack(doc)) == (
         "5fbd9f2730f1df8ae9a496f5c5b53c98f2056e2b14de7112ec897df14be3b25e")
     assert list(doc) == ["schema", "pack", "engine", "rules", "org_rules"] and doc["schema"] == 1
+
+
+def test_make_pack_document_writes_schema_2_for_a_delegation_policy():
+    fixture = with_delegation()
+    rules = {rule_id: rule_id != "SW-DG-012" for rule_id in reversed(ENFORCEMENT_IDS)}
+    doc = make_pack_document(pack_id=PID, name="Platform team", version="2.0", description="", rules=rules, org_rules=[org_rule(2), org_rule(1)],
+                             delegation=fixture["delegation"])
+    assert list(doc) == ["schema", "pack", "engine", "rules", "org_rules", "delegation"] and doc["schema"] == 2
+    assert doc["rules"] == [{"id": rule_id, "enabled": rule_id != "SW-DG-012"} for rule_id in ENFORCEMENT_IDS]
+    assert [spec["id"] for spec in doc["org_rules"]] == ["SW-ORG-001", "SW-ORG-002"]
+    assert doc["delegation"] == fixture["delegation"]
+    assert validate_pack(doc).to_dict() == doc
+    fixture["delegation"]["agents"][0]["callers"].append("changed after publishing")  # the document holds a copy
+    assert doc["delegation"] == with_delegation()["delegation"]
+
+
+def test_make_pack_document_asks_for_every_rule_of_the_schema_it_writes():
+    def made(rules, delegation):
+        return make_pack_document(pack_id=PID, name="x", version="1.0", description="", rules=rules, org_rules=[], delegation=delegation)
+
+    member = with_delegation()["delegation"]
+    with pytest.raises(KeyError):
+        made(dict.fromkeys(EIGHT, True), member)
+    with pytest.raises(ValueError, match="SW-DG-014"):
+        made({**dict.fromkeys(ENFORCEMENT_IDS, True), "SW-DG-014": False}, member)
+    assert made(dict.fromkeys(EIGHT, True), None) == document(name="x")
+    # it does not validate: a policy that is refused is still written, for `validate_pack` to answer
+    assert refused(made(dict.fromkeys(ENFORCEMENT_IDS, True), {}))[0] == "bad_delegation"
 
 
 def test_canonical_json_is_the_same_for_two_key_orders():
