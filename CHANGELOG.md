@@ -48,11 +48,13 @@ A repository without a policy, outside connected mode and scanned without `--pro
 ### Fixed
 
 - A whole number too large for a double in an OTLP/JSON body stopped `spellwarden otel normalise` with an internal error. It now reads as infinite, as `1e999` does.
+- A date that does not exist in a settings file, such as `2026-13-45`, ended the scan with an internal error and no report. It is now the error `settings_invalid`, with a report, and the exit code stays 2.
 
 ### Security
 
 - On Python older than 3.13 the time to bring a text into a Unicode normal form now follows the length of the text, in the scanner's own rules, in `spellwarden otel normalise` and in the guard of the Docker MCP Gateway export. Until now a text written for the purpose could take far longer than its length explains. The results are the same, character for character. An exported guard holds its own copy, so export it again with 1.47.0 if its container runs a Python older than 3.13.
-- Python's own parser and its reading of host names have the same cost, so what the scanner hands them has a limit now, on every Python version. Python source with more than 256 combining marks in a row is reported as not read, which ends the scan with exit 2. A server or agent address whose host is longer than 253 characters, or whose part before the path is longer than 1,024, is not contacted, and the report says so.
+- Python's own parser and its reading of host names have the same cost, so what the scanner hands them has a limit now, on every Python version. Python source with more than 256 combining marks in a row, or over 16,384 bytes in the coding `idna` or `punycode`, is reported as not read, which ends the scan with exit 2. A server or agent address whose host is longer than 253 characters, or whose part before the path is longer than 1,024, is not contacted, and the report says so.
+- `scan --probe` judges a server that names a malformed address in its answers, such as the address of its sign-in service. Until now one such address made the whole server `unreachable`, and none of its tools was judged. A server that was `unreachable` for this reason can now give findings and fail the scan.
 
 Rule benchmark: no rate got worse than in 1.46.0.
 Rule benchmark: normalisation adds no finding on harmless skills.
