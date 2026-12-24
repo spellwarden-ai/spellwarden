@@ -700,3 +700,40 @@ def as_of_1_46_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# What `report.py` gained after 1.46.0: a notice code for a probed server that was judged only in part, the list of the notices every
+# output shows, and a field of a probed server's report that no report serialises. `as_of_unreleased` applies this after the 1.46.0
+# changes, so the parity tests of 1.38.1 still fail on any other difference.
+UNRELEASED_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ('                # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter\n'
+         '                "nested_repository")\n',
+         '                # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter\n'
+         '                "nested_repository",\n'
+         '                # a probed server that was judged only in part, because the time for it was over (`probing.judging_notices`)\n'
+         '                "probe_not_judged")\n'),
+        ('                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")\n',
+         '                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")\n'
+         '# What every output shows, also one that has no list of notices: those above, and that a server was judged only in part, which is\n'
+         '# no notice of the advisory check and is uploaded like any other.\n'
+         'EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged")\n'),
+        ('    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n',
+         '    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n'
+         '    # which limit ended the judging of a server that was judged only in part (`result.not_judged`): `server`, the time for one\n'
+         '    # server, or `scan`, what `--time-limit` left; None for one judged in full; not part of the probe entry\n'
+         '    judge_limit: str | None = field(default=None, compare=False)\n'),
+    ),
+}
+
+
+def as_of_unreleased(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.46.0 changes and the later ones applied (`rules/skill.py`, `scan.py`,
+    `report.py`)."""
+    text = as_of_1_46_0(path, text)
+    for suffix, changes in UNRELEASED_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

@@ -25,7 +25,16 @@ from spellwarden_cli.output import markdown
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
-from spellwarden_cli.output.text import analysis_kind, analysis_name, analysis_not_read, client_lines, not_done_why, retried
+from spellwarden_cli.output.text import (
+    analysis_kind,
+    analysis_name,
+    analysis_not_read,
+    client_lines,
+    in_part,
+    not_done_why,
+    passed,
+    retried,
+)
 from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_text, rule_fix, split_in_tests
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
@@ -73,10 +82,13 @@ def _rule_link(report: Report, rule_id: str) -> str | None:
 
 
 def _verdict(report: Report) -> tuple[str, str]:
+    """The class and the words of the outcome. A scan that passed with a server judged only in part has the class of an incomplete
+    one; the words decide it, so that the two cannot part."""
     code = report.exit_code()
-    words = {0: "passed", 1: f"failed at {report.fail_on}", 2: "incomplete: some agent content could not be scanned",
+    words = {0: passed(report), 1: f"failed at {report.fail_on}", 2: "incomplete: some agent content could not be scanned",
              3: f"failed: the lock file is {report.lock.status}"}[code]
-    return _OUTCOME[code], f"{words}; exit code {code}"
+    outcome = "incomplete" if code == 0 and words != "passed" else _OUTCOME[code]
+    return outcome, f"{words}; exit code {code}"
 
 
 def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
@@ -194,7 +206,7 @@ def _probes(report: Report) -> list[str]:
              "<tr><th>Server</th><th>Result</th><th>Transport</th><th>Auth</th><th>Spec version</th><th>Migration</th></tr>"]
     for probe in report.probes:
         result = probe.result
-        outcome = "probed" if probe.status == "probed" else f"skipped ({probe.skip_reason})"
+        outcome = f"probed{in_part(probe)}" if probe.status == "probed" else f"skipped ({probe.skip_reason})"
         cells = ([result.transport, result.auth_mode, result.spec_version or "-", result.migration_status]
                  if result is not None else ["-", "-", "-", "-"])
         parts.append(f"<tr><td><code>{_e(probe.item)}</code></td><td>{_e(outcome)}</td>"

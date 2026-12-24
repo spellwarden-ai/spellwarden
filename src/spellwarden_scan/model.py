@@ -443,6 +443,19 @@ class ChecklistItem(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class NotJudged(_Model):
+    """What `evaluate_probe` had not judged when its deadline passed. `rules` are the ids of the rules that did not run to their
+    end, sorted and never empty. The counts are the texts SW-MCP-011 had not read to the end, by the list they came in; they are 0
+    when that rule had finished. Nothing in it is text the server wrote."""
+    rules: tuple[str, ...]
+    tools: int = 0
+    prompts: int = 0
+    resources: int = 0
+    resource_templates: int = 0
+    instructions: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class McpScanResult(_Model):
     findings: tuple[Finding, ...]
     truncated: int
@@ -460,9 +473,13 @@ class McpScanResult(_Model):
     tasks_supported: bool = False
     issuer_problem: bool = False
     org_rules_incomplete: tuple[str, ...] = ()  # as on `SkillScanResult`
+    not_judged: NotJudged | None = None  # None: every rule ran to its end, and `to_dict` leaves the member out
 
     def to_dict(self) -> dict:
-        return _without_empty_incomplete(_Model.to_dict(self))
+        data = _without_empty_incomplete(_Model.to_dict(self))
+        if self.not_judged is None:
+            del data["not_judged"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -732,6 +749,7 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
     ("PromptInfo", "arguments"): ("many", PromptArgument),
     ("McpScanResult", "findings"): ("many", Finding),
     ("McpScanResult", "checklist"): ("many", ChecklistItem),
+    ("McpScanResult", "not_judged"): ("one", NotJudged),
     ("CurationInputs", "open_findings"): ("many", Finding),
     ("CurationInputs", "accepted_findings"): ("many", Finding),
     ("MarketplacePlugin", "source"): ("one", PluginSource),
@@ -751,5 +769,5 @@ _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_feat
                            "references", "documents", "org_rules_incomplete", "protocol_versions",
                            "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
                            "other_instructions", "schemas_dropped", "schemas_unreadable", "aliases",
-                           "includes", "not_read",
+                           "includes", "not_read", "rules",
                            "names", "unread"})  # review osv M5, m7

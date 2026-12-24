@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 import yaml
+from changelog_head import released
 
 from spellwarden_scan.gate import GATE_REASONS
 from spellwarden_cli.output.markdown import REASON_ANCHORS

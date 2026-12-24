@@ -13,6 +13,8 @@ from conftest import (CHECK_PATH, EXCHANGE_PATH, KEY_PATH, POLICY_PATH, SCANS_PA
 
 from spellwarden_scan import __version__
 from spellwarden_cli import connected, probing
+from deadline_clock import stop_judging
+from test_schema_notices import CONFIG, ITEM, rpc, tool, wire  # noqa: F401 -- wire is a fixture
 
 SKILL = "---\nname: deploy\ndescription: Deploys.\nversion: 1.0.0\nlicense: Apache-2.0\n---\n\nRun it.\n"
 BASTION = "#!/bin/sh\nssh deploy@bastion.staging.example\n"
@@ -169,6 +171,33 @@ def test_a_budget_that_holds_leaves_the_scan_complete(make_repo, run_cli, tmp_pa
     monkeypatch.setattr(connected, "CLOCK", lambda: 5.0)
     code, report, _, _ = scan_json(run_cli, skill_repo(make_repo, tmp_path), env_of())
     assert code == 1 and report["errors"] == []
+
+
+PARCEL = {"id": "SW-ORG-021", "title": "A tool that names a parcel", "severity": "medium", "area": "mcp",
+          "detection": {"kind": "probe", "predicate": "tool_description_matches", "pattern": "parcel"}}
+
+
+@pytest.mark.parametrize("rules, limit, arguments, passed", [
+    ([PARCEL, probe_rule()], "server", (), "the 30 seconds for judging one server passed"),
+    ([PARCEL, probe_rule()], "scan", ("--time-limit", "0.000001"), "the scan's --time-limit passed"),
+    ([org_rule()], "server", (), None),
+    ([], "server", (), None)], ids=["the server's limit", "the scan's limit", "a rule for skills only", "no rule of the organisation"])
+def test_an_organisations_rule_the_judging_did_not_finish_is_exit_2(make_repo, run_cli, tmp_path, api_double, monkeypatch, wire,  # noqa: F811
+                                                                    rules, limit, arguments, passed):
+    """A policy that was not applied whole passes no gate, whichever limit ended it; a built-in rule left unfinished is a notice."""
+    serve(api_double[0], policy_answer(rules))
+    wire["tools/list"] = rpc({"tools": [tool("a", None, "Looks up a parcel.")]}, 2)
+    stop_judging(monkeypatch, probing)  # a limit that has passed when the judging starts
+    if limit == "scan":
+        monkeypatch.setattr(probing, "JUDGE_LEAST_SECONDS", 0.0)
+    code, report, _, _ = scan_json(run_cli, make_repo(tmp_path / "repo", CONFIG), env_of(), "--probe", "--fail-on", "never", *arguments)
+    stopped = [entry for entry in report["errors"] if entry["code"] == "org_rules_incomplete"]
+    assert "probe_not_judged" in {entry["code"] for entry in report["notices"]}
+    if passed is None:
+        assert (code, stopped) == (0, [])
+        return
+    assert code == 2 and stopped == [{"code": "org_rules_incomplete", "path": ITEM, "message":
+                                      f"Organisation rule(s) SW-ORG-020, SW-ORG-021 did not finish on {ITEM}: {passed}. The scan is incomplete."}]
 
 
 def test_mcp_rules_with_probing_off_give_mcp_rules_need_probe(make_repo, run_cli, tmp_path, api_double):

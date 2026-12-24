@@ -112,11 +112,16 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # attestation for an item; the attestations could not be fetched, which changes no result
                 "archive_not_read", "attestation_not_available", "attestations_not_saved",
                 # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
-                "nested_repository")
+                "nested_repository",
+                # a probed server that was judged only in part, because the time for it was over (`probing.judging_notices`)
+                "probe_not_judged")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
                     "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")
+# What every output shows, also one that has no list of notices: those above, and that a server was judged only in part, which is
+# no notice of the advisory check and is uploaded like any other.
+EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged")
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 
@@ -267,6 +272,9 @@ class ProbeReport:
     # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry
     schemas_dropped: tuple[str, ...] = field(default=(), compare=False)
     schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)
+    # which limit ended the judging of a server that was judged only in part (`result.not_judged`): `server`, the time for one
+    # server, or `scan`, what `--time-limit` left; None for one judged in full; not part of the probe entry
+    judge_limit: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}

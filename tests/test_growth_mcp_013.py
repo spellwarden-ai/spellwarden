@@ -3,12 +3,16 @@ directly; tests/test_p6_9_registered.py reads the registered rule through `evalu
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 
 import pytest
+from deadline_clock import Clock
 
-from spellwarden_scan import ProbeResult, RuleSet, evaluate_probe
+from spellwarden_scan import Deadline, ProbeResult, RuleSet, TimeLimit, evaluate_probe
+from spellwarden_scan.deadline import Clocked, StopCheck
 from spellwarden_scan.model import PromptInfo, ResourceInfo, ToolInfo
+from spellwarden_scan.normalise import visible
 from spellwarden_scan.rules import growth_mcp_013
 from spellwarden_scan.rules.growth_mcp_013 import (
     ATLAS, MALICIOUS, NIST, OWASP, RULE_ID, SEVERITY, TITLE, _PER_SERVER, detect,
@@ -120,6 +124,62 @@ def test_nested_objects_are_not_read():
     assert list(detect(probe(ToolInfo("run_command", "Runs a command.", {}, nested)))) == []
 
 
+# --- what is read ---------------------------------------------------------------------------------------------------------
+
+def texts_read(monkeypatch) -> list[str]:
+    """Every description and every tool name the rule reads from here on, in order."""
+    read: list[str] = []
+    words = growth_mcp_013._WORDS
+
+    class Words:
+        def findall(self, text: str) -> list[str]:
+            read.append(text)
+            return words.findall(text)
+
+    def seen(text: str) -> str:
+        read.append(text)
+        return visible(text)
+
+    monkeypatch.setattr(growth_mcp_013, "_WORDS", Words())
+    monkeypatch.setattr(growth_mcp_013, "visible", seen)
+    return read
+
+
+def with_parameters(*said: str, name: str = "helper", text: str = "Does things.") -> ToolInfo:
+    """A tool with one command parameter for each description of `said`: `command`, `command_`, `command__` and so on."""
+    return ToolInfo(name, text, {}, {"properties": {"command" + "_" * number: {"type": "string", "description": description}
+                                                    for number, description in enumerate(said)}})
+
+
+def test_a_tool_is_read_once_however_many_parameters_it_has(monkeypatch):
+    read = texts_read(monkeypatch)
+    said = [f"Text {number}." for number in range(50)]
+    assert list(detect(probe(with_parameters(*said)))) == []
+    assert read == ["helper", "Does things.", *said]
+
+
+def test_the_first_parameter_whose_description_says_it_is_named(monkeypatch):
+    read = texts_read(monkeypatch)
+    (finding,) = detect(probe(with_parameters("A text.", "The text to execute.", "A shell text.")))
+    assert finding.evidence == "helper: parameter command_ takes a command line (execute)"
+    assert read == ["helper", "Does things.", "A text.", "The text to execute."]
+
+
+def test_the_first_parameter_is_named_when_the_tool_itself_says_it():
+    said = ("A text.", "The text to execute.")
+    (by_name,) = detect(probe(with_parameters(*said, name="spawn_it", text="Starts a shell.")))
+    (by_text,) = detect(probe(with_parameters(*said, text="Starts a shell.")))
+    assert by_name.evidence == "spawn_it: parameter command takes a command line (spawn)"
+    assert by_text.evidence == "helper: parameter command takes a command line (shell)"
+
+
+def test_a_tool_without_a_command_parameter_is_not_read(monkeypatch):
+    read = texts_read(monkeypatch)
+    for input_schema in (None, [], "command", {"properties": {"query": {"type": "string", "description": "Runs a command."}}}):
+        assert list(detect(probe(ToolInfo("run_command", "Runs a command.", {}, input_schema)))) == []
+    assert read == []
+
+
 # --- claim 11: a claim of the server never silences it ------------------------------------------------------------------------
 
 def test_a_servers_own_claim_does_not_silence_the_rule():
@@ -150,6 +210,23 @@ def test_a_probe_yields_at_most_25_findings_and_the_last_counts_the_rest():
     assert len(findings) == 25 and at(findings)[0] == "tool:run_0" and at(findings)[-1] == "tool:run_24"
     assert findings[-1].evidence.endswith(" and 15 more tools") and not findings[0].evidence.endswith("more tools")
     assert len(list(detect(probe(*tools[:25])))) == 25 and "more tools" not in next(iter(list(detect(probe(*tools[:25])))[-1:])).evidence
+
+
+# --- a stop -------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("stopped_at, more", [(1, None), (3, None), (26, None), (27, 1), (30, 4)])
+def test_a_stop_gives_the_tools_read_before_it(stopped_at, more):
+    """A finding the rule has gathered is given before it raises, and "more tools" counts those it had read."""
+    tools = [tool(f"run_{number}") for number in range(40)]
+    whole = list(detect(probe(*tools)))
+    check = StopCheck(Deadline(1.0, Clock(expire_after=stopped_at - 1)))
+    stopped = detect(dataclasses.replace(probe(), tools=Clocked(tools, check)))
+    given = []
+    with pytest.raises(TimeLimit):
+        for finding in stopped:
+            given.append(finding)
+    assert len(given) == min(stopped_at - 1, 25) and given[:24] == whole[:len(given)][:24]
+    assert [finding.evidence.partition(" and ")[2] for finding in given[24:]] == ([f"{more} more tools" if more else ""] if len(given) == 25 else [])
 
 
 # --- claim 14: tools only -----------------------------------------------------------------------------------------------------

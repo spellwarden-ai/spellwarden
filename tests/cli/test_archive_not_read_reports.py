@@ -1,5 +1,5 @@
-"""1.45.0: the notice `archive_not_read` (an archive of a format the scanner does not open) in the reports. The Markdown report,
-which lists no other notice, names it under "Not judged:" between the errors and the findings in tests; the SARIF, Code Quality
+"""1.45.0: the notice `archive_not_read` (an archive of a format the scanner does not open) in the reports. The Markdown report
+names it under "Not judged:", between the errors and the findings in tests, a list it shares only with `probe_not_judged`; the SARIF, Code Quality
 and CycloneDX reports do not change with it; the JSON and HTML reports show it as they show every notice."""
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def test_a_markdown_report_without_the_notice_has_no_such_list():
 
 
 def test_no_other_notice_brings_the_list():
-    others = [Notice(code, "skills/deploy", "said") for code in sorted(set(NOTICE_CODES) - {"archive_not_read"})]
+    others = [Notice(code, "skills/deploy", "said") for code in sorted(set(NOTICE_CODES) - {"archive_not_read", "probe_not_judged"})]
     assert HEADING not in markdown(others)
 
 

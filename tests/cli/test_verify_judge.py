@@ -167,6 +167,12 @@ def test_content_the_scan_did_not_judge_is_noticed(key):
         ("attested_remote_not_read", "The attestation says 1 remote check of skills/deploy did not run to the end (probe_skipped).")]
 
 
+def test_a_server_the_scan_judged_in_part_is_noticed(key):
+    row = judge(identified(), [scan(key, item(notices=[("probe_not_judged", "remote")]))])
+    assert (row.status, row.reason) == ("verified", None) and row.notices == [
+        ("attested_remote_not_read", "The attestation says 1 remote check of skills/deploy did not run to the end (probe_not_judged).")]
+
+
 def test_a_tool_list_the_server_sent_only_in_part_is_noticed_and_changes_no_status(key):
     """1.46.0: the statement says so (`tools.complete`), and `verify` printed `verified` without a word."""
     tools = {"read": ["prompts", "tools"], "complete": {"prompts": True, "tools": False}, "kind_hashes": {"prompts": SHA_B, "tools": SHA_C}}

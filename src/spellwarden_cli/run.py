@@ -255,10 +255,17 @@ def scan(options: ScanOptions) -> Report:
                                reviewed=options.settings.reviewed, content_limited=content_limited,
                                package_sources=options.settings.package_sources)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
-    probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote)
+    probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote, deadline=deadline)
     for probe in probes:
         if probe.result is not None and probe.result.org_rules_incomplete:
             errors.append(connected.org_rules_incomplete_error(probe.result.org_rules_incomplete, probe.item))
+        if state is not None and probe.result is not None and probe.result.not_judged is not None:
+            from spellwarden_cli import probing  # a scan without --probe does not load it
+
+            own = {rule.id for rule in state.compiled}
+            if stopped := tuple(rule for rule in probe.result.not_judged.rules if rule in own):
+                passed = probing.limit_passed(probe)
+                errors.append(connected.org_rules_not_judged_error(stopped, probe.item, passed))
     agent_reports, agent_findings = agents_module.repository_reports(found, rules, a2a, notices, errors, fetched=remote.fetched,
                                                                      trust=remote.trust)
     agent_reports.extend(remote.reports)
@@ -809,7 +816,7 @@ def settings_location(options: ScanOptions, context: CiContext) -> str:
 
 def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
                org_budget: Callable[[], OrgRuleBudget] | None = None, *,
-               remote: agents_module.RemotePhase | None = None) -> list[ProbeReport]:
+               remote: agents_module.RemotePhase | None = None, deadline: Deadline | None = None) -> list[ProbeReport]:
     """Spec 6.8: the opt-in probe phase. Off unless `probe` is set; off on a pull or merge request from a fork or
     Dependabot; private addresses only on a trusted run (`ci.private_probe_trusted`), whatever the flag says, and
     then only at the origins of the configured servers' and agents' URLs: a URL a probed server supplies, a `jku`, or a
@@ -818,7 +825,10 @@ def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings:
 
     O4 spec 6.5: the remote agents of `a2a.agents` and the key sets the repository's cards name are tasks of the same phase,
     under the same budget; `remote` receives the agents' reports and the key sets fetched. An agent that is not fetched (plain
-    `http://`, `--probe` off, a fork) is reported as skipped with its reason."""
+    `http://`, `--probe` off, a fork) is reported as skipped with its reason.
+
+    `deadline` is the scan's (`--time-limit`). It shortens the time each server is judged for (`probing.judge_seconds`) and stops
+    no connection: what the probe learns of a server's transport, authentication and tools counts also after it has passed."""
     from spellwarden_cli import a2a_probe, ci, net, probing  # here, not at the top, like the other seams
 
     remote = remote if remote is not None else agents_module.RemotePhase()
@@ -857,7 +867,7 @@ def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings:
     phase = probing.run_combined(
         targets, rules, agent_tasks=plan.tasks, keyset_tasks=keyset_tasks,
         fetcher_factory=lambda: net.Fetcher(private_origins=private_origins, on_event=on_event),
-        now_iso=f"{options.as_of.isoformat()}T00:00:00Z", notices=notices, org_budget=org_budget)
+        now_iso=f"{options.as_of.isoformat()}T00:00:00Z", notices=notices, org_budget=org_budget, deadline=deadline)
     findings.extend(phase.findings)
     for outcome in phase.agents:
         remote.reports.append(outcome.report)
