@@ -229,7 +229,11 @@ def scan(options: ScanOptions) -> Report:
     policy_notices: list[Notice] = []
     policy_errors: list[Notice] = []
     policy = delegation.policy_in_force(a2a, state, policy_notices, policy_errors)
-    found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
+    here = context if context is not None or policy is None else ci.detect(options.env)  # the run as the pass knows it
+    # the agents a request adds in its own settings file, read for their addresses alone; `--staged` reads nothing but the index
+    added = (delegation.added_reports(delegation.added_agents(a2a.agents, options.root, policy_errors))
+             if policy is not None and here.is_request and options.staged is None else [])
+    found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
                               lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
@@ -270,9 +274,9 @@ def scan(options: ScanOptions) -> Report:
     errors.extend(agents_module.signature_check_errors(agent_reports))  # 1.34.0 (spec 11): unchecked signatures, exit 2
     findings.extend(agent_findings)
     if policy is not None:  # 1.47.0: SW-A2A-020 to 023, before the baseline, which may accept them
-        here = context if context is not None else ci.detect(options.env)
         remote.reports.clear()  # `agent_reports` has them; a second list would hold their parsed cards past the pass
-        agent_reports, policy_findings = delegation.judge(agent_reports, policy, delegation.repository_identity(state, here),
+        agent_reports, policy_findings = delegation.judge([*agent_reports, *added], policy,
+                                                          delegation.repository_identity(state, here),
                                                           settings_location(options, here), notices)
         findings.extend(policy_findings)
     registry = None

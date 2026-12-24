@@ -1,12 +1,16 @@
-"""The delegation policy of a scan (1.47.0): which policy is in force, which names the scanned repository has as a caller, and the
-pass over the agents the scan has read (`rules.a2a.evaluate_delegation`, SW-A2A-020 to 023) with the notices for what it could not
-judge. `run.scan` calls it after the card rules and before the baseline, and only when a policy is in force.
+"""The delegation policy of a scan (1.47.0): which policy is in force, which names the scanned repository has as a caller, which
+agents a pull or merge request adds, and the pass over the agents the scan has read (`rules.a2a.evaluate_delegation`, SW-A2A-020
+to 023) with the notices for what it could not judge. `run.scan` calls it after the card rules and before the baseline, and only
+when a policy is in force.
 
 The policy and the caller names never come from what is judged. The policy is the organisation's (connected mode) or the file
 `a2a.policy` names, read from the base revision on a pull or merge request; the names come from the CI run and the policy. A card
 gives none: it is the repository's own text, so committing one would let a repository call whatever that agent may call.
 
-Nothing here opens a file or a connection."""
+The request's own settings file is read for the addresses it adds to `a2a.agents` and for nothing else: a request changes what is
+judged, never what judges it. Whoever opened the request chose those addresses, so none is fetched, looked up or used for a key.
+
+Nothing here opens a connection, and that settings file is the only one read here (`settings.request_a2a`)."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
@@ -14,12 +18,13 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from spellwarden_scan._json import Refused, load_json
+from spellwarden_scan.identity import agent_identity
 from spellwarden_scan.packs import DelegationPolicy, PackError, PolicyAgent, validate_delegation
 from spellwarden_scan.rules.a2a import DelegationAgent, DelegationVerdict, evaluate_delegation
 
 from spellwarden_cli.agents import reduced
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
-from spellwarden_cli.settings import A2A_POLICY_MAX, A2a
+from spellwarden_cli.settings import A2A_POLICY_MAX, CONFIG_PATH, A2a, SettingsError, request_a2a
 
 if TYPE_CHECKING:
     from spellwarden_cli.ci import CiContext
@@ -53,6 +58,36 @@ def policy_in_force(a2a: A2a, state: ConnectedState | None, notices: list[Notice
             problem = f"a2a.policy: {a2a.policy}: {exc.message}"
     errors.append(Notice("settings_invalid", a2a.policy, problem))
     return None
+
+
+def added_agents(base: Sequence[str], root: str, errors: list[Notice]) -> tuple[str, ...]:
+    """The agents a pull or merge request adds: the entries of `a2a.agents` in the working tree's own settings file whose address
+    is not among `base`, the list of the base revision; in the file's order, each address once. Addresses are compared as the
+    policy compares them (`agent_identity`), and one that has no identity as text. A mapping that cannot be used is the error
+    `settings_invalid` (exit 2), because it may hold a call the policy forbids; no agent is added then. `base` is empty when the
+    base revision could not be read, and then every entry is an added agent."""
+    try:
+        listed = request_a2a(root).get("agents", ())
+    except SettingsError as exc:
+        errors.append(Notice("settings_invalid", CONFIG_PATH, str(exc)))
+        return ()
+    known = {agent_identity(url) or url for url in base}
+    added: list[str] = []
+    for url in listed:
+        address = agent_identity(url) or url
+        if address not in known:
+            known.add(address)
+            added.append(url)
+    return tuple(added)
+
+
+def added_reports(urls: Sequence[str]) -> list[AgentReport]:
+    """The reports of the agents a request adds, for the pass: their cards are not read, whatever `--probe` says, and what the
+    policy says of them counts for the exit code, unlike that of the base revision's agents."""
+    from spellwarden_cli.a2a_probe import card_url  # here, as in `run.run_probes`: that module carries the fetcher
+
+    return [AgentReport(f"a2a-agent:{reduced(url)}", "remote", card_url(url)[2], "skipped", skip_reason="from_request", url=url)
+            for url in urls]
 
 
 def repository_identity(state: ConnectedState | None, context: CiContext) -> str | None:
