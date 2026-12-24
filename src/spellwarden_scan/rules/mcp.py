@@ -1072,13 +1072,13 @@ def _members(slots: tuple) -> list:
     return [matcher for slot in slots for matcher in (slot.matchers if isinstance(slot, P.AnyOf) else (slot,))]
 
 
-_CASE_ON = re.compile(r"\(\?[a-zA-Z]*-[a-zA-Z]*i")  # `(?-i:`, and `(?s-i:` and `(?-is:`, which Python takes too
+_CASE_ON = r"\(\?[a-zA-Z]*-[a-zA-Z]*i"  # not compiled at import; `(?-i:`, and `(?s-i:` and `(?-is:`, which Python takes too
 
 
 def _ignores_case(matcher) -> bool:
     """Whether `matcher` finds the same in two texts that differ only in the case of their letters: one compiled pattern that ignores
     case and turns that off for no part of it (`_CASE_ON`). Of a matcher put together from several nothing is known, so it does not."""
-    return isinstance(matcher, re.Pattern) and bool(matcher.flags & re.IGNORECASE) and not _CASE_ON.search(matcher.pattern)
+    return isinstance(matcher, re.Pattern) and bool(matcher.flags & re.IGNORECASE) and not re.search(_CASE_ON, matcher.pattern)
 
 
 def _match_span(seen: str) -> tuple[int, int]:
