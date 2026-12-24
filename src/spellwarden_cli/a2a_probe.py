@@ -145,22 +145,28 @@ class KeysetTask:
 @dataclass(frozen=True)
 class AgentTask:
     """The fetch and judgement of one remote agent listed in `a2a.agents`: `url` is the https URL as listed, `location_path` the
-    settings file findings point at, `counts_toward_exit` false on a pull or merge request (P16)."""
+    settings file findings point at, `counts_toward_exit` false on a pull or merge request (P16). `keep_cards` (1.47.0) keeps on
+    the report what the pass over a delegation policy reads: the address as listed, and the parsed card with its origin."""
     url: str
     rules: RuleSet
     trust: Trust
     location_path: str
     counts_toward_exit: bool = True
+    keep_cards: bool = False
     kind: ClassVar[str] = "agent"
 
     @property
     def item(self) -> str:
         return f"a2a-agent:{reduced(self.url)}"
 
+    @property
+    def _listed(self) -> str | None:
+        return self.url if self.keep_cards else None
+
     def skipped(self) -> AgentOutcome:
         _, _, form = card_url(self.url)
         return AgentOutcome(AgentReport(self.item, "remote", form, "skipped", skip_reason="budget",
-                                        counts_toward_exit=self.counts_toward_exit))
+                                        counts_toward_exit=self.counts_toward_exit, url=self._listed))
 
     def run(self, fetcher_factory: Callable[[], Fetcher], budget: _Budget) -> AgentOutcome:
         if budget.spent:
@@ -175,7 +181,7 @@ class AgentTask:
     def _failed(self, form: str, reason: str, target: str, status: int | None = None, final: str | None = None) -> AgentOutcome:
         fetch = {"requested_url": reduced(target), "final_url": reduced(final), "http_status": status}
         report = AgentReport(self.item, "remote", form, "failed", fail_reason=reason, fetch=fetch,
-                             counts_toward_exit=self.counts_toward_exit)
+                             counts_toward_exit=self.counts_toward_exit, url=self._listed)
         note = Notice("a2a_fetch_failed", self.item, f"the agent's card could not be fetched ({reason}"
                       f"{f' {status}' if status is not None else ''}). {FETCH_HINT}")
         return AgentOutcome(report, [], [note])
@@ -207,7 +213,8 @@ class AgentTask:
         notices.extend(truncation_notices(self.item, result))
         fetch = {"requested_url": reduced(target), "final_url": reduced(response.url), "http_status": 200}
         report = AgentReport(self.item, "remote", form, "checked", fetch=fetch, result=result,
-                             counts_toward_exit=self.counts_toward_exit, card_sha256=_card_sha256(document))
+                             counts_toward_exit=self.counts_toward_exit, card_sha256=_card_sha256(document), url=self._listed,
+                             document=document if self.keep_cards else None, origin=origin if self.keep_cards else None)
         return AgentOutcome(report, [ReportFinding(finding, self.item) for finding in result.findings], notices)
 
     def _key_sets(self, fetcher: Fetcher, document, notices: list[Notice]) -> dict[str, KeyFetch]:
@@ -239,27 +246,32 @@ class RemotePlan:
 
 
 def plan_remote(agents: tuple[str, ...], location_path: str, *, probe: bool, fork: bool, request: bool, rules: RuleSet,
-                trust: Trust) -> RemotePlan:
+                trust: Trust, keep_cards: bool = False) -> RemotePlan:
     """The plan for `a2a.agents` (6.5): an `http://` URL is never fetched (`skipped`, `not_https`; SW-A2A-004 when its host is
     public by its text, D30); without `--probe` every other agent is `skipped` (`probe_off`) and the run carries one notice;
-    on a request from a fork they are `skipped` (`fork`); the rest become `AgentTask`s, in settings order."""
+    on a request from a fork they are `skipped` (`fork`); the rest become `AgentTask`s, in settings order. `keep_cards` is
+    `AgentTask.keep_cards`; the reports made here then hold the address as listed too."""
     plan = RemotePlan()
     off = 0
     for url in agents:
         item = f"a2a-agent:{reduced(url)}"
         _, _, form = card_url(url)
         counts = not request
+        listed = url if keep_cards else None
         if urlsplit(url).scheme.lower() == "http":  # (r1:F3) `HTTP://` is the same scheme
-            plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="not_https", counts_toward_exit=counts))
+            plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="not_https", counts_toward_exit=counts,
+                                            url=listed))
             if not internal_by_text(urlsplit(url).hostname or ""):
                 plan.findings.append(ReportFinding(http_agent_finding(url, location_path), item))
         elif not probe:
             off += 1
-            plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="probe_off", counts_toward_exit=counts))
+            plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="probe_off", counts_toward_exit=counts,
+                                            url=listed))
         elif fork:
-            plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="fork", counts_toward_exit=counts))
+            plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="fork", counts_toward_exit=counts,
+                                            url=listed))
         else:
-            plan.tasks.append(AgentTask(url, rules, trust, location_path, counts))
+            plan.tasks.append(AgentTask(url, rules, trust, location_path, counts, keep_cards))
     if off:
         plan.notices.append(Notice("a2a_agents_need_probe", "", f"{off} remote agents named in a2a.agents were not fetched: they "
                                    "are fetched only with --probe"))

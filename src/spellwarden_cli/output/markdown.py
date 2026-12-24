@@ -1,9 +1,9 @@
 """The Markdown report (spec 6.9): what a person reads in the job summary and the pull or merge request comment.
 It starts with the comment marker, states the verdict and the counts, lists at most 25 open findings outside tests and fixtures,
-then the instruction files, the errors and (1.45.0) the archives the scanner does not open, then (1.28.0) at most 25 open findings
-in tests and fixtures in a collapsed block, the lock changes, the probe summary and the accepted findings, and never exceeds
-60,000 characters (a cut inside the collapsed block closes it before the cut notice). Every value from the scanned revision or a
-probed server is escaped (spec 6.13)."""
+then the instruction files, the errors, (1.45.0) the archives the scanner does not open and (1.47.0) what a delegation policy
+could not judge, then (1.28.0) at most 25 open findings in tests and fixtures in a collapsed block, the lock changes, the probe
+summary and the accepted findings, and never exceeds 60,000 characters (a cut inside the collapsed block closes it before the cut
+notice). Every value from the scanned revision or a probed server is escaped (spec 6.13)."""
 from __future__ import annotations
 
 import re
@@ -50,6 +50,9 @@ ERROR_FIX_MAX = 1000  # a connected error says what to fix: it is not cut at a t
 # 1.24.0: nor is the error of a scan that reached `--time-limit`, whose message ends with the way out; 1.46.0: nor that of a
 # submodule or a nested repository, whose message does too
 WHOLE_ERRORS = (*CONNECTED_ERRORS, "time_limit", "nested_repository_unread")
+# 1.47.0: the notices of what a delegation policy could not judge, and those a run without a policy has too (`_not_checked`)
+POLICY_NOT_CHECKED = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_agent_card_missing")
+SIGNATURE_NOT_CHECKED = ("a2a_keys_unavailable", "a2a_signature_unverified")
 README_URL = "https://github.com/spellwarden-ai/spellwarden"
 # O3 spec 6.10: where the README explains why an item cannot be judged. Its connected-mode section has one heading per
 # reason, "Gate reason: <reason>", whose GitHub anchor is this (tests/test_readme_connected.py reads them back).
@@ -332,6 +335,23 @@ def _not_judged(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _not_checked(report: Report) -> list[str]:
+    """1.47.0: what the delegation policy in force could not judge, which must not look clean: the notices `POLICY_NOT_CHECKED`
+    names, and the ones about the signature of an agent the policy could not judge. At most `MAX_ROWS`, with the line that counts
+    the rest; nothing in a report without a policy."""
+    unjudged = {agent.item for agent in report.agents if agent.delegation == "not_judged"}
+    rows = [notice for notice in report.notices if notice.code in POLICY_NOT_CHECKED
+            or (notice.code in SIGNATURE_NOT_CHECKED and notice.path in unjudged)]
+    if not rows:
+        return []
+    lines = ["**Not checked against the delegation policy:**", ""]
+    lines += [f"- {row.code}{f' {_code(row.path)}' if row.path else ''}: {escape.markdown(row.message[:ERROR_FIX_MAX])}"
+              for row in rows[:MAX_ROWS]]
+    if len(rows) > MAX_ROWS:
+        lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
+    return lines + [""]
+
+
 def _lock(report: Report) -> list[str]:
     state = report.lock
     if state.status == "absent":
@@ -517,7 +537,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
         lines += ["**Clients:**", "", *(f"- {_text(line)}" for line in client_lines(report)), ""]
     lines += _findings(report, outside, inside, medium) + _instruction_files(report)
     # 1.28.0 (spec 5.3): errors, and since 1.45.0 what was not judged, stay above the collapsed block
-    lines += _errors(report) + _not_judged(report) + _in_tests(report, inside, medium)
+    lines += _errors(report) + _not_judged(report) + _not_checked(report) + _in_tests(report, inside, medium)
     lines += _lock(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
     reviewed_rows = reviewed_view.rows(report)
