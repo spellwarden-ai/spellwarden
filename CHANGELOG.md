@@ -6,7 +6,7 @@ The scanner can check agent-to-agent calls against a delegation policy: which ag
 
 ### Added
 
-- **The delegation policy**, from one of two sources: a JSON file that the new setting `a2a.policy` names, or, in connected mode, the organisation's policy pack. A policy whose agents can call each other in a loop, or in a longer chain than its `max_chain`, is refused. On a pull or merge request the policy comes from the base revision. A policy file that cannot be read, or is over 256 KiB, is the error `settings_invalid` and exit 2. The README describes the file under "Delegation rules".
+- **The delegation policy**, from one of two sources: a JSON file that the new setting `a2a.policy` names, or, in connected mode, the organisation's policy pack. A policy whose agents can call each other in a loop, or in a longer chain than its `max_chain`, is refused. On a pull or merge request the policy comes from the base revision. A policy file that cannot be read, or is over 256 KiB, is the error `settings_invalid` and exit 2. A scan that read a policy file which is not in the commit is not signed, also when git ignores the file, as for `a2a.keys`. The README describes the file under "Delegation rules".
 - **Four rules, which run only with a policy.** They judge the agents a repository lists in `a2a.agents` and the agent cards:
   - SW-A2A-020, "Repository calls an agent the delegation policy does not allow" (high).
   - SW-A2A-021, "Agent offers skills the delegation policy does not allow to be delegated to it" (medium).

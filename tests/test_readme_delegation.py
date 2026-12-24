@@ -109,6 +109,12 @@ def test_the_text_on_a_local_run_names_both_calls_it_cannot_judge():
             "may be this repository, and `*` does not cover an agent of the policy.") in text
 
 
+def test_the_text_on_signing_names_the_policy_file_among_the_files_that_count_although_ignored():
+    counted = paragraph("**Signing on GitHub.**").partition("except the ones the scanner reads all the same: ")[2].partition(");")[0]
+    assert "the key file `a2a.keys` names, the delegation policy file `a2a.policy` names (since 1.47.0), and compiled Python" in counted
+    assert "A scan that read a policy file which is not in the commit is not signed, also when git ignores the file" in unreleased()
+
+
 def test_the_rule_on_the_sign_in_names_the_open_skill():
     text = paragraph("- `SW-A2A-022` (high)", DELEGATION)
     assert ("A skill the policy allows that asks for nothing itself is reported too when the card asks for nothing either and another "
