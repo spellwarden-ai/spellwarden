@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from spellwarden_scan import (SEVERITY_RANK, A2aScanResult, Finding, McpScanResult, Rule, RuleSet, in_tests_or_fixtures,
                               toolhash)
 from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
+from spellwarden_scan.gate import GATE_RULE_IDS
 from spellwarden_scan.model import LintNote, Location
 from spellwarden_scan.testfiles import under_test_directory
 
@@ -278,7 +279,8 @@ class AgentReport:
     """One A2A agent (O4 spec 6.9): a card of the repository (`item` `a2a-card:<path>`) or a remote agent (`a2a-agent:<URL>`).
     `status` is `checked` (a card was read and judged, `result` set), `skipped` (`skip_reason`) or `failed` (`fail_reason`);
     `fetch` is `{"requested_url", "final_url", "http_status"}` for a remote agent. `counts_toward_exit` is false only for a
-    remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16)."""
+    remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16), save those of
+    the registry gate (1.47.0), which fail it for any agent."""
     item: str
     source: str
     path_form: str
@@ -421,7 +423,9 @@ class Report:
         if self.fail_on != "never":
             limit = SEVERITY_RANK[self.fail_on]
             exempt = {agent.item for agent in self.agents if not agent.counts_toward_exit}  # a remote agent on a request (P16)
-            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):
+            # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer
+            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()
+                   if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):
                 return 1
         if self.lock.status in ("stale", "absent"):
             return 3

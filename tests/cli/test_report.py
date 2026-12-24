@@ -8,8 +8,9 @@ from dataclasses import replace
 import pytest
 
 from spellwarden_scan import RULES_VERSION, Finding, Location, RuleSet, __version__
+from spellwarden_scan.gate import gate_finding
 from spellwarden_cli.discover import Item
-from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, to_json_dict
+from spellwarden_cli.report import AgentReport, LockState, Notice, ProbeReport, Report, ReportFinding, to_json_dict
 
 
 def _finding(rule_id="SW-SKL-007", severity="high", path="a/run.sh", line=1, fingerprint="f" * 64):
@@ -52,6 +53,45 @@ def test_suppressed_findings_do_not_fail():
     accepted = ReportFinding(_finding(severity="critical"), "a", suppressed=True,
                              baseline={"reason": "r", "added": "2026-11-01", "expires": "2026-12-31"})
     assert _report(findings=[accepted]).exit_code() == 0
+
+
+AGENT = "a2a-agent:https://agent.example.com/"
+CARD_FINDING = ReportFinding(_finding("SW-A2A-004", "high", ".spellwarden/config.yml", None), AGENT)
+NOT_ADMITTED = ReportFinding(
+    gate_finding("agent", ".spellwarden/config.yml", None, "https://agent.example.com/", "a" * 64, "not_admitted"), AGENT)
+ACCEPTED = replace(NOT_ADMITTED, suppressed=True, baseline={"reason": "r", "added": "2026-11-01", "expires": "2026-12-31"})
+
+
+def _with_agent(counts, **parts):
+    """A report with one remote agent whose card was read; `counts` is false for an agent on a pull or merge request."""
+    return replace(_report(**parts), agents=(AgentReport(AGENT, "remote", "well_known", "checked", counts_toward_exit=counts),))
+
+
+@pytest.mark.parametrize("parts, expected", [
+    ({"findings": [CARD_FINDING]}, 0),
+    ({"findings": [NOT_ADMITTED]}, 1),
+    ({"findings": [CARD_FINDING, NOT_ADMITTED]}, 1),
+    ({"findings": [ACCEPTED]}, 0),
+    ({"findings": [CARD_FINDING, ACCEPTED]}, 0),
+    ({"findings": [NOT_ADMITTED], "fail_on": "critical"}, 0),
+    ({"findings": [NOT_ADMITTED], "fail_on": "never"}, 0),
+    ({"findings": [NOT_ADMITTED], "errors": [ERROR]}, 2)])
+def test_the_registry_gate_counts_for_a_remote_agent_on_a_request(parts, expected):
+    assert _with_agent(False, **parts).exit_code() == expected
+
+
+def test_a_registry_finding_on_an_item_without_an_agent_report_fails():
+    assert _report(findings=[NOT_ADMITTED]).exit_code() == 1
+    assert _with_agent(False, findings=[replace(NOT_ADMITTED, item="a2a-agent:https://other.example.com/")]).exit_code() == 1
+
+
+@pytest.mark.parametrize("counts, findings, lock, expected", [
+    (False, [], LockState(), 0), (True, [], LockState(), 0),
+    (False, [CARD_FINDING], LockState(), 0), (True, [CARD_FINDING], LockState(), 1),
+    (False, [CARD_FINDING], STALE, 3), (True, [CARD_FINDING], STALE, 1),
+    (False, [CARD_FINDING, FAILING], LockState(), 1)])
+def test_without_a_registry_finding_only_the_agents_that_count_can_fail(counts, findings, lock, expected):
+    assert _with_agent(counts, findings=findings, lock=lock).exit_code() == expected
 
 
 def test_sorted_applies_every_total_order():

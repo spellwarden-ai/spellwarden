@@ -702,9 +702,9 @@ def as_of_1_46_0(path: str, text: str) -> str:
     return text
 
 
-# Engine 1.47.0: `evaluate_agent_card` takes the parts of an approved agent card and whether the caller relies on the agent; nothing
-# else of `scan.py` moved. `as_of_1_47_0` applies this after the 1.46.0 changes, so the parity tests of 1.38.1 still fail on any
-# other difference.
+# Engine 1.47.0: `evaluate_agent_card` takes the parts of an approved agent card and whether the caller relies on the agent;
+# nothing else of `scan.py` moved. In `report.py` a finding of the registry gate fails a scan whatever agent it is about.
+# `as_of_1_47_0` applies this after the 1.46.0 changes, so the parity tests of 1.38.1 still fail on any other difference.
 ENGINE_1_47_0_CHANGES = {
     "src/spellwarden_scan/scan.py": (
         ("from spellwarden_scan.a2a import AgentCardDocument\n",
@@ -723,6 +723,18 @@ ENGINE_1_47_0_CHANGES = {
          "    the rule never fires and `pinned` changes nothing. The finding moves neither the checklist nor the status.\"\"\"\n"),
         ("    subject = CardSubject(document, origin, outcomes, location_path)\n",
          "    subject = CardSubject(document, origin, outcomes, location_path, baseline, pinned)\n"),
+    ),
+    "src/spellwarden_cli/report.py": (
+        ('from spellwarden_scan.agentconfig import DOCUMENT_ERRORS\n',
+         'from spellwarden_scan.agentconfig import DOCUMENT_ERRORS\n'
+         'from spellwarden_scan.gate import GATE_RULE_IDS\n'),
+        ('remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16)."""\n',
+         'remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16), save those of\n'
+         '    the registry gate (1.47.0), which fail it for any agent."""\n'),
+        ('            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):\n',
+         "            # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer\n"
+         '            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()\n'
+         '                   if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):\n'),
     ),
 }
 
