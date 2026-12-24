@@ -3,13 +3,22 @@ total orders of spec 6.9, on `Report` values built directly."""
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import replace
+from pathlib import Path
 
+import jsonschema
 import pytest
+from a2a_cards import card_bytes
+from a2a_rule_cases import VERIFIED, WELL_KNOWN, outcome, signed_card
 
-from spellwarden_scan import RULES_VERSION, Finding, Location, RuleSet, __version__
+from spellwarden_scan import (RULES_VERSION, CardOrigin, Finding, Location, RuleSet, __version__, evaluate_agent_card,
+                              parse_agent_card)
+from spellwarden_scan.rules.a2a import DELEGATION_VALUES
 from spellwarden_cli.discover import Item
-from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, to_json_dict
+from spellwarden_cli.report import AgentReport, LockState, Notice, ProbeReport, Report, ReportFinding, to_json_dict
+
+SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
 
 
 def _finding(rule_id="SW-SKL-007", severity="high", path="a/run.sh", line=1, fingerprint="f" * 64):
@@ -137,7 +146,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.45.0: an archive the scanner does not open; no current attestation for an item; attestations that could not be saved
         "archive_not_read", "attestation_not_available", "attestations_not_saved",
         # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
-        "nested_repository")
+        "nested_repository",
+        # 1.47.0: the delegation policy
+        "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -182,3 +193,98 @@ def test_report_connected_is_absent_unless_set():
     block = {"credential": "key", "org": {"slug": "acme", "name": "Acme"}}
     assert to_json_dict(replace(_report(), connected=block))["connected"] == block
     assert replace(_report(), connected=block).sorted().connected == block
+
+
+# --- 1.47.0: which agents count, and what a delegation policy says of each ---------------------------------------------
+
+SHARED = "a2a-agent:https://agents.example.com/card.json"
+THUMBPRINT = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
+
+
+def _remote(item=SHARED, *, counts):
+    return AgentReport(item, "remote", "direct", "skipped", skip_reason="probe_off", counts_toward_exit=counts)
+
+
+@pytest.mark.parametrize("rule_id", ["SW-A2A-020", "SW-A2A-004"])
+def test_an_item_is_exempt_only_when_no_agent_of_it_counts(rule_id):
+    """Two addresses that differ only in the query are one item: the finding on it counts as soon as one of the two agents does,
+    in whichever order they come, whatever the rule."""
+    report = _report(findings=[ReportFinding(_finding(rule_id), SHARED)])
+    base, added = _remote(counts=False), _remote(counts=True)
+    for agents in ((base, added), (added, base)):
+        shared = replace(report, agents=agents)
+        assert shared.exempt_items() == frozenset() and shared.exit_code() == 1
+        assert replace(shared, fail_on="critical").exit_code() == 0
+        assert replace(shared, fail_on="never").exit_code() == 0
+    neither = replace(report, agents=(base, base))
+    assert neither.exempt_items() == {SHARED} and neither.exit_code() == 0
+
+
+def test_an_agent_that_counts_brings_back_its_own_item_only():
+    other = "a2a-agent:https://other.example.com/card.json"
+    agents = (_remote(counts=False), _remote(other, counts=False), _remote(other, counts=True))
+    report = replace(_report(findings=[ReportFinding(_finding(), SHARED)]), agents=agents)
+    assert report.exempt_items() == {SHARED} and report.exit_code() == 0
+    assert replace(report, findings=(ReportFinding(_finding(), other),)).exit_code() == 1
+    assert replace(report, findings=(FAILING,)).exit_code() == 1  # an item that is no agent's
+
+
+def _checked(signatures=VERIFIED, **more):
+    origin = CardOrigin("repository", "well_known")
+    result = evaluate_agent_card(parse_agent_card(WELL_KNOWN, card_bytes(signed_card())), RuleSet.baseline(), origin=origin,
+                                 signatures=signatures, location_path=WELL_KNOWN)
+    return AgentReport(f"a2a-card:{WELL_KNOWN}", "repository", "well_known", "checked", result=result, **more)
+
+
+def _entry(agent):
+    """The agent's entry in the JSON report, which the published schema accepts."""
+    document = to_json_dict(replace(_report(), agents=(agent,)))
+    jsonschema.validate(document, SCHEMA)
+    return document["agents"][0]
+
+
+def test_an_agent_without_a_delegation_value_is_written_as_before():
+    with_key = (replace(VERIFIED[0], key_thumbprint=THUMBPRINT),)
+    assert _entry(_checked(with_key)) == _entry(_checked())
+    assert list(_entry(_checked(with_key))) == [
+        "item", "source", "path_form", "status", "skip_reason", "fail_reason", "fetch", "card_format", "protocol_versions",
+        "migration_status", "signature_status", "signatures", "truncated", "counts_toward_exit", "checklist"]
+    assert list(_entry(_checked(with_key))["signatures"][0]) == [
+        "index", "alg", "kid", "jku", "key_source", "outcome", "payload_form", "unsigned_members", "detail"]
+
+
+@pytest.mark.parametrize("value", DELEGATION_VALUES)
+def test_an_agent_with_a_delegation_value_carries_it_and_the_thumbprint_of_each_key_that_verified(value):
+    signatures = (outcome("verified", 0, key_source="keys_file", payload_form="as_served", key_thumbprint=THUMBPRINT),
+                  outcome("verified", 1, key_source="keys_file", payload_form="as_served"), outcome("no_key", 2))
+    before, entry = _entry(_checked(signatures)), _entry(_checked(signatures, delegation=value))
+    assert entry.pop("delegation") == value
+    assert [signature.pop("key_thumbprint", None) for signature in entry["signatures"]] == [THUMBPRINT, None, None]
+    assert entry == before
+    skipped = _entry(replace(_remote(counts=True), skip_reason="from_request", delegation=value))
+    assert (skipped["delegation"], skipped["skip_reason"], skipped["signatures"]) == (value, "from_request", [])
+
+
+def test_what_the_pass_over_the_policy_reads_is_never_written_compared_or_shown():
+    document, origin = parse_agent_card(WELL_KNOWN, card_bytes(signed_card())), CardOrigin("repository", "well_known")
+    plain = _checked(delegation="governed")
+    held = replace(plain, url="https://agents.example.com/card.json?tenant=a", document=document, origin=origin)
+    assert held == plain and repr(held) == repr(plain) and hash(replace(held, result=None)) == hash(replace(plain, result=None))
+    assert held.to_dict() == plain.to_dict()
+    assert (plain.url, plain.document, plain.origin) == (None, None, None)
+
+
+def test_the_report_schema_takes_null_and_refuses_any_other_value_of_the_new_members():
+    document = to_json_dict(replace(_report(), agents=(
+        _checked((replace(VERIFIED[0], key_thumbprint=THUMBPRINT),), delegation="governed"),)))
+    document["connected"] = {"credential": "key", "org": {"slug": "acme", "name": "Acme"}, "run": {}, "policy": {"delegation": True}}
+    agent, policy = document["agents"][0], document["connected"]["policy"]
+    jsonschema.validate(document, SCHEMA)
+    for holder, name, good, bad in ((agent, "delegation", None, "maybe"), (agent["signatures"][0], "key_thumbprint", THUMBPRINT, "x" * 42),
+                                    (agent["signatures"][0], "key_thumbprint", THUMBPRINT, "x" * 44), (policy, "delegation", False, "yes")):
+        jsonschema.validate(document, SCHEMA)
+        holder[name] = bad
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(document, SCHEMA)
+        holder[name] = good
+    jsonschema.validate(document, SCHEMA)

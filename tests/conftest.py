@@ -700,3 +700,71 @@ def as_of_1_46_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.47.0: `report.py` gains the four notice codes of a delegation policy at the end of their list, what the policy says of an
+# agent with the three fields the pass over it reads, and `exempt_items`, which `exit_code` asks. One entry per change, so that
+# another change to the file is one more entry. `as_of_1_47_0` applies this after the 1.46.0 changes, so the parity tests of 1.38.1
+# still fail on any other difference.
+ENGINE_1_47_0_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ("if TYPE_CHECKING:\n"
+         "    from spellwarden_cli.discover import Item\n",
+         "if TYPE_CHECKING:\n"
+         "    from spellwarden_scan import AgentCardDocument, CardOrigin\n"
+         "\n"
+         "    from spellwarden_cli.discover import Item\n"),
+        ('                "nested_repository")\n',
+         '                "nested_repository",\n'
+         "                # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or\n"
+         "                # is not used, and the policy says this repository builds an agent of which it holds no card\n"
+         '                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")\n'),
+        ("    card_sha256: str | None = field(default=None, compare=False, repr=False)\n",
+         "    card_sha256: str | None = field(default=None, compare=False, repr=False)\n"
+         "    # 1.47.0: what the delegation policy in force says of the agent (`rules.a2a.DELEGATION_VALUES`); None without a policy, and\n"
+         "    # then not serialised, so such a report is byte-identical to 1.46.0's\n"
+         "    delegation: str | None = None\n"
+         "    # 1.47.0: what the pass over a delegation policy reads, set only in a run that has one: the address as `a2a.agents` lists it,\n"
+         "    # the parsed card (emptied again after the pass, since it is large) and where the card came from. Not part of the agent entry.\n"
+         "    url: str | None = field(default=None, compare=False, repr=False)\n"
+         "    document: AgentCardDocument | None = field(default=None, compare=False, repr=False)\n"
+         "    origin: CardOrigin | None = field(default=None, compare=False, repr=False)\n"),
+        ("        result = self.result\n"
+         "        return {\n"
+         '            "item": self.item, "source": self.source,',
+         "        result = self.result\n"
+         "        entry = {\n"
+         '            "item": self.item, "source": self.source,'),
+        ('            "checklist": [item.to_dict() for item in result.checklist] if result else [],\n'
+         "        }\n",
+         '            "checklist": [item.to_dict() for item in result.checklist] if result else [],\n'
+         "        }\n"
+         "        if self.delegation is not None:\n"
+         '            entry["delegation"] = self.delegation\n'
+         '            for signature, outcome in zip(entry["signatures"], result.signatures if result else (), strict=True):\n'
+         "                if outcome.key_thumbprint is not None:\n"
+         '                    signature["key_thumbprint"] = outcome.key_thumbprint\n'
+         "        return entry\n"),
+        ("    def exit_code(self) -> int:\n",
+         "    def exempt_items(self) -> frozenset[str]:\n"
+         '        """The items whose findings do not count for the exit code: those of a remote agent on a request (P16). 1.47.0: only when\n'
+         '        no agent of the item counts, since two addresses that differ in the query are one item."""\n'
+         "        counting = {agent.item for agent in self.agents if agent.counts_toward_exit}\n"
+         "        return frozenset(agent.item for agent in self.agents if not agent.counts_toward_exit) - counting\n"
+         "\n"
+         "    def exit_code(self) -> int:\n"),
+        ("            exempt = {agent.item for agent in self.agents if not agent.counts_toward_exit}  # a remote agent on a request (P16)\n",
+         "            exempt = self.exempt_items()\n"),
+    ),
+}
+
+
+def as_of_1_47_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.47.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_46_0(path, text)
+    for suffix, changes in ENGINE_1_47_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

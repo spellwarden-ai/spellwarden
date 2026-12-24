@@ -135,6 +135,7 @@
                                     "properties": {"id": {"type": "string"}, "why": {"type": "string"},
                                                    "version": {"type": ["string", "null"]}}}},
                                   "pack_name": {"type": ["string", "null"]},
+                                  "delegation": {"type": "boolean", "description": "Scanner 1.47.0: true when the policy sets a delegation policy; absent otherwise."},
                                   "registry_name": {"type": ["string", "null"], "description": "The organisation's private registry; null when its plan has none."},
                                   "gate": {"type": "object",
                                            "properties": {"enabled": {"type": "boolean"}, "scope": {"enum": ["changed", "all"]},
@@ -266,7 +267,8 @@
         "source": {"enum": ["repository", "remote"]},
         "path_form": {"enum": ["well_known", "legacy_path", "named", "listed", "direct"]},
         "status": {"enum": ["checked", "skipped", "failed"]},
-        "skip_reason": {"enum": [null, "probe_off", "not_https", "budget", "fork"]},
+        "skip_reason": {"enum": [null, "probe_off", "not_https", "budget", "fork", "from_request"],
+                        "description": "from_request (scanner 1.47.0): a pull or merge request adds the agent, so its address is judged and its card is not fetched."},
         "fail_reason": {"enum": [null, "private_address", "not_https", "network", "timeout", "http_status", "too_large", "not_utf8",
                                  "not_json", "duplicate_key", "too_deep", "not_an_object"]},
         "fetch": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["requested_url", "final_url", "http_status"],
@@ -285,10 +287,14 @@
             "outcome": {"enum": ["verified", "bad_signature", "untrusted_key", "no_key", "key_unavailable", "malformed", "refused_alg",
                                  "unverifiable_alg", "embedded_key_only", "unsigned_legacy"]},
             "payload_form": {"enum": [null, "as_served", "spec", "sdk"]},
-            "unsigned_members": {"type": "array", "items": {"type": "string"}}, "detail": {"type": ["string", "null"]}
+            "unsigned_members": {"type": "array", "items": {"type": "string"}}, "detail": {"type": ["string", "null"]},
+            "key_thumbprint": {"type": "string", "minLength": 43, "maxLength": 43, "pattern": "^[A-Za-z0-9_-]{43}$",
+                               "description": "Scanner 1.47.0: the RFC 7638 thumbprint (SHA-256) of the key that verified the signature; only in an agent with a delegation value."}
           }
         }},
         "truncated": {"type": "integer", "minimum": 0, "description": "Findings the per-card caps left out."},
+        "delegation": {"enum": [null, "allowed", "allowed_unchecked", "not_allowed", "not_judged", "governed", "not_governed"],
+                       "description": "Scanner 1.47.0: what the delegation policy says of the agent (README, Checking A2A agent cards). Absent, which means null, when no policy is in force."},
         "counts_toward_exit": {"type": "boolean", "description": "False only for a remote agent on a pull or merge request."},
         "checklist": {"type": "array", "items": {"type": "object", "required": ["order", "key", "text"],
                                                  "properties": {"order": {"type": "integer"}, "key": {"type": "string"}, "text": {"type": "string"}}}}
