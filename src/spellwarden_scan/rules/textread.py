@@ -9,12 +9,12 @@ from __future__ import annotations
 import ast
 import re
 import shlex
-import unicodedata
 import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import Meter
 
 LISTS = {
@@ -233,7 +233,7 @@ _STRING_PREFIX = re.compile(r"^[A-Za-z]*")
 
 def py_identifier(node: Any) -> str:
     """CPython reads every identifier in NFKC (PEP 3131): `ｏｓ` is `os`."""
-    return unicodedata.normalize("NFKC", text(node))
+    return normal_form("NFKC", text(node))
 
 
 def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:

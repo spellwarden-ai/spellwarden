@@ -34,6 +34,7 @@ from datetime import datetime
 from typing import BinaryIO, Protocol, TextIO
 
 from spellwarden_scan import guardline, mcp_entries, pins, toolhash
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.mcp_entries import NO_CAPS
 
 from spellwarden_cli import escape, guardreport, lockread, orgpins, serverproc, statedir
@@ -91,7 +92,7 @@ def _char_fold(char: str) -> str:
 def _skeleton(name: str) -> str:
     """The NFKD form of `name` without its combining marks (U+0130 to I, an accented letter to its base, a full-width letter
     to ASCII)."""
-    return "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+    return "".join(char for char in normal_form("NFKD", name) if not unicodedata.combining(char))
 
 
 def _folds(name: str) -> tuple[str, ...]:

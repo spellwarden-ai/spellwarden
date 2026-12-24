@@ -9,10 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import has_declared_pin, url_parts
 from spellwarden_scan.canonical import canonical_chunks, canonical_sha256
 from spellwarden_scan.guardline import guard_line, hidden_guard
@@ -39,7 +39,7 @@ _DS_STORE = ".DS_Store"
 def fold_skill_name(name: str) -> str:
     """The form agent-content names are recognised in: NFC, then case folding, as macOS and Windows open them. The
     engine's own copy of the command's `discover._fold` (the engine imports nothing from the command)."""
-    return unicodedata.normalize("NFC", name).casefold()
+    return normal_form("NFC", name).casefold()
 
 
 def is_skill_name_variant(path: str) -> bool:

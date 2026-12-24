@@ -13,12 +13,12 @@ import stat
 import subprocess
 import sys
 import threading
-import unicodedata
 import weakref
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from spellwarden_scan import bytecode, containers, identity
+from spellwarden_scan._unicode import normal_form
 
 from spellwarden_cli import clients, instruction_files, nested_repositories, paths
 from spellwarden_cli.report import Notice
@@ -897,7 +897,7 @@ def _colliding(listed_paths: list[str], errors: list[Notice]) -> set[str]:
     """The paths that differ from another only in case or Unicode form, each the error `case_collision` (both file sets)."""
     folded: dict[str, list[str]] = {}
     for path in listed_paths:
-        folded.setdefault(unicodedata.normalize("NFC", path).casefold(), []).append(path)
+        folded.setdefault(normal_form("NFC", path).casefold(), []).append(path)
     colliding = {path for group in folded.values() if len(group) > 1 for path in group}
     for path in sorted(colliding):
         errors.append(Notice("case_collision", path, "another path differs only in case or Unicode form; "

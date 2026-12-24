@@ -48,8 +48,11 @@ A repository without a policy, outside connected mode and scanned without `--pro
 ### Fixed
 
 - A whole number too large for a double in an OTLP/JSON body stopped `spellwarden otel normalise` with an internal error. It now reads as infinite, as `1e999` does.
-- On Python 3.11 and 3.12 the time `spellwarden otel normalise` takes for a value that is not in Unicode's NFC form now follows the length of the value, also for a long one. The records are the same.
 - The time it takes for a very long session id now follows the length of the id too, on every Python version. The records are the same.
+
+### Security
+
+- On Python 3.11 and 3.12 the time to bring a text into a Unicode normal form now follows the length of the text everywhere in the scanner, in `spellwarden otel normalise` and in the guard of the Docker MCP Gateway export. Until now a text written for the purpose could take far longer than its length explains. The results are the same, character for character. An exported guard holds its own copy, so export it again with 1.47.0 if its container runs one of these versions.
 
 ## 1.46.0 (2026-12-23)
 

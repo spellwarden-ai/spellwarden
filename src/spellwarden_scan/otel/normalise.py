@@ -8,11 +8,10 @@ import base64
 import hashlib
 import json
 import re
-import unicodedata
 from dataclasses import dataclass, field, fields
-from itertools import groupby
 from typing import NamedTuple
 
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.identity import server_identity
@@ -182,27 +181,11 @@ def _encodable(text: str) -> str:
     return text
 
 
-def _nfc(text: str) -> str:
-    """`unicodedata.normalize("NFC", text)` in time that follows the length of `text` on every supported Python. Each run of
-    combining marks is put in the order NFC gives it first: every mark decomposed, then sorted by class, those of one class
-    as they stood."""
-    if unicodedata.is_normalized("NFC", text):
-        return text
-    forms = {char: unicodedata.normalize("NFD", char) for char in set(text)}
-    # By the form, not by the character: U+0F73 has no class of its own and stands for two marks.
-    marks = {char: form for char, form in forms.items() if all(map(unicodedata.combining, form))}
-    if marks:
-        text = "".join(
-            "".join(sorted("".join(map(marks.__getitem__, run)), key=unicodedata.combining)) if of_marks else "".join(run)
-            for of_marks, run in groupby(text, marks.__contains__))
-    return unicodedata.normalize("NFC", text)
-
-
 def _plain_text(value: object) -> str | None:
     """C0 and C1 controls removed, lone surrogates replaced, NFC; None for a non-string or an empty result."""
     if not isinstance(value, str):
         return None
-    text = _nfc(_CONTROL.sub("", _encodable(value)))
+    text = normal_form("NFC", _CONTROL.sub("", _encodable(value)))
     return text or None
 
 
@@ -278,7 +261,7 @@ def kept_skill_uri(value: object) -> str | None:
         return url
     if not isinstance(value, str) or _CONTROL.search(value) or "\x7f" in value or "@" in value:
         return None
-    text = _nfc(_encodable(value)).strip()
+    text = normal_form("NFC", _encodable(value)).strip()
     match = _SCHEME_TEXT.fullmatch(text.split("?", 1)[0].split("#", 1)[0])
     if match is None or match.group(1)[:-1].lower() in _SPECIAL_SCHEMES:
         return None

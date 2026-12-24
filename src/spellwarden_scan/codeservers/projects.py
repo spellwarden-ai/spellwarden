@@ -7,7 +7,8 @@ import io
 import json
 import re
 import tokenize
-import unicodedata
+
+from spellwarden_scan._unicode import normal_form
 
 PYTHON_MANIFESTS = ("pyproject.toml", "Pipfile", "uv.lock", "poetry.lock", "Pipfile.lock")
 JS_MANIFESTS = ("package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
@@ -195,7 +196,7 @@ def _normalised(content: bytes, *, json_escapes: bool = False) -> bytes | None:
     text = content.decode("utf-8", "replace")
     if escaped:
         text = _json_unescaped(text)
-    return unicodedata.normalize("NFKC", text).encode("utf-8", "replace")
+    return normal_form("NFKC", text).encode("utf-8", "replace")
 
 
 def _python_named(content: bytes) -> str | None:

@@ -9,6 +9,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import Finding, Location
@@ -2189,7 +2190,7 @@ def _host_of(authority: str) -> str:
     # UTS 46 folding as a browser applies it: full-width digits and dots (NFKC), the ideographic and halfwidth
     # full stops, case. `ｂｉｔ．ｌｙ` and `１２７。０。０。１` are the hosts they look like.
     host = _percent_decoded(authority.rsplit("@", 1)[-1])
-    host = unicodedata.normalize("NFKC", host).replace("\u3002", ".").replace("\uff61", ".").lower()
+    host = normal_form("NFKC", host).replace("\u3002", ".").replace("\uff61", ".").lower()
     if host.startswith("["):
         end = host.find("]")
         return host[1:end] if end > 0 else host[1:]

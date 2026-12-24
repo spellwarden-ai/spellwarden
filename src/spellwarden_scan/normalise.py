@@ -16,6 +16,8 @@ import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
+from spellwarden_scan._unicode import normal_form
+
 FOLD_STEPS = ("entities", "invisible", "compat", "lookalike", "replacement", "spaces")
 DECODE_STEPS = ("base64",)
 # Every step built, in the order they apply; `STEPS` is the subset the release ships (spec 6.6), the default of
@@ -303,7 +305,7 @@ def _compat(line: str) -> str:
             form = forms[char] = unicodedata.normalize("NFKC", char)
         total += len(form)
     if total <= 3 * len(line):  # composition only shortens, so the whole line's form is at most `total` long
-        return unicodedata.normalize("NFKC", line)
+        return normal_form("NFKC", line)
     return "".join(forms[char] if len(forms[char]) <= 3 else char for char in line)
 
 
@@ -448,7 +450,7 @@ def _compat_as(line: str, long: bool) -> str:
     if line.isascii() or unicodedata.is_normalized("NFKC", line):
         return line
     if not long:
-        return unicodedata.normalize("NFKC", line)
+        return normal_form("NFKC", line)
     forms = {char: unicodedata.normalize("NFKC", char) for char in set(line)}
     return "".join(forms[char] if len(forms[char]) <= 3 else char for char in line)
 

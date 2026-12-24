@@ -706,9 +706,14 @@ def as_of_1_46_0(path: str, text: str) -> str:
 # the list of the notices every output shows, which limit ended the judging of a probed server, what the policy says of an agent with
 # the three fields the pass over it reads, `exempt_items`, which `exit_code` asks, and a finding of the registry gate, which fails a
 # scan whatever agent it is about. In `scan.py`: `evaluate_agent_card` takes the parts of an approved agent card and whether the
-# caller relies on the agent. One entry per change, so that another change to a file is one more entry. `as_of_1_47_0` applies this
+# caller relies on the agent. In `rules/skill.py`: the shared `normal_form`. One entry per change, so that another change to a file is one more entry. `as_of_1_47_0` applies this
 # after the 1.46.0 changes, so the parity tests of 1.38.1 still fail on any other difference.
 ENGINE_1_47_0_CHANGES = {
+    "src/spellwarden_scan/rules/skill.py": (  # the same NFKC form, in time that follows the length of the host
+        ("from spellwarden_scan.evidence import EVIDENCE_MAX,",
+         "from spellwarden_scan._unicode import normal_form\nfrom spellwarden_scan.evidence import EVIDENCE_MAX,"),
+        ('    host = unicodedata.normalize("NFKC", host)', '    host = normal_form("NFKC", host)'),
+    ),
     "src/spellwarden_scan/scan.py": (
         ("from spellwarden_scan.a2a import AgentCardDocument\n",
          "from spellwarden_scan.a2a import AgentCardDocument\n"

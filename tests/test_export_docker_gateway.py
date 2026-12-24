@@ -91,7 +91,7 @@ def test_the_guard_is_python_3_8_standard_library_with_the_packs_checks():
     source = export()[D.GUARD_PATH].decode("ascii")
     tree = ast.parse(source, feature_version=(3, 8))
     roots = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    assert roots == {"json", "re", "sys", "unicodedata"}
+    assert roots == {"itertools", "json", "re", "sys", "unicodedata"}
     assert not any(isinstance(node, ast.ImportFrom) for node in ast.walk(tree))
     off = export(without("SW-GW-006", "SW-GW-004"))[D.GUARD_PATH].decode("ascii")
     assert "VERBS = []" in off and "for rule_id, source in []]" in off

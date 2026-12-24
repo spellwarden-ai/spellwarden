@@ -17,7 +17,6 @@ import hashlib
 import json
 import re
 import time
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -29,6 +28,7 @@ from spellwarden_scan import SEVERITY_RANK
 from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
 from spellwarden_scan import pins as tool_pins
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.evidence import mask_credentials, mask_name
 
 from spellwarden_cli import advisories, api, ci, discover, escape, lockread
@@ -713,7 +713,7 @@ def _path(value: object) -> str | None:
     NFC-normalised, `None` when it is empty, not text or over `PATH_MAX` characters (the server stores `null` for those too)."""
     if not isinstance(value, str):
         return None
-    cleaned = unicodedata.normalize("NFC", mask_credentials(value))
+    cleaned = normal_form("NFC", mask_credentials(value))
     return cleaned if cleaned and len(cleaned) <= PATH_MAX else None
 
 

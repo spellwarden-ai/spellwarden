@@ -1,5 +1,6 @@
 """1.47.0: the enforcement rules that came with delegation policies change no export of a pack that has none. A pack document of
-schema 1 lists the eight rules it always listed, so every file of its export is the file 1.46.0 wrote, for all eight targets.
+schema 1 lists the eight rules it always listed, so every file of its export is the file 1.46.0 wrote, for all eight targets, but
+for how the guard of the Docker MCP Gateway export takes the NFKC form of a text (`tests/export_restore.py` puts that back).
 `fixtures/export_hashes_1.46.0.json` holds the SHA-256 of every file of every export of every valid fixture pack (the Claude Code
 hooks in both modes, the Cloudflare sandbox egress export without a registry snapshot), recorded with the exports of 1.46.0, before
 the first new rule existed:
@@ -18,6 +19,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from export_restore import with_the_older_guard
 
 from spellwarden_scan import RULES_VERSION, __version__
 from spellwarden_scan.exports import build
@@ -48,7 +50,7 @@ def hashes_of(name: str) -> dict[str, dict[str, str]]:
     doc = validate_pack(json.loads((PACKS / f"{name}.json").read_text(encoding="utf-8")))
     result: dict[str, dict[str, str]] = {}
     for target, mode in VARIANTS:
-        files = build(doc, target, built_at=BUILT, mode=mode)
+        files = with_the_older_guard(build(doc, target, built_at=BUILT, mode=mode))
         result[f"{target}:{mode}"] = {path: hashlib.sha256(normalised(target, path, content)).hexdigest()
                                       for path, content in sorted(files.items())}
     return result
