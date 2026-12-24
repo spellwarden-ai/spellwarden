@@ -19,6 +19,7 @@ from spellwarden_scan.attestation import ItemFacts, ScanFacts, no_counts
 from spellwarden_scan.jcs import jcs_canonicalize
 
 from spellwarden_cli.identities import AttestationInput, Identified, Identities, clean
+from spellwarden_cli.output.agents import AGENT_NOT_ADMITTED
 from spellwarden_cli.report import Notice, Report, ReportFinding
 
 # every format that is a statement or a part of one: the list a caller asks, so that all four are treated alike
@@ -111,7 +112,10 @@ def _state(row: ReportFinding) -> str:
 
 def _targets(items: list[_Item], row: ReportFinding) -> list[_Item]:
     """The items a finding belongs to: the one whose report item key it carries; else those whose configuration entry sits at the
-    finding's file and line (every one of them, when two entries share the line); else none."""
+    finding's file and line (every one of them, when two entries share the line); else none. 1.47.0: a refusal of an A2A agent
+    by the private registry belongs to none: it judges the agent's address, and the item is the card that was read there."""
+    if row.finding.rule_id == AGENT_NOT_ADMITTED:
+        return []
     keyed = [item for item in items if row.item in item.row.keys]
     if keyed:
         return keyed

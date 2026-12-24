@@ -1,5 +1,5 @@
-"""The twenty-three A2A rules: nineteen on an agent card alone, and SW-A2A-020 to 023 on a delegation policy (last paragraph).
-The card rules (O4 spec 5.4; SW-A2A-019 since 1.4.0; 0.x snake_case members since 1.5.0): each `detect(subject)` is a generator of
+"""The twenty-four A2A rules: nineteen on an agent card alone, SW-A2A-020 to 023 on a delegation policy and SW-A2A-024 on an
+approved card (last paragraphs). The card rules (O4 spec 5.4; SW-A2A-019 since 1.4.0; 0.x snake_case members since 1.5.0): each `detect(subject)` is a generator of
 `Finding`s over a `CardSubject`: the parsed card, where it came from, what the command found out about its signatures and
 the path findings point at. None is a malicious indicator and none has an export target. The engine never verifies a signature: SW-A2A-010,
 011, 012, 013 and 017 read the `SignatureOutcome`s the command recorded, as `evaluate_probe` reads a recorded probe.
@@ -20,7 +20,10 @@ SW-A2A-015 reads every value as served, so a credential under a spelling the rea
 
 1.47.0: `evaluate_delegation` is a second pass, over the agents a scan has already read and a delegation policy: the calls a
 repository declares (SW-A2A-020), and the skills, the ways to sign in and the signing key of the policy's agents (SW-A2A-021 to
-SW-A2A-023). These four need a policy and who the repository is, which no single card holds, so no card alone raises them."""
+SW-A2A-023). These four need a policy and who the repository is, which no single card holds, so no card alone raises them.
+
+SW-A2A-024 judges no card alone: it compares one with the card the caller approved (`CardSubject.baseline`), and is silent
+without it."""
 from __future__ import annotations
 
 import ipaddress
@@ -31,9 +34,10 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from spellwarden_scan._json import Arr, Obj
 from spellwarden_scan.a2a import (
-    CAPS, DEPRECATED_FLOWS, AgentCardDocument, capped, is_legacy_pointer, legacy_members, legacy_version_issues,
+    CAPS, DEPRECATED_FLOWS, EVIDENCE_STRING_MAX, AgentCardDocument, capped, is_legacy_pointer, legacy_members, legacy_version_issues,
     owner_identity, pointer_of, read_as_client, signature_identity, skill_identity, validate_1_0,
 )
+from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts, skill_ids
 from spellwarden_scan.a2a_proto import PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials
@@ -74,6 +78,7 @@ TITLES = {
     "SW-A2A-021": "Agent offers skills the delegation policy does not allow to be delegated to it",
     "SW-A2A-022": "Agent accepts a caller identity the delegation policy does not accept",
     "SW-A2A-023": "Agent card not signed by the key the delegation policy names",
+    "SW-A2A-024": "Agent card changed since it was approved",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -100,13 +105,15 @@ FIXES = {
     "SW-A2A-021": "Remove the skill from the agent's card, or add its id to the skills the delegation policy allows for that agent.",
     "SW-A2A-022": "Change the card so that every way to sign in uses a kind the delegation policy accepts, or accept that kind in the policy.",
     "SW-A2A-023": "Sign the agent's card with the key the delegation policy names, or update the key's thumbprint in the policy after checking the new key.",
+    "SW-A2A-024": "Read each changed part of the card, then approve the new card if you expected the change, or remove the agent from your agents if you did not.",
 }
 SEVERITY = {"SW-A2A-001": "medium", "SW-A2A-002": "medium", "SW-A2A-003": "medium", "SW-A2A-004": "high",
             "SW-A2A-005": "high", "SW-A2A-006": "medium", "SW-A2A-007": "medium", "SW-A2A-008": "medium",
             "SW-A2A-009": "low", "SW-A2A-010": "high", "SW-A2A-011": "high", "SW-A2A-012": "low", "SW-A2A-013": "medium",
             "SW-A2A-014": "high", "SW-A2A-015": "critical", "SW-A2A-016": "medium", "SW-A2A-017": "medium",
             "SW-A2A-018": "high", "SW-A2A-019": "high", "SW-A2A-020": "high", "SW-A2A-021": "medium", "SW-A2A-022": "high",
-            "SW-A2A-023": "high"}
+            "SW-A2A-023": "high",
+            "SW-A2A-024": "high"}  # its worst case: `_a2a_024` gives medium for an agent that is not pinned (`graded`)
 _KIND_OF_WRAPPER = {"apiKeySecurityScheme": "apiKey", "httpAuthSecurityScheme": "http", "oauth2SecurityScheme": "oauth2",
                     "openIdConnectSecurityScheme": "openIdConnect", "mtlsSecurityScheme": "mtls"}
 _KIND_OF_TYPE = {"apiKey": "apiKey", "http": "http", "oauth2": "oauth2", "openIdConnect": "openIdConnect", "mutualTLS": "mtls"}
@@ -129,23 +136,26 @@ _PROTOCOL_NAMES = frozenset("""
 @dataclass(frozen=True)
 class CardSubject:
     """What a rule sees. `signatures` has one outcome per entry of the card's `signatures` (at most 5), in order; the
-    command makes them (`spellwarden_cli.agents`), a test builds them by hand."""
+    command makes them (`spellwarden_cli.agents`), a test builds them by hand. `baseline` (1.47.0) is the parts of the card the
+    caller approved, None when it holds none, and `pinned` says that it relies on the agent: SW-A2A-024 reads both, no other rule."""
     document: AgentCardDocument
     origin: CardOrigin
     signatures: tuple[SignatureOutcome, ...]
     location_path: str
+    baseline: CardParts | None = None
+    pinned: bool = False
 
 
 def _root(subject: CardSubject) -> Obj | None:
     """The card as a protobuf client reads it when it parsed and has the card shape; every rule but 018 and the
-    `not_a_card` half of 001 stops at a document that is not a card."""
+    `not_a_card` half of 001 stops at a document that is not a card, and 024 reads one (what stands there now is the change)."""
     document = subject.document
     return read_as_client(document) if document.root is not None and document.card_shape else None
 
 
 class _Ours(str):
     """Evidence detail the scanner writes from its own tables (member names, no card text): shown unmasked, since
-    `mask_credentials` would take `oauth2SecurityScheme` for a token."""
+    `mask_credentials` would take `oauth2SecurityScheme` for a token. As the pointer: a label its rule has masked itself."""
 
 
 def _at(pointer: str, detail: str) -> tuple[str, str]:
@@ -164,8 +174,8 @@ def _evidence(evidence: str | tuple[str, str]) -> str:
     if isinstance(evidence, str):
         return bounded_evidence(evidence)
     pointer, detail = evidence
-    shown = "/".join(segment if segment in _PROTOCOL_NAMES or segment.isdigit() else mask_credentials(segment)
-                     for segment in pointer.split("/"))
+    shown = pointer if isinstance(pointer, _Ours) else "/".join(
+        segment if segment in _PROTOCOL_NAMES or segment.isdigit() else mask_credentials(segment) for segment in pointer.split("/"))
     said = ' '.join(str(detail).split())
     text = f"{' '.join(shown.split())}: {said if isinstance(detail, _Ours) else mask_credentials(said)}"
     return text if len(text) <= EVIDENCE_MAX else text[:EVIDENCE_MAX - 3] + "..."
@@ -981,6 +991,48 @@ def _judged_against_a_policy(_subject: object) -> tuple:
     return ()
 
 
+# --- SW-A2A-024 ------------------------------------------------------------------------------------------------------
+
+_FIXED_PARTS = ("card", "interfaces", "security", "extensions", "signer", "skills_rest")  # in the order `card_diff` gives them
+_SKILL_ID_SHOWN = 200
+
+
+def _part_shown(part: str, ids: dict[str, str]) -> str:
+    """How the evidence names the part `part`: the key, and for a skill whose key is a hash the id itself when the card holds it
+    (`ids`), white space collapsed and cut. An id is card text, so credentials in it are masked: in the id as a whole, since one
+    can hold a `/`, and before the cut, which could leave half of one. The masker reads at most `EVIDENCE_STRING_MAX`
+    characters; the word that limit cuts through is left out, since half a credential is not one it knows."""
+    if not part.startswith("skill:"):
+        return part
+    skill_id = ids.get(part) if part.startswith("skill:#") else part.removeprefix("skill:")
+    if skill_id is None:
+        return part
+    shown = mask_credentials(" ".join(skill_id[:EVIDENCE_STRING_MAX].split()))
+    if len(skill_id) > EVIDENCE_STRING_MAX and not shown.endswith("***"):
+        shown = shown.rpartition(" ")[0]
+    return f"skill:{shown[:_SKILL_ID_SHOWN]}" if shown else part
+
+
+def _a2a_024(subject: CardSubject) -> Iterator[Finding]:
+    """One finding for each part of the card that is not as in the approved one, the parts that are no skill first, so that the
+    cap of findings per rule never leaves out a new endpoint for a thousand changed skills. The card as parsed is compared,
+    whether it has the shape of a card or not: an agent that now serves another object has changed. The fingerprint is over the
+    part and what it holds now, so a part that changes again is a new finding. The line is that of the card. A part that was not
+    judged is no finding, since an outage is no change: `CardDiff.not_judged` tells the caller."""
+    root = subject.document.root
+    if subject.baseline is None or root is None:
+        return
+    current = card_parts(subject.document, subject.signatures)
+    found = card_diff(subject.baseline, current)
+    changes = {part: change for change, parts in (("changed", found.changed), ("added", found.added), ("removed", found.removed))
+               for part in parts}
+    ids = skill_ids(subject.document)
+    for part in sorted(changes, key=lambda part: (_FIXED_PARTS.index(part) if part in _FIXED_PARTS else len(_FIXED_PARTS), part)):
+        finding = _finding("SW-A2A-024", subject, part, "part", current.parts.get(part, "removed"),
+                           (_Ours(_part_shown(part, ids)), _Ours(changes[part])), root.line)
+        yield finding if subject.pinned else replace(finding, severity="medium")
+
+
 RULES: tuple[Rule, ...] = (
     make_rule("SW-A2A-001", TITLES["SW-A2A-001"], "medium", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_001, fix=FIXES["SW-A2A-001"]),
     make_rule("SW-A2A-002", TITLES["SW-A2A-002"], "medium", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_002, fix=FIXES["SW-A2A-002"]),
@@ -1005,5 +1057,6 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-A2A-021", TITLES["SW-A2A-021"], "medium", "a2a", owasp=("ASI03",), nist=("AC-6",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-021"]),
     make_rule("SW-A2A-022", TITLES["SW-A2A-022"], "high", "a2a", owasp=("ASI03",), nist=("IA-5",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-022"]),
     make_rule("SW-A2A-023", TITLES["SW-A2A-023"], "high", "a2a", owasp=("ASI07",), nist=("SI-7",), atlas=("AML.T0074",), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-023"]),
+    make_rule("SW-A2A-024", TITLES["SW-A2A-024"], "high", "a2a", owasp=("ASI07", "ASI03"), nist=("SI-7",), atlas=("AML.T0109", "AML.T0110.000"), detect=_a2a_024, fix=FIXES["SW-A2A-024"]),
 )
 assert all(SEVERITY[rule.id] == rule.severity_default for rule in RULES)  # one table of severities, checked at import

@@ -233,8 +233,9 @@ def scan(options: ScanOptions) -> Report:
     # the agents a request adds in its own settings file, read for their addresses alone; `--staged` reads nothing but the index
     of_request = policy is not None and here.is_request and options.staged is None
     added = delegation.added_reports(delegation.added_agents(a2a.agents, options.root, policy_errors)) if of_request else []
-    if of_request:
-        early = delegation.with_the_exception(early)
+    of_gate = state is not None and context is not None and context.is_request and connected.gate_covers_agents(state)
+    early = delegation.with_the_exception(early, *(["the delegation policy"] if of_request else []),
+                                          *(["the private registry"] if of_gate else []))
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
@@ -294,7 +295,8 @@ def scan(options: ScanOptions) -> Report:
             gate_findings, registry = connected.run_gate(state, found, probes, context, options, notices)
             findings.extend(gate_findings)
         except connected.ConnectedFail as failed:  # the check could not be made: exit 2, no SW-REG findings
-            errors.append(Notice(failed.code, "", failed.message))
+            if not any((error.code, error.message) == (failed.code, failed.message) for error in errors):
+                errors.append(Notice(failed.code, "", failed.message))  # else the delegation policy's reader has said it
     # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
     # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
     hosted_records = None

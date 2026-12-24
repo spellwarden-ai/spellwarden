@@ -7,8 +7,11 @@ import json
 from collections.abc import Iterator
 
 import pytest
+from a2a_cards import card_bytes
+from a2a_rule_cases import CASES as A2A_CASES
 from conftest import FIXTURES, PROBE_FIXTURES, SKILL_FIXTURES, load_probe_fixture, load_skill_fixture
 
+from spellwarden_scan.a2a import parse_agent_card
 from spellwarden_scan.model import SEVERITY_RANK, Finding, ProbeResult, ToolInfo
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import AREAS, RuleSet
@@ -16,7 +19,7 @@ from spellwarden_scan.rules import a2a as a2a_rules
 from spellwarden_scan.rules import growth_skl_039, growth_skl_040, growth_skl_041, growth_skl_042
 from spellwarden_scan.rules import mcp as mcp_rules
 from spellwarden_scan.rules.graded import GRADED_SEVERITIES
-from spellwarden_scan.scan import scan_skill_package
+from spellwarden_scan.scan import evaluate_agent_card, scan_skill_package
 
 RULES = RuleSet.baseline()
 DEFAULT = {rule.id: rule.severity_default for area in AREAS for rule in RULES.by_area(area)}
@@ -27,9 +30,9 @@ def grade(finding: Finding) -> str:
     return finding.lowered_from or finding.severity
 
 
-def test_the_table_holds_the_eight_rules_with_ordered_tuples_that_hold_each_rules_default():
-    assert sorted(GRADED_SEVERITIES) == ["SW-CFG-009", "SW-DEP-001", "SW-MCP-001", "SW-MCP-011", "SW-MCP-012", "SW-SKL-002",
-                                         "SW-SKL-041", "SW-SKL-042"]
+def test_the_table_holds_the_graded_rules_with_ordered_tuples_that_hold_each_rules_default():
+    assert sorted(GRADED_SEVERITIES) == ["SW-A2A-024", "SW-CFG-009", "SW-DEP-001", "SW-MCP-001", "SW-MCP-011", "SW-MCP-012",
+                                         "SW-SKL-002", "SW-SKL-041", "SW-SKL-042"]
     for rule_id, grades in GRADED_SEVERITIES.items():
         assert rule_id in DEFAULT and len(grades) >= 2 and len(set(grades)) == len(grades), rule_id
         assert all(grade_ in SEVERITY_RANK for grade_ in grades), rule_id
@@ -49,12 +52,18 @@ def test_the_grades_the_rule_modules_hold_are_in_the_table():
     assert set(growth_skl_040.REASON_SEVERITY.values()) == {DEFAULT["SW-SKL-040"]}
     assert {mcp_rules._change_severity(change, pinned) for change in ("changed", "added", "removed") for pinned in (True, False)} \
         == set(GRADED_SEVERITIES["SW-MCP-012"])
-    # 1.47.0: a rule of the delegation pass has its severity in the module, whether it is among the baseline rules yet or not. Once
-    # it is, this set is empty and it is held to its registered severity like every other rule.
-    not_registered = set(a2a_rules.DELEGATION_RULE_IDS) - set(DEFAULT)
     for rule_id, severity in a2a_rules.SEVERITY.items():
-        assert rule_id not in GRADED_SEVERITIES, rule_id
-        assert rule_id in not_registered or DEFAULT[rule_id] == severity, rule_id
+        assert DEFAULT[rule_id] == severity and (rule_id not in GRADED_SEVERITIES or rule_id == "SW-A2A-024"), rule_id
+
+
+def test_a2a_024_gives_each_of_its_two_grades_and_no_other():
+    """1.47.0: high for an agent the caller calls `pinned`, else medium."""
+    case = A2A_CASES["SW-A2A-024"]["positive"]
+    document = parse_agent_card(case.path, card_bytes(case.card))
+    grades = [{grade(finding) for finding in evaluate_agent_card(document, RULES, origin=case.origin, signatures=case.signatures,
+                                                                location_path=case.path, baseline=case.baseline, pinned=pinned).findings}
+              for pinned in (False, True)]
+    assert grades == [{"medium"}, {"high"}] and grades[0] | grades[1] == set(GRADED_SEVERITIES["SW-A2A-024"])
 
 
 def _probe(*, complete: bool, tools: tuple[ToolInfo, ...]) -> ProbeResult:

@@ -132,7 +132,7 @@ def test_sarif_gives_a_remote_agent_a_logical_location_and_a_repository_card_a_p
     logical = by_item[".spellwarden/config.yml"]["locations"][0]["logicalLocations"]
     assert logical == [{"fullyQualifiedName": "a2a-agent:https://agent.example.com/", "kind": "resource"}]
     rules = {rule["id"]: rule for rule in document["runs"][0]["tool"]["driver"]["rules"]}
-    assert len([rule for rule in rules if rule.startswith("SW-A2A")]) == 23
+    assert len([rule for rule in rules if rule.startswith("SW-A2A")]) == 24
     assert rules["SW-A2A-015"]["properties"]["security-severity"] == "9.5" and "ASI03" in rules["SW-A2A-015"]["properties"]["tags"]
 
 

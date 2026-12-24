@@ -64,7 +64,7 @@ def test_the_new_text_has_no_dash_characters_and_no_exclamation_marks():
 
 def a2a_entry() -> str:
     """The section agent-to-agent calls came with: `Unreleased` until the release gives it its number."""
-    heading = "\n## 1.47.0 (" if "\n## 1.47.0 (" in CHANGELOG else "\n## Unreleased\n"
+    heading = "\n## 1.47.0 ("
     start = CHANGELOG.index(heading)
     return CHANGELOG[start:CHANGELOG.index("\n## ", start + len(heading))]
 

@@ -1,0 +1,99 @@
+{
+ "identities": [
+  {
+   "identity": "b91f31fb09f34c99dadd1c3dbc9752ccbba1ca16f3372a4a7579efca864d5547",
+   "listed": "https://agents.example.com",
+   "resolved": "https://agents.example.com/.well-known/agent-card.json"
+  },
+  {
+   "identity": "b91f31fb09f34c99dadd1c3dbc9752ccbba1ca16f3372a4a7579efca864d5547",
+   "listed": "https://agents.example.com/",
+   "resolved": "https://agents.example.com/.well-known/agent-card.json"
+  },
+  {
+   "identity": "b91f31fb09f34c99dadd1c3dbc9752ccbba1ca16f3372a4a7579efca864d5547",
+   "listed": "https://agents.example.com:443",
+   "resolved": "https://agents.example.com:443/.well-known/agent-card.json"
+  },
+  {
+   "identity": "b91f31fb09f34c99dadd1c3dbc9752ccbba1ca16f3372a4a7579efca864d5547",
+   "listed": "https://agents.example.com:443/",
+   "resolved": "https://agents.example.com:443/.well-known/agent-card.json"
+  },
+  {
+   "identity": "b91f31fb09f34c99dadd1c3dbc9752ccbba1ca16f3372a4a7579efca864d5547",
+   "listed": "HTTPS://AGENTS.Example.COM/",
+   "resolved": "HTTPS://AGENTS.Example.COM/.well-known/agent-card.json"
+  },
+  {
+   "identity": "b91f31fb09f34c99dadd1c3dbc9752ccbba1ca16f3372a4a7579efca864d5547",
+   "listed": "https://agents.example.com/?tenant=a#top",
+   "resolved": "https://agents.example.com/.well-known/agent-card.json"
+  },
+  {
+   "identity": "27e243b475565e677eaffcca6e7279619d93c40b9b338f82b5ae500c2de2b9af",
+   "listed": "https://agents.example.com/agents/billing/",
+   "resolved": "https://agents.example.com/agents/billing/.well-known/agent-card.json"
+  },
+  {
+   "identity": "27e243b475565e677eaffcca6e7279619d93c40b9b338f82b5ae500c2de2b9af",
+   "listed": "https://agents.example.com/agents/billing/?tenant=a#top",
+   "resolved": "https://agents.example.com/agents/billing/.well-known/agent-card.json"
+  },
+  {
+   "identity": "9b9fff053899d4873597c08dc65f2d26925e30cabd0e96524406eff57b60b73e",
+   "listed": "https://agents.example.com/agents/billing",
+   "resolved": "https://agents.example.com/agents/billing"
+  },
+  {
+   "identity": "9b9fff053899d4873597c08dc65f2d26925e30cabd0e96524406eff57b60b73e",
+   "listed": "https://agents.example.com:443/agents/billing",
+   "resolved": "https://agents.example.com:443/agents/billing"
+  },
+  {
+   "identity": "0a816d9fd918384c5557cd40e23b802d61d02c3ff6bf975ad650482bd6ba8ec5",
+   "listed": "https://agents.example.com/card.json?a=1&b=2",
+   "resolved": "https://agents.example.com/card.json?a=1&b=2"
+  },
+  {
+   "identity": "0a816d9fd918384c5557cd40e23b802d61d02c3ff6bf975ad650482bd6ba8ec5",
+   "listed": "https://agents.example.com/card.json?b=2&a=1",
+   "resolved": "https://agents.example.com/card.json?b=2&a=1"
+  },
+  {
+   "identity": "cfe868361e64d8c2347e7687b3791844ecedee7fb946fb70f1873e53725c56ab",
+   "listed": "https://agents.example.com/card.json?a=1&b=3",
+   "resolved": "https://agents.example.com/card.json?a=1&b=3"
+  },
+  {
+   "identity": "9b9ae270814c5d846c03afbea9bd184b240d7ef8e0490460ad532f749f28887b",
+   "listed": "https://agents.example.com/agents/b%69lling",
+   "resolved": "https://agents.example.com/agents/b%69lling"
+  },
+  {
+   "identity": "45dd22baad61a344c3ded684944e0cfccfae9a3b29e4d73f88aa5e975ba111b1",
+   "listed": "http://agents.example.com/",
+   "resolved": "http://agents.example.com/.well-known/agent-card.json"
+  },
+  {
+   "identity": "45dd22baad61a344c3ded684944e0cfccfae9a3b29e4d73f88aa5e975ba111b1",
+   "listed": "http://agents.example.com:80/",
+   "resolved": "http://agents.example.com:80/.well-known/agent-card.json"
+  },
+  {
+   "identity": "363b17ce31415cc7ee746d3adc4bb73e60b52d6afa552840bd6a6073978d90f6",
+   "listed": "https://[2001:db8::1]/",
+   "resolved": "https://[2001:db8::1]/.well-known/agent-card.json"
+  },
+  {
+   "identity": null,
+   "listed": "https://${AGENT_HOST}/",
+   "resolved": "https://${AGENT_HOST}/.well-known/agent-card.json"
+  },
+  {
+   "identity": null,
+   "listed": "https://agents.example.com:99999/",
+   "resolved": "https://agents.example.com:99999/.well-known/agent-card.json"
+  }
+ ]
+}

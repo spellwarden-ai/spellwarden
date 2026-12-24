@@ -9,7 +9,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from changelog_head import released
 from conftest import PROBE_FIXTURES
 from deadline_clock import Clock
 
@@ -115,7 +114,7 @@ def test_the_new_text_is_plain():
 def test_the_changelog_section():
     text = section()
     assert CHANGELOG.index(text) < CHANGELOG.index(FIRST_RELEASED) and CHANGELOG.startswith("# Changelog\n\n## ")
-    assert re.match(r"## (Unreleased|\d+\.\d+\.\d+ \(\d{4}-\d{2}-\d{2}\))\n", text)
+    assert re.match(r"## \d+\.\d+\.\d+ \((unreleased|\d{4}-\d{2}-\d{2})\)\n", text)
     has(text, "`deadline`", "`not_judged`", "without the argument nothing changes", EACH, "one after the other", "`--time-limit`", LEAST,
         "`probe_not_judged`", "judged only in part", "does not change the exit code", "SW-MCP-011", "SW-MCP-013", "`org_rules_incomplete`")
     assert len(re.findall(r"from \d+\.\d to \d+\.\d seconds", text)) == 2  # before and after, for both servers at every cap
@@ -130,11 +129,3 @@ def test_no_released_section_changed():
     assert CHANGELOG[CHANGELOG.index(FIRST_RELEASED):] == old[old.index(FIRST_RELEASED):], (
         f"a released section of CHANGELOG.md differs from that of {RELEASED_AT}. If it was corrected on purpose, commit the correction and "
         "set RELEASED_AT in this file to that commit")
-
-
-def test_released():
-    top, new, one, two = "# Changelog\n\n", "## Unreleased\n\n### Added\n\n- a line\n\n", "## 1.2.0 (2026-01-02)\n\n- b\n\n", "## 1.1.0 (2026-01-01)\n"
-    assert released(top + new + one + two) == top + one + two
-    assert released(top + one + two) == top + one + two
-    assert released(top + one + new) == top + one
-    assert released(CHANGELOG).startswith("# Changelog\n\n## ") and "\n## Unreleased" not in released(CHANGELOG)

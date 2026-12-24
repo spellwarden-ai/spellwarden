@@ -265,6 +265,40 @@ def test_agent_identity_is_the_server_identity_of_the_resolved_address():
     assert agent_identity("https://${HOST}/") is None
 
 
+# The rows of `agent_identity.json` by the address whose SHA-256 their identity is, written out by hand: the hashes of the file
+# come from the function under test, these do not. None: no identity.
+_AGENTS = "https://agents.example.com"
+AGENTS_BY_ADDRESS = {
+    f"{_AGENTS}/.well-known/agent-card.json": [
+        _AGENTS, f"{_AGENTS}/", f"{_AGENTS}:443", f"{_AGENTS}:443/", "HTTPS://AGENTS.Example.COM/", f"{_AGENTS}/?tenant=a#top"],
+    f"{_AGENTS}/agents/billing/.well-known/agent-card.json": [
+        f"{_AGENTS}/agents/billing/", f"{_AGENTS}/agents/billing/?tenant=a#top"],
+    f"{_AGENTS}/agents/billing": [f"{_AGENTS}/agents/billing", f"{_AGENTS}:443/agents/billing"],
+    f"{_AGENTS}/card.json?a=1&b=2": [f"{_AGENTS}/card.json?a=1&b=2", f"{_AGENTS}/card.json?b=2&a=1"],
+    f"{_AGENTS}/card.json?a=1&b=3": [f"{_AGENTS}/card.json?a=1&b=3"],
+    f"{_AGENTS}/agents/b%69lling": [f"{_AGENTS}/agents/b%69lling"],
+    "http://agents.example.com/.well-known/agent-card.json": ["http://agents.example.com/", "http://agents.example.com:80/"],
+    "https://[2001:db8::1]/.well-known/agent-card.json": ["https://[2001:db8::1]/"],
+    None: ["https://${AGENT_HOST}/", f"{_AGENTS}:99999/"],
+}
+
+
+def test_the_agent_identity_vectors():
+    import hashlib
+
+    text = (VECTORS / "agent_identity.json").read_text(encoding="utf-8")
+    vectors = json.loads(text)
+    assert text == json.dumps(vectors, indent=1, sort_keys=True) + "\n"  # another repository keeps a byte-equal copy
+    assert list(vectors) == ["identities"]
+    for row in vectors["identities"]:
+        assert sorted(row) == ["identity", "listed", "resolved"], row
+        assert resolved_card_url(row["listed"]) == row["resolved"], row
+        assert agent_identity(row["listed"]) == row["identity"], row
+    expected = {listed: None if address is None else hashlib.sha256(address.encode()).hexdigest()
+                for address, group in AGENTS_BY_ADDRESS.items() for listed in group}
+    assert [(row["listed"], row["identity"]) for row in vectors["identities"]] == list(expected.items())
+
+
 def test_canonical_repo_url_is_one_for_the_github_and_url_forms():
     assert (canonical_repo_url(github_src("Acme/Tools")) == canonical_repo_url(url_src("https://GitHub.com/acme/tools.git"))
             == canonical_repo_url(url_src("https://github.com/acme/tools/")) == "https://github.com/acme/tools")

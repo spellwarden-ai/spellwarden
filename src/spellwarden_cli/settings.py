@@ -251,9 +251,35 @@ def _may_name_a_policy(read: Callable[[str, int], bytes]) -> bool:
     return re.search(rb"policy[\"']?\s*:", data.replace(b"\0", b"")) is not None  # without the zeros of UTF-16
 
 
+# The address a refused entry of `a2a.agents` is quoted as in a message: a Python string literal
+_QUOTED = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_QUOTED_AGENT = re.compile(rf"(`a2a\.agents`: ){_QUOTED}")
+# What a refusal quotes of an address in another place of the file: a value or a key in quotes, or a YAML tag, which has none.
+_QUOTED_VALUE = re.compile(_QUOTED)
+_TAG = re.compile(r"(refused \(tag\): )\S.*", re.DOTALL)
+_ADDRESS = re.compile(r"://|[@?]")
+
+
 def request_a2a(root: str) -> dict:
     """The `a2a` mapping alone of the working tree's own `.spellwarden/config.yml`, as `_validate_a2a` returns it; `{}` when the
-    file or the mapping is absent. Raises `SettingsError` (`settings_invalid`, naming "the request's .spellwarden/config.yml")."""
+    file or the mapping is absent. Raises `SettingsError` (`settings_invalid`, naming "the request's .spellwarden/config.yml").
+
+    The words of the refusal are the reader's own but for an address, which reads `an address`: the error is uploaded with a
+    connected report, and what is quoted is the entry as written, cut, so its user name, password and query could be in it. The
+    whole quote goes: a cut address no longer tells its user name from its host. An address in the wrong place of the file
+    (`a2a.cards`, a key, a tag) goes the same way: any quote that holds `://`, `@` or `?`. The name of the file stands apart: the
+    apostrophe in it opens no quote."""
+    try:
+        return _request_a2a(root)
+    except SettingsError as error:
+        name, _, said = str(error).partition(": ")
+    said = _QUOTED_AGENT.sub(r"\1an address", said, count=1)
+    said = _QUOTED_VALUE.sub(lambda quote: "an address" if _ADDRESS.search(quote[0]) else quote[0], said)
+    said = _TAG.sub(lambda tag: tag[1] + "an address" if _ADDRESS.search(tag[0]) else tag[0], said)
+    raise SettingsError(f"{name}: {said}")
+
+
+def _request_a2a(root: str) -> dict:
     name = f"the request's {CONFIG_PATH}"
     try:
         document, _ = _read(root, None, None, shown=name)
@@ -468,7 +494,8 @@ def _contained(name: str, key: str, relative: str) -> str:
         raise SettingsError(f"{name}: `a2a.{key}`: {relative!r} is not a path inside the scan root ({exc})") from exc
 
 
-def _check_agent_url(url: str, name: str) -> None:
+def agent_url_problem(url: str) -> str | None:
+    """Why `a2a.agents` refuses this address, in words that quote nothing of it; None for one it accepts."""
     problem = None
     if len(url) > A2A_AGENT_URL_MAX:
         problem = f"is longer than {A2A_AGENT_URL_MAX} characters"
@@ -489,6 +516,11 @@ def _check_agent_url(url: str, name: str) -> None:
             problem = "holds a fragment"
         elif port == 0:
             problem = "has port 0"
+    return problem
+
+
+def _check_agent_url(url: str, name: str) -> None:
+    problem = agent_url_problem(url)
     if problem is not None:
         raise SettingsError(f"{name}: `a2a.agents`: {url[:80]!r} {problem}")
 
@@ -509,5 +541,6 @@ def _validate_connected(mapping: object, name: str) -> None:
 
 
 __all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2A_POLICY_MAX", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE",
-           "FAIL_ON", "Connected", "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "request_a2a",
+           "FAIL_ON", "Connected", "Flags", "Settings", "SettingsError", "agent_url_problem", "env_bool", "glob_match",
+           "load_settings", "request_a2a",
            "reviewed_setting"]

@@ -54,7 +54,8 @@ def paragraph(start: str, text: str = README) -> str:
 
 
 def unreleased() -> str:
-    return CHANGELOG[CHANGELOG.index("## Unreleased\n"):CHANGELOG.index("## 1.46.0 (2026-12-23)\n")]
+    """The entry of 1.47.0."""
+    return CHANGELOG[CHANGELOG.index("## 1.47.0 ("):CHANGELOG.index("## 1.46.0 (2026-12-23)\n")]
 
 
 def example() -> dict:
@@ -270,7 +271,7 @@ def test_the_baseline_text_and_the_command_summary_name_the_four_rules():
 
 
 def test_the_compatibility_section_names_what_is_new():
-    text = paragraph("Since 1.47.0 ", section("### Schemas and compatibility"))
+    text = paragraph("Since 1.47.0 a run with a delegation policy", section("### Schemas and compatibility"))
     for needle in ("`delegation`", "`key_thumbprint`", "`connected.policy`", "`from_request`", *(f"`{code}`" for code in NOTICES),
                    *(f"`{rule_id}`" for rule_id in ("SW-A2A-020", "SW-A2A-023")), "`a2a.policy`", "schema 2"):
         assert needle in text, needle
@@ -290,6 +291,6 @@ def test_the_new_text_has_no_dash_character_and_no_exclamation_mark():
     texts = [re.sub(r"<!--.*?-->", "", DELEGATION), unreleased(), kong_export()]
     texts += [paragraph(start) for start in ("Since 1.47.0 the key `policy` of the `a2a` mapping", "Since 1.47.0 the delegation policy file",
                                              "Since 1.47.0 a pack can hold a delegation policy")]
-    texts.append(paragraph("Since 1.47.0 ", section("### Schemas and compatibility")))
+    texts.append(paragraph("Since 1.47.0 a run with a delegation policy", section("### Schemas and compatibility")))
     for text in texts:
         assert not re.search("[\u2013\u2014!]", text), text[:80]

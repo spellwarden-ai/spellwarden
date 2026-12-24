@@ -227,7 +227,7 @@ def _agents(report: Report) -> list[str]:
                      f"{signature}{delegation}{unsigned}{steps}</li>")
     parts.append("</ul>")
     if agent_view.remote_note_applies(report):
-        parts.append(f"<p>{_e(agent_view.REMOTE_NOTE)}</p>")
+        parts.append(f"<p>{_e(agent_view.remote_note(report))}</p>")
     if agent_view.added_note_applies(report):  # 1.47.0
         parts.append(f"<p>{_e(agent_view.ADDED_NOTE)}</p>")
     return parts

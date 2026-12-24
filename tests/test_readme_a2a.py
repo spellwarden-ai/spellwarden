@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 
 from spellwarden_cli.report import NOTICE_CODES
-from spellwarden_scan import RuleSet
 from spellwarden_scan.rules.a2a import DELEGATION_VALUES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,19 +55,43 @@ def test_the_section_says_what_the_spec_requires():
         assert rule_id in text, rule_id
 
 
-def test_the_section_counts_the_rules_and_says_which_of_them_need_a_delegation_policy():
-    assert len(RuleSet.baseline().by_area("a2a")) == 23
-    assert "The twenty-three `SW-A2A` rules are in the table above" in section()
-    assert ("`SW-A2A-020` to `SW-A2A-023` run only with a delegation policy (see [Delegation rules](#delegation-rules))."
-            in section())
-
-
 def test_the_section_gives_each_notice_and_each_value_of_a_delegation_policy_a_line_of_its_own():
     assert A2A_NOTICES == [*OF_1_3_0, *OF_A_POLICY]
     lines = section().splitlines()
     for name in (*OF_A_POLICY, *DELEGATION_VALUES):
         assert len([line for line in lines if line.startswith(f"- `{name}`: ")]) == 1, name
     assert "`key_thumbprint`" in section()
+
+
+def test_the_remote_agents_paragraph_says_that_the_registry_gates_finding_counts():
+    text = section()
+    remote = text[text.index("**Remote agents.**"):].split("\n\n", 1)[0]
+    assert "Findings on a remote agent's card do not fail a pull or merge request" in remote
+    assert "`SW-REG-004` of connected mode is not such a finding" in remote and "it counts on a request too" in remote
+
+
+def test_the_section_gives_no_number_of_rules_and_says_which_of_them_need_a_delegation_policy():
+    assert "The `SW-A2A` rules are in the table above" in section()
+    assert not re.search(r"nineteen|twenty", section())
+    assert "`SW-A2A-020` to `SW-A2A-023` run only with a delegation policy (see [Delegation rules](#delegation-rules))." in section()
+
+
+def test_the_package_section_says_how_a_card_is_compared_with_an_approved_one():
+    from spellwarden_scan import a2a_cardhash
+    from spellwarden_scan.a2a import CAPS
+
+    tools = README[README.index("### Tool lists and SW-MCP-012\n"):README.index("\n## Curation score")]
+    text = tools[tools.index("\n\nSince 1.47.0 `spellwarden_scan.a2a_cardhash`"):]
+    assert not re.search("[–—!]", text)
+    for name in ("card_parts", "card_diff", "CardParts"):
+        assert name in a2a_cardhash.__all__ and f"`{name}" in text, name
+    for part in a2a_cardhash.PART_KINDS:
+        assert f"`{part}`" in text or f"`{part}:<id>`" in text, part
+    for needle in ("`skills_rest`", f"the {CAPS['skills']}th", "are no change", "left out, neither changed nor unchanged", "without its `signatures`",
+                   "`not_judged` names it", "`(\"signer\",)`", "It raises nothing for a part in `not_judged`",
+                   "`spellwarden-card-v1`", "`evaluate_agent_card(..., baseline=parts, pinned=False)`", "SW-A2A-024",
+                   "never raises it"):
+        assert needle in text, needle
 
 
 def test_the_ping_section_says_six_fields_and_the_one_yes_or_no_fact():

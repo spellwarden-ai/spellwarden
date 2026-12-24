@@ -139,11 +139,13 @@
                                   "registry_name": {"type": ["string", "null"], "description": "The organisation's private registry; null when its plan has none."},
                                   "gate": {"type": "object",
                                            "properties": {"enabled": {"type": "boolean"}, "scope": {"enum": ["changed", "all"]},
-                                                          "stdio": {"type": "boolean"}, "plugins": {"type": "boolean"}}}}},
+                                                          "stdio": {"type": "boolean"}, "plugins": {"type": "boolean"},
+                                                          "agents": {"type": "boolean", "description": "Scanner 1.47.0: true when the gate covers the A2A agents of a2a.agents; absent when it does not."}}}}},
         "registry": {"oneOf": [{"type": "null"}, {
           "type": "object",
           "properties": {"gate": {"type": "boolean"}, "scope": {"type": "string"}, "scope_applied": {"type": "string"},
                          "stdio": {"type": "boolean"}, "plugins": {"type": "boolean"},
+                         "agents": {"type": "boolean", "description": "Scanner 1.47.0: true when the gate covers the A2A agents of a2a.agents, which are items of the kind agent; absent when it does not."},
                          "checked": {"type": "integer", "minimum": 0}, "not_admitted": {"type": "integer", "minimum": 0},
                          "unidentified": {"type": "integer", "minimum": 0}, "out_of_scope": {"type": "integer", "minimum": 0},
                          "items": {"type": "array", "items": {
@@ -151,7 +153,7 @@
                            "properties": {"kind": {"type": "string"}, "path": {"type": "string"}, "name": {"type": "string"},
                                           "identity": {"type": ["string", "null"]}, "reason": {"type": "string"},
                                           "in_scope": {"type": "boolean"}, "admitted": {"type": ["boolean", "null"]},
-                                          "not_admitted_reason": {"const": "unreachable", "description": "Scanner 1.40.0: a server the registry does not admit because Spellwarden's latest scan could not reach it."},
+                                          "not_admitted_reason": {"const": "unreachable", "description": "Scanner 1.40.0: a server the registry does not admit because Spellwarden's latest scan could not reach it. Since 1.47.0 an agent can carry it too."},
                                           "request_url": {"type": ["string", "null"]}}}}}}]},
         "upload": {"oneOf": [{"type": "null"}, {
           "type": "object", "required": ["status"],

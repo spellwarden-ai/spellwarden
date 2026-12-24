@@ -67,7 +67,7 @@ def test_the_frameworks_list_every_identifier_a_rule_may_use():
 
 
 def test_every_rule_has_atlas_ids_or_a_no_technique_entry_never_both_never_neither():
-    assert len(RULES) == 79
+    assert len(RULES) == 81
     without = {rule.id for rule in RULES if not rule.atlas}
     assert without == set(frameworks.NO_ATLAS)
     assert all(frameworks.NO_ATLAS[rule_id].strip() for rule_id in without)
@@ -109,7 +109,7 @@ def test_the_ast_column_is_the_mapping_the_landing_page_published():
         "AST04": {"SW-SKL-015", "SW-SKL-031"},
         "AST05": {"SW-SKL-001", "SW-SKL-002", "SW-SKL-019"},
         "AST07": {"SW-SKL-009", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009"},
-        "AST09": {"SW-REG-001", "SW-REG-002", "SW-REG-003"},
+        "AST09": {"SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004"},  # 1.47.0: the gate rule for A2A agents
     }
 
 

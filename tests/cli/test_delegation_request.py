@@ -104,7 +104,7 @@ def test_a_request_that_adds_an_agent_outside_the_policy_fails(run_cli, make_rep
 def test_the_notice_about_the_settings_names_what_is_read_from_the_request(run_cli, make_repo, tmp_path):
     repo, base = two_commits(make_repo, tmp_path, BASE, {CONFIG: settings_of(BILLING, OTHER)})
     _code, report = scan(run_cli, repo, on_request(tmp_path, base))
-    assert notice(report, "settings_from_base")["message"].endswith(f"once it is merged. {delegation.REQUEST_AGENTS_READ}")
+    assert notice(report, "settings_from_base")["message"].endswith(f"once it is merged. {delegation.REQUEST_AGENTS_READ.format('the delegation policy')}")
 
 
 def test_without_a_policy_the_notice_about_the_settings_is_the_one_of_1_46_0(run_cli, make_repo, tmp_path):

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from spellwarden_scan import (SEVERITY_RANK, A2aScanResult, Finding, McpScanResult, Rule, RuleSet, in_tests_or_fixtures,
                               toolhash)
 from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
+from spellwarden_scan.gate import GATE_RULE_IDS
 from spellwarden_scan.model import LintNote, Location
 from spellwarden_scan.testfiles import under_test_directory
 
@@ -115,7 +116,7 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "archive_not_read", "attestation_not_available", "attestations_not_saved",
                 # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
                 "nested_repository",
-                # 1.47.0: a probed server that was judged only in part, because the time for it was over (`probing.judging_notices`)
+                # 1.47.0: a probed server judged only in part, because the time for it was over (`probing.judging_notices`)
                 "probe_not_judged",
                 # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or
                 # is not used, and the policy says this repository builds an agent of which it holds no card
@@ -291,7 +292,8 @@ class AgentReport:
     """One A2A agent (O4 spec 6.9): a card of the repository (`item` `a2a-card:<path>`) or a remote agent (`a2a-agent:<URL>`).
     `status` is `checked` (a card was read and judged, `result` set), `skipped` (`skip_reason`) or `failed` (`fail_reason`);
     `fetch` is `{"requested_url", "final_url", "http_status"}` for a remote agent. `counts_toward_exit` is false only for a
-    remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16)."""
+    remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16), save those of
+    the registry gate (1.47.0), which fail it for any agent."""
     item: str
     source: str
     path_form: str
@@ -454,7 +456,9 @@ class Report:
         if self.fail_on != "never":
             limit = SEVERITY_RANK[self.fail_on]
             exempt = self.exempt_items()
-            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):
+            # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer
+            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()
+                   if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):
                 return 1
         if self.lock.status in ("stale", "absent"):
             return 3

@@ -22,7 +22,7 @@ MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-CFG-0
 ADVISORY_PREFIX = "SW-ADV-"  # 1.37.0: content a published advisory lists, accepted for as long as a malicious indicator
 MAX_SPAN_DAYS = 365
 MALICIOUS_SPAN_DAYS = 30
-REG_SPAN_DAYS = 90  # O3 spec 6.6: a third cap, for the registry gate's rules (SW-REG-001 to SW-REG-003)
+REG_SPAN_DAYS = 90  # O3 spec 6.6: a third cap, for the registry gate's rules (SW-REG-001 to SW-REG-004)
 REG_PREFIX = "SW-REG-"
 # Rules whose findings only a connected run produces (the registry gate, the organisation's rules) or, 1.47.0, that need the
 # CI identity (`DELEGATION_RULE_IDS`: a delegation policy may hang on which repository this is, or come from the organisation):

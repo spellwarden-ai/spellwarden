@@ -23,6 +23,7 @@ from test_delegation_request import OTHER, calls_refused, said_of
 from test_delegation_run import BILLING, ENDPOINT, NOT_LISTED, NOT_NAMED, POLICY, a_call, policy_of, settings_of
 from test_rules_a2a_delegation import policy_agent
 
+from spellwarden_cli.delegation import REQUEST_AGENTS_READ
 from spellwarden_cli.settings import A2A_POLICY_MAX
 from spellwarden_scan.packs import ENFORCEMENT_IDS, make_pack_document
 
@@ -34,9 +35,9 @@ NEEDS_SCANNER = [{"id": "delegation", "why": "needs_scanner", "version": "1.47.0
 
 # --- builders ---------------------------------------------------------------------------------------------------------
 
-def served(*policy_agents: dict) -> dict:
+def served(*policy_agents: dict, gate: dict | None = None) -> dict:
     """The answer to the policy request of an organisation whose pack holds a delegation policy with these agents."""
-    return policy_answer(document=make_pack_document(
+    return policy_answer(gate=gate, document=make_pack_document(
         pack_id="a" * 32, name="Organisation rules", version="2.0", description="", rules=dict.fromkeys(ENFORCEMENT_IDS, True),
         org_rules=[], delegation=json.loads(policy_of(*policy_agents))))
 
@@ -184,6 +185,24 @@ def test_a_request_is_judged_by_the_organisations_policy_and_fails_for_what_it_a
     code, report = scan(run_cli, repo, on_merge_request(base))
     assert code == 1 and calls_refused(report) == [a_call(BILLING, NOT_LISTED), a_call(OTHER, NOT_LISTED)]
     assert said_of(report) == {BILLING: ("not_allowed", "probe_off", False), OTHER: ("not_allowed", "from_request", True)}
+
+
+def test_the_policy_and_the_registry_read_the_requests_file_and_say_so_once(run_cli, make_repo, tmp_path, api_double):
+    """Both judge the agents of the request's own file. One notice names both, and a file neither can read is one error, without
+    the address: it is uploaded."""
+    fake, _ = api_double
+    both = served(policy_agent(), gate={"agents": True})
+    serve(fake, both)
+    repo, base = two_commits(make_repo, tmp_path, {CONFIG: settings_of(policy=None)}, {"README.md": "something else\n"})
+    _code, report = scan(run_cli, repo, on_merge_request(base))
+    [said] = [entry["message"] for entry in report["notices"] if entry["code"] == "settings_from_base"]
+    assert said.endswith(REQUEST_AGENTS_READ.format("the delegation policy and the private registry"))
+    serve(fake, both)
+    commit(repo, {CONFIG: settings_of("https://deploy:hunter2@agent.example.com/", policy=None)})
+    code, report = scan(run_cli, repo, on_merge_request(base))
+    [error] = report["errors"]
+    assert code == 2 and error["code"] == "settings_invalid" and "`a2a.agents`: an address holds userinfo" in error["message"]
+    assert "hunter2" not in json.dumps(report)
 
 
 def on_pull_request_without_a_base(tmp_path: Path) -> dict[str, str]:

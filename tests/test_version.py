@@ -75,7 +75,7 @@ def test_the_versions():
     assert __version__ == "1.46.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
     assert RULES_VERSION == "2026.12.23"
-    assert len(RuleSet.baseline()) == 79  # 1.37.0 adds SW-ADV-001, 1.47.0 SW-A2A-020 to SW-A2A-023
+    assert len(RuleSet.baseline()) == 81  # 1.37.0 adds SW-ADV-001, 1.47.0 SW-A2A-020 to SW-A2A-024 and SW-REG-004
 
 
 def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_numeric_order():

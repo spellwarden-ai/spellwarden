@@ -39,8 +39,8 @@ BATCH_1_31_0 = frozenset({"SW-DEP-001", "SW-DEP-002"})  # engine 1.31.0: judged 
 BATCH_1_33_0 = frozenset({"SW-SKL-041", "SW-SKL-042"})  # engine 1.33.0 (skill recall spec 10.3, owner decision D49)
 BATCH_1_34_0 = frozenset({"SW-SKL-039", "SW-SKL-040"})  # engine 1.34.0 (text reading model spec 4 and 5)
 BATCH_1_37_0 = frozenset({"SW-ADV-001"})  # engine 1.37.0: judged from the advisories, never from a fixture
-# engine 1.47.0: judged against a delegation policy, which no fixture of 1.8.0 has (tests/test_rules_a2a_delegation.py)
-BATCH_1_47_0 = frozenset({"SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023"})
+# 1.47.0: judged against a delegation policy (tests/test_rules_a2a_delegation.py) or an approved card, or raised by the registry gate
+BATCH_1_47_0 = frozenset({"SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004"})
 NEW_IDS = (frozenset(rule.id for rule in BASELINE) - RULES_OF_1_7_1 - ADDED_AFTER_1_8_0 - BATCH_1_25_0 - BATCH_1_31_0
            - BATCH_1_33_0 - BATCH_1_34_0 - BATCH_1_37_0 - BATCH_1_47_0)
 CHECKED_IDS = NEW_IDS | BATCH_1_25_0 | BATCH_1_31_0

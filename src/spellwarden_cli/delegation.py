@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from spellwarden_cli.ci import CiContext
     from spellwarden_cli.connected import ConnectedState
 
-REQUEST_AGENTS_READ = "Only the agents it adds to a2a.agents are read from the request, to judge them by the delegation policy."
+REQUEST_AGENTS_READ = "Only the agents in its a2a.agents are read from the request, to judge them by {}."
 
 
 def policy_in_force(a2a: A2a, state: ConnectedState | None, notices: list[Notice],
@@ -83,10 +83,12 @@ def added_agents(base: Sequence[str], root: str, errors: list[Notice]) -> tuple[
     return tuple(added)
 
 
-def with_the_exception(notices: Sequence[Notice]) -> list[Notice]:
-    """The notices of a request judged by a policy: the one that says the settings file is never read from the request names what
-    is read from it all the same."""
-    return [replace(notice, message=f"{notice.message} {REQUEST_AGENTS_READ}")
+def with_the_exception(notices: Sequence[Notice], *judges: str) -> list[Notice]:
+    """The notices of a request whose own agents are judged by `judges` (the delegation policy, the private registry): the one
+    that says the settings file is never read from the request names what is read from it all the same."""
+    if not judges:
+        return list(notices)
+    return [replace(notice, message=f"{notice.message} {REQUEST_AGENTS_READ.format(' and '.join(judges))}")
             if notice.code == "settings_from_base" and CONFIG_PATH in notice.message else notice for notice in notices]
 
 

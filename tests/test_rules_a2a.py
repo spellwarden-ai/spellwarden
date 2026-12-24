@@ -51,9 +51,9 @@ def signed(card: dict | None = None, count: int = 1) -> dict:
     return card
 
 
-def test_the_baseline_holds_the_twenty_three_a2a_rules_with_the_spec_tags():
+def test_the_baseline_holds_the_a2a_rules_with_their_tags():
     table = {rule.id: (rule.severity_default, rule.owasp_agentic + rule.owasp_mcp, rule.nist) for rule in RULES.by_area("a2a")}
-    assert list(table) == [f"SW-A2A-{n:03d}" for n in range(1, 24)]
+    assert list(table) == [f"SW-A2A-{n:03d}" for n in range(1, 25)]
     assert table == {
         "SW-A2A-001": ("medium", ("ASI07",), ("SI-10",)), "SW-A2A-002": ("medium", ("ASI07",), ("SI-10",)),
         "SW-A2A-003": ("medium", ("ASI07",), ("SI-10",)), "SW-A2A-004": ("high", ("ASI07",), ("SC-8",)),
@@ -69,16 +69,17 @@ def test_the_baseline_holds_the_twenty_three_a2a_rules_with_the_spec_tags():
         "SW-A2A-021": ("medium", ("ASI03",), ("AC-6",)),
         "SW-A2A-022": ("high", ("ASI03",), ("IA-5",)),
         "SW-A2A-023": ("high", ("ASI07",), ("SI-7",)),
+        "SW-A2A-024": ("high", ("ASI07", "ASI03"), ("SI-7",)),
     }
     assert not [rule for rule in RULES.by_area("a2a") if rule.targets or rule.malicious_indicator]
-    assert len(RULES) == 79 and [rule.id for rule in RULES][:23] == list(table)  # `SW-A2A` sorts before `SW-ADV`
+    assert len(RULES) == 81 and [rule.id for rule in RULES][:24] == list(table)  # `SW-A2A` sorts before `SW-ADV`
 
 
 def test_a_card_alone_never_raises_a_delegation_rule():
     """The four rules judge against a policy, which a card does not hold: over a card their registered detectors find nothing."""
     assert set(DELEGATION_RULE_IDS) <= {rule.id for rule in RULES.by_area("a2a")}
     cards = [case for sides in CASES.values() for case in sides.values() if isinstance(case, Case)]
-    assert len(cards) == 38
+    assert len(cards) == 40
     for case in cards:
         content = case.card if isinstance(case.card, bytes) else card_bytes(case.card)
         result = evaluate_agent_card(parse_agent_card(case.path, content), RULES, origin=case.origin, signatures=case.signatures,
