@@ -27,7 +27,7 @@ from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import advisories, dependencies, details, discover, files
+from spellwarden_cli import advisories, delegation, dependencies, details, discover, files
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -225,12 +225,22 @@ def scan(options: ScanOptions) -> Report:
                else files.list_files(options.root, options.settings, env=options.env, worktrees=options.worktrees,
                                      given=options.given))
     a2a = options.settings.a2a
-    found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
+    # 1.47.0: the delegation policy of the run, decided before any agent is read: only a run that has one keeps the parsed cards
+    policy_notices: list[Notice] = []
+    policy_errors: list[Notice] = []
+    policy = delegation.policy_in_force(a2a, state, policy_notices, policy_errors)
+    here = context if context is not None or policy is None else ci.detect(options.env)  # the run as the pass knows it
+    # the agents a request adds in its own settings file, read for their addresses alone; `--staged` reads nothing but the index
+    of_request = policy is not None and here.is_request and options.staged is None
+    added = delegation.added_reports(delegation.added_agents(a2a.agents, options.root, policy_errors)) if of_request else []
+    if of_request:
+        early = delegation.with_the_exception(early)
+    found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
                               lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
-    notices: list[Notice] = [*fileset.notices, *found.notices, *early]
-    errors: list[Notice] = [*fileset.errors, *found.errors]
+    notices: list[Notice] = [*fileset.notices, *found.notices, *early, *policy_notices]
+    errors: list[Notice] = [*fileset.errors, *found.errors, *policy_errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
     if saving:  # 1.45.0: as soon as the folders are known, connected or not, and before anything but the policy is asked for
         misplaced = _inside_content(options, found)
@@ -255,7 +265,8 @@ def scan(options: ScanOptions) -> Report:
                                reviewed=options.settings.reviewed, content_limited=content_limited,
                                package_sources=options.settings.package_sources)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
-    probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote, deadline=deadline)
+    probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote, deadline=deadline,
+                        keep_cards=policy is not None)
     for probe in probes:
         if probe.result is not None and probe.result.org_rules_incomplete:
             errors.append(connected.org_rules_incomplete_error(probe.result.org_rules_incomplete, probe.item))
@@ -267,10 +278,16 @@ def scan(options: ScanOptions) -> Report:
                 passed = probing.limit_passed(probe)
                 errors.append(connected.org_rules_not_judged_error(stopped, probe.item, passed))
     agent_reports, agent_findings = agents_module.repository_reports(found, rules, a2a, notices, errors, fetched=remote.fetched,
-                                                                     trust=remote.trust)
+                                                                     trust=remote.trust, keep_cards=policy is not None)
     agent_reports.extend(remote.reports)
     errors.extend(agents_module.signature_check_errors(agent_reports))  # 1.34.0 (spec 11): unchecked signatures, exit 2
     findings.extend(agent_findings)
+    if policy is not None:  # 1.47.0: SW-A2A-020 to 023, before the baseline, which may accept them
+        remote.reports.clear()  # `agent_reports` has them; a second list would hold their parsed cards past the pass
+        agent_reports, policy_findings = delegation.judge([*agent_reports, *added], policy,
+                                                          delegation.repository_identity(state, here),
+                                                          settings_location(options, here), notices)
+        findings.extend(policy_findings)
     registry = None
     if state is not None and context is not None:
         try:  # O3 spec 6.6: the SW-REG findings join the others before the baseline, which may accept them
@@ -816,7 +833,8 @@ def settings_location(options: ScanOptions, context: CiContext) -> str:
 
 def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
                org_budget: Callable[[], OrgRuleBudget] | None = None, *,
-               remote: agents_module.RemotePhase | None = None, deadline: Deadline | None = None) -> list[ProbeReport]:
+               remote: agents_module.RemotePhase | None = None, deadline: Deadline | None = None,
+               keep_cards: bool = False) -> list[ProbeReport]:
     """Spec 6.8: the opt-in probe phase. Off unless `probe` is set; off on a pull or merge request from a fork or
     Dependabot; private addresses only on a trusted run (`ci.private_probe_trusted`), whatever the flag says, and
     then only at the origins of the configured servers' and agents' URLs: a URL a probed server supplies, a `jku`, or a
@@ -825,7 +843,8 @@ def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings:
 
     O4 spec 6.5: the remote agents of `a2a.agents` and the key sets the repository's cards name are tasks of the same phase,
     under the same budget; `remote` receives the agents' reports and the key sets fetched. An agent that is not fetched (plain
-    `http://`, `--probe` off, a fork) is reported as skipped with its reason.
+    `http://`, `--probe` off, a fork) is reported as skipped with its reason. With `keep_cards` (1.47.0) those reports keep the
+    address as listed and the parsed card, for the pass over a delegation policy.
 
     `deadline` is the scan's (`--time-limit`). It shortens the time each server is judged for (`probing.judge_seconds`) and stops
     no connection: what the probe learns of a server's transport, authentication and tools counts also after it has passed."""
@@ -835,7 +854,7 @@ def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings:
     context = options.context if options.context is not None else ci.detect(options.env)
     forked = context.is_request and (context.fork or context.dependabot)
     plan = a2a_probe.plan_remote(options.settings.a2a.agents, settings_location(options, context), probe=options.settings.probe,
-                                 fork=forked, request=context.is_request, rules=rules, trust=remote.trust)
+                                 fork=forked, request=context.is_request, rules=rules, trust=remote.trust, keep_cards=keep_cards)
     remote.reports.extend(plan.reports)
     findings.extend(plan.findings)
     notices.extend(plan.notices)

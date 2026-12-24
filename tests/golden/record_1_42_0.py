@@ -27,6 +27,8 @@ PLACEHOLDER_VERSION, PLACEHOLDER_RULES = "0.0.0", "0000.00.0"
 RECORDED_RULES_VERSION = "2026.12.20"
 if str(ROOT / "tests" / "golden") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests" / "golden"))
+if str(ROOT / "tests") not in sys.path:
+    sys.path.append(str(ROOT / "tests"))  # golden_new_rules; last, so `import conftest` in tests/cli stays its own
 
 
 def roots() -> list[str]:
@@ -36,8 +38,10 @@ def roots() -> list[str]:
 
 
 def normalised(fmt: str, data: bytes) -> bytes:
-    """The report with the scanner version and the rules version of the tree it was made on set to placeholders."""
+    """The report with the scanner version and the rules version of the tree it was made on set to placeholders, and a SARIF
+    report without the descriptors of the rules 1.47.0 added."""
     import fixture_reports
+    import golden_new_rules
 
     from spellwarden_scan import RULES_VERSION, __version__
 
@@ -46,6 +50,8 @@ def normalised(fmt: str, data: bytes) -> bytes:
         text = text.replace(template.format(RULES_VERSION), template.format(PLACEHOLDER_RULES))
     if fmt == "cyclonedx":  # no template covers its property, so the record holds the rules version 1.42.0 printed there
         text = text.replace(f'"value": "{RULES_VERSION}"', f'"value": "{RECORDED_RULES_VERSION}"')
+    if fmt == "sarif":
+        text = golden_new_rules.without_new_rules("report.sarif", text, golden_new_rules.ADDED_IN_1_47_0)
     return text.encode("utf-8")
 
 

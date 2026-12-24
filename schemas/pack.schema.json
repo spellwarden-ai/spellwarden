@@ -1,28 +1,82 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/spellwarden-ai/spellwarden/blob/main/schemas/pack.schema.json",
-  "title": "Spellwarden policy pack document (schema 1)",
-  "description": "A pack of enforcement rules and org rules (Phase C spec 5.4). spellwarden_scan.validate_pack checks the same rules in code and also what a schema cannot state: org rules in id order with distinct ids, the pattern language, the path glob and the host forms (validate_org_rule), the size bound of 300 000 bytes, and that text fields hold at least one character after stripping and at most their length after stripping.",
+  "title": "Spellwarden policy pack document (schema 1 and schema 2)",
+  "description": "A pack of enforcement rules and org rules (Phase C spec 5.4). A document of schema 2 also holds a delegation policy: who may call which agent over A2A, and how. spellwarden_scan.validate_pack checks the same rules in code and also what a schema cannot state: org rules in id order with distinct ids, the pattern language, the path glob and the host forms (validate_org_rule), the size bound of 300 000 bytes, and that text fields hold at least one character after stripping and at most their length after stripping; and for a delegation policy the order of the accepted identities, agents in id order with distinct ids, distinct card addresses (two spellings of one address are the same), a port and an IPv6 address that exist, callers that name another agent of the policy, and that no chain of calls is longer than max_chain.",
   "type": "object",
-  "additionalProperties": false,
-  "required": ["schema", "pack", "engine", "rules", "org_rules"],
-  "properties": {
-    "schema": {"const": 1},
+  "required": ["schema"],
+  "oneOf": [
+    {
+      "title": "Schema 1: eight enforcement rules",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "pack", "engine", "rules", "org_rules"],
+      "properties": {
+        "schema": {"const": 1},
+        "pack": {"$ref": "#/$defs/pack"},
+        "engine": {"$ref": "#/$defs/engine"},
+        "rules": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "items": false,
+          "prefixItems": [
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-HK-001"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-HK-002"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-003"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-004"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-EG-005"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-006"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-RG-007"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-OB-008"}}}
+          ]
+        },
+        "org_rules": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/orgRule"}}
+      }
+    },
+    {
+      "title": "Schema 2: thirteen enforcement rules and a delegation policy",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "pack", "engine", "rules", "org_rules", "delegation"],
+      "properties": {
+        "schema": {"const": 2},
+        "pack": {"$ref": "#/$defs/pack"},
+        "engine": {"$ref": "#/$defs/engine"},
+        "rules": {
+          "type": "array",
+          "minItems": 13,
+          "maxItems": 13,
+          "items": false,
+          "prefixItems": [
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-HK-001"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-HK-002"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-003"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-004"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-EG-005"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-006"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-RG-007"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-OB-008"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-DG-009"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-DG-010"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-DG-011"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-DG-012"}}},
+            {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-DG-013"}}}
+          ]
+        },
+        "org_rules": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/orgRule"}},
+        "delegation": {"$ref": "#/$defs/delegation"}
+      }
+    }
+  ],
+  "$defs": {
     "pack": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "name", "version", "description"],
       "properties": {
         "id": {"type": "string", "pattern": "^(baseline|[0-9a-f]{32})(?![\\s\\S])"},
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80,
-          "pattern": "\\S",
-          "not": {
-            "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb\\U000110bd\\U000110cd\\U00013430-\\U0001343f\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e007f]"
-          }
-        },
+        "name": {"$ref": "#/$defs/line", "maxLength": 80},
         "version": {"type": "string", "pattern": "^[0-9]{1,3}\\.[0-9]{1,4}(?![\\s\\S])"},
         "description": {
           "anyOf": [
@@ -45,25 +99,90 @@
       "required": ["version", "rules_version"],
       "properties": {"version": {"type": "string"}, "rules_version": {"type": "string"}}
     },
-    "rules": {
-      "type": "array",
-      "minItems": 8,
-      "maxItems": 8,
-      "items": false,
-      "prefixItems": [
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-HK-001"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-HK-002"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-003"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-004"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-EG-005"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-GW-006"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-RG-007"}}},
-        {"$ref": "#/$defs/rule", "properties": {"id": {"const": "SW-OB-008"}}}
-      ]
+    "line": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb\\U000110bd\\U000110cd\\U00013430-\\U0001343f\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e007f]"
+      }
     },
-    "org_rules": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/orgRule"}}
-  },
-  "$defs": {
+    "delegation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_chain", "accept_identities", "agents"],
+      "properties": {
+        "max_chain": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+        "accept_identities": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {"enum": ["api_key", "http_bearer", "http_other", "oauth2", "openid_connect", "mtls"]}
+        },
+        "agents": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/policyAgent"}}
+      }
+    },
+    "policyAgent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "card_url", "endpoint", "signing_key", "callers", "skills", "runtime_service", "repository"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])"},
+        "name": {"$ref": "#/$defs/line", "maxLength": 80},
+        "card_url": {
+          "$ref": "#/$defs/line",
+          "maxLength": 1000,
+          "pattern": "^https://(\\[[0-9A-Fa-f:.]+\\]|([A-Za-z0-9._-]|[^\\u0000-\\u007f\\s])+)(:[0-9]{0,5})?([/?][^\\s#]*)?(?![\\s\\S])",
+          "not": {"pattern": "\\$\\{"}
+        },
+        "endpoint": {
+          "anyOf": [
+            {"type": "null"},
+            {
+              "$ref": "#/$defs/line",
+              "maxLength": 1000,
+              "pattern": "^https://(\\[[0-9A-Fa-f:.]+\\]|([A-Za-z0-9._-]|[^\\u0000-\\u007f\\s])+)(:[0-9]{0,5})?(/[^\\s?#]*)?(?![\\s\\S])",
+              "not": {"pattern": "\\$\\{"}
+            }
+          ]
+        },
+        "signing_key": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}(?![\\s\\S])"}]},
+        "callers": {
+          "anyOf": [
+            {"const": ["*"]},
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(agent:[a-z0-9][a-z0-9-]{0,39}|repo:(github|gitlab|other):[a-z0-9.-]+(:[0-9]{2,5})?(/[A-Za-z0-9._-]+){1,64})(?![\\s\\S])"
+              }
+            }
+          ]
+        },
+        "skills": {
+          "anyOf": [
+            {"const": ["*"]},
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/line", "maxLength": 128, "not": {"const": "*"}}
+            }
+          ]
+        },
+        "runtime_service": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/line", "maxLength": 128}]},
+        "repository": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/repositoryIdentity"}]}
+      }
+    },
+    "repositoryIdentity": {
+      "type": "string",
+      "pattern": "^(github|gitlab|other):[a-z0-9.-]+(:[0-9]{2,5})?(/[A-Za-z0-9._-]+){1,64}(?![\\s\\S])"
+    },
     "rule": {
       "type": "object",
       "additionalProperties": false,

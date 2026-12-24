@@ -141,7 +141,8 @@ def _verify(si: SignatureInput, keys: tuple[jws.Jwk, ...], source: str) -> Signa
                 if legacy:
                     return _outcome(si, "unsigned_legacy", key_source=source, payload_form=form, unsigned_members=unsigned,
                                     detail=f"signed without members clients read: {', '.join(legacy)}")
-                return _outcome(si, "verified", key_source=source, payload_form=form, unsigned_members=unsigned)
+                return _outcome(si, "verified", key_source=source, payload_form=form, unsigned_members=unsigned,
+                                key_thumbprint=jws.jwk_thumbprint(key))
     return _outcome(si, "bad_signature", key_source=source)
 
 
@@ -262,10 +263,11 @@ def refused_jku_urls(found: Discovery, trust: Trust) -> list[str]:
 
 
 def repository_reports(found: Discovery, rules: RuleSet, a2a: A2a, notices: list[Notice], errors: list[Notice], *,
-                       fetched: Mapping[str, KeyFetch] | None = None, trust: Trust | None = None
-                       ) -> tuple[list[AgentReport], list[ReportFinding]]:
+                       fetched: Mapping[str, KeyFetch] | None = None, trust: Trust | None = None,
+                       keep_cards: bool = False) -> tuple[list[AgentReport], list[ReportFinding]]:
     """One `AgentReport` per card file of the repository that is checked as a card, and their findings (item `a2a-card:<path>`).
-    Look-alike files that are not cards are notices. `fetched` are the key sets the probe phase got by `jku` URL."""
+    Look-alike files that are not cards are notices. `fetched` are the key sets the probe phase got by `jku` URL. `keep_cards`
+    (1.47.0) keeps each parsed card and its origin on the report, for the pass over a delegation policy (`delegation.judge`)."""
     trust = trust if trust is not None else load_trust(a2a, notices, errors)
     reports: list[AgentReport] = []
     findings: list[ReportFinding] = []
@@ -278,8 +280,8 @@ def repository_reports(found: Discovery, rules: RuleSet, a2a: A2a, notices: list
             continue
         item = f"a2a-card:{card.path}"
         outcomes = outcomes_of(document, trust, fetched or {})
-        result = evaluate_agent_card(document, rules, origin=CardOrigin("repository", card.path_form), signatures=outcomes,
-                                     location_path=card.path)
+        origin = CardOrigin("repository", card.path_form)
+        result = evaluate_agent_card(document, rules, origin=origin, signatures=outcomes, location_path=card.path)
         if card.read_error is not None:
             code, detail = card.read_error
             evidence = bounded_evidence(f"{code}: {detail}")
@@ -292,7 +294,8 @@ def repository_reports(found: Discovery, rules: RuleSet, a2a: A2a, notices: list
             # (exit 2), as a configuration document cut short is (README "Limits", 1.13.0)
             errors.append(Notice("truncated", item, "more entries than the scanner reads; the first entries were judged, the "
                                                     "rest were not, so the scan is incomplete"))
-        reports.append(AgentReport(item, "repository", card.path_form, "checked", result=result))
+        reports.append(AgentReport(item, "repository", card.path_form, "checked", result=result,
+                                   document=document if keep_cards else None, origin=origin if keep_cards else None))
         findings.extend(ReportFinding(finding, item) for finding in result.findings)
     return reports, findings
 

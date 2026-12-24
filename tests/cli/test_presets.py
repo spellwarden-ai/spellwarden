@@ -82,6 +82,14 @@ def test_every_row_holds_valid_values_and_keeps_the_rules_of_the_table():
         assert row.why and "|" not in row.why, row
 
 
+def test_the_rules_of_a_delegation_policy_stay_high_and_strict_raises_the_one_on_skills():
+    rows = {row.rule_id: (row.strict, row.low_noise, row.why) for row in presets.ROWS if row.rule_id > "SW-A2A-019"
+            and row.rule_id.startswith("SW-A2A-")}
+    never = ("high", "high", "high: never lowered")
+    assert rows == {"SW-A2A-020": never, "SW-A2A-022": never, "SW-A2A-023": never,
+                    "SW-A2A-021": ("high", "medium", "a direct risk of over-delegation: strict raises")}
+
+
 def test_severity_of_reads_the_row_and_balanced_is_every_rules_own_severity():
     for row in presets.ROWS:
         rule = RULES.get(row.rule_id)

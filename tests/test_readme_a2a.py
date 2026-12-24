@@ -7,11 +7,16 @@ import re
 from pathlib import Path
 
 from spellwarden_cli.report import NOTICE_CODES
+from spellwarden_scan import RuleSet
+from spellwarden_scan.rules.a2a import DELEGATION_VALUES
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 A2A_NOTICES = [code for code in NOTICE_CODES if code.startswith("a2a_")]
+OF_1_3_0 = ("a2a_not_card", "a2a_agents_need_probe", "a2a_fetch_failed", "a2a_signature_unverified", "a2a_keys_unavailable",
+            "a2a_keys_missing", "a2a_key_without_kid", "a2a_private_key_in_jwks")
+OF_A_POLICY = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
 
 
 def section() -> str:
@@ -44,11 +49,26 @@ def test_the_section_says_what_the_spec_requires():
         assert needle in text, needle
     for code in A2A_NOTICES:
         assert f"`{code}`" in text, code
-    assert len(A2A_NOTICES) == 8  # `a2a_cards_limit` is an error since 1.13.0 (README "Limits")
+    assert len(A2A_NOTICES) == 12  # `a2a_cards_limit` is an error since 1.13.0 (README "Limits")
     assert "`a2a_cards_limit`" in text
     for rule_id in ("SW-A2A-001", "SW-A2A-002", "SW-A2A-003", "SW-A2A-004", "SW-A2A-005", "SW-A2A-010", "SW-A2A-011",
                     "SW-A2A-013", "SW-A2A-016", "SW-A2A-017", "SW-A2A-018", "SW-A2A-019"):
         assert rule_id in text, rule_id
+
+
+def test_the_section_counts_the_rules_and_says_which_of_them_need_a_delegation_policy():
+    assert len(RuleSet.baseline().by_area("a2a")) == 23
+    assert "The twenty-three `SW-A2A` rules are in the table above" in section()
+    assert ("`SW-A2A-020` to `SW-A2A-023` run only with a delegation policy (see [Delegation rules](#delegation-rules))."
+            in section())
+
+
+def test_the_section_gives_each_notice_and_each_value_of_a_delegation_policy_a_line_of_its_own():
+    assert A2A_NOTICES == [*OF_1_3_0, *OF_A_POLICY]
+    lines = section().splitlines()
+    for name in (*OF_A_POLICY, *DELEGATION_VALUES):
+        assert len([line for line in lines if line.startswith(f"- `{name}`: ")]) == 1, name
+    assert "`key_thumbprint`" in section()
 
 
 def test_the_ping_section_says_six_fields_and_the_one_yes_or_no_fact():
@@ -74,7 +94,7 @@ def test_the_changelog_names_the_rules_that_can_fail_a_build_and_the_notice_code
     body = CHANGELOG[CHANGELOG.index("## 1.3.0"):CHANGELOG.index("## 1.2.1")]
     for rule_id in ("SW-A2A-004", "SW-A2A-005", "SW-A2A-010", "SW-A2A-011", "SW-A2A-014", "SW-A2A-015", "SW-A2A-018"):
         assert rule_id in body, rule_id
-    for code in A2A_NOTICES:
+    for code in OF_1_3_0:  # the codes that release had
         assert f"`{code}`" in body, code
     assert "2026.10.4" in body and "a 1.2.x scanner refuses" in body and "`exclude`" in body and "`cryptography`" in body
 

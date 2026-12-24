@@ -58,6 +58,8 @@ IDENTITY_NAMES = (
     "parse_command_identity", "format_command_identity", "ParsedCommandIdentity", "LAUNCH_OVERRIDE_ENV", "QUIET_FLAGS",
     "server_identity_preimage", "command_identity_bytes", "plugin_identity_digest", "package_preimage",
     "LAUNCHER_FAMILY", "resolver_files", "canonical_repo_url", "plugin_identity", "marketplace_identity", "SKIP_DIRS",
+    # 1.47.0: the address an agent's card is read at, and the identity of the agent
+    "resolved_card_url", "agent_identity",
 )
 # Phase 3 batch 2a spec 7.2: the public module `spellwarden_scan.cyclonedx` (1.14.0); `__all__` of the package is unchanged.
 CYCLONEDX_NAMES = ("SPEC_VERSION", "SCHEMA_URL", "PROPERTY_PREFIX", "SEVERITY", "ANALYSIS", "document", "component", "service",
@@ -288,3 +290,33 @@ def test_the_marker_of_a_stopped_probe_is_exported_and_the_engine_s_own_clock_cl
     assert spellwarden_scan.NotJudged is model.NotJudged
     for name in ("StopCheck", "Clocked"):
         assert hasattr(deadline, name) and name not in spellwarden_scan.__all__, name
+
+
+# the names of `spellwarden_scan.packs` for a pack document with a delegation policy; `__all__` of the package is unchanged
+DELEGATION_NAMES = ("DELEGATION_SINCE", "IDENTITY_KINDS", "REPO_IDENTITY_RE", "SCHEMA1_IDS", "ChainResult", "DelegationPolicy", "PolicyAgent",
+                    "delegation_chain", "validate_delegation")
+
+
+def test_1_47_0_adds_the_delegation_policy_to_the_packs_module_and_no_package_name():
+    import inspect
+
+    from spellwarden_scan import packs
+
+    for name in DELEGATION_NAMES:
+        assert hasattr(packs, name) and name in packs.__all__, name
+        assert name not in spellwarden_scan.__all__, name
+    assert len(packs.__all__) == len(set(packs.__all__))
+    assert list(packs.PackDocument.__dataclass_fields__)[-2:] == ["schema", "delegation"]
+    assert packs.PackDocument("baseline", "x", "1.0", "", "1.0.0", "x", (), ()).to_dict()["schema"] == 1  # a caller of before
+    assert list(packs.DelegationPolicy.__dataclass_fields__) == ["max_chain", "accept_identities", "agents"]
+    assert list(packs.PolicyAgent.__dataclass_fields__) == [
+        "id", "name", "card_url", "endpoint", "signing_key", "callers", "skills", "runtime_service", "repository"]
+    assert list(packs.ChainResult.__dataclass_fields__) == ["longest", "path", "loop"]
+    assert inspect.signature(packs.make_pack_document).parameters["delegation"].default is None
+
+
+def test_1_47_0_keeps_the_pack_error_where_it_was():
+    from spellwarden_scan import packs
+
+    assert spellwarden_scan.PackError is packs.PackError
+    assert packs.PACK_ERROR_CODES == ("bad_schema", "bad_pack", "bad_rules", "bad_org_rule", "too_many_org_rules", "bad_delegation")

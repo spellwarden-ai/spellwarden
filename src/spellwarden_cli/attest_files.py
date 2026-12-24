@@ -11,8 +11,8 @@ repository take no part, and no git command that could start one is run.
 
 Two forms of a file count as the commit's although its bytes differ: with Windows line endings, and a Git LFS file whose
 pointer the commit holds. The scanner lists the index and the untracked files git does not ignore. Its own files in
-`.spellwarden`, the key file the settings name, and compiled Python files beside the commit's, it reads whether git ignores
-them or not, so those must be the commit's too. The settings are read with the scanner's own loader."""
+`.spellwarden`, the key file and the delegation policy file the settings name, and compiled Python files beside the commit's, it
+reads whether git ignores them or not, so those must be the commit's too. The settings are read with the scanner's own loader."""
 from __future__ import annotations
 
 import hashlib
@@ -45,8 +45,9 @@ def not_the_commits(path: bytes, what: str, advice: str = "") -> Differs:
                    f"{advice}")
 
 
-def key_file(settings: bytes) -> list[bytes]:
-    """The path `a2a.keys` names in the settings, as the scanner's own loader reads it: another reading could miss a path."""
+def named_files(settings: bytes) -> list[bytes]:
+    """The paths `a2a.keys` and `a2a.policy` name in the settings, as the scanner's own loader reads them: another reading could
+    miss a path."""
     if not settings.strip():
         return []
     try:
@@ -56,8 +57,8 @@ def key_file(settings: bytes) -> list[bytes]:
     except Exception:  # no scanner in this Python, or settings the scanner refuses too
         raise Differs(SETTINGS_UNREAD) from None
     a2a = document.get("a2a") if isinstance(document, dict) else None
-    named = a2a.get("keys") if isinstance(a2a, dict) else None
-    return [os.path.normpath(os.fsencode(named)).replace(b"\\", b"/")] if isinstance(named, str) and named else []
+    named = [a2a.get(key) for key in ("keys", "policy")] if isinstance(a2a, dict) else []
+    return [os.path.normpath(os.fsencode(path)).replace(b"\\", b"/") for path in named if isinstance(path, str) and path]
 
 
 def caches(root: bytes, folder: bytes) -> list[bytes]:
@@ -242,7 +243,7 @@ def check(repo: Repository, path: str, sha: str, workspace: str, removed: frozen
                 settings = handle.read()
         except OSError:  # refused below by its name
             pass
-    for own in (*OWN_FILES, *key_file(settings)):
+    for own in (*OWN_FILES, *named_files(settings)):
         name = prefix + own
         if name not in files and os.path.lexists(os.path.join(root, name)):
             raise not_the_commits(name, "is not in the commit, and the scanner reads it")

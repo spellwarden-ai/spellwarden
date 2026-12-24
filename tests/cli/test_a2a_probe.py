@@ -15,14 +15,16 @@ from a2a_cards import card_bytes, clean_card
 from a2a_wire import Wire
 
 from spellwarden_scan import RuleSet
+from spellwarden_scan.identity import resolved_card_url
 
 from spellwarden_cli import a2a_probe, net, probing, run
 from spellwarden_cli.agents import KeyFetch, Trust
 from spellwarden_cli.ci import LOCAL, CiContext
 from spellwarden_cli.report import to_json_dict
-from spellwarden_cli.settings import A2a, Settings
+from spellwarden_cli.settings import A2a, Settings, _check_agent_url
 
 SIGNED = Path(__file__).resolve().parents[1] / "fixtures" / "a2a" / "signed"
+VECTORS = Path(__file__).resolve().parents[1] / "vectors"
 RULES = RuleSet.baseline()
 JSON = {"Content-Type": "application/json"}
 SIGNATURE = "AQ" * 42 + "AQ"  # base64url of 64 bytes: the right length for ES256, never a valid signature
@@ -129,6 +131,31 @@ def test_n10_a_trailing_slash_is_a_base_url_at_any_path_and_no_slash_is_the_card
     assert [(a.path_form, a.status) for a in report.agents] == [("well_known", "checked"), ("direct", "checked")]
     assert a2a_probe.card_url("https://a.example.com")[0] == "https://a.example.com/.well-known/agent-card.json"
     assert a2a_probe.card_url("https://a.example.com/c.json?x=1")[:2] == ("https://a.example.com/c.json?x=1", None)
+
+
+def test_the_card_address_is_the_shared_resolvers():
+    vectors = json.loads((VECTORS / "card_address.json").read_text(encoding="utf-8"))
+    listed = [row["listed"] for row in (*vectors["resolved"], *vectors["spellings"])]
+    for url in listed:
+        assert a2a_probe.card_url(url)[0] == resolved_card_url(url), url
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://a.example.com", ("https://a.example.com/.well-known/agent-card.json", "https://a.example.com/", "well_known")),
+    ("https://a.example.com?x=/y", ("https://a.example.com/.well-known/agent-card.json", "https://a.example.com/", "well_known")),
+    ("https://a.example.com/b/?x=1",
+     ("https://a.example.com/b/.well-known/agent-card.json", "https://a.example.com/b/", "well_known")),
+    ("https://a.example.com/.well-known/agent-card.json",
+     ("https://a.example.com/.well-known/agent-card.json", None, "direct")),
+    ("https://a.example.com/b?x=/", ("https://a.example.com/b?x=/", None, "direct")),
+    # the settings accept a line break or a tab, which a URL reader drops: a block scalar's last line break is one
+    ("https://a.example.com/\n", ("https://a.example.com/\n/.well-known/agent-card.json", "https://a.example.com/\n/", "well_known")),
+    ("https:/\t/a.example.com", ("https:/\t/a.example.com/.well-known/agent-card.json", "https:/\t/a.example.com/", "well_known")),
+    ("https://a.example.com/b/\n", ("https://a.example.com/b/\n", None, "direct")),
+])
+def test_the_three_parts_of_a_listed_address(url, expected):
+    _check_agent_url(url, "settings")  # an address `a2a.agents` accepts
+    assert a2a_probe.card_url(url) == expected
 
 
 # --- N4: redirects and addresses ------------------------------------------------------------------------------------------

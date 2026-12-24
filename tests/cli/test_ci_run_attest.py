@@ -9,7 +9,11 @@ import subprocess
 
 import pytest
 from attestation_support import schema_problems
+from test_a2a_run import CONFIG
+from test_base_revision import commit
 from test_ci_run import FORK_MR, MR, PUSH, TODAYS_VALID_ARGV, VALID, _fake_scan, _scans
+from test_delegation_run import BILLING, policy_of, settings_of
+from test_rules_a2a_delegation import policy_agent
 
 from spellwarden_scan import attestation as att
 
@@ -225,6 +229,12 @@ def test_a_checkout_with_a_file_that_is_not_the_commits_writes_no_statement(chan
     ("ignored/keys.json", "a2a:\n  keys: ignored/keys.json\n", "ignored/keys.json is not in the commit, and the scanner reads it"),
     ("ignored/keys.json", "a2a:\n  keys: >-\n    ignored/keys.json\n", "ignored/keys.json is not in the commit, and the scanner reads it"),
     ("ignored/keys.json", "a2a:\n  keys: &a ignored/keys.json\n", "the scanner cannot read the settings"),
+    ("ignored/policy.json", "a2a:\n  policy: ignored/policy.json\n", "ignored/policy.json is not in the commit, and the scanner reads it"),
+    ("ignored/policy.json", "a2a:\n  policy: >-\n    ./ignored/policy.json\n", "ignored/policy.json is not in the commit, and the scanner reads it"),
+    ("ignored/policy.json", "a2a:\n  keys: keys.json\n  policy: ignored/policy.json\n", "ignored/policy.json is not in the commit, and the"),
+    ("ignored/keys.json", "a2a:\n  keys: ignored/keys.json\n  policy: policy.json\n", "ignored/keys.json is not in the commit, and the"),
+    ("ignored/policy.json", "a2a:\n  policy: &a ignored/policy.json\n", "the scanner cannot read the settings"),
+    ("ignored/policy.json", "a2a:\n  policy: policy.json\n", None),  # another file than the one the settings name
     ("ignored/run.pyc", None, None)])
 def test_an_ignored_file_the_scanner_reads_is_the_commits_or_nothing_is_written(name, settings, why, tmp_path, make_repo):
     files = {".gitignore": "ignored/\n*.pyc\n", "skills/report/SKILL.md": SKILL}
@@ -234,6 +244,27 @@ def test_an_ignored_file_the_scanner_reads_is_the_commits_or_nothing_is_written(
     sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     said = cause(str(root), sha, str(root))
     assert said is None if why is None else why in said
+
+
+def test_a_policy_that_lets_a_call_pass_is_the_commits_or_no_statement_is_written(tmp_path, monkeypatch, make_repo, capsys):
+    """A step of the job writes the file `a2a.policy` names, which git ignores: the scan judges by it, and no commit holds it."""
+    files = {"skills/deploy/SKILL.md": SKILL, CONFIG: settings_of(BILLING, policy="own.json"), ".gitignore": "own.json\n"}
+    repo = make_repo(tmp_path / "project", files)
+    monkeypatch.chdir(repo)
+    env = {**ON, **MAIN}
+
+    def signed_and_said() -> tuple[bool, list[str | None], str]:
+        assert ci.run_gitlab(_in_pipeline(monkeypatch, env)) == 0
+        report = json.loads((repo / "spellwarden.json").read_text(encoding="utf-8"))
+        return (repo / NAME).is_file(), [entry.get("delegation") for entry in report["agents"]], capsys.readouterr().err
+
+    assert signed_and_said()[:2] == (True, [None])  # no file, so no policy: a notice of the report
+    (repo / "own.json").write_text(policy_of(policy_agent()), encoding="utf-8")
+    signed, said, err = signed_and_said()
+    assert (signed, said) == (False, ["allowed_unchecked"])
+    assert "attestation_other_commit" in err and "own.json is not in the commit, and the scanner reads it" in err
+    commit(repo, {".gitignore": "built/\n"})
+    assert signed_and_said()[:2] == (True, ["allowed_unchecked"])
 
 
 def test_a_checkout_whose_commit_git_cannot_tell_writes_no_statement(tmp_path, monkeypatch):

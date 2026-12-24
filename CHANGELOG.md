@@ -34,6 +34,30 @@ An MCP server decides how much it sends, and some texts are slow to judge. Judgi
 - SW-MCP-011 takes less time on texts that are slow to read, and finds the same. A server that fills every list to its cap went from 10.0 to 9.6 seconds on a laptop with ordinary texts, and from 56.7 to 43.8 seconds with texts written to be slow, both judged to the end.
 - SW-MCP-013 reads the name and the description of a tool once and no longer again for each of its parameters that take a command, and finds the same.
 - The organisation's rules on a probed server no longer share their 10 seconds with SW-MCP-011, which now runs after them. So a connected run can end without the error `org_rules_incomplete` it had before, and with findings of the rules that had no time then.
+The scanner can check agent-to-agent calls against a delegation policy: which agents your agents may call over A2A, who may call each one, which skills may be handed to it, how a caller signs in and how long a chain of calls may grow. A repository without a policy gets the reports of 1.46.0; only the list of rules is longer (see Changed). Spellwarden still ships 70+ rules.
+
+### Added
+
+- **The delegation policy**, from one of two sources: a JSON file that the new setting `a2a.policy` names, or, in connected mode, the organisation's policy pack. A policy whose agents can call each other in a loop, or in a longer chain than its `max_chain`, is refused. On a pull or merge request the policy comes from the base revision. A policy file that cannot be read, or is over 256 KiB, is the error `settings_invalid` and exit 2; so is, on a pull or merge request scanned with `--config`, a `.spellwarden/config.yml` of the base revision that cannot be read and may name a policy. A scan that read a policy file which is not in the commit is not signed, also when git ignores the file, as for `a2a.keys`. The README describes the file under "Delegation rules".
+- **Four rules, which run only with a policy.** They judge the agents a repository lists in `a2a.agents` and the agent cards:
+  - SW-A2A-020, "Repository calls an agent the delegation policy does not allow" (high).
+  - SW-A2A-021, "Agent offers skills the delegation policy does not allow to be delegated to it" (medium).
+  - SW-A2A-022, "Agent accepts a caller identity the delegation policy does not accept" (high).
+  - SW-A2A-023, "Agent card not signed by the key the delegation policy names" (high).
+- **The agents a pull or merge request adds** to `a2a.agents` are judged on that request when a policy is in force. They are read for their addresses only and never fetched, and the report shows them as skipped with the reason `from_request`. A finding on one can fail the request; one on an agent that was there before is shown and counts on the next push.
+- **In the report of a run with a policy**, each agent has a value `delegation`: `allowed`, `allowed_unchecked`, `not_allowed`, `not_judged`, `governed` or `not_governed`. The text, Markdown and HTML reports say it in words, and the JSON report names the key that verified a signature (`key_thumbprint`). Four notices say what was not judged: `a2a_caller_unknown`, `a2a_policy_missing`, `a2a_policy_ignored` and `a2a_policy_agent_card_missing`. In connected mode the upload carries the value of each agent.
+- **Five enforcement rules** for policy packs, SW-DG-009 to SW-DG-013: who reaches an agent, how callers sign in, which skills are delegated, how long a chain grows, and a record of every call. Kong enforces SW-DG-009 and SW-DG-013 for the calls that pass through it; every export lists the ones it cannot enforce, with the reason.
+- **A second file in the Kong export**, for a pack whose policy names an agent with an endpoint: a route for each agent that lets in only the callers the policy names, and call statistics. Kong limits only the calls that pass through it, so close each agent's own address to everything but the gateway. The file needs Kong Gateway 3.14 or later with the AI Gateway Enterprise offering. A caller gets into its group by an ACL group on its consumer. Spellwarden ran the file on Kong Gateway 3.16.0.5 and 3.17.0.0, not on a licensed production data plane.
+- **Pack documents of schema 2**, for packs that hold a delegation policy and for no other. A policy that breaks a rule is refused with the code `bad_delegation`. A pack without one stays schema 1, and its exports do not change.
+- `baseline add --rule` takes SW-A2A-020 to SW-A2A-023, and `baseline prune` keeps such an entry until it has expired, because the baseline commands do not know which repository they run in.
+- For users of the library: `resolved_card_url` and `agent_identity` in `spellwarden_scan.identity`; `validate_delegation`, `delegation_chain`, `DelegationPolicy`, `PolicyAgent`, `ChainResult`, `SCHEMA1_IDS`, `DELEGATION_SINCE`, `IDENTITY_KINDS` and `REPO_IDENTITY_RE` in `spellwarden_scan.packs`; the argument `delegation` of `make_pack_document`; `schema` and `delegation` of `PackDocument`; `key_thumbprint` of `SignatureOutcome`; and `NO_ENDPOINT_AGENT` in `spellwarden_scan.exports`.
+
+### Changed
+
+- **A repository in connected mode whose organisation publishes a delegation policy can fail on its next push**, without a change of its own: each agent in its `a2a.agents` that the policy does not allow is a high finding. List the agents your repositories already call before you publish one.
+- A scanner older than 1.47.0 refuses a settings file with `a2a.policy` (`settings_invalid`, exit 2), so update a pinned Action before you add the key. It also refuses a pack document of schema 2; the hosted product serves older scanners a schema 1 copy.
+- `spellwarden rules` lists the four new rules, and a SARIF file describes them, also without a policy.
+- `ENFORCEMENT_RULES` and `ENFORCEMENT_IDS` hold thirteen rules. Code that means the rules of a pack reads them from its document; the eight of a schema 1 document are `SCHEMA1_IDS`.
 
 ## 1.46.0 (2026-12-23)
 

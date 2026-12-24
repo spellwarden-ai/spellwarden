@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from spellwarden_scan.model import Finding, Location
+from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 
 from spellwarden_cli import commands, escape, paths, safe_yaml
 from spellwarden_cli.report import Notice, ReportFinding
@@ -23,8 +24,9 @@ MAX_SPAN_DAYS = 365
 MALICIOUS_SPAN_DAYS = 30
 REG_SPAN_DAYS = 90  # O3 spec 6.6: a third cap, for the registry gate's rules (SW-REG-001 to SW-REG-003)
 REG_PREFIX = "SW-REG-"
-# Rules whose findings only a connected run produces (the registry gate, the organisation's rules): an offline
-# command cannot see them, so it cannot judge an entry that names one.
+# Rules whose findings only a connected run produces (the registry gate, the organisation's rules) or, 1.47.0, that need the
+# CI identity (`DELEGATION_RULE_IDS`: a delegation policy may hang on which repository this is, or come from the organisation):
+# an offline command cannot see them, so it cannot judge an entry that names one. `is_connected_rule` answers for both.
 CONNECTED_PREFIXES = (REG_PREFIX, "SW-ORG-")
 # 1.31.0 (engine 1.31.0 spec 5.12, D29): rules whose findings only a scan with a dependency lookup produces. A baseline command
 # compared with a report that ran no lookup (no `--osv-db`) cannot judge such an entry: it keeps it and lists it as `lookup`.
@@ -172,7 +174,7 @@ def load_baseline(root: str, relative: str = BASELINE_PATH, *, required: bool = 
 
 
 def is_connected_rule(rule: str) -> bool:
-    return rule.startswith(CONNECTED_PREFIXES)
+    return rule.startswith(CONNECTED_PREFIXES) or rule in DELEGATION_RULE_IDS
 
 
 def is_lookup_rule(rule: str) -> bool:
@@ -245,9 +247,10 @@ def apply(baseline: Baseline, findings: Sequence[ReportFinding], *, as_of: date,
 def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding],
                 checked_files: Collection[str] = frozenset()) -> str:
     """`invalid`, `expired`, `active`, or for an entry that matches no current finding `connected` (a rule only a connected run
-    produces), `lookup` (1.31.0: a SW-DEP rule whose file was not checked in full, `checked_files` being the report's
-    `dependency_files_checked`: no lookup ran, or a package of that file was not looked up, or an entry or included file of it
-    was not read; review r1:F1 judges each entry on its own file, never on the whole report) or `unmatched`."""
+    produces, or 1.47.0 a rule of the delegation policy, which needs the CI identity), `lookup` (1.31.0: a SW-DEP rule whose
+    file was not checked in full, `checked_files` being the report's `dependency_files_checked`: no lookup ran, or a package of
+    that file was not looked up, or an entry or included file of it was not read; review r1:F1 judges each entry on its own file,
+    never on the whole report) or `unmatched`."""
     finding = current.get(entry.fingerprint)
     if entry.added > as_of or (finding is not None and _problem_at(entry, finding, as_of) is not None):
         return "invalid"
@@ -301,9 +304,10 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     which.add_argument("--fingerprint", nargs="+", metavar="FP", help="The fingerprints of the findings to accept.")
     which.add_argument("--all", action="store_true", help="Accept every current finding not yet accepted.")
     add.add_argument("--reason", required=True, help="Why the finding is acceptable; kept in the file.")
-    add.add_argument("--rule", metavar="RULE", help="With one --fingerprint taken from a connected report or a report with a "
-                     "dependency lookup or an advisory match: the finding's SW-REG, SW-ORG, SW-DEP or SW-ADV rule id (this "
-                     "command cannot see such a finding without them).")
+    add.add_argument("--rule", metavar="RULE", help="With one --fingerprint taken from a connected report, a report of a CI run "
+                     "with a delegation policy, or a report with a dependency lookup or an advisory match: the finding's rule, "
+                     "an SW-REG, SW-ORG, SW-DEP or SW-ADV rule id, or SW-A2A-020 to SW-A2A-023 (this command cannot see such a "
+                     "finding by itself).")
     add.add_argument("--finding-path", metavar="PATH", dest="finding_path", default="",
                      help="With --rule: the finding's path, kept in the entry.")
     until = add.add_mutually_exclusive_group()
@@ -362,12 +366,12 @@ def _expiry(args: argparse.Namespace, finding: Finding, as_of: date) -> date:
 
 
 def _connected_finding(args: argparse.Namespace) -> Finding:
-    """The finding `--rule` names for the one `--fingerprint`: it comes from a connected report or (1.31.0) from a report with
-    a dependency lookup or a match with an advisory, so this scan cannot look it up. Only a registry, organisation, dependency or
-    advisory rule may be named this way."""
+    """The finding `--rule` names for the one `--fingerprint`: it comes from a connected report, (1.31.0) from a report with
+    a dependency lookup or a match with an advisory, or (1.47.0) from a CI run with a delegation policy, so this scan cannot look
+    it up. Only a registry, organisation, dependency, advisory or delegation rule may be named this way."""
     if not RULE_ID.fullmatch(args.rule) or not (is_connected_rule(args.rule) or is_lookup_rule(args.rule)):
-        raise commands.CommandError(f"--rule takes an SW-REG, SW-ORG, SW-DEP or SW-ADV rule id (SW-REG-001, SW-ORG-012, "
-                                    "SW-DEP-001, SW-ADV-001); "
+        raise commands.CommandError(f"--rule takes an SW-REG, SW-ORG, SW-DEP or SW-ADV rule id, or SW-A2A-020 to SW-A2A-023 "
+                                    "(SW-REG-001, SW-ORG-012, SW-DEP-001, SW-ADV-001, SW-A2A-020); "
                                     f"{args.rule!r} is judged by the scan itself, so name it without --rule")
     if len(args.fingerprint) != 1:
         raise commands.CommandError("--rule describes one finding: give exactly one --fingerprint")
@@ -435,9 +439,9 @@ def cmd_prune(args: argparse.Namespace) -> int:
                                          osv_db=args.osv_db)
         current = {item.finding.fingerprint for item in report.findings}
         cutoff = as_of - timedelta(days=PRUNE_GRACE_DAYS)
-        # A registry or organisation entry cannot match anything in an offline scan: it stays until it has expired. So does a
-        # SW-DEP entry unless its own file was checked in full (1.31.0: no --osv-db, or a lookup that left a package of that
-        # file out, or an entry or included file of it unread).
+        # A registry or organisation entry cannot match anything in an offline scan, and a delegation entry may not without the CI
+        # identity (1.47.0): both stay until they have expired. So does a SW-DEP entry unless its own file was checked in full
+        # (1.31.0: no --osv-db, or a lookup that left a package of that file out, or an entry or included file of it unread).
         kept = [entry for entry in existing.entries
                 if (entry.fingerprint in current or is_connected_rule(entry.rule)
                     or (is_lookup_rule(entry.rule) and not _judged(report, entry)))

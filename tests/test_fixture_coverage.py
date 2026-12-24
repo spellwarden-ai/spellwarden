@@ -9,6 +9,7 @@ import json
 import pytest
 from a2a_cards import card_bytes
 from a2a_rule_cases import CASES as A2A_CASES
+from a2a_rule_cases import Case, DelegationCase
 from conftest import (CONFIG_FIXTURES, FIXTURES, PROBE_FIXTURES, SKILL_FIXTURES, config_documents, load_config_fixture,
                       load_probe_fixture, load_probe_fixture_baseline, load_skill_fixture)
 
@@ -89,20 +90,29 @@ def test_config_rule_has_both_fixtures_and_they_match(rule_id):
         assert bool(own) == (side == "positive"), f"{rule_id} {side}"
 
 
+def _a2a_findings(case: Case | DelegationCase) -> list:
+    """What the engine reports for a case: the pass over a delegation policy for one that holds a policy, the card rules else."""
+    from spellwarden_scan.a2a import parse_agent_card
+    from spellwarden_scan.packs import validate_delegation
+    from spellwarden_scan.rules.a2a import CardSubject, evaluate_delegation
+    from spellwarden_scan.scan import run_rules
+
+    if isinstance(case, DelegationCase):
+        verdicts = evaluate_delegation(case.agents, validate_delegation(case.policy), case.caller_names)
+        return [finding for verdict in verdicts for finding in verdict.findings]
+    content = case.card if isinstance(case.card, bytes) else card_bytes(case.card)
+    subject = CardSubject(parse_agent_card(case.path, content), case.origin, case.signatures, case.path)
+    return run_rules(RULES.ordered_for_scan("a2a"), subject, max_findings=500, max_per_rule=20)[0]
+
+
 @pytest.mark.parametrize("rule_id", A2A_IDS)
 def test_a2a_rule_has_both_cases_and_they_match(rule_id):
     """O4 claim R1: the complete A2A finding set of each case (rule id, severity, evidence pointer) equals its expectation
-    for both sides, and the rule fires on its positive case only. The cards are built in `a2a_rule_cases.py`."""
-    from spellwarden_scan.a2a import parse_agent_card
-    from spellwarden_scan.rules.a2a import CardSubject
-    from spellwarden_scan.scan import run_rules
-
+    for both sides, and the rule fires on its positive case only. The cards are built in `a2a_rule_cases.py`, and for the
+    rules of a delegation policy (1.47.0) the agents and the policy."""
     assert set(A2A_CASES[rule_id]) == {"positive", "negative"}, rule_id
     for side, case in A2A_CASES[rule_id].items():
-        content = case.card if isinstance(case.card, bytes) else card_bytes(case.card)
-        subject = CardSubject(parse_agent_card(case.path, content), case.origin, case.signatures, case.path)
-        found, _ = run_rules(RULES.ordered_for_scan("a2a"), subject, max_findings=500, max_per_rule=20)
-        actual = {(f.rule_id, f.severity, f.evidence.split(": ")[0]) for f in found}
+        actual = {(f.rule_id, f.severity, f.evidence.split(": ")[0]) for f in _a2a_findings(case)}
         assert actual == set(case.expected), f"{rule_id} {side}"
         if side == "positive":
             assert any(entry[0] == rule_id for entry in actual), f"{rule_id} positive case does not fire its own rule"

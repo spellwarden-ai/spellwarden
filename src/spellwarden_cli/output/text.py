@@ -348,11 +348,15 @@ def render(report: Report, *, report_link: bool = False) -> str:
             lines.append(f"  {terminal(view.item)} ({view.origin}): {terminal(view.summary)}")
             if view.signature is not None:
                 lines.append(f"    {terminal(view.signature)}")
+            if view.delegation is not None:  # 1.47.0
+                lines.append(f"    delegation policy: {terminal(view.delegation)}")
             if view.unsigned:
                 lines.append(f"    verified without these members: {terminal(', '.join(view.unsigned))}")
             lines.extend(f"    {terminal(step)}" for step in view.checklist)
         if agent_view.remote_note_applies(report):
             lines.append(f"  {agent_view.REMOTE_NOTE}")
+        if agent_view.added_note_applies(report):  # 1.47.0
+            lines.append(f"  {agent_view.ADDED_NOTE}")
         lines.append("")
     lines.extend(lint_lines(report))
     lines.extend(analysis_lines(report))

@@ -16,6 +16,8 @@ from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
 
 if TYPE_CHECKING:
+    from spellwarden_scan import AgentCardDocument, CardOrigin
+
     from spellwarden_cli.discover import Item
 
 ITEM_KINDS = ("skill", "marketplace", "plugin", "mcp-config", "mcp-server", "settings", "hooks", "plugin-manifest",
@@ -113,8 +115,11 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "archive_not_read", "attestation_not_available", "attestations_not_saved",
                 # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
                 "nested_repository",
-                # a probed server that was judged only in part, because the time for it was over (`probing.judging_notices`)
-                "probe_not_judged")
+                # 1.47.0: a probed server that was judged only in part, because the time for it was over (`probing.judging_notices`)
+                "probe_not_judged",
+                # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or
+                # is not used, and the policy says this repository builds an agent of which it holds no card
+                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -299,10 +304,18 @@ class AgentReport:
     # 1.43.0: for a remote agent whose card was read, the SHA-256 of the card as parsed with its `signatures` kept (RFC 8785): the
     # digest of the attestation form `spellwarden-card-v1`. Not part of the report's agent entry.
     card_sha256: str | None = field(default=None, compare=False, repr=False)
+    # 1.47.0: what the delegation policy in force says of the agent (`rules.a2a.DELEGATION_VALUES`); None without a policy, and
+    # then not serialised, so such a report is byte-identical to 1.46.0's
+    delegation: str | None = None
+    # 1.47.0: what the pass over a delegation policy reads, set only in a run that has one: the address as `a2a.agents` lists it,
+    # the parsed card (emptied again after the pass, since it is large) and where the card came from. Not part of the agent entry.
+    url: str | None = field(default=None, compare=False, repr=False)
+    document: AgentCardDocument | None = field(default=None, compare=False, repr=False)
+    origin: CardOrigin | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         result = self.result
-        return {
+        entry = {
             "item": self.item, "source": self.source, "path_form": self.path_form, "status": self.status,
             "skip_reason": self.skip_reason, "fail_reason": self.fail_reason, "fetch": self.fetch,
             "card_format": result.card_format if result else None,
@@ -313,6 +326,12 @@ class AgentReport:
             "truncated": result.truncated if result else 0, "counts_toward_exit": self.counts_toward_exit,
             "checklist": [item.to_dict() for item in result.checklist] if result else [],
         }
+        if self.delegation is not None:
+            entry["delegation"] = self.delegation
+            for signature, outcome in zip(entry["signatures"], result.signatures if result else (), strict=True):
+                if outcome.key_thumbprint is not None:
+                    signature["key_thumbprint"] = outcome.key_thumbprint
+        return entry
 
 
 @dataclass(frozen=True)
@@ -422,13 +441,19 @@ class Report:
     def unsuppressed(self) -> tuple[ReportFinding, ...]:
         return tuple(rf for rf in self.findings if not rf.suppressed)
 
+    def exempt_items(self) -> frozenset[str]:
+        """The items whose findings do not count for the exit code: those of a remote agent on a request (P16). 1.47.0: only when
+        no agent of the item counts, since two addresses that differ in the query are one item."""
+        counting = {agent.item for agent in self.agents if agent.counts_toward_exit}
+        return frozenset(agent.item for agent in self.agents if not agent.counts_toward_exit) - counting
+
     def exit_code(self) -> int:
         """Spec 6.2: 2 (incomplete) outranks 1 (failing findings), which outranks 3 (lock absent or stale)."""
         if self.errors:
             return 2
         if self.fail_on != "never":
             limit = SEVERITY_RANK[self.fail_on]
-            exempt = {agent.item for agent in self.agents if not agent.counts_toward_exit}  # a remote agent on a request (P16)
+            exempt = self.exempt_items()
             if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):
                 return 1
         if self.lock.status in ("stale", "absent"):

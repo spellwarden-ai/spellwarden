@@ -701,7 +701,8 @@ class SignatureOutcome(_Model):
     """What the command found out about one entry of a card's `signatures` (O4 spec 5.2). `key_source` is `keys_file` or
     `jku`; `outcome` is `verified`, `bad_signature`, `untrusted_key`, `no_key`, `key_unavailable`, `malformed`,
     `refused_alg`, `unverifiable_alg`, `embedded_key_only` or `unsigned_legacy`; `payload_form` is the form that verified
-    (`as_served`, `spec`, `sdk`); `unsigned_members` are the pointers of non-empty members that form left out."""
+    (`as_served`, `spec`, `sdk`); `unsigned_members` are the pointers of non-empty members that form left out.
+    `key_thumbprint` (1.47.0) is the RFC 7638 thumbprint of the key that verified; it stays out of the JSON form."""
     index: int
     alg: str | None
     kid: str | None
@@ -711,6 +712,12 @@ class SignatureOutcome(_Model):
     payload_form: str | None = None
     unsigned_members: tuple[str, ...] = ()
     detail: str | None = None
+    key_thumbprint: str | None = None  # set for a verified outcome only
+
+    def to_dict(self) -> dict:
+        data = _Model.to_dict(self)
+        del data["key_thumbprint"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,6 +4,8 @@ the key rules, and the one module that imports `cryptography`."""
 from __future__ import annotations
 
 import ast
+import base64
+import hashlib
 import json
 from pathlib import Path
 
@@ -245,3 +247,85 @@ def test_b1_only_jws_imports_cryptography_and_nothing_in_it_signs():
     for module in (jws, jws_verify):
         defined = [name for name, value in vars(module).items() if callable(value) and getattr(value, "__module__", "") == module.__name__]
         assert [name for name in defined if "sign" in name.lower()] == [] and "verify" in defined
+
+
+# --- the thumbprint of a key ---------------------------------------------------------------------------------------------
+
+RFC_7638_N = ("0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMs"
+              "tn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajr"
+              "n1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw")
+
+
+def sha256_of(text: str) -> str:
+    """The base64url SHA-256 of a JSON text written out by hand, without the code under test."""
+    return base64.urlsafe_b64encode(hashlib.sha256(text.encode("ascii")).digest()).decode("ascii").rstrip("=")
+
+
+def test_the_thumbprint_of_the_rfc_7638_example_key():
+    entry = {"kty": "RSA", "n": RFC_7638_N, "e": "AQAB", "alg": "RS256", "kid": "2011-04-29"}  # section 3.1
+    [key] = jws.load_jwks(json.dumps({"keys": [entry]}).encode()).keys
+    assert jws.jwk_thumbprint(key) == "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
+
+
+@pytest.mark.parametrize(("crv", "size"), [("P-256", 32), ("P-384", 48), ("P-521", 66)])
+def test_an_ec_coordinate_that_starts_with_a_zero_byte_keeps_its_length(crv, size):
+    key = jws.Jwk("k", "EC", crv, None, None, None, x=0x0102, y=7)
+    x, y = (base64.urlsafe_b64encode(b"\0" * (size - len(end)) + end).decode("ascii").rstrip("=") for end in (b"\x01\x02", b"\x07"))
+    assert len(x) == len(y) == {32: 43, 48: 64, 66: 88}[size]
+    assert jws.jwk_thumbprint(key) == sha256_of(f'{{"crv":"{crv}","kty":"EC","x":"{x}","y":"{y}"}}')
+
+
+def test_a_coordinate_published_without_its_leading_zero_bytes_gives_the_same_thumbprint():
+    entry = {"kty": "EC", "crv": "P-256", "kid": "k", "y": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc"}
+    padded, short = (jws.load_jwks(json.dumps({"keys": [{**entry, "x": x}]}).encode()).keys[0]
+                     for x in ("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQI", "AQI"))
+    assert jws.jwk_thumbprint(padded) == jws.jwk_thumbprint(short) is not None
+
+
+def test_the_thumbprint_of_every_fixture_key_equals_the_one_over_its_own_members():
+    required = {"EC": ("crv", "kty", "x", "y"), "RSA": ("e", "kty", "n"), "OKP": ("crv", "kty", "x")}
+    entries = {entry["kid"]: entry for entry in json.loads((SIGNED / "jwks.json").read_text(encoding="utf-8"))["keys"]}
+    compared = set()
+    for key in keyset().keys:
+        if key.crv == "Ed448":
+            continue
+        entry = entries[key.kid]
+        text = "{" + ",".join(f'"{name}":"{entry[name]}"' for name in required[entry["kty"]]) + "}"
+        assert jws.jwk_thumbprint(key) == sha256_of(text), key.kid
+        assert len(jws.jwk_thumbprint(key)) == 43
+        compared.add((key.kty, key.crv))
+    assert compared == {("EC", "P-256"), ("EC", "P-384"), ("EC", "P-521"), ("RSA", None), ("OKP", "Ed25519")}
+
+
+def test_an_ed448_key_has_no_thumbprint():
+    [key] = [key for key in keyset().keys if key.crv == "Ed448"]
+    assert jws.jwk_thumbprint(key) is None
+
+
+def test_a_coordinate_longer_than_its_curve_has_no_thumbprint_and_raises_nothing():
+    entry = {"kty": "EC", "crv": "P-256", "kid": "k", "x": b64url_encode(b"\1" * 33), "y": "AQ"}  # no point of the curve, kept at load
+    [key] = jws.load_jwks(json.dumps({"keys": [entry]}).encode()).keys
+    assert not jws.usable(key) and jws.jwk_thumbprint(key) is None
+
+
+def test_a_verified_outcome_names_its_key_and_no_other_outcome_does():
+    [key] = [key for key in keyset().keys if key.kid == "es256"]
+    [verified] = outcomes("es256")
+    assert (verified.outcome, verified.key_thumbprint) == ("verified", jws.jwk_thumbprint(key))
+    [entry] = signature_inputs(card("es256-jku"))
+    assert outcome_of(entry, Trust(), {entry.jku: KeyFetch(keyset())}).key_thumbprint == verified.key_thumbprint
+    others = {"es256-tampered": "bad_signature", "es256-legacy": "unsigned_legacy", "hs256": "unverifiable_alg",
+              "es256-stranger": "untrusted_key", "none": "refused_alg", "no-kid": "malformed"}
+    for name, kind in others.items():
+        [outcome] = outcomes(name)
+        assert (outcome.outcome, outcome.key_thumbprint) == (kind, None), name
+
+
+def test_the_verified_outcome_names_the_key_that_verified_not_the_first_with_its_kid():
+    entries = json.loads((SIGNED / "jwks.json").read_text(encoding="utf-8"))["keys"]
+    es256 = next(entry for entry in entries if entry["kid"] == "es256")
+    stranger = json.loads((SIGNED / "jwks-stranger.json").read_text(encoding="utf-8"))["keys"][0]
+    both = jws.load_jwks(json.dumps({"keys": [{**stranger, "kid": "es256"}, es256]}).encode())
+    first, second = both.keys
+    [outcome] = outcomes("es256", Trust("keys.json", "loaded", both))
+    assert outcome.key_thumbprint == jws.jwk_thumbprint(second) != jws.jwk_thumbprint(first)

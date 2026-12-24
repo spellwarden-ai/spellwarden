@@ -1,14 +1,17 @@
 """O4 spec claim R1: for every A2A rule a positive and a negative card, each with the complete set of findings the engine
 reports for it (`(rule id, severity, evidence pointer)`). Every card is a small change to the clean signed card, so the
-cards are built here instead of being one pair of near-identical files per rule; `test_fixture_coverage.py` runs them."""
+cards are built here instead of being one pair of near-identical files per rule; `test_fixture_coverage.py` runs them. The rules
+of a delegation policy (SW-A2A-020 to 023) judge agents against a policy, so their cases hold both (`DelegationCase`)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from a2a_cards import clean_card
+from a2a_cards import card_bytes, clean_card
 from conftest import credential
 
+from spellwarden_scan.a2a import parse_agent_card
 from spellwarden_scan.model import CardOrigin, SignatureOutcome
+from spellwarden_scan.rules.a2a import DelegationAgent
 
 WELL_KNOWN = "public/.well-known/agent-card.json"
 REMOTE = CardOrigin("remote", "well_known", "https://agent.example.com/", "https://agent.example.com/.well-known/agent-card.json")
@@ -29,6 +32,16 @@ class Case:
     path: str = WELL_KNOWN
     origin: CardOrigin = CardOrigin("repository", "well_known")
     signatures: tuple[SignatureOutcome, ...] = VERIFIED
+    expected: frozenset[tuple[str, str, str]] = frozenset()
+
+
+@dataclass(frozen=True)
+class DelegationCase:
+    """Agents a scan has read, a delegation policy (as a pack document holds it) and the names the repository has as a caller.
+    `expected` is the complete set of findings of the pass, as in `Case`."""
+    agents: tuple[DelegationAgent, ...]
+    policy: dict
+    caller_names: frozenset[str] | None = frozenset({"repo:github:github.com/example/shop"})
     expected: frozenset[tuple[str, str, str]] = frozenset()
 
 
@@ -111,7 +124,37 @@ def _unsigned() -> dict:
     return clean_card()
 
 
-CASES: dict[str, dict[str, Case]] = {
+KEY, OTHER_KEY = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs", "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbW"
+
+
+def _policy(**changes) -> dict:
+    """A policy with one agent, whose endpoint is the interface of the clean card; `changes` are members of that agent."""
+    agent = {"id": "invoices", "name": "Invoice Helper", "card_url": "https://agent.example.com/",
+             "endpoint": "https://agent.example.com/a2a", "signing_key": None, "callers": ["repo:github:github.com/example/shop"],
+             "skills": ["*"], "runtime_service": None, "repository": None, **changes}
+    return {"max_chain": None, "accept_identities": ["oauth2"], "agents": [agent]}
+
+
+def _called(url: str) -> tuple[DelegationAgent, ...]:
+    """An entry of `a2a.agents` whose card was not fetched."""
+    return (DelegationAgent("remote", url, ".spellwarden/config.yml", None, None),)
+
+
+def _own(card: dict, *signatures: SignatureOutcome) -> tuple[DelegationAgent, ...]:
+    """A card of the repository."""
+    return (DelegationAgent("repository", None, WELL_KNOWN, parse_agent_card(WELL_KNOWN, card_bytes(card)),
+                            CardOrigin("repository", "well_known"), signatures),)
+
+
+def _signs_in_with(scheme: dict) -> dict:
+    return signed_card(securitySchemes={"main": scheme}, securityRequirements=[{"schemes": {"main": {"list": []}}}])
+
+
+def _by_key(thumbprint: str) -> SignatureOutcome:
+    return outcome("verified", key_source="keys_file", payload_form="as_served", key_thumbprint=thumbprint)
+
+
+CASES: dict[str, dict[str, Case | DelegationCase]] = {
     "SW-A2A-001": {
         "positive": Case(signed_card(skills=[]), expected=hit("SW-A2A-001", "medium", "/skills")),
         "negative": Case(with_interface(protocolVersion="1.0.1")),
@@ -202,5 +245,24 @@ CASES: dict[str, dict[str, Case]] = {
                          expected=hit("SW-A2A-019", "high", "/security_requirements")),
         "negative": Case(_renamed(signed_card(), "securityRequirements", "security_requirements"),
                          expected=hit("SW-A2A-001", "medium", "/security_requirements")),
+    },
+    "SW-A2A-020": {
+        "positive": DelegationCase(_called("https://other.example.com/"), _policy(), expected=hit("SW-A2A-020", "high", "a2a.agents")),
+        "negative": DelegationCase(_called("https://AGENT.example.com:443/.well-known/agent-card.json"), _policy()),
+    },
+    "SW-A2A-021": {
+        "positive": DelegationCase(_own(signed_card()), _policy(skills=["archive"]),
+                                   expected=hit("SW-A2A-021", "medium", "skills[summarise]")),
+        "negative": DelegationCase(_own(signed_card()), _policy(skills=["archive", "summarise"])),
+    },
+    "SW-A2A-022": {
+        "positive": DelegationCase(_own(_signs_in_with({"apiKeySecurityScheme": {"location": "header", "name": "X-Key"}})), _policy(),
+                                   expected=hit("SW-A2A-022", "high", "/securityRequirements/0")),
+        "negative": DelegationCase(_own(signed_card()), _policy()),
+    },
+    "SW-A2A-023": {
+        "positive": DelegationCase(_own(signed_card(), _by_key(OTHER_KEY)), _policy(signing_key=KEY),
+                                   expected=hit("SW-A2A-023", "high", "signatures")),
+        "negative": DelegationCase(_own(signed_card(), _by_key(KEY)), _policy(signing_key=KEY)),
     },
 }

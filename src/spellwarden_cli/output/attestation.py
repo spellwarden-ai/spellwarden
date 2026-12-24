@@ -122,10 +122,10 @@ def _targets(items: list[_Item], row: ReportFinding) -> list[_Item]:
 def outside_items(report: Report, data: AttestationInput, *,
                   trust_accepted: bool = False) -> list[tuple[ReportFinding, bool]]:
     """1.46.0: the findings of `report` that belong to no item of the statement, each with whether it counts for the exit code
-    of a scan: one of a remote agent may not (`Report.exit_code`). The open ones, and without `trust_accepted` those a baseline
+    of a scan: one of a remote agent may not (`Report.exempt_items`). The open ones, and without `trust_accepted` those a baseline
     accepts: it came with the folder. What Spellwarden reviewed (`reviewed`) is accepted by the scanner itself."""
     items = [_Item(row) for row in data.identities.items]
-    exempt = {agent.item for agent in report.agents if not agent.counts_toward_exit}
+    exempt = report.exempt_items()
     states = ("open",) if trust_accepted else ("open", "accepted")
     return [(row, row.item not in exempt) for row in data.findings if _state(row) in states and not _targets(items, row)]
 

@@ -21,7 +21,7 @@ from spellwarden_scan.exports import (
     CANNOT_ENFORCE, ENFORCED_NOTES, EXPORT_TARGETS, README_NAME, TARGET_NAMES, VENDOR_LINE, build, coverage,
 )
 from spellwarden_scan.exports import agentgateway as A
-from spellwarden_scan.packs import ENFORCEMENT_IDS
+from spellwarden_scan.packs import SCHEMA1_IDS
 
 BUILT = "2026-12-01T10:00:00Z"
 destructive = destructive_rule()
@@ -248,7 +248,7 @@ def test_the_export_is_deterministic_and_ascii_and_none_and_no_pins_are_the_same
 def test_coverage_of_the_baseline():
     enforced, cannot, not_included = coverage(baseline_pack(), "agentgateway")
     assert enforced == ["SW-GW-006 (denied: the gateway cannot ask a person)"]
-    assert [rule_id for rule_id, _ in cannot] == [i for i in ENFORCEMENT_IDS if i != "SW-GW-006"]
+    assert [rule_id for rule_id, _ in cannot] == [i for i in SCHEMA1_IDS if i != "SW-GW-006"]
     assert not_included == []
     assert CANNOT_ENFORCE[("SW-GW-004", "agentgateway")] == "agentgateway's guardrails are not written by this export"
 

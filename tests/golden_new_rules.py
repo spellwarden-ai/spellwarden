@@ -2,12 +2,16 @@
 SARIF rule table, so a report written by this scanner holds four descriptors that a report recorded by an older release does not, and every `ruleIndex` after the first
 of them is higher by the number of new descriptors before it. `without_new_rules` takes the descriptors out and renumbers
 `ruleIndex` through the reduced table, so that the golden tests of the older releases go on proving every other byte of their
-reports unchanged. The reports of the other formats name no rule table and come back as the very same text."""
+reports unchanged. The reports of the other formats name no rule table and come back as the very same text. 1.33.0 and 1.34.0
+added two skill rules each, and 1.47.0 the four rules of a delegation policy, which a scan without a policy never raises: they
+come out the same way, and a report that held a finding of one of them would fail here, not lose it."""
 from __future__ import annotations
 
 import json
 
-NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042")
+ADDED_IN_1_47_0 = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023")
+NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042",
+                *ADDED_IN_1_47_0)
 # 1.34.0 widened SW-SKL-008 and retitled it (the title only; the id, the severity and the tags are the recorded ones). A report of an
 # older release holds the 1.33.0 title and its SARIF `name`, so `with_1_33_0_titles` puts them back in the text of a report.
 ADDED_IN_1_34_0 = ("SW-SKL-039", "SW-SKL-040")
@@ -43,9 +47,10 @@ def without_new_rules(name: str, text: str, ids: tuple[str, ...] = NEW_RULE_IDS)
 
 
 def as_1_33_0(name: str, text: str) -> str:
-    """`text`, the report `name`, as 1.33.0 wrote it where 1.34.0 changes nothing else: the SW-SKL-008 words put back and the SARIF
-    descriptors of the new rules taken out."""
-    return without_new_rules(name, with_1_33_0_titles(text), ADDED_IN_1_34_0)
+    """`text`, the report `name`, as 1.33.0 wrote it where 1.34.0 and 1.47.0 change nothing else: the SW-SKL-008 words put back and
+    the SARIF descriptors of the new rules taken out."""
+    return without_new_rules(name, with_1_33_0_titles(text), (*ADDED_IN_1_34_0, *ADDED_IN_1_47_0))
 
 
-__all__ = ["ADDED_IN_1_34_0", "NEW_RULE_IDS", "RETITLED_1_34_0", "as_1_33_0", "with_1_33_0_titles", "without_new_rules"]
+__all__ = ["ADDED_IN_1_34_0", "ADDED_IN_1_47_0", "NEW_RULE_IDS", "RETITLED_1_34_0", "as_1_33_0", "with_1_33_0_titles",
+           "without_new_rules"]

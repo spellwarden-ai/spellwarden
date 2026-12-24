@@ -9,6 +9,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 import yaml
+from test_base_revision import push
 
 from spellwarden_cli import baseline, safe_yaml
 
@@ -418,6 +419,8 @@ def test_add_accepts_a_connected_finding_by_fingerprint_rule_and_path_under_the_
 
 @pytest.mark.parametrize("fingerprints, rule", [
     (["a" * 64], "SW-SKL-007"),                # an offline rule is judged by the scan: it needs a current finding
+    (["a" * 64], "SW-A2A-019"),                # so is a rule on an agent card alone
+    (["a" * 64], "SW-A2A-024"),                # not a rule of the delegation policy
     (["a" * 64], "SW-REG-9"),                  # not a rule id
     (["a" * 64, "e" * 64], "SW-REG-001"),      # one rule cannot describe two fingerprints
 ])
@@ -433,6 +436,85 @@ def test_add_refuses_rule_or_path_without_fingerprint(tmp_path, make_repo, run_c
     repo = _repo(tmp_path, make_repo)
     code, _out, err = run_cli(["baseline", "add", str(repo), "--all", "--rule", "SW-REG-001", "--reason", "x"])
     assert code == 2 and "--fingerprint" in err
+
+
+# --- 1.47.0: entries for findings of a delegation policy, most of which need the repository's name from the CI run --------
+
+DELEGATION_IDS = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023")
+SETTINGS = ".spellwarden/config.yml"
+RULES_NAMED = "an SW-REG, SW-ORG, SW-DEP or SW-ADV rule id, or SW-A2A-020 to SW-A2A-023"
+
+
+@pytest.mark.parametrize("rule", DELEGATION_IDS)
+def test_add_accepts_a_delegation_finding_the_scan_cannot_see_for_up_to_365_days(rule, tmp_path, make_repo, run_cli):
+    repo = _repo(tmp_path, make_repo)
+    add = ["baseline", "add", str(repo), "--fingerprint", "a" * 64, "--rule", rule, "--finding-path", SETTINGS, "--reason", "x",
+           "--as-of", "2027-03-01"]
+    code, _out, err = run_cli([*add, "--days", "366"])
+    assert code == 2 and "at most 365 days" in err
+    assert not (repo / baseline.BASELINE_PATH).exists()
+    for days in (200, 365):
+        code, _out, err = run_cli([*add, "--days", str(days)])
+        assert code == 0, err
+        loaded = baseline.load_baseline(str(repo))
+        (entry,) = loaded.entries
+        assert loaded.invalid == () and (entry.fingerprint, entry.rule, entry.path) == ("a" * 64, rule, SETTINGS)
+        assert (entry.expires - entry.added).days == days
+
+
+@pytest.mark.parametrize("rule", DELEGATION_IDS)
+def test_a_delegation_entry_is_listed_as_connected_and_pruned_only_after_expiry_and_grace(rule, tmp_path, make_repo, run_cli):
+    repo = _repo(tmp_path, make_repo)
+    _write(repo, [_entry("a" * 64, rule=rule, path=SETTINGS, added="2027-01-01", expires="2027-03-01"),
+                  _entry("b" * 64, rule="SW-A2A-019", path=SETTINGS, added="2027-01-01", expires="2027-03-01")])
+    code, out, err = run_cli(["baseline", "list", str(repo), "--as-of", "2027-02-01"])
+    assert code == 0, err
+    assert {line.split()[2][0]: line.split()[0] for line in out.splitlines()} == {"a": "connected", "b": "unmatched"}
+    for as_of, removed, left in (("2027-02-01", "1 entry", ["a"]), ("2027-03-31", "0 entries", ["a"]), ("2027-04-01", "1 entry", [])):
+        code, out, err = run_cli(["baseline", "prune", str(repo), "--as-of", as_of])
+        assert code == 0 and f"Removed {removed} " in out, err
+        assert [entry.fingerprint[0] for entry in baseline.load_baseline(str(repo)).entries] == left
+
+
+def test_the_help_and_the_refusal_of_a_rule_name_the_delegation_rules(tmp_path, make_repo, run_cli):
+    _code, out, _err = run_cli(["baseline", "add", "--help"], env={"COLUMNS": "1000"})
+    assert RULES_NAMED in out
+    repo = _repo(tmp_path, make_repo)
+    code, _out, err = run_cli(["baseline", "add", str(repo), "--fingerprint", "a" * 64, "--rule", "SW-A2A-019", "--reason", "x"])
+    assert code == 2 and RULES_NAMED in err and "'SW-A2A-019' is judged by the scan itself" in err
+
+
+def test_an_accepted_delegation_finding_of_a_ci_run_stays_accepted_after_a_prune_outside_ci(tmp_path, make_repo, run_cli):
+    call = "https://billing.example.com/"
+    agent = {"id": "billing", "name": "Billing", "card_url": call, "endpoint": None, "signing_key": None,
+             "callers": ["repo:github:github.com/acme/shop"], "skills": ["*"], "runtime_service": None, "repository": None}
+    policy = {"max_chain": None, "accept_identities": ["oauth2"], "agents": [agent]}
+    base = tmp_path / "repo"
+    base.mkdir()
+    repo = make_repo(base, {SETTINGS: json.dumps({"version": 1, "a2a": {"agents": [call], "policy": "policy.json"}}),
+                            "policy.json": json.dumps(policy)})
+    ci = {**push(tmp_path), "GITHUB_SERVER_URL": "https://github.com"}
+
+    def in_ci(*extra: str) -> tuple[int, dict]:
+        code, out, err = run_cli(["scan", str(repo), "--format", "json", "--no-telemetry", "--as-of", "2026-12-15", *extra], env=ci)
+        assert out, err
+        return code, json.loads(out)
+
+    code, report = in_ci()
+    (finding,) = report["findings"]
+    assert code == 1 and (finding["rule_id"], finding["suppressed"]) == ("SW-A2A-020", False)
+    # Outside CI nobody knows which repository this is, so the finding is not there to be accepted by its fingerprint alone.
+    add = ["baseline", "add", str(repo), "--fingerprint", finding["fingerprint"], "--reason", "Agreed.", "--as-of", "2026-12-01"]
+    code, _out, err = run_cli(add)
+    assert code == 2 and "no current finding" in err
+    code, _out, err = run_cli([*add, "--rule", "SW-A2A-020", "--finding-path", finding["location"]["path"]])
+    assert code == 0, err
+    code, out, err = run_cli(["baseline", "prune", str(repo), "--as-of", "2026-12-15"])
+    assert code == 0 and "Removed 0 entries" in out, err
+    for extra in ((), ("--fail-on", "low")):
+        code, report = in_ci(*extra)
+        assert code == 0 and [(row["rule_id"], row["suppressed"]) for row in report["findings"]] == [("SW-A2A-020", True)]
+        assert "baseline_mismatch" not in [notice["code"] for notice in report["notices"]]
 
 
 def test_a_baseline_reason_with_a_lone_surrogate_escape_is_read_as_the_replacement_character(tmp_path, make_repo, run_cli):

@@ -3,15 +3,19 @@ the key source next to every signature status, the note on remote agents, and th
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import jsonschema
+import pytest
 from a2a_cards import card_bytes, clean_card
 
 from spellwarden_scan import CardOrigin, RuleSet, SignatureOutcome, __version__, evaluate_agent_card, parse_agent_card
 from spellwarden_scan.model import Finding, Location
+from spellwarden_scan.rules.a2a import DELEGATION_VALUES
 
 from spellwarden_cli.output import FORMATS, agents as agent_view
+from spellwarden_cli.output.markdown import MAX_ROWS
 from spellwarden_cli.report import AgentReport, LockState, Notice, Report, ReportFinding, to_json_dict
 
 RULES = RuleSet.baseline()
@@ -128,7 +132,7 @@ def test_sarif_gives_a_remote_agent_a_logical_location_and_a_repository_card_a_p
     logical = by_item[".spellwarden/config.yml"]["locations"][0]["logicalLocations"]
     assert logical == [{"fullyQualifiedName": "a2a-agent:https://agent.example.com/", "kind": "resource"}]
     rules = {rule["id"]: rule for rule in document["runs"][0]["tool"]["driver"]["rules"]}
-    assert len([rule for rule in rules if rule.startswith("SW-A2A")]) == 19
+    assert len([rule for rule in rules if rule.startswith("SW-A2A")]) == 23
     assert rules["SW-A2A-015"]["properties"]["security-severity"] == "9.5" and "ASI03" in rules["SW-A2A-015"]["properties"]["tags"]
 
 
@@ -147,3 +151,133 @@ def test_the_json_report_with_agents_validates_against_the_schema_and_a_report_w
     jsonschema.validate(document, SCHEMA)
     assert [agent["item"] for agent in document["agents"]] == sorted(agent["item"] for agent in document["agents"])
     assert "agents" not in to_json_dict(report_of())
+
+
+# 1.47.0: what the delegation policy in force says of each agent, and the agents a pull or merge request adds
+
+THREE = ("text", "markdown", "html")
+HEADER = "| Agent | Origin | Card | Signature |"
+ADDED_WORDS = "skipped (added by this request, so not fetched)"
+
+
+def judged(value: str | None, path: str = "a/agent-card.json", outcomes=None) -> AgentReport:
+    outcomes = verified("keys_file") if outcomes is None else outcomes
+    return replace(agent_of(signed_card(), path, outcomes)[0], delegation=value)
+
+
+def added_agent(value: str | None = "allowed_unchecked") -> AgentReport:
+    return AgentReport("a2a-agent:https://new.example/", "remote", "well_known", "skipped", skip_reason="from_request",
+                       delegation=value)
+
+
+def base_agent() -> AgentReport:
+    return AgentReport("a2a-agent:https://base.example/", "remote", "well_known", "skipped", skip_reason="probe_off",
+                       counts_toward_exit=False, delegation="allowed_unchecked")
+
+
+def table_of(markdown: str) -> list[str]:
+    """The lines of the table of agents, its header first."""
+    lines = markdown.split("\n")
+    start = next(number for number, line in enumerate(lines) if line.startswith(HEADER))
+    return lines[start:lines.index("", start)]
+
+
+def test_every_value_a_policy_gives_has_its_words():
+    assert tuple(agent_view.DELEGATION_WORDS) == DELEGATION_VALUES
+
+
+@pytest.mark.parametrize(("value", "words"), [
+    ("allowed", "allowed"), ("allowed_unchecked", "allowed, card not checked"), ("not_allowed", "not allowed"),
+    ("not_judged", "not checked"), ("governed", "in the policy"), ("not_governed", "not in the policy")])
+def test_the_three_formats_say_what_the_delegation_policy_says_of_an_agent(value, words):
+    report = report_of(judged(value, outcomes=verified("keys_file", "spec", ["/x-vendor"])))
+    signature = "signature verified with the trusted key file"
+    assert (f"    {signature}\n    delegation policy: {words}\n    verified without these members: /x-vendor\n"
+            in FORMATS["text"](report))
+    header, rule, row = table_of(FORMATS["markdown"](report))
+    assert (header, rule) == (f"{HEADER} Delegation policy |", "|---|---|---|---|---|")
+    assert row.endswith(f" | {signature} | {words} |")
+    assert f"; {signature}; delegation policy: {words}<br>verified without these members: /x-vendor" in FORMATS["html"](report)
+
+
+def test_an_agent_without_a_value_has_a_dash_in_the_table_and_no_line_elsewhere():
+    report = report_of(judged(None), judged("governed", "b/agent-card.json"))
+    assert [row.rsplit(" | ", 1)[1] for row in table_of(FORMATS["markdown"](report))[2:]] == ["- |", "in the policy |"]
+    for fmt in ("text", "html"):
+        assert FORMATS[fmt](report).count("delegation policy: ") == 1
+
+
+def test_a_report_without_values_keeps_the_section_it_had():
+    skipped = AgentReport("a2a-agent:https://a.example/", "remote", "well_known", "skipped", skip_reason="probe_off",
+                          counts_toward_exit=False)
+    report = report_of(skipped, judged(None, outcomes=verified("jku", "spec", ["/x-vendor"])))
+    summary = "format 1.0, protocol 1.0, migration ready"
+    signature = "signature verified with the key set the card names"
+    text, markdown, html = (FORMATS[fmt](report) for fmt in THREE)
+    assert f"""A2A agent cards
+  a2a-agent:https://a.example/ (remote agent, well_known): skipped (probe_off)
+  a2a-card:a/agent-card.json (repository, well_known): {summary}
+    {signature}
+    verified without these members: /x-vendor
+    13. Re-run the Spellwarden scan
+  {agent_view.REMOTE_NOTE}
+
+""" in text
+    assert f"""**A2A agent cards:**
+
+{HEADER}
+|---|---|---|---|
+| `a2a-agent:https://a.example/` | remote agent, well\\_known | skipped (probe\\_off) | - |
+| `a2a-card:a/agent-card.json` | repository, well\\_known | {summary} | {signature} |
+
+`a2a-card:a/agent-card.json`:
+- verified without these members: /x-vendor
+
+{agent_view.REMOTE_NOTE}
+
+""" in markdown
+    assert f"""<h2>A2A agent cards</h2>
+<ul>
+<li><code>a2a-agent:https://a.example/</code> (remote agent, well_known): skipped (probe_off)</li>
+<li><code>a2a-card:a/agent-card.json</code> (repository, well_known): {summary}; {signature}\
+<br>verified without these members: /x-vendor<br>13. Re-run the Spellwarden scan</li>
+</ul>
+<p>{agent_view.REMOTE_NOTE}</p>
+""" in html
+    for out in (text, markdown, html):
+        assert "elegation policy" not in out and agent_view.ADDED_NOTE not in out
+
+
+def test_the_table_has_the_column_when_only_an_agent_past_its_last_row_has_a_value():
+    agents = [judged(None, f"{number:03}/agent-card.json") for number in range(MAX_ROWS)]
+    report = report_of(*agents, judged("not_governed", "999/agent-card.json"))
+    markdown = FORMATS["markdown"](report)
+    table = table_of(markdown)
+    assert table[0] == f"{HEADER} Delegation policy |" and len(table) == 2 + MAX_ROWS
+    assert {line.count("|") for line in table} == {6} and all(row.endswith(" | - |") for row in table[2:])
+    assert "\n1 more agents are in the JSON report.\n" in markdown
+    assert "    delegation policy: not in the policy\n" in FORMATS["text"](report)
+
+
+def test_an_agent_a_request_adds_is_said_in_words_and_its_note_stands_alone():
+    report = report_of(added_agent("not_allowed"))
+    for fmt in THREE:
+        out = FORMATS[fmt](report)
+        assert ADDED_WORDS in out and "from_request" not in out and "from\\_request" not in out
+        assert agent_view.REMOTE_NOTE not in out and out.count(agent_view.ADDED_NOTE) == 1
+    assert f"{ADDED_WORDS}\n    delegation policy: not allowed\n" in FORMATS["text"](report)
+    assert f"{ADDED_WORDS}; delegation policy: not allowed</li>" in FORMATS["html"](report)
+    assert table_of(FORMATS["markdown"](report))[2].endswith(f" | {ADDED_WORDS} | - | not allowed |")
+    assert to_json_dict(report)["agents"][0]["skip_reason"] == "from_request"
+
+
+def test_the_note_on_added_agents_follows_the_note_on_remote_agents():
+    assert agent_view.ADDED_NOTE == ("Agents this request adds to a2a.agents are judged on this request, and a finding on one "
+                                     "fails it.")
+    first, second = agent_view.REMOTE_NOTE, agent_view.ADDED_NOTE
+    both, base = report_of(base_agent(), added_agent()), report_of(base_agent())
+    assert f"  {first}\n  {second}\n\n" in FORMATS["text"](both)
+    assert f"\n\n{first}\n\n{second}\n\n" in FORMATS["markdown"](both)
+    assert f"</ul>\n<p>{first}</p>\n<p>{second}</p>\n" in FORMATS["html"](both)
+    for fmt in THREE:
+        assert first in FORMATS[fmt](base) and second not in FORMATS[fmt](base)

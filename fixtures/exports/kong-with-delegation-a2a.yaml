@@ -1,0 +1,82 @@
+# Spellwarden policy export: pack "Platform team" 2.0, built 2026-12-01T10:00:00Z. Agent-to-agent calls.
+# Enforced here: SW-DG-009 (for calls that pass through the gateway, with the authentication plugin you attach), SW-DG-013 (for calls that pass through the gateway: call statistics in ai-a2a-proxy; your log or OpenTelemetry plugin sends them).
+# Not enforced by this target: SW-DG-010 (Kong decides the identity kind through the authentication plugin you attach, with your issuer, keys or certificates; the README names the plugins that match the accepted identities), SW-DG-011 (A2A requests do not name a skill, and Kong's A2A plugin has no per-skill or per-method setting), SW-DG-012 (A2A requests carry no delegation chain, and this export does not read the actors a caller's token may name (Kong 3.17 and later can), so it cannot count hops; the pack's chain check and the CI rules bound the chains that scanned repositories declare).
+# Kong limits only the calls that pass through it. Close each agent's own address to everything but this gateway, or a caller this file refuses can call the agent directly.
+# Needs Kong Gateway 3.14 or later with the AI Gateway Enterprise offering for ai-a2a-proxy.
+# For A2A 1.0 agents use 3.14.0.16, 3.15.0.9, 3.16.0.1 or later; for agent cards read through the gateway use 3.16.0.5 or later.
+# Kong accepts HTTPS only on a route that names no protocols (since 3.14).
+# Validate field names against the vendor's current documentation before use.
+_format_version: '3.0'
+consumer_groups:
+- name: sw-agent-orders
+- name: sw-repo-d8df79775b25
+- name: sw-agent-billing
+services:
+- name: sw-a2a-billing
+  url: https://billing.example.com/a2a/v1
+  routes:
+  - name: sw-a2a-billing
+    paths:
+    - /a2a/billing
+    - /a2a/billing/a2a/v1
+    plugins:
+    - name: ai-a2a-proxy
+      config:
+        logging:
+          log_statistics: true
+    - name: acl
+      config:
+        allow:
+        - sw-agent-orders
+        - sw-repo-d8df79775b25
+        include_consumer_groups: true
+- name: sw-a2a-billing-card
+  url: https://billing.example.com/.well-known/agent-card.json
+  routes:
+  - name: sw-a2a-billing-card
+    paths:
+    - /a2a/billing/.well-known/agent-card.json
+    plugins:
+    - name: ai-a2a-proxy
+      config:
+        logging:
+          log_statistics: true
+- name: sw-a2a-orders
+  url: https://orders.example.com/agents/orders
+  routes:
+  - name: sw-a2a-orders
+    paths:
+    - /a2a/orders
+    plugins:
+    - name: ai-a2a-proxy
+      config:
+        logging:
+          log_statistics: true
+- name: sw-a2a-orders-card
+  url: https://orders.example.com/agents/orders/.well-known/agent-card.json
+  routes:
+  - name: sw-a2a-orders-card
+    paths:
+    - /a2a/orders/.well-known/agent-card.json
+    plugins:
+    - name: ai-a2a-proxy
+      config:
+        logging:
+          log_statistics: true
+- name: sw-a2a-reports
+  url: https://reports.example.com/a2a
+  routes:
+  - name: sw-a2a-reports
+    paths:
+    - /a2a/reports
+    plugins:
+    - name: ai-a2a-proxy
+      config:
+        logging:
+          log_statistics: true
+    - name: acl
+      config:
+        allow:
+        - sw-agent-billing
+        - sw-agent-orders
+        include_consumer_groups: true

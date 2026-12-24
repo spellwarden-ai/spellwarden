@@ -1,6 +1,6 @@
-"""What the text and Markdown reports say about each A2A agent (O4 spec 6.10): one description both formats render, so that they
+"""What the text, Markdown and HTML reports say about each A2A agent (O4 spec 6.10): one description they all render, so that they
 cannot disagree. Plain strings, not yet escaped: every string from a card is cut to 300 characters here and escaped by the
-caller (`escape.terminal`, `escape.markdown`)."""
+caller (`escape.terminal`, `escape.markdown`, `escape.html`)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,6 +11,15 @@ CUT = 300
 KEY_SOURCES = {"keys_file": "the trusted key file", "jku": "the key set the card names"}
 HOW_TO_VERIFY = "set a2a.keys to a key file of the repository, or run with --probe to fetch the key set the card names"
 REMOTE_NOTE = "Findings on remote agents do not fail a pull or merge request; they fail the default-branch run."
+# 1.47.0: the note on the agents a pull or merge request adds, whose findings count, unlike those `REMOTE_NOTE` is about
+ADDED_NOTE = "Agents this request adds to a2a.agents are judged on this request, and a finding on one fails it."
+# 1.47.0: the skip reasons said in words; any other is shown as the JSON report has it
+SKIP_WORDS = {"from_request": "added by this request, so not fetched"}
+# 1.47.0: what the delegation policy says of an agent, for each of `rules.a2a.DELEGATION_VALUES`
+DELEGATION_WORDS = {
+    "allowed": "allowed", "allowed_unchecked": "allowed, card not checked", "not_allowed": "not allowed",
+    "not_judged": "not checked", "governed": "in the policy", "not_governed": "not in the policy",
+}
 SOURCES = {"repository": "repository", "remote": "remote agent"}
 
 
@@ -27,6 +36,7 @@ class AgentView:
     signature: str | None
     unsigned: tuple[str, ...]
     checklist: tuple[str, ...]
+    delegation: str | None = None  # 1.47.0: in words; None without a policy
 
 
 def signature_text(agent: AgentReport) -> str | None:
@@ -54,16 +64,17 @@ def signature_text(agent: AgentReport) -> str | None:
 
 def view_of(agent: AgentReport) -> AgentView:
     origin = SOURCES[agent.source] + (f", {agent.path_form}" if agent.path_form else "")
+    delegation = DELEGATION_WORDS[agent.delegation] if agent.delegation is not None else None
     result = agent.result
     if result is None:
-        why = agent.skip_reason if agent.status == "skipped" else agent.fail_reason
+        why = SKIP_WORDS.get(agent.skip_reason or "", agent.skip_reason) if agent.status == "skipped" else agent.fail_reason
         extra = f" {agent.fetch['http_status']}" if agent.fetch and agent.fetch.get("http_status") else ""
-        return AgentView(agent.item, origin, f"{agent.status} ({why}{extra})", None, (), ())
+        return AgentView(agent.item, origin, f"{agent.status} ({why}{extra})", None, (), (), delegation)
     unsigned = tuple(short(pointer) for outcome in result.signatures for pointer in outcome.unsigned_members)
     versions = ", ".join(result.protocol_versions) or "none declared"
     summary = f"format {result.card_format}, protocol {versions}, migration {result.migration_status}"
     checklist = tuple(f"{item.order}. {short(item.text)}" for item in result.checklist)
-    return AgentView(agent.item, origin, summary, signature_text(agent), unsigned, checklist)
+    return AgentView(agent.item, origin, summary, signature_text(agent), unsigned, checklist, delegation)
 
 
 def views(report: Report) -> list[AgentView]:
@@ -72,3 +83,8 @@ def views(report: Report) -> list[AgentView]:
 
 def remote_note_applies(report: Report) -> bool:
     return any(not agent.counts_toward_exit for agent in report.agents)
+
+
+def added_note_applies(report: Report) -> bool:
+    """1.47.0: whether the report has an agent the pull or merge request adds."""
+    return any(agent.skip_reason == "from_request" for agent in report.agents)

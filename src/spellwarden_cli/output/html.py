@@ -220,13 +220,16 @@ def _agents(report: Report) -> list[str]:
     parts = ["<h2>A2A agent cards</h2>", "<ul>"]
     for view in agent_view.views(report):
         signature = f"; {_e(view.signature)}" if view.signature is not None else ""
+        delegation = f"; delegation policy: {_e(view.delegation)}" if view.delegation is not None else ""  # 1.47.0
         unsigned = f"<br>verified without these members: {_e(', '.join(view.unsigned))}" if view.unsigned else ""
         steps = "".join(f"<br>{_e(step)}" for step in view.checklist)
         parts.append(f"<li><code>{_e(view.item)}</code> ({_e(view.origin)}): {_e(view.summary)}"
-                     f"{signature}{unsigned}{steps}</li>")
+                     f"{signature}{delegation}{unsigned}{steps}</li>")
     parts.append("</ul>")
     if agent_view.remote_note_applies(report):
         parts.append(f"<p>{_e(agent_view.REMOTE_NOTE)}</p>")
+    if agent_view.added_note_applies(report):  # 1.47.0
+        parts.append(f"<p>{_e(agent_view.ADDED_NOTE)}</p>")
     return parts
 
 

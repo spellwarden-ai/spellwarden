@@ -1,9 +1,11 @@
-"""The eight enforcement rules of product spec 9.4 screen 4 (Phase C spec 5.3),
-renamed to the `SW-` prefix. An enforcement rule is not a detection rule: it
-names a control an export can enforce. `targets` is what the rule is meant
-for; `enforced_by` is the subset this release enforces (an export, or the
-private registry's admission policy for SW-RG-007). Checked once, at import,
-like `make_rule`."""
+"""The thirteen enforcement rules: the eight every pack document lists, and
+the five on agent-to-agent calls (SW-DG-009 to SW-DG-013, 1.47.0), which only
+a document with a delegation policy lists. Code that asks what a pack does
+reads the rules of the document, never this whole table. An enforcement rule
+is not a detection rule: it names a control an export can enforce. `targets`
+is what the rule is meant for; `enforced_by` is the subset this release
+enforces (an export, or the private registry's admission policy for
+SW-RG-007). Checked once, at import, like `make_rule`."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -57,8 +59,8 @@ def _rule(rule_id: str, title: str, severity: str, *, owasp: tuple[str, ...], ni
     )
 
 
-# Id order is the order of the numbers (001 to 008), which are unique across the prefixes; the pack document's
-# `rules` list follows it (spec 5.4).
+# Id order is the order of the numbers (001 to 013), which are unique across the prefixes; the pack document's
+# `rules` list follows it (spec 5.4). A new rule goes at the end: `packs.SCHEMA1_IDS` is the first eight, for good.
 ENFORCEMENT_RULES: tuple[EnforcementRule, ...] = (
     _rule("SW-HK-001", "Block remote scripts piped to a shell in agent shell tools", "high",
           owasp=("ASI04",), nist=("SR-3",), targets=("claude-code-hooks",), enforced_by=("claude-code-hooks",)),
@@ -82,6 +84,16 @@ ENFORCEMENT_RULES: tuple[EnforcementRule, ...] = (
     _rule("SW-OB-008", "Emit an audit record for every tool call", "low",
           owasp=("MCP08",), nist=("AU-2",),
           targets=("claude-code-hooks", "kong", "zuplo", "agentcore-policy", "cloudflare-egress"), enforced_by=()),
+    _rule("SW-DG-009", "Only the callers the delegation policy names reach each agent", "high",
+          owasp=("ASI07", "ASI03"), nist=("AC-3",), targets=("kong",), enforced_by=("kong",)),
+    _rule("SW-DG-010", "Callers authenticate with an identity the delegation policy accepts", "high",
+          owasp=("ASI03",), nist=("IA-5",), targets=("kong",), enforced_by=()),
+    _rule("SW-DG-011", "Only the skills the delegation policy allows are delegated to each agent", "medium",
+          owasp=("ASI03",), nist=("AC-6",), targets=("kong",), enforced_by=()),
+    _rule("SW-DG-012", "Delegation chains stay within the length the policy allows", "medium",
+          owasp=("ASI08",), nist=("AC-6",), targets=("kong",), enforced_by=()),
+    _rule("SW-DG-013", "Record every delegated call", "low",
+          owasp=("ASI07",), nist=("AU-2",), targets=("kong",), enforced_by=("kong",)),
 )
 ENFORCEMENT_IDS: tuple[str, ...] = tuple(rule.id for rule in ENFORCEMENT_RULES)
 
