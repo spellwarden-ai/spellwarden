@@ -161,6 +161,12 @@ def test_a_repositorys_own_agent_is_said_in_one_sentence_and_the_chain_text_make
     assert README.count(OWN_AGENT) == 1 and OWN_AGENT in DELEGATION
     chain = paragraph("**The chain check.**", DELEGATION)
     assert "SW-A2A-020" in chain and not re.search(r"except|own agent|itself", chain)
+    assert "A caller `repo:...` counts as a call from outside, also when the policy says that this repository builds one of its agents" in chain
+
+
+def test_the_other_texts_say_what_a_policy_changes_for_them():
+    assert "`package_sources` and `a2a.keys`, and since 1.47.0 `a2a.policy`" in README  # what `verify` ignores
+    assert "the agents it adds to `a2a.agents`, to judge them by that policy" in paragraph("**On a pull or merge request, this file")
 
 
 @pytest.mark.parametrize("needle", [
@@ -275,7 +281,7 @@ def test_the_changelog_names_what_is_added_and_what_changes():
     for needle in (*(f"{rule_id}, \"{TITLES[rule_id]}\"" for rule_id in DELEGATION_RULE_IDS), "SW-DG-009 to SW-DG-013", "`a2a.policy`",
                    "`bad_delegation`", *(f"`{code}`" for code in NOTICES), *(f"`{value}`" for value in DELEGATION_VALUES),
                    "`key_thumbprint`", "`from_request`", "schema 2", "`baseline add --rule`", "70+ rules", "`validate_delegation`",
-                   "A scanner older than 1.47.0 refuses", "gets the reports of 1.46.0", "can fail on its next push"):
+                   "`resolved_card_url` and `agent_identity` in `spellwarden_scan.identity`", "A scanner older than 1.47.0 refuses", "gets the reports of 1.46.0", "can fail on its next push"):
         assert needle in entry, needle
     assert "### Added" in unreleased() and "### Changed" in unreleased()
 

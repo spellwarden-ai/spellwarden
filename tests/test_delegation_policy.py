@@ -491,6 +491,14 @@ LONG = {"orders": ["*"], "billing": ["agent:orders"], "ledger": ["agent:billing"
 LOOP = {"billing": ["agent:ledger", REPO], "ledger": ["agent:billing"]}
 
 
+def test_a_repository_that_builds_an_agent_still_calls_from_outside_when_it_is_named_as_a_repository():
+    """An edge from the agent would make a loop of two agents one repository builds and lets call each other by its name."""
+    repository = "github:github.com/acme/x"
+    first, second = ({**ORDERS, "id": name, "card_url": f"https://{name}.example.com/", "callers": [f"repo:{repository}"],
+                      "repository": repository} for name in ("a", "b"))
+    assert accepted(policy(agents=[first, second], max_chain=1)).max_chain == 1
+
+
 def test_a_chain_longer_than_the_limit_is_refused():
     refused(graph(LONG, 3), "The agents this pack allows can form a chain of 4 calls (outside, orders, billing, ledger, archive), longer than "
                             "the limit of 3. Remove a caller or raise the limit.", only_code=True)
