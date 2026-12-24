@@ -306,3 +306,26 @@ def test_a_coordinate_longer_than_its_curve_has_no_thumbprint_and_raises_nothing
     entry = {"kty": "EC", "crv": "P-256", "kid": "k", "x": b64url_encode(b"\1" * 33), "y": "AQ"}  # no point of the curve, kept at load
     [key] = jws.load_jwks(json.dumps({"keys": [entry]}).encode()).keys
     assert not jws.usable(key) and jws.jwk_thumbprint(key) is None
+
+
+def test_a_verified_outcome_names_its_key_and_no_other_outcome_does():
+    [key] = [key for key in keyset().keys if key.kid == "es256"]
+    [verified] = outcomes("es256")
+    assert (verified.outcome, verified.key_thumbprint) == ("verified", jws.jwk_thumbprint(key))
+    [entry] = signature_inputs(card("es256-jku"))
+    assert outcome_of(entry, Trust(), {entry.jku: KeyFetch(keyset())}).key_thumbprint == verified.key_thumbprint
+    others = {"es256-tampered": "bad_signature", "es256-legacy": "unsigned_legacy", "hs256": "unverifiable_alg",
+              "es256-stranger": "untrusted_key", "none": "refused_alg", "no-kid": "malformed"}
+    for name, kind in others.items():
+        [outcome] = outcomes(name)
+        assert (outcome.outcome, outcome.key_thumbprint) == (kind, None), name
+
+
+def test_the_verified_outcome_names_the_key_that_verified_not_the_first_with_its_kid():
+    entries = json.loads((SIGNED / "jwks.json").read_text(encoding="utf-8"))["keys"]
+    es256 = next(entry for entry in entries if entry["kid"] == "es256")
+    stranger = json.loads((SIGNED / "jwks-stranger.json").read_text(encoding="utf-8"))["keys"][0]
+    both = jws.load_jwks(json.dumps({"keys": [{**stranger, "kid": "es256"}, es256]}).encode())
+    first, second = both.keys
+    [outcome] = outcomes("es256", Trust("keys.json", "loaded", both))
+    assert outcome.key_thumbprint == jws.jwk_thumbprint(second) != jws.jwk_thumbprint(first)

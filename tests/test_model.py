@@ -100,3 +100,17 @@ def test_a_marketplace_plugin_dict_written_by_1_1_loads_without_raw_sha256():
     plugin = model.MarketplacePlugin.from_dict({"name": "x", "line": 3, "source": source})
     assert plugin.raw_sha256 == "" and plugin.source.repo == "acme/x"
     assert model.MarketplacePlugin.from_dict(json.loads(json.dumps(plugin.to_dict()))) == plugin
+
+
+def test_the_json_form_of_a_signature_outcome_leaves_the_thumbprint_out():
+    """1.47.0: the thumbprint is for the scan itself; a report written with it stays, byte for byte, the report of before."""
+    assert list(model.SignatureOutcome.__dataclass_fields__)[-1] == "key_thumbprint"
+    without = model.SignatureOutcome(0, "ES256", "k", None, "keys_file", "verified")
+    assert without.key_thumbprint is None
+    named = dataclasses.replace(without, key_thumbprint="t" * 43)
+    data = named.to_dict()
+    assert data == without.to_dict() and "key_thumbprint" not in data
+    result = model.A2aScanResult((), 0, "1.0", (), "ready", "verified", (named,), ())
+    assert result.to_dict()["signatures"] == [data]
+    assert model.SignatureOutcome.from_dict(data) == without
+    assert model.SignatureOutcome.from_dict({**data, "key_thumbprint": "t" * 43}) == named

@@ -141,7 +141,8 @@ def _verify(si: SignatureInput, keys: tuple[jws.Jwk, ...], source: str) -> Signa
                 if legacy:
                     return _outcome(si, "unsigned_legacy", key_source=source, payload_form=form, unsigned_members=unsigned,
                                     detail=f"signed without members clients read: {', '.join(legacy)}")
-                return _outcome(si, "verified", key_source=source, payload_form=form, unsigned_members=unsigned)
+                return _outcome(si, "verified", key_source=source, payload_form=form, unsigned_members=unsigned,
+                                key_thumbprint=jws.jwk_thumbprint(key))
     return _outcome(si, "bad_signature", key_source=source)
 
 
