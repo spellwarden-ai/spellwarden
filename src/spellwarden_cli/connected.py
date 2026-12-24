@@ -498,14 +498,25 @@ def _malformed(what: str) -> ConnectedFail:
 
 
 # The address a refused entry of `a2a.agents` is quoted as in the message of `settings.request_a2a`: a Python string literal
-_QUOTED_AGENT = re.compile(r"""(`a2a\.agents`: )(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
+_QUOTED = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_QUOTED_AGENT = re.compile(rf"(`a2a\.agents`: ){_QUOTED}")
+# What a refusal quotes of an address in another place of the file: a value or a key in quotes, or a YAML tag, which has none.
+_QUOTED_VALUE = re.compile(_QUOTED)
+_TAG = re.compile(r"(refused \(tag\): )\S.*", re.DOTALL)
+_ADDRESS = re.compile(r"://|[@?]")
 
 
 def _settings_refusal(error: SettingsError) -> ConnectedFail:
     """1.47.0: `settings_invalid` for the request's own settings file, in its reader's words but for a refused agent's address,
     which reads `an address`: this error is uploaded with the report, and what is quoted is the entry as written, cut, so its user
-    name, password and query could be in it. The whole quote goes: a cut address no longer tells its user name from its host."""
-    return ConnectedFail("settings_invalid", _QUOTED_AGENT.sub(r"\1an address", str(error), count=1))
+    name, password and query could be in it. The whole quote goes: a cut address no longer tells its user name from its host.
+    An address in the wrong place of the file (`a2a.cards`, a key, a tag) goes the same way: any quote that holds `://`, `@` or
+    `?`. The name of the file stands apart: the apostrophe in it opens no quote."""
+    name, _, said = str(error).partition(": ")
+    said = _QUOTED_AGENT.sub(r"\1an address", said, count=1)
+    said = _QUOTED_VALUE.sub(lambda quote: "an address" if _ADDRESS.search(quote[0]) else quote[0], said)
+    said = _TAG.sub(lambda tag: tag[1] + "an address" if _ADDRESS.search(tag[0]) else tag[0], said)
+    return ConnectedFail("settings_invalid", f"{name}: {said}")
 
 
 UNREACHABLE = "unreachable"

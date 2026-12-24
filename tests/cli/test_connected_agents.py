@@ -290,11 +290,26 @@ REFUSED_ENTRIES = {
 }
 
 
-@pytest.mark.parametrize("entry, problem", REFUSED_ENTRIES.values(), ids=REFUSED_ENTRIES.keys())
-def test_the_error_for_a_refused_entry_shows_nothing_of_the_address(entry, problem, make_repo, run_cli, tmp_path, api_double):
+REFUSED_FILES = {name: (config(OTHER, entry), f"`a2a.agents`: an address {problem}")
+                 for name, (entry, problem) in REFUSED_ENTRIES.items()}
+_OUTSIDE = "an address is not a path inside the scan root (empty or dot segment)"
+MISPLACED = {  # the address in another place than `a2a.agents`: the whole mapping, and what the error says
+    "in cards": (f'a2a: {{cards: ["{ENTRY}"]}}', f"`a2a.cards`: {_OUTSIDE}"),
+    "as keys": (f'a2a: {{keys: "{ENTRY}"}}', f"`a2a.keys`: {_OUTSIDE}"),
+    "as a key": (f'a2a: {{"{ENTRY}": 1}}', "a2a: unknown key an address"),
+    "in a key with a quote": (f'a2a: {{"it\'s {ENTRY}": 1}}', "a2a: unknown key an address"),
+    "without its scheme": (f'a2a: {{cards: ["../{ENTRY[8:]}"]}}', "`a2a.cards`: an address is not a path inside the scan root "
+                           "(parent segment)"),
+    "as a tag": (f"a2a: !<{ENTRY}> x", "refused (tag): an address"),
+}
+
+
+@pytest.mark.parametrize("own, said", [*REFUSED_FILES.values(), *((f"version: 1\n{own}\n", said) for own, said in MISPLACED.values())],
+                         ids=[*REFUSED_FILES, *MISPLACED])
+def test_the_error_for_a_refused_entry_shows_nothing_of_the_address(own, said, make_repo, run_cli, tmp_path, api_double):
     fake, _ = api_double
     subject = {"skills/review/SKILL.md": skill("review")}  # with an item to name, the signed statement is written too
-    repo, env = request_repo(make_repo, tmp_path, None, config(OTHER, entry), before={**UNPINNED, **subject})
+    repo, env = request_repo(make_repo, tmp_path, None, own, before={**UNPINNED, **subject})
     with pytest.raises(SettingsError):
         request_a2a(str(repo))
     serve(fake, policy=policy_answer([], gate={"agents": True, "scope": "all"}))
@@ -303,7 +318,7 @@ def test_the_error_for_a_refused_entry_shows_nothing_of_the_address(entry, probl
     code, out, err = run_cli(["scan", str(repo), "--no-telemetry", *words], env=env)
     assert code == 2, err
     report = json.loads(outputs["json"].read_text(encoding="utf-8"))
-    message = f"{OWN_FILE}: `a2a.agents`: an address {problem}"
+    message = f"{OWN_FILE}: {said}"
     assert [(e["code"], e["message"]) for e in report["errors"]] == [("settings_invalid", message)]
     assert regs(report) == [] and checks(fake) == []
     (upload,) = [request[3] for request in fake.requests if request[1] == SCANS_PATH]
