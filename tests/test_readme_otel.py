@@ -4,9 +4,10 @@ every dialect, record kind and content kind the code has, the command list carri
 exclamation marks."""
 from __future__ import annotations
 
+from dataclasses import fields
 from pathlib import Path
 
-from spellwarden_scan.otel import CONTENT_KINDS, DIALECTS, RECORD_KINDS, OTEL_NAMES
+from spellwarden_scan.otel import CONTENT_KINDS, DIALECTS, RECORD_KINDS, OTEL_NAMES, Record
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -59,3 +60,29 @@ def test_the_changelog_has_the_1_7_0_entry_above_1_6_0():
 def test_the_new_text_has_no_dash_characters_and_no_exclamation_marks():
     for text in (section(), entry()):
         assert "–" not in text and "—" not in text and "!" not in text
+
+
+def a2a_entry() -> str:
+    """The section agent-to-agent calls came with: `Unreleased` until the release gives it its number."""
+    heading = "\n## 1.47.0 (" if "\n## 1.47.0 (" in CHANGELOG else "\n## Unreleased\n"
+    start = CHANGELOG.index(heading)
+    return CHANGELOG[start:CHANGELOG.index("\n## ", start + len(heading))]
+
+
+def test_the_section_names_the_fields_of_a_delegation_record():
+    text = section()
+    names = [field.name for field in fields(Record) if field.name.startswith("a2a_")] + ["agent_id", "agent_version"]
+    assert len(names) == 10
+    for name in names:
+        assert f"`{name}`" in text, name
+    delegation = next(line for line in text.split("\n") if line.startswith("- **More fields of a `delegation` record**"))
+    for phrase in ("appears more than once", "as sent", "an agent id that is shaped like an email address is replaced by a hash"):
+        assert phrase in delegation, phrase
+    assert "the span that called the gateway" not in text
+
+
+def test_the_changelog_says_which_spans_change():
+    text = a2a_entry()
+    for name in ("openinference.span.kind", "a2a.method.name", "kong.a2a.operation", "delegation"):
+        assert f"`{name}`" in text, name
+    assert not any(char in text for char in "\u2014\u2013!")
