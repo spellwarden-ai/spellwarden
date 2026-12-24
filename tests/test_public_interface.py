@@ -176,6 +176,21 @@ def test_1_15_0_adds_the_toolhash_module_and_no_package_name():
     assert "toolhash" not in spellwarden_scan.__all__
 
 
+# The public module `spellwarden_scan.a2a_cardhash` (1.47.0); `__all__` of the package is unchanged.
+CARDHASH_NAMES = ("PART_KINDS", "CardParts", "CardDiff", "card_parts", "card_diff", "skill_ids")
+
+
+def test_1_47_0_adds_the_a2a_cardhash_module_and_no_package_name():
+    from spellwarden_scan import a2a_cardhash
+
+    assert spellwarden_scan.a2a_cardhash is a2a_cardhash
+    assert sorted(a2a_cardhash.__all__) == sorted(CARDHASH_NAMES)
+    for name in CARDHASH_NAMES:
+        assert hasattr(a2a_cardhash, name), name
+    for name in ("a2a_cardhash", *CARDHASH_NAMES):
+        assert name not in spellwarden_scan.__all__, name
+
+
 # Phase 4 batch B spec 11.4: the public module `spellwarden_scan.lint` (1.17.0), which the hosted product imports, and the two
 # models `SkillMeta` and `LintNote` of `spellwarden_scan.model`; `__all__` of the package is unchanged.
 LINT_NAMES = ("LINT_IDS", "TITLES", "DESCRIPTION_MIN", "OVERLAP_MIN", "MAX_NOTES_PER_SKILL", "STOP_WORDS", "USE_WHEN", "check",
