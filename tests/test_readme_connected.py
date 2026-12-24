@@ -223,12 +223,12 @@ def test_the_schemas_section_says_what_1_47_0_adds_to_a_report_and_what_an_older
 
 def test_the_changelog_names_the_agent_gate_the_two_rules_and_the_two_modules():
     changelog, body = changelog_and_section("1.47.0")
-    assert changelog.startswith("# Changelog\n\n## 1.47.0 (unreleased)\n")
+    assert changelog.startswith("# Changelog\n\n## 1.47.0 (2026-12-24)\n")
     added = flat(body.split("### Added\n", 1)[1])
     for needle in ("SW-REG-004", "`gate.agents`", "off until", "SW-A2A-024", "`baseline`", "`pinned`", "never raised by `spellwarden scan`",
                    "`spellwarden_scan.a2a_cardhash`", "`spellwarden_cli.a2a_probe.check_agent`"):
         assert needle in added, needle
-    assert "Spellwarden still ships 70+ rules" in flat(body) and "2026.12" not in body
+    assert "The rules version moves to 2026.12.24, and Spellwarden still ships 70+ rules" in flat(body)
     assert not re.search("[\u2013\u2014!]", body)
 
 

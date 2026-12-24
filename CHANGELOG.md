@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.47.0 (unreleased)
+## 1.47.0 (2026-12-24)
 
 The scanner now looks at the calls between agents. It checks agent-to-agent (A2A) calls against a delegation policy: which agents your agents may call, who may call each one, which skills may be handed to it, how a caller signs in and how long a chain of calls may grow. In connected mode the private registry can decide which agents a repository may call. `spellwarden otel normalise` reads the spans of agent-to-agent calls. Judging what one probed MCP server sent has a time limit, and a result says when the limit was not enough.
 
-A repository without a policy, outside connected mode and scanned without `--probe`, gets the reports of 1.46.0; only the list of rules is longer (see Changed). Spellwarden still ships 70+ rules.
+A repository without a policy, outside connected mode and scanned without `--probe`, gets the reports of 1.46.0; only the list of rules is longer (see Changed). The rules version moves to 2026.12.24, and Spellwarden still ships 70+ rules.
 
 ### Added
 
@@ -53,6 +53,9 @@ A repository without a policy, outside connected mode and scanned without `--pro
 ### Security
 
 - On Python 3.11 and 3.12 the time to bring a text into a Unicode normal form now follows the length of the text everywhere in the scanner, in `spellwarden otel normalise` and in the guard of the Docker MCP Gateway export. Until now a text written for the purpose could take far longer than its length explains. The results are the same, character for character. An exported guard holds its own copy, so export it again with 1.47.0 if its container runs one of these versions.
+
+Rule benchmark: no rate got worse than in 1.46.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.46.0 (2026-12-23)
 
