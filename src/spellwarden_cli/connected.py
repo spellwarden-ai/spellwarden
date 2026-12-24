@@ -619,9 +619,10 @@ STRING_MAX = 1024            # every string of the report's connected block (8.4
 MESSAGE_MAX = 300            # a notice or error message in the body
 LIST_MAX = 50                # notices and errors in the body
 PROBE_FIELDS = ("item", "status", "skip_reason", "transport", "spec_version", "auth_mode", "migration_status")
-# O4 spec 6.8: an agent keeps these nine fields in the upload (no checklist, no fetch block, no per-signature outcomes)
+# O4 spec 6.8: an agent keeps these ten fields in the upload (no checklist, no fetch block, no per-signature outcomes); the last,
+# what the delegation policy says of the agent, since 1.47.0 (null without a policy)
 AGENT_FIELDS = ("item", "source", "status", "skip_reason", "fail_reason", "card_format", "protocol_versions", "migration_status",
-                "signature_status")
+                "signature_status", "delegation")
 AGENTS_MAX = 200
 # 1.34.0 (engine 1.34.0 spec 12.2 E5): the stdio pins of the lock a connected run sends, at most this many
 PINS_MAX = 200
@@ -831,7 +832,7 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
                   advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None,
                   preset: dict | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
-    `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
+    `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the ten of `AGENT_FIELDS` (at
     most 200, written only when there are some); at most 50 notices and 50 errors
     with messages masked and cut to 300 characters; the caps of the policy answer for items, probes and findings
     (highest severity first, suppressed ones included with their baseline). Over `upload_max_bytes` the lock pins, then the items,
@@ -1100,6 +1101,8 @@ def report_block(state: ConnectedState, ctx: CiContext) -> dict:
             "version": state.document.version, "sha256": policy.get("sha256") if isinstance(policy.get("sha256"), str) else None,
             "org_rule_ids": sorted(rule.id for rule in state.compiled), "skipped": list(state.skipped),
             "pack_name": state.document.name, "gate": dict(state.ci_policy["gate"]), "registry_name": state.registry_name,
+            # 1.47.0: only when the pack holds a delegation policy, so a run without one writes the block 1.46.0 wrote
+            **({"delegation": True} if state.document.delegation is not None else {}),
         },
         "registry": None, "upload": None,
     }
