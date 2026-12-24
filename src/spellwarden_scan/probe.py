@@ -250,7 +250,8 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
     The rules on recorded facts run first and are never stopped. Then come the others in the order of `ordered`, on lists that
     ask `check` before each item, and last SW-MCP-011, which takes nearly all the time a server can cost. A rule the clock stopped
     keeps the findings it gave, and no other is started. That holds too when its detector kept `TimeLimit` to itself, since
-    `check` remembers it.
+    `check` remembers it. A `TimeLimit` that `check` did not raise is a limit the rule set itself: that rule did not finish, and
+    the others still run, since this call has time left.
 
     The order of the work does not show in the result: the findings are put together in the order of `ordered`, under the caps of
     `run_rules`, so a call that is not stopped keeps, counts and sorts them as `run_rules` does."""
@@ -277,6 +278,7 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
     waiting.sort(key=lambda rule: rule.detect is mcp._mcp_011)
     clocked = dataclasses.replace(probe, **{name: Clocked(getattr(probe, name), check) for name in _CLOCKED})
     unread: Counter[str] | None = None
+    gave_up: list[Rule] = []  # the rules a limit of their own ended
     while waiting:
         rule, unread = waiting[0], None
         try:
@@ -289,7 +291,8 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
             else:
                 hold(rule, rule.detect(clocked))
         except TimeLimit:
-            break
+            if not check.stopped:
+                gave_up.append(rule)
         if check.stopped:
             break
         del waiting[0]
@@ -302,11 +305,11 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
             else:
                 truncated += 1
     retained.sort(key=_sort_key)
-    if not waiting:
+    if not (unfinished := [*gave_up, *waiting]):
         return retained, truncated, None
     if unread is None:  # SW-MCP-011 was not started, or is not in the rule set
         unread = mcp.unread_texts(probe) if any(rule.detect is mcp._mcp_011 for rule in waiting) else Counter()
-    return retained, truncated, NotJudged(tuple(sorted(rule.id for rule in waiting)), **unread)
+    return retained, truncated, NotJudged(tuple(sorted(rule.id for rule in unfinished)), **unread)
 
 
 def evaluate_probe(probe: ProbeResult, rules: RuleSet, *, max_findings: int = 500, max_per_rule: int = 100,
