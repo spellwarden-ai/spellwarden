@@ -277,6 +277,11 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
                      if rf.preset_from is not None and report.preset is not None else "")
             lines.append(f"  {f.severity} {f.rule_id} {terminal(f.location.path)}:{line}{terminal(member_text(f.location))} "
                          f"{terminal(f.title)}{moved}{accepted}")
+            if f.rule_id == agent_view.AGENT_NOT_ADMITTED and not rf.suppressed:  # 1.47.0: whom to ask, and where
+                name = rf.item.removeprefix("a2a-agent:")  # not from the evidence, which masks parts of an address
+                link = agent_view.request_link(report, name)
+                where = f": {terminal(link)}" if link is not None else "."
+                lines.append(f"    {agent_view.NOT_ADMITTED.format(url=terminal(name))}{where}")
             if rf.accepted_by_review:
                 lines.append(f"    {terminal(f.reviewed.note)}")
             note = lowered_note(f, rf.suppressed)
@@ -332,7 +337,7 @@ def render(report: Report, *, report_link: bool = False) -> str:
                 lines.append(f"    verified without these members: {terminal(', '.join(view.unsigned))}")
             lines.extend(f"    {terminal(step)}" for step in view.checklist)
         if agent_view.remote_note_applies(report):
-            lines.append(f"  {agent_view.REMOTE_NOTE}")
+            lines.append(f"  {agent_view.remote_note(report)}")
         lines.append("")
     lines.extend(lint_lines(report))
     lines.extend(analysis_lines(report))

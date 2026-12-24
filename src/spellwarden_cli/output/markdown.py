@@ -383,7 +383,7 @@ def _agents(report: Report) -> list[str]:
                 lines.append(f"- verified without these members: {_text(', '.join(view.unsigned))}")
             lines += [f"- {_text(step)}" for step in view.checklist if not step.endswith("Re-run the Spellwarden scan")]
     if agent_view.remote_note_applies(report):
-        lines += ["", agent_view.REMOTE_NOTE]
+        lines += ["", agent_view.remote_note(report)]
     return lines + [""]
 
 
@@ -453,8 +453,12 @@ def _not_admitted(report: Report) -> list[str]:
             rows.append(f"- {label}: cannot be judged ([{reason}]({README_URL}{REASON_ANCHORS[reason]}))")
         elif item.get("admitted") is False:
             url = item.get("request_url")
-            rows.append(f"- {label}: [Request admission]({url})" if isinstance(url, str) and _LINK.fullmatch(url) else
-                        f"- {label}: not admitted")
+            linked = isinstance(url, str) and _LINK.fullmatch(url) is not None
+            if item.get("kind") == "agent":  # 1.47.0: a registry administrator adds an agent, so the row says whom to ask
+                said = agent_view.NOT_ADMITTED.format(url=_code(str(item.get("name"))))
+                rows.append(f"- {said}: [Request admission]({url})" if linked else f"- {said}.")
+            else:
+                rows.append(f"- {label}: [Request admission]({url})" if linked else f"- {label}: not admitted")
     if not rows:
         return []
     shown = rows[:MAX_ROWS]

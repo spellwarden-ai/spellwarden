@@ -11,6 +11,10 @@ CUT = 300
 KEY_SOURCES = {"keys_file": "the trusted key file", "jku": "the key set the card names"}
 HOW_TO_VERIFY = "set a2a.keys to a key file of the repository, or run with --probe to fetch the key set the card names"
 REMOTE_NOTE = "Findings on remote agents do not fail a pull or merge request; they fail the default-branch run."
+# 1.47.0: an agent the private registry does not admit; the finding's item is `a2a-agent:` and the agent's address
+AGENT_NOT_ADMITTED = "SW-REG-004"
+REMOTE_NOTE_GATE = "SW-REG-004 is the exception: it counts on a pull or merge request too."
+NOT_ADMITTED = "A2A agent not admitted in the private registry: {url}. Ask a registry administrator to add it"
 SOURCES = {"repository": "repository", "remote": "remote agent"}
 
 
@@ -72,3 +76,20 @@ def views(report: Report) -> list[AgentView]:
 
 def remote_note_applies(report: Report) -> bool:
     return any(not agent.counts_toward_exit for agent in report.agents)
+
+
+def remote_note(report: Report) -> str:
+    """The note to print when `remote_note_applies`: with an open SW-REG-004 it says that this finding counts all the same."""
+    refused = any(rf.finding.rule_id == AGENT_NOT_ADMITTED for rf in report.unsuppressed())
+    return f"{REMOTE_NOTE} {REMOTE_NOTE_GATE}" if refused else REMOTE_NOTE
+
+
+def request_link(report: Report, name: str) -> str | None:
+    """The link that asks for the admission of the agent `name`: that of the first refused agent of this name in the registry
+    block. Two addresses that differ only in their query share a name, so an admitted or unjudged one is passed over."""
+    registry = (report.connected or {}).get("registry") or {}
+    for item in registry.get("items") or ():
+        if item.get("kind") == "agent" and item.get("name") == name and item.get("in_scope") and item.get("admitted") is False:
+            url = item.get("request_url")
+            return url if isinstance(url, str) and url else None
+    return None
