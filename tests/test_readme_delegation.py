@@ -120,7 +120,7 @@ def test_the_rule_on_the_sign_in_names_the_open_skill():
     text = paragraph("- `SW-A2A-022` (high)", DELEGATION)
     assert ("A skill the policy allows that asks for nothing itself is reported too when the card asks for nothing either and another "
             "skill does ask.") in text
-    assert "A card that declares no authentication at all is SW-A2A-007 instead." in text
+    assert "A card that declares no authentication at all is reported once for the whole card, beside SW-A2A-007" in text
 
 
 def test_the_rule_on_the_signing_key_says_which_signatures_are_read():
@@ -167,7 +167,7 @@ def test_a_repositorys_own_agent_is_said_in_one_sentence_and_the_chain_text_make
 
 def test_the_other_texts_say_what_a_policy_changes_for_them():
     assert "`package_sources` and `a2a.keys`, and since 1.47.0 `a2a.policy`" in README  # what `verify` ignores
-    assert "the agents it adds to `a2a.agents`, to judge them by that policy" in paragraph("**On a pull or merge request, this file")
+    assert "the agents in its `a2a.agents`, to judge them by a delegation policy" in paragraph("**On a pull or merge request, this file")
 
 
 @pytest.mark.parametrize("needle", [

@@ -12,7 +12,7 @@ release workflow runs it again for every release, on Linux and Windows, against 
 ## What it measures
 
 - Rules only. No model is called: the model-assisted analyzer (`--analyze`) is not part of this table.
-- The 24 skill rules (SW-SKL) on skill packages. A skill scan cannot fire the other 55 rules (SW-MCP, SW-CFG, SW-REG, SW-A2A,
+- The 24 skill rules (SW-SKL) on skill packages. A skill scan cannot fire the other 57 rules (SW-MCP, SW-CFG, SW-REG, SW-A2A,
   SW-DEP, SW-ADV), which judge MCP servers, configuration, the registry gate, A2A agent cards, dependencies and advisories, so the table lists them as not measured here
   and never shows them as 0%.
 - Each rule at its own severity, the scanner's behaviour without a preset (`balanced`).

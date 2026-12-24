@@ -1,5 +1,5 @@
 """Engine 1.31.0 spec section 10 and claim B18, the P6-11 half (tests/test_readme_guard.py holds the P6-12 half): the README has
-the "Spellwarden at runtime" table with the five threats and the six controls a team still needs, the agentgateway export's
+the "Spellwarden at runtime" table with the threats (five, and since 1.47.0 a call between agents) and the six controls a team still needs, the agentgateway export's
 paragraph, why mcp-context-protector, iron-proxy and Pipelock are not export targets, the agentgateway step of the release
 check, and the CHANGELOG has the P6-11 sub-section under the one 1.31.0 heading, after P6-13 and before P6-12. Plain English: no
 em dash, no en dash, no exclamation mark in the new text."""
@@ -16,7 +16,7 @@ CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", 
 RUNTIME = "## Spellwarden at runtime"
 THREATS = ("An instruction arriving in a tool result or a web page in the middle of a session",
            "A key leaking in the middle of a session", "A server changing a tool after approval", "A destructive operation",
-           "A server reaching an unexpected host")
+           "An agent calling an agent it should not", "A server reaching an unexpected host")
 CONTROLS = ("human approval for destructive operations", "restricted file and shell permissions", "network restrictions",
             "separate credentials for agents", "audit logs", "backups")
 
@@ -44,7 +44,7 @@ def p6_11() -> str:
     return CHANGELOG[CHANGELOG.index("### P6-11: exports for runtime wrappers"):CHANGELOG.index("### P6-12: spellwarden guard")]
 
 
-def test_the_runtime_section_follows_the_scope_and_holds_the_five_threats_and_the_six_controls():
+def test_the_runtime_section_follows_the_scope_and_holds_the_six_threats_and_the_six_controls():
     assert README.index("## What it checks and what it does not") < README.index(RUNTIME) < README.index("## Report a miss")
     section = between(RUNTIME, "## Report a miss")
     rows = [line for line in section.splitlines() if line.startswith("| ") and not line.startswith("| Threat")]

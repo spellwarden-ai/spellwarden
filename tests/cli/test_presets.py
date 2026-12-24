@@ -90,6 +90,11 @@ def test_the_rules_of_a_delegation_policy_stay_high_and_strict_raises_the_one_on
                     "SW-A2A-021": ("high", "medium", "a direct risk of over-delegation: strict raises")}
 
 
+def test_the_row_of_the_changed_card():
+    [row] = [row for row in presets.ROWS if row.rule_id == "SW-A2A-024"]
+    assert (row.strict, row.low_noise) == ("high", "high")
+
+
 def test_severity_of_reads_the_row_and_balanced_is_every_rules_own_severity():
     for row in presets.ROWS:
         rule = RULES.get(row.rule_id)
