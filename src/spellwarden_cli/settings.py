@@ -227,17 +227,28 @@ def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: boo
 def _base_a2a(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
     """The `a2a` mapping alone of the base revision's file, validated on its own (O4 spec 6.2): the rest of that file is not the
     operator's choice under `--config`. A base file that cannot be read or parsed, or that has no `a2a` mapping, gives no
-    agents, no keys and no policy (with a credential present, `strict`, an unreadable file is refused instead); an invalid `a2a`
-    mapping is always `settings_invalid`: it is the base revision's own statement and the trust root of the signatures."""
+    agents, no keys and no policy; with a credential present (`strict`), or when the file may name a policy (1.47.0), an
+    unreadable one is refused instead, because a policy the team wrote must not turn into no policy. An invalid `a2a` mapping is
+    always `settings_invalid`: it is the base revision's own statement and the trust root of the signatures."""
     try:
         document, name = _read(root, None, read)
     except SettingsError:
-        if strict:
+        if strict or _may_name_a_policy(read):
             raise
         return {}
     if not isinstance(document, dict) or document.get("a2a") is None:
         return {}
     return _validate_a2a(document["a2a"], name)
+
+
+def _may_name_a_policy(read: Callable[[str, int], bytes]) -> bool:
+    """Whether the settings file, which could not be parsed, has something like the key `policy`, the key of the `a2a` mapping. A
+    file whose bytes cannot be had may."""
+    try:
+        data = read(CONFIG_PATH, safe_yaml.CONFIG_MAX)
+    except Exception:  # whatever the reader raised for `_read`
+        return True
+    return re.search(rb"policy[\"']?\s*:", data.replace(b"\0", b"")) is not None  # without the zeros of UTF-16
 
 
 def request_a2a(root: str) -> dict:

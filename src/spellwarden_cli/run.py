@@ -231,8 +231,10 @@ def scan(options: ScanOptions) -> Report:
     policy = delegation.policy_in_force(a2a, state, policy_notices, policy_errors)
     here = context if context is not None or policy is None else ci.detect(options.env)  # the run as the pass knows it
     # the agents a request adds in its own settings file, read for their addresses alone; `--staged` reads nothing but the index
-    added = (delegation.added_reports(delegation.added_agents(a2a.agents, options.root, policy_errors))
-             if policy is not None and here.is_request and options.staged is None else [])
+    of_request = policy is not None and here.is_request and options.staged is None
+    added = delegation.added_reports(delegation.added_agents(a2a.agents, options.root, policy_errors)) if of_request else []
+    if of_request:
+        early = delegation.with_the_exception(early)
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),

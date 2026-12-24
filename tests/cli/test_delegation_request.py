@@ -101,6 +101,18 @@ def test_a_request_that_adds_an_agent_outside_the_policy_fails(run_cli, make_rep
     assert notice(report, "a2a_agents_need_probe")["message"].startswith("1 remote agents named in a2a.agents were not fetched")
 
 
+def test_the_notice_about_the_settings_names_what_is_read_from_the_request(run_cli, make_repo, tmp_path):
+    repo, base = two_commits(make_repo, tmp_path, BASE, {CONFIG: settings_of(BILLING, OTHER)})
+    _code, report = scan(run_cli, repo, on_request(tmp_path, base))
+    assert notice(report, "settings_from_base")["message"].endswith(f"once it is merged. {delegation.REQUEST_AGENTS_READ}")
+
+
+def test_without_a_policy_the_notice_about_the_settings_is_the_one_of_1_46_0(run_cli, make_repo, tmp_path):
+    repo, base = two_commits(make_repo, tmp_path, {CONFIG: settings_of(BILLING, policy=None)}, {CONFIG: settings_of(BILLING, OTHER, policy=None)})
+    _code, report = scan(run_cli, repo, on_request(tmp_path, base))
+    assert notice(report, "settings_from_base")["message"].endswith("once it is merged.")
+
+
 def test_a_request_that_adds_an_agent_of_the_policy_passes_and_says_that_the_card_was_not_read(run_cli, make_repo, tmp_path):
     repo, base = two_commits(make_repo, tmp_path, BASE, {CONFIG: settings_of(BILLING, ARCHIVE)})
     code, report = scan(run_cli, repo, on_request(tmp_path, base))

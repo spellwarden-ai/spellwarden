@@ -377,6 +377,22 @@ def test_under_config_on_a_request_the_policy_is_the_base_revisions_setting_and_
         under("names-none.yml", {".spellwarden/config.yml": b"version: 1\na2a:\n  policy: 1\n"})
 
 
+@pytest.mark.parametrize("content", [
+    b"version: 1\na2a:\n  policy: [\n", b"version: 1\na2a: {'policy' : policy.json\n",
+    "version: 1\na2a:\n  policy: policy.json\n".encode("utf-16"), b"policy: x\n" + b"#" * 300_000])
+def test_under_config_on_a_request_a_base_file_that_cannot_be_read_and_may_name_a_policy_is_refused(tmp_path, content):
+    write_tree(tmp_path, {"scan.yml": "version: 1\n"})
+
+    def under(base: bytes):
+        return load_settings(str(tmp_path), config=str(tmp_path / "scan.yml"), flags=Flags(), env={},
+                             connected_read=reader_of({".spellwarden/config.yml": base})).a2a
+
+    with pytest.raises(SettingsError, match=r"^\.spellwarden/config\.yml: "):
+        under(content)
+    # without a policy in it the scan goes on, as in 1.46.0
+    assert under(b"version: 1\na2a: {agents: [\n") == under(b"version: 1\n")
+
+
 def test_outside_a_request_config_names_the_policy_and_the_file_is_the_working_trees(tmp_path):
     write_tree(tmp_path, {"own.yml": "version: 1\na2a:\n  policy: own.json\n", "own.json": POLICY,
                           ".spellwarden/config.yml": NAMES_POLICY, "policy.json": b"not this one"})
