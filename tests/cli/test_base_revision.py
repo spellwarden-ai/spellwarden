@@ -433,7 +433,10 @@ def test_a_git_call_past_its_timeout_kills_the_whole_process_tree(tmp_path):
         time.sleep(0.05)
     alive = _alive(grandchild)
     if alive:
-        os.kill(grandchild, signal.SIGKILL)
+        try:
+            os.kill(grandchild, signal.SIGKILL)
+        except ProcessLookupError:  # it went between the two looks: killed, and only now reaped
+            alive = False
     assert not alive
 
 
