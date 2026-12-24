@@ -281,7 +281,7 @@ def test_the_changelog_names_what_is_added_and_what_changes():
     entry = flat(unreleased())
     for needle in (*(f"{rule_id}, \"{TITLES[rule_id]}\"" for rule_id in DELEGATION_RULE_IDS), "SW-DG-009 to SW-DG-013", "`a2a.policy`",
                    "`bad_delegation`", *(f"`{code}`" for code in NOTICES), *(f"`{value}`" for value in DELEGATION_VALUES),
-                   "`key_thumbprint`", "`from_request`", "schema 2", "`baseline add --rule`", "70+ rules", "`validate_delegation`",
+                   "`key_thumbprint`", "`from_request`", "schema 2", "`baseline add --rule`", "80+ rules", "`validate_delegation`",
                    "`resolved_card_url` and `agent_identity` in `spellwarden_scan.identity`", "A scanner older than 1.47.0 refuses", "gets the reports of 1.46.0", "can fail on its next push"):
         assert needle in entry, needle
     assert "### Added" in unreleased() and "### Changed" in unreleased()

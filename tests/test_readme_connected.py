@@ -154,6 +154,7 @@ def test_the_gate_section_says_how_the_agent_gate_is_turned_on_and_what_it_judge
 
     text = paragraph(subsection("The gate"), "**A2A agents and the private registry.**")
     for needle in ("Since 1.47.0", "`gate.agents`", "off until someone turns it on", "once the agents your repositories call are admitted",
+                   "leave the key off until you can add an agent there",
                    "`a2a.agents`", f"at most {A2A_MAX_AGENTS}", "the settings in force", "the request's own `.spellwarden/config.yml`",
                    "never fetches an agent", "reads no key", "`settings_invalid`", "exit 2"):
         assert needle in text, needle
@@ -228,7 +229,7 @@ def test_the_changelog_names_the_agent_gate_the_two_rules_and_the_two_modules():
     for needle in ("SW-REG-004", "`gate.agents`", "off until", "SW-A2A-024", "`baseline`", "`pinned`", "never raised by `spellwarden scan`",
                    "`spellwarden_scan.a2a_cardhash`", "`spellwarden_cli.a2a_probe.check_agent`"):
         assert needle in added, needle
-    assert "The rules version moves to 2026.12.24, and Spellwarden still ships 70+ rules" in flat(body)
+    assert "The rules version moves to 2026.12.24, and Spellwarden now ships 80+ rules" in flat(body)
     assert not re.search("[\u2013\u2014!]", body)
 
 
