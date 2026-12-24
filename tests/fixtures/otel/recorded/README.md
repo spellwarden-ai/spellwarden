@@ -11,3 +11,5 @@ inside JSON-string attributes too) and commits them here, one directory per prod
 
 Each producer's directory holds a `PRODUCER.md` naming its version and settings. The gate record (spec section 16 in
 the hosted repository) states what the recordings showed.
+
+A producer added after 1.7.0 says in its `PRODUCER.md` when it was recorded and what was scrubbed.

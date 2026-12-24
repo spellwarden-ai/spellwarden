@@ -1,0 +1,47 @@
+{
+ "records": [
+  {
+   "a2a_context_id": "ctx-1",
+   "a2a_method": "SendMessage",
+   "a2a_protocol_version": "1.0",
+   "a2a_route": "/a2a/billing",
+   "a2a_task_id": "task-1",
+   "a2a_task_state": "TASK_STATE_COMPLETED",
+   "counted": true,
+   "dialect": "kong_a2a",
+   "duration_ms": 17,
+   "end_ns": 1798096349268270080,
+   "kind": "delegation",
+   "name": "kong.a2a",
+   "parent_span_id": "8478180fafcdb4e6",
+   "resource": 0,
+   "scope": "kong-internal",
+   "side": "gateway",
+   "signal": "span",
+   "span_id": "f5091323e8b8cf43",
+   "start_ns": 1798096349250443008,
+   "status": "unset",
+   "trace_id": "95e8e1f973d4c5dd1267b9199feecf75"
+  }
+ ],
+ "resources": [
+  {
+   "service_name": "kong-test",
+   "service_version": "3.17.0.0"
+  }
+ ],
+ "stats": {
+  "attributes_skipped": 0,
+  "by_dialect": {
+   "kong_a2a": 1
+  },
+  "content_cut": 0,
+  "content_items": 0,
+  "counted": 1,
+  "events_skipped": 0,
+  "ignored": 19,
+  "kept": 1,
+  "log_records": 0,
+  "spans": 20
+ }
+}
