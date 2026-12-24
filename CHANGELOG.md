@@ -18,6 +18,7 @@ For those who send agent telemetry, or read it with `spellwarden otel normalise`
 ### Fixed
 
 - A whole number too large for a double in an OTLP/JSON body stopped `spellwarden otel normalise` with an internal error. It now reads as infinite, as `1e999` does.
+- On Python 3.11 and 3.12 the time `spellwarden otel normalise` takes for a value that is not in Unicode's NFC form now follows the length of the value, also for a long one. The records are the same.
 
 ## 1.46.0 (2026-12-23)
 

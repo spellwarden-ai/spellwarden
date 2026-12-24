@@ -167,6 +167,12 @@ def _within_the_budget(items: list[dict]) -> list:
     return [record for record in result.records if record.dialect == "kong_a2a"]
 
 
+def test_a_route_that_is_a_long_run_of_combining_marks():
+    """NFC puts the marks below a letter (U+0316) before those above it (U+0301)."""
+    (record,) = _within_the_budget([_span(REQUEST, CALLER, route="\u0301\u0316" * 100_000), _call(REQUEST)])
+    assert (record.a2a_route, record.a2a_request_parent_span_id) == ("\u0316" * 255 + "\u2026", CALLER)
+
+
 @pytest.mark.slow
 def test_a_large_route_shared_by_many_spans():
     calls = [_call(REQUEST, span_id=f"{number:016x}") for number in range(0x1000, 0x1000 + 5_000)]

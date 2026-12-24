@@ -139,6 +139,18 @@ def test_a_long_id_is_read_in_time_that_follows_its_length(sent):
     assert record["a2a_message_id"] == sent[:127] + "…"
 
 
+@pytest.mark.parametrize("dialect", A2A_DIALECTS)
+def test_long_runs_of_combining_marks_are_read_in_time_that_follows_their_length(dialect):
+    """In every field at once; NFC puts the marks below a letter (U+0316) before those above it (U+0301)."""
+    own = {attribute: "\u0301\u0316" * 32_768 for _, _, of, attribute in SOURCES if of == dialect}
+    started = time.perf_counter()
+    record = _a2a_record(dialect, own)
+    assert time.perf_counter() - started < BUDGET_S
+    for field, limit, of, _ in SOURCES:
+        if of == dialect:
+            assert record[field] == "\u0316" * (limit - 1) + "…", field
+
+
 # --- content and counts ---------------------------------------------------------------------------------------------
 
 def test_content_only_from_the_closed_list_and_only_when_on():
