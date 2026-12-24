@@ -9,14 +9,15 @@ from datetime import date
 import pytest
 from a2a_cards import card_bytes, clean_card
 from a2a_wire import Wire
-from conftest import write_tree
+from conftest import CHECK_PATH, policy_answer, write_tree
 from test_1_42_0_html_dashboard import CONNECTED
 from test_a2a_outputs import HOSTILE, agent_of, report_of
 from test_attestation_output import by_subject
+from test_connected_agents import TEMPLATE, answering, config, request_repo
+from test_connected_gate import checks, env_of, serve
 
 from spellwarden_scan import CardOrigin
-from spellwarden_scan.evidence import bounded_evidence, fingerprint, mask_credentials
-from spellwarden_scan.model import Finding, Location
+from spellwarden_scan.gate import NOT_ADMITTED, gate_finding
 
 from spellwarden_cli import run
 from spellwarden_cli.output import FORMATS, agents as agent_view
@@ -37,8 +38,7 @@ SCAN_FORMATS = ("text", "markdown", "html", "json", "sarif", "gitlab-codequality
 
 def refusal(name: str = AGENT, *, identity: str = "a" * 64, accepted: bool = False) -> ReportFinding:
     """The finding the gate makes for a refused agent: its evidence masks the name, its item holds it."""
-    finding = Finding("SW-REG-004", "high", "A2A agent not admitted in the organisation's private registry", Location(CONFIG),
-                      bounded_evidence(mask_credentials(f"{name}: {identity}")), fingerprint("SW-REG-004", CONFIG, identity))
+    finding = gate_finding("agent", CONFIG, None, name, identity, NOT_ADMITTED)
     return ReportFinding(finding, f"a2a-agent:{name}", suppressed=accepted, baseline=ACCEPTED if accepted else None)
 
 
@@ -244,3 +244,46 @@ def test_a_statement_files_the_other_gate_rules_where_it_did(tmp_path, monkeypat
     subject = f"agent-card:{AGENT}"
     assert by_subject(after, subject)["open_counts"]["high"] == by_subject(before, subject)["open_counts"]["high"] + 1
     assert after["predicate"]["outside_items"] == before["predicate"]["outside_items"]
+
+
+# --- through the command ----------------------------------------------------------------------------------------------------
+
+def test_a_run_says_whom_to_ask_and_that_the_refusal_counts_on_a_request(make_repo, run_cli, tmp_path, api_double):
+    """Two addresses that differ only in their query have one name: the link is the refused one's, whichever comes first."""
+    fake, _ = api_double
+    shown = "https://cards.example.net/v1/card.json"
+    listed = config(f"{shown}?tenant=blue", f"{shown}?tenant=gold")
+    repo, env = request_repo(make_repo, tmp_path, listed, None)
+    link = f"{TEMPLATE}https%3A%2F%2Fcards.example.net%2Fv1%2Fcard.json"
+    expected = {"text": f"    {SAYS}{shown}{ASK}: {link}", "markdown": f"- {SAYS}`{shown}`{ASK}: [Request admission]({link})"}
+    for links in ((None, TEMPLATE), (TEMPLATE, None)):
+        for fmt, line in expected.items():
+            serve(fake, policy=policy_answer([], gate={"agents": True, "scope": "all"}))
+            fake.script("POST", CHECK_PATH, 200, answering(*links))
+            code, out, err = run_cli(["scan", str(repo), "--format", fmt, "--no-telemetry"], env=env)
+            assert code == 1, err
+            assert [row for row in out.splitlines() if SAYS in row] == [line]
+            assert [row.strip() for row in out.splitlines() if FIRST in row] == [f"{FIRST} {SECOND}"]
+
+
+def test_the_statement_of_a_run_has_the_same_items_whether_or_not_the_gate_refuses_the_agent(make_repo, run_cli, tmp_path, api_double,
+                                                                                            monkeypatch):
+    fake, _ = api_double
+    Wire(monkeypatch, {AGENT + ".well-known/agent-card.json": (200, {"Content-Type": "application/json"}, card_bytes(clean_card()))})
+    repo = make_repo(tmp_path / "repo", {CONFIG: config(AGENT)})
+    statements = {}
+    for on in (False, True):
+        fake.requests.clear()
+        serve(fake, policy=policy_answer([], gate={"agents": on}))
+        if on:
+            fake.script("POST", CHECK_PATH, 200, answering(TEMPLATE))
+        target = tmp_path / f"statement-{on}.json"
+        code, _out, err = run_cli(["scan", str(repo), "--format", "attestation", "--output", str(target), "--no-telemetry", "--probe"],
+                                  env=env_of())
+        assert (code, len(checks(fake))) == ((1, 1) if on else (0, 0)), err
+        statements[on] = json.loads(target.read_text(encoding="utf-8"))
+    off, on = statements[False]["predicate"], statements[True]["predicate"]
+    assert by_subject(statements[False], f"agent-card:{AGENT}")["rules"]  # the card was read and has findings of its own
+    assert on["items"] == off["items"]
+    was = off["outside_items"]
+    assert on["outside_items"] == {**was, "open_counts": {**was["open_counts"], "high": was["open_counts"]["high"] + 1}}
