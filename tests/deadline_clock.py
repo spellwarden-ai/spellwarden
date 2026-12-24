@@ -49,3 +49,20 @@ def every_stop(run: Callable[[Deadline], T]) -> Iterator[tuple[int, T]]:
     run(Deadline(1.0, clock))
     for passed in range(clock.reads + 1):
         yield passed, run(Deadline(1.0, Clock(expire_after=passed)))
+
+
+def longest_stretch(run: Callable[[Deadline], object], cpu: Callable[[], float]) -> float:
+    """The most seconds by `cpu` between two neighbours of these: the start of `run(deadline)`, each reading of the deadline's clock,
+    and the return. The deadline never passes, so this is the latest `run` can see one, wherever it passes."""
+    longest = 0.0
+
+    def clock() -> float:
+        nonlocal longest, last
+        now = cpu()
+        longest, last = max(longest, now - last), now
+        return 0.0
+
+    last = cpu()
+    run(Deadline(1.0, clock))
+    clock()
+    return longest

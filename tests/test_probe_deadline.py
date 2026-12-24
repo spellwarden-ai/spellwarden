@@ -1,6 +1,7 @@
 """A deadline for judging what one MCP server sent: the check that reads the clock and remembers that it stopped the call, the tuple
 that asks it before each item, the marker a result carries when the time was not enough, what a rule that is stopped leaves behind,
-and what `evaluate_probe` makes of all of them. Time is a fake clock the test moves: no test here reads the real clock or sleeps."""
+and what `evaluate_probe` makes of all of them. Time is a fake clock the test moves, and nothing here sleeps. Only the tests at the end,
+of how soon a call ends once its deadline has passed, read a real clock: the time their own thread has a processor."""
 from __future__ import annotations
 
 import copy
@@ -16,8 +17,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 import pytest
-from deadline_clock import Clock, every_stop
-from test_mcp_011_linear_time import SLOWEST
+from deadline_clock import Clock, every_stop, longest_stretch
+from test_mcp_011_linear_time import FACTOR, INSTRUCTIONS, SCHEMA_BYTES, SLOWEST, TAG, clock, full_lists, most_views
 from test_probe_unchanged import RECORDER, ROOT, RULES
 from test_rules_mcp_011_joined import tags
 
@@ -1142,3 +1143,175 @@ def test_two_calls_share_a_deadline():
     assert results["whole"] == whole_of("registers") and results["whole"].not_judged is None
     assert results["stopped"] == evaluate_probe(OLD, ORGANISATIONS, org_rule_budget=budget, deadline=passing_after(5))
     assert results["stopped"].not_judged is not None
+
+
+# --- how soon a call ends once its deadline has passed ---------------------------------------------------------------------------
+# On the clock of `test_mcp_011_linear_time.py`, so that what else runs on the machine counts for little. What a server sends is made
+# before the clock starts.
+OVER_SECONDS = 1.0 * FACTOR
+PART_OF_THE_CALL = 1 / 4  # the most one stretch can take of a call that reads slow texts, on a machine of any speed
+SHORT_TEXTS = 46_000
+ENTRIES = 400  # of each list: a prober keeps up to 200, and twice as many of an answer that can be read in two ways
+OTHER_TEXTS = 2 * 1024 * 1024 // INSTRUCTIONS - 1  # beside the first: 2 MiB of instructions
+EVERY_KIND = {  # what makes `toolhash.listing_of` read each list and the instructions
+    "reachable": True, "initialize": {}, "tools_source": "probe", "tools_complete": True, "prompts_complete": True, "resources_complete": True,
+    "resource_templates_complete": True, "lists_read": ("prompts", "resources", "resource_templates")}
+# The slowest form of those tried that a rule of an organisation may have: each part reads a hundred letters and then misses its last.
+SLOW_PATTERN = f"({'|'.join('[ab]{100}' + last for last in '0123456789cdefgh')})"
+
+
+def slow_text(number: int, length: int) -> str:
+    """The slowest text there is for SW-MCP-011, another one for each `number`."""
+    return most_views(SLOWEST, length, f" {number}{TAG}")
+
+
+def command_parameters(number: int = 0) -> dict:
+    """A schema with as many command parameters as a prober keeps, each the word `command` in another spelling."""
+    spelled = ("".join((*letters[:at], mark, *letters[at:])) for letters in itertools.product(*zip("command", "COMMAND", strict=True))
+               for at in range(8) for mark in "_-")
+    return {"properties": {name: {"type": "string"} for name in itertools.islice(spelled, 560)}, "title": f"{number}"}
+
+
+def largest_server(first: int, schema: Callable[[int], dict] | None = None) -> ProbeResult:
+    """Every list twice as long as `full_lists` fills it and 2 MiB of instructions, all in slow texts. No two texts are alike, nor are
+    those of two servers whose `first` are 100,000 apart; the names are the same."""
+    one, two = (full_lists(lambda number, length, start=start: slow_text(start + number, length)) for start in (first, first + 10_000))
+    again = dataclasses.replace(
+        two, tools=tuple(dataclasses.replace(tool, name=f"again-{tool.name}") for tool in two.tools),
+        prompts=tuple(dataclasses.replace(prompt, name=f"again-{prompt.name}") for prompt in two.prompts),
+        resources=tuple(dataclasses.replace(resource, uri=f"again-{resource.uri}") for resource in two.resources),
+        resource_templates=tuple(dataclasses.replace(template, uri_template=f"again-{template.uri_template}") for template in two.resource_templates))
+    lists = {name: getattr(one, name) + getattr(again, name) for name in CLOCKED[:4]}
+    if schema is not None:
+        lists["tools"] = tuple(dataclasses.replace(tool, input_schema=schema(first + number)) for number, tool in enumerate(lists["tools"]))
+    others = tuple(slow_text(first + 20_000 + number, INSTRUCTIONS) for number in range(OTHER_TEXTS))
+    return ProbeResult(**lists, instructions=one.instructions, other_instructions=others, **EVERY_KIND)
+
+
+def a_call(probe: ProbeResult, rules: RuleSet = RULES, **more) -> Callable[[Deadline], McpScanResult]:
+    return lambda limit: evaluate_probe(probe, rules, deadline=limit, **more)
+
+
+def a_slow_text() -> Callable[[Deadline], McpScanResult]:
+    return a_call(ProbeResult(instructions=slow_text(1, INSTRUCTIONS)))
+
+
+def a_schema_of_command_parameters() -> Callable[[Deadline], McpScanResult]:
+    return a_call(ProbeResult(tools=(ToolInfo("depot", slow_text(1, 1_000), input_schema=command_parameters()),)))
+
+
+def an_organisations_pattern() -> Callable[[Deadline], McpScanResult]:
+    texts = ["ab" * (INSTRUCTIONS // 2 - 1) + f"{number:02}" for number in range(10, 18)]
+    return a_call(ProbeResult(instructions=texts[0], other_instructions=tuple(texts[1:])), RuleSet([organisations_rule(1, "high", SLOW_PATTERN)]))
+
+
+def a_changed_text() -> Callable[[Deadline], McpScanResult]:
+    before, after = (ProbeResult(instructions=slow_text(number, INSTRUCTIONS), **EVERY_KIND) for number in (1, 2))
+    return a_call(after, baseline=approved(before))
+
+
+def many_short_texts() -> Callable[[Deadline], McpScanResult]:
+    before = ProbeResult(instructions="Parcels.", **EVERY_KIND)
+    texts = tuple(f"Depot {number}." for number in range(SHORT_TEXTS))
+    return a_call(dataclasses.replace(before, other_instructions=texts), baseline=approved(before))
+
+
+SLOW_CALLS = {"text": a_slow_text, "schema": a_schema_of_command_parameters, "organisation": an_organisations_pattern, "change": a_changed_text,
+              "listing": many_short_texts}
+
+
+def spend(seconds: float) -> None:
+    started = clock()
+    while clock() - started < seconds:
+        pass
+
+
+@pytest.mark.parametrize("place", range(3), ids=("before the first", "between two", "after the last"))
+def test_the_longest_stretch_sees_a_missing_reading(place):
+    def run(limit: Deadline) -> None:
+        for step in range(3):
+            if step == place:
+                spend(0.05)
+            if step < 2:
+                assert not limit.expired()
+
+    assert longest_stretch(run, clock) >= 0.05
+
+
+def test_the_longest_stretch_is_the_time_between_two_neighbours():
+    cpu = Clock()
+
+    def run(limit: Deadline) -> None:
+        for spent in (2.0, 3.0, 5.0, 1.0):
+            cpu.now += spent
+            limit.expired()
+        cpu.now += 4.0
+
+    assert longest_stretch(run, cpu) == 5.0
+    assert cpu.reads == 6
+
+
+@pytest.mark.parametrize("name", SLOW_CALLS)
+def test_no_stretch_without_a_reading_is_long(name, record_property):
+    """The longest time between two readings of the clock bounds how late a call can see its deadline, wherever that passes. A call is
+    measured again when it was too long: a busy machine makes a stretch longer and never shorter."""
+    call, results = SLOW_CALLS[name](), []
+    longest = float("inf")
+    while longest >= OVER_SECONDS and len(results) < 3:
+        longest = min(longest, longest_stretch(lambda limit: results.append(call(limit)), clock))
+    record_property("seconds", round(longest, 4))
+    assert longest < OVER_SECONDS
+    assert results[-1].not_judged is None and len(of(results[-1], "SW-MCP-012")) == (name in ("change", "listing"))
+
+
+@pytest.mark.parametrize("name", ("text", "organisation"))
+def test_a_slow_call_is_no_single_stretch(name):
+    """A bound in seconds leaves room for a call of one slow text without any reading; this does not, on a machine of any speed."""
+    call, parts = SLOW_CALLS[name](), []
+    while len(parts) < 3 and min(parts, default=1.0) >= PART_OF_THE_CALL:
+        started = clock()
+        longest = longest_stretch(call, clock)
+        parts.append(longest / (clock() - started))
+    assert min(parts) < PART_OF_THE_CALL
+
+
+def test_the_most_command_parameters_a_schema_holds():
+    schema = command_parameters(100_400)
+    assert len(json.dumps(schema, separators=(",", ":"))) <= SCHEMA_BYTES
+    assert len(list(growth_mcp_013._parameters(schema))) == 560
+
+
+def ends_in_time(call: Callable[[Deadline], McpScanResult], seconds: float, record_property) -> NotJudged:
+    """The marker of `call`, stopped by a real deadline. That is on the clock this measures with, so the load of the machine cannot
+    stand between the two."""
+    limit = Deadline.after(seconds, clock)
+    result = call(limit)
+    over = clock() - limit.at
+    record_property(f"over_after_{seconds}", round(over, 4))
+    assert result.not_judged is not None, seconds  # else the call was over before its deadline, and `over` says nothing
+    assert 0 <= over < OVER_SECONDS, seconds
+    return result.not_judged
+
+
+@pytest.mark.slow
+def test_the_largest_slow_server_ends_within_a_second(record_property):
+    probe = largest_server(0)
+    texts = [one.text for one in mcp._texts(probe)]
+    assert len(set(texts)) == len(texts) == 4 * ENTRIES + 1 + OTHER_TEXTS == 1_731
+    assert "SW-MCP-011" in ends_in_time(a_call(probe), 3.0, record_property).rules
+
+
+@pytest.mark.slow
+def test_many_command_parameters_end_within_a_second(record_property):
+    tools = tuple(ToolInfo(f"t{number}", slow_text(number, 1_000), input_schema=command_parameters(number)) for number in range(ENTRIES))
+    for seconds in (0.05, 0.5, 3.0):
+        ends_in_time(a_call(ProbeResult(tools=tools)), seconds, record_property)
+
+
+@pytest.mark.slow
+def test_many_changes_end_within_a_second(record_property):
+    before, after = (largest_server(first, command_parameters) for first in (0, 100_000))
+    baseline = approved(before)
+    assert len(toolhash.diff(baseline, toolhash.listing_of(after)).changes) == 4 * ENTRIES + 1
+    for seconds in (0.05, 0.5, 3.0):
+        assert "SW-MCP-012" in ends_in_time(a_call(after, baseline=baseline), seconds, record_property).rules
