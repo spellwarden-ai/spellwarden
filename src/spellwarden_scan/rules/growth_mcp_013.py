@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import visible
@@ -94,7 +95,19 @@ def _matches(probe: ProbeResult) -> Iterator[tuple[ToolInfo, str, str]]:
 
 
 def detect(probe: ProbeResult) -> Iterator[Finding]:
-    found = list(_matches(probe))
+    """All tools are read before the first finding is given, since the last one counts the rest. When a list of `probe` ends the
+    reading with `TimeLimit`, the findings on the tools read until then are given, and the exception goes on."""
+    found: list[tuple[ToolInfo, str, str]] = []
+    try:
+        for match in _matches(probe):
+            found.append(match)
+    except TimeLimit:
+        yield from _findings(found)
+        raise
+    yield from _findings(found)
+
+
+def _findings(found: list[tuple[ToolInfo, str, str]]) -> Iterator[Finding]:
     for index, (tool, parameter, word) in enumerate(found[:_PER_SERVER]):
         shown = f"{tool.name}: parameter {parameter} takes a command line ({word})"
         if index == _PER_SERVER - 1 and len(found) > _PER_SERVER:
