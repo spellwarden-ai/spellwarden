@@ -10,15 +10,16 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field, fields
+from typing import NamedTuple
 
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.identity import server_identity
 from spellwarden_scan.otel.dialects import (
-    A2A_FIELD_SOURCES, A2A_METHOD_ATTRIBUTE, CLAUDE_CODE_CONTENT_ATTRIBUTES, CLAUDE_CODE_CONTENT_EVENTS,
-    CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS, CLAUDE_CODE_SERVICES, CLAUDE_CODE_SPAN_KINDS,
-    CLAUDE_PLATFORM_SERVICE, CONTENT_ITEM_BYTES, CONTENT_RECORD_BYTES, COUNTED_KINDS, GENAI_CONTENT_ATTRIBUTES,
-    GENAI_CONTENT_EVENTS, GENAI_CONTENT_PREFIXES, GENAI_OPERATION_KINDS, KONG_A2A_CARD_FETCH,
+    A2A_ANCESTOR_LEVELS, A2A_FIELD_SOURCES, A2A_METHOD_ATTRIBUTE, A2A_ROUTE_ATTRIBUTE, CLAUDE_CODE_CONTENT_ATTRIBUTES,
+    CLAUDE_CODE_CONTENT_EVENTS, CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS, CLAUDE_CODE_SERVICES,
+    CLAUDE_CODE_SPAN_KINDS, CLAUDE_PLATFORM_SERVICE, CONTENT_ITEM_BYTES, CONTENT_RECORD_BYTES, COUNTED_KINDS,
+    GENAI_CONTENT_ATTRIBUTES, GENAI_CONTENT_EVENTS, GENAI_CONTENT_PREFIXES, GENAI_OPERATION_KINDS, KONG_A2A_CARD_FETCH,
     KONG_A2A_OPERATION_ATTRIBUTE, KONG_A2A_SPAN, LEGACY_PROVIDERS, OPENINFERENCE_CONTENT_SPANS, OPENINFERENCE_KINDS,
     OPERATION_DETAILS_PARTS, OTHER_FLOOR, SPAN_SAFE_PLACEHOLDERS, UNKNOWN_SERVICE, A2ASource,
 )
@@ -587,6 +588,60 @@ def _hex_id(value: str) -> str | None:
     return value if value and value.strip("0") else None
 
 
+class _Link(NamedTuple):
+    """All that a lookup may learn of a span: its parent, whether it carries a route, and the route as kept (None for a
+    value that is no usable text)."""
+    parent_span_id: str | None
+    carries_route: bool
+    route: str | None
+
+
+class _RequestSpans:
+    """The spans of one request by trace id and span id, for the two fields of a call through Kong that stand on a span
+    above it. Ids, links and sizes are the sender's choice, so the index is made once, at the first such call, with one
+    entry an id and each route cleaned there, and a lookup is a few steps through it."""
+    __slots__ = ("request", "links")
+
+    def __init__(self, request: OtlpRequest) -> None:
+        self.request = request
+        self.links: dict[tuple[str, str], _Link | None] | None = None
+
+    def _index(self) -> dict[tuple[str, str], _Link | None]:
+        """None for an id whose spans differ in what a lookup reads: which of them is meant cannot be told."""
+        links: dict[tuple[str, str], _Link | None] = {}
+        for resource in self.request.resources:
+            for scope in resource.scopes:
+                for span in scope.spans:
+                    trace_id, span_id = _hex_id(span.trace_id), _hex_id(span.span_id)
+                    if trace_id is None or span_id is None:
+                        continue
+                    link = _Link(_hex_id(span.parent_span_id), A2A_ROUTE_ATTRIBUTE in span.attributes,
+                                 ident(span.attributes.get(A2A_ROUTE_ATTRIBUTE), 256))
+                    if links.setdefault((trace_id, span_id), link) != link:
+                        links[trace_id, span_id] = None
+        return links
+
+    def route_and_caller(self, span: Span) -> dict:
+        """The route of the nearest span above `span` that carries one, and the parent of that span: the caller's span,
+        when the caller sent its trace context. A span that is met again on the way up ends the lookup, and a parent that
+        is one of the spans below it is no caller."""
+        trace_id, span_id, above = _hex_id(span.trace_id), _hex_id(span.span_id), _hex_id(span.parent_span_id)
+        if trace_id is None or span_id is None:
+            return {}
+        if self.links is None:
+            self.links = self._index()
+        met = [span_id]
+        for _ in range(A2A_ANCESTOR_LEVELS):
+            link = self.links.get((trace_id, above)) if above is not None and above not in met else None
+            if link is None:
+                break
+            met.append(above)
+            above = link.parent_span_id
+            if link.carries_route:
+                return {"a2a_route": link.route, "a2a_request_parent_span_id": None if above in met else above}
+        return {}
+
+
 def _status(code: int, error: str | None, success: bool | None, forced_error: bool) -> str:
     if forced_error or error is not None or success is False or code == 2:
         return "error"
@@ -595,7 +650,8 @@ def _status(code: int, error: str | None, success: bool | None, forced_error: bo
     return "unset"
 
 
-def _span_record(span: Span, resource: int, scope: str, service: object, content: bool) -> dict | None:
+def _span_record(span: Span, resource: int, scope: str, service: object, content: bool,
+                 request_spans: _RequestSpans) -> dict | None:
     dialect = _span_dialect(span, service)
     if dialect is None:
         return None
@@ -617,6 +673,8 @@ def _span_record(span: Span, resource: int, scope: str, service: object, content
         kind = "delegation"
         out["side"] = "gateway" if dialect == "kong_a2a" else {2: "server", 3: "client"}.get(span.kind)
         out.update(_a2a_fields(attributes, dialect))
+        if dialect == "kong_a2a":
+            out.update(request_spans.route_and_caller(span))
     elif dialect == "openinference":
         kind = OPENINFERENCE_KINDS.get(oi_kind, "other") if isinstance(oi_kind, str) else "other"
     else:
@@ -700,6 +758,7 @@ def normalise(request: OtlpRequest, *, content: bool) -> Normalised:
     """Spec 4.4: one `Record` per kept span or log record, in request order, with its content only when `content`."""
     resources: list[ResourceInfo] = []
     built: list[dict] = []
+    request_spans = _RequestSpans(request)
     total = 0
     for index, resource in enumerate(request.resources):
         resources.append(_resource_info(resource.attributes))
@@ -707,7 +766,7 @@ def normalise(request: OtlpRequest, *, content: bool) -> Normalised:
         for scope in resource.scopes:
             for span in scope.spans:
                 total += 1
-                record = _span_record(span, index, scope.name, service, content)
+                record = _span_record(span, index, scope.name, service, content, request_spans)
                 if record is not None:
                     built.append(record)
             for log in scope.log_records:

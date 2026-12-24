@@ -101,6 +101,10 @@ A2A_FIELD_SOURCES: dict[str, A2AField] = {
     "agent_id": A2AField(128, (A2ASource("gen_ai.agent.id"),), like_session=True),
     "agent_version": A2AField(64, (A2ASource("gen_ai.agent.version"),)),
 }
+# Kong's span of a call does not carry the route the call came in on. The span of the HTTP request does, some levels above
+# it in the same trace; a lookup goes this many levels up and no further.
+A2A_ROUTE_ATTRIBUTE = "http.route"
+A2A_ANCESTOR_LEVELS = 8
 # 4.5: legacy `gen_ai.system` values spelled differently from `gen_ai.provider.name`.
 LEGACY_PROVIDERS = {"mistral_ai": "mistral", "xai": "x_ai"}
 # 4.5: the names Claude Code reports instead of a real one (`mcp_other` appears in spans' `tool_name_safe` only).
