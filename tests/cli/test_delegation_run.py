@@ -238,6 +238,26 @@ def test_an_unsigned_card_that_takes_an_api_key_only(tmp_path, monkeypatch):
                                            ("SW-A2A-023", "signatures: not signed by the named key (unsigned)")]
 
 
+def test_a_skill_anyone_can_call_beside_one_that_asks_for_a_sign_in_fails_the_build(run_cli, make_repo, tmp_path, monkeypatch):
+    """The card asks for nothing and one of its skills does, so SW-A2A-007 does not report it. The skill the policy allows is open."""
+    [skill] = clean_card()["skills"]
+    card = {**clean_card(), "skills": [{**skill, "id": "closed", "securityRequirements": clean_card()["securityRequirements"]},
+                                       {**skill, "id": "open"}]}
+    del card["securityRequirements"]
+    address = "https://agent.example.com/"
+    Wire(monkeypatch, card_routes(body=card_bytes(card)))
+    policy = policy_of(policy_agent(card_url=address, endpoint=ENDPOINT, skills=["closed", "open"]))
+    remote = {CONFIG: settings_of(address), POLICY: policy}
+    own = {CONFIG: settings_of(), POLICY: policy, WELL_KNOWN: card_bytes(card)}
+    for name, files, value in (("remote", remote, "allowed"), ("own", own, "governed")):
+        code, report, _ = scan_repository(run_cli, make_repo, tmp_path / name, files, "--probe", env=on_push(tmp_path))
+        assert [(row["rule_id"], row["severity"], row["evidence"]) for row in report["findings"]
+                if row["severity"] in ("high", "critical")] == [
+            ("SW-A2A-022", "high", "/skills/1: accepts a caller without authentication")], name
+        assert code == 1 and report["errors"] == [] and report["agents"][0]["delegation"] == value, name
+        assert "SW-A2A-007" not in [row["rule_id"] for row in report["findings"]], name
+
+
 def test_a_sixth_signature_does_not_turn_the_check_of_the_key_off(run_cli, make_repo, tmp_path, monkeypatch):
     """The scanner reads five signatures of a card. The remote agent chooses how many it sends, and those five decide."""
     address = "https://agent.example.com/"

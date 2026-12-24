@@ -416,6 +416,81 @@ def test_only_the_skills_that_may_be_handed_over_are_read_for_their_sign_in():
         "/skills/3/security/0: accepts api_key only"]
 
 
+def by_skill(member: str = "securityRequirements", card: dict | None = None, **own) -> dict:
+    """A card that leaves its sign-in to its skills: each skill with its own requirements, None for a skill that has none."""
+    skills = skills_of(*own)
+    for skill, requirements in zip(skills, own.values(), strict=True):
+        if requirements is not None:
+            skill[member] = requirements
+    made = signing_in([], skills=skills)
+    del made["securityRequirements"]
+    return {**made, **(card or {})}
+
+
+def test_an_allowed_skill_that_asks_for_nothing_beside_one_that_asks():
+    """SW-A2A-007 is silent as soon as one skill has a requirement, so the open one would be in no report."""
+    card = by_skill(closed=[way("oauth")], open=None, empty=[])
+    for source in (listed(ADDRESS, card), in_repository(card)):
+        subject = rules.CardSubject(source.document, source.origin, (), source.location_path)
+        assert list(rules._a2a_007(subject)) == []
+    for allowed, expected in ((["*"], [f"/skills/1: {OPEN}", f"/skills/2: {OPEN}"]),
+                              (["open"], [f"/skills/1: {OPEN}"]),  # the skill that asks need not be an allowed one
+                              (["closed", "empty"], [f"/skills/2: {OPEN}"]),
+                              (["closed"], [])):
+        verdict = judged(listed(ADDRESS, card), policy_of(policy_agent(skills=allowed)))
+        assert shown(verdict, "SW-A2A-022") == expected, allowed
+        assert {finding.severity for finding in verdict.findings if finding.rule_id == "SW-A2A-022"} <= {"high"}
+        assert verdict.delegation == "allowed"
+    # beside a way in that is not accepted: each is a finding of its own
+    both = by_skill(closed=[way("oauth"), way("key")], open=None)
+    assert shown(judged(listed(ADDRESS, both), policy_of(policy_agent()))) == [
+        "/skills/0/securityRequirements/1: accepts api_key only", f"/skills/1: {OPEN}"]
+
+
+def test_a_skill_that_asks_for_nothing_takes_the_requirement_of_its_card():
+    for card in ({"securityRequirements": [way("oauth")]}, {"security": [{"oauth": []}]}):
+        own = by_skill(closed=[way("oauth")], open=None, card=card)
+        assert judged(listed(ADDRESS, own), policy_of(policy_agent())).findings == ()
+    # a requirement of the card that is not accepted is one finding, not one for each skill under it
+    own = by_skill(closed=[way("oauth")], open=None, card={"securityRequirements": [way("key")]})
+    assert shown(judged(listed(ADDRESS, own), policy_of(policy_agent()))) == [f"{TOP}/0: accepts api_key only"]
+    # an empty list of the card asks for nothing
+    own = by_skill(closed=[way("oauth")], open=None, card={"securityRequirements": []})
+    assert shown(judged(listed(ADDRESS, own), policy_of(policy_agent()))) == [f"/skills/1: {OPEN}"]
+
+
+def test_the_older_requirement_of_a_skill_is_one_of_its_own():
+    old = by_skill("security", closed=[{"oauth": []}], open=None)
+    assert shown(judged(listed(ADDRESS, old), policy_of(policy_agent()))) == [f"/skills/1: {OPEN}"]
+    # the newer member comes first where a skill has both, and an entry that is no object asks for nothing
+    old["skills"][0]["securityRequirements"] = []
+    old["skills"][1]["securityRequirements"] = ["x"]
+    old["skills"].append({**skills_of("last")[0], "security": [{"oauth": []}]})
+    assert shown(judged(listed(ADDRESS, old), policy_of(policy_agent()))) == [f"/skills/0: {OPEN}", f"/skills/1: {OPEN}"]
+    # an entry of `skills` that is no object is no skill, and the ones after it keep the card's own index
+    old["skills"].insert(0, "pay")
+    assert shown(judged(listed(ADDRESS, old), policy_of(policy_agent()))) == [f"/skills/1: {OPEN}", f"/skills/2: {OPEN}"]
+
+
+def test_the_finding_on_an_open_skill_has_the_place_and_the_identity_of_the_skill():
+    card = by_skill(closed=[way("oauth")], open=None)
+    card["supportedInterfaces"] = at(ENDPOINT)["supportedInterfaces"]
+    policy = policy_of(policy_agent(endpoint=ENDPOINT))
+    [finding] = judged(in_repository(card), policy).findings
+    lines = card_bytes(card).decode("utf-8").splitlines()
+    assert finding.location.path == CARD and lines[finding.location.line] == '      "id": "open",'
+    assert finding.fingerprint == fingerprint("SW-A2A-022", CARD, "billing/skill:open\x00securityRequirements\x00not_accepted")
+    card["skills"].reverse()
+    [moved] = judged(in_repository(card), policy).findings
+    assert moved.fingerprint == finding.fingerprint and moved.evidence == f"/skills/0: {OPEN}"
+
+
+def test_the_open_skills_of_a_card_share_the_limit_of_the_rule():
+    card = by_skill(closed=[way("oauth")], **{f"open-{n:02d}": None for n in range(23)})
+    verdict = judged(listed(ADDRESS, card), policy_of(policy_agent()))
+    assert ids(verdict) == ["SW-A2A-022"] * 20 and verdict.truncated == 3
+
+
 @pytest.mark.parametrize("card", [
     signing_in([way("key")], schemes={}),
     signing_in([way("key")], schemes="none"),

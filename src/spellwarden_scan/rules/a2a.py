@@ -688,6 +688,7 @@ _CALL_REFUSED = {
 _KEY_SET_UNREAD = frozenset({"network", "timeout", "http_status", "not_json", "limit", "budget", "no_key_source"})
 _CHECK_NOT_MADE = frozenset({"signature_check_unavailable", "keys_file_invalid"})
 _NOT_JUDGED = "not_judged"
+_OPEN = "accepts a caller without authentication"
 
 
 @dataclass(frozen=True)
@@ -717,7 +718,7 @@ class DelegationVerdict:
 
 class _SignIn(NamedTuple):
     """One way to sign in that the policy does not accept: the index of the skill it is for (None: the card), its pointer and
-    line, and what the finding says of it."""
+    line, or those of a skill that asks for nothing, and what the finding says of it."""
     skill: int | None
     pointer: str
     line: int | None
@@ -889,16 +890,19 @@ def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
 
 
 def _refused_sign_ins(root: Obj, accepted: frozenset[str]) -> list[_SignIn]:
-    """Each alternative of the card and of its skills in which no scheme is of an accepted kind. None of a card that declares no
-    authentication at all, which SW-A2A-007 reports; and none that names a scheme past the ones read, which may be of an accepted
-    kind."""
+    """Each alternative of the card and of its skills in which no scheme is of an accepted kind, then each skill without an
+    alternative on a card that has none itself: anyone can call it, and SW-A2A-007 is silent because another skill has one.
+    Nothing of a card that declares no authentication at all, which SW-A2A-007 reports, and no alternative that names a scheme
+    past the ones read, which may be of an accepted kind."""
     if _open_reason(root) is not None:
         return []
     declared = root["securitySchemes"]
     unread = frozenset(list(declared)[CAPS["schemes"]:])
     kinds = {name: _identity_kind(kind, body) for name, kind, body, _base, _where in _schemes(root)}
     refused = []
+    asking = set()  # each skill that has an alternative, and None when the card has one, which holds for the skills without
     for skill, pointer, line, requirement in _ways_in(root):
+        asking.add(skill)
         names = [name for name, _scopes in _required_scopes(requirement)]
         found = {kinds[name] for name in names if name in kinds}
         if found & accepted or not unread.isdisjoint(names):
@@ -908,8 +912,11 @@ def _refused_sign_ins(root: Obj, accepted: frozenset[str]) -> list[_SignIn]:
             said.append("an undeclared scheme")
         if any(name in declared and name not in kinds for name in names):
             said.append("a scheme of an unknown kind")
-        refused.append(_SignIn(skill, pointer, line, f"accepts {', '.join(said)} only" if said
-                               else "accepts a caller without authentication"))
+        refused.append(_SignIn(skill, pointer, line, f"accepts {', '.join(said)} only" if said else _OPEN))
+    if None not in asking:
+        skills = root["skills"]
+        refused += [_SignIn(index, f"/skills/{index}", _line(skills, index), _OPEN)
+                    for index, skill in enumerate(capped(skills, "skills")) if isinstance(skill, Obj) and index not in asking]
     return refused
 
 

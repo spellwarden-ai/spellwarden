@@ -102,6 +102,13 @@ def test_the_limits_of_the_policy_are_the_codes():
     assert f"over {A2A_MAX_AGENTS} entries" in paragraph("**On a pull or merge request.**", DELEGATION)
 
 
+def test_the_rule_on_the_sign_in_names_the_open_skill():
+    text = paragraph("- `SW-A2A-022` (high)", DELEGATION)
+    assert ("A skill the policy allows that asks for nothing itself is reported too when the card asks for nothing either and another "
+            "skill does ask.") in text
+    assert "A card that declares no authentication at all is SW-A2A-007 instead." in text
+
+
 def test_the_rule_on_the_signing_key_says_which_signatures_are_read():
     assert CAPS["signatures"] == 5
     assert ("The scanner reads the first five signatures of a card and judges by those, so the signature by the named key must be "
