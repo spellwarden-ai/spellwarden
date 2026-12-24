@@ -93,6 +93,11 @@ SECTION_5 = {
     "SW-A2A-017": "Sign the card with a public-key algorithm such as ES256, publish the public key, and remove the HMAC signature.",
     "SW-A2A-018": "Make the card strict JSON in UTF-8, without comments, trailing commas or repeated keys, and keep it under the size limit.",
     "SW-A2A-019": "Keep only the camelCase JSON name of each member and delete the other spelling, then sign the card again if it is signed.",
+    # 1.47.0: the four rules of a delegation policy
+    "SW-A2A-020": "Remove the agent from a2a.agents, or ask the owner of the delegation policy to add the agent or this caller to it.",
+    "SW-A2A-021": "Remove the skill from the agent's card, or add its id to the skills the delegation policy allows for that agent.",
+    "SW-A2A-022": "Change the card so that every way to sign in uses a kind the delegation policy accepts, or accept that kind in the policy.",
+    "SW-A2A-023": "Sign the agent's card with the key the delegation policy names, or update the key's thumbprint in the policy after checking the new key.",
 }
 
 
@@ -155,6 +160,6 @@ def test_the_page_is_the_id_in_lower_case_and_an_organisation_rule_has_neither()
 
 def test_the_rules_listing_gives_each_rule_its_fix_and_page():
     listed = {entry["id"]: entry for entry in json.loads(rules_json(RuleSet.baseline()))}
-    assert len(listed) == 75
+    assert len(listed) == 79
     assert listed["SW-SKL-009"]["fix"] == SECTION_5["SW-SKL-009"]
     assert listed["SW-SKL-009"]["page"] == "https://spellwarden.ai/docs/rules/sw-skl-009"

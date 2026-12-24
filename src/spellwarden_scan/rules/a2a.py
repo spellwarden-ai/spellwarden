@@ -1,4 +1,5 @@
-"""The nineteen A2A agent card rules (O4 spec 5.4; SW-A2A-019 since 1.4.0; 0.x snake_case members since 1.5.0). Each `detect(subject)` is a generator of
+"""The twenty-three A2A rules: nineteen on an agent card alone, and SW-A2A-020 to 023 on a delegation policy (last paragraph).
+The card rules (O4 spec 5.4; SW-A2A-019 since 1.4.0; 0.x snake_case members since 1.5.0): each `detect(subject)` is a generator of
 `Finding`s over a `CardSubject`: the parsed card, where it came from, what the command found out about its signatures and
 the path findings point at. None is a malicious indicator and none has an export target. The engine never verifies a signature: SW-A2A-010,
 011, 012, 013 and 017 read the `SignatureOutcome`s the command recorded, as `evaluate_probe` reads a recorded probe.
@@ -953,6 +954,13 @@ def _signature_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, reas
                     _at("signatures", _Ours(f"not signed by the named key ({reason})")), _line(root, "signatures"))
 
 
+def _judged_against_a_policy(_subject: object) -> tuple:
+    """The detector the baseline holds for SW-A2A-020 to 023. A card says nothing about them: `evaluate_delegation` raises them,
+    with a policy, and no other entry point of the engine does. They are in the baseline so that `spellwarden rules`, the reports,
+    the presets and the baseline file know their ids, titles and tags."""
+    return ()
+
+
 RULES: tuple[Rule, ...] = (
     make_rule("SW-A2A-001", TITLES["SW-A2A-001"], "medium", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_001, fix=FIXES["SW-A2A-001"]),
     make_rule("SW-A2A-002", TITLES["SW-A2A-002"], "medium", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_002, fix=FIXES["SW-A2A-002"]),
@@ -973,5 +981,9 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-A2A-017", TITLES["SW-A2A-017"], "medium", "a2a", owasp=("ASI07",), nist=("SI-7",), atlas=("AML.T0074",), detect=_a2a_017, fix=FIXES["SW-A2A-017"]),
     make_rule("SW-A2A-018", TITLES["SW-A2A-018"], "high", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_018, fix=FIXES["SW-A2A-018"]),
     make_rule("SW-A2A-019", TITLES["SW-A2A-019"], "high", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_019, fix=FIXES["SW-A2A-019"]),
+    make_rule("SW-A2A-020", TITLES["SW-A2A-020"], "high", "a2a", owasp=("ASI07", "ASI03"), nist=("AC-3",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-020"]),
+    make_rule("SW-A2A-021", TITLES["SW-A2A-021"], "medium", "a2a", owasp=("ASI03",), nist=("AC-6",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-021"]),
+    make_rule("SW-A2A-022", TITLES["SW-A2A-022"], "high", "a2a", owasp=("ASI03",), nist=("IA-5",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-022"]),
+    make_rule("SW-A2A-023", TITLES["SW-A2A-023"], "high", "a2a", owasp=("ASI07",), nist=("SI-7",), atlas=("AML.T0074",), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-023"]),
 )
 assert all(SEVERITY[rule.id] == rule.severity_default for rule in RULES)  # one table of severities, checked at import

@@ -238,6 +238,10 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-A2A-017 | Agent card signed with a shared secret that only the agent can check | medium | ASI07 | SI-7 | AML.T0074 |  |
 | SW-A2A-018 | Agent card cannot be read | high | ASI07 | SI-10 |  |  |
 | SW-A2A-019 | Agent card member spelled two ways | high | ASI07 | SI-10 |  |  |
+| SW-A2A-020 | Repository calls an agent the delegation policy does not allow | high | ASI07, ASI03 | AC-3 |  |  |
+| SW-A2A-021 | Agent offers skills the delegation policy does not allow to be delegated to it | medium | ASI03 | AC-6 |  |  |
+| SW-A2A-022 | Agent accepts a caller identity the delegation policy does not accept | high | ASI03 | IA-5 |  |  |
+| SW-A2A-023 | Agent card not signed by the key the delegation policy names | high | ASI07 | SI-7 | AML.T0074 |  |
 | SW-DEP-001 | Dependency with a known vulnerability | high | ASI04, MCP04 | SR-3 | AML.T0010.001 | AST02 |
 | SW-DEP-002 | Known malicious package (malicious indicator) | critical | ASI04, MCP04 | SI-3, SR-3 | AML.T0010.001, AML.T0011.001 | AST01, AST02 |
 | SW-ADV-001 | Matches a Spellwarden advisory | critical | ASI04, MCP04 | SR-3 | AML.T0010.001 | AST02 |
@@ -1177,6 +1181,10 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-A2A-017` | Agent card signed with a shared secret that only the agent can check | medium | high | medium | unverifiable signature: strict raises |
 | `SW-A2A-018` | Agent card cannot be read | high | high | high | high: never lowered |
 | `SW-A2A-019` | Agent card member spelled two ways | high | high | high | high: never lowered |
+| `SW-A2A-020` | Repository calls an agent the delegation policy does not allow | high | high | high | high: never lowered |
+| `SW-A2A-021` | Agent offers skills the delegation policy does not allow to be delegated to it | medium | high | medium | a direct risk of over-delegation: strict raises |
+| `SW-A2A-022` | Agent accepts a caller identity the delegation policy does not accept | high | high | high | high: never lowered |
+| `SW-A2A-023` | Agent card not signed by the key the delegation policy names | high | high | high | high: never lowered |
 | `SW-ADV-001` | Matches a Spellwarden advisory | critical | critical | critical | a published advisory: never lowered |
 | `SW-CFG-001` | Remote MCP server over plain HTTP | high | high | high | high: never lowered |
 | `SW-CFG-002` | Credential written into an MCP server configuration | critical | critical | critical | critical |
@@ -1237,7 +1245,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 
 ### Checking A2A agent cards
 
-A team that publishes an A2A agent keeps its agent card in the repository (`public/.well-known/agent-card.json`, or a file `a2a.cards` names). The scanner finds every card, reads it as strict JSON and checks it against A2A 1.0 (the `v1.0.1` proto) without a network: the required fields, plain `http://` endpoints, the deprecated OAuth flows, authorization code flows without PKCE, API keys in a URL, agents with no authentication, skills that inherit every scope, injected instructions, hidden characters and credentials in the card's text, and cards still in the 0.2 or 0.3 shape. The nineteen `SW-A2A` rules are in the table above; findings are ordinary findings (SARIF, the request comment, Code Quality, the baseline, `--fail-on`).
+A team that publishes an A2A agent keeps its agent card in the repository (`public/.well-known/agent-card.json`, or a file `a2a.cards` names). The scanner finds every card, reads it as strict JSON and checks it against A2A 1.0 (the `v1.0.1` proto) without a network: the required fields, plain `http://` endpoints, the deprecated OAuth flows, authorization code flows without PKCE, API keys in a URL, agents with no authentication, skills that inherit every scope, injected instructions, hidden characters and credentials in the card's text, and cards still in the 0.2 or 0.3 shape. The twenty-three `SW-A2A` rules are in the table above; findings are ordinary findings (SARIF, the request comment, Code Quality, the baseline, `--fail-on`). `SW-A2A-020` to `SW-A2A-023` run only with a delegation policy (see [Delegation rules](#delegation-rules)).
 
 ```yaml
 # .spellwarden/config.yml

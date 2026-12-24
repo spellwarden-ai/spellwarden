@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from spellwarden_cli.report import NOTICE_CODES
+from spellwarden_scan import RuleSet
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -49,6 +50,13 @@ def test_the_section_says_what_the_spec_requires():
     for rule_id in ("SW-A2A-001", "SW-A2A-002", "SW-A2A-003", "SW-A2A-004", "SW-A2A-005", "SW-A2A-010", "SW-A2A-011",
                     "SW-A2A-013", "SW-A2A-016", "SW-A2A-017", "SW-A2A-018", "SW-A2A-019"):
         assert rule_id in text, rule_id
+
+
+def test_the_section_counts_the_rules_and_says_which_of_them_need_a_delegation_policy():
+    assert len(RuleSet.baseline().by_area("a2a")) == 23
+    assert "The twenty-three `SW-A2A` rules are in the table above" in section()
+    assert ("`SW-A2A-020` to `SW-A2A-023` run only with a delegation policy (see [Delegation rules](#delegation-rules))."
+            in section())
 
 
 def test_the_ping_section_says_six_fields_and_the_one_yes_or_no_fact():
